@@ -117,7 +117,13 @@ impl Loaded {
         for at in used.targets.values() {
             let def = &at.value;
             found.push(&at.source);
-            let texts = def.boundary.iter().chain(&def.reads).chain(&def.rewrites);
+            let texts = def
+                .boundary
+                .iter()
+                .chain(&def.reads)
+                .chain(&def.looks)
+                .chain(&def.configure_looks)
+                .chain(&def.rewrites);
             found.extend(texts.map(|at| &at.source));
         }
         for at in used

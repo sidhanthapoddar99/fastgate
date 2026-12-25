@@ -37,6 +37,9 @@ pub(super) struct Plan {
     /// Where the variables stand that a service's commands wrote after this plan was made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     written: Option<Written>,
+    /// How long the service lets one of its commands take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limit_ms: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -260,6 +263,13 @@ impl Plan {
         matches!(self.written, Some(Written::Copies))
     }
 
+    /// The end of a command that starts now, when all of them have to be done at `until`.
+    pub(super) fn ends(&self, until: Instant) -> Instant {
+        let limit = self.limit_ms.map(Duration::from_millis);
+        let own = limit.and_then(|limit| Instant::now().checked_add(limit));
+        own.map_or(until, |own| own.min(until))
+    }
+
     pub(super) fn pin(
         loaded: &Loaded,
         home: &Path,
@@ -327,6 +337,7 @@ impl Plan {
             steps,
             retained: snapshot.as_ref().map(Claimed::identity),
             written: Written::of(spec, kept),
+            limit_ms: spec.service.as_ref().and_then(|service| service.limit_ms),
         };
         plan.inputs = plan.digest(root, snapshot.as_ref().map(Claimed::path))?;
         Ok(plan)

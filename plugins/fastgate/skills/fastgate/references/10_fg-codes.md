@@ -92,6 +92,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | Code | Meaning | Do this |
 |---|---|---|
 | FG2026 | Git tracks a file in `.fastgate/local/` | `git rm --cached` it, and write `local/` into `.fastgate/.gitignore` |
+| FG2029 | `--config-dir` sets `reserve`, which is ignored | Keep `reserve` in `~/.fastgate/fastgate.yaml` or override for one run with `--set reserve.*` |
 | FG2042 | a line of `.fastgate/skip.yaml` is over, so its test runs again | Remove the line, or ask the user for a later day |
 | FG2044, FG2045 | you stand outside every boundary, or the run went to another one | Check the folder and the names before you trust the result |
 | FG2046 | source, tracked or new, belongs to no boundary. An error with `strict: [unowned-code]`, and then for data and settings too, but not for a document or a file such as `.editorconfig` or `.gitignore` | Add its folder to `paths` of the right one. With `strict`, a line in `.fastignore` will do too |
@@ -100,6 +101,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2055, FG2056 | `fastgate check --reads` could not watch, or not everything | Only Linux can. Else the cause says why |
 | FG2058 | a file in `.fastgate/local/` changes what the gate of a commit runs | Move the change into the shared config, or out of the local file before a merge |
 | FG2059 | Git ignores a file of the config | Correct `.gitignore`, or `git add -f` the file |
+| FG2061 | a service in `.fastgate/resources/` is used by no test | Name it in `resources` of a boundary, group or `custom`, or remove it |
 | FG2062 | a service has no `reads`, and nobody can see what its script or program opens | Name in `reads` what it opens, or write `reads: []` when it opens nothing else |
 | FG2063 | the build or the type check reads a file that the boundary does not have, such as one that `include_str!` names or a type of another boundary | Add it to `reads`, or its boundary to `uses`. Until then a new machine checks nothing for an edit to it |
 | FG2068 | a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or of none | Write the line that the message names, `uses` or `reads`. Until then an edit to that file leaves the old pass standing. Only `fastgate check` looks for it, not the gate |

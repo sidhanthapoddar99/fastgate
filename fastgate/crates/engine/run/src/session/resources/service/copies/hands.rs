@@ -98,11 +98,12 @@ impl<'a> Hand<'a> {
     fn open(&self, own: &mut Workers) -> Result<Open, ResourceFault> {
         let (loaded, grant) = (self.batch.loaded, self.batch.grant);
         let name = &self.shelf.name;
+        let until = own.until;
         let locked = warm::acquire(
             loaded,
             grant,
             name,
-            self.shelf.until(),
+            until,
             Some(&self.shelf.over),
             warm::Scope {
                 parent: self.batch.slice,
@@ -111,7 +112,8 @@ impl<'a> Hand<'a> {
             },
         )?;
         // What the service waited for before it started is not the tests' time.
-        *lock(&self.shelf.until) = own.until;
+        self.shelf
+            .extend(own.until.saturating_duration_since(until));
         let locked = locked.ok_or("a program in the background has no copy for each test")?;
         let hold = service::hold(loaded, grant, name, &locked, &self.shelf.capture)?;
         let places = Places::new(&hold.folder, self.service, self.batch.target)?;
@@ -180,6 +182,8 @@ impl<'a> Hand<'a> {
         let open = self.opened()?;
         let check = self.batch.grant.stop_check()?;
         let mut worker = self.worker(own, &open.hold.dir);
+        // A test that took all the time there was leaves its copy behind like any other.
+        worker.until = worker.until.max(Instant::now() + super::ENDING);
         worker
             .end(self.spec, &open.hold.told, copy, &check)
             .map_err(|why| {

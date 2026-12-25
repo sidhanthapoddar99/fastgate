@@ -20,8 +20,20 @@ pub(crate) use tools::named as known_tool;
 pub(crate) use wish::Kind;
 
 pub(crate) fn lower(model: &mut Model<'_>, lanes: &[Lane<'_>]) {
-    let runs = once(asked(model, lanes));
+    let mut runs = once(asked(model, lanes));
     let lints: Vec<Option<usize>> = runs.iter().map(|run| lint_of(run, &runs)).collect();
+    for (at, lint) in lints.iter().enumerate() {
+        if let Some(lint) = *lint {
+            let (first, rest) = if lint < at {
+                let (left, right) = runs.split_at_mut(at);
+                (&mut left[lint], &right[0])
+            } else {
+                let (left, right) = runs.split_at_mut(lint);
+                (&mut right[0], &left[at])
+            };
+            first.cover(rest);
+        }
+    }
     let mut names = Vec::<String>::new();
     for (run, lint) in runs.iter().zip(&lints) {
         names.push(match lint {

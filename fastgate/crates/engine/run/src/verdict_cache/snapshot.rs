@@ -481,6 +481,7 @@ impl Reader<'_> {
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
         facts.extend(self.database_fact(run, check.is_some(), &moment)?);
+        facts.extend(looks_fact(&loaded.root, definition)?);
         self.resources.append(
             &run.resources,
             (loaded, listing.files()),
@@ -1062,6 +1063,29 @@ fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path
         )));
     }
     Ok(super::tools::asked_from(cwd, prepared))
+}
+
+/// Existence and kind of each path in `looks` and `configure-looks`, matching CMake's promise.
+fn looks_fact(
+    root: &Path,
+    definition: Option<&fastgate_workspace::config::de::Sourced<fastgate_workspace::config::keys::target::TargetDef>>,
+) -> Result<Option<(String, String)>, Unkeyable> {
+    let Some(def) = definition.map(|at| &at.value) else {
+        return Ok(None);
+    };
+    let mut paths = Vec::new();
+    for entry in def.looks.iter().chain(&def.configure_looks) {
+        if !paths.contains(&entry.value.as_str()) {
+            paths.push(entry.value.as_str());
+        }
+    }
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let lines = fastgate_reuse::reads::looked(root, &paths).ok_or_else(|| {
+        Unkeyable::new("a path in `looks` cannot be inspected or crosses a symbolic link".into())
+    })?;
+    Ok(Some(("looks".to_owned(), lines)))
 }
 
 /// The listing with every file of the checkout for a target that may read `all` of them, or with

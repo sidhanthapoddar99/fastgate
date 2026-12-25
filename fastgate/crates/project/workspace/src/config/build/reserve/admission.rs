@@ -21,7 +21,9 @@ impl AdmissionReserve {
                 && let Some(node) = layer.tree.at(&["reserve"])
             {
                 if layer.file.is_some() {
-                    home = Some(node);
+                    if layer.kind == LayerKind::Reserve || home.is_none() {
+                        home = Some(node);
+                    }
                 } else {
                     flags = Some(node);
                 }
@@ -42,7 +44,8 @@ impl AdmissionReserve {
                 "queue exec only accepts reserve.cpu, reserve.memory and reserve.memory-floor",
             )]);
         }
-        let (tree, faults) = reserve(&sets);
+        let (tree, mut faults) = reserve(&sets);
+        faults.extend(crate::config::build::check::global_layer(&tree));
         if !faults.is_empty() {
             return Err(faults);
         }

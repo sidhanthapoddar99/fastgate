@@ -39,11 +39,11 @@ pub fn services(
 ) -> Services {
     let mut made = Services::default();
     for (file, resource) in files {
+        crate::config::build::names::check_name(file, resource, "resource", faults);
         for (own, service) in resource.value.parts() {
-            let def = placed(
-                &resource.value.services[own],
-                def(file, own, service, around, faults),
-            );
+            let at = &resource.value.services[own];
+            crate::config::build::names::check_name(own, at, "service", faults);
+            let def = placed(at, def(file, own, service, around, faults));
             made.defs.insert(full(file, own), def);
         }
     }

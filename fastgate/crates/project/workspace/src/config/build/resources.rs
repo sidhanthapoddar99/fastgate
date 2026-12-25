@@ -76,6 +76,7 @@ pub(super) fn references(
 
 /// What the services of `file` do that their author may not expect.
 pub(in crate::config) fn surprises(file: &ProjectFile) -> Vec<Diagnostic> {
+    let used = used_services(file);
     let services = file.resource.values();
     let services = services.filter_map(|def| Some((def, def.value.service.as_ref()?)));
     // Each way that a group asks for a service has a definition, and the plain one comes first.
@@ -85,10 +86,47 @@ pub(in crate::config) fn surprises(file: &ProjectFile) -> Vec<Diagnostic> {
         .map(|(_, service)| &service.name)
         .collect();
     let mut told = BTreeSet::new();
-    services
-        .filter(|(_, service)| told.insert(&service.name))
-        .flat_map(|(def, service)| {
-            super::services::surprises(def, service, copied.contains(&service.name))
-        })
-        .collect()
+    let mut found = Vec::new();
+    for (def, service) in services.filter(|(_, service)| told.insert(&service.name)) {
+        found.extend(super::services::surprises(
+            def,
+            service,
+            copied.contains(&service.name),
+        ));
+        if !used.contains(&service.name) {
+            found.push(def.source.place(
+                Diagnostic::warning(
+                    &code::UNUSED_RESOURCE,
+                    format!("no test target uses resource `{}`", service.name),
+                ),
+                &def.key,
+            ));
+        }
+    }
+    found
+}
+
+/// Every service name used directly by any target (including `when: asked` groups and `custom`)
+/// or reached transitively via `depends_on`.
+fn used_services(file: &ProjectFile) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut open: Vec<&str> = file
+        .target
+        .values()
+        .filter_map(|target| target.value.resources.as_ref())
+        .flatten()
+        .map(|name| name.value.as_str())
+        .collect();
+    while let Some(key) = open.pop() {
+        let Some(def) = file.resource.get(key) else {
+            continue;
+        };
+        let Some(service) = &def.value.service else {
+            continue;
+        };
+        if seen.insert(service.name.clone()) {
+            open.extend(service.depends_on.iter().map(|dep| dep.value.as_str()));
+        }
+    }
+    seen
 }

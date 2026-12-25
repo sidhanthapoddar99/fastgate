@@ -456,11 +456,12 @@ fn execute(
                 return Err(ResourceFault::new(why, said));
             }
         };
-        let left = until
+        let ends = plan.ends(until);
+        let left = ends
             .checked_duration_since(Instant::now())
             .ok_or("resource stop timed out")?;
         let (output, sink) = Output::within(copy.path())?;
-        let mut over = |_| Instant::now() >= until;
+        let mut over = |_| Instant::now() >= ends;
         let out =
             quiet::command(|| capture.run_redirected_observed(&cmd, left, sink, check, &mut over));
         if out.retired != Retired::Proved {

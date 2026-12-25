@@ -173,7 +173,7 @@ struct Setup<'a> {
 impl Setup<'_> {
     fn worker<'b>(&'b self, workers: &'b mut Workers, dir: &'b Claimed) -> Worker<'b> {
         Worker {
-            name: self.name,
+            name: self.loaded.shown(self.name),
             published: &workers.published,
             uncertain: &workers.uncertain,
             servers: &mut workers.servers,

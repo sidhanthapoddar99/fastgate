@@ -226,10 +226,11 @@ pub(crate) fn c(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
     out.set(&["profile"], build_type);
     out.set(&["share-compiles"], c.share_compiles.as_ref());
     let boundary = at.lane.boundary().reads.iter().flatten();
-    let own = boundary.chain(&at.group.value.reads);
-    let own = own.chain(&at.group.value.looks);
-    let reads = own.chain(&c.configure.reads).chain(&c.configure.looks);
+    let reads = boundary
+        .chain(&at.group.value.reads)
+        .chain(&c.configure.reads);
     out.list(&["reads"], &reads.cloned().collect::<Vec<_>>());
+    out.list(&["looks"], &at.group.value.looks);
     if let Some(root) = &at.group.value.root {
         model.later(root, "`root` of a group of C tests");
     }

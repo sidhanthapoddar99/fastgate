@@ -14,6 +14,9 @@ use crate::config::keys::target::Runner;
 /// One run of one tool, and whose code it checks.
 pub(super) struct Run<'a> {
     pub(super) lanes: Vec<&'a Lane<'a>>,
+    /// Extra boundaries whose type check this lint answers for, so they select it without
+    /// registering `<lane>.lint` for them.
+    covered: Vec<&'a Lane<'a>>,
     pub(super) wish: Wish,
     /// The runs under another name that this one answers for.
     same: Vec<Self>,
@@ -23,8 +26,29 @@ impl<'a> Run<'a> {
     pub(super) fn new(lane: &'a Lane<'a>, wish: Wish) -> Self {
         Self {
             lanes: vec![lane],
+            covered: Vec::new(),
             wish,
             same: Vec::new(),
+        }
+    }
+
+    /// Stands for an absorbed type check: its boundaries select this lint and its recipes run.
+    pub(super) fn cover(&mut self, run: &Self) {
+        for lane in run.lanes.iter().chain(&run.covered) {
+            if self
+                .lanes
+                .iter()
+                .chain(&self.covered)
+                .all(|held| held.name != lane.name)
+            {
+                self.covered.push(lane);
+            }
+        }
+        let held = &mut self.wish.recipes;
+        for recipe in &run.wish.recipes {
+            if held.iter().all(|known| known.value != recipe.value) {
+                held.push(recipe.clone());
+            }
         }
     }
 
@@ -166,9 +190,10 @@ impl<'a> Run<'a> {
         out.word(&["runner"], at, wish.runner.name());
         out.word(&["rung"], at, wish.kind.word());
         // A check that several boundaries share stands for each of them.
-        if self.lanes.len() > 1 {
-            let owners = self.lanes.iter();
+        let owners: Vec<&Lane<'_>> = self.lanes.iter().chain(&self.covered).copied().collect();
+        if owners.len() > 1 {
             let owners: Vec<Text> = owners
+                .into_iter()
                 .map(|lane| placed(&lane.place(), lane.name.to_owned()))
                 .collect();
             out.list(&["follows"], &owners);

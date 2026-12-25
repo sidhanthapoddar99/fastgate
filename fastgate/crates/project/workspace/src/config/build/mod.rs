@@ -11,7 +11,7 @@ pub mod duration;
 pub mod gate;
 pub mod graph;
 pub mod join;
-mod names;
+pub(in crate::config) mod names;
 mod paths;
 pub use paths::ROOT_WORD;
 pub mod read;

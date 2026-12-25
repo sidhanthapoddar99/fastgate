@@ -24,6 +24,8 @@ pub(in crate::config::load) fn file(folder: &Path) -> PathBuf {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::config::load) enum Wanted {
     All,
+    /// Everything except the reserve, because another folder cannot override the home's reserve.
+    Settings,
     /// The reserve alone, because another folder has the settings.
     Reserve,
 }
@@ -67,7 +69,7 @@ impl HomeFiles {
 pub(in crate::config::load) fn read(folder: &Path, wanted: Wanted, found: &mut Found) -> HomeFiles {
     let mut home = HomeFiles::none();
     // The file of a language counts in a home without a `fastgate.yaml` too.
-    if wanted == Wanted::All
+    if wanted != Wanted::Reserve
         && let Some(rust) = languages(folder, found)
     {
         home.base.put(&[Shelf::Languages.name(), "rust"], rust);
@@ -81,7 +83,18 @@ pub(in crate::config::load) fn read(folder: &Path, wanted: Wanted, found: &mut F
     refuse(&mut tree, "", OF_A_PROJECT, MAIN, found);
     let mut tree = known::<Home>(tree, "", found);
     let kind = match wanted {
-        Wanted::All => {
+        Wanted::All | Wanted::Settings => {
+            if wanted == Wanted::Settings
+                && let Some(reserve) = tree.take(&["reserve"])
+            {
+                let warning = Diagnostic::warning(
+                    &codes::config::MOVED_RESERVE,
+                    "the reserve is read from the fastgate home",
+                );
+                found
+                    .warnings
+                    .push(reserve.key_source.place(warning, "reserve"));
+            }
             if let Some(checks) = tree.take(&["checks"]) {
                 let faults = typed::bad_limits(&checks.node, "checks");
                 found.faults.extend(faults);

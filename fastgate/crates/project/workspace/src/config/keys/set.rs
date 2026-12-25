@@ -72,7 +72,15 @@ pub(in crate::config) fn reserve(sets: &[Set]) -> (Node, Vec<Diagnostic>) {
             node.value = Value::String(text);
         }
         let key_source = node.source.clone();
-        tree.put(&[RESERVE, field], Entry { key_source, node });
+        let entry = Entry { key_source, node };
+        let mut single = Node::empty_table();
+        single.put(&[RESERVE, field], entry.clone());
+        let check_faults = crate::config::build::check::global_layer(&single);
+        if !check_faults.is_empty() {
+            faults.extend(check_faults);
+            continue;
+        }
+        tree.put(&[RESERVE, field], entry);
     }
     (tree, faults)
 }

@@ -57,7 +57,7 @@ pub fn faults(text: &str, file: &Path) -> Vec<Diagnostic> {
     if is_blank(text) {
         return Vec::new();
     }
-    let node = match yaml_doc::parse(text, file) {
+    let node = match yaml_doc::parse_file(text, file) {
         Ok(node) => node,
         Err(why) => return vec![*why],
     };
@@ -91,6 +91,7 @@ mod tests {
             check("reserve:\n  cpu: 25%\n  later: 1\nlater: {}\n"),
             Ok(())
         );
+        assert_eq!(check("reserve:\n  cpu: 4\n"), Ok(()));
         assert_eq!(check("reserve:\n  cpu: [1]\n"), Err(1));
         assert_eq!(check("reserve: &x {}\n"), Err(1));
     }

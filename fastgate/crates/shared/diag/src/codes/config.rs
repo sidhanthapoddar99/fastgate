@@ -128,6 +128,14 @@ pub const BAD_CONFIG_DIR: Code = Code {
     next: Some("fastgate help config-files"),
 };
 
+pub const MOVED_RESERVE: Code = Code {
+    id: "FG2029",
+    exit: ExitClass::Usage,
+    title: "the moved machine settings contain a reserve",
+    explain: "The `reserve` that protects the machine comes from `fastgate.yaml` in fastgate's home, `~/.fastgate`. A `reserve` in another settings folder has no effect.",
+    next: Some("fastgate help config-files"),
+};
+
 pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
@@ -151,6 +159,7 @@ pub const ALL: &[&Code] = &[
     &UNKNOWN_VARIABLE,
     &TRACKED_LOCAL,
     &BAD_CONFIG_DIR,
+    &MOVED_RESERVE,
     &UNKNOWN_OPTION,
     &MIN_VERSION,
     &FORBIDDEN_SETTING,
@@ -159,6 +168,7 @@ pub const ALL: &[&Code] = &[
     &RUNNER_NOT_BUILT,
     &SKIP_NOT_EXACT,
     &SKIP_OVER,
+    &UNUSED_RESOURCE,
     &RESOURCE_INPUT,
     &PROJECT_REQUIRED,
     &OUTSIDE_BOUNDARIES,
@@ -239,6 +249,14 @@ pub const SKIP_NOT_EXACT: Code = Code {
     title: "the test tool cannot leave out exactly one case",
     explain: "An entry in `.fastgate/skip.yaml` leaves out the one case it names and no other. The tests of Rust, pytest and CMake can do that, and so can a `custom` command with `each`. The other tools choose cases by a pattern that may match another case too, or start the whole suite, so fastgate refuses the entry. Skip the case in the test's own code, or move it to a group of tests with `when: asked`.",
     next: Some("fastgate help config-files"),
+};
+
+pub const UNUSED_RESOURCE: Code = Code {
+    id: "FG2061",
+    exit: ExitClass::Usage,
+    title: "no test uses this resource",
+    explain: "A service in `.fastgate/resources/` is named by no boundary, no group of tests and no `custom` command. This is a warning. Name it in `resources` of the test that needs it, or of its boundary.",
+    next: Some("fastgate check"),
 };
 
 pub const RESOURCE_INPUT: Code = Code {

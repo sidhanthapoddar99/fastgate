@@ -19,6 +19,7 @@ mod own_names;
 mod passes;
 mod names;
 mod refusals;
+mod repairs;
 mod request;
 #[cfg(feature = "schema")]
 mod schemas;

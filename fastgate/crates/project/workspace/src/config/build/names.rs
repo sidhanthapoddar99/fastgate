@@ -11,7 +11,12 @@ pub(super) fn check_target<T>(name: &str, at: &Sourced<T>, faults: &mut Vec<Diag
 }
 
 /// One word of a name: ASCII letters, digits, `-` and `_`, starting with a letter or digit.
-pub(super) fn check_name<T>(name: &str, at: &Sourced<T>, what: &str, faults: &mut Vec<Diagnostic>) {
+pub(in crate::config) fn check_name<T>(
+    name: &str,
+    at: &Sourced<T>,
+    what: &str,
+    faults: &mut Vec<Diagnostic>,
+) {
     let first_ok = name
         .chars()
         .next()

@@ -141,9 +141,11 @@ impl SharedService {
             .map_err(|_| "cannot allocate private service scratch")?;
         let handoff = Claimed::claim(&folder.join("handoff"))?;
         let mut workers = Workers::new(capture, until);
+        // Its servers end at `until`, and nothing waits for one that has ended.
         let ready = Instant::now()
             .checked_add(readiness)
-            .ok_or("readiness deadline overflow")?;
+            .ok_or("readiness deadline overflow")?
+            .min(until);
         match workers.start_service(
             loaded,
             name,
@@ -222,7 +224,7 @@ impl Workers {
             None => handoff.claim_child("data")?,
         };
         let mut worker = Worker {
-            name,
+            name: loaded.shown(name),
             published: &self.published,
             root: &loaded.root,
             file: loaded.resource_path(name),

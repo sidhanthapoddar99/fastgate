@@ -194,7 +194,12 @@ pub fn ctest_warning<'t>(
             return false;
         };
         let steps = run.needs.iter().filter_map(|s| loaded.config.steps.get(s));
-        let mut calls = steps.map(|step| &step.argv).chain([argv]);
+        let blocks = loaded.config.recipes.needed([name.as_str()]);
+        let recipes = blocks
+            .iter()
+            .filter_map(|block| loaded.config.recipes.blocks.get(*block))
+            .flat_map(|block| &block.run);
+        let mut calls = steps.map(|step| &step.argv).chain(recipes).chain([argv]);
         let keeps = loaded.config.reuse != Reuse::Nothing && !always_runs(loaded, name);
         keeps && calls.any(|words| starts(words, "ctest"))
     };

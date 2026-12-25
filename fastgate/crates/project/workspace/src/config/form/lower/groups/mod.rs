@@ -232,12 +232,9 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
     out.list(&["rewrites"], &group.writes);
     out.list(&["container-images"], &group.container_images);
     let reads = boundary.reads.iter().flatten();
-    let reads: Vec<Text> = reads
-        .chain(&group.reads)
-        .chain(&group.looks)
-        .cloned()
-        .collect();
+    let reads: Vec<Text> = reads.chain(&group.reads).cloned().collect();
     out.list(&["reads"], &reads);
+    out.list(&["looks"], &group.looks);
     let recipes = boundary.recipes.iter().chain(&group.recipes);
     let recipes: Vec<Text> = recipes
         .flat_map(|name| recipe::named(&model.form.recipes, name))

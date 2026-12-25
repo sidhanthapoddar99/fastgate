@@ -57,12 +57,30 @@ impl<'a> Lane<'a> {
         let mut out = Out::at(&place(self.at));
         out.list(&["paths"], &boundary.paths);
         out.list(&["uses"], &boundary.uses);
+        self.check_top_keys(model, boundary);
+        model.out.node(&["boundary", self.name], out.node);
+    }
+
+    fn check_top_keys(&self, model: &mut Model<'_>, boundary: &Boundary) {
+        let is_rust = self.language.map(|at| at.value) == Some(Language::Rust);
         if let Some(platform) = &boundary.platform
-            && self.language.map(|at| at.value) != Some(Language::Rust)
+            && !is_rust
         {
             model.fault(platform, "only Rust has a `platform`");
         }
-        model.out.node(&["boundary", self.name], out.node);
+        if let Some(target_dir) = &boundary.target_dir
+            && !is_rust
+        {
+            model.fault(target_dir, "only Rust has `target-dir`");
+        }
+        if let Some(root) = &boundary.root
+            && self.language.is_none()
+        {
+            model.fault(
+                &place(root),
+                "needs the `language` of the boundary; else set `root` on `custom`",
+            );
+        }
     }
 }
 

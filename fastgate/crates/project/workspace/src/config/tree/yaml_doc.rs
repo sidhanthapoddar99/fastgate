@@ -72,35 +72,9 @@ fn top_of(file: &Path) -> Source {
     }
 }
 
+#[cfg(test)]
 pub(in crate::config) fn parse(text: &str, file: &Path) -> Result<Node> {
-    let mut reader = Reader {
-        file,
-        text,
-        parser: Parser::new_from_str(text),
-        keeps_text: false,
-    };
-    reader.next()?; // StreamStart
-    let (start, at) = reader.next()?;
-    if !matches!(start, Event::DocumentStart(_)) {
-        return Err(fault(&at, "expected one YAML resource mapping"));
-    }
-    let first = reader.next()?;
-    let node = reader.node(first, 0)?;
-    if node.table().is_none() {
-        return Err(fault(
-            &node.source,
-            "expected a YAML mapping of resource settings",
-        ));
-    }
-    reader.next()?; // DocumentEnd
-    let (end, at) = reader.next()?;
-    if !matches!(end, Event::StreamEnd) {
-        return Err(fault(
-            &at,
-            "expected only one YAML document per resource file",
-        ));
-    }
-    Ok(node)
+    parse_file(text, file)
 }
 
 /// The other cause of a colon where none can stand.

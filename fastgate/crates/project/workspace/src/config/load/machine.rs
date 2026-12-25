@@ -70,7 +70,12 @@ pub(super) fn read(
     };
     let other = home.filter(|home| !is_home(home));
     let reserve = other.map(|home| form::read_home(home, Wanted::Reserve, found));
-    let mut chosen = form::read_home(&folder.path, Wanted::All, found);
+    let wanted = if other.is_some() {
+        Wanted::Settings
+    } else {
+        Wanted::All
+    };
+    let mut chosen = form::read_home(&folder.path, wanted, found);
     if let Some(reserve) = reserve {
         chosen.layers.splice(0..0, reserve.layers);
     }

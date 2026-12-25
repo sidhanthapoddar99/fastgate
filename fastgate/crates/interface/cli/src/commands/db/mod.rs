@@ -132,8 +132,8 @@ fn command() -> Command {
                 .long_about(
                     "Drop the copies of every recorded run whose processes have all ended, and forget \
                      those runs. A copy whose run still runs, or whose run is not recorded, is kept and \
-                     listed. Then stop each server no run holds that sat idle past `[db] idle-stop-minutes` \
-                     of the global config when every database carries the broker’s ownership marker. \
+                     listed. Then stop each idle server no run holds when every database carries the \
+                     broker’s ownership marker. \
                      Unrecorded containers are removed only when they never started.",
                 )
                 .arg(Arg::new("stop").long("stop").action(ArgAction::SetTrue).help("Stop every server no run holds now, however recently used")),

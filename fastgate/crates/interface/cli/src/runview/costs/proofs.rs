@@ -33,6 +33,12 @@ pub(crate) fn leaves(config: &Config, picked: &Picked, filter: Option<&Filter>) 
                 continue;
             };
             let name = leaf.id.run_name();
+            let mut needs = leaf.prepares.clone();
+            for recipe in config.recipes.needed([target.as_str(), name]) {
+                if !needs.iter().any(|seen| seen == recipe) {
+                    needs.push(recipe.to_owned());
+                }
+            }
             found.push(Leaf {
                 target: target.clone(),
                 part: part.map(str::to_owned),
@@ -44,7 +50,7 @@ pub(crate) fn leaves(config: &Config, picked: &Picked, filter: Option<&Filter>) 
                         _ => None,
                     },
                 },
-                needs: leaf.prepares.clone(),
+                needs,
             });
         }
     }

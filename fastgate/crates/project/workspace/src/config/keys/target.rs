@@ -258,6 +258,10 @@ definitions! {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub configure_looks: Vec<Sourced<String>>,
+    /// Plain paths where the check only looks whether something is there, not its content.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub looks: Vec<Sourced<String>>,
     /// For CMake: share compiled C and C++ files between the project's worktrees through
     /// fastgate's own store. Defaults to true. A compiler launcher of the project's own always
     /// wins.

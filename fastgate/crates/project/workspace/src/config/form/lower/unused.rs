@@ -42,22 +42,43 @@ fn limits(model: &mut Model<'_>) {
 
 /// The recipes and services that a boundary names for its tests.
 fn names(model: &mut Model<'_>) {
+    use crate::config::form::keys::boundary::Switch;
     let form = model.form;
     for boundary in form.boundaries.values().map(|at| &at.value) {
+        let has_tests = boundary.language.is_some()
+            && match boundary.test.as_ref().map(|t| &t.value) {
+                None | Some(Switch::Switch(true)) => true,
+                Some(Switch::Switch(false)) => false,
+                Some(Switch::Table(groups)) => !groups.is_empty(),
+            };
+        let mut bad_recipe = false;
         for at in &boundary.recipes {
             let name = at.value.as_str();
             if form.recipes.contains_key(name) || model.blocks.contains_key(name) {
                 continue;
             }
+            bad_recipe = true;
             let why = unknown(form, &model.blocks, name);
             model.fault(at, why);
         }
+        if !has_tests && !bad_recipe && let Some(first) = boundary.recipes.first() {
+            let why =
+                "`recipes` on a boundary applies to its `test` groups, and this boundary has none";
+            model.fault(first, why);
+        }
+        let mut bad_resource = false;
         for at in &boundary.resources {
             if let Ok((name, _)) = at.value.parts()
                 && let Err(why) = resource::behind(&form.resources, name)
             {
+                bad_resource = true;
                 model.fault(at, why);
             }
+        }
+        if !has_tests && !bad_resource && let Some(first) = boundary.resources.first() {
+            let why =
+                "`resources` on a boundary applies to its `test` groups, and this boundary has none";
+            model.fault(first, why);
         }
     }
 }

@@ -4,6 +4,7 @@
 
 mod counted;
 mod home;
+mod links;
 mod over;
 mod spots;
 mod whose;
@@ -206,6 +207,7 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
         let stray = Diagnostic::error(&codes::config::UNKNOWN_KEY, why);
         found.faults.push(stray.at(Location::file(shown)));
     }
+    links::check_folders(root, found);
     let mut levels = Levels {
         project: Node::empty_table(),
         local: Node::empty_table(),
@@ -214,6 +216,9 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
     };
     for file in &listed.files {
         found.files.insert(file.path.clone(), ConfigFile::Required);
+        if !links::is_plain_file(root, &file.path, found) {
+            continue;
+        }
         let Some(text) = found.read_file(&file.path) else {
             continue;
         };
@@ -234,17 +239,23 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
     Ok(levels)
 }
 
-/// Two boundaries whose names differ only in case are one file on some computers.
+/// Two files whose names differ only in case are one file on some computers.
 fn twice(levels: &Levels, found: &mut Found) {
-    let mut seen: Vec<(String, &Source, &String)> = Vec::new();
-    for (name, node) in typed::named(&levels.project, files::Shelf::Boundaries) {
-        let plain = name.to_lowercase();
-        if let Some((_, first, other)) = seen.iter().find(|(held, ..)| *held == plain) {
-            let why = format!("boundary `{name}` has the name of `{other}`, which is in {first}");
-            let fault = Diagnostic::error(&codes::config::BAD_NAME, why);
-            found.faults.push(node.source.place(fault, name));
+    for (shelf, label) in [
+        (files::Shelf::Boundaries, "boundary"),
+        (files::Shelf::Resources, "resource file"),
+        (files::Shelf::Recipes, "recipe"),
+    ] {
+        let mut seen: Vec<(String, &Source, &String)> = Vec::new();
+        for (name, node) in typed::named(&levels.project, shelf) {
+            let plain = name.to_lowercase();
+            if let Some((_, first, other)) = seen.iter().find(|(held, ..)| *held == plain) {
+                let why = format!("{label} `{name}` has the name of `{other}`, which is in {first}");
+                let fault = Diagnostic::error(&codes::config::BAD_NAME, why);
+                found.faults.push(node.source.place(fault, name));
+            }
+            seen.push((plain, &node.source, name));
         }
-        seen.push((plain, &node.source, name));
     }
 }
 

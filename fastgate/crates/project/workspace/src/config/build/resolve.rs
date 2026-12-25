@@ -234,6 +234,14 @@ pub fn resolve(
             fresh_results.insert(name.clone());
         }
         check_target(name, target, &mut faults);
+        for path in &target.value.looks {
+            if path.value.contains(['*', '?', '[', ']', '{', '}']) {
+                faults.push(path.diagnostic(
+                    &codes::config::BAD_VALUE,
+                    "this is a glob; `looks` names plain paths",
+                ));
+            }
+        }
         check_lease_env(&target.value.env, &mut faults);
         super::resources::target(file, &target.value, &mut faults);
         let mut t = target_of(target, &mut faults);
