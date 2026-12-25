@@ -108,6 +108,7 @@ A recipe that needs a database while it runs starts one itself, because a recipe
 
 - **Two ways are two blocks.** When a dev and a release build write to two folders, write two blocks.
 - **Two blocks that write the same file are an error**, and so is a recipe and a service that touch the same file when one of them writes it. Neither waits for the other, so make the file in one of them.
+- **A check starts as soon as the recipes that it names have ended**, and one that names none starts at once, beside them. So name the recipe in every check that opens one of its files, also when that check found the file by luck so far.
 - **Lint and format wait for no recipe**, so commit a generated file that they need, or leave it out with `except`.
 - **A block does not see your shell**, only `PATH`, `HOME` and a few more, and its own `env` (`02_config.md` § The variables that a check sees).
 - **Another worktree makes its own files.** fastgate keeps no copy of them.

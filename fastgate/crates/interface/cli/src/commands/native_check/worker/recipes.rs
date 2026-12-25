@@ -48,6 +48,7 @@ pub(super) fn make(
         redactor: &run_redactor(&loaded.config, None),
         fresh: loaded.config.reuse == Reuse::Nothing,
         stopped: &|| false,
+        threads: lease.threads(),
     };
     let made = kitchen.make(names, &|_, _| {})?;
     let blocked = jobs.iter().filter_map(|job| {

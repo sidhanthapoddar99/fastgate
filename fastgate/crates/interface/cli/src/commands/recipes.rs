@@ -8,10 +8,11 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_exec::process::capture::Session;
 use fastgate_queue::Lease;
 use fastgate_run::process::redact::Redactor;
-use fastgate_run::recipes::{Blocked, Blocks, Making, Moment, Tells};
+use fastgate_run::recipes::{Blocked, Blocks, Making, Moment, Tells, Told, awaited};
 use fastgate_run::session::StepReport;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the blocks run, and for which run.
@@ -26,6 +27,38 @@ pub(in crate::commands) struct Kitchen<'a> {
     /// Whether the run reuses nothing, so each block runs once more.
     pub(in crate::commands) fresh: bool,
     pub(in crate::commands) stopped: &'a (dyn Fn() -> bool + Sync),
+    /// How many blocks may run at once, and what their commands are told that they may take.
+    pub(in crate::commands) threads: u32,
+}
+
+/// The blocks that must run, each with the reason, and the look that found them.
+#[derive(Default)]
+pub(in crate::commands) struct Due {
+    blocks: BTreeMap<String, String>,
+    moment: Moment,
+}
+
+impl Due {
+    pub(in crate::commands) fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    pub(in crate::commands) fn count(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// The blocks that must end before each of `targets` of the project starts, for those that wait
+    /// for any. When Git cannot say what it ignores, a target rather waits.
+    pub(in crate::commands) fn awaited<'t>(
+        &self,
+        (loaded, repo): (&Loaded, &Repo),
+        targets: impl IntoIterator<Item = &'t str>,
+    ) -> BTreeMap<String, BTreeSet<String>> {
+        let ignored = |paths: &BTreeSet<String>| repo.ignored_among(paths).unwrap_or_default();
+        awaited(loaded, &self.blocks, targets, |paths| {
+            ignored(paths).into_iter().collect()
+        })
+    }
 }
 
 /// What became of the blocks behind some targets.
@@ -46,12 +79,73 @@ impl Kitchen<'_> {
         targets: impl IntoIterator<Item = &'t str>,
         tells: Tells<'_>,
     ) -> Result<Made, Failure> {
-        let recipes = &self.loaded.config.recipes;
-        let mut targets: Vec<&str> = targets.into_iter().collect();
-        targets.retain(|target| !recipes.of(target).is_empty());
+        let targets = self.behind(targets);
         if targets.is_empty() {
             return Ok(Made::default());
         }
+        self.with_blocks(|blocks| {
+            let mut due = self.due(blocks, &targets);
+            let steps = self.run(blocks, &mut due, tells)?;
+            let blocked = targets.iter().filter_map(|target| {
+                let blocked = blocks.blocked(target, &due.moment)?;
+                Some(((*target).to_owned(), blocked))
+            });
+            Ok(Made {
+                blocked: blocked.collect(),
+                files: targets
+                    .iter()
+                    .map(|target| {
+                        let files = blocks.made_for(target, &due.moment);
+                        ((*target).to_owned(), files)
+                    })
+                    .collect(),
+                steps,
+            })
+        })
+    }
+
+    /// The blocks behind `targets` that must run. Nothing starts.
+    pub(in crate::commands) fn look<'t>(
+        &self,
+        targets: impl IntoIterator<Item = &'t str>,
+    ) -> Result<Due, Failure> {
+        let targets = self.behind(targets);
+        if targets.is_empty() {
+            return Ok(Due::default());
+        }
+        self.with_blocks(|blocks| Ok(self.due(blocks, &targets)))
+    }
+
+    /// Runs the blocks that a look found, and says how each ended.
+    pub(in crate::commands) fn cook(
+        &self,
+        mut due: Due,
+        tells: Tells<'_>,
+    ) -> Result<Vec<StepReport>, Failure> {
+        self.with_blocks(|blocks| self.run(blocks, &mut due, tells))
+    }
+
+    /// Those of `targets` that name a block.
+    fn behind<'t>(&self, targets: impl IntoIterator<Item = &'t str>) -> Vec<&'t str> {
+        let recipes = &self.loaded.config.recipes;
+        let targets = targets.into_iter();
+        targets
+            .filter(|target| !recipes.of(target).is_empty())
+            .collect()
+    }
+
+    fn due(&self, blocks: &Blocks<'_>, targets: &[&str]) -> Due {
+        let moment = Moment::default();
+        Due {
+            blocks: blocks.due(targets.iter().copied(), (self.fresh, &moment)),
+            moment,
+        }
+    }
+
+    fn with_blocks<T>(
+        &self,
+        work: impl FnOnce(&Blocks<'_>) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         let _span = fastgate_base::trace::span("recipes");
         let running = crate::languages::Running {
             shared: None,
@@ -67,33 +161,19 @@ impl Kitchen<'_> {
             let store = (self.home, self.project);
             let blocks = Blocks::open(self.loaded, store, languages)
                 .ok_or_else(|| fault("fastgate's home cannot keep what the recipes made"))?;
-            let mut moment = Moment::default();
-            let due = blocks.due(targets.iter().copied(), (self.fresh, &moment));
-            let steps = match due.is_empty() {
-                true => Vec::new(),
-                false => self.run(&blocks, &targets, (tells, &mut moment))?,
-            };
-            let blocked = targets.iter().filter_map(|target| {
-                let blocked = blocks.blocked(target, &moment)?;
-                Some(((*target).to_owned(), blocked))
-            });
-            Ok(Made {
-                blocked: blocked.collect(),
-                files: targets
-                    .iter()
-                    .map(|target| ((*target).to_owned(), blocks.made_for(target, &moment)))
-                    .collect(),
-                steps,
-            })
+            work(&blocks)
         })
     }
 
     fn run(
         &self,
         blocks: &Blocks<'_>,
-        targets: &[&str],
-        look: (Tells<'_>, &mut Moment),
+        due: &mut Due,
+        tells: Tells<'_>,
     ) -> Result<Vec<StepReport>, Failure> {
+        if due.is_empty() {
+            return Ok(Vec::new());
+        }
         let parent = worker_unit(self.lease)?;
         let register = |path: &std::path::Path| {
             let registered = self.lease.register_scratch(path);
@@ -111,18 +191,17 @@ impl Kitchen<'_> {
         };
         let dir = self.dir.or(own.as_ref()).expect("one of the two");
         let check = self.lease.work_check_telling(|| (self.stopped)(), |_| {});
-        let env = self.lease.env();
         let making = Making {
             session: &session,
             check: &check,
             dir,
             redactor: self.redactor,
-            env: &env,
-            width: self.lease.threads() as usize,
+            env: &self.lease.env_on(self.threads),
+            width: self.threads as usize,
             fresh: self.fresh,
             stopped: self.stopped,
         };
-        Ok(blocks.make(targets, &making, look))
+        Ok(blocks.make(&due.blocks, &making, (tells, &mut due.moment)))
     }
 }
 
@@ -138,4 +217,14 @@ pub(super) fn always<'t>(
     let told = needed.filter_map(|name| Some((name, recipes.blocks[name].always()?)));
     told.map(|(name, why)| format!("the recipe `{name}` runs each time a check needs it: {why}"))
         .collect()
+}
+
+/// What a person sees of a block: `None` for its start, else whether it ended well. One that did not
+/// run shows nothing.
+pub(super) fn shown(told: Told) -> Option<Option<bool>> {
+    match told {
+        Told::Starts => Some(None),
+        Told::Ends { good } => Some(Some(good)),
+        Told::Stays => None,
+    }
 }

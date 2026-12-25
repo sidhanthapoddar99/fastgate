@@ -21,9 +21,10 @@ use std::path::Path;
 pub(super) type Completed = (Prepared, Vec<Value>, reports::Said);
 pub(super) type Done = Result<Completed, Failure>;
 
-/// Whether the leaf `id` may not start while the shared steps of `batch` run: it needs one of them.
+/// Whether the leaf `id` may not start while the shared steps or the recipes of `batch` run: it
+/// needs one of them.
 pub(super) fn waits_for_steps(config: &Config, batch: &Batch, id: &JobId) -> bool {
-    batch.preparing.is_some() && needs_steps(config, id)
+    batch.recipes.holds(id) || (batch.preparing.is_some() && needs_steps(config, id))
 }
 
 /// Whether the leaf `id` needs a step, through its target or its part.

@@ -835,10 +835,14 @@ impl Started<'_> {
             redactor: &redactor,
             fresh: self.fresh,
             stopped: &|| false,
+            threads: self.machine.lease().threads(),
         };
         let progress = std::cell::RefCell::new(progress);
         let targets = work.picked.targets.iter().map(String::as_str);
-        let made = kitchen.make(targets, &|name, passed| {
+        let made = kitchen.make(targets, &|name, told| {
+            let Some(passed) = super::recipes::shown(told) else {
+                return;
+            };
             progress
                 .borrow_mut()
                 .event(fastgate_run::driver::Event::Step(name, passed));
