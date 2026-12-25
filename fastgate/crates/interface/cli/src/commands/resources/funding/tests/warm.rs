@@ -89,7 +89,7 @@ fn warm_copy_capacity_is_whole_batches_within_one_run() {
     assert!(session.claim(&loaded, &jobs[2]).is_err());
     let ask = request(&loaded, &queue, "batch", &["a", "b", "c"]);
     let slot = ask.ask.slots.values().next().unwrap();
-    assert_eq!((slot.count, slot.capacity, slot.per_thread), (4, 5, false));
+    assert_eq!((slot.count, slot.capacity), (4, 5));
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn warm_run_sharing_claims_only_one_copy_for_all_consumers() {
     let (_dir, loaded, queue) = fixture("run", 1, 3);
     let ask = request(&loaded, &queue, "all", &["a", "b", "c"]);
     let slot = ask.ask.slots.values().next().expect("shared run copy");
-    assert_eq!((slot.count, slot.capacity, slot.per_thread), (1, 3, false));
+    assert_eq!((slot.count, slot.capacity), (1, 3));
 }
 
 #[test]

@@ -51,7 +51,6 @@ fn titles(name: &str) -> Option<(&'static str, &'static str)> {
         "pressure" => ("Hold new runs when memory is short", "memory watch"),
         "write-cap" => ("Hold a run to its write limit", "write limit"),
         "memory-cap" => ("Hold a run to its memory limit", "memory limit"),
-        "db-broker" => ("Test databases", "test databases"),
         _ => return None,
     })
 }
@@ -80,7 +79,6 @@ fn plain(c: &Capability) -> Option<&'static str> {
         }
         ("memory-cap", Switch::On) => "the system itself holds the limit",
         ("memory-cap", Switch::Off) => "nothing holds the limit on this system",
-        ("db-broker", Switch::Off) => "fastgate cannot do this on this system yet",
         _ => return None,
     })
 }

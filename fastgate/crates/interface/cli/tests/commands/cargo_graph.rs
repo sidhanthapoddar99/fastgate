@@ -4,7 +4,6 @@ use serde_json::Value;
 use std::fs;
 
 mod data_readers;
-mod database;
 mod scope;
 #[cfg(target_os = "linux")]
 mod stop;
@@ -134,10 +133,7 @@ fn json_with(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i3
 }
 
 fn workspace() -> Sample {
-    workspace_in(Sample::new())
-}
-
-fn workspace_in(sample: Sample) -> Sample {
+    let sample = Sample::new();
     let dir = sample.dir.path();
     write(dir, "fastgate.toml", &crate::common::bounded(CONFIG));
     write(dir, "Cargo.lock", LOCK);

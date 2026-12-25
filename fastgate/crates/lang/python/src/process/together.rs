@@ -139,9 +139,8 @@ impl<'a> Start<'a> {
         let ends = ready.ends.clone();
         let mut ran = Ran::default();
         ran.claims.clone_from(&ready.claims);
-        let copy = self.bench.workers.map(|w| &w.binding);
         let thread = scope.spawn(move || match self.beside {
-            true => ready.beside(launcher, folder, cwd, left, copy),
+            true => ready.beside(launcher, folder, cwd, left),
             false => ready.alone(launcher, left),
         });
         Child {

@@ -39,10 +39,6 @@ pub(crate) mod systemd {
             Err(super::super::ABSENT.to_owned())
         }
 
-        pub(crate) fn of_process(_: u32) -> Result<PathBuf, String> {
-            Err(super::super::ABSENT.to_owned())
-        }
-
         pub(crate) mod manager {
             pub(crate) fn available() -> bool {
                 false

@@ -91,7 +91,6 @@ fn traces(compiled: &Compiled, changes: &Changes) -> Result<Vec<PathTrace>, Vec<
         fate: Fate::OutsideRoot,
         also_owned: Vec::new(),
         readers: Vec::new(),
-        databases: Vec::new(),
         shadowed: Vec::new(),
     }));
     Ok(traces)
@@ -154,10 +153,6 @@ pub fn trace(
         .readers(path)
         .map(|(name, p)| (name.to_string(), p.clone()))
         .collect();
-    let databases = compiled
-        .database_readers(path)
-        .map(|(name, database, p)| (name.to_owned(), database.to_owned(), p.clone()))
-        .collect();
     let hits = compiled.rules().hits(path);
     let deciding = deciding(compiled, &hits, path, tracking);
     let first = deciding.first().copied();
@@ -192,7 +187,6 @@ pub fn trace(
         fate: outcome,
         also_owned,
         readers,
-        databases,
         shadowed,
     })
 }
@@ -289,9 +283,6 @@ fn pick(model: &Model, traces: &[PathTrace]) -> Picked {
     let mut reaches: HashMap<&str, Reach> = HashMap::new();
     for t in traces {
         let mut found = read_reasons(model, t);
-        // A database path selects its targets and reaches nothing else, so it widens no other
-        // target's narrowing, as a path that only an unrelated target reaches would.
-        found.extend(t.database_reasons());
         let mut names: Vec<String> = test_readers(model, t).map(|(n, _)| n.clone()).collect();
         let first = match &t.fate {
             Fate::Owned { rule, owner } => Some((rule, owner)),

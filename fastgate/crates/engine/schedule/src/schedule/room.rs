@@ -169,8 +169,8 @@ impl Room {
         self.budget.threads
     }
 
-    /// The most threads `t` could hold with nothing else running: its own most, the budget, the
-    /// strictest caps on its project and checkout, and every per-thread slot it claims.
+    /// The most threads `t` could hold with nothing else running: its own most, the budget and the
+    /// strictest caps on its project and checkout.
     pub(super) fn reachable(&self, t: &Ticket) -> u32 {
         let project = self.projects.get(&t.who.project);
         let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
@@ -180,11 +180,9 @@ impl Room {
             .map(|share| share.cap)
             .fold(t.cap.strictest(t.checkout_cap), Cap::strictest)
             .resolved(&self.budget);
-        let slots = t.ask.slots.values().filter(|s| s.per_thread);
         [t.ask.threads_max, self.budget.threads]
             .into_iter()
             .chain(cap.threads)
-            .chain(slots.map(|s| s.capacity / s.count.max(1)))
             .min()
             .unwrap_or(0)
     }
@@ -286,22 +284,21 @@ impl Room {
     }
 
     fn fit_claims(&self, t: &Ticket, threads: i64) -> Result<u32, Reason> {
-        let threads = threads.min(self.share_fits(t)?);
-        let threads = self.slot_threads(t, threads.min(i64::from(t.ask.threads_max)))?;
+        let threads = threads
+            .min(self.share_fits(t)?)
+            .min(i64::from(t.ask.threads_max));
         self.claims_fit(t)?;
         Ok(threads as u32)
     }
 
     /// Whether `t` could start were every thread and byte of the budget free, with its project's
-    /// share, its slots and its claims as they are now. Only such a run gains from the runs after
-    /// it being held back: holding them back frees shared room, and nothing else.
+    /// share and its claims as they are now. Only such a run gains from the runs after it being
+    /// held back: holding them back frees shared room, and nothing else.
     pub(super) fn could_start_freed(&self, t: &Ticket) -> bool {
-        let min = i64::from(t.ask.threads_min);
         self.attainable(t)
-            && self.share_fits(t).is_ok_and(|n| n >= min)
             && self
-                .slot_threads(t, i64::from(t.ask.threads_max))
-                .is_ok_and(|n| n >= min)
+                .share_fits(t)
+                .is_ok_and(|n| n >= i64::from(t.ask.threads_min))
             && self.claims_fit(t).is_ok()
     }
 
@@ -353,23 +350,6 @@ impl Room {
         Ok(threads)
     }
 
-    /// `threads`, shrunk so every per-thread slot `t` claims has room for them, or why it waits.
-    fn slot_threads(&self, t: &Ticket, mut threads: i64) -> Result<i64, Reason> {
-        for (name, slot) in t.ask.slots.iter().filter(|(_, s)| s.per_thread) {
-            let free = self.slot_free(name, slot);
-            let fit = free / i64::from(slot.count.max(1));
-            if fit < i64::from(t.ask.threads_min) {
-                return Err(Reason::Slot {
-                    name: name.clone(),
-                    need: slot.taken(t.ask.threads_min),
-                    free: free.max(0) as u32,
-                });
-            }
-            threads = threads.min(fit);
-        }
-        Ok(threads)
-    }
-
     /// What is free of the slot `name`, by the smallest capacity any run declared.
     fn slot_free(&self, name: &str, slot: &crate::model::Slot) -> i64 {
         let (used, cap) = self.slots.get(name).copied().unwrap_or((0, i64::MAX));
@@ -378,7 +358,7 @@ impl Room {
 
     /// The named slots and locks `t` claims.
     fn claims_fit(&self, t: &Ticket) -> Result<(), Reason> {
-        for (name, slot) in t.ask.slots.iter().filter(|(_, s)| !s.per_thread) {
+        for (name, slot) in &t.ask.slots {
             let free = self.slot_free(name, slot);
             if free < i64::from(slot.count) {
                 return Err(Reason::Slot {
@@ -442,11 +422,7 @@ impl Room {
                 .or_default()
                 .charge(t, threads, memory);
         }
-        for (name, slot) in &t.ask.slots {
-            let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));
-            s.0 += i64::from(slot.taken(threads as u32));
-            s.1 = s.1.min(i64::from(slot.capacity));
-        }
+        self.hold_slots(t);
         if let Some(builds) = &t.builds {
             let builder = self.building.entry(builds.folder.clone());
             builder.or_insert_with(|| t.run.clone());
@@ -479,11 +455,12 @@ impl Room {
         }
     }
 
-    /// Keeps the slots a starved run asks for, at its least threads, from the runs after it.
+    /// Takes the slots `t` asks for out of the room, for its grant or to keep them for a starved run
+    /// from the runs after it.
     pub(super) fn hold_slots(&mut self, t: &Ticket) {
         for (name, slot) in &t.ask.slots {
             let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));
-            s.0 += i64::from(slot.taken(t.ask.threads_min));
+            s.0 += i64::from(slot.count);
             s.1 = s.1.min(i64::from(slot.capacity));
         }
     }

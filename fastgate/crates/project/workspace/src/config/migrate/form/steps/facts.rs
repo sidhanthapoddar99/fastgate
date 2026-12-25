@@ -9,6 +9,7 @@ use crate::config::form::facts::Facts as Tree;
 use crate::config::keys::project::ProjectFile;
 use crate::config::keys::target::TargetDef;
 use crate::config::load::Loaded;
+use crate::config::migrate::form::databases::Databases;
 use crate::config::migrate::form::old::Before;
 use crate::config::migrate::form::plan::cover::folder;
 use crate::config::migrate::form::plan::role::{Role, role};
@@ -23,8 +24,9 @@ pub(super) fn changes(
     new: &Loaded,
     name: &str,
 ) -> Vec<Change> {
-    let one = Facts::of((&before.project, &before.config), old, (before, tree));
-    let other = Facts::of((&new.project, &new.config), name, (before, tree));
+    let own = Some(&before.databases);
+    let one = Facts::of((&before.project, &before.config, own), old, (before, tree));
+    let other = Facts::of((&new.project, &new.config, None), name, (before, tree));
     let (Some(mut one), Some(mut other)) = (one, other) else {
         return Vec::new();
     };
@@ -47,6 +49,9 @@ pub(super) fn flags(def: &TargetDef) -> BTreeSet<String> {
         .collect()
 }
 
+/// One of the two configs. Only the old one has databases.
+type Side<'a> = (&'a ProjectFile, &'a Config, Option<&'a Databases>);
+
 #[derive(Default)]
 struct Facts {
     said: BTreeMap<&'static str, String>,
@@ -60,12 +65,8 @@ struct Facts {
 }
 
 impl Facts {
-    fn of(
-        side: (&ProjectFile, &Config),
-        name: &str,
-        (before, tree): (&Before, &Tree<'_>),
-    ) -> Option<Self> {
-        let (project, config) = side;
+    fn of(side: Side<'_>, name: &str, (before, tree): (&Before, &Tree<'_>)) -> Option<Self> {
+        let (project, config, databases) = side;
         let def = &project.target.get(name)?.value;
         if let Some(parts) = &def.parts {
             // One check for each folder: together they do what the old one did.
@@ -96,14 +97,13 @@ impl Facts {
             facts.run(run);
             facts.recipes(config, (name, run));
         }
-        let tables = def.database.iter();
-        let tables = tables.filter_map(|name| project.database.get(&name.value));
-        let tables = tables.flat_map(|table| table.value.env.keys().cloned());
+        let tables = databases.into_iter().flat_map(|all| all.exports(name));
         let services = def.resources.iter().flatten();
         let services = services.filter_map(|name| project.resource.get(&name.value));
         let exports = services.flat_map(|found| &found.value.service);
         let exports = exports.flat_map(|service| &service.export);
         facts.served = tables
+            .cloned()
             .chain(exports.map(|name| name.value.clone()))
             .collect();
         Some(facts)

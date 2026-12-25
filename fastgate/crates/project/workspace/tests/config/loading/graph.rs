@@ -64,44 +64,6 @@ needs = ['shared']
 }
 
 #[test]
-fn a_step_runs_before_a_run_it_needs_or_its_parts_parent_needs_and_no_other() {
-    let config = load(
-        r#"
-[step.shared]
-command = ['true']
-[boundary.lane]
-paths=['**']
-[target.parent]
-boundary = 'lane'
-runner = 'parts'
-parts = ['part']
-needs = ['shared']
-[target.part]
-boundary = 'lane'
-runner = 'command'
-selection = 'opt-in'
-command = ['true']
-[target.own]
-boundary = 'lane'
-runner = 'command'
-command = ['true']
-needs = ['shared']
-[target.plain]
-boundary = 'lane'
-runner = 'command'
-command = ['true']
-"#,
-    )
-    .expect("valid graph")
-    .config;
-    let stepped = |name| config.graph.a_step_runs_before(name);
-    assert!(stepped("part"), "its parent's step runs before it");
-    assert!(stepped("own"), "its own step runs before it");
-    assert!(!stepped("plain"));
-    assert!(!stepped("parent"), "a parts target runs nothing itself");
-}
-
-#[test]
 fn unknown_preparation_and_cyclic_parts_keep_their_config_locations() {
     let diags = load(
         r#"

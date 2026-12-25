@@ -29,10 +29,6 @@ pub(crate) fn reason(r: &Reason) -> String {
     };
     match &r.why {
         Why::Reads { pattern } => format!("{path}: read by the check (`{}`)", pattern.glob),
-        Why::Database { database, pattern } => format!(
-            "{path}: builds or serves the test database `{database}` (`{}`)",
-            pattern.glob
-        ),
         Why::Owner {
             rule: rr,
             owner,
@@ -210,13 +206,6 @@ pub(crate) fn trace(t: &PathTrace) -> String {
     }
     for (name, p) in &t.readers {
         let _ = writeln!(out, "  read by {name} (`{}`)", p.glob);
-    }
-    for (name, database, p) in &t.databases {
-        let _ = writeln!(
-            out,
-            "  builds or serves the database `{database}` of {name} (`{}`)",
-            p.glob
-        );
     }
     out
 }

@@ -1,6 +1,6 @@
 use super::{Outcome, ran, report, watchable};
 use crate::frame::emit;
-use fastgate_diag::{Diagnostic, codes::db};
+use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_run::verdict_cache::Audit;
 use serde_json::json;
 
@@ -114,7 +114,7 @@ fn cleanup_warns_without_exposing_secrets_or_changing_a_passed_verdict() {
     let inner = json!({"exit_code": 3, "targets": [{"status": "passed"}]});
     for json in [true, false] {
         let (_dir, loaded) = project();
-        let cleanup = Diagnostic::error(&db::BAD_STATE, "could not retire private-fixture-value")
+        let cleanup = Diagnostic::error(&COMMAND_NOT_RUN, "could not retire private-fixture-value")
             .note("private-fixture-value still charged");
         let outcome = Outcome::supervised(emit::Printed::new(3, inner.to_string(), String::new()))
             .diagnostic(cleanup);

@@ -97,5 +97,4 @@ const WAITS: &str = "\
     A target's time is without what it waited for others and ran nothing itself, such as a build of \
     the run that serves it too, a test slot or memory. fastgate records that since 0.7.1, so the \
     time of an older run can hold such waits. A difference that `can be a wait` is no proof that \
-    the target changed: some runs of the slower side do not say what they waited, or their waits \
-    for the test database, which other runs held, are long enough to make it.";
+    the target changed: some runs of the slower side do not say what they waited.";

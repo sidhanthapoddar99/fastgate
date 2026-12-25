@@ -1,6 +1,6 @@
 //! The least memory a run with containers starts on.
 use super::Budget;
-use crate::commands::db::workers::require_room;
+use crate::commands::resources::pools::require_room;
 use fastgate_base::RunId;
 use fastgate_queue::history::{Measured, MeasuredRun, WorkloadHistory};
 use fastgate_queue::launch::Interrupt;

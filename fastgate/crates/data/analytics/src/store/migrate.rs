@@ -205,7 +205,8 @@ pub const MIGRATIONS: &[Migration] = &[
 ];
 
 /// Step 21 keeps what each target waited for others inside its wall time. NULL, as in every row an
-/// older fastgate wrote: nobody recorded it.
+/// older fastgate wrote: nobody recorded it. A step never changes once a home can have it, so this
+/// one still makes `broker_wait_ns`, which nothing reads.
 const WAITS: &str = "
 ALTER TABLE command_target ADD COLUMN others_wait_ns INTEGER;
 ALTER TABLE command_target ADD COLUMN broker_wait_ns INTEGER;

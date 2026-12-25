@@ -93,7 +93,6 @@ fn target(name: &str, start: u64, end: u64) -> TargetCost {
         peak_bytes: Some(1 << 20),
         waits: Waits {
             others: Some(Duration::ZERO),
-            broker: Some(Duration::ZERO),
         },
         held: Held::default(),
         why_ran: None,
@@ -123,12 +122,11 @@ fn older(mut run: Command) -> Command {
 }
 
 /// The run with a target that took so many seconds longer, because it waited for others so long.
-fn waited(mut run: Command, others: u64, broker: u64) -> Command {
+fn waited(mut run: Command, others: u64) -> Command {
     let target = &mut run.targets[0];
-    target.wall += secs(others + broker);
+    target.wall += secs(others);
     target.waits = Waits {
         others: Some(secs(others)),
-        broker: Some(secs(broker)),
     };
     run
 }

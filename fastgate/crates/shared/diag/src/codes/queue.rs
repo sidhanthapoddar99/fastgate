@@ -168,16 +168,6 @@ run ends.",
     next: Some("fastgate queue"),
 };
 
-pub const BAD_POOL: Code = Code {
-    id: "FG8017",
-    exit: ExitClass::Usage,
-    title: "a connection pool's name or count is malformed",
-    explain: "A run claims database connections from a pool named by its server's identity, which \
-must be letters, digits and `._:-`, because the grant is listed in `FASTGATE_LEASE_SLOTS` as \
-`name=count` joined by commas. A run claims at least one connection per thread.",
-    next: Some("fastgate queue"),
-};
-
 pub const BAD_ASK: Code = Code {
     id: "FG8018",
     exit: ExitClass::Usage,
@@ -356,6 +346,18 @@ use less.",
     next: Some("fastgate queue"),
 };
 
+pub const LEFT_FOR_ANOTHER_HOME: Code = Code {
+    id: "FG8040",
+    exit: ExitClass::CouldNotRun,
+    title: "a run left a service that belongs to another fastgate home",
+    explain: "Something in the run started a service with another `FASTGATE_HOME`, such as a test \
+that calls fastgate itself, and the service was still there when the run ended. Only the home that \
+started a service can check it and end it, so this run did not touch it. Its memory stays charged, \
+so other runs have that much less until it is gone. `fastgate resources status` names each such \
+service with its home and the command that ends it.",
+    next: Some("fastgate resources status"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -372,7 +374,6 @@ pub const ALL: &[&Code] = &[
     &NO_BUDGET,
     &SIGNAL_FAILED,
     &RUN_IN_QUEUE,
-    &BAD_POOL,
     &BAD_ASK,
     &ASKS_MORE,
     &LEFT_BEHIND,
@@ -388,4 +389,5 @@ pub const ALL: &[&Code] = &[
     &DISK_FULL,
     &ASKED_ONCE_MORE,
     &FEWER_THREADS,
+    &LEFT_FOR_ANOTHER_HOME,
 ];

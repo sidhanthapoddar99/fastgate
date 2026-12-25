@@ -77,7 +77,7 @@ pub(crate) fn defer(
             project: project.clone(),
             root: loaded.root.clone(),
             rows,
-            configured: crate::commands::insights::configured(home, loaded),
+            configured: crate::commands::insights::configured(loaded),
         });
     }
 }
@@ -386,7 +386,6 @@ fn target_row(t: &TargetReport, stopped: Option<&Stopped>) -> TargetRow {
         wall: t.wall,
         waits: Waits {
             others: t.waits.others,
-            broker: t.waits.broker,
         },
         tests: test_times(&t.test_times),
         tool: t.tool.clone(),

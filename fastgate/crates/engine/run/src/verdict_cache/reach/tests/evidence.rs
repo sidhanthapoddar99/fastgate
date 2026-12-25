@@ -7,7 +7,7 @@ fn forwarded_options_still_select_tests_and_reach_services() {
         r#"{"scripts":{"verify":"vitest run","second":"ssh prod"}}"#,
     )]);
     let run = |arg| from(dir.path(), "", &["npm", "run", "verify", "--", arg]);
-    for arg in ["--changed=comparison", "--last-failed", "docker", "wrap-db"] {
+    for arg in ["--changed=comparison", "--last-failed", "docker"] {
         let why = run(arg).unwrap_err();
         assert!(why.contains(arg), "{why}");
     }
@@ -126,7 +126,7 @@ fn every_refusal_route_requires_an_inert_occurrence_to_suppress_it() {
     let dir = checkout(&[
         (
             "helper",
-            "ssh host; docker info; pytest --lf; wrap-db; git diff --name-only base",
+            "ssh host; docker info; pytest --lf; git diff --name-only base",
         ),
         (
             "call.ts",
@@ -164,7 +164,7 @@ fn every_refusal_route_requires_an_inert_occurrence_to_suppress_it() {
             )],
         )
     };
-    let vetoes = ["ssh", "docker", "--lf", "wrap-db", "git diff"];
+    let vetoes = ["ssh", "docker", "--lf", "git diff"];
     for args in [
         &["helper"][..],
         &["sh", "-c", "helper"],

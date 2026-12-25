@@ -79,9 +79,9 @@ fn command() -> Command {
              terminal, or with --json, it removes only with --yes. It refuses while a run holds or \
              waits for a share of this machine, or while a service that a resource prepared is \
              still up, because it would delete the only record of it. A project's own .fastgate/ \
-             folder stays, as do another fastgate on PATH, a test database container and a system \
-             file; the list says how to remove each. Windows cannot remove a running program, so \
-             there the list names it to delete afterwards.",
+             folder stays, as do another fastgate on PATH, a test database container that an older \
+             fastgate left and a system file; the list says how to remove each. Windows cannot \
+             remove a running program, so there the list names it to delete afterwards.",
         )
         .arg(
             Arg::new("yes")
@@ -187,7 +187,6 @@ fn sources() -> Result<Sources, Failure> {
         program: std::env::current_exe().ok(),
         path: std::env::var_os("PATH"),
         drop_in: fastgate_exec::capabilities::writes::installed_drop_in(),
-        containers: fastgate_db::cli::home_containers,
     })
 }
 

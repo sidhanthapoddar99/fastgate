@@ -23,7 +23,6 @@ fn borrower_with_count(store: &Store, name: &str, count: u64) -> Lease {
         model::Slot {
             count: 2,
             capacity: 3,
-            per_thread: false,
         },
     );
     let guard = store.admission().unwrap();

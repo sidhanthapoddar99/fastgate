@@ -1,6 +1,6 @@
 //! A run inside another run's lease. It takes no second share of threads and memory: one process
 //! tree with two shares could wait on itself. It may use no more than the enclosing run holds. The
-//! named slots and locks the enclosing run does not hold, such as a database server's connections,
+//! named slots and locks the enclosing run does not hold, such as the copies of a service,
 //! are claimed for it in the queue: a lease of no threads and no memory, which lives while the
 //! claiming process holds it or the enclosing run's slice holds a process, so it is released with
 //! the run.
@@ -72,8 +72,8 @@ impl Queue {
         let held: Vec<_> = std::iter::once(&outer.record().ticket.ask)
             .chain(&seen)
             .collect();
-        let missing = uncovered(&held, &req.ask, outer.threads())
-            .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
+        let missing =
+            uncovered(&held, &req.ask).map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
         let own_disk = self.disk_policy(&req.worktree)?;
         let needs_disk = needs_outputs(&outer, own_disk.as_ref());
         if missing.slots.is_empty() && missing.locks.is_empty() && !needs_disk {
@@ -82,8 +82,8 @@ impl Queue {
         }
         // Keep the full request in its ticket. Every planner subtracts the enclosing run's
         // latest claims under the same lock that publishes a new one.
-        let wanted = uncovered(&[], &req.ask, outer.threads())
-            .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
+        let wanted =
+            uncovered(&[], &req.ask).map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
         let request = claim_request(&outer, req.target, wanted);
         let lease = self.take(request, Some(parent.clone()), WaitFor(wait, None), waiting)?;
         let (_, file) = lease
@@ -221,7 +221,7 @@ pub(super) fn project_claim(mut ticket: Ticket, scan: &Scan) -> fastgate_diag::R
     let held: Vec<_> = std::iter::once(&outer.ticket.ask)
         .chain(parent_claims(scan, parent))
         .collect();
-    ticket.ask = uncovered(&held, &ticket.ask, outer.grant.threads).map_err(|e| {
+    ticket.ask = uncovered(&held, &ticket.ask).map_err(|e| {
         Diagnostic::error(
             &code::ASKS_MORE,
             format!(
@@ -321,25 +321,25 @@ mod tests {
 
     #[test]
     fn only_what_the_enclosing_run_lacks_is_claimed() {
-        let mut outer = ask();
+        let copies = |ask: &mut Ask, name: &str, count| {
+            let capacity = 50;
+            ask.slots.insert(name.into(), Slot { count, capacity });
+        };
+        let (mut outer, mut inner) = (ask(), ask());
         outer.locks.insert("schema".into(), LockMode::Shared);
-        let outer = outer.connections("pg-a", 2, 50).expect("pool");
-        let mut inner = ask().connections("pg-a", 1, 50).expect("pool");
-        inner = inner.connections("pg-b", 3, 50).expect("pool");
+        copies(&mut outer, "mail", 8);
+        copies(&mut inner, "mail", 4);
+        copies(&mut inner, "store", 12);
         inner.locks.insert("schema".into(), LockMode::Shared);
         inner.locks.insert("cache".into(), LockMode::Exclusive);
-        let claim = uncovered(&[&outer], &inner, 4).expect("a claim");
+        let claim = uncovered(&[&outer], &inner).expect("a claim");
         let names: Vec<&str> = claim.slots.keys().map(String::as_str).collect();
-        assert_eq!(names, ["db:pg-b"], "pg-a is covered: 4 of 8");
-        assert_eq!(
-            claim.slots["db:pg-b"].count, 12,
-            "3 per thread, for the run's 4 threads"
-        );
-        assert!(!claim.slots["db:pg-b"].per_thread);
+        assert_eq!(names, ["store"], "mail is covered: 4 of 8");
+        assert_eq!(claim.slots["store"].count, 12);
         assert_eq!(claim.locks.keys().collect::<Vec<_>>(), ["cache"]);
         inner.locks.insert("schema".into(), LockMode::Exclusive);
         assert_eq!(
-            uncovered(&[&outer], &inner, 4),
+            uncovered(&[&outer], &inner),
             Err(ClaimError::Lock("schema".into()))
         );
     }
@@ -351,23 +351,22 @@ mod tests {
         let fixed = |n| {
             let mut a = ask();
             a.slots.insert(
-                "db:pg".into(),
+                "store".into(),
                 Slot {
                     count: n,
                     capacity: 4,
-                    per_thread: false,
                 },
             );
             a
         };
         let (outer, inner) = (fixed(2), fixed(4));
-        let claim = uncovered(&[&outer], &inner, 1).expect("a claim");
-        assert_eq!(claim.slots["db:pg"].count, 2);
+        let claim = uncovered(&[&outer], &inner).expect("a claim");
+        assert_eq!(claim.slots["store"].count, 2);
         // A claim made for the run already holds 1 more: the next inner run claims 1.
         let earlier = fixed(1);
-        let claim = uncovered(&[&outer, &earlier], &inner, 1).expect("a claim");
-        assert_eq!(claim.slots["db:pg"].count, 1);
-        let all = uncovered(&[&outer, &fixed(2)], &inner, 1).expect("covered");
+        let claim = uncovered(&[&outer, &earlier], &inner).expect("a claim");
+        assert_eq!(claim.slots["store"].count, 1);
+        let all = uncovered(&[&outer, &fixed(2)], &inner).expect("covered");
         assert!(all.slots.is_empty());
     }
 }

@@ -249,9 +249,9 @@ fn target_history(
         ""
     };
     let waits = if schema >= WAITS_SCHEMA {
-        "t.others_wait_ns, t.broker_wait_ns"
+        "t.others_wait_ns"
     } else {
-        "NULL, NULL"
+        "NULL"
     };
     query(
         reader,
@@ -277,12 +277,11 @@ fn target_history(
                     wall_ms: millis(row.get(3)?),
                     waits: Waits {
                         others: duration(row, 8)?,
-                        broker: duration(row, 9)?,
                     },
                     log: row.get(4)?,
                     tool: row.get(5)?,
-                    started_ms: row.get(10)?,
-                    tests: TestTimes::read(row, 11)?,
+                    started_ms: row.get(9)?,
+                    tests: TestTimes::read(row, 10)?,
                 },
                 red: !row.get::<_, bool>(6)?,
                 full_pass: row.get::<_, bool>(6)? && row.get::<_, bool>(7)?,

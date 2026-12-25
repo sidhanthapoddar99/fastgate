@@ -45,7 +45,7 @@ pub fn all() -> Vec<&'static Code> {
 pub fn find(id: &str) -> Option<&'static Code> {
     all()
         .into_iter()
-        .chain(retired::ALL.iter().copied())
+        .chain(retired::all())
         .find(|c| c.id.eq_ignore_ascii_case(id))
 }
 
@@ -95,7 +95,7 @@ mod tests {
     fn a_retired_id_is_never_defined_again() {
         let live: BTreeSet<&str> = all().iter().map(|c| c.id).collect();
         let mut seen = BTreeSet::new();
-        for code in retired::ALL {
+        for code in retired::all() {
             assert!(seen.insert(code.id), "{} is retired twice", code.id);
             assert!(
                 !live.contains(code.id),
@@ -106,8 +106,10 @@ mod tests {
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
             [
-                "FG1014", "FG4005", "FG6028", "FG6040", "FG8009", "FG8025", "FG8026", "FG8028",
-                "FG8031", "FG8033"
+                "FG1014", "FG4005", "FG6028", "FG6040", "FG7001", "FG7002", "FG7003", "FG7004",
+                "FG7005", "FG7006", "FG7007", "FG7008", "FG7009", "FG7010", "FG7011", "FG7012",
+                "FG7013", "FG7015", "FG7016", "FG7017", "FG7018", "FG7019", "FG7020", "FG7021",
+                "FG7022", "FG8009", "FG8017", "FG8025", "FG8026", "FG8028", "FG8031", "FG8033"
             ]
         );
     }
@@ -116,7 +118,7 @@ mod tests {
     fn a_retired_code_is_found_and_says_it_is_retired() {
         const LEAD: &str = "Retired. fastgate no longer reports this code, and its id is never \
                             given to another problem. Before it retired it meant this:\n\n";
-        for code in retired::ALL {
+        for code in retired::all() {
             let found = find(&code.id.to_lowercase()).expect("a retired code is still found");
             assert_eq!(found.id, code.id);
             assert_eq!(found.explain, code.explain);

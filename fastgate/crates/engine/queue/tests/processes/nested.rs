@@ -4,14 +4,14 @@ use fastgate_base::test_wait::HUNG;
 use fastgate_schedule::{Class, Wait};
 
 #[test]
-fn nested_admissions_share_the_enclosing_runs_already_reserved_pool_even_when_alone() {
+fn nested_admissions_share_the_copies_the_enclosing_run_holds_even_when_alone() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
     let root = dir.path();
     let q = queue(root);
     let mut req = request("outer", "p", Class::Suite, 2);
     req.ask.alone = true;
-    req.ask = req.ask.connections("pg", 1, 4).expect("part of the pool");
+    helper::copies(&mut req, 2);
     let mut outer = q.admit(req, Wait::No, &mut |_| {}).expect("alone lease");
     let (argv, vars) = helper::helper_command(root, Mode::Claim, "nested", "p", Class::Suite, 1);
     let mut nested: Vec<std::ffi::OsString> = [
@@ -56,7 +56,7 @@ fn inside_a_damaged_lease(damage: impl FnOnce(&mut serde_json::Value)) -> i32 {
     let mut paused: Vec<std::ffi::OsString> = [
         "sh", "-c",
         r#"echo ready > ready; while [ ! -f go ]; do sleep 0.01; done;
-           "$@"; code=$?; echo $code > result; while [ ! -f restored ]; do sleep 0.01; done; exit $code"#,
+           "$@"; code=$?; echo $code > part; mv part result; while [ ! -f restored ]; do sleep 0.01; done; exit $code"#,
         "paused-inner",
     ].into_iter().map(Into::into).collect();
     paused.extend(argv);
@@ -143,7 +143,7 @@ fn a_nested_process_cannot_take_a_fresh_grant_after_its_group_loses_its_launcher
         "sh".into(),
         "-c".into(),
         r#"echo ready > ready; while [ ! -f go ]; do sleep 0.01; done;
-           "$@" 2> diagnostic; echo $? > result"#
+           "$@" 2> diagnostic; echo $? > part; mv part result"#
             .into(),
         "paused-inner".into(),
     ]

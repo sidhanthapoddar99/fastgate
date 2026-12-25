@@ -100,67 +100,12 @@ impl From<String> for LockMode {
     }
 }
 
-/// A claim on a counted resource, such as database connections: how many this run takes, and how
+/// A claim on a counted resource, such as the copies of a service: how many this run takes, and how
 /// many there are, which the resource's owner knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slot {
     pub count: u32,
     pub capacity: u32,
-    /// Whether `count` is per thread: the run takes `count` times the threads it is granted, so a
-    /// range of threads shrinks to what the slot has free.
-    #[serde(default)]
-    pub per_thread: bool,
-}
-
-impl Slot {
-    /// What a run granted `threads` takes.
-    pub fn taken(&self, threads: u32) -> u32 {
-        if self.per_thread {
-            self.count.saturating_mul(threads)
-        } else {
-            self.count
-        }
-    }
-}
-
-/// The slot of a database server's connection pool.
-pub fn connection_pool(server: &str) -> String {
-    format!("{POOL_PREFIX}{server}")
-}
-
-/// The start of every connection pool's slot name.
-pub const POOL_PREFIX: &str = "db:";
-
-impl Ask {
-    /// Claims `per_thread` connections for each thread granted from the pool of the database
-    /// server `server`, which holds `size`. The server's identity names the pool, so every run on
-    /// that server shares it; the broker sets `size`, and the smallest size any run declares binds.
-    /// The identity may hold letters, digits and `._:-`, because the grant is listed in
-    /// `FASTGATE_LEASE_SLOTS` as `name=count` joined by commas.
-    pub fn connections(
-        mut self,
-        server: &str,
-        per_thread: u32,
-        size: u32,
-    ) -> fastgate_diag::Result<Self> {
-        let fine = |c: char| c.is_ascii_alphanumeric() || "._:-".contains(c);
-        if server.is_empty() || !server.chars().all(fine) || per_thread == 0 {
-            return Err(Box::new(fastgate_diag::Diagnostic::error(
-                &fastgate_diag::codes::queue::BAD_POOL,
-                format!(
-                    "a connection pool needs a server identity of letters, digits and `._:-`, and at \
-                     least one connection per thread: got `{server}` and {per_thread}"
-                ),
-            )));
-        }
-        let slot = Slot {
-            count: per_thread,
-            capacity: size,
-            per_thread: true,
-        };
-        self.slots.insert(connection_pool(server), slot);
-        Ok(self)
-    }
 }
 
 impl Ask {

@@ -58,10 +58,6 @@ pub fn scope_changed(
     let mut catalog = Catalog::new(&loaded.root, paths, narrow);
     for candidate in candidates {
         let name = candidate.name;
-        if let Some(path) = database_path(&plan, name) {
-            explain(loaded, &mut plan, name, &[every(&path, DATABASE)]);
-            continue;
-        }
         let scoped = candidate.scoped(&mut catalog, &plan, (changes, tracked))?;
         explain(loaded, &mut plan, name, &scoped.reasons);
         scopes.extend(scoped.scope.map(|scope| (name.clone(), scope)));
@@ -150,18 +146,6 @@ fn unsure<'l>(loaded: &'l Loaded, inputs: &'l [UnverifiedInput]) -> BTreeSet<&'l
 fn counts(plan: &Plan, target: &str, path: &str) -> bool {
     let reached = plan.reached.get(target);
     reached.is_none_or(|paths| paths.contains(path))
-}
-
-const DATABASE: &str =
-    "it builds or serves the test database that every case of the target runs on";
-
-/// A changed path that builds or serves the target's test database, as selection found it. Any
-/// case of any package may read the database, so the change narrows the target to no package.
-fn database_path(plan: &Plan, target: &str) -> Option<String> {
-    let names = |path: &&fastgate_workspace::select::PathTrace| {
-        path.databases.iter().any(|(name, ..)| name == target)
-    };
-    plan.paths.iter().find(names).map(|path| path.path.clone())
 }
 
 /// What a target runs when `readers` says who reads its `data` files.

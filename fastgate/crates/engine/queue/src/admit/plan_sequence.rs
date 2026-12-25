@@ -6,7 +6,7 @@
 
 use super::*;
 use fastgate_base::amount::Amount;
-use fastgate_schedule::model::Class;
+use fastgate_schedule::model::{Class, Slot};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -111,10 +111,10 @@ fn request(words: &[&str]) -> Request {
     match rest {
         [] => {}
         ["alone"] => ask.alone = true,
-        ["connections", n] => {
-            ask = ask
-                .connections("pg", n.parse().expect("connections"), 5)
-                .expect("a pool");
+        ["copies", n] => {
+            let count = n.parse().expect("copies");
+            ask.slots
+                .insert("store".into(), Slot { count, capacity: 5 });
         }
         other => panic!("unknown admit option {other:?}"),
     }

@@ -37,11 +37,9 @@ pub(super) fn holding(t: &Ticket, reason: &Reason, leases: &[Live]) -> Vec<RunId
                         asked == Some(&LockMode::Exclusive) || *held == LockMode::Exclusive
                     })
                 }
-                Reason::Slot { name, .. } => peer
-                    .ask
-                    .slots
-                    .get(name)
-                    .is_some_and(|slot| slot.taken(live.lease.grant.threads) > 0),
+                Reason::Slot { name, .. } => {
+                    peer.ask.slots.get(name).is_some_and(|slot| slot.count > 0)
+                }
                 Reason::RunsAlone => !peer.ask.claims_only(),
                 Reason::BehindAlone { run } | Reason::Builds { run } => peer.run == *run,
                 _ => false,

@@ -119,7 +119,6 @@ pub(crate) const SPEC: Spec = Spec {
         ],
         schema: Some(include_str!("../../../../../schemas/commands/run.json")),
         env: None,
-        wrapper: false,
     }],
     env: RUN_VARS,
 };

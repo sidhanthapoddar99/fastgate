@@ -45,7 +45,7 @@ pub(super) fn execute(
         Err(fault) => return target::Leaf::blocked(faulted(target.name, log, *fault)),
     };
     let started = Instant::now();
-    let waits = target::WaitsFrom::start(target.run);
+    let waits = target::WaitsFrom::start();
     progress(target::in_part(
         Event::Start {
             target: target.name,

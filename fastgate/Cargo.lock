@@ -818,7 +818,6 @@ dependencies = [
  "fastgate-analyze",
  "fastgate-base",
  "fastgate-cache",
- "fastgate-db",
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-fake-systemd",
@@ -926,27 +925,6 @@ dependencies = [
 [[package]]
 name = "fastgate-ci"
 version = "0.0.0"
-
-[[package]]
-name = "fastgate-db"
-version = "0.0.0"
-dependencies = [
- "fastgate-base",
- "fastgate-db",
- "fastgate-diag",
- "fastgate-exec",
- "fastgate-queue",
- "fastgate-schedule",
- "fastgate-store",
- "globset",
- "libc",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "signal-hook",
- "tempfile",
-]
 
 [[package]]
 name = "fastgate-diag"

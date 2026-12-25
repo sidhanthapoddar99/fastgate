@@ -233,13 +233,6 @@ fn resource_files_count_toward_config_trust() {
 }
 
 #[test]
-fn command_environment_is_private_to_the_step() {
-    let database = "[database.orders]\nimage='postgres:18'\nschemas=['app']\ninputs=['fastgate.toml']\nbuild-template=['true']\nenv={MODE='{url}'}";
-    let text = format!("{}database='orders'", api(BOUND));
-    loads(&[(MAIL, SERVICE), ("fastgate.toml", database), (API, &text)]);
-}
-
-#[test]
 fn overriding_a_target_cannot_hide_an_invalid_default() {
     let why = refused(&[(API, &format!("{}resources=[]", api(BOUND)))]);
     assert!(

@@ -47,18 +47,6 @@ pub(super) fn until() -> Instant {
     Instant::now() + LIMIT
 }
 
-/// The commands of the hooks around each copy of the target's database, which run from the root.
-pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<String>> {
-    let name = run.database.as_ref();
-    let Some(database) = name.and_then(|name| loaded.project.database.get(name)) else {
-        return Vec::new();
-    };
-    let db = &database.value;
-    let hooks = [&db.before_rename, &db.after_copy, &db.before_drop];
-    let commands = hooks.into_iter().flatten();
-    commands.map(|hook| hook.command.value.clone()).collect()
-}
-
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
     /// When the look began, on the clock that a change time is told by.
@@ -359,29 +347,6 @@ impl<'a> Run<'a> {
 }
 
 impl Reader<'_> {
-    /// Every launch of the target runs on a fresh copy of its database, so what builds and serves
-    /// the copy is part of what its pass proves. `None` for a target with no database and for a
-    /// check, which names none.
-    fn database_fact(
-        &self,
-        run: &fastgate_workspace::config::Run,
-        check: bool,
-        moment: &Arc<Files>,
-    ) -> Result<Option<(String, String)>, Unkeyable> {
-        let Some(name) = run.database.as_deref().filter(|_| !check) else {
-            return Ok(None);
-        };
-        let state = self
-            .answers
-            .database_state(name, moment, self.languages.databases());
-        // Its state starts nothing and pulls no image, so a state that cannot be told, such as one
-        // whose image Docker does not hold, leaves the target with no key by nature.
-        Ok(Some((
-            "database".into(),
-            state.map_err(Unkeyable::keyless)?,
-        )))
-    }
-
     /// Why no pass of the target may be reused yet, because its declarations are not committed.
     ///
     /// Behind a shared step such a target has no key: its steps would owe it a proof that they
@@ -500,7 +465,6 @@ impl Reader<'_> {
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
-        facts.extend(self.database_fact(run, check.is_some(), &moment)?);
         self.resources.append(
             &run.resources,
             (loaded, listing.files()),
@@ -519,7 +483,7 @@ impl Reader<'_> {
         named.extend(behind.scripts.iter().cloned());
         let made = (loaded, self.recipes);
         super::recipes::append(target, made, &mut facts, &mut beside)?;
-        let beside_it = super::behind::beside(loaded, run, &steps);
+        let beside_it = super::behind::beside(&steps);
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
         let inspect = super::behind::inspected(run, &beside_it);

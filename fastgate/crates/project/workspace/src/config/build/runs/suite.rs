@@ -82,12 +82,7 @@ impl Suite {
     /// its arguments ask for workers.
     pub fn reads_width(&self) -> bool {
         match self.tool {
-            SuiteTool::Pytest {
-                split,
-                ref database,
-                workers,
-                ..
-            } => split || database.is_some() || workers != PytestWorkers::Fixed(0),
+            SuiteTool::Pytest { split, workers, .. } => split || workers != PytestWorkers::Fixed(0),
             SuiteTool::Unity { .. } => false,
             _ => true,
         }
@@ -97,12 +92,7 @@ impl Suite {
     /// are as many as the tool gets threads. Arguments that ask pytest for workers win over `split`.
     pub fn own_width(&self) -> Option<u32> {
         match self.tool {
-            SuiteTool::Pytest {
-                split,
-                database: None,
-                workers,
-                ..
-            } => match workers {
+            SuiteTool::Pytest { split, workers, .. } => match workers {
                 PytestWorkers::Fixed(0) if split => None,
                 PytestWorkers::Fixed(count) => Some(count.max(1)),
                 PytestWorkers::Told(u32::MAX) | PytestWorkers::Open => None,
@@ -117,7 +107,6 @@ impl Suite {
     pub fn fixed_processes(&self) -> Option<u32> {
         match self.tool {
             SuiteTool::Pytest {
-                database: None,
                 workers: PytestWorkers::Fixed(count @ 1..),
                 ..
             } => Some(count.saturating_add(1)),
@@ -125,19 +114,10 @@ impl Suite {
         }
     }
 
-    /// The workers' servers that a run's database broker starts for pytest.
-    pub fn worker_database(&self) -> Option<&WorkerDatabase> {
-        match &self.tool {
-            SuiteTool::Pytest { database, .. } => database.as_ref(),
-            _ => None,
-        }
-    }
-
     /// Whether the suite's workers report to a controller process of their own, as those of
     /// pytest-xdist do, even when there is one worker.
     pub fn runs_controller(&self) -> bool {
-        let workers = |tool: &SuiteTool| matches!(tool, SuiteTool::Pytest { workers, .. } if *workers != PytestWorkers::Fixed(0));
-        self.worker_database().is_some() || workers(&self.tool)
+        matches!(self.tool, SuiteTool::Pytest { workers, .. } if workers != PytestWorkers::Fixed(0))
     }
 
     /// Extra Bun operands can change the set of files the runner selected.
@@ -197,13 +177,6 @@ impl SuiteTool {
     }
 }
 
-/// The private worker servers for one controller. Its own database is distinct.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct WorkerDatabase {
-    pub name: String,
-    pub urls_env: String,
-}
-
 /// The tool that runs a suite, with the settings no other tool has.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -211,8 +184,6 @@ pub enum SuiteTool {
     Pytest {
         /// Whether the test files run in groups, side by side.
         split: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        database: Option<WorkerDatabase>,
         /// What the arguments and pytest's own settings say, so it adds nothing to them.
         #[serde(skip)]
         workers: PytestWorkers,
@@ -345,7 +316,7 @@ pub(super) fn kind(
     let def = &target.value;
     let rules = rules(def.runner)?;
     let tool = match def.runner {
-        Runner::Pytest => pytest::tool(def, faults),
+        Runner::Pytest => pytest::tool(def),
         Runner::Vitest => web::vitest(def, faults),
         Runner::Jest => SuiteTool::Jest,
         Runner::Bun => web::bun(def, faults),

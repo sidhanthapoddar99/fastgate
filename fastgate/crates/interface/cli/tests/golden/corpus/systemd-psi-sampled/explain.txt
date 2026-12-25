@@ -273,27 +273,6 @@ Every error code, its exit code and its title:
   FG6046  1  a file changed between a run's recipes and its targets
   FG6047  3  a failure could not end an older pass
   FG6048  2  a recipe does not say which files it makes
-  FG7001  3  Docker is not available
-  FG7002  3  a Docker command failed
-  FG7003  3  the test server did not accept connections in time
-  FG7004  3  the test server refused a broker statement
-  FG7005  2  no database run is active here
-  FG7006  3  the database run file cannot be read
-  FG7007  3  the template could not be built
-  FG7008  3  a database copy could not be made
-  FG7009  3  a database hook failed
-  FG7010  2  no such database in the project config
-  FG7011  3  the broker's state in the home cannot be read
-  FG7012  3  no free loopback port for the test server
-  FG7013  3  a database copy could not be dropped
-  FG7015  3  the test command could not be started
-  FG7016  3  a test case did not run on its own copy
-  FG7017  3  the test server has no free connection
-  FG7018  3  a container the broker did not make holds its name
-  FG7019  3  a test's variable names a database other than its copy
-  FG7020  3  the test server does not fit in Docker's memory budget
-  FG7021  3  the shared test database broker is unsupported on this platform
-  FG7022  3  a test case needed more database connections than it may hold
   FG7023  3  the servers of a pytest suite's workers do not fit in the run
   FG8001  3  the machine's free memory or CPU could not be read
   FG8002  3  the queue's files could not be read or written
@@ -310,7 +289,6 @@ Every error code, its exit code and its title:
   FG8014  2  the reserve leaves fastgate nothing to run with
   FG8015  3  a cancelled run's processes could not be stopped
   FG8016  2  a run with this ID is already in the queue
-  FG8017  2  a connection pool's name or count is malformed
   FG8018  2  a run's ask is malformed
   FG8019  2  a run inside another run asks for more than that run holds
   FG8020  1  the command left processes running, and they were stopped
@@ -326,6 +304,7 @@ Every error code, its exit code and its title:
   FG8037  3  a command was not started, because a disk is full
   FG8038  3  the gate was stopped for memory and ran once more
   FG8039  3  the run gets fewer threads, because an earlier one was stopped for memory
+  FG8040  3  a run left a service that belongs to another fastgate home
   FG9001  1  a lint, format or typecheck tool found problems
   FG9002  3  a tool's program could not be started
   FG9003  3  a tool's version is not the one the unit pins

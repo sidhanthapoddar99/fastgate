@@ -10,6 +10,7 @@ use crate::config::form::keys::skip::Skip;
 use crate::config::form::testing::read;
 use std::path::{Path, PathBuf};
 
+mod databases;
 mod types;
 mod work;
 

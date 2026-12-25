@@ -43,10 +43,10 @@ impl Launcher {
         env
     }
 
-    /// The settings of one launch on top of fastgate's own, with those of its database `copy`, and
-    /// the inherited names it must not see: the launcher's own, and the copy's, which lead to
-    /// another database. The copy's secrets are hidden from then on, as the run's own are, because
-    /// the launch may print them. What the launch was `given` for its own comes last.
+    /// The settings of one launch on top of fastgate's own, with those of its binding `copy`, and
+    /// the inherited names it must not see: the launcher's own, and the binding's, which lead to
+    /// another database. The binding's secrets are hidden from then on, as the run's own are,
+    /// because the launch may print them. What the launch was `given` for its own comes last.
     pub(super) fn bound_env<'c>(
         &'c self,
         extra: &[(String, String)],
@@ -57,8 +57,8 @@ impl Launcher {
         let mut extra = extra.to_vec();
         extra.extend(self.exports.iter().map(|(k, v)| (k.clone(), v.clone())));
         if let Some(copy) = copy {
-            // What the runner adds of its own, such as Cargo's `[env]`, is judged by the rule the
-            // broker judged the inherited variables by, and the copy's own settings come last.
+            // What the runner adds of its own, such as Cargo's `[env]`, is judged by the rule for
+            // the inherited variables, and the binding's own settings come last.
             extra.retain(|(name, value)| !fastgate_base::env::leads_to_database(name, value));
             self.hide(&copy.set);
             extra.extend(copy.set.iter().map(|(k, v)| (k.clone(), v.clone())));

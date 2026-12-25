@@ -5,7 +5,7 @@ use super::names::service as named;
 use super::{SCRIPT, SCRIPT_PATH, SERVICE, file, pg};
 use crate::config::de::Sourced;
 use crate::config::form::yaml::{Item, Map, Yaml, commands};
-use crate::config::keys::database::{DatabaseDef, DbSection, HookDef};
+use crate::config::migrate::form::databases::{DatabaseDef, HookDef};
 use crate::config::migrate::form::draft::Draft;
 use crate::config::migrate::form::groups::{Served, Waits};
 use crate::config::migrate::form::note::NoteKind;
@@ -14,6 +14,8 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 mod tests;
 
+/// The connections of an old server when the home file named no other number.
+const MOST: u32 = 400;
 /// The connections of a server beside the ones of the tests.
 const SPARE: u32 = 20;
 /// The connections that PostgreSQL keeps for itself when nobody says how many.
@@ -23,7 +25,7 @@ type Table<'a> = (&'a String, &'a Sourced<DatabaseDef>);
 
 pub(super) fn write(draft: &mut Draft<'_>, waits: &mut Waits) {
     let mut sets: Vec<Vec<Table<'_>>> = Vec::new();
-    for table in &draft.old.project.database {
+    for table in &draft.old.databases.tables {
         match sets
             .iter_mut()
             .find(|set| same_data(&set[0].1.value, &table.1.value))
@@ -87,8 +89,7 @@ fn merged(draft: &mut Draft<'_>, set: &[Table<'_>]) {
 
 /// How many tests can hold a copy at once, by the old limit of the server.
 fn room(def: &DatabaseDef) -> u32 {
-    let most = DbSection::default().max_connections;
-    (most.saturating_sub(RESERVED) / (def.connections_per_case() + 1)).max(1)
+    ((MOST - RESERVED) / (def.connections_per_case() + 1)).max(1)
 }
 
 fn service(draft: &mut Draft<'_>, set: &[Table<'_>]) -> Map {

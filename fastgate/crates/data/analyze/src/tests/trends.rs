@@ -162,17 +162,12 @@ fn a_target_that_waited_for_others_did_not_change_and_an_older_row_says_that_it_
         (turns, last.time_ms.middle, last.waited_ms.middle)
     };
     assert_eq!(
-        since(|run| waited(run, 30, 0)),
+        since(|run| waited(run, 30)),
         ([None, None], Some(41_000.0), Some(30_000.0))
     );
     let slower = [Some((Verdict::More, true)), Some((Verdict::Less, true))];
-    // Something else of it can have run beside the wait for the broker.
     assert_eq!(
-        since(|run| waited(run, 0, 30)),
-        (slower, Some(71_000.0), Some(0.0))
-    );
-    assert_eq!(
-        since(|run| older(waited(run, 30, 0))),
+        since(|run| older(waited(run, 30))),
         (slower, Some(71_000.0), None)
     );
     let (surely, ..) = since(|mut run| {

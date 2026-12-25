@@ -155,9 +155,9 @@ pub(super) fn slots(threads: u32, planned: Option<u32>) -> u32 {
 }
 
 /// How many processes a suite starts on `threads` threads. A batch of copies starts all that are
-/// `planned`: its config has their number, or the run's plan when the config gives a range. Workers a
-/// database broker serves have a `controller` beside them, one worker too. Any other suite, a split
-/// one included, has one process for each thread.
+/// `planned`: its config has their number, or the run's plan when the config gives a range. Workers
+/// that report to a `controller` have it beside them, one worker too. Any other suite, a split one
+/// included, has one process for each thread.
 pub(super) fn processes(threads: u32, planned: Option<u32>, controller: bool) -> u32 {
     planned.unwrap_or(threads + u32::from(controller))
 }

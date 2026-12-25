@@ -31,7 +31,6 @@ fastgate-resources.workspace = true
 clap.workspace = true
 fastgate-cache.workspace = true
 fastgate-workspace.workspace = true
-fastgate-db.workspace = true
 fastgate-diag.workspace = true
 fastgate-store.workspace = true
 fastgate-lang-rust.workspace = true
@@ -76,7 +75,6 @@ fastgate-graph.workspace = true
 # A test can hold a run between two steps of the store of passes, to kill it there.
 fastgate-cache = { workspace = true, features = ["test-steps"] }
 fastgate-workspace = { workspace = true, features = ["test-project"] }
-fastgate-db = { workspace = true, features = ["test-fixtures"] }
 # A test build takes its scratch from the fixture runtime, never the account's, and has the fake
 # isolation backend, which renders the reports of every platform's profile on Linux.
 fastgate-exec = { workspace = true, features = ["test-isolation", "test-scratch"] }

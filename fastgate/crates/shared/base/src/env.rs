@@ -165,53 +165,6 @@ pub const PYTEST_PRELOAD_ENV: &str = "FASTGATE_PYTEST_PRELOAD";
 /// The start of the variables a native case carries through its launcher.
 pub const NATIVE_CASE_ENV_PREFIX: &str = "FASTGATE_NATIVE_CASE_ENV_";
 
-// The test database broker.
-
-/// The broker run's ID, in a copy's ownership marker.
-pub const DB_RUN_ENV: &str = "FASTGATE_DB_RUN";
-
-/// The file that describes a borrower's broker run.
-pub const DB_RUN_FILE_ENV: &str = "FASTGATE_DB_RUN_FILE";
-
-/// The broker's control socket.
-pub const DB_CONTROL_SOCKET_ENV: &str = "FASTGATE_DB_CONTROL_SOCKET";
-
-/// The URLs a run's workers may borrow.
-pub const DB_WORKER_URLS_ENV: &str = "FASTGATE_DB_WORKER_URLS";
-
-/// The setup file a session's copies are built from.
-pub const DB_SETUP_FILE_ENV: &str = "FASTGATE_DB_SETUP_FILE";
-
-/// The copy a wrapped command borrowed.
-pub const DB_COPY_ENV: &str = "FASTGATE_DB_COPY";
-
-/// The test case a hook runs for.
-pub const DB_CASE_ENV: &str = "FASTGATE_DB_CASE";
-
-/// The process ID of the wrapper a hook runs under.
-pub const DB_WRAPPER_PID_ENV: &str = "FASTGATE_DB_WRAPPER_PID";
-
-/// Linux start ticks of the copy's original owner, paired with its PID in both hooks.
-pub const DB_WRAPPER_BIRTH_ENV: &str = "FASTGATE_DB_WRAPPER_BIRTH";
-
-/// Which hook runs.
-pub const DB_HOOK_ENV: &str = "FASTGATE_DB_HOOK";
-
-/// A hook's database URL.
-pub const DB_URL_ENV: &str = "FASTGATE_DB_URL";
-
-/// Every URL a hook may use, space-separated.
-pub const DB_URLS_ENV: &str = "FASTGATE_DB_URLS";
-
-/// A hook's server URL without a database.
-pub const DB_BASE_URL_ENV: &str = "FASTGATE_DB_BASE_URL";
-
-/// A hook's database name.
-pub const DB_NAME_ENV: &str = "FASTGATE_DB_NAME";
-
-/// A hook's schemas, space-separated.
-pub const DB_SCHEMAS_ENV: &str = "FASTGATE_DB_SCHEMAS";
-
 /// The folders of the packages whose doctests one Cargo call runs, one in each line. A fastgate that
 /// Cargo starts with it stands in for rustdoc.
 pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
@@ -221,7 +174,7 @@ pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 pub const CLIPPY_DRIVER_ENV: &str = "FASTGATE_CLIPPY_DRIVER";
 
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 43] = [
+pub const ALL: [&str; 28] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -248,21 +201,6 @@ pub const ALL: [&str; 43] = [
     RUN_DIR_ENV,
     PYTEST_PRELOAD_ENV,
     NATIVE_CASE_ENV_PREFIX,
-    DB_RUN_ENV,
-    DB_RUN_FILE_ENV,
-    DB_CONTROL_SOCKET_ENV,
-    DB_WORKER_URLS_ENV,
-    DB_SETUP_FILE_ENV,
-    DB_COPY_ENV,
-    DB_CASE_ENV,
-    DB_WRAPPER_PID_ENV,
-    DB_WRAPPER_BIRTH_ENV,
-    DB_HOOK_ENV,
-    DB_URL_ENV,
-    DB_URLS_ENV,
-    DB_BASE_URL_ENV,
-    DB_NAME_ENV,
-    DB_SCHEMAS_ENV,
     DOCTEST_PACKAGES_ENV,
     CLIPPY_DRIVER_ENV,
 ];
@@ -516,8 +454,8 @@ pub fn is_strict_tool_name(name: &str) -> bool {
 mod tests;
 
 mod connection;
-pub use connection::{database_url_name, has_postgres_url, keyword_dsn, leads_to_database};
+pub use connection::leads_to_database;
 mod launch;
-pub use launch::{LaunchEnv, Recorded};
-mod worker_urls;
-pub use worker_urls::{resource_output_name, worker_database_env_error, worker_urls_name};
+pub use launch::LaunchEnv;
+mod output_name;
+pub use output_name::resource_output_name;

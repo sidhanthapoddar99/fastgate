@@ -506,9 +506,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
-        database: None,
         resources: Vec::new(),
-        connections_per_case: None,
     };
     let mut failed = run.clone();
     if let RunKind::Command { argv, .. } = &mut failed.kind {

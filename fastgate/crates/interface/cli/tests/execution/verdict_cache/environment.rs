@@ -272,31 +272,3 @@ fn a_changed_inherited_carried_variable_runs_fresh_and_fixed_locale_reuses() {
         "{report}"
     );
 }
-
-#[test]
-fn a_run_inside_a_database_session_neither_keeps_nor_reuses_a_pass() {
-    let f = Fixture::new();
-    let state = |name: Option<&str>| {
-        let mut command = f.command("one");
-        command.envs(name.map(|name| (name, "/nothing")));
-        let report = passed(command.args(["run", "--json", "t"]).output().unwrap());
-        target(&report, "t")["cache"].clone()
-    };
-    for name in [
-        "FASTGATE_DB_RUN_FILE",
-        "FASTGATE_DB_CONTROL_SOCKET",
-        "FASTGATE_DB_WORKER_URLS",
-    ] {
-        let cache = state(Some(name));
-        assert_eq!(cache["state"], "fresh", "{name}: {cache}");
-        assert!(
-            cache["why"]
-                .as_str()
-                .unwrap()
-                .contains("inside a database session"),
-            "{cache}"
-        );
-    }
-    assert_eq!(state(None)["state"], "fresh", "nothing was kept above");
-    assert_eq!(state(None)["state"], "reused");
-}

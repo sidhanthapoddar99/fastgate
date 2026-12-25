@@ -53,6 +53,7 @@ use crate::config::keys::options::{FlagValue, Words, env_layer, flag_layer};
 use crate::config::keys::project::ProjectFile;
 use crate::config::keys::recipe::BlockDef;
 use crate::config::keys::resource::ResourceDef;
+use crate::config::migrate::form::databases;
 use crate::config::tree::Node;
 use crate::config::tree::merge::{Policy, merge};
 use fastgate_diag::Diagnostic;
@@ -511,7 +512,7 @@ fn load_found(
     };
     let gathered = gathered.map_err(|d| with_warnings(with_root(d, &root), &found.warnings))?;
     let Gathered {
-        layers,
+        mut layers,
         machine_folder,
         includes,
         folder_globs,
@@ -520,9 +521,11 @@ fn load_found(
     if !found.old.is_empty() {
         return Err(with_root(found.old, &root));
     }
+    // Only the move to the new form still reads these words, so no check may refuse them.
+    let set_aside = found.old_form.then(|| databases::take(&mut layers));
     let sources = made.sources.clone();
     let in_folder = !folder_globs.is_empty() || sources.is_some();
-    let (tree, mut project, mut config, setting_sources) = check_and_resolve(
+    let (mut tree, mut project, mut config, setting_sources) = check_and_resolve(
         (&layers, in_folder, made),
         &root,
         user_home.as_deref(),
@@ -532,6 +535,10 @@ fn load_found(
         let faults = folded::tell(faults, &root, &found.contents);
         with_warnings(with_root(faults, &root), &found.warnings)
     })?;
+    if let Some(words) = set_aside {
+        merge(&mut tree, words, Policy::Over, &mut Vec::new());
+        inherit::apply(&mut tree);
+    }
     (enter.whole)(&root, &config)?;
     let rules::LoadedRules {
         fastignore,

@@ -777,11 +777,6 @@
           "minimum": 0,
           "description": "How much of wall_ms the target waited for others and ran nothing itself: for a build of the run that serves it too, for a test slot or memory that other targets of the run held, or until the machine had room to start its command. Absent when nobody measured it: for a target that did not start, and for one whose parts ran side by side."
         },
-        "broker_wait_ms": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "How long the target waited, while it ran, for a place among the test database broker's own connections to its server, which other fastgate commands held. Cases that waited at the same time count once, and other cases can have run meanwhile. The waits of parts that ran side by side add up. Absent for a target without a database."
-        },
         "left_running": {
           "type": "object",
           "required": ["waited_ms", "stopped"],
@@ -802,7 +797,7 @@
             },
             "case": {
               "type": "string",
-              "description": "The case that left it. Absent when the target's own command, a build or a database hook did, or nothing says which."
+              "description": "The case that left it. Absent when the target's own command or a build did, or nothing says which."
             }
           },
           "description": "The longest wait for a process that the target or one of its cases left running. Absent when each ended by itself within a second."

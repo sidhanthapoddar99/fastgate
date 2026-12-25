@@ -7,6 +7,7 @@
 mod braces;
 mod checks;
 mod comments;
+pub(in crate::config) mod databases;
 mod draft;
 mod groups;
 mod home;

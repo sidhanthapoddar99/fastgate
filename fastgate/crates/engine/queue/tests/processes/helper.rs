@@ -83,8 +83,8 @@ pub(super) enum Mode {
     Admission,
     /// Take a lease, launch a socket-held command and write how it ends.
     Run,
-    /// Inside a run: claim 2 connections per thread of the pool `pg`, which holds 4, without
-    /// waiting; write the exit code, and stay while `FGQ_STAY` is set.
+    /// Inside a run: claim all 4 copies of `store` without waiting; write the exit code, and stay
+    /// while `FGQ_STAY` is set.
     Claim,
     /// Start a descendant in its own session.
     Detached,
@@ -530,9 +530,16 @@ pub(super) fn command_identity(started: &fastgate_queue::Started) -> (u32, u64) 
     once(|| started.command_identity().ok_or("the start of the command"))
 }
 
+/// Asks for `count` of the 4 copies that every run here shares.
+pub(super) fn copies(req: &mut Request, count: u32) {
+    let capacity = 4;
+    let slot = fastgate_schedule::Slot { count, capacity };
+    req.ask.slots.insert("store".into(), slot);
+}
+
 fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
     let mut req = req;
-    req.ask = req.ask.connections("pg", 2, 4).expect("a pool");
+    copies(&mut req, 4);
     let result = root.join(format!("claim-{run}"));
     // The reader treats the first readable file as the complete result.
     let publish = |code: i32| {

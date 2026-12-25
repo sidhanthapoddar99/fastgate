@@ -67,11 +67,11 @@ fn held_conflict(ask: &Ask, ancestors: &[(&RunId, &Lease)]) -> Option<String> {
         let mut capacity = slot.capacity;
         for (_, lease) in ancestors {
             if let Some(held) = lease.ticket.ask.slots.get(name) {
-                used = used.saturating_add(held.taken(lease.grant.threads));
+                used = used.saturating_add(held.count);
                 capacity = capacity.min(held.capacity);
             }
         }
-        let need = slot.taken(ask.threads_min);
+        let need = slot.count;
         let free = capacity.saturating_sub(used);
         if need > free {
             return Some(format!(
@@ -122,8 +122,6 @@ mod tests {
         claim.ticket.ask.threads_max = 0;
         claim.grant.memory = 0;
         claim.grant.threads = 0;
-        claim.ticket.ask.slots.get_mut("db").unwrap().per_thread = false;
-        claim.ticket.ask.slots.get_mut("db").unwrap().count = 2;
         let mut parent = parent;
         parent.ticket.ask.locks.clear();
         parent.ticket.ask.slots.clear();
@@ -158,9 +156,8 @@ mod tests {
         let mut ticket = Ticket::fixture("parent", 2, 100);
         ticket.seq = 1;
         let slot = Slot {
-            count: 1,
+            count: 2,
             capacity: 3,
-            per_thread: true,
         };
         ticket.ask.slots.insert("db".into(), slot);
         ticket.ask.locks.insert("schema".into(), LockMode::Shared);

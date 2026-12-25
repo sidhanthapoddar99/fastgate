@@ -159,7 +159,6 @@ impl Budget {
                     let slot = spec.max_copies.as_ref().map(|limit| Slot {
                         capacity: limit.value.get(),
                         count: 0,
-                        per_thread: false,
                     });
                     (*bytes, slot)
                 });

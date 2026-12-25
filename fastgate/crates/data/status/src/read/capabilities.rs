@@ -120,18 +120,7 @@ fn pressure_accounting(kept: Result<bool, String>) -> Capability {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn read() -> Vec<Capability> {
     let declared = fastgate_exec::isolation::host::declared(true);
-    vec![
-        memory_cap(&declared),
-        Capability {
-            name: "db-broker".into(),
-            title: "db broker: unsupported".into(),
-            state: Switch::Off,
-            detail: "This platform needs authenticated local peer identity, migration input watching, and borrower retirement proof before the broker can run.".into(),
-            enable: None,
-            waits_for: None,
-        },
-        write_cap(&declared),
-    ]
+    vec![memory_cap(&declared), write_cap(&declared)]
 }
 
 /// The row of the memory cap the case supervisor holds off Linux.

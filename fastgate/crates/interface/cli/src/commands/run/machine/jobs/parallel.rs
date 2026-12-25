@@ -910,16 +910,10 @@ impl Driver<'_, '_> {
     }
 
     /// The processes of the pool `name` on `threads` threads, its controller included, as far as
-    /// the run's memory funds them: one for each copy, or the workers the run serves databases to.
+    /// the run's memory funds them: one for each copy.
     fn planned(&self, name: &str, threads: u32) -> Option<u32> {
-        let kind = &self.work.loaded.config.runs[name].kind;
-        let served = || {
-            kind.suite()?.worker_database()?;
-            let most = self.databases()?.served;
-            (most > 0).then_some(most + 1)
-        };
-        let most = self.copies(name).or_else(served)?;
-        Some(fastgate_run::session::copies_on(most, threads))
+        let copies = self.copies(name)?;
+        Some(fastgate_run::session::copies_on(copies, threads))
     }
 
     /// How many processes the suite `name` starts on `threads` threads.
@@ -1007,7 +1001,6 @@ impl Driver<'_, '_> {
         self.is_rust(id)
             && self.parallel_for(batch)
             && run.resources.is_empty()
-            && run.database.is_none()
             && !prepare::needs_steps(&self.work.loaded.config, id)
             && batch.graph.may_prepare(id)
     }

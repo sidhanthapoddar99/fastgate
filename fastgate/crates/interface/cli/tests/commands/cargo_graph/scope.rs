@@ -1,6 +1,6 @@
 //! Exercise Cargo's actual build and execution from a changed-workspace plan.
 
-use super::{json_with, workspace_in};
+use super::{json_with, workspace};
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{LIGHT_JOBS, Sample, commit, fixture, guard_off, write};
 use std::{fs, path::Path};
@@ -114,11 +114,7 @@ fn a_file_that_only_the_suite_names_runs_every_package_of_its_part() {
 }
 
 pub(super) fn scoped_workspace() -> Sample {
-    scoped_workspace_in(Sample::new())
-}
-
-pub(super) fn scoped_workspace_in(sample: Sample) -> Sample {
-    let sample = workspace_in(sample);
+    let sample = workspace();
     let root = sample.dir.path();
     write(root, "provider/src/lib.rs", "pub fn value() -> u8 { 1 }\n");
     fs::write(

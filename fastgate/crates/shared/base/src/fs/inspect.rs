@@ -126,17 +126,6 @@ impl Identity {
         meta.is_file().then(|| Self::from_path(path, &meta).ok())?
     }
 
-    /// Whether this revision differs from `was` only in its change time, as when a package manager
-    /// links the same file into another folder: the file, its size, its modification time and its
-    /// mode are the same, so only its content can still tell an edit.
-    pub fn moved_only_in_change_time(&self, was: &Self) -> bool {
-        self.changed != was.changed
-            && Self {
-                changed: was.changed,
-                ..self.clone()
-            } == *was
-    }
-
     pub const fn device(&self) -> u64 {
         self.device
     }

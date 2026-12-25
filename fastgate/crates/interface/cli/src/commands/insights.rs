@@ -5,7 +5,6 @@ use fastgate_analytics::insights::{
     Configured, Insight, MemorySample, Receipt, Snapshot, TargetSettings, TempPeaks, TimeLimit,
     UnitKind,
 };
-use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::SelectionKind;
 use std::fmt::Write;
@@ -30,7 +29,7 @@ pub(crate) fn suggestions(snapshot: &Snapshot) -> Option<&[Insight]> {
 }
 
 /// What the project's config says of its test targets now.
-pub(crate) fn configured(home: &Home, loaded: &Loaded) -> Configured {
+pub(crate) fn configured(loaded: &Loaded) -> Configured {
     let targets = loaded.config.runs.keys().filter_map(|name| {
         let of = loaded.config.model.targets.get(name)?;
         let report = loaded.target_settings_report(name)?;
@@ -51,7 +50,6 @@ pub(crate) fn configured(home: &Home, loaded: &Loaded) -> Configured {
     });
     Configured {
         targets: targets.collect(),
-        databases: super::db::known_databases(home, loaded),
     }
 }
 

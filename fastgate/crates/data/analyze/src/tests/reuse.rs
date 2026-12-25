@@ -52,7 +52,6 @@ fn each_reason_has_the_targets_that_gave_it_and_the_one_with_the_most_time_is_fi
         waited(
             because(run("2", 2), WhyRan::CHANGED, &["environment"], Some("LANG")),
             30,
-            0,
         ),
         because(run("3", 3), WhyRan::CHANGED, &["environment"], Some("PATH")),
         two,

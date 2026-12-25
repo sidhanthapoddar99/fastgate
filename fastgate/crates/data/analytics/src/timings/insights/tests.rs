@@ -118,7 +118,6 @@ fn a_run_says_what_its_target_waited_and_an_older_store_says_nothing() {
 
     let known = Waits {
         others: Some(Duration::from_millis(1_500)),
-        broker: Some(Duration::ZERO),
     };
     let mut row = target(2);
     row.waits = known;

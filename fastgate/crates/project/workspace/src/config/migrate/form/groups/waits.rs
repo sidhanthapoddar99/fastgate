@@ -94,16 +94,19 @@ fn whole(names: &[String], blocks: &BTreeMap<String, usize>) -> Vec<String> {
 
 fn resources(draft: &mut Draft<'_>, waits: &Waits, member: &Member<'_>, leaf: &mut Leaf) {
     let def = &member.target.value;
-    let database = def
-        .database
-        .iter()
-        .filter_map(|name| waits.databases.get(&name.value));
+    let old = draft.old;
+    let database = old.databases.of(member.old);
+    let served = database.and_then(|name| waits.databases.get(&name.value));
+    if let Some(name) = database.filter(|_| served.is_none()) {
+        let text = "no `[database.<name>]` has this name; write a service in `resources`";
+        draft.note(NoteKind::ByHand, &name.source, text);
+    }
     let named = def.resources.iter().flatten();
     let named = named.filter_map(|name| waits.resources.get(&name.value));
     // A Rust test and a file of `each` are a program each, so each one can have its own copy.
     let each = def.runner == Runner::Rust || def.per_file.is_some();
     let mut list: Vec<Yaml> = Vec::new();
-    for served in database.chain(named) {
+    for served in served.into_iter().chain(named) {
         list.push(entry(served, each));
         for (name, value) in &served.env {
             leaf.env.retain(|field| field.key != *name);
@@ -114,7 +117,7 @@ fn resources(draft: &mut Draft<'_>, waits: &Waits, member: &Member<'_>, leaf: &m
             });
         }
     }
-    let key = if def.database.is_some() {
+    let key = if database.is_some() {
         "database"
     } else {
         "resources"

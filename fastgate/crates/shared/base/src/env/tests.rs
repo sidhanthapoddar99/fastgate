@@ -2,7 +2,7 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
-fn native_database_urls_avoid_reserved_names_on_every_host() {
+fn a_services_command_cannot_set_a_reserved_name_on_any_host() {
     for name in PASS_ENV_RESERVED.into_iter().chain([
         "TEMP",
         "TMP",
@@ -13,20 +13,20 @@ fn native_database_urls_avoid_reserved_names_on_every_host() {
         "LANG",
         "LANGUAGE",
         "LC_MESSAGES",
-        "FG_PRIVATE",
         "GIT_CONFIG",
-        "PGHOST",
-        "DATABASE_URL",
+        "LD_PRELOAD",
         "PYTEST_ADDOPTS",
         "PATH",
         "BAD-NAME",
         "0BAD",
         "",
     ]) {
-        assert!(!worker_urls_name(name), "{name}");
-        assert!(!worker_urls_name(&name.to_ascii_lowercase()), "{name}");
+        assert!(!resource_output_name(name), "{name}");
+        assert!(!resource_output_name(&name.to_ascii_lowercase()), "{name}");
     }
-    assert!(worker_urls_name("App_Worker_Urls2"));
+    for name in ["DATABASE_URL", "PGHOST", "App_Worker_Urls2"] {
+        assert!(resource_output_name(name), "{name}");
+    }
 }
 
 #[test]

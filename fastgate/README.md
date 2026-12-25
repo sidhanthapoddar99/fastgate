@@ -131,17 +131,11 @@ A run's guard is refused only where the host's backend reports that it cannot
 hold the memory cap the run needs. The run engine and the whole CLI take one
 path on every platform: a target, a case, a capture and an interrupt all go
 through exec's producer home, which places, ends and retires a process the way
-its backend can prove. `ctl check` fails a platform fork there. The one fork
-left is the `fastgate db` refusal off Linux, listed with its reason in
-`scripts/config/platform-forks.txt`.
+its backend can prove. `ctl check` fails a platform fork there.
 
 The macOS and Windows backends are cross-checked from Linux. Native runtime
-verification remains open. `fastgate db` and `fastgate wrap-db` belong to the
-built-in PostgreSQL of 0.8, which no config in `.fastgate/` can ask for: a
-database is a service in `.fastgate/resources/` now. So the help leaves them
-out, and in such a project they exit 2 and say so. `fastgate db gc` still takes
-away the servers that an older fastgate started. Default binary builds bundle
-SQLite on each platform.
+verification remains open. A database is a service in `.fastgate/resources/`,
+as any other. Default binary builds bundle SQLite on each platform.
 
 ### Drift
 
@@ -252,6 +246,12 @@ shares the home never calls it gone. A clock can be wrong, so these days count o
 at least a day apart, find the folder unused. A lint folder that fastgate 0.7.0 or older made does
 not name its checkout. It goes after those days, and never while a program has a file in it open
 (only Linux and Windows tell that).
+
+Older versions of fastgate ran PostgreSQL servers of their own for tests. When the home
+still has their folder, `db`, the same look removes the containers that those versions started for
+this home and then the folder. It goes by the labels that they put on each container, leaves a server
+that a run of an older version uses, and gives Docker 5 seconds for each answer. When a container
+stays, the folder stays too, one line says why, and the first run of another day tries again.
 
 That look, the one for old temporary projects and run graphs, the two below and the one for old
 Rust builds are one: the file `cleanup/last-look.json` says when it was, and a run that finds it done

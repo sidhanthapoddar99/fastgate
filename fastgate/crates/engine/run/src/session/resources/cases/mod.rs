@@ -66,7 +66,6 @@ pub(crate) struct Cases<'a> {
     retirement: &'a Mutex<Retirement>,
     exports: &'a BTreeMap<String, String>,
     loss: &'a [Arc<AtomicBool>],
-    target: &'a str,
     run: &'a fastgate_workspace::config::Run,
     width: u32,
 }
@@ -85,7 +84,6 @@ impl<'a> Cases<'a> {
             exports: &parent.exports,
             loss: &parent.loss,
             batch: Batch::new(req, t, (loaded, grant), None),
-            target: t.name,
             run: t.run,
             width: loaded.case_limit(t.run, grant.case_copies()),
         }
@@ -170,7 +168,6 @@ impl<'a> Cases<'a> {
             self.batch.scratch.native_borrower()?;
         }
         service::fill(self.batch.loaded, self.run, &mut workers.exports)?;
-        self.batch.check_bindings(self.target, self.run, workers)?;
         self.batch.check_ready(workers)?;
         workers
             .loss

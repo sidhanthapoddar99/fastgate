@@ -26,7 +26,7 @@ pub fn name_of(file: &Path) -> Option<&str> {
 }
 
 /// The keys of a boundary that the whole project has too, under the same name.
-const BOTH: [&str; 5] = ["database", "ignore", "include", "selection", "test"];
+const BOTH: [&str; 4] = ["ignore", "include", "selection", "test"];
 
 /// Whether a boundary's file refuses `key` because it is one of the whole project's settings.
 fn of_the_project(key: &str) -> bool {

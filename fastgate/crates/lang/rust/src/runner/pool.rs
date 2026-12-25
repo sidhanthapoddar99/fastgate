@@ -38,8 +38,6 @@ pub(super) struct Pool<'p, 'c> {
     pub deadline: Instant,
     pub fail_fast: bool,
     pub case_wrap: &'p [String],
-    /// What gives each case a copy of the target's test database.
-    pub database: Option<&'p fastgate_run::database::TargetDatabase<'p>>,
     pub member: &'p Member,
     /// The threads the target can count on. More of its cases can run while the run's cores are idle.
     pub width: u32,

@@ -318,24 +318,10 @@ definitions! {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub wrap: Option<Sourced<Vec<String>>>,
-    /// A command prefix for each built-in Rust test case, such as `["fastgate", "wrap-db"]`.
+    /// A command prefix for each built-in Rust test case, such as `["nice", "-n", "5"]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub case_wrap: Option<Sourced<Vec<String>>>,
-    /// The `[database.<name>]` whose fresh copy each launch of the target gets, used once and then
-    /// dropped: each native Rust test case, the whole command, or each file of a per-file command.
-    /// Every test the launch runs shares that one copy. The run opens one session for the target,
-    /// and each launch finds its copy in the variables of that table's `env` and in
-    /// `DATABASE_URL`, with no other variable that leads to a database. A changed migration, seed,
-    /// build script or hook script selects the target and invalidates its pass. For pytest, the
-    /// controller's database with worker-urls-env.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub database: Option<Sourced<String>>,
-    /// For pytest with a database and split = false: the variable that receives the
-    /// space-separated private PostgreSQL URLs, one per xdist worker in index order.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = crate::config::session_environment::NAME), length(min = 1)))]
-    pub worker_urls_env: Option<Sourced<String>>,
     /// Variables set for every child of this target. In a value, `{root}` becomes the absolute path
     /// of the checkout that runs. Any other word in braces stays as written.
     #[serde(default)]

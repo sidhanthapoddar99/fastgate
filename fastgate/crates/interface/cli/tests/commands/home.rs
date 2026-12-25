@@ -165,24 +165,24 @@ fn a_broken_home_is_described_with_findings_and_one_it_cannot_read_exits_3() {
 }
 
 #[test]
-fn db_gc_warns_about_a_key_it_does_not_know_and_still_runs() {
+fn a_command_warns_about_a_machine_key_it_does_not_know_and_still_runs() {
     let s = Sample::new();
     let root = s.home.path().join("fastgate");
     std::fs::create_dir_all(&root).expect("mkdir");
     let config = root.join("fastgate.toml");
-    std::fs::write(&config, "[db]\nidle-stop-minute = 5\n").expect("write");
-    let (doc, out) = s.json(&["db", "gc"]);
+    std::fs::write(&config, "[reserve]\nmemory-flour = \"4GiB\"\n").expect("write");
+    let (doc, out) = s.json(&["queue"]);
     assert_eq!(code(&out), 0, "{doc}");
     let warned = &doc["diagnostics"][0];
     assert_eq!(warned["severity"], "warning", "{doc}");
     assert!(
-        warned["cause"].to_string().contains("idle-stop-minute"),
+        warned["cause"].to_string().contains("memory-flour"),
         "{doc}"
     );
-    assert!(stderr(&s.run(&["db", "gc"])).starts_with("warning["));
+    assert!(stderr(&s.run(&["queue"])).starts_with("warning["));
 
-    std::fs::write(&config, "[db]\nidle-stop-minutes = 0\n").expect("write");
-    let (doc, out) = s.json(&["db", "gc"]);
+    std::fs::write(&config, "[reserve]\nmemory-floor = \"much\"\n").expect("write");
+    let (doc, out) = s.json(&["queue"]);
     assert_eq!(code(&out), 2, "a value it cannot use still stops it: {doc}");
 }
 
@@ -235,7 +235,7 @@ fn a_release_stops_at_old_settings_and_names_the_migration() {
     let root = s.home.path().join("fastgate");
     std::fs::create_dir_all(&root).expect("mkdir");
     std::fs::write(root.join("fastgate.toml"), "[reserve]\ncpu = \"2\"\n").expect("write");
-    let args = ["db", "gc", "--json"];
+    let args = ["queue", "--json"];
     let old = s.run_env(&args, &[]);
     assert_eq!(code(&old), 0, "{}", stderr(&old));
     let release = s.run_env(&args, &[("FG_TEST_OLD_FORM", "refuse")]);

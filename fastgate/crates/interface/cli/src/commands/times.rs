@@ -37,7 +37,6 @@ pub(crate) const SPEC: Spec = Spec {
         ],
         schema: Some(include_str!("../../../../../schemas/commands/times.json")),
         env: None,
-        wrapper: false,
     }],
     env: CONFIG_VARS,
 };

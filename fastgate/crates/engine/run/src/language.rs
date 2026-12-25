@@ -461,7 +461,6 @@ pub struct Languages<'a> {
     pub go_flags: crate::session::GoFlags,
     languages: Vec<&'a dyn Language>,
     builds: Option<&'a dyn Builds>,
-    databases: Option<&'a dyn crate::database::Databases>,
     pub(crate) resources: Option<(
         &'a fastgate_workspace::config::Loaded,
         &'a dyn crate::session::ResourceGrant,
@@ -501,18 +500,6 @@ impl<'a> Languages<'a> {
     pub fn under(mut self, grant: Option<String>) -> Self {
         self.grant = grant;
         self
-    }
-
-    /// Sets the broker of the project's test databases, which keys and serves every target that
-    /// names one.
-    pub fn with_databases(mut self, databases: &'a dyn crate::database::Databases) -> Self {
-        self.databases = Some(databases);
-        self
-    }
-
-    /// The broker of the project's test databases, `None` where this run serves none.
-    pub fn databases(&self) -> Option<&'a dyn crate::database::Databases> {
-        self.databases
     }
 
     /// The language that runs the target, if any.

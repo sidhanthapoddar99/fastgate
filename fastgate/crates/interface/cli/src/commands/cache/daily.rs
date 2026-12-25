@@ -1,12 +1,14 @@
-//! The one look a day, after an answer, at what fastgate keeps and nobody needs: the build folders of
-//! every project and the old versions of crates that Cargo keeps, old temporary projects, run graphs
-//! that nobody needs or that hold far too much, and the passes, logs and history that are too old.
-//! What takes the most room comes first, and what one answer has no time for is for the next.
-//! One small file says when that was, and a command that finds a look done today does nothing more.
-//! A look that could not say so would come again after every answer, so without that file is none.
+//! The one look a day, after an answer, at what fastgate keeps and nobody needs: test databases that
+//! an older fastgate left running, the build folders of every project and the old versions of crates
+//! that Cargo keeps, old temporary projects, run graphs that nobody needs or that hold far too much,
+//! and the passes, logs and history that are too old.
+//! What takes the most memory or room comes first, and what one answer has no time for is for the
+//! next. One small file says when that was, and a command that finds a look done today does nothing
+//! more. A look that could not say so would come again after every answer, so without that file is
+//! none.
 
-use super::by_days;
 use super::old_builds::{Builds, automatic, cargo_runs, removed, rest};
+use super::{by_days, old_servers};
 use crate::frame::spec::Ctx;
 use fastgate_base::format;
 use fastgate_base::fs::atomic;
@@ -185,26 +187,16 @@ impl AfterAnswer {
         }
         let (every, here) = (turn.day.is_over(), self.is_new(&turn.day));
         let until = Instant::now() + AFTER_AN_ANSWER;
-        let (mut said, mut ended) = (Vec::new(), true);
-        let (rule, how) = (automatic(&set), How::Until(until));
-        if let Some(rule) = rule.filter(|_| every) {
-            let cache = self.home.path(Area::Cache);
-            let kept = by_days::kept(&set);
-            ended = every_project(&cache, &mut turn, (rule, kept), how, &mut said);
-        }
-        if every && ended {
-            ended = !old_projects(&self.home, by_days::kept(&set), until, &mut said);
-        }
-        if every && ended {
-            ended = by_days::clear(&self.home, &set, until, &mut said);
-        }
-        if every && ended {
+        let mut said = Vec::new();
+        let ended = every && whole_home(&self.home, &mut turn, &set, until, &mut said);
+        if ended {
             turn.day.checkouts.clear();
         }
+        let (rule, how) = (automatic(&set), How::Until(until));
         if (every || here) && rule.is_none_or(|rule| self.own_versions(rule, how, &mut said)) {
             turn.day.checkouts.insert(name(&self.root));
         }
-        if every && ended {
+        if ended {
             turn.day.at = now_ms();
         }
         turn.write();
@@ -277,6 +269,24 @@ pub(crate) fn make_room(
         let _ = after.made_room.set(after.make_room(&low));
     }
     queue.disk_policy(worktree)
+}
+
+/// The part of the look that is the same after a run of any project. Each step waits for the ones
+/// before it, and what the time does not reach is for the next answer. Says whether all came to its
+/// end.
+fn whole_home(
+    home: &Home,
+    turn: &mut Turn,
+    set: &RetentionSection,
+    until: Instant,
+    said: &mut Vec<String>,
+) -> bool {
+    let (cache, kept) = (home.path(Area::Cache), by_days::kept(set));
+    old_servers::clean(home, until, said)
+        && automatic(set)
+            .is_none_or(|rule| every_project(&cache, turn, (rule, kept), How::Until(until), said))
+        && !old_projects(home, kept, until, said)
+        && by_days::clear(home, set, until, said)
 }
 
 /// Removes the builds in the projects' `cache` that nobody needs: folders that nobody used for as long

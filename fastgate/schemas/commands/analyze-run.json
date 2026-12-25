@@ -482,7 +482,6 @@
         "tested_ms",
         "waited_ms",
         "others_wait_ms",
-        "broker_wait_ms",
         "lock_wait_ms",
         "build_wait_ms",
         "core_ms",
@@ -548,14 +547,6 @@
           ],
           "minimum": 0,
           "description": "How long it waited for others and ran nothing itself: for a build of the run that serves it too, for a test slot or memory that other targets held, or until the machine had room to start its command. Null in a run of fastgate before 0.7.1, which did not record it."
-        },
-        "broker_wait_ms": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0,
-          "description": "How long at least one of its cases waited for a connection to the test database that other runs held. Other cases of it can have run meanwhile. Null when not recorded."
         },
         "lock_wait_ms": {
           "type": [
