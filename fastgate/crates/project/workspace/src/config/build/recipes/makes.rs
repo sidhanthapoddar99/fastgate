@@ -25,6 +25,11 @@ impl Recipes {
         self.by(self.needed([target]).into_iter())
     }
 
+    /// What every block in the project makes.
+    pub fn made_all(&self) -> Made<'_> {
+        self.by(self.blocks.keys().map(String::as_str))
+    }
+
     /// What all other blocks make, for which `target` does not wait.
     pub fn made_by_others(&self, target: &str) -> Made<'_> {
         let behind = self.needed([target]);

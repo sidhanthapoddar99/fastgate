@@ -274,6 +274,7 @@ fn special(file: &str, own: &str, service: Service, around: Around<'_>) -> Servi
         writes: service.writes,
         keep: around.keep.iter().map(|name| name.value.clone()).collect(),
         limit_ms: limit,
+        wrap_len: around.wrap.len(),
     }
 }
 

@@ -201,28 +201,101 @@ pub(super) fn can_keep(root: &Path, name: &Path) -> bool {
 
 /// The lines of the services whose program is not on this machine. No run can start such a service.
 pub fn check_programs(loaded: &Loaded) -> Vec<Diagnostic> {
+    let made = loaded.config.recipes.made_all();
     let (mut told, mut warnings) = (BTreeSet::new(), Vec::new());
     for resource in loaded.project.resource.values() {
-        let spec = &resource.value;
-        let Some(service) = &spec.service else {
-            continue;
-        };
-        let own = service.env.get("PATH");
-        let own = own.map(|path| service.filled(&loaded.root.to_string_lossy(), &path.value));
-        let search = own.or_else(inherited_search).unwrap_or_default();
-        for line in spec.commands() {
-            let name = &line.run.value[0];
-            let Err(why) = program(&loaded.root, search.as_ref(), name) else {
-                continue;
-            };
-            // One service has a definition for each way that a test asks for it.
-            if !told.insert((&service.name, name)) {
-                continue;
-            }
-            let why = format!("the service `{}` can't start here: {why}", service.name);
-            let warning = Diagnostic::warning(&CANNOT_START, why);
-            warnings.push(line.run.source.place(warning, &line.run.key));
-        }
+        check_service(loaded, &resource.value, |p| made.holds(p), &mut told, &mut warnings);
     }
     warnings
+}
+
+fn check_service(
+    loaded: &Loaded,
+    spec: &fastgate_workspace::config::keys::resource::ResourceDef,
+    is_made: impl Fn(&str) -> bool,
+    told: &mut BTreeSet<(String, String)>,
+    warnings: &mut Vec<Diagnostic>,
+) {
+    let Some(service) = &spec.service else {
+        return;
+    };
+    let root_text = loaded.root.to_string_lossy();
+    let own = service
+        .env
+        .get("PATH")
+        .map(|path| service.filled(&root_text, &path.value));
+    let search = own.or_else(inherited_search).unwrap_or_default();
+    let has_run = !spec.prepare.is_empty();
+    let later = spec
+        .release
+        .iter()
+        .flat_map(|c| &c.value)
+        .chain(&spec.start.value)
+        .chain(&spec.ready)
+        .chain(&spec.stop)
+        .map(|l| (l, has_run));
+    let lines = spec
+        .identity
+        .iter()
+        .map(|l| (l, false))
+        .chain(spec.prepare.iter().enumerate().map(|(i, l)| (l, i > 0)))
+        .chain(later);
+    for (line, may_be_built) in lines {
+        let wrapped = (service.wrap_len > 0)
+            .then(|| line.run.value.get(service.wrap_len))
+            .flatten()
+            .filter(|w| w.contains('/'));
+        for raw in std::iter::once(&line.run.value[0]).chain(wrapped) {
+            let name = service.filled(&root_text, raw);
+            if let Err(why) = check_one(&loaded.root, search.as_ref(), &name, may_be_built, &is_made)
+                && told.insert((service.name.clone(), name))
+            {
+                let why = format!("the service `{}` can't start here: {why}", service.name);
+                let warning = Diagnostic::warning(&CANNOT_START, why);
+                warnings.push(line.run.source.place(warning, &line.run.key));
+            }
+        }
+    }
+}
+
+fn check_one(
+    root: &Path,
+    search: &OsStr,
+    name: &str,
+    may_be_built_by_run: bool,
+    is_made: &impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    if name.contains('{') || executable(root, search, name).is_some() {
+        return Ok(());
+    }
+    if !name.contains('/') {
+        return Err(format!("`{name}` is not on `PATH`"));
+    }
+    if let Some(rel) = relative_in_root(root, name)
+        && (may_be_built_by_run || is_made(&rel))
+    {
+        return Ok(());
+    }
+    Err(format!("`{name}` was not found or is not executable"))
+}
+
+fn relative_in_root(root: &Path, name: &str) -> Option<String> {
+    let path = Path::new(name);
+    let rel = if path.is_absolute() {
+        path.strip_prefix(root).ok()?
+    } else {
+        path
+    };
+    let mut parts = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(s) => parts.push(s.to_str()?),
+            std::path::Component::ParentDir => {
+                parts.pop()?;
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
