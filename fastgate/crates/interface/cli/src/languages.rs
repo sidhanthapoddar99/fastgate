@@ -47,7 +47,6 @@ pub(crate) struct Running<'a> {
     pub(crate) only_go_source: bool,
     pub(crate) funding: Option<Funding>,
     pub(crate) lease: &'a Lease,
-    pub(crate) databases: Option<&'a crate::frame::worker::DatabaseWork>,
     /// Shows what a service waits for.
     pub(crate) teller: Option<std::sync::Arc<crate::commands::resources::Teller<'a>>>,
 }
@@ -61,7 +60,7 @@ pub(crate) fn of_project<T>(
 ) -> T {
     let fresh = running.as_ref().is_some_and(|run| run.fresh);
     let only_go_source = running.as_ref().is_some_and(|run| run.only_go_source);
-    let lease = running.as_ref().map(|run| (run.lease, run.databases));
+    let lease = running.as_ref().map(|run| run.lease);
     let shared = running.as_ref().and_then(|r| r.shared);
     let teller = running.as_ref().and_then(|r| r.teller.clone());
     let funding = running.and_then(|run| run.funding);
@@ -87,7 +86,7 @@ pub(crate) fn of_project<T>(
     if !loaded.project.resource.is_empty() {
         languages = languages.with_resources(loaded, &grant);
     }
-    languages = languages.under(lease.map(|(lease, _)| lease.run().as_str().to_owned()));
+    languages = languages.under(lease.map(|lease| lease.run().as_str().to_owned()));
     languages.go_flags = FLAGS.clone();
     use_languages(&languages)
 }

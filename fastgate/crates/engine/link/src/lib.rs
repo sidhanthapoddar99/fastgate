@@ -5,7 +5,8 @@
 //! Two links exist. The native link, on Linux only, keeps a report in a memfd and carries events
 //! over an abstract socket whose peer is checked by its kernel credentials. The portable link, on
 //! every platform, keeps a report in an anonymous temporary file and carries events in an
-//! append-only file per worker inside a private folder the coordinator owns. A test build on Linux
+//! append-only file per worker inside a private folder the coordinator owns. A worker's request on
+//! it names the worker by its process number and birth. A test build on Linux
 //! takes the portable link when `FG_TEST_LINK=portable`, so its code runs there too.
 
 pub mod events;
@@ -45,15 +46,6 @@ impl Link {
         }
         #[cfg(not(target_os = "linux"))]
         Link::Portable
-    }
-
-    /// Whether this link checks that each event comes from the worker it expects.
-    pub fn checks_peer(self) -> bool {
-        match self {
-            #[cfg(target_os = "linux")]
-            Link::Native => true,
-            Link::Portable => false,
-        }
     }
 
     /// Every link this platform builds, for tests that must pass under each.

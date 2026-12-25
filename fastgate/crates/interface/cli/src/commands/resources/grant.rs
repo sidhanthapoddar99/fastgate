@@ -1,6 +1,5 @@
 //! The worker can consume only the container share of its verified grant.
 
-use crate::frame::worker::DatabaseWork;
 use fastgate_exec::process::room::Told;
 use fastgate_queue::{CancelProbe, Lease};
 use fastgate_resources::{Entry, Journal, Owner};
@@ -35,9 +34,9 @@ impl<'a> Grant<'a> {
         loaded: &'a Loaded,
         home: &'a Home,
         project: &'a fastgate_store::ProjectId,
-        held: Option<(&'a Lease, Option<&'a DatabaseWork>)>,
+        held: Option<&'a Lease>,
     ) -> Self {
-        let Some((lease, db)) = held.filter(|_| !loaded.project.resource.is_empty()) else {
+        let Some(lease) = held.filter(|_| !loaded.project.resource.is_empty()) else {
             return Self {
                 shared: None,
                 tickets: Default::default(),
@@ -52,26 +51,13 @@ impl<'a> Grant<'a> {
                 teller: None,
             };
         };
-        let total = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
+        let funded = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
             // Nothing is split off here, so take what fits beside a cold runner.
             lease
                 .memory()
                 .saturating_sub(fastgate_queue::MIN_COLD_MEMORY)
         } else {
             lease.external_memory()
-        };
-        let bytes = match db {
-            Some(work)
-                if work.resources <= total
-                    && work
-                        .targets
-                        .iter()
-                        .all(|t| loaded.config.runs.contains_key(t)) =>
-            {
-                work.resources
-            }
-            Some(_) => 0,
-            None => total,
         };
         Self {
             shared: None,
@@ -84,7 +70,7 @@ impl<'a> Grant<'a> {
             teller: None,
             root: &loaded.root,
             loaded,
-            funded: bytes,
+            funded,
         }
     }
     pub(crate) fn with_shared(
@@ -106,9 +92,16 @@ impl<'a> Grant<'a> {
         }
     }
 
+    fn repository(&self) -> Option<&(std::path::PathBuf, String)> {
+        let known = self
+            .repository
+            .get_or_init(|| super::funding::repository(self.root));
+        known.as_ref()
+    }
+
     fn service_id(&self, name: &str, cost: u64) -> Result<String, String> {
         let (root, prefix) = self
-            .repository(self.root)
+            .repository()
             .map(|(dir, prefix)| (dir.as_path(), prefix.as_str()))
             .unwrap_or((self.root, ""));
         if let Some(sharing) = super::funding::Sharing::of(self.loaded, name) {
@@ -269,14 +262,6 @@ impl ResourceGrant for Grant<'_> {
             registration.run.as_str(),
             registration.seq,
         ))
-    }
-    fn repository(&self, root: &std::path::Path) -> Option<&(std::path::PathBuf, String)> {
-        self.repository
-            .get_or_init(|| super::funding::repository(root))
-            .as_ref()
-    }
-    fn project(&self) -> &fastgate_store::ProjectId {
-        self.project
     }
     fn home(&self) -> &std::path::Path {
         self.home.root()

@@ -1,9 +1,9 @@
 //! Keep the run's folders and reservation until the report and worker evidence are complete.
 
 use super::super::{
-    Started, TargetResults, count_run_folder, machine, mask_scratch_warnings, merge_stale_shared,
-    report_directory, reuse, run_warnings, stale_shared_warning, targets, with_timings,
-    worker_evidence, worst,
+    Started, TargetResults, count_run_folder, leaf_evidence, machine, mask_scratch_warnings,
+    merge_stale_shared, report_directory, reuse, run_warnings, stale_shared_warning, targets,
+    with_timings, worst,
 };
 use super::{Plan, open::Ready};
 use crate::commands::open_ends::failed;
@@ -16,14 +16,14 @@ use crate::runview::{
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::scratch::Scratch;
-use fastgate_lang_rust::builds::turn::Place;
+use fastgate_queue::run_table::Place;
 
 impl Plan<'_> {
     pub(super) fn start(&self, ready: Ready<'_>) -> Result<Outcome, Failure> {
         let work = &self.work;
         let loaded = work.loaded;
         let (run_dir, coordinator_dir) =
-            report_directory(self.home, work.project, &ready.id, self.role.assigned())?;
+            report_directory(self.home, work.project, &ready.id, self.role.job())?;
         let mut diags = self.warnings(ready.tracked.as_deref())?;
         let mut scratch_warnings = Vec::new();
         let results = match (ready.nothing, ready.machine.as_ref()) {
@@ -84,7 +84,7 @@ impl Plan<'_> {
         let work = &self.work;
         let scratch = Scratch::start(self.home.root(), run_id, scratch_warnings)?;
         machine.register_scratch(scratch.path())?;
-        let (job, task) = self.role.assigned().unzip();
+        let (job, leaf) = self.role.assigned().unzip();
         let run = Started {
             work: machine::Work {
                 run_id,
@@ -96,8 +96,7 @@ impl Plan<'_> {
             scratch: &scratch,
             machine,
             job,
-            task,
-            databases: self.role.plan().and_then(|plan| plan.databases()),
+            leaf,
             args: self.args,
             // A read audit has every tool run its tests, so none answers from its own cache.
             fresh: crate::selection::reuses_nothing(self.args, &work.loaded.config)
@@ -187,12 +186,13 @@ impl Plan<'_> {
             .diagnostics(diags)
             .exit(worst(&report));
         let stale_shared = merge_stale_shared(&verdicts.stale_shared_build);
-        let outcome = worker_evidence(
-            outcome,
-            self.role.assigned(),
-            &report,
-            (verdicts.deferred, stale_shared),
-        );
+        let outcome = match self.role.job() {
+            Some(job) => {
+                let found = (verdicts.deferred, stale_shared);
+                leaf_evidence(outcome, job.part.as_deref(), &report, found)
+            }
+            None => outcome,
+        };
         with_timings(self.ctx, self.home, work.project, loaded, outcome, timing)
     }
 }

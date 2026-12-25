@@ -12,8 +12,8 @@ fn a_limit_that_nobody_can_raise_leaves_the_run_what_it_has() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::at(temp.path()).unwrap();
     let (lease, events) = without_a_slice(&store);
-    assert_eq!(events.grow(&lease, 1, 8), 1);
-    assert_eq!(events.grow(&lease, 1, 8), 2);
+    assert_eq!(grow(&events, &lease, 1, 8), 1);
+    assert_eq!(grow(&events, &lease, 1, 8), 2);
     assert_eq!(lease.runner_memory(), 4 * GIB);
     let record = store.registered_launch(&lease.registration()).unwrap();
     assert_eq!(record.expanded_memory, None);
@@ -74,9 +74,9 @@ fn a_run_that_grows_below_a_limit_is_not_kept_from_its_own_memory() {
 fn a_run_notes_that_the_memory_for_its_threads_did_not_come() {
     let (_temp, store) = store();
     let (lease, events) = without_a_slice(&store);
-    assert_eq!(events.grow(&lease, 1, 8), 1);
+    assert_eq!(grow(&events, &lease, 1, 8), 1);
     let nobody = Some(0.0);
     assert_eq!(changes(&lease), [(8, 16, nobody), (1, 4, None)]);
-    assert_eq!(events.grow(&lease, 1, 8), 2);
+    assert_eq!(grow(&events, &lease, 1, 8), 2);
     assert_eq!(changes(&lease)[2..], [(2, 4, nobody)]);
 }

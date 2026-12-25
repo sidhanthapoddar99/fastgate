@@ -104,7 +104,7 @@ fn wanted(value: &str) -> Option<OsString> {
 }
 
 /// Restarts the same executable with the same PID, arguments and descriptors, when something
-/// changes. This runs before admission so tool probes, prepare steps and runners share the same
+/// changes. This runs before admission so tool probes, recipes and runners share the same
 /// environment.
 fn restart(change: &Change, rust: &BTreeMap<String, String>) -> Result<(), Failure> {
     if change.gone.is_empty() && change.locale.is_none() && rust.is_empty() {

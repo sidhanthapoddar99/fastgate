@@ -107,7 +107,6 @@ impl<'a> Hand<'a> {
             Some(&self.shelf.over),
             warm::Scope {
                 parent: self.batch.slice,
-                cases: None,
                 borrower: own,
             },
         )?;
@@ -195,7 +194,6 @@ impl<'a> Hand<'a> {
         Worker {
             name: &self.service.name,
             root: &self.batch.loaded.root,
-            file: self.batch.loaded.resource_path(&self.shelf.name),
             dir,
             grant: self.batch.grant,
             capture: &own.capture,

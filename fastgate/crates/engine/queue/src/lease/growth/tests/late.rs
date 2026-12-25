@@ -12,7 +12,7 @@ use fastgate_base::test_wait::HUNG;
 fn look(events: &CapacityEvents, lease: &Lease, memory: u64, limit: Duration) {
     let until = Instant::now() + limit;
     loop {
-        assert_eq!(events.grow(lease, 1, 2), 1, "the peer holds the other");
+        assert_eq!(grow(events, lease, 1, 2), 1, "the peer holds the other");
         if lease.runner_memory() == memory || Instant::now() >= until {
             return;
         }

@@ -20,9 +20,9 @@ pub fn run_jobs(jobs: &[Job<'_>], ctx: Ctx<'_>, threads: usize) -> Vec<Option<Un
     let lanes = jobs.len().clamp(1, threads);
     let share = threads / lanes;
     results(jobs, lanes, |job| {
-        let alone = crate::tools::single_threaded(job.unit.tool);
+        let most = crate::tools::takes(job.unit.tool).threads as usize;
         let ctx = Ctx {
-            threads: if alone { 1 } else { share },
+            threads: share.min(most),
             limit: job.limit,
             ..ctx
         };

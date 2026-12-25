@@ -41,9 +41,8 @@ pub(super) fn witness(
 }
 
 /// The case's own time, from the summary libtest prints. A harness the case starts may print its
-/// own summary on the same inherited stdout, and a wrapper may cut the case's own one off, so with
-/// more than one summary none is known to be the case's: stdout gives no time, and the case is
-/// held to its wall time. A summary that does not read as one case's outcome gives none either.
+/// own summary on the same inherited stdout, so with more than one summary none is known to be the
+/// case's: stdout gives no time, and the case is held to its wall time. A summary that does not read as one case's outcome gives none either.
 pub(super) fn case_summary(stdout: &str, reported: Reported) -> Option<pretty::Summary> {
     let mut summary_lines = stdout
         .lines()

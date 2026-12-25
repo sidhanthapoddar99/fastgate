@@ -1,5 +1,5 @@
-//! What each `wrap` changes, asked once per phase for all targets and steps that start under it with
-//! the same variables, in the same folder.
+//! What each `wrap` changes, asked once per phase for all targets that start under it with the same
+//! variables, in the same folder.
 
 use super::super::inside::{Inside, Says, Under};
 use super::{Answers, MAX_BYTES, command, shared};

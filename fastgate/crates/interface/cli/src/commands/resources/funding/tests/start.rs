@@ -1,6 +1,6 @@
 //! The least memory a run with containers starts on.
 use super::files::{COMMAND, Kind, PYTEST, RUST, WATCHED, project};
-use crate::commands::resources::pools::require_room;
+use super::super::require_room;
 use fastgate_base::RunId;
 use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::launch::Interrupt;
@@ -57,17 +57,7 @@ impl Fixture {
         self.queue.size_first(&mut request).unwrap();
         let history = self.queue.size_from_history(&mut request, "work").unwrap();
         let names = ["api.t".to_owned()];
-        let past = Some(&history);
-        require_room(
-            &self.loaded,
-            &names,
-            None,
-            false,
-            past,
-            &mut request,
-            &self.queue,
-        )
-        .unwrap();
+        require_room(&self.loaded, &names, None, &mut request, &self.queue).unwrap();
         (request, history)
     }
 

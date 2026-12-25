@@ -42,7 +42,7 @@ fn request(loaded: &Loaded, queue: &Queue, id: &str, names: &[&str]) -> Request 
     let selected = names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     Budget::selected(loaded, &selected, None)
         .unwrap()
-        .require(loaded, &mut req, queue, 0)
+        .require(loaded, &mut req, queue)
         .unwrap();
     req
 }
@@ -139,7 +139,7 @@ fn a_kept_service_is_one_only_for_a_repository_folder_project_and_queue() {
         let mut request = request(loaded, queue, "asked", &[]);
         request.project = project.into();
         let budget = Budget::selected(loaded, &["api.a".to_owned()], None).unwrap();
-        budget.require(loaded, &mut request, queue, 0).unwrap();
+        budget.require(loaded, &mut request, queue).unwrap();
         request.ask.shared_memory
     };
     // Where a project lies counts, not what the machine's settings say.
@@ -197,7 +197,7 @@ fn a_run_with_a_container_waits_until_the_container_fits() {
             most: 32 << 30,
             ..Default::default()
         });
-        container().require(&loaded, &mut req, &queue, 0).unwrap();
+        container().require(&loaded, &mut req, &queue).unwrap();
         assert_eq!(req.ask.memory, 5 << 30);
         let lease = queue.admit(req, Wait::No, &mut |_| {});
         assert_eq!(lease.is_ok(), starts, "{free}");

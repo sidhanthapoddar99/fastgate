@@ -4,7 +4,9 @@ use super::catalog::Catalog;
 use super::graph::Selects;
 use super::{ChangedPath, all_paths, cargo_input};
 use fastgate_workspace::config::{Loaded, Run, RunKind, RustBuild, RustScope};
-use fastgate_workspace::select::{Changes, Plan, SelectionKind, UnverifiedInput};
+use fastgate_workspace::select::{
+    Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -19,7 +21,7 @@ pub fn scope_changed(
     changes: &Changes,
     outside: &Path,
     unverified: &[UnverifiedInput],
-    plan: Plan,
+    mut plan: Plan,
 ) -> (Plan, Scopes) {
     let selected: BTreeSet<_> = plan
         .run
@@ -54,6 +56,10 @@ pub fn scope_changed(
     let mut catalog = Catalog::new(&loaded.root, paths, narrow);
     for candidate in candidates {
         let name = candidate.name;
+        if let Some(path) = service_path(loaded, &plan, name) {
+            explain(loaded, &mut plan, name, &every(&path, SERVICE));
+            continue;
+        }
         let scope = candidate.scope(&mut catalog, &plan);
         scopes.extend(scope.map(|scope| (name.clone(), scope)));
     }
@@ -114,9 +120,49 @@ fn counts(plan: &Plan, target: &str, path: &str) -> bool {
     reached.is_none_or(|paths| paths.contains(path))
 }
 
+const SERVICE: &str = "a service that any of its tests may use is made from it";
+
+/// A changed path that a service of the target (or one it depends on) is made from, via `reads`,
+/// its resource file, or a command-named file. Any case of any package may use the service, so the
+/// change narrows the target to no package.
+fn service_path(loaded: &Loaded, plan: &Plan, target: &str) -> Option<String> {
+    let resources = &loaded.config.runs.get(target)?.resources;
+    if resources.is_empty() {
+        return None;
+    }
+    let services = fastgate_run::verdict_cache::with_depended(loaded, resources);
+    let paths: Vec<String> = plan.paths.iter().map(|path| path.path.clone()).collect();
+    let changed = fastgate_run::verdict_cache::resource_changes(loaded, &paths);
+    services.iter().find_map(|name| changed.get(name).cloned())
+}
+
+/// Why every package runs because of `path`.
+fn every(path: &str, because: &'static str) -> Reason {
+    Reason {
+        path: Some(path.to_owned()),
+        why: Why::CargoEvery { because },
+    }
+}
+
 fn is_rust(change: &ChangedPath<'_>) -> bool {
     let extension = change.absolute.extension();
     extension.is_some_and(|extension| extension == "rs")
+}
+
+/// Puts `reason` first in the targets that run the Rust target `leaf`.
+fn explain(loaded: &Loaded, plan: &mut Plan, leaf: &str, reason: &Reason) {
+    let runs_it = |target: &Planned| match loaded.config.runs.get(&target.name) {
+        Some(run) => match &run.kind {
+            RunKind::Parts(parts) => parts.iter().any(|part| part == leaf),
+            _ => target.name == leaf,
+        },
+        None => false,
+    };
+    for target in plan.run.iter_mut().filter(|it| runs_it(it)) {
+        if !target.reasons.contains(reason) {
+            target.reasons.insert(0, reason.clone());
+        }
+    }
 }
 
 /// The build of a target that a run over a change may narrow, and the folder it starts in, or
@@ -163,7 +209,10 @@ pub fn scoped_runs(runs: &BTreeMap<String, Run>, scopes: &Scopes) -> BTreeMap<St
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod recipe_tests {
     use super::automatic_scope;
     use fastgate_workspace::config::{Find, LoadOptions, load};
     use std::fs;
@@ -188,10 +237,8 @@ mod tests {
             "paths: ['**']\nlanguage: rust\nlint: false\nformat: false\ntypecheck: false\n\
              test:\n  stepped: { recipes: [gen] }\n  plain: {}\n",
         );
-        let loaded = load(&LoadOptions::files_only(Find::Upward(
-            dir.path().to_path_buf(),
-        )))
-        .expect("config loads");
+        let loaded =
+            load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).expect("config loads");
         let stepped = &loaded.config.runs["rust.stepped"];
         let plain = &loaded.config.runs["rust.plain"];
         assert!(automatic_scope(&loaded.config, "rust.stepped", stepped).is_none());

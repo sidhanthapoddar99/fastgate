@@ -180,7 +180,6 @@ fn assert_only_the_compiler_changed(doc: &serde_json::Value) {
         "compiler-only FG6034 must say compiler changed, never files: {cause}"
     );
 }
-
 /// A build script that makes a folder beside the package's files.
 const MAKES_A_FOLDER: &str = "fn main() {\n    let made = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"target\");\n    std::fs::create_dir_all(made).unwrap();\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n";
 

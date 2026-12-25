@@ -176,32 +176,6 @@ impl Scopes {
         }
     }
 
-    /// A folder may acquire a matching child even if none is present now.
-    pub(crate) fn candidate_parent(&self, path: &Path) -> bool {
-        let Ok(own) = path.strip_prefix(&self.prefix) else {
-            return self.prefix.starts_with(path);
-        };
-        self.reads.includes(own)
-            || self.reads.can_contain(own)
-            || self.owned.may_hold(own)
-            || fastgate_base::path::slashes(own)
-                .is_none_or(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
-    }
-
-    /// Whether a new child of the folder can count although `.fastignore` leaves it out.
-    pub(crate) fn restores_children(&self, path: &Path) -> bool {
-        let Ok(own) = path.strip_prefix(&self.prefix) else {
-            return self.prefix.starts_with(path);
-        };
-        let may_contain = |name: String| {
-            let mut scopes = self.targets.values();
-            scopes.any(|scope| scope.may_contain(&name))
-        };
-        self.reads.includes(own)
-            || self.reads.can_contain(own)
-            || self.whole && fastgate_base::path::slashes(own).is_none_or(may_contain)
-    }
-
     /// Whether the targets name the listed file at `path` by a glob. Then it counts though a rule
     /// says that nobody reads it, and though a tool makes it and Git would add it.
     pub(crate) fn names(&self, path: &Path) -> bool {

@@ -10,6 +10,8 @@ pub use ask::Said;
 pub mod busy;
 mod charges;
 pub mod clock;
+mod copy;
+pub use copy::Copy;
 mod file_launch;
 pub(crate) use file_launch::FileLog;
 pub(crate) use file_launch::finish_case_group;
@@ -45,7 +47,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::case::CaseId;
-use crate::database::Copy;
 
 /// The home of target `index`, or of its `part`, inside the run's unit, for a target whose
 /// producers each run in a case home nested in it; `None` when the run's unit gives none.
@@ -74,8 +75,8 @@ pub struct Launcher {
     file_markers: Option<PathBuf>,
     /// The one test that each start of this launcher is, such as a file of a per-file target.
     whole: Option<CaseId>,
-    /// The secrets the log and the output hide: the run's, and those of each copy of a service
-    /// that a case got since.
+    /// The secrets the log and the output hide: the run's, and those of each service copy that a
+    /// case got since.
     redactor: Mutex<Arc<Redactor>>,
     /// Where the target's producers start, are killed and retire: its slice, or with the guard
     /// off the run's own process groups.
@@ -495,7 +496,6 @@ impl Launcher {
         self.run_producer(argv, Binding::Test(&[]), cap, output)
             .map(|run| run.end)
     }
-
     fn run_lines(
         &self,
         argv: &[String],

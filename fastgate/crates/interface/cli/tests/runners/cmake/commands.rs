@@ -23,7 +23,7 @@ custom:
 /// Each call of CTest writes how long its tests took, which says nothing of the next answer, while
 /// another ignored file beside it still counts.
 #[test]
-fn what_ctest_notes_of_its_own_call_keeps_the_pass_and_a_file_beside_it_does_not() {
+fn what_ctest_notes_of_its_own_call_keeps_the_pass() {
     let files = [
         ("CMakeLists.txt", CXX_LISTS),
         ("limit.cpp", "int limit() { return 10; }\n"),

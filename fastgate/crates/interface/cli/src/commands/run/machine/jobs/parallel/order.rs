@@ -67,9 +67,9 @@ pub(super) fn cases(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<No
 }
 
 /// Whether the job ends before any thread in use comes free, when it takes `times` as long as it
-/// usually does: beside both the jobs that run and `beside`, one that was chosen in this wave.
+/// usually does: beside both the jobs that run and `beside`, one that starts in this wave.
 /// Where nothing runs, no thread will come free, so a wait would never end. Nobody knows how long
-/// the shared steps go on, so beside them no job starts on fewer threads than it waits for, which is
+/// the recipes go on, so beside them no job starts on fewer threads than it waits for, which is
 /// when it takes more than its usual time.
 pub(super) fn ends_first(
     batch: &Batch,
@@ -78,7 +78,7 @@ pub(super) fn ends_first(
     active: &std::cell::OnceCell<Duration>,
 ) -> bool {
     let active = *active.get_or_init(|| window(batch));
-    if times > 1 && batch.preparing.is_some() {
+    if times > 1 && batch.recipes.cooking() {
         return false;
     }
     if beside.is_none() && active == Duration::MAX {
@@ -92,16 +92,25 @@ pub(super) fn ends_first(
 }
 
 /// Whether the suite `id` may start before an earlier one that waits for its slots: only while
-/// another suite holds them for longer than `id` runs. Test cases end soon, so a suite that waits for
-/// them alone lets none pass.
-pub(super) fn passes(batch: &Batch, id: &JobId, active: &std::cell::OnceCell<Duration>) -> bool {
-    batch.shares.iter().any(|(_, share)| share.held() > Some(0))
-        && ends_first(batch, (id, None), 1, active)
+/// another suite, such as `beside`, the first that starts in this wave, holds them for longer than
+/// `id` runs. Test cases end soon, so a suite that waits for them alone lets none pass.
+pub(super) fn passes(
+    batch: &Batch,
+    (id, beside): (&JobId, Option<&JobId>),
+    active: &std::cell::OnceCell<Duration>,
+) -> bool {
+    let held = beside.is_some() || batch.active.values().any(|run| holds(batch, run));
+    held && ends_first(batch, (id, beside), 1, active)
 }
 
-/// The threads that the run's targets and its shared steps hold, and for how long they still do.
-/// A target that ended and whose processes did not has no work left. One of `by_test` counts from the
-/// beginning, because its tests take each thread that the others leave.
+/// Whether the worker whose run is `run` holds threads itself, as each suite does.
+fn holds(batch: &Batch, run: &RunId) -> bool {
+    batch.suites.slots(run.as_str()) > 0
+}
+
+/// How long the run's targets and its recipes still hold their threads. A Rust target holds none
+/// itself, so it has no work left here. One of `by_test` counts from the beginning, because its tests
+/// take each thread that the others leave.
 pub(super) fn held(batch: &Batch, by_test: impl Fn(&JobId) -> bool) -> Vec<Held> {
     let left = |id: &JobId| {
         let state = batch.graph.state(id);
@@ -112,32 +121,27 @@ pub(super) fn held(batch: &Batch, by_test: impl Fn(&JobId) -> bool) -> Vec<Held>
         let ran = batch.spans.get(id).map(|span| span.start.elapsed());
         let left = tests_left(&batch.times, id, ran.unwrap_or_default());
         Held {
-            threads: 0,
             left,
             by_test: true,
         }
     });
-    let shares = batch.shares.iter().filter(|(id, _)| !by_test(id));
-    let shares = shares.filter_map(|(id, share)| {
-        let threads = share.held()?;
-        let works = threads > 0 && batch.active.contains_key(id);
-        let left = if works {
-            rest(&batch.times, id, (threads, batch.spans[id].start.elapsed()))
-        } else {
-            Some(Duration::ZERO)
+    let suites = batch.active.iter().filter(|(id, _)| !by_test(id));
+    let suites = suites.map(|(id, run)| {
+        let threads = batch.suites.slots(run.as_str());
+        let left = match threads {
+            0 => Some(Duration::ZERO),
+            _ => rest(&batch.times, id, (threads, batch.spans[id].start.elapsed())),
         };
-        Some(Held {
-            threads,
+        Held {
             left,
             by_test: false,
-        })
+        }
     });
-    let steps = batch.preparing.iter().map(|(threads, _)| Held {
-        threads: *threads,
+    let recipes = batch.recipes.cooking().then_some(Held {
         left: None,
         by_test: false,
     });
-    shares.chain(tests).chain(steps).collect()
+    suites.chain(tests).chain(recipes).collect()
 }
 
 /// How long a running job still takes when it takes its usual time, and `None` when nobody knows
@@ -180,10 +184,9 @@ fn tests_left(times: &BTreeMap<String, Dispatch>, id: &JobId, ran: Duration) -> 
 /// in this wave are longest first, so a shorter one can finish alongside them.
 /// An unknown or overdue active job may release its threads immediately.
 fn window(batch: &Batch) -> Duration {
-    let holds = |id: &&JobId| batch.shares.get(*id).and_then(super::TargetShare::held) > Some(0);
-    let running = batch.active.keys().filter(holds);
+    let running = batch.active.iter().filter(|(_, run)| holds(batch, run));
     running
-        .map(|id| left(batch, id).unwrap_or_default())
+        .map(|(id, _)| left(batch, id).unwrap_or_default())
         .min()
         .unwrap_or(Duration::MAX)
 }

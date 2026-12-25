@@ -1,7 +1,8 @@
-//! A run that is alone borrows the threads the reserve keeps free, and gives them back when
-//! another run comes. Two numbers move apart then: the width up to which the run starts work goes
-//! down at once, and what the ledger charges follows only as threads come free, so no other run
-//! starts on threads that are still in use.
+//! The width of a live run: it takes its part of the usual budget as that comes free. A run that is
+//! alone also borrows the threads the reserve keeps free, and gives them back when another run comes.
+//! Two numbers move apart then: the width up to which the run starts work goes down at once, and what
+//! the ledger charges follows only as threads come free, so no other run starts on threads that are
+//! still in use.
 
 use super::super::Lease;
 use super::CapacityEvents;
@@ -53,8 +54,10 @@ impl CapacityEvents {
     }
 
     /// The width of the run from now on: more while it is alone, its even part once others came.
-    /// It first takes its part of the usual budget, with the memory for it, as every run does. A
-    /// loan brings no memory and changes nothing about a limit the run still waits for.
+    /// It first takes its part of the usual budget, with the memory for it. On a machine that does
+    /// not lend its reserve that is all, because such a run has nothing to give back. A loan brings
+    /// no memory and changes nothing about a limit the run still waits for. Look again only after a
+    /// word of the watch: a queue that cannot be read or told now only keeps the run on its width.
     ///
     /// `settle` gets a narrower width before the ledger changes, and else the one the run has. It
     /// keeps what has not started yet within it and says how many threads the work holds then, which
@@ -81,8 +84,11 @@ impl CapacityEvents {
     ) -> std::result::Result<u32, E> {
         let width = match self.borrows() || now.width >= self.usual {
             true => now.width,
-            false => self.grow_while(lease, now.width, now.wanted, runs),
+            false => self.within_usual(lease, now, runs).unwrap_or(now.width),
         };
+        if !self.lends() {
+            return Ok(width);
+        }
         let now = Use { width, ..now };
         let mut raises = lock(&lease.raises);
         self.pending.store(false, Ordering::Release);

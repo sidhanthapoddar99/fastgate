@@ -44,10 +44,7 @@ pub use verdict::{
     Cases, KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
 pub use verdict_notes::{ChangedEnvironment, Told, VerdictDiff, VerdictNote, VerdictState};
-pub use verdict_notes::{
-    PreparationChange, PreparationOutcome, Unverified, compared, compiled, counted, ignored,
-    not_green,
-};
+pub use verdict_notes::{compared, compiled, counted, ignored, not_green};
 
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);

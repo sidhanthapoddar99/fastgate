@@ -8,14 +8,13 @@ use super::*;
 fn checkout(name: &str, configure: impl FnOnce(&Path)) -> Checkout {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("repo");
-    for folder in ["app", "build/made", "build/suite"] {
+    for folder in ["app", "build/suite"] {
         fs::create_dir_all(root.join(folder)).unwrap();
     }
     configure(&root);
     for (path, text) in [
         (".gitignore", "/build/\n"),
-        ("app/make.sh", "exit 0\n"),
-        ("build/made/t.sh", "exit 0\n"),
+        ("app/keep.sh", "exit 0\n"),
         ("build/suite/t.sh", "exit 0\n"),
         ("build/suite/other.sh", "exit 0\n"),
     ] {

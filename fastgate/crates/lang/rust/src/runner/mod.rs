@@ -17,7 +17,7 @@ mod pretty;
 pub(crate) mod shared;
 pub(crate) mod test_profile;
 
-use crate::builds::turn::Turns;
+use crate::builds::turn;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
@@ -274,7 +274,7 @@ impl RustRunner<'_> {
     ) -> fastgate_diag::Result<pool::slots::Member> {
         let open = |funding: &crate::jobs::Funding| {
             let (allowance, slots) = (funding.allowance?, funding.width);
-            let turns = Turns::open(shared::turn::place(ctx), allowance, slots);
+            let turns = turn::open(shared::turn::place(ctx), allowance, slots);
             Some(turns.map(|turns| (turns, (funding.member.clone(), funding.place))))
         };
         let run = self.funding.as_ref().and_then(open).transpose();

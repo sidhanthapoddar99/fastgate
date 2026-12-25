@@ -72,6 +72,7 @@ fn an_entry_of_writes_outside_the_project_or_with_an_exception_is_refused() {
         "b/../data.txt",
         "./b/data.txt",
         "b//data.txt",
+        "b//",
         "",
         "b/da\u{7}ta.txt",
         "!b/data.txt",

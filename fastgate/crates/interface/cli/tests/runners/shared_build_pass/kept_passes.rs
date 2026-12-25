@@ -1,4 +1,4 @@
-//! A clean run keeps every pass it proved, in a serial run too; a workspace with member globs shares
+//! A clean run keeps every pass it proved; a workspace with member globs shares
 //! its metadata; and the warning about a change during the run comes only to a check whose build may
 //! be older than its inputs, and names the files.
 

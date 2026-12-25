@@ -298,3 +298,39 @@ fn a_pass_holds_whatever_is_asked_beside_it() {
         assert_eq!(ran(&sample, &others), BTreeSet::new(), "without {name}");
     }
 }
+
+#[test]
+fn a_recipe_input_selects_and_keys_its_consumer() {
+    let sample = Sample::with_config(&[
+        (
+            "recipes/generate.yaml",
+            "run: [sh, scripts/generate.sh]\nreads: ['proto/**', scripts/generate.sh]\nwrites: [generated/a]\n",
+        ),
+        (
+            "boundaries/app.yaml",
+            "paths: ['app/**']\ncustom:\n  t:\n    type: test\n    run: [sh, app/test.sh]\n    \
+             reads: [app/test.sh]\n    recipes: [generate]\n",
+        ),
+    ]);
+    let dir = sample.dir.path();
+    write(dir, "app/test.sh", "exit 0\n");
+    write(dir, "proto/a.proto", "one\n");
+    write(
+        dir,
+        "scripts/generate.sh",
+        "mkdir -p generated; cat proto/a.proto scripts/generate.sh > generated/a\n",
+    );
+    write(dir, ".gitignore", "/generated/\n");
+    commit(dir, "recipe selects and keys consumer");
+    assert_eq!(ran(&sample, &["app.t"]), names(&["app.t"]));
+    assert_eq!(ran(&sample, &["app.t"]), BTreeSet::new());
+    for path in ["proto/a.proto", "scripts/generate.sh"] {
+        let at = dir.join(path);
+        let kept = fs::read(&at).unwrap();
+        fs::write(&at, [&kept[..], b"\n# two\n"].concat()).unwrap();
+        let got = picked(&sample, &["test"], &|_| true);
+        assert_eq!(got, names(&["app.t"]), "{path}");
+        assert_eq!(ran(&sample, &["app.t"]), names(&["app.t"]), "{path}");
+        fs::write(&at, kept).unwrap();
+    }
+}

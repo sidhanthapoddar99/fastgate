@@ -72,7 +72,7 @@ impl Scratch {
         Ok(scratch)
     }
 
-    /// The private directory shared by a run's preparation steps and their consumers.
+    /// The private directory that the commands of a run share.
     pub fn staging(&self) -> PathBuf {
         self.path.join(STAGING)
     }
@@ -174,8 +174,9 @@ impl Scratch {
         self.retain.load(Ordering::Relaxed)
     }
 
-    /// A resource belongs to the run but can also be in use by a separate
-    /// capture. Keep its name outside the unconditional raw-output purge.
+    /// The files of a resource as an older fastgate kept them. They belonged to the run and could
+    /// also be in use by a separate capture, and a sweep still meets them.
+    #[cfg(test)]
     pub(crate) fn resource(&self, capture: &Scratch) -> io::Result<tempfile::TempDir> {
         let name = capture
             .path
@@ -193,31 +194,15 @@ impl Scratch {
             .tempdir_in(&self.path)
     }
 
-    /// Native children inherit the worker allocation outside the run
-    /// slice. Record it before any private files reach the first child.
-    pub fn native_borrower(&self) -> Result<(), String> {
-        self.borrow_from(crate::isolation::systemd::cgroup::own)
-    }
-
     /// Records that this run's work is in the unit at `dir`, which another process owns, so its
-    /// private files stay until that unit is empty.
+    /// private files stay until that unit is empty. Only the first unit is recorded. A run records
+    /// its lease's slice before any work, and that holds every unit a later call could name.
     pub(crate) fn borrow_unit(&self, dir: &Path) -> Result<(), String> {
-        self.borrow_from(|| Ok(dir.to_owned()))
-    }
-
-    /// Only the first unit is recorded. A run records its lease's slice before any work, and that
-    /// holds every unit a later call could name.
-    fn borrow_from(&self, dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), String> {
-        self.borrower
-            .get_or_init(|| {
-                record(
-                    self.path(),
-                    "native-borrower",
-                    dir()?.as_os_str().as_encoded_bytes(),
-                )
-                .map_err(|e| e.to_string())
-            })
-            .clone()
+        let bytes = dir.as_os_str().as_encoded_bytes();
+        let recorded = self.borrower.get_or_init(|| {
+            record(self.path(), "native-borrower", bytes).map_err(|why| why.to_string())
+        });
+        recorded.clone()
     }
 
     pub fn producer(&self) -> io::Result<tempfile::TempDir> {

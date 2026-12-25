@@ -74,13 +74,6 @@ impl Kind {
         }
     }
 
-    fn initial_memory(self) -> u64 {
-        match self {
-            Self::Lint => 1 << 30,
-            Self::Typecheck => 4 << 30,
-        }
-    }
-
     fn whole_unit(self) -> bool {
         matches!(self, Self::Typecheck)
     }

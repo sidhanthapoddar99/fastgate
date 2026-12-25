@@ -9,6 +9,7 @@ use super::{
     shown::Shown,
 };
 use crate::commands::cache::daily::make_room;
+use crate::commands::resources::funding;
 use crate::commands::{open_ends, queue, run};
 use crate::frame::events::worker::Relay;
 use crate::frame::spec::{Ctx, Failure};
@@ -442,14 +443,7 @@ impl Coordinator<'_, '_> {
                 service_retries,
             }));
         }
-        let databases = crate::commands::resources::pools::reserve(
-            loaded,
-            &left.targets,
-            None,
-            !admission.test_only,
-            0,
-            &mut lease,
-        )?;
+        funding::reserve(loaded, &left.targets, None, &mut lease)?;
         report.lease = Some(id.to_string());
         if let Some(shown) = &report.shown {
             shown.granted(queue, &lease, interrupt);
@@ -463,7 +457,6 @@ impl Coordinator<'_, '_> {
             binding,
             answered,
             drawn,
-            databases,
             seen: self.inputs.seen.clone(),
             files: ground.began().map(str::to_owned),
         };

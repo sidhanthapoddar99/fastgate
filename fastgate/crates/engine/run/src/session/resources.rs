@@ -3,11 +3,9 @@ mod background;
 mod cases;
 pub(crate) use cases::Cases;
 mod cleanup;
-mod copies;
 mod fault;
 #[cfg(all(test, unix))]
 mod kept_folder;
-mod prepare;
 mod proof;
 mod service;
 mod shared;
@@ -29,7 +27,7 @@ use worker::Worker;
 
 use crate::process::redact::Redactor;
 use crate::verdict_cache::Run;
-use fastgate_base::fs::{claimed::Claimed, erase};
+use fastgate_base::fs::claimed::Claimed;
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::config::RunKind;
 use std::{cell::RefCell, sync::Arc, time::Instant};
@@ -92,8 +90,6 @@ pub trait ResourceGrant: Journal + Sync {
         None
     }
     fn owner(&self, engine: &str) -> Result<Owner, String>;
-    fn repository(&self, root: &std::path::Path) -> Option<&(std::path::PathBuf, String)>;
-    fn project(&self) -> &fastgate_store::ProjectId;
     fn home(&self) -> &std::path::Path;
     fn runner_memory(&self) -> Result<u64, String>;
     fn probe_check(&self) -> Result<crate::machine::WorkCheck, String>;
@@ -111,15 +107,12 @@ pub(super) struct Workers {
     pub(super) loss: Vec<Arc<std::sync::atomic::AtomicBool>>,
     uncertain: Arc<std::sync::atomic::AtomicBool>,
     servers: Vec<Server>,
-    deferred: Vec<String>,
     /// The services that give each test a copy of its own.
     shelves: Vec<Arc<service::Shelf>>,
     /// What the group's log says of its tests' waits.
     waits: Vec<String>,
     retirement: std::sync::Mutex<cases::Retirement>,
     held: Vec<fastgate_resources::Entry>,
-    folders: Vec<(tempfile::TempDir, Claimed)>,
-    pub(super) secrets: Vec<String>,
     /// Hides what the resources published, also after the test took it.
     published: RefCell<Redactor>,
     generations: Vec<warm::Mask>,
@@ -143,18 +136,6 @@ impl Ended {
     }
 }
 
-fn remove_private(folder: &Claimed) -> Result<(), String> {
-    let id = folder.identity();
-    let path = folder.path();
-    let result = if erase::CLAIMED_TREE {
-        erase::claimed(path, id)
-    } else {
-        Claimed::reopen_claim(path, id)?;
-        erase::whole(path)
-    };
-    result.map_err(|_| "cannot remove the claimed private folder".into())
-}
-
 impl Workers {
     fn new(capture: Session, until: Instant) -> Self {
         Self::with_capture(Arc::new(capture), until)
@@ -164,15 +145,12 @@ impl Workers {
         Self {
             uncertain: Default::default(),
             loss: Vec::new(),
-            secrets: Vec::new(),
             published: RefCell::default(),
             generations: Vec::new(),
             exports: Default::default(),
             held: Vec::new(),
             until,
-            folders: Vec::new(),
             capture,
-            deferred: Vec::new(),
             shelves: Vec::new(),
             waits: Vec::new(),
             retirement: Default::default(),
@@ -229,8 +207,7 @@ impl Workers {
         borrower_gone: bool,
         case: bool,
     ) -> (bool, Ended) {
-        let mut state = std::mem::take(&mut *fastgate_base::sync::lock(&self.retirement));
-        self.folders.append(&mut state.folders);
+        let state = std::mem::take(&mut *fastgate_base::sync::lock(&self.retirement));
         if state.setup_uncertain {
             self.uncertain
                 .store(true, std::sync::atomic::Ordering::Release);
@@ -262,18 +239,6 @@ impl Workers {
         if unproved {
             // A shared service keeps its data and its exports in the capture's own folder.
             self.capture.retain_for_recovery();
-        }
-        for (dir, data) in self.folders.drain(..).rev() {
-            // Disarm recursive removal. Only the acquired data tree may
-            // be cleared. Leave a replaced or occupied parent for recovery.
-            let wrapper = dir.keep();
-            if unproved {
-                faults.push("private resource files await verified retirement".into());
-                continue;
-            }
-            if remove_private(&data).is_err() || std::fs::remove_dir(wrapper).is_err() {
-                faults.push("could not remove private resource files".into());
-            }
         }
         let proved = borrower_gone
             && !self.uncertain.load(std::sync::atomic::Ordering::Acquire)
@@ -316,7 +281,8 @@ pub(super) fn prepare(
         return Err("resource acquisition cancelled".into());
     }
     loaded.resource_shape(t.run)?;
-    if let Some(why) = t.unfunded(req, 1) {
+    // A test that the run's memory never funds needs no service, so none starts for it.
+    if let Some(why) = t.unfunded(req) {
         return Err(why.into());
     }
     let limit = || {
@@ -333,7 +299,7 @@ pub(super) fn prepare(
     let tickets = serial.acquire(req, t)?;
     // The starts of shared services have a limit of their own.
     workers.until = limit()?;
-    let batch = Batch::new(req, t, (loaded, grant));
+    let batch = Batch::new(t, (loaded, grant));
     if let Err(why) = batch.launch(t, &tickets, cache, &mut workers) {
         let why = workers.protect(why);
         let cleanup = workers.retire_for_run(req, Some(grant), true);
@@ -369,7 +335,7 @@ pub(super) fn beside<R>(
     for shelf in &shelves {
         shelf.usual(usual);
     }
-    let batch = Batch::new(req, t, held);
+    let batch = Batch::new(t, held);
     let result = service::beside(&batch, &shelves, || tests(Some(&mut *workers)));
     for shelf in shelves {
         let waited = shelf.settle(workers);
@@ -388,18 +354,15 @@ pub(super) fn beside<R>(
 const WORTH_TELLING: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Batch<'a> {
-    checked: warm::Checks,
     check: Option<crate::machine::WorkCheck>,
     slice: fastgate_exec::process::capture::Parent<'a>,
     loaded: &'a fastgate_workspace::config::Loaded,
     grant: &'a dyn ResourceGrant,
-    scratch: &'a fastgate_exec::scratch::Scratch,
     target: &'a str,
 }
 
 impl<'a> Batch<'a> {
     fn new(
-        req: &Request<'a>,
         t: &In<'a>,
         (loaded, grant): (
             &'a fastgate_workspace::config::Loaded,
@@ -410,10 +373,8 @@ impl<'a> Batch<'a> {
             target: t.name,
             check: t.share.work_check(Box::new(|_| {})),
             slice: t.slice.into(),
-            checked: Default::default(),
             loaded,
             grant,
-            scratch: req.scratch,
         }
     }
 
@@ -427,7 +388,7 @@ impl<'a> Batch<'a> {
         for name in &t.run.resources {
             let spec = &self.loaded.project.resource[name].value;
             if let Some(cache) = cache {
-                cache.is_as_looked_up(t.name, name)?;
+                cache.still_known(t.name, name)?;
             }
             if let Some(ticket) = self.grant.borrowed(name).or_else(|| tickets.get(name)) {
                 self.receive(ticket, name, workers)?;
@@ -441,10 +402,8 @@ impl<'a> Batch<'a> {
                 let capture = workers.capture.clone();
                 let shelf = service::Shelf::new(name, width.max(1), workers.until, capture);
                 workers.shelves.push(Arc::new(shelf));
-            } else if t.run.kind.case_resources() && spec.service.is_none() {
-                workers.deferred.push(name.clone());
             } else {
-                self.start_private(name, t.name, workers)?;
+                self.start_alone(name, workers)?;
             }
         }
         if !t.run.kind.case_resources() {
@@ -472,87 +431,28 @@ impl<'a> Batch<'a> {
         Ok(())
     }
 
-    fn start_private(
-        &self,
-        name: &str,
-        label: &str,
-        workers: &mut Workers,
-    ) -> Result<(), ResourceFault> {
-        let spec = &self.loaded.project.resource[name].value;
+    /// Makes a service fresh for this group alone.
+    fn start_alone(&self, name: &str, workers: &mut Workers) -> Result<(), ResourceFault> {
         let check = self
             .check
             .as_ref()
             .ok_or("missing worker admission check")?;
-        let warm = warm::acquire(
-            self.loaded,
-            self.grant,
-            name,
-            workers.until,
-            None,
-            warm::Scope {
-                parent: self.slice,
-                cases: Some(&self.checked),
-                borrower: workers,
-            },
-        )?;
-        if spec.service.is_some() {
-            return self.start_alone(name, warm, workers, check);
-        }
-        let mut copies = copies::Copies::new(&mut workers.exports)?;
-        let until = workers.until;
-        let (intent, dir) = self.claim(
-            name,
-            (workers.held.len(), until),
-            &mut workers.folders,
-            &workers.capture,
-            warm.as_ref(),
-        )?;
-        copies.label = Some(label);
-        copies.attach(warm);
-        let mut worker = Worker {
-            name,
-            published: &workers.published,
-            uncertain: &workers.uncertain,
-            servers: &mut workers.servers,
-            held: &mut workers.held,
-            root: &self.loaded.root,
-            file: self.loaded.resource_path(name),
-            grant: self.grant,
-            capture: &workers.capture,
-            until,
-            server_until: until,
-            cancelled: None,
-            dir: &dir,
+        let scope = warm::Scope {
+            parent: self.slice,
+            borrower: workers,
         };
-        worker.start(intent, spec, &mut copies, check.clone())?;
-        Ok(())
-    }
-
-    /// Makes a service fresh for this group alone.
-    fn start_alone(
-        &self,
-        name: &str,
-        warm: Option<warm::Locked<'_>>,
-        workers: &mut Workers,
-        check: &crate::machine::WorkCheck,
-    ) -> Result<(), ResourceFault> {
+        let until = scope.borrower.until;
+        let warm = warm::acquire(self.loaded, self.grant, name, until, None, scope)?;
         let warm = warm.ok_or("a service in the background belongs to the whole run")?;
-        let place = (workers.held.len(), workers.until);
-        let (intent, dir) = self.claim(
-            name,
-            place,
-            &mut workers.folders,
-            &workers.capture,
-            Some(&warm),
-        )?;
+        let intent = self.claim(name, workers, &warm)?;
+        let dir = intent.data.clone();
         let mut worker = Worker {
-            name,
+            name: self.loaded.shown(name),
             published: &workers.published,
             uncertain: &workers.uncertain,
             servers: &mut workers.servers,
             held: &mut workers.held,
             root: &self.loaded.root,
-            file: self.loaded.resource_path(name),
             grant: self.grant,
             capture: &workers.capture,
             until: workers.until,
@@ -560,13 +460,11 @@ impl<'a> Batch<'a> {
             cancelled: None,
             dir: &dir,
         };
-        let service = (self.loaded, name);
-        let given = Default::default();
         worker.serve(
-            service,
-            intent,
+            (self.loaded, name),
+            Some(intent),
             Some(&warm),
-            given,
+            Default::default(),
             &mut workers.exports,
             check,
         )?;
@@ -576,33 +474,15 @@ impl<'a> Batch<'a> {
     fn claim(
         &self,
         name: &str,
-        (held, until): (usize, Instant),
-        folders: &mut Vec<(tempfile::TempDir, Claimed)>,
-        capture: &Session,
-        warm: Option<&warm::Locked<'_>>,
-    ) -> Result<(Option<cleanup::Intent<'_>>, Claimed), String> {
-        if self.grant.cancelled() || Instant::now() >= until {
+        workers: &Workers,
+        warm: &warm::Locked<'_>,
+    ) -> Result<cleanup::Intent<'a>, String> {
+        if self.grant.cancelled() || Instant::now() >= workers.until {
             return Err("resource reservation interrupted".into());
         }
-        let intent = (warm.is_some() || !self.loaded.project.resource[name].value.supervised())
-            .then(|| {
-                // The coordinator acquires all shared services before private ones.
-                // Recover private copies first even after a worker crash.
-                let order = self.loaded.project.resource.len() + held;
-                cleanup::Intent::new(self.grant, self.loaded, name, order, warm)
-            })
-            .transpose()?;
-        let dir = match &intent {
-            Some(intent) => intent.data.clone(),
-            None => {
-                let folder = capture
-                    .resource_folder(self.scratch)
-                    .map_err(|_| "cannot claim resource scratch")?;
-                let dir = Claimed::claim(&folder.path().join("data"))?;
-                folders.push((folder, dir.clone()));
-                dir
-            }
-        };
-        Ok((intent, dir))
+        // The coordinator acquires all shared services before private ones.
+        // Recover private copies first even after a worker crash.
+        let order = self.loaded.project.resource.len() + workers.held.len();
+        cleanup::Intent::new(self.grant, self.loaded, name, order, Some(warm))
     }
 }

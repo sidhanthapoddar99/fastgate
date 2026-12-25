@@ -5,7 +5,7 @@ use crate::verdict_cache::snapshot::until;
 use fastgate_base::ignored::CACHE_TAG;
 use fastgate_cache::files::Files;
 use fastgate_cache::outputs::{ANY, Outputs, cache_name, tagged};
-use fastgate_reuse::observe::{self, Marker, Observed, Observer, Together, Watched};
+use fastgate_reuse::observe::{self, Marker, Observed, Observer, Watched};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::Loaded;
 use std::path::{Path, PathBuf};
@@ -31,14 +31,11 @@ pub(in crate::verdict_cache) enum Moment {
     End,
 }
 
-/// Folders that one target watches at most below those that its steps make.
-const BELOW_MADE: usize = 1000;
-
-/// Whether a step before the target says that it makes the file at an absolute path.
+/// Whether a recipe before the target says that it makes the file at an absolute path.
 pub(in crate::verdict_cache) type Makes = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 /// The ignored entries to watch, absolute, and the target's outputs. Nobody watches those, but for
-/// what a step `makes`.
+/// what a recipe `makes`.
 #[derive(Clone)]
 pub(in crate::verdict_cache) struct Plan {
     entries: Vec<PathBuf>,
@@ -160,8 +157,8 @@ pub(super) fn ordinary_routes<'a>(
 
 impl Watch {
     /// The watch of `uncovered`, ignored entries relative to `root` that the key leaves out, in
-    /// the target's reach and not among its `outputs`, except what a step `makes`. Nothing left to
-    /// watch, or a host with no observer, plans nothing.
+    /// the target's reach and not among its `outputs`, except what a recipe `makes`. Nothing left
+    /// to watch, or a host with no observer, plans nothing.
     pub(in crate::verdict_cache) fn plan(
         root: &Path,
         uncovered: &[PathBuf],
@@ -234,7 +231,7 @@ impl Plan {
     fn arm(self) -> Observer {
         let (outputs, makes, listed) = (self.outputs, self.makes, self.listed);
         let makes_all = |folder: &Path| makes(&folder.join(ANY));
-        // A folder below the one in which an output of a step begins.
+        // A folder below the one in which an output of a recipe begins.
         let below = |folder: &Path| makes_all(folder) && makes(&folder.with_file_name(ANY));
         // A package manager, a build or another tool keeps files of its own under these names.
         let owned = |at: &Path| {
@@ -267,14 +264,7 @@ impl Plan {
         };
         match listed {
             Some(_) => Observer::arm_wide(watched),
-            None => Observer::arm_together(
-                watched,
-                Together {
-                    holds: &below,
-                    prune: &owned,
-                    bound: BELOW_MADE,
-                },
-            ),
+            None => Observer::arm(watched),
         }
     }
 }

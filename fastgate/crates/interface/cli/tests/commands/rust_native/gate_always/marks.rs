@@ -144,7 +144,6 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
         }
     }
 }
-
 /// The script of the recipe, which makes a file that Git ignores.
 const MAKES: &str = "echo made > private/made.txt\n";
 

@@ -43,7 +43,7 @@ pub(crate) struct JobPacket {
     pub document: Value,
     pub diagnostics: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evidence: Option<super::worker::JobEvidence>,
+    pub evidence: Option<super::worker::LeafEvidence>,
     #[serde(default, skip_serializing_if = "JobTimings::is_none")]
     pub timings: JobTimings,
     #[serde(
@@ -56,10 +56,7 @@ pub(crate) struct JobPacket {
 impl JobPacket {
     /// What the worker of a leaf told beside its report.
     pub(crate) fn leaf(&self) -> Option<&super::worker::LeafEvidence> {
-        match &self.evidence {
-            Some(super::worker::JobEvidence::Leaf(leaf)) => Some(leaf),
-            _ => None,
-        }
+        self.evidence.as_ref()
     }
 }
 

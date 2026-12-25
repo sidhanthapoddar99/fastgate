@@ -60,25 +60,6 @@ pub(crate) fn tool_replay(
     }
 }
 
-/// Each shared attempt must satisfy every consumer, including parent steps
-/// and a later consumer whose commands have not been inspected yet.
-pub fn fresh_steps(
-    config: &Config,
-    targets: &[String],
-    recipe: &[String],
-    inspected: impl Fn(&str) -> bool,
-) -> bool {
-    !recipe.is_empty()
-        && targets
-            .iter()
-            .flat_map(|name| config.graph.leaves(name).unwrap_or_default())
-            .any(|leaf| {
-                let name = leaf.id.run_name();
-                (config.fresh_results.contains(name) || !inspected(name))
-                    && leaf.prepares.iter().any(|step| recipe.contains(step))
-            })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -475,7 +475,6 @@ custom:
     project.write("trigger.txt", "c");
     project.reused("and then the same again");
 }
-
 /// What this is all for: a large tree that did not change is answered without reading its files.
 #[test]
 fn a_tree_of_45000_files_is_reused_without_reading_one_again() {

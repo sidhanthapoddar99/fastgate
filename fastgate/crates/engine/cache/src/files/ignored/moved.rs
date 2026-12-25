@@ -60,17 +60,6 @@ impl Ignored {
         })
     }
 
-    /// Whether `path` counts here as an ignored file or folder of its own, and not by what a package
-    /// manager installed or because a command names it.
-    pub(crate) fn loose(&self, path: &Path) -> bool {
-        let own = |name: &str| {
-            self.files.contains_key(name) || self.files.contains_key(&format!("{name}/"))
-        };
-        path.to_str().is_some_and(own)
-            && !(self.packages.iter()).any(|folder| path.starts_with(folder))
-            && (self.scripts.as_ref()).is_some_and(|named| !named.contains(path))
-    }
-
     /// Whether this look found `path`: a file, an installation record or a revision.
     pub fn held(&self, path: &Path) -> bool {
         let maps = [&self.files, &self.installed, &self.revisions];
@@ -84,14 +73,6 @@ impl Ignored {
             self.files.contains_key(name)
                 && self.files.get(name) == now.files.get(name)
                 && self.installed.get(name) == now.installed.get(name)
-        })
-    }
-
-    /// Whether what counts of `path` is something else in the later look `now`.
-    pub(crate) fn changed(&self, now: &Self, path: &Path) -> bool {
-        path.to_str().is_none_or(|name| {
-            self.files.get(name) != now.files.get(name)
-                || self.installed.get(name) != now.installed.get(name)
         })
     }
 

@@ -15,7 +15,6 @@ custom:
     run: [sh, -c, 'if [ -e full ]; then sleep 1; fi']
     recipes: [held]
 ";
-
 /// The row of a run with `args` while it is held, which then runs to its end.
 fn row(s: &Sample, args: &[&str]) -> Value {
     for left in ["held", "go"] {

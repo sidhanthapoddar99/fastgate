@@ -1,6 +1,7 @@
 //! Checks of one run that share a Cargo build, and what each may store of its pass.
 
 mod before_build;
+mod behind_recipe;
 mod cold_build;
 mod edges;
 mod guards;
@@ -273,3 +274,4 @@ pub(super) fn stale_cause(doc: &Value) -> &str {
     let warning = list.find(|d| d["code"] == WARNING_CODE).expect("a warning");
     warning["cause"].as_str().unwrap_or("")
 }
+

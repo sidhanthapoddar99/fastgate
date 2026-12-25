@@ -22,13 +22,13 @@ fn a_kept_service_stays_pinned_until_the_receipts_of_its_runs_retire() {
     })
     .unwrap();
     let project = fastgate_store::ProjectId::explicit("p").unwrap();
-    let grant = Grant::new(&loaded, &home, &project, Some((&lease, None)));
+    let grant = Grant::new(&loaded, &home, &project, Some(&lease));
     let (recorded, b) = leave_pin(&grant, id);
     let receipt = recorded.encode().unwrap();
     let third = request(&loaded, &queue, "third", &["api.a"]);
     let mut waiting = queue.admit(third, Wait::No, &mut |_| {}).unwrap();
     waiting.reserve_external_memory(1 << 30).unwrap();
-    let third = Grant::new(&loaded, &home, &project, Some((&waiting, None)));
+    let third = Grant::new(&loaded, &home, &project, Some(&waiting));
     {
         let guard = third.kept("store.db", 1 << 30).unwrap().unwrap();
         let released = std::cell::Cell::new(false);
@@ -47,7 +47,7 @@ fn a_kept_service_stays_pinned_until_the_receipts_of_its_runs_retire() {
     let peer = request(&loaded, &queue, "peer", &["api.a"]);
     let mut next = queue.admit(peer, Wait::No, &mut |_| {}).unwrap();
     next.reserve_external_memory(1 << 30).unwrap();
-    let second = Grant::new(&loaded, &home, &project, Some((&next, None)));
+    let second = Grant::new(&loaded, &home, &project, Some(&next));
     let holder = second.kept("store.db", 1 << 30).unwrap().unwrap();
     assert!(holder.pinned().unwrap());
     let cancel = std::sync::atomic::AtomicBool::new(true);

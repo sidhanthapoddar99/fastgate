@@ -59,21 +59,11 @@ pub(super) fn read_plan(path: &std::path::Path) -> io::Result<(WorkerPlan, Vec<F
     Ok((handed.plan, handed.own_output))
 }
 
-/// What the queue charged for services and copies. The report and reuse keys retain the full
-/// selection, while the shared service budget covers only targets that still need to run.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct DatabaseWork {
-    pub resources: u64,
-    pub targets: Vec<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "worker", content = "plan", rename_all = "snake_case")]
 pub(crate) enum WorkerPlan {
     Gate {
         binding: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        databases: Option<DatabaseWork>,
         /// The test targets the gate settled from their stored passes before it asked the queue.
         #[serde(default, skip_serializing_if = "Answered::is_empty")]
         answered: Answered,
@@ -99,8 +89,6 @@ pub(crate) enum WorkerPlan {
     },
     Run {
         targets: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        databases: Option<DatabaseWork>,
         coordinator: Option<Coordinator>,
         /// The build lane the run's starter took before it asked the queue, or why it took none.
         /// `None` when it was not asked to.
@@ -118,28 +106,8 @@ pub(crate) enum WorkerPlan {
     },
     Target {
         job: Box<TargetJob>,
-        task: Task,
+        leaf: Box<LeafWork>,
     },
-}
-
-/// What the worker of a job runs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Task {
-    /// The job's leaf.
-    Leaf(Box<LeafWork>),
-    /// The shared steps, once for every leaf of the run that needs them. The job's leaf then only
-    /// names the selection that the worker verifies.
-    Steps(SharedSteps),
-}
-
-impl Task {
-    pub(crate) fn leaf(&self) -> Option<&LeafWork> {
-        match self {
-            Self::Leaf(leaf) => Some(leaf),
-            Self::Steps(_) => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,7 +123,7 @@ pub(crate) struct TargetJob {
     pub threads: u32,
     pub builds: BuildFolder,
     /// The memory that all of the run's builds and test processes share.
-    pub allowance: fastgate_run::machine::Allowance,
+    pub allowance: fastgate_schedule::run_table::Allowance,
     pub logs: LogDirectory,
     /// What the run's selection found out about the files that Git does not list.
     pub seen: Seen,
@@ -168,11 +136,6 @@ pub(crate) struct LeafWork {
     /// Only this worker can ask its owner to start the bound services.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<fastgate_link::events::Endpoint>,
-    /// The coordinator's result for the common recipe, carried inside the sealed job.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prepared: Option<fastgate_run::session::Prepared>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub databases: Option<DatabaseWork>,
     /// How a Rust target builds beside the run's other targets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildShare>,
@@ -206,19 +169,6 @@ pub(crate) struct LeafWork {
     /// milliseconds since 1970.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_run_began_ms: Option<u64>,
-}
-
-/// The shared steps of a run, which one worker runs in a tree of its own, as a leaf runs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SharedSteps {
-    /// The steps, in the order they run.
-    pub recipe: Vec<String>,
-    /// The coordinator's folder the steps leave their files in, for the leaves that need them.
-    pub staging: std::path::PathBuf,
-    /// Whether the steps check their services afresh, because a leaf that needs them may reuse no
-    /// pass.
-    pub fresh: bool,
 }
 
 /// Where every Cargo build of a run goes, decided once for all of its targets.
@@ -270,12 +220,9 @@ fn no_start_time(why: &io::Error) -> Box<fastgate_diag::Diagnostic> {
     fastgate_queue::machine::procs::unnamed_self(&why.to_string())
 }
 
+/// The identity of the coordinator's log folder, by which a worker knows that it opened the same.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum LogDirectory {
-    Invocation((u64, u64)),
-    GraphJob((u64, u64)),
-}
+pub(crate) struct LogDirectory(pub (u64, u64));
 
 /// A Rust target's place among the run's builds, which go one at a time, each on all its threads.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -316,9 +263,7 @@ impl WorkerPlan {
     pub(crate) fn of_gate(&self) -> bool {
         match self {
             Self::Run { coordinator, .. } => coordinator.is_some(),
-            Self::Target { task, .. } => {
-                (task.leaf()).is_some_and(|leaf| leaf.gate_run_began_ms.is_some())
-            }
+            Self::Target { leaf, .. } => leaf.gate_run_began_ms.is_some(),
             Self::Gate { .. } | Self::Native { .. } => false,
         }
     }
@@ -327,16 +272,8 @@ impl WorkerPlan {
     /// `started`: when the command of this process did. `None` where the run is no rung of a gate.
     pub(crate) fn gate_run_began_ms(&self, started: std::time::SystemTime) -> Option<u64> {
         match self {
-            Self::Target { task, .. } => task.leaf()?.gate_run_began_ms,
+            Self::Target { leaf, .. } => leaf.gate_run_began_ms,
             _ => (self.of_gate()).then(|| fastgate_base::time::unix_ms(started).unwrap_or(0)),
-        }
-    }
-
-    pub(crate) fn databases(&self) -> Option<&DatabaseWork> {
-        match self {
-            Self::Gate { databases, .. } | Self::Run { databases, .. } => databases.as_ref(),
-            Self::Target { task, .. } => task.leaf()?.databases.as_ref(),
-            Self::Native { .. } => None,
         }
     }
 
@@ -394,20 +331,10 @@ impl WorkerPlan {
     }
 }
 
-/// What a worker tells its coordinator beside its report.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum JobEvidence {
-    Leaf(LeafEvidence),
-    /// What the shared steps left for the leaves that need them.
-    Steps(fastgate_run::session::Prepared),
-}
-
+/// What a leaf's worker tells its coordinator beside its report.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LeafEvidence {
-    /// What the pass that the leaf reused rests on of its steps.
-    pub after_steps: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deferred: Option<fastgate_run::verdict_cache::DeferredPass>,
     pub reason: Option<fastgate_run::session::StopReason>,
@@ -503,7 +430,7 @@ mod tests {
             target: "second".into(),
             part: None,
             builds: BuildFolder::Disk("no budget".into()),
-            allowance: fastgate_run::machine::Allowance {
+            allowance: fastgate_schedule::run_table::Allowance {
                 memory: 1 << 30,
                 most: None,
             },
@@ -518,7 +445,7 @@ mod tests {
             },
             run: fastgate_base::RunId::new("leaf").unwrap(),
             threads: 1,
-            logs: LogDirectory::Invocation((5, 8)),
+            logs: LogDirectory((5, 8)),
             seen: Seen::default(),
         }
     }
@@ -531,7 +458,7 @@ mod tests {
                 target: target.into(),
                 ..job.clone()
             }),
-            task: Task::Leaf(Box::new(leaf)),
+            leaf: Box::new(leaf),
         };
         let current = job.selection.clone();
         for (target, expected) in [("second", true), ("foreign", false)] {
@@ -540,7 +467,7 @@ mod tests {
         }
         // A job carries no key at all of what its coordinator did not draw or look at.
         let plain = serde_json::to_value(plan("second", LeafWork::default())).unwrap();
-        let leaf = &plain["plan"]["task"]["leaf"];
+        let leaf = &plain["plan"]["leaf"];
         for key in ["sample", "start", "beside", "gate_run_began_ms"] {
             let left_out = leaf.is_object() && leaf.get(key).is_none();
             assert!(left_out, "{key}: {plain}");
@@ -554,14 +481,12 @@ mod tests {
         };
         let written = serde_json::to_string(&plan("second", looked_at)).unwrap();
         let decoded: WorkerPlan = serde_json::from_str(&written).unwrap();
-        let WorkerPlan::Target { task, .. } = &decoded else {
+        let WorkerPlan::Target { leaf, .. } = &decoded else {
             panic!("{written}");
         };
-        let leaf = task.leaf().expect("a leaf");
         assert!(leaf.sample);
         assert_eq!(leaf.start.as_ref(), Some(&start));
         let plan = WorkerPlan::Run {
-            databases: None,
             targets: current.clone(),
             coordinator: None,
             lane: None,
@@ -581,7 +506,7 @@ mod tests {
     fn a_target_is_told_what_the_run_saw() {
         let target = |job: TargetJob| WorkerPlan::Target {
             job: Box::new(job),
-            task: Task::Leaf(Box::default()),
+            leaf: Box::default(),
         };
         let mut seen = Seen::default();
         seen.settled.insert("first".into());

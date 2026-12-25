@@ -94,8 +94,7 @@ pub(super) fn or_plain(engines: &BTreeSet<&'static str>) -> BTreeSet<&'static st
 
 /// One fact for each of the images `names` in each of `engines`, or in Docker when no word names an
 /// engine, because then the tests start their containers themselves. An engine that does not answer
-/// in time, or does not hold an image, proves no pass, and the target has no key by nature: a step
-/// cannot change that, so it stops no neighbour that shares the target's steps.
+/// in time, or does not hold an image, proves no pass.
 pub(super) fn images(
     names: &[&str],
     engines: &BTreeSet<&'static str>,
@@ -110,7 +109,7 @@ pub(super) fn images(
         let words = ["image", "inspect", "--format", "{{.Id}}"];
         let query = ToolQuery::new(*engine, words.iter().chain(names).copied(), cwd);
         let refused = |why: &str| {
-            Unkeyable::keyless(format!(
+            Unkeyable::new(format!(
                 "the target runs, because the images in `container-images` are not all known: {why}"
             ))
         };
@@ -127,29 +126,19 @@ pub(super) fn images(
     Ok(facts)
 }
 
-/// The image that `before` and `after` name differently, the target's or a step's.
+/// The image that `before` and `after` name differently.
 pub(super) fn changed<'a>(
     before: &'a [(String, String)],
     after: &[(String, String)],
 ) -> Option<&'a str> {
-    let mut images = before.iter().filter(|(key, _)| image_fact(key).is_some());
+    let mut images = before.iter().filter(|(key, _)| is_image(key));
     let (key, _) = images.find(|fact| !after.contains(fact))?;
-    image_fact(key)?.split_once(": ").map(|(_, name)| name)
+    key.split_once(": ").map(|(_, name)| name)
 }
 
 /// Whether the fact `key` is the ID of an image.
 pub(super) fn is_image(key: &str) -> bool {
-    image_fact(key).is_some()
-}
-
-/// The image fact `key` names, without the `step.<name>: ` a step's fact starts with, or `None`
-/// when it names no image.
-fn image_fact(key: &str) -> Option<&str> {
-    let own = key
-        .strip_prefix("step.")
-        .and_then(|key| key.split_once(": "));
-    let fact = own.map_or(key, |(_, fact)| fact);
-    fact.starts_with(IMAGE).then_some(fact)
+    key.starts_with(IMAGE)
 }
 
 #[cfg(test)]

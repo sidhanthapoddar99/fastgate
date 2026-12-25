@@ -5,9 +5,8 @@ use crate::language::{Languages, ToolQuery};
 use crate::verdict_cache::{NO_ANSWER, ask_managers_within, ask_tool};
 use fastgate_base::{env::lookup, executable::which, sync::lock};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_workspace::config::{Config, JobId, Run, RunKind, Step};
+use fastgate_workspace::config::{Config, JobId, Run, RunKind};
 use sha2::{Digest, Sha256};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,13 +47,6 @@ impl<'a> Command<'a> {
             cwd: run.cwd.as_deref().unwrap_or(root),
             program: argv.first()?,
         })
-    }
-
-    pub(super) fn step(root: &'a Path, step: &'a Step) -> Self {
-        Self {
-            cwd: root,
-            program: step.argv.first().map_or("", String::as_str),
-        }
     }
 
     /// A direct invocation can name a Go installation outside PATH.
@@ -251,62 +243,30 @@ impl Languages<'_> {
                 let _ = self.go_flags.effective(command, &env);
             }
         };
-        // A folder a step has yet to make cannot answer; the look asks from the folder it chose.
+        // A folder that is not there yet cannot answer.
         let target =
             Command::target(root, run).filter(|c| !matches!(c.cwd.try_exists(), Ok(false)));
         if let Some(command) = target {
             probe(command, &run.env);
         }
-        let above = match id {
-            JobId::Part { parent, .. } => config.runs[parent].needs.as_slice(),
-            JobId::Target(_) => &[],
-        };
-        for name in above.iter().chain(&run.needs) {
-            let step = &config.steps[name];
-            probe(Command::step(root, step), &step.env);
-        }
     }
 }
 
 /// Only image-backed launches can both require fresh inner results and store
-/// a pass. Include each command's effective flags in that pass. The target's own
-/// flags are asked in `asked`, the folder its look chose; each step's at the root.
-pub(crate) fn image_inputs<'a>(
+/// a pass. Include the target's effective flags in that pass.
+pub(crate) fn image_inputs(
     languages: &Languages<'_>,
-    (root, asked): (&Path, &Path),
-    config: &Config,
-    target: &str,
+    root: &Path,
+    run: &Run,
     launched: &Env,
-    steps: &[(&str, &Step)],
-    elsewhere: &dyn Fn(&str) -> Option<&'a Env>,
 ) -> Result<Vec<(String, String)>, String> {
-    let mut facts = Vec::new();
-    let mut count = |name, command: Command<'_>, env: &Env| -> Result<(), String> {
-        if let Some(flags) = languages.go_flags.effective(command, env)? {
-            facts.push((name, fastgate_base::hex::encode(Sha256::digest(flags))));
-        }
-        Ok(())
+    let Some(command) = Command::target(root, run) else {
+        return Ok(Vec::new());
     };
-    let run = &config.runs[target];
-    if let Some(command) = Command::target(root, run) {
-        let command = Command {
-            cwd: asked,
-            ..command
-        };
-        count("command GOFLAGS".into(), command, launched)?;
-    }
-    for (name, step) in steps {
-        let env = match elsewhere(name) {
-            Some(env) => Cow::Borrowed(env),
-            None => Cow::Owned(original(languages, root, config, &step.env)?),
-        };
-        count(
-            format!("step {name} GOFLAGS"),
-            Command::step(root, step),
-            &env,
-        )?;
-    }
-    Ok(facts)
+    let flags = languages.go_flags.effective(command, launched)?;
+    let digest = |flags| fastgate_base::hex::encode(Sha256::digest(flags));
+    let fact = flags.map(|flags| ("command GOFLAGS".to_owned(), digest(flags)));
+    Ok(fact.into_iter().collect())
 }
 
 #[cfg(all(test, unix))]

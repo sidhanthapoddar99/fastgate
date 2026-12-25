@@ -86,7 +86,6 @@ fn a_cold_build_after_a_shared_step_keeps_every_pass() {
         });
     assert_first_run_counts(&checkout, &LEAVES);
 }
-
 /// The folder is the one Cargo names, wherever it is and whatever its name.
 #[test]
 fn a_cold_build_in_a_named_folder_beside_a_read_keeps_every_pass() {

@@ -41,7 +41,7 @@ fn a_waiter_that_needs_no_shared_room_does_not_hold_growth_back() {
         let _waiter = store.write_ticket(&admission, &entry("waiter")).unwrap();
         admission.release().unwrap();
         let events = lease.subscribe(q, 8, || {}).unwrap();
-        assert_eq!(events.grow(&lease, 1, 6), expected, "case {at}");
+        assert_eq!(grow(&events, &lease, 1, 6), expected, "case {at}");
     }
 }
 
@@ -79,7 +79,7 @@ fn a_grown_run_leaves_the_next_run_at_a_slot_the_room_to_start() {
         let (lease, q) = running_beside(&store, 24, 24);
         let (holder, tickets) = at_one_slot(&store, waiting);
         let events = lease.subscribe(q.clone(), 24, || {}).unwrap();
-        assert_eq!(events.grow(&lease, 1, 24), 14, "{waiting:?}");
+        assert_eq!(grow(&events, &lease, 1, 24), 14, "{waiting:?}");
         drop((holder, tickets));
         let mut next = Request::fixture("next", 24, GIB);
         next.ask = wants_a_slot("next", 0).ask;
@@ -110,7 +110,7 @@ fn a_run_that_waits_for_its_floor_keeps_what_is_free() {
     let waits = store.write_ticket(&admission, &waiter).unwrap();
     admission.release().unwrap();
     let events = lease.subscribe(q.clone(), 24, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 24), 1);
+    assert_eq!(grow(&events, &lease, 1, 24), 1);
     let (scan, machine) = (store.scan().unwrap(), q.machine().unwrap());
     let plan = crate::admit::plan(&q.limits, &machine, &scan, vec![waiter.clone()]).unwrap();
     let waits_for_six = |verdict: &Verdict| {
@@ -131,5 +131,5 @@ fn a_run_that_waits_for_its_floor_keeps_what_is_free() {
         "{plan:?}"
     );
     drop(waits);
-    assert_eq!(events.grow(&lease, 1, 24), 3);
+    assert_eq!(grow(&events, &lease, 1, 24), 3);
 }

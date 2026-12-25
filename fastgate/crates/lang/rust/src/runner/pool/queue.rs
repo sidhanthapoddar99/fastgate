@@ -2,10 +2,10 @@
 //! last time, then those that no run has timed, then the longest. Cases can arrive while others run,
 //! until the queue closes.
 
-use crate::builds::turn::{Next, Takes};
 use fastgate_base::sync::lock;
 use fastgate_run::case::CaseId;
 use fastgate_run::contract::CasePriority;
+use fastgate_schedule::run_table::{Next, Takes};
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::path::{Path, PathBuf};

@@ -103,8 +103,8 @@ impl Audit {
     }
 }
 
-/// What the audit of a target sees of its steps. Each has a watch of its own, because fastgate reads
-/// files too between them.
+/// What the audit of a target sees of its recipes. Each has a watch of its own, because fastgate
+/// reads files too between them.
 #[derive(Default)]
 pub(in crate::verdict_cache) struct Steps {
     plan: Option<Plan>,
@@ -277,13 +277,12 @@ impl Run<'_> {
         };
         self.stepped.opened.extend(seen.stable);
         self.stepped.opened.extend(seen.changed);
-        // A step makes files, so a folder that changed is no gap. One that cannot be watched is a
+        // A recipe makes files, so a folder that changed is no gap. One that cannot be watched is a
         // gap of the target's own watch too.
         let gaps = seen.gaps.into_iter();
         let gaps = gaps.filter(|gap| !matches!(gap, Gap::Folder { .. }));
         self.stepped.gaps.extend(gaps);
     }
-
     /// Plan after lookup so refusals before and during snapshotting share one wide watch
     /// per leaf. A refused leaf never needs a key or a tool query for the audit.
     pub(crate) fn plan_unkeyed(&mut self, mut leaves: Vec<&str>) {
@@ -445,7 +444,7 @@ impl Run<'_> {
         }
         let made = self.counts_made(name);
         // A build that says what it read answers for its own programs. Else the key does, as for a
-        // command that calls Cargo or a step or recipe that may.
+        // command that calls Cargo or a recipe that may.
         let alone =
             !config.has_prerequisites_with_above(name, above) && !claims.compiled.is_empty();
         let source = |path: &Path| match alone {

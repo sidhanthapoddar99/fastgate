@@ -543,6 +543,11 @@
         "origin": { "type": "string", "description": "The run that made the pass. In a `fresh` row a pass matched and could not answer, and `why` says why not." },
         "changed": { "type": "array", "items": { "type": "string" }, "description": "The parts of the key that differ from the last decision in this checkout, or in `compared_with` when it is present." },
         "compared_with": { "type": "string", "description": "The other worktree whose last run `changed` compares with. Present when no earlier run is recorded in this checkout and another worktree has one." },
+        "programs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "For a CMake target whose tests keep passes of their own: how many kept theirs, which parts of the keys of the others changed since the last run, and which files of their working folders. One line each."
+        },
         "preparation": {
           "type": "object",
           "description": "Input changes across shared step execution. The named step identifies the recipe. Another process may have written the files.",

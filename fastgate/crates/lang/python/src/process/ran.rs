@@ -137,13 +137,14 @@ impl Ran {
         self.end.is_some()
     }
 
-    /// How many of its files wait behind the one that runs.
-    pub(crate) fn waiting(&self) -> usize {
+    /// Its files that wait behind the one that runs.
+    pub(crate) fn waiting(&self) -> &[String] {
         let now = self.order.last();
         let now = now.and_then(|now| self.planned.iter().position(|file| file == now));
         // One that could make no claim may run a file that it gave away.
         let own = self.planned.len() - self.given;
-        now.map_or(0, |now| own.saturating_sub(now + 1))
+        let waiting = now.and_then(|now| self.planned.get(now + 1..own));
+        waiting.unwrap_or_default()
     }
 
     /// Gives away its last `count` files, unless it has claimed the first of them already.

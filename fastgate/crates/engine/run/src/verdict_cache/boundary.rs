@@ -236,15 +236,16 @@ impl Run<'_> {
         if self.audit {
             return self.plan_audit(pending);
         }
-        let start = pending.start.of(&pending.before);
+        let start = pending.start();
         let whole = start.inputs().whole();
         let reach = self.watch_reach(target, pending);
         let root = start.files.root();
         let makes = Arc::new(self.step_makes(target));
-        pending.watch = Watch::plan(root, whole.uncovered(), (&start.outputs, makes), &reach);
+        let watch = Watch::plan(root, whole.uncovered(), (&start.outputs, makes), &reach);
+        pending.watch = watch;
     }
 
-    /// Whether a step or recipe before `target` says that it makes the file at an absolute path.
+    /// Whether a recipe before `target` says that it makes the file at an absolute path.
     pub(super) fn step_makes(&self, target: &str) -> impl Fn(&Path) -> bool + use<> {
         let config = &self.loaded.config;
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
@@ -274,9 +275,6 @@ impl Run<'_> {
 
     /// The target starts: its planned watch begins.
     pub(crate) fn target_starts(&mut self, target: &str) {
-        if let Some(pending) = self.pending.get_mut(target) {
-            pending.started = Some(super::writer::Began::now());
-        }
         if let Some(watch @ Watch::Planned(_)) = self.watch_for(target) {
             let _watch = fastgate_base::trace::target_span("cache_input_watch", target);
             watch.advance(watch::Moment::Start);
@@ -353,12 +351,14 @@ impl Run<'_> {
     ) -> Option<&'o Path> {
         let inputs = pending.before.inputs();
         let built = target.compiled_inputs.as_ref();
+        let made = self.counts_made(&target.name);
         let stamped = |path: &Path| {
             let mut stamps = inputs.stamps().iter();
             stamps.any(|stamp| stamp.path_from(&self.loaded.root) == path)
         };
         let beside = paths.find(|path| {
             !(inputs.whole().answers_for(path)
+                || made(path)
                 || self.excluded_read(path)
                 || fastgate_base::ignored::build_state(path)
                 || built.is_some_and(|built| built.files.contains_key(*path))

@@ -360,18 +360,6 @@ pub struct StepPath {
     pub source: fastgate_diag::Location,
 }
 
-/// What the steps `needs` read in the checkout. A path elsewhere is no path that Git can change.
-pub(super) fn inputs(steps: &BTreeMap<String, Step>, needs: &[String]) -> Vec<Pattern> {
-    let steps = needs.iter().filter_map(|name| steps.get(name));
-    let inputs = steps.flat_map(|step| &step.inputs);
-    let inside = inputs.filter(|path| !std::path::Path::new(&path.glob).is_absolute());
-    let pattern = |path: &StepPath| Pattern {
-        glob: path.glob.clone(),
-        source: path.source.clone(),
-    };
-    inside.map(pattern).collect()
-}
-
 /// The run of one target. `usual_budget` is the one that a target takes when it sets none of its own.
 pub(super) fn run_of(
     target: &Sourced<TargetDef>,

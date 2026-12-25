@@ -27,11 +27,14 @@ mod reuse;
 mod service_again;
 mod service_alone;
 mod service_copies;
+mod service_crate;
 mod service_memory;
 mod service_words;
 mod settings;
 mod short_name;
 mod shown;
+#[cfg(unix)]
+mod starts;
 mod two_lines;
 mod typescript;
 mod unnamed;

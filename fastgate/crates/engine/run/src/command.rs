@@ -95,7 +95,7 @@ impl Runner for CommandRunner<'_> {
         };
         let ended = match ended {
             Ok(end) => end,
-            Err(d) => return Executed::stopped(*d),
+            Err(why) => return Executed::stopped(*why),
         };
         let cases = if self.junit {
             Vec::new()

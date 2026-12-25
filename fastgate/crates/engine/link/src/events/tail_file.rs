@@ -20,10 +20,7 @@ impl Tail {
     pub(super) fn create() -> io::Result<(Tail, Endpoint)> {
         let folder = private_folder()?;
         let events = folder.path().join(FILE);
-        let mut create = OpenOptions::new();
-        create.write(true).create_new(true);
-        private_file(&mut create);
-        drop(create.open(&events)?);
+        create(&events)?;
         let file = File::open(&events)?;
         Ok((
             Tail {
@@ -55,11 +52,8 @@ pub(super) struct Sink {
 
 impl Sink {
     pub(super) fn open(events: &Path) -> Option<Sink> {
-        let mut open = OpenOptions::new();
-        open.append(true);
-        no_follow(&mut open);
-        let file = open.open(events).ok()?;
-        file.metadata().ok()?.is_file().then_some(Sink { file })
+        let file = append_to(events).ok()?;
+        Some(Sink { file })
     }
 
     /// One write per line, so a line never interleaves with another writer's.
@@ -88,8 +82,31 @@ fn framed(line: &[u8]) -> Vec<u8> {
     framed
 }
 
+/// Creates the empty file `path`, which only this account can read and write.
+pub(super) fn create(path: &Path) -> io::Result<()> {
+    let mut create = OpenOptions::new();
+    create.write(true).create_new(true);
+    private_file(&mut create);
+    create.open(path).map(drop)
+}
+
+/// The file at `path`, which its coordinator created, to write at its end.
+pub(super) fn append_to(path: &Path) -> io::Result<File> {
+    existing(OpenOptions::new().append(true), path)
+}
+
+/// Opens the file at `path` as `open` says, and nothing else that lies there, such as a link.
+pub(super) fn existing(open: &mut OpenOptions, path: &Path) -> io::Result<File> {
+    no_follow(open);
+    let file = open.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
 #[cfg(unix)]
-fn private_folder() -> io::Result<tempfile::TempDir> {
+pub(super) fn private_folder() -> io::Result<tempfile::TempDir> {
     use std::os::unix::fs::PermissionsExt;
     tempfile::Builder::new()
         .prefix("fastgate-events-")
@@ -100,7 +117,7 @@ fn private_folder() -> io::Result<tempfile::TempDir> {
 /// Windows has no mode bits: a folder in the account's own temporary folder takes its owner-only
 /// access list.
 #[cfg(not(unix))]
-fn private_folder() -> io::Result<tempfile::TempDir> {
+pub(super) fn private_folder() -> io::Result<tempfile::TempDir> {
     tempfile::Builder::new()
         .prefix("fastgate-events-")
         .tempdir()

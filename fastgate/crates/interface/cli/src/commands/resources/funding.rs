@@ -47,7 +47,7 @@ fn step(claims: &[(JobId, Claim)]) -> u64 {
 
 /// What a run waits a while for when earlier runs show that its runner needs `runner`, beside
 /// `services`. 0 when nothing shows it, or when `ceiling` leaves too little room to wait for it.
-pub(in crate::commands) fn known_least(runner: u64, services: u64, ceiling: u64) -> u64 {
+fn known_least(runner: u64, services: u64, ceiling: u64) -> u64 {
     // Where services share the run's own cap, the cap that stopped a run counted them already.
     let services = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
         0
@@ -86,6 +86,28 @@ pub(in crate::commands) struct Budget {
     useful: u64,
     /// The charge of each kept service.
     kept: BTreeMap<String, u64>,
+}
+
+/// Adds what the services of `names` take to the run's `request`.
+pub(in crate::commands) fn require_room(
+    loaded: &Loaded,
+    names: &[String],
+    filter: Option<&fastgate_run::contract::Filter>,
+    request: &mut Request,
+    queue: &Queue,
+) -> std::result::Result<(), Failure> {
+    Budget::selected(loaded, names, filter)?.require(loaded, request, queue)
+}
+
+/// Keeps the part of `lease` that the services of `names` take apart from the runner's.
+pub(in crate::commands) fn reserve(
+    loaded: &Loaded,
+    names: &[String],
+    filter: Option<&fastgate_run::contract::Filter>,
+    lease: &mut Lease,
+) -> std::result::Result<(), Failure> {
+    let services = Budget::selected(loaded, names, filter)?.fit(lease.memory())?;
+    Ok(lease.reserve_copies(services)?)
 }
 
 impl Budget {
@@ -143,28 +165,19 @@ impl Budget {
         })
     }
 
-    pub(in crate::commands) fn minimum(&self) -> u64 {
+    fn minimum(&self) -> u64 {
         self.order
             .as_ref()
             .map_or(self.bytes, |(order, step)| order.minimum(*step))
     }
 
-    /// The least a runner that asks for `minimum` gets beside the services: no less than the
-    /// smallest cold runner the queue accepts.
-    fn least_runner(minimum: u64) -> u64 {
-        minimum.max(fastgate_queue::MIN_COLD_MEMORY)
-    }
-
+    /// The part of `grant` for the services, beside a runner that gets at least the smallest cold
+    /// one the queue accepts. They run side by side only while that leaves the runner enough to be
+    /// of use. A runner that gets less starts nothing, while services that run one after another
+    /// only take longer.
     pub(in crate::commands) fn fit(&self, grant: u64) -> Result<u64> {
-        self.fit_after(grant, 0)
-    }
-
-    /// The part of `grant` for the services, beside a runner that takes at least `minimum`. They
-    /// run side by side only while that leaves the runner enough to be of use. A runner that gets
-    /// less starts nothing, while services that run one after another only take longer.
-    pub(in crate::commands) fn fit_after(&self, grant: u64, minimum: u64) -> Result<u64> {
         if let Some((order, step)) = &self.order {
-            let least = Self::least_runner(minimum);
+            let least = fastgate_queue::MIN_COLD_MEMORY;
             let beside = |runner: u64| {
                 let room = grant.saturating_sub(runner);
                 room - room % step
@@ -195,7 +208,6 @@ impl Budget {
         loaded: &Loaded,
         request: &mut Request,
         queue: &Queue,
-        minimum: u64,
     ) -> std::result::Result<(), Failure> {
         if !self.kept.is_empty() {
             let (dir, prefix) =
@@ -219,27 +231,16 @@ impl Budget {
             return Ok(());
         }
         let (_, ceiling) = queue.stable_capacity(request)?;
-        if self.order.is_some() {
-            self.fit_after(ceiling, minimum)?;
-        } else {
-            self.runner(ceiling)?;
-        }
+        self.runner(ceiling)?;
         request.ask.add_memory(self.bytes, ceiling);
         if let Some(growth) = &mut request.ask.grow {
             // What its threads bring is the runner's, so all that the services take comes on top.
-            // Worker pools counted the least of it already.
-            let counted = if minimum == 0 { 0 } else { self.minimum() };
-            let services = self.bytes.saturating_sub(counted);
-            growth.base = growth.base.saturating_add(services);
-        }
-        // Worker pools counted these services in their own numbers already, and an ask with a kept
-        // service gets no less than it asks for.
-        if minimum == 0
-            && self.kept.is_empty()
-            && let Some(growth) = &mut request.ask.grow
-        {
-            growth.min_memory = self.least(ceiling).min(request.ask.memory);
-            growth.known = known_least(growth.known, self.bytes, ceiling);
+            growth.base = growth.base.saturating_add(self.bytes);
+            // An ask with a kept service gets no less than it asks for.
+            if self.kept.is_empty() {
+                growth.min_memory = self.least(ceiling).min(request.ask.memory);
+                growth.known = known_least(growth.known, self.bytes, ceiling);
+            }
         }
         Ok(())
     }
@@ -313,9 +314,33 @@ impl Budget {
     fn least(&self, ceiling: u64) -> u64 {
         let beside = |runner: u64| self.minimum().saturating_add(runner);
         let useful = Some(beside(self.useful)).filter(|least| *least < ceiling);
-        beside(Self::least_runner(0)).max(useful.unwrap_or(0))
+        beside(fastgate_queue::MIN_COLD_MEMORY).max(useful.unwrap_or(0))
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+/// Whether `lease` already covers every service that `targets` need.
+pub(in crate::commands) fn covers_targets(
+    loaded: &Loaded,
+    home: &fastgate_store::Home,
+    project: &fastgate_store::ProjectId,
+    targets: &[String],
+    lease: &Lease,
+) -> std::result::Result<bool, Failure> {
+    if loaded.project.resource.is_empty() || targets.is_empty() {
+        return Ok(true);
+    }
+    let budget = Budget::selected(loaded, targets, None)?;
+    if budget.bytes == 0 && !budget.has_kept() {
+        return Ok(true);
+    }
+    let grant = super::Grant::new(loaded, home, project, Some(lease));
+    budget.covered_by(
+        loaded,
+        project,
+        lease,
+        fastgate_run::session::ResourceGrant::memory(&grant),
+    )
+}

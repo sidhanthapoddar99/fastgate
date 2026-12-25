@@ -4,9 +4,10 @@
 //! No target owns a slot. It says how many launches it may have at once and what it would start
 //! next, and the table gives a free slot to the target whose next launch comes first.
 
-use crate::builds::turn::{Grant, Next, Turns};
 use crate::runner::clock;
 use fastgate_base::sync::lock;
+use fastgate_queue::run_table::{Grant, Turns};
+use fastgate_schedule::run_table::Next;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

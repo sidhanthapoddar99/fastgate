@@ -16,6 +16,17 @@ impl Blocks<'_> {
     }
 
     pub(super) fn environment(&self, filled: &Filled) -> BTreeMap<String, String> {
+        if self.config.strict_env
+            && let Ok(env) = crate::session::environment::strict(
+                self.config,
+                self.languages,
+                self.root,
+                &filled.env,
+                filled.env.clone(),
+            )
+        {
+            return env;
+        }
         let mut env = crate::resource_command::environment();
         let locale = std::env::vars_os().filter_map(|(name, value)| {
             let name = name.into_string().ok()?;

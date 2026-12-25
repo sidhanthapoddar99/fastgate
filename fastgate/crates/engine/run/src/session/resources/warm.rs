@@ -5,18 +5,13 @@ use super::{
     service::{self, Files, Told, Values},
     worker,
 };
-use crate::resource_command::{command, environment, program};
 use fastgate_resources::{Entry, Phase, Pin, Prepared};
 use fastgate_workspace::config::{
     Loaded,
-    keys::{
-        resource::{Bindings, ResourceCommand, ResourceDef},
-        service::ServiceDef,
-    },
+    keys::{resource::ResourceDef, service::ServiceDef},
 };
 use std::{
     cell::Cell,
-    collections::BTreeMap,
     sync::{Arc, atomic::AtomicBool},
     time::Instant,
 };
@@ -24,27 +19,14 @@ use std::{
 pub(super) struct Locked<'a> {
     pub(super) guard: Box<dyn GenerationGuard + 'a>,
     pub(super) pin: Pin,
-    pub(super) shared: Option<String>,
+    /// The folder with the running service's own files.
     pub(super) prepared: String,
 }
-
-// A case group checks a particular generation once. Each case still
-// verifies the live receipt and inputs under the generation lock.
-#[derive(Default)]
-pub(super) struct Checks(std::sync::Mutex<BTreeMap<String, Checked>>);
-
-#[derive(Clone)]
-struct Checked {
-    pin: Pin,
-    mask: Mask,
-}
-
 mod mask;
 pub(super) use mask::Mask;
 
 pub(super) struct Scope<'a> {
     pub(super) parent: fastgate_exec::process::capture::Parent<'a>,
-    pub(super) cases: Option<&'a Checks>,
     pub(super) borrower: &'a mut Workers,
 }
 
@@ -56,6 +38,7 @@ pub(super) fn acquire<'a>(
     cancelled: Option<&AtomicBool>,
     scope: Scope<'_>,
 ) -> Result<Option<Locked<'a>>, ResourceFault> {
+    let service = service::definition(loaded, name)?;
     let spec = &loaded.project.resource[name].value;
     if spec.release.is_none() {
         return Ok(None);
@@ -77,7 +60,7 @@ pub(super) fn acquire<'a>(
         grant.cancelled()
             || cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
     };
-    let (guard, (entry, shared), mask) = loop {
+    let (guard, entry, mask) = loop {
         if interrupted() || Instant::now() >= until {
             return Err("generation wait interrupted".into());
         }
@@ -90,29 +73,25 @@ pub(super) fn acquire<'a>(
             name,
             grant,
             spec,
+            service,
             until: until.into(),
             cancelled,
             guard: guard.as_ref(),
             before: &before,
             crowded: false.into(),
         };
-        if let Some(checks) = scope.cases
-            && let Some((result, mask)) = setup.confirm(checks, scope.borrower)?
-        {
-            break (guard, result, mask);
-        }
         // Recovery may stop this entire scope. It must never own a
         // different resource's background process or a borrower.
         let capture = Session::under(scope.parent, |p| grant.scratch(p))
             .map_err(|_| "cannot supervise generation")?;
         let mut workers = Workers::new(capture, until);
-        if let Some(result) = setup
+        if let Some(entry) = setup
             .obtain(&mut workers)
             .map_err(|why| workers.protect(why))?
         {
-            let mask = Mask::capture(grant, &result.0, &workers)?;
+            let mask = Mask::capture(grant, &entry, &workers)?;
             scope.borrower.until += setup.until.get().saturating_duration_since(until);
-            break (guard, result, mask);
+            break (guard, entry, mask);
         }
         // Another run can need this lock to unwind a conflicting batch.
         // A closed generation cannot gain pins. Reacquire and verify the
@@ -127,20 +106,10 @@ pub(super) fn acquire<'a>(
         .ok_or("invalid service path")?
         .to_owned();
     let pin = Pin::for_service(&entry)?;
-    if let Some(checks) = scope.cases {
-        fastgate_base::sync::lock(&checks.0).insert(
-            name.into(),
-            Checked {
-                pin: pin.clone(),
-                mask: mask.clone(),
-            },
-        );
-    }
     scope.borrower.generations.push(mask);
     Ok(Some(Locked {
         guard,
         pin,
-        shared,
         prepared,
     }))
 }
@@ -154,13 +123,12 @@ fn data(grant: &dyn ResourceGrant, entry: &Entry) -> Result<Claimed, String> {
     Claimed::reopen_claim(&root.path().join("data"), stop.data)
 }
 
-type Ready = (Entry, Option<String>);
-
 struct Setup<'a> {
     loaded: &'a Loaded,
     name: &'a str,
     grant: &'a dyn ResourceGrant,
     spec: &'a ResourceDef,
+    service: &'a ServiceDef,
     until: Cell<Instant>,
     cancelled: Option<&'a AtomicBool>,
     guard: &'a dyn GenerationGuard,
@@ -179,7 +147,6 @@ impl Setup<'_> {
             servers: &mut workers.servers,
             held: &mut workers.held,
             root: &self.loaded.root,
-            file: self.loaded.resource_path(self.name),
             grant: self.grant,
             capture: &workers.capture,
             until: self.until.get(),
@@ -189,46 +156,7 @@ impl Setup<'_> {
         }
     }
 
-    fn confirm(
-        &self,
-        checks: &Checks,
-        workers: &mut Workers,
-    ) -> Result<Option<(Ready, Mask)>, ResourceFault> {
-        let Some(Checked { pin, mask }) =
-            fastgate_base::sync::lock(&checks.0).get(self.name).cloned()
-        else {
-            return Ok(None);
-        };
-        let Some(entry) = self.guard.initial() else {
-            return Ok(None);
-        };
-        let stop = entry.stop.as_ref().ok_or("missing release receipt")?;
-        let Some(proof) = entry
-            .kept
-            .as_ref()
-            .filter(|v| !v.releasing)
-            .and_then(|v| v.proof.as_ref())
-        else {
-            return Ok(None);
-        };
-        if stop.retried
-            || stop.cleanup_scope.is_some()
-            || !matches!(stop.phase, Phase::Ready { .. })
-            || Pin::for_service(entry)? != pin
-        {
-            return Ok(None);
-        }
-        let dir = data(self.grant, entry)?;
-        let worker = self.worker(workers, &dir);
-        let current = self.evidence(&worker).map_err(|why| mask.protect(why))?;
-        if &current != proof {
-            return Err("prepared service inputs changed between cases".into());
-        }
-        worker.remaining()?;
-        Ok(Some(((entry.clone(), None), mask)))
-    }
-
-    fn obtain(&self, workers: &mut Workers) -> Result<Option<Ready>, ResourceFault> {
+    fn obtain(&self, workers: &mut Workers) -> Result<Option<Entry>, ResourceFault> {
         if let Some(kept) = self.guard.initial() {
             let stop = kept.stop.as_ref().ok_or("missing release receipt")?;
             if let Some(scope) = &stop.cleanup_scope {
@@ -249,18 +177,17 @@ impl Setup<'_> {
                 let dir = data(self.grant, kept)?;
                 let mut worker = self.worker(workers, &dir);
                 let files = self.files()?;
-                let current = self.evidence(&worker)?;
+                let current = self.evidence()?;
                 let scope = worker.capture.recovery_scope()?;
                 retiring = self.guard.drain(Some(scope.clone()))?;
-                let unready = (&current == proof).then(|| self.answers(&mut worker, kept).err());
+                let unready = (&current == proof).then(|| self.answers(&mut worker).err());
                 if let Some(None) = unready {
-                    let shared = self.handoff(&worker)?;
-                    if self.evidence(&worker)? != current {
-                        return Err(self.changed(files.as_ref(), "readiness"));
+                    if self.evidence()? != current {
+                        return Err(self.changed(&files, "readiness"));
                     }
                     worker.remaining()?;
                     self.guard.checked(&scope)?;
-                    return Ok(Some((kept.clone(), shared)));
+                    return Ok(Some(kept.clone()));
                 }
                 let uncertain = worker.uncertain.load(std::sync::atomic::Ordering::Acquire);
                 if uncertain {
@@ -300,8 +227,7 @@ impl Setup<'_> {
     /// Ends the older versions of a service that chooses its port, name or folder itself, because
     /// the new one gets the same.
     fn make_room(&self, capture: &Arc<Session>) -> Result<(), ResourceFault> {
-        let own_place = |service: &ServiceDef| service.request.is_empty();
-        if self.spec.service.as_ref().is_some_and(own_place) {
+        if self.service.request.is_empty() {
             let until = self.until.get();
             let stopped = || self.interrupted();
             let older = self.grant.end_older(self.name, capture, (until, &stopped));
@@ -317,10 +243,7 @@ impl Setup<'_> {
     }
 
     /// Whether the running service still answers. A run asks a service once.
-    fn answers(&self, worker: &mut Worker<'_>, kept: &Entry) -> Result<(), ResourceFault> {
-        let Some(service) = &self.spec.service else {
-            return worker.generation_steps(kept, &self.spec.ready);
-        };
+    fn answers(&self, worker: &mut Worker<'_>) -> Result<(), ResourceFault> {
         let asked = self.asked()?;
         if worker.dir.read_bounded(&asked, 1)?.is_some() {
             return Ok(());
@@ -328,7 +251,7 @@ impl Setup<'_> {
         let values = Values::read(worker.dir.path())?;
         let told = Told::new(self.loaded, self.name, &values)?;
         let check = self.grant.probe_check()?;
-        worker.there(self.spec, (service, &values), &told, false, &check)?;
+        worker.there(self.spec, (self.service, &values), &told, false, &check)?;
         Ok(worker.dir.write_once(&asked, b"")?)
     }
 
@@ -338,61 +261,37 @@ impl Setup<'_> {
     }
 
     /// Runs the service's commands until it answers, and keeps what they wrote.
-    fn begin(
-        &self,
-        service: &ServiceDef,
-        worker: &mut Worker<'_>,
-        values: &mut Values,
-    ) -> Result<(), ResourceFault> {
+    fn begin(&self, worker: &mut Worker<'_>, values: &mut Values) -> Result<(), ResourceFault> {
         let check = self.grant.probe_check()?;
         let told = Told::new(self.loaded, self.name, values)?;
         values.said = worker.begin(&self.spec.prepare, &told, &check)?;
         values.write(worker.dir)?;
         let told = Told::new(self.loaded, self.name, values)?;
-        worker.there(self.spec, (service, values), &told, true, &check)?;
+        worker.there(self.spec, (self.service, values), &told, true, &check)?;
         Ok(worker.dir.write_once(&self.asked()?, b"")?)
     }
 
-    fn handoff(&self, worker: &Worker<'_>) -> Result<Option<String>, String> {
-        (self.spec.share == fastgate_workspace::config::keys::resource::Share::Run
-            && self.spec.service.is_none())
-        .then(|| worker.generation(self.spec))
-        .transpose()
-    }
-
-    fn evidence(&self, worker: &Worker<'_>) -> Result<String, ResourceFault> {
-        if self.spec.service.is_some() {
-            // What ran before the computer started anew is gone, whatever its files say.
-            let boot = fastgate_base::process::boot_id().map_err(|_| "cannot tell this boot")?;
-            let content = service::service_content(self.loaded, self.name, self.grant.home())?;
-            return Ok(format!("{content} {boot} {}", self.before.lives.join(" ")));
-        }
-        let env = environment();
-        Ok(match worker.seed_key(self.spec, &env)? {
-            Some(key) => key,
-            None => format!(
-                "{}:{}",
-                self.grant.owner("command/1")?.run,
-                worker.generation(self.spec)?
-            ),
-        })
+    /// What the running service was made of.
+    fn evidence(&self) -> Result<String, String> {
+        // What ran before the computer started anew is gone, whatever its files say.
+        let boot = fastgate_base::process::boot_id().map_err(|_| "cannot tell this boot")?;
+        let content = service::service_content(self.loaded, self.name, self.grant.home())?;
+        Ok(format!("{content} {boot} {}", self.before.lives.join(" ")))
     }
 
     /// The files of a service of the project, to name the one that its commands change.
-    fn files(&self) -> Result<Option<Files>, String> {
-        let is_service = self.spec.service.is_some();
-        is_service
-            .then(|| Files::now(self.loaded, self.name, self.grant.home()))
-            .transpose()
+    fn files(&self) -> Result<Files, String> {
+        Files::now(self.loaded, self.name, self.grant.home())
     }
 
-    fn changed(&self, files: Option<&Files>, when: &str) -> ResourceFault {
-        let file = files.and_then(|old| old.changed(self.loaded, self.name, self.grant.home()));
-        file.unwrap_or_else(|| format!("prepared service changed during {when}"))
+    fn changed(&self, files: &Files, when: &str) -> ResourceFault {
+        files
+            .changed(self.loaded, self.name, self.grant.home())
+            .unwrap_or_else(|| format!("prepared service changed during {when}"))
             .into()
     }
 
-    fn build(&self, workers: &mut Workers) -> Result<Ready, ResourceFault> {
+    fn build(&self, workers: &mut Workers) -> Result<Entry, ResourceFault> {
         let mut entry = self.guard.owner().intent(
             self.loaded.shown(self.name),
             self.loaded.resource_memory(self.name),
@@ -407,55 +306,41 @@ impl Setup<'_> {
         let dir = intent.data.clone();
         let mut worker = self.worker(workers, &dir);
         let files = self.files()?;
-        let key = self.evidence(&worker)?;
-        let service = self.spec.service.as_ref();
-        let mut values = service
-            .map(|service| Values::draw(service, &dir, self.before.given.clone()))
-            .transpose()?;
-        let told = values
-            .as_ref()
-            .map(|values| Told::new(self.loaded, self.name, values))
-            .transpose()?;
-        let vars = match &told {
-            Some(told) => told.bindings(&dir),
-            None => bindings(&dir)?,
-        };
-        let env = told
-            .as_ref()
-            .map_or_else(environment, |told| told.env.clone());
-        let recorded =
-            intent.register(Some(worker.capture.recovery_scope()?), &dir, &env, &vars)?;
-        let result = (|| {
-            if let (Some(service), Some(values)) = (service, &mut values) {
-                self.begin(service, &mut worker, values)?;
-            } else {
-                let steps = [&self.spec.prepare, &self.spec.ready];
-                for steps in steps {
-                    worker.generation_steps(&recorded, steps)?;
-                }
-            }
-            let shared = self.handoff(&worker)?;
-            if self.evidence(&worker)? != key {
-                return Err(self.changed(files.as_ref(), "setup"));
-            }
-            worker.remaining().map(|_| shared)
-        })();
-        let shared = match result {
-            Ok(shared) => shared,
-            Err(why) => {
-                if !worker.interrupted()
-                    && !worker.uncertain.load(std::sync::atomic::Ordering::Acquire)
-                {
-                    let released = self.release(&recorded, workers);
-                    if let (Some(service), Some(values)) = (service, &values) {
-                        let taken = values.ports(service).any(crate::requested::taken);
-                        self.crowded.set(taken && released.is_ok());
-                    }
-                    return Err(why.then(released.unwrap_or_else(Some)));
-                }
+        let key = self.evidence()?;
+        let mut values = Values::draw(self.service, &dir, self.before.given.clone())?;
+        let told = Told::new(self.loaded, self.name, &values)?;
+        let scope = Some(worker.capture.recovery_scope()?);
+        let recorded = intent.register(scope, &dir, &told.env, &told.bindings(&dir))?;
+        if let Err(why) = self.started(&mut worker, &mut values, &key, &files) {
+            let unsure = worker.uncertain.load(std::sync::atomic::Ordering::Acquire);
+            if worker.interrupted() || unsure {
                 return Err(why);
             }
-        };
+            let released = self.release(&recorded, workers);
+            let taken = values.ports(self.service).any(crate::requested::taken);
+            self.crowded.set(taken && released.is_ok());
+            return Err(why.then(released.unwrap_or_else(Some)));
+        }
+        self.proved(&recorded, key)
+    }
+
+    /// Starts the service. What it was made of must stay `key` meanwhile.
+    fn started(
+        &self,
+        worker: &mut Worker<'_>,
+        values: &mut Values,
+        key: &str,
+        files: &Files,
+    ) -> Result<(), ResourceFault> {
+        self.begin(worker, values)?;
+        if self.evidence()? != key {
+            return Err(self.changed(files, "setup"));
+        }
+        worker.remaining().map(drop)
+    }
+
+    /// Records that the service answers, and what it was made of.
+    fn proved(&self, recorded: &Entry, key: String) -> Result<Entry, ResourceFault> {
         let mut ready = recorded.clone();
         ready.kept.as_mut().ok_or("missing generation")?.proof = Some(key);
         ready
@@ -465,7 +350,7 @@ impl Setup<'_> {
             .cleanup_scope = None;
         self.guard
             .change(Some(&recorded.encode()?), Some(&ready.encode()?))?;
-        Ok((ready, shared))
+        Ok(ready)
     }
 
     fn release(
@@ -484,47 +369,5 @@ impl Setup<'_> {
             Some(true),
             |_| self.grant.stop_check(),
         )
-    }
-}
-
-fn bindings(dir: &Claimed) -> Result<Bindings<'_>, String> {
-    let path = dir.path().to_str().ok_or("invalid service path")?;
-    Ok(Bindings {
-        dir: Some(path),
-        ..Bindings::default()
-    })
-}
-
-impl Worker<'_> {
-    fn generation_steps(
-        &self,
-        entry: &Entry,
-        steps: &[ResourceCommand],
-    ) -> Result<(), ResourceFault> {
-        let mut env = environment();
-        let mut bound = BTreeMap::new();
-        let check = self.grant.probe_check()?;
-        let vars = bindings(self.dir)?;
-        for cmd in steps {
-            let name = format!("{}{}", worker::OUTPUT, fastgate_base::RunId::generate());
-            let output = self.dir.path().join(&name);
-            let vars = Bindings {
-                output: output.to_str(),
-                ..vars
-            };
-            let tool = program(self.root, cmd, &env, &vars)?;
-            let child = command(self.root, cmd, &tool, &env, &vars)?;
-            self.dir.new_file(&name)?;
-            let result = self.execute(cmd, &child, &*check);
-            let bytes = self.dir.read_bounded(&name, 64 * 1024)?;
-            self.publishing(bytes.as_deref().unwrap_or_default(), Some(entry))?;
-            if bytes.is_some() {
-                self.dir.remove(&name)?;
-            }
-            result?;
-            let bytes = bytes.ok_or("missing generation output")?;
-            worker::exports(&bytes, &mut bound, &mut env)?;
-        }
-        Ok(())
     }
 }

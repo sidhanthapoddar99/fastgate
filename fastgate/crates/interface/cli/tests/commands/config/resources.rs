@@ -17,7 +17,6 @@ paths: [plain/**]
 custom:
   words: { type: test, run: ['true'], reads: [] }
 ";
-
 fn example() -> Project {
     Project::new(&[(MAIN, ""), (MAIL, SERVICE), (API, BOUND), (PLAIN, FREE)])
 }

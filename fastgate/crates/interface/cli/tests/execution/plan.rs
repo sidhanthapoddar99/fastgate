@@ -368,6 +368,41 @@ fn a_changed_service_selects_only_the_checks_that_use_it() {
     assert!(reasons.iter().any(|reason| reason["path"] == mail), "{doc}");
 }
 
+/// With one thread, each target starts after the one before it proved its resource. All three still
+/// belong to the run.
+#[test]
+fn a_run_keeps_its_targets_while_each_proves_its_resource() {
+    let target = |name| {
+        format!(
+            "  {name}:\n    type: test\n    run: ['true']\n    reads: []\n    resources: [mail.main]\n"
+        )
+    };
+    let targets = ["t", "u", "v"].map(target).concat();
+    let boundary = format!("paths: ['app/**']\ncustom:\n{targets}");
+    let mail = "services:\n  main:\n    reads: []\n    run: ['true']\n    cleanup: ['true']\n";
+    let p = Sample::with_config(&[
+        ("boundaries/fixture.yaml", &boundary),
+        ("resources/mail.yaml", mail),
+    ]);
+    let root = p.dir.path();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "three targets and their resource"]);
+    let run = || {
+        let mut command = p.kept_command();
+        let out = command
+            .env(fastgate_queue::TEST_MACHINE_ENV, "cpu=1")
+            .args(["run", "--json", "--changed", "HEAD"])
+            .output();
+        let out = out.expect("the binary runs");
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
+        (code(&out), doc)
+    };
+    let (exit, doc) = run();
+    assert_eq!((exit, names(&doc, "targets").len()), (0, 3), "{doc}");
+    let (exit, doc) = run();
+    assert_eq!(exit, 3, "each resource is proven: {doc}");
+}
+
 #[test]
 fn resource_reasons_keep_deleted_inputs_and_names_from_shell_commands() {
     let service = MAIL.replace("[sh, serve.sh]", "[sh, -c, 'cat implicit.txt']");

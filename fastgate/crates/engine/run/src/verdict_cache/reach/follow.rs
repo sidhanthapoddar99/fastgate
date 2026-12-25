@@ -106,10 +106,8 @@ impl Reader<'_> {
         // Only a script that a command starts with was there before it: a later part of its line may
         // run what an earlier one wrote. The program itself counts with the tools.
         if (line.origin, line.depth, line.inline) == (Origin::Call, 0, 0) {
-            let found = scripts[1..]
-                .iter()
-                .flat_map(|word| self.unlisted(line, word));
-            let found: Vec<_> = found.map(|path| (line.entry, path)).collect();
+            let found = scripts[1..].iter();
+            let found: Vec<_> = found.flat_map(|word| self.unlisted(line, word)).collect();
             self.found.unlisted.extend(found);
         }
         let modules = python::started(&line.words).filter(|_| line.origin == Origin::Call);

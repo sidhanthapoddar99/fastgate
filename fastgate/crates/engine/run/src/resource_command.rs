@@ -1,4 +1,4 @@
-//! Resource command construction shared by probes and launches.
+//! How the commands of a service start: with which program, variables and folder.
 use fastgate_cache::declared::{Which, manager_reads};
 use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand};
 use std::{collections::BTreeMap, path::Path};
@@ -48,21 +48,12 @@ pub(crate) fn command(
     env: &BTreeMap<String, String>,
     vars: &Bindings<'_>,
 ) -> Result<std::process::Command, String> {
-    if vars.values.is_none()
-        && let Some(body) = crate::verdict_cache::shell_source(&cmd.run.value)
-        && Bindings::default().expand(body).is_err()
-    {
-        return Err("pass resource values to shell code through the environment".into());
-    }
     let mut command = std::process::Command::new(program);
     // The supervisor rebuilds a command from get_envs(), which omits env_clear().
     for (name, _) in std::env::vars_os() {
         command.env_remove(name);
     }
     command.current_dir(root).envs(env);
-    for (key, val) in &cmd.env {
-        command.env(key, vars.expand(&val.value)?);
-    }
     for arg in cmd.run.value.iter().skip(1) {
         command.arg(vars.expand(arg)?);
     }
@@ -86,25 +77,14 @@ pub(crate) fn executable(
         .find(|p| !fastgate_base::forbidden(p) && fastgate_base::executable::is_executable(p))
 }
 
+/// The full path of the program that `cmd` starts with the variables `env`.
 pub(crate) fn program(
     root: &Path,
     cmd: &ResourceCommand,
     env: &BTreeMap<String, String>,
-    vars: &Bindings<'_>,
 ) -> Result<String, String> {
     let tool = &cmd.run.value[0];
-    let search = cmd
-        .env
-        .get("PATH")
-        .map(|v| {
-            vars.expand(&v.value)
-                .map_err(|_| "resource PATH depends on instance values")
-        })
-        .transpose()?;
-    let search = search
-        .as_ref()
-        .or_else(|| env.get("PATH"))
-        .ok_or("unknown command PATH")?;
+    let search = env.get("PATH").ok_or("unknown command PATH")?;
     let path = executable(root, search.as_ref(), tool).ok_or_else(|| {
         format!("could not locate resource command `{tool}` on its permitted PATH")
     })?;
@@ -158,7 +138,6 @@ impl Lookup {
         }
     }
 }
-
 /// Only an option assignment splits at equals. A positional filename
 /// such as stop=blue.sh is one path, including the equals sign.
 pub(crate) fn operand(arg: &str) -> (&str, &str) {
@@ -172,7 +151,7 @@ pub(crate) fn operand(arg: &str) -> (&str, &str) {
     }
 }
 
-/// Return the checkout-relative tree reserved for resource state, if any.
+/// The checkout-relative tree reserved for resource state, if any.
 pub(crate) fn private_area(root: &Path, home: &Path) -> Option<std::path::PathBuf> {
     fastgate_store::Area::Resources
         .path(home)
@@ -181,8 +160,8 @@ pub(crate) fn private_area(root: &Path, home: &Path) -> Option<std::path::PathBu
         .map(Path::to_owned)
 }
 
-/// Per-instance bindings have no value at lookup. Keep each such operand
-/// literal and still expand any fully known names and escaped braces.
+/// A value that the service gets only when it starts is not known at lookup. A word with one stays as
+/// it is written.
 pub(crate) fn evidence_words(cmd: &ResourceCommand, vars: &Bindings<'_>) -> Vec<String> {
     cmd.run
         .value
@@ -190,7 +169,6 @@ pub(crate) fn evidence_words(cmd: &ResourceCommand, vars: &Bindings<'_>) -> Vec<
         .map(|word| vars.expand(word).unwrap_or_else(|_| word.clone()))
         .collect()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

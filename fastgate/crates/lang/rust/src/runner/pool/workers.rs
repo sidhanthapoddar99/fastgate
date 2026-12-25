@@ -5,13 +5,13 @@
 use super::queue::Queue;
 use super::slots::{Asker, Ended, Launch, TICK};
 use super::{Counts, Done, Pool};
-use crate::builds::turn::{Next, Takes};
 use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use crate::runner::harness::{Case, Completed};
 use crate::runner::{clock, incomplete};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
+use fastgate_schedule::run_table::{Next, Takes};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};

@@ -78,8 +78,8 @@ impl Written {
 
 /// What the key of a target counts.
 struct Reader {
-    /// The [`base`] of each glob that names its files: its own `reads`, and what its services are made
-    /// from.
+    /// The [`base`] of each glob that names its files: its own `reads`, and what its services are
+    /// made from.
     named: Vec<String>,
     /// The folder that holds what each of those globs names.
     folders: BTreeSet<String>,

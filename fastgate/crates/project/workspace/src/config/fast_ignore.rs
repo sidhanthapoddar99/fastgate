@@ -4,7 +4,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -34,8 +34,6 @@ struct Rules {
     exceptions: Vec<Exception>,
     /// Whether a line leaves something out. The lines may all be exceptions to the built-in rules.
     leaves_out: bool,
-    /// A literal directory followed by a rule excluding all its children.
-    children: BTreeSet<PathBuf>,
     digest: [u8; 32],
     decided: decide::Folders,
 }
@@ -43,7 +41,6 @@ struct Rules {
 #[derive(Debug)]
 struct Exception {
     fixed: PathBuf,
-    exact: bool,
     file: String,
     line: u32,
     text: String,
@@ -95,7 +92,6 @@ impl FastIgnore {
         }
         let mut folders = BTreeMap::new();
         let mut exceptions = Vec::new();
-        let mut children = BTreeSet::new();
         let mut hash = Sha256::new();
         for (file, text) in &files {
             let base = Path::new(file).parent().unwrap_or(Path::new(""));
@@ -103,7 +99,7 @@ impl FastIgnore {
                 hash.update((part.len() as u64).to_le_bytes());
                 hash.update(part.as_bytes());
             }
-            let matcher = compile(file, text, base, &mut exceptions, &mut children)?;
+            let matcher = compile(file, text, base, &mut exceptions)?;
             folders.insert(base.to_owned(), Arc::new(matcher));
         }
         Ok(Self {
@@ -113,7 +109,6 @@ impl FastIgnore {
                 files,
                 folders,
                 exceptions,
-                children,
                 digest: hash.finalize().into(),
                 decided: decide::Folders::default(),
             }),
@@ -175,29 +170,6 @@ impl FastIgnore {
             && !self.skips(path, true)
     }
 
-    /// A new child cannot count in a pruned tree, or under a blanket
-    /// exclusion whose only exceptions already have their own file proof.
-    /// A wildcard exception or an absent kept file still needs the parent.
-    pub fn excludes_new_children(&self, dir: &Path, stamped: impl Fn(&Path) -> bool) -> bool {
-        if self.skips(dir, true) {
-            return true;
-        }
-        let Ok(local) = dir.strip_prefix(&self.prefix) else {
-            return false;
-        };
-        self.rules.children.contains(local)
-            && self.rules.exceptions.iter().all(|rule| {
-                let fixed = &rule.fixed;
-                if rule.exact && local.starts_with(fixed) {
-                    // Reopening the directory does not reopen its children.
-                    return true;
-                }
-                if !cfg!(windows) && !local.starts_with(fixed) && !fixed.starts_with(local) {
-                    return true;
-                }
-                rule.exact && fixed.parent() == Some(local) && stamped(&self.prefix.join(fixed))
-            })
-    }
 }
 
 fn compile(
@@ -205,7 +177,6 @@ fn compile(
     text: &str,
     base: &Path,
     exceptions: &mut Vec<Exception>,
-    children: &mut BTreeSet<PathBuf>,
 ) -> Result<Gitignore, (fastgate_diag::Location, String)> {
     let error = |i: usize, e: String| (fastgate_diag::Location::file(file).at(i as u32 + 1, 1), e);
     let mut builder = GitignoreBuilder::new("");
@@ -218,11 +189,9 @@ fn compile(
             .filter(|p| !p.trim_end().trim_matches('/').is_empty())
         {
             let mut fixed = base.to_owned();
-            let mut exact = pattern.trim_end_matches('/').contains('/');
-            if exact {
+            if pattern.trim_end_matches('/').contains('/') {
                 for p in pattern.trim_matches('/').split('/') {
                     if p.contains(['*', '?', '[', '\\']) || p.ends_with(' ') {
-                        exact = false;
                         break;
                     }
                     fixed.push(p);
@@ -230,24 +199,12 @@ fn compile(
             }
             exceptions.push(Exception {
                 fixed,
-                exact,
                 file: file.to_owned(),
                 line: i as u32 + 1,
                 text: line.to_owned(),
             });
         } else if line.starts_with('#') {
             continue;
-        } else if let Some(dir) = line.strip_suffix("/*").or_else(|| line.strip_suffix("/**")) {
-            // Only prove the simple anchored forms. Escapes, wildcard
-            // parents and ambiguous components keep full observation.
-            let dir = dir.strip_prefix('/').unwrap_or(dir);
-            if !dir.is_empty()
-                && dir
-                    .split('/')
-                    .all(|p| !matches!(p, "" | "." | "..") && !p.contains(['*', '?', '[', '\\']))
-            {
-                children.insert(base.join(dir));
-            }
         }
         let Some(pattern) = git_line(line) else {
             return Err(error(

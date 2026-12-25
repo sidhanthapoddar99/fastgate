@@ -36,7 +36,6 @@ fn processes_a_command_leaves_behind_are_stopped_and_named() {
 fn with_path(path: &str, more: &str) -> String {
     boundary(&format!("unit: {{ env: {{ PATH: {path:?}{more} }} }}"))
 }
-
 #[test]
 fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
     use std::fs;

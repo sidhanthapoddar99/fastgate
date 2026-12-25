@@ -4,6 +4,7 @@ use super::machine::last_round;
 use super::{Stands, machine};
 use crate::commands::gate::{Admission, TARGET};
 use crate::commands::queue::project::Checkout;
+use crate::commands::resources::funding;
 use crate::frame::events::worker::Tells;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
@@ -49,15 +50,7 @@ pub(in crate::commands) fn gate_request(
         Some(raise) => raise.apply(queue, &mut request)?,
         None => warnings.extend(narrower.flatten()),
     }
-    crate::commands::resources::pools::require_room(
-        loaded,
-        &picked.targets,
-        None,
-        !test_only,
-        None,
-        &mut request,
-        queue,
-    )?;
+    funding::require_room(loaded, &picked.targets, None, &mut request, queue)?;
     if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }
@@ -252,19 +245,7 @@ impl Tests<'_> {
         answered.waited = waited;
         let answered = &answered;
         let left = self.left(answered);
-        let databases = ctx
-            .run_worker
-            .as_ref()
-            .and_then(|plan| plan.databases())
-            .cloned();
-        if !crate::commands::resources::pools::covers_targets(
-            self.loaded,
-            self.home,
-            self.project,
-            &left.targets,
-            lease,
-            databases.as_ref(),
-        )? {
+        if !funding::covers_targets(self.loaded, self.home, self.project, &left.targets, lease)? {
             return Ok(GateRun::ReserveServices);
         }
         let outcome = self.with(&left, Some(answered), |work| {
@@ -273,7 +254,7 @@ impl Tests<'_> {
                 tells.left(work.picked.targets.iter().map(String::as_str));
             }
             let work = (work, self.borrows, self.tells);
-            machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
+            machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work)
         });
         // A target may have made what a tool waited for.
         self.waited.borrow_mut().reopen();

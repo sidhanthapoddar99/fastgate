@@ -27,41 +27,6 @@ struct Exports {
     values: BTreeMap<String, String>,
 }
 
-impl Worker<'_> {
-    pub(super) fn generation(
-        &self,
-        spec: &fastgate_workspace::config::keys::resource::ResourceDef,
-    ) -> Result<String, String> {
-        use sha2::{Digest, Sha256};
-        let vars = spec.bindings();
-        let mut names = crate::verdict_cache::resource_names(self.root, spec, &vars);
-        let env = crate::resource_command::environment();
-        // A missing optional probe or a dynamic command may still run
-        // with the available inputs. The pass key keeps its stricter rule.
-        let tools: Vec<_> = spec
-            .commands()
-            .map(|step| self.tool_chains(step, &env, &vars).ok())
-            .collect();
-        for tools in tools
-            .iter()
-            .flatten()
-            .flat_map(|(_, commands)| commands.values().flatten())
-        {
-            names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
-        }
-        names.push(
-            self.file
-                .strip_prefix(self.root)
-                .unwrap_or(self.file)
-                .to_owned(),
-        );
-        let inputs = self.seed_inputs(spec, names)?;
-        let bytes = serde_json::to_vec(&(spec, tools, inputs))
-            .map_err(|_| "invalid shared resource generation")?;
-        Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
-    }
-}
-
 impl Batch<'_> {
     pub(super) fn receive(
         &self,
@@ -69,33 +34,13 @@ impl Batch<'_> {
         name: &str,
         workers: &mut Workers,
     ) -> Result<(), ResourceFault> {
-        let dir = Claimed::reopen_claim(&ticket.folder, ticket.id)?;
+        Claimed::reopen_claim(&ticket.folder, ticket.id)?;
         let bytes = ticket.seal.read_checked(1024 * 1024)?;
         let exports: Exports =
             serde_json::from_slice(&bytes).map_err(|_| "invalid shared resource handoff")?;
         let spec = &self.loaded.project.resource[name].value;
-        let worker = Worker {
-            name,
-            published: &workers.published,
-            root: &self.loaded.root,
-            file: self.loaded.resource_path(name),
-            dir: &dir,
-            grant: self.grant,
-            capture: &workers.capture,
-            held: &mut workers.held,
-            uncertain: &workers.uncertain,
-            servers: &mut workers.servers,
-            cancelled: None,
-            until: workers.until,
-            server_until: workers.until,
-        };
-        let changed = if spec.service.is_some() {
-            super::service::service_content(self.loaded, name, self.grant.home())?
-                != exports.generation
-        } else {
-            worker.generation(spec)? != exports.generation
-        };
-        if changed
+        let content = super::service::service_content(self.loaded, name, self.grant.home())?;
+        if content != exports.generation
             || exports.name != name
             || spec.share != fastgate_workspace::config::keys::resource::Share::Run
         {
@@ -192,15 +137,16 @@ impl Workers {
     ) -> Result<SharedTicket, ResourceFault> {
         let spec = &loaded.project.resource[name].value;
         let from = self.until;
-        let before = match (&spec.service, &spec.release) {
-            (Some(_), None) => super::service::before(
+        // A kept service holds those that it depends on itself.
+        let before = match &spec.release {
+            Some(_) => Default::default(),
+            None => super::service::before(
                 loaded,
                 grant,
                 name,
                 (ready, Some(cancel)),
                 (parent.into(), self),
             )?,
-            _ => Default::default(),
         };
         let warm = super::warm::acquire(
             loaded,
@@ -210,7 +156,6 @@ impl Workers {
             Some(cancel),
             super::warm::Scope {
                 parent: parent.into(),
-                cases: None,
                 borrower: self,
             },
         )?;
@@ -227,7 +172,6 @@ impl Workers {
             name: loaded.shown(name),
             published: &self.published,
             root: &loaded.root,
-            file: loaded.resource_path(name),
             dir: &dir,
             grant,
             capture: &self.capture,
@@ -238,22 +182,14 @@ impl Workers {
             until: ready,
             server_until: self.until,
         };
-        let generation = if spec.service.is_some() {
-            worker.serve(
-                (loaded, name),
-                intent,
-                warm.as_ref(),
-                before.given,
-                &mut self.exports,
-                &grant.probe_check()?,
-            )?
-        } else {
-            let mut copies = super::copies::Copies::new(&mut self.exports)?;
-            copies.attach(warm);
-            worker
-                .start(intent, spec, &mut copies, grant.probe_check()?)?
-                .ok_or("expected a shared resource")?
-        };
+        let generation = worker.serve(
+            (loaded, name),
+            intent,
+            warm.as_ref(),
+            before.given,
+            &mut self.exports,
+            &grant.probe_check()?,
+        )?;
         let output = Exports {
             name: name.into(),
             generation,

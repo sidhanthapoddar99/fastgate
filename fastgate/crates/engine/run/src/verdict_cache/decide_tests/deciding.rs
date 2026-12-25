@@ -130,9 +130,7 @@ fn red_run(case: &Case) {
     let languages = Languages::new().with(&lang);
     let mut red = drawn_run(scope(&c.loaded, (&c.home, &c.project), &dir, &languages));
     red.part_of("red");
-    let asked = c.asked(&c.names[..1]).into_iter();
-    let asked = asked.map(|(name, env)| (name, env, Vec::new()));
-    assert!(red.failed(asked.collect(), &BTreeSet::new(), None));
+    assert!(red.failed(&c.asked(&c.names[..1]), &BTreeSet::new(), None));
 }
 
 #[test]
@@ -214,9 +212,8 @@ fn a_run_ends_with_the_answer_that_it_began_with() {
         let dir = c.claim(id);
         let mut last = drawn_run(scope(&c.loaded, (&c.home, &c.project), &dir, &languages));
         last.part_of(id);
-        let asked = c.asked(&c.names[..1]).into_iter();
-        let asked = asked.map(|(name, env)| (name, env, Vec::new()));
-        last.moved(asked.collect(), None).contains_key("t.unit")
+        last.moved(c.asked(&c.names[..1]), None)
+            .contains_key("t.unit")
     };
     assert!(!moved("nothing"));
     // Another run of a part began meanwhile, and nobody knows its end.

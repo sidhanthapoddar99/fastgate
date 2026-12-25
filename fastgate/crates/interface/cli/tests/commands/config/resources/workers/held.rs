@@ -92,11 +92,12 @@ fn a_run_that_is_stopped_while_a_service_starts_leaves_nothing() {
                     assert_eq!(read, 0, "the command itself ended");
                     assert!(!run.join().unwrap().status.success());
                 });
-            } else {
-                drop(barrier.kills(p, OWN, env));
             }
+            // The command of the killed run goes on waiting until the collection ends it.
+            let killed = (!cancels).then(|| barrier.kills(p, OWN, env));
             unmark(state, "held");
             passed(p, GC, env);
+            drop(killed);
             assert_eq!(said(state, "remove").len(), 1, "cancelled: {cancels}");
             assert_eq!((kept(p, env), copies(state).len()), (0, 0));
             for word in ["start", "copy", "test"] {
@@ -133,7 +134,8 @@ fn a_command_whose_end_nobody_saw_is_followed_by_the_cleanup_only_later() {
 }
 
 /// The run that was killed cannot give its copy back, and a second one is killed while it does. The
-/// third one still ends it, with the files that the service started with.
+/// third one still ends it, with the files that the service started with. The commands of the killed
+/// runs go on waiting meanwhile, so none of their workers comes further.
 #[test]
 fn a_copy_of_a_killed_run_ends_though_the_run_that_ends_it_is_killed_too() {
     fixture(|p, state, env| {
@@ -145,17 +147,18 @@ fn a_copy_of_a_killed_run_ends_though_the_run_that_ends_it_is_killed_too() {
         );
         edit(p, "service.sh", "drop)\n", &waits);
         mark(state, "held");
-        drop(barrier.kills(p, OWN, env));
+        let first = barrier.kills(p, OWN, env);
         unmark(state, "held");
         let left = copies(state);
         assert_eq!(left.len(), 1, "the killed run left its copy");
         mark(state, "ending");
-        drop(ending.kills(p, WHOLE, env));
+        let second = ending.kills(p, WHOLE, env);
         unmark(state, "ending");
         assert_eq!(copies(state), left);
 
         edit(p, "service.sh", "say \"drop", "say \"changed");
         passed(p, WHOLE, env);
+        drop((first, second));
         assert_eq!(copies(state), Vec::<String>::new());
         assert_eq!(said(state, "drop"), left, "with the script of before");
         assert_eq!(said(state, "changed").len(), 1, "the copy of the last run");

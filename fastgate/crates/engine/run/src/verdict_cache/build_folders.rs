@@ -95,10 +95,8 @@ impl Run<'_> {
             return;
         };
         let jobs = self.prepare_jobs(asked);
-        let first = self.take_preparation();
-        let taken = self.take(&jobs, &listing, false);
+        let taken = self.take(&jobs, &listing);
         self.unbuilt.clear();
-        self.keep_moved(first);
         for (job, now) in jobs.iter().zip(taken) {
             if let Ok(now) = now {
                 self.start_from(&job.target, now, &mut decided.snapshots);
@@ -106,29 +104,24 @@ impl Run<'_> {
         }
     }
 
-    /// Whether making the missing `folder` moves a folder stamp that a target's look holds, for its
-    /// pass or for the proof of its steps. Only the nearest folder that is there gains a name.
+    /// Whether making the missing `folder` moves a folder stamp that a target's look holds. Only the
+    /// nearest folder that is there gains a name.
     fn moves_a_stamp(&self, folder: &Path) -> bool {
         let Some(files) = &self.files else {
             return true;
         };
         let parent = folder.ancestors().skip(1).find(|above| above.is_dir());
         let parent = parent.and_then(|parent| parent.strip_prefix(files.root()).ok());
-        let Some((parent, name)) = parent.and_then(|p| Some((p, fastgate_base::path::slashes(p)?)))
-        else {
+        let Some(name) = parent.and_then(fastgate_base::path::slashes) else {
             return true;
         };
         let mut held = self.start_folders.values();
-        let mut proofs = self
-            .revisions
-            .iter()
-            .flat_map(|rows| rows.values().flatten());
-        held.any(|rows| rows.contains_key(&name)) || proofs.any(|row| row.paths.observes(parent))
+        held.any(|rows| rows.contains_key(&name))
     }
 
     /// The starting snapshot of each of `asked`, taken once their build folders are there. Nothing
     /// is known yet of which of them reuse a pass.
-    pub(super) fn starting_looks(&mut self, asked: &Asked) -> BTreeMap<String, String> {
+    pub fn starting_looks(&mut self, asked: &Asked) -> BTreeMap<String, String> {
         let mut decided = Decided {
             snapshots: self.snapshots(asked),
             ..Decided::default()
@@ -138,9 +131,9 @@ impl Run<'_> {
     }
 
     /// Replaces the look that `target` starts from with `now`. The key of a target that runs comes
-    /// from its first look, and so does what a step may read. When an input moved since, that look
-    /// stays, and the look after the commands refuses the pass. The watch is planned again, because
-    /// an ignored file that the key leaves out may be new in `now`.
+    /// from its first look. When an input moved since, that look stays, and the look after the
+    /// commands refuses the pass. The watch is planned again, because an ignored file that the key
+    /// leaves out may be new in `now`.
     fn start_from(
         &mut self,
         target: &str,
@@ -154,9 +147,7 @@ impl Run<'_> {
         self.start_folders.remove(target);
         self.note_start(target, &now, snapshots);
         if let Some(mut pending) = self.pending.remove(target) {
-            let unsaid = pending.before.unsaid.take();
             pending.before = now;
-            pending.before.unsaid = unsaid;
             pending.watch = Watch::Idle;
             self.plan_watch(target, &mut pending);
             self.pending.insert(target.to_owned(), pending);

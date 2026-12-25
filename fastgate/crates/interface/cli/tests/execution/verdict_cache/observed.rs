@@ -98,8 +98,8 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
     }
 }
 
-/// The recipe makes the file that the test reads anew after each edit, so the run looks at it when the
-/// recipe is done. A write that comes later, while the test runs, still costs the pass.
+/// The recipe makes the file that the test reads anew after each edit, so the run looks at it when
+/// the recipe is done. A write that comes later, while the test runs, still costs the pass.
 #[test]
 fn a_file_that_the_recipe_makes_anew_and_the_test_reads_keeps_the_pass() {
     let makes = "run:\n  - [sh, -c, 'mkdir -p data/dist && cat data/input.txt > data/dist/made']\n\

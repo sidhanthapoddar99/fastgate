@@ -219,17 +219,6 @@ pub(super) fn env_is_unkeyed(name: &str, own: &BTreeMap<String, String>) -> bool
     LEASE_ENV_NAMES.contains(&name) || !env_kept_in_key(name, own, crate::process::metered_tmpdir())
 }
 
-/// Whether a step's launch sets `name` itself, whatever it inherits: the run's folder and lease, the
-/// grant, and the temporary folder, which is the run's own folder or the metered one. A step never
-/// sees an inherited value of these, so neither its part of a key nor its context holds them, in
-/// the starter and the worker alike.
-pub(super) fn step_launch_sets(name: &str) -> bool {
-    matches!(
-        name,
-        "TMPDIR" | TEMP_CONTROL_ENV | RUN_DIR_ENV | JUNIT_ENV | LEASE_ENV | CASE_LEASE_ENV
-    ) || LEASE_ENV_NAMES.contains(&name)
-}
-
 fn env_kept_in_key(name: &str, own: &BTreeMap<String, String>, metered_tmpdir: bool) -> bool {
     match name {
         "TMPDIR" | TEMP_CONTROL_ENV => !metered_tmpdir,
@@ -259,7 +248,6 @@ fn effective_environment_with(
 #[cfg(test)]
 mod tests {
     use super::{action, settings};
-    use crate::verdict_cache::around;
     use fastgate_workspace::config::{Find, LoadOptions, TargetSetting, load, test_project};
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
@@ -303,9 +291,7 @@ mod tests {
     fn parts_of(loaded: &fastgate_workspace::config::Loaded) -> (Vec<String>, Vec<u8>) {
         let root = loaded.root.to_string_lossy().into_owned();
         let (name, run) = loaded.config.runs.first_key_value().expect("a check");
-        let steps = around::steps(&loaded.config, &[], run);
-        let none = around::Inherits::new();
-        let act = action(loaded, (name, run), (&steps, &none), super::Built::Alone)
+        let act = action(loaded, (name, run), super::Built::Alone)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
@@ -501,7 +487,6 @@ mod tests {
             action(
                 &parts,
                 ("suite.t", &parts.config.runs["suite.t"]),
-                (&[], &around::Inherits::new()),
                 super::Built::Alone
             )
             .is_none()

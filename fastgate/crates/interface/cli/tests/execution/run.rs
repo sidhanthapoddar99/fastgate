@@ -247,7 +247,10 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
     let root = s.runtime().join("fastgate/queue");
     let out = s.run_env(
         &["run", "--json"],
-        &[("QUEUE_ROOT", root.to_str().expect("path"))],
+        &[
+            ("QUEUE_ROOT", root.to_str().expect("path")),
+            (fastgate_queue::TEST_MACHINE_ENV, "cpu=2"),
+        ],
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let receipt: Value = serde_json::from_slice(&out.stdout).expect("report");
@@ -791,10 +794,10 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
                 "threads": 1,
                 "builds": { "Disk": "no budget" },
                 "allowance": { "memory": 1u64 << 30, "most": null },
-                "logs": { "invocation": [1, 1] },
+                "logs": [1, 1],
                 "seen": { "found": [], "settled": [] }
             },
-            "task": { "leaf": {} }
+            "leaf": {}
         }
     })
     .to_string();
@@ -1164,7 +1167,7 @@ custom:
         s.machine("cpu=8");
         let out = s
             .kept_command()
-            .envs([common::FIXED_QUEUE])
+            .envs([common::FIXED_QUEUE, (fastgate_queue::TEST_MACHINE_ENV, "cpu=8")])
             .args(["run", "--no-cache", "--json"])
             .output()
             .unwrap();

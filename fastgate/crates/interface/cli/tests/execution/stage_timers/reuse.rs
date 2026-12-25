@@ -36,7 +36,7 @@ custom:
 fn final_recheck_batches_distinct_grants() {
     let doc = mixed();
     let stages = doc["stages"].as_array().unwrap();
-    // Coordinator and the one fresh worker; the three hits settle without spawning workers.
+    // The coordinator and only the fresh worker start; the three hits settle up front and are rechecked together.
     assert_eq!(doc["counts"]["worker_processes"], 2);
     let ended = stages
         .iter()
@@ -152,7 +152,7 @@ fn one_file_inventory_per_stage_serves_all_the_shared_hits() {
     assert_eq!(count("cache_decide_all"), 2);
     assert_eq!(
         doc["counts"]["worker_processes"], 2,
-        "coordinator and the one fresh worker"
+        "coordinator plus only the fresh worker"
     );
     assert_eq!(
         doc["counts"]["input_snapshots"], 4,
@@ -223,7 +223,8 @@ fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
         rows.count()
     };
     // One decision before the fresh command and one recheck at the end, each with an initial and
-    // an independent confirmation look. Git lists what it ignores once a look.
+    // an independent confirmation look. Git lists what it ignores once a look. The starter took two
+    // looks before them, at `plain` alone, so the first decision leaves that one out.
     assert_eq!(count("cache_checkout_list"), 4, "{counts}");
     assert_eq!(count("cache_decide_all"), 2, "{counts}");
     assert_eq!(counts["ignored_inventories"], 4, "{counts}");

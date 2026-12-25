@@ -238,7 +238,6 @@ Every error code, its exit code and its title:
   FG6039  2  an entry of the skip list matches no case
   FG6042  2  a run left ignored files that its next run counts
   FG6045  2  The shell chooses another Rust than the project pins
-  FG6046  1  a file changed between a run's recipes and its targets
   FG6047  3  a failure could not end an older pass
   FG6048  2  a recipe does not say which files it makes
   FG6049  1  what a recipe did could not be written down

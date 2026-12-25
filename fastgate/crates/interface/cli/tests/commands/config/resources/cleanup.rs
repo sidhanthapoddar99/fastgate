@@ -50,6 +50,8 @@ const CLIENT: &str = r#"set -eu
 test "$OWNER" = "$(cat "$LOG/owner")"
 echo test >> "$LOG/events"
 "#;
+/// What stands where a script stood. It must never run.
+const OTHER: &str = "touch \"$STORE/unauthorized\"\n";
 
 fn fixture(check: impl FnOnce(&Project, &Path, Env)) {
     let files = [
@@ -77,21 +79,30 @@ fn refused(p: &Project, state: &Path, env: Env) -> String {
     doc["diagnostics"].to_string()
 }
 
-/// A foreign owner keeps the service charged until its real owner is restored.
+/// Each of the changes stands alone, and the service stays charged after each.
 #[test]
-fn a_cleanup_refuses_a_foreign_owner() {
+fn a_cleanup_refuses_a_forged_plan_another_script_behind_its_own_and_a_foreign_owner() {
     fixture(|p, state, env| {
         passed(p, RUN, env);
-        let owner = state.join("owner");
-        let original = fs::read(&owner).unwrap();
-        fs::write(&owner, "somebody else").unwrap();
-        let told = failed(p, GC, env)["diagnostics"].to_string();
-        assert!(told.contains("resource stop failed"), "{told}");
-        assert!(owner.exists() && workers::kept(p, env) == 1, "{told}");
-        assert_eq!(fs::read_to_string(&owner).unwrap(), "somebody else");
-        fs::write(&owner, original).unwrap();
+        let (owner, own) = (state.join("owner"), folder(p));
+        // One byte more, and still the same plan to a reader.
+        let forged = fs::read_to_string(own.join("stop.json")).unwrap() + " ";
+        for (file, other, why) in [
+            (own.join("stop.json"), forged.as_str(), "stop plan changed"),
+            (owner.clone(), "somebody else", "resource stop failed"),
+        ] {
+            let original = fs::read(&file).unwrap();
+            fs::write(&file, other).unwrap();
+            let told = failed(p, GC, env)["diagnostics"].to_string();
+            assert!(told.contains(why), "{}: {told}", file.display());
+            assert!(owner.exists() && workers::kept(p, env) == 1, "{told}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), other);
+            fs::write(&file, original).unwrap();
+        }
+        // The checkout has no say in it any more: cleanup uses the kept copy.
+        fs::write(p.dir.path().join("stop-part.sh"), OTHER).unwrap();
         passed(p, GC, env);
-        assert!(!owner.exists());
+        assert!(!owner.exists() && !state.join("unauthorized").exists());
         assert_eq!(events(state), "start\ntest\nstop\n");
         assert_eq!(workers::kept(p, env), 0);
     });

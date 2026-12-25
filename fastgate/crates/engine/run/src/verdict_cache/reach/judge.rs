@@ -109,7 +109,10 @@ impl Reader<'_> {
                         "`{option}`{place} sends `{program}` to another engine, whose images are not asked for"
                     ));
                 } else {
-                    self.found.starts(line.entry, engine);
+                    self.found.engines.insert(engine);
+                    if line.from.is_some() {
+                        self.found.script_engines.insert(engine);
+                    }
                 }
             }
         }

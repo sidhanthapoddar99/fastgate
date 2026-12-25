@@ -14,7 +14,7 @@ use rustix::{
 };
 
 use super::{
-    Gap, Marker, Together, Watched,
+    Gap, Marker, Watched,
     table::{Folder, Seen, Table},
 };
 
@@ -38,22 +38,20 @@ const NAMES: WatchFlags = WatchFlags::CREATE
 
 /// Breadth first, so the bound leaves out the deepest folders. Each folder is listed once even
 /// when roots overlap. A folder reached by a second path that the kernel already watches keeps
-/// its first path. A folder marked as a cache is neither watched nor entered. The folders of
-/// `together` come last, all of them or none.
+/// its first path. A folder marked as a cache is neither watched nor entered.
 pub(super) fn walk(
     inotify: impl AsFd,
     watched: &Watched<'_>,
-    (bound, together): (usize, Option<Together<'_>>),
+    bound: usize,
     table: &mut Table,
     gaps: &mut Vec<Gap>,
 ) {
     let mut queued: HashSet<PathBuf> = HashSet::new();
-    let (mut queue, mut last) = (VecDeque::new(), VecDeque::new());
+    let mut queue = VecDeque::new();
     let mut found = |folders: Vec<PathBuf>, queue: &mut VecDeque<PathBuf>| {
         for folder in folders {
             if queued.insert(folder.clone()) {
-                let apart = together.is_some_and(|together| (together.holds)(&folder));
-                (if apart { &mut last } else { &mut *queue }).push_back(folder);
+                queue.push_back(folder);
             }
         }
     };
@@ -70,25 +68,6 @@ pub(super) fn walk(
             continue;
         };
         found(folders, &mut queue);
-        register(&inotify, folder, table, gaps);
-    }
-    let Some(Together { prune, bound, .. }) = together else {
-        return;
-    };
-    let watched = &Watched { prune, ..*watched };
-    let mut folders = Vec::new();
-    while let Some(path) = last.pop_front() {
-        if folders.len() == bound {
-            let more = folders.len() + last.len() + 1;
-            gaps.push(Gap::TooMany { bound, more });
-            return;
-        }
-        if let Some((folder, below)) = visit(path, watched, gaps, None) {
-            last.extend(below);
-            folders.push(folder);
-        }
-    }
-    for folder in folders {
         register(&inotify, folder, table, gaps);
     }
 }

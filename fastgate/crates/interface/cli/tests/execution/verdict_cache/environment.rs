@@ -222,6 +222,27 @@ fn a_terminals_own_values_share_a_verdict_and_an_unknown_one_is_named() {
     );
 }
 
+/// The target never sees the inherited value, because its own `env` sets the same name.
+#[test]
+fn an_inherited_value_that_the_targets_own_env_hides_keeps_the_pass() {
+    let f = Fixture::new();
+    let run = |inherited: &str| {
+        let mut command = f.command("one");
+        let command = command.env("VARIANT", inherited);
+        passed(
+            command
+                .args(["run", "--cache", "--json", CHECK])
+                .output()
+                .unwrap(),
+        )
+    };
+    run("first");
+    let before = f.count();
+    let report = run("second");
+    assert_eq!(f.count(), before, "{report}");
+    assert_reused(&report, &[CHECK]);
+}
+
 #[test]
 fn a_changed_inherited_carried_variable_runs_fresh_and_fixed_locale_reuses() {
     let f = Fixture::new();

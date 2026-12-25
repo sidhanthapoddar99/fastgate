@@ -8,11 +8,13 @@
 
 use super::{Failure, Place, Reserved, Work, fault, is_rust, owns_grant};
 use crate::frame::WorkerPlan;
-use fastgate_lang_rust::builds::turn::{Busy, Turns};
+use fastgate_lang_rust::builds::turn;
 use fastgate_queue::Lease;
 use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN};
+use fastgate_queue::run_table::Turns;
 use fastgate_queue::store::Cores;
 use fastgate_schedule::Limits;
+use fastgate_schedule::run_table::Busy;
 use fastgate_workspace::config::Config;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Instant;
@@ -35,7 +37,7 @@ impl Reserved {
         does: impl FnOnce() -> T,
     ) -> T {
         let targets = work.picked.targets.iter().map(String::as_str);
-        let turns = || Turns::open(place, self.allowance?, self.width).ok();
+        let turns = || turn::open(place, self.allowance?, self.width).ok();
         let limits = owns_grant(&self.lease, plan, work.run_id).then_some(&self.limits);
         Looks::new((&self.lease, limits), &work.loaded.config, targets, turns).during(does)
     }

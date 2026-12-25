@@ -1,4 +1,4 @@
-//! The targets that count a changed file though no boundary, read or step of the config leads from it
+//! The targets that count a changed file though no boundary, read or recipe of the config leads from it
 //! to them: a file behind a link that Git tracks, and a file that every key holds. A change of one
 //! moves their keys, so it selects them too.
 

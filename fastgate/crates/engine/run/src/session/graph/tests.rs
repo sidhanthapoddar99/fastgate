@@ -335,7 +335,7 @@ fn a_stopped_run_reuses_nothing_more() {
 }
 
 #[test]
-fn shared_preparation_blocks_only_consumers_even_with_fail_fast() {
+fn a_failed_recipe_blocks_only_its_consumers_even_with_fail_fast() {
     let mut graph = graph(None, true);
     let mut queue = Queue::default();
     let peer = target("peer");

@@ -2,7 +2,6 @@
 
 use super::{StopReason, parts::Selection};
 use crate::contract::Filter;
-use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_workspace::config::{
     JobId, RunGraph,
     build::graph::{Leaf, in_turn},
@@ -16,7 +15,7 @@ pub enum Completion {
     /// A verified pass and a retired tree.
     Passed,
     Filtered,
-    /// A failed preparation prevents only its own consumers from running.
+    /// A failed recipe prevents only its own consumers from running.
     Blocked,
     Failed(StopReason),
     NotRun,
@@ -100,77 +99,15 @@ enum Admission {
     Closed { trigger: JobId, reason: StopReason },
 }
 
-/// A session with one staging directory can only run one nonempty prepare recipe.
-pub fn verify_serial_recipe(
-    graph: &RunGraph,
-    targets: &[String],
-    part: Option<&str>,
-    filter: Option<&Filter>,
-) -> fastgate_diag::Result<()> {
-    let mut recipes = recipes(graph, targets, part, filter);
-    let Some(first) = recipes.next() else {
-        return Ok(());
-    };
-    let Some(other) = recipes.find(|leaf| leaf.prepares != first.prepares) else {
-        return Ok(());
-    };
-    let name = |id: &JobId| match id.names() {
-        (target, None) => target.to_owned(),
-        (parent, Some(name)) => format!("{parent}::{name}"),
-    };
-    Err(Diagnostic::error(
-        &COMMAND_NOT_RUN,
-        format!(
-            "one serial lease cannot preserve these prepare recipes: `{}` needs [{}] and `{}` needs [{}]",
-            name(&first.id),
-            first.prepares.join(", "),
-            name(&other.id),
-            other.prepares.join(", "),
-        ),
-    ).into())
-}
-
-/// Every prepare step the selection needs, once: job by job, and by name within one job.
-pub fn steps<'a>(
-    graph: &'a RunGraph,
-    targets: &'a [String],
-    filter: Option<&Filter>,
-) -> Vec<&'a str> {
-    let mut steps = Vec::new();
-    for leaf in recipes(graph, targets, None, filter) {
-        let mut names: Vec<_> = leaf.prepares.iter().map(String::as_str).collect();
-        names.retain(|name| !steps.contains(name));
-        names.sort_unstable();
-        steps.extend(names);
-    }
-    steps
-}
-
-/// The selected leaves that need a prepare step.
-fn recipes<'a>(
-    graph: &'a RunGraph,
-    targets: &'a [String],
-    part: Option<&str>,
-    filter: Option<&Filter>,
-) -> impl Iterator<Item = &'a Leaf> {
-    targets
-        .iter()
-        .filter_map(|target| graph.leaves(target))
-        .flat_map(move |leaves| selected_leaves(leaves, part, filter))
-        .filter(|leaf| !leaf.prepares.is_empty())
-}
-
 fn selected_leaves<'a>(
     leaves: &'a [Leaf],
-    part: Option<&str>,
     filter: Option<&Filter>,
 ) -> impl Iterator<Item = &'a Leaf> {
     leaves.iter().filter(move |leaf| match &leaf.id {
         JobId::Part { name, .. } => {
-            part.is_none_or(|part| part == name)
-                && !matches!(Selection::for_part(name, filter), Selection::Excluded)
+            !matches!(Selection::for_part(name, filter), Selection::Excluded)
         }
-        _ => true,
+        JobId::Target(_) => true,
     })
 }
 
@@ -186,8 +123,7 @@ pub struct Graph<H> {
 }
 
 impl<H: Eq> Graph<H> {
-    /// Select executable leaves before deciding which preparation they share.
-    /// An unknown executable target is returned by name.
+    /// Selects the executable leaves. An unknown executable target is returned by name.
     pub fn select(
         graph: &RunGraph,
         targets: &[String],
@@ -198,7 +134,7 @@ impl<H: Eq> Graph<H> {
         let mut order = Vec::new();
         for target in targets {
             let leaves = graph.leaves(target).ok_or_else(|| target.clone())?;
-            for leaf in selected_leaves(leaves, None, filter) {
+            for leaf in selected_leaves(leaves, filter) {
                 if jobs.insert(leaf.id.clone(), Phase::Pending).is_none() {
                     order.push(leaf.id.clone());
                 }
@@ -217,21 +153,6 @@ impl<H: Eq> Graph<H> {
             admission: Admission::Open,
             fail_fast,
         })
-    }
-
-    /// Share a staging directory only among ready leaves with the same ordered recipe.
-    /// A worker with no peers can run its own steps after its final cache lookup.
-    pub fn common_recipe<'a>(
-        &self,
-        graph: &'a RunGraph,
-        targets: &'a [String],
-        filter: Option<&Filter>,
-    ) -> Option<&'a [String]> {
-        let mut pending = recipes(graph, targets, None, filter)
-            .filter(|leaf| self.state(&leaf.id) == Some(State::Ready));
-        let first = &pending.next()?.prepares;
-        let next = pending.next()?;
-        (next.prepares == *first && pending.all(|leaf| leaf.prepares == *first)).then_some(first)
     }
 
     /// Use the same order when choosing widths and when publishing each
@@ -282,8 +203,7 @@ impl<H: Eq> Graph<H> {
         })
     }
 
-    /// Finishes a ready job as passed by a stored pass. Its own worker would have run its prepare
-    /// steps, so a step that only such jobs need never starts.
+    /// Finishes a ready job as passed by a stored pass.
     pub fn reuse(&mut self, id: &JobId) -> Result<(), EventError> {
         let phase = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
         if matches!(self.admission, Admission::Closed { .. }) {

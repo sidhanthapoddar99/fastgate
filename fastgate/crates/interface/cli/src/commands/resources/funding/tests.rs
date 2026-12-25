@@ -117,9 +117,6 @@ fn fund_a_useful_runner_before_another_service() {
         assert_eq!(budget.fit(grant).unwrap(), each);
     }
     assert_eq!(budget.runner(2 * each).unwrap(), each);
-    assert_eq!(budget.fit_after(6 * each, 5 * each).unwrap(), each);
-    assert!(budget.fit_after(6 * each - 1, 5 * each).is_err());
-    assert_eq!(budget.fit_after(7 * each, 5 * each).unwrap(), 2 * each);
 }
 
 #[test]

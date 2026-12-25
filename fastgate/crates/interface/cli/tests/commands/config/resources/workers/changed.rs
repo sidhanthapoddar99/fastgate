@@ -28,9 +28,8 @@ fn a_service_that_was_edited_while_it_started_serves_nobody() {
         edit(p, "service.sh", "    cp seed.txt", edits);
         let told = failed(p, RUN, env)["diagnostics"].to_string();
         assert!(
-            told.contains(
-                "`seed.txt` counts as a file of the service `database.fake`, and it changed"
-            ),
+            told.contains("`seed.txt` counts as a file of the service `database.fake`")
+                && told.contains("changed while the commands of the service ran"),
             "{told}"
         );
         assert_eq!(said(state, "test"), Vec::<String>::new());
@@ -60,9 +59,8 @@ fn a_service_that_was_edited_while_it_was_asked_serves_nobody() {
             assert!(!out.status.success(), "{doc:#}");
             let told = doc["diagnostics"].to_string();
             assert!(
-                told.contains(
-                    "`seed.txt` counts as a file of the service `database.fake`, and it changed"
-                ),
+                told.contains("`seed.txt` counts as a file of the service `database.fake`")
+                    && told.contains("changed while the commands of the service ran"),
                 "{told}"
             );
         });

@@ -11,7 +11,6 @@ use fastgate_exec::capabilities::Measure;
 use fastgate_exec::isolation::fake::{Driver, Profile, SELECT_ENV};
 use fastgate_exec::producer::FAKE_PEAK;
 use fastgate_workspace::config::{Find, LoadOptions, test_project};
-use std::sync::Mutex;
 
 /// Marks a child process of this test binary that runs one scenario.
 const CHILD_ENV: &str = "FG_TEST_RUN_SCENARIO";
@@ -78,13 +77,6 @@ impl Share for Alone {
     fn staging_logs(&self) -> std::io::Result<Option<PathBuf>> {
         Ok(None)
     }
-}
-
-/// What the run of this process marked and told, in its order.
-static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-fn say(what: String) {
-    SAID.lock().expect("no test panics here").push(what);
 }
 
 /// Writes the config of the project at `root`, whose boundary `suite` has these `checks`, each a
@@ -161,19 +153,14 @@ fn run_with(
         guard,
         fail_fast: false,
         close_on_failure: None,
-        mark: &|names, mark| say(format!("{mark:?} {names:?}")),
+        mark: &|_, _| {},
         queue_job: false,
-        prepared: None,
         shares_passes: false,
+        slots: None,
         hears: &|_| {},
         recipes: None,
     };
-    let mut told = |event: Event<'_>| {
-        if let Event::Step(name, Some(passed)) = event {
-            say(format!("{name} {passed}"));
-        }
-    };
-    let report = run(&req, &mut told, None).expect("the run reports");
+    let report = run(&req, &mut |_| {}, None).expect("the run reports");
     (report, runs)
 }
 

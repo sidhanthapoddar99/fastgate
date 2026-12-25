@@ -63,12 +63,9 @@
   },
   "diagnostics": "",
   "evidence": {
-    "leaf": {
-      "after_steps": null,
-      "reason": null,
-      "filter_missed": false,
-      "cases": []
-    }
+    "reason": null,
+    "filter_missed": false,
+    "cases": []
   },
   "timings": {
     "state": "pending",

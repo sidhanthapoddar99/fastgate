@@ -220,10 +220,11 @@ impl PytestRunner<'_> {
     ) -> fastgate_diag::Result<(Vec<Done>, Watched)> {
         let beside = jobs.len() > 1;
         let stops = matches!(self.schedule, Schedule::FailFast);
-        // Times that are known give an even split, so no process has much left when another ends.
-        let gives = beside && records.files.is_empty();
         for job in &mut jobs {
-            (job.stops, job.gives) = (stops, gives);
+            // A file that passes only after another one stays with it, so its group stays whole.
+            let mut files = records.files.iter();
+            let tied = files.any(|(name, file)| file.needs.is_some() && job.takes(name));
+            (job.stops, job.gives) = (stops, beside && !tied);
         }
         let proof = Proof {
             records,

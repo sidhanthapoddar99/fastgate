@@ -6,6 +6,20 @@ use std::time::Duration;
 const KEY: &str = "warm-mail";
 const COST: u64 = 1 << 30;
 
+impl Lease {
+    /// Add a handle only under this grant's locked registration.
+    pub(crate) fn register_service(&self, handle: String) -> Result<()> {
+        self.change_service("", usize::MAX, None, Some(&handle))
+    }
+}
+
+impl Store {
+    /// Recoverable services after both the starter lock and the worker tree are gone.
+    pub(crate) fn abandoned_services(&self) -> Result<Vec<(Registration, BTreeSet<String>)>> {
+        self.abandoned_services_matching("")
+    }
+}
+
 fn borrower(store: &Store, name: &str) -> Lease {
     borrower_with_count(store, name, 1)
 }

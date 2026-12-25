@@ -394,12 +394,11 @@ pub(super) const OF_A_PASS: [&str; 3] = {
 fn warning_lines(doc: &Value) -> Vec<String> {
     use fastgate_diag::codes::config::SKIP_OVER;
     use fastgate_diag::codes::run::{
-        BUILDS_NOT_SHARED, MAY_NOT_FIT, RUN_LEAVES_INPUT, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED,
+        BUILDS_NOT_SHARED, RUN_LEAVES_INPUT, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED,
         SKIP_MATCHES_NOTHING, STORED_PASS_WRONG,
     };
-    const SHOWN: [&str; 9] = [
+    const SHOWN: [&str; 8] = [
         SHARED_BUILD_CHANGED.id,
-        MAY_NOT_FIT.id,
         BUILDS_NOT_SHARED.id,
         STORED_PASS_WRONG.id,
         RUN_WRITES_INPUT.id,
@@ -418,14 +417,15 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Shared preparation changes and passes that matched in vain need a line on every run.
+/// Coded notes and passes that matched in vain need a line on every run.
 pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '_ {
     rows(doc, "targets")
         .flat_map(|target| std::iter::once(target).chain(rows(target, "parts")))
         .filter_map(|target| {
-            let reason = crate::runview::cache::preparation(&target["cache"])?;
+            let cache = &target["cache"];
+            let why = cache["code"].as_str().and_then(|_| cache["why"].as_str())?;
             let name = target["name"].as_str()?;
-            Some(format!("{name}: {}", single_line(&reason)))
+            Some(format!("{name}: {}", single_line(why)))
         })
         .chain(crate::runview::cache::unused_passes(doc))
 }

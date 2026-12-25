@@ -30,7 +30,6 @@ mod left_behind;
 mod linked_config;
 #[cfg(target_os = "linux")]
 mod lost_ends;
-mod made_folders;
 mod managers;
 mod memory_cap;
 mod mise_variables;

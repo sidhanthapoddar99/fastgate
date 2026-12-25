@@ -106,7 +106,7 @@ impl Plan {
             inputs: String::new(),
             steps,
             retained: snapshot.as_ref().map(Claimed::identity),
-            written: Written::of(spec, kept),
+            written: Some(Written::of(spec, kept)),
             limit_ms: spec.service.as_ref().and_then(|service| service.limit_ms),
         };
         let sealed = plan.digest(root, snapshot.as_ref().map(Claimed::path));
