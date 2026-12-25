@@ -28,7 +28,7 @@ paths: [services/api/**]
 language: rust
 ```
 
-That is enough for lint, format, type check and all tests of `services/api`. `20_boundaries.md` says which of these each language has. Add a line only where the project differs from the normal value. Every option with its normal value stands in `templates/complete/`; look there, and do not copy those files. A config of fastgate 0.8 or older, with a `fastgate.toml`: `01_install.md` § Move an older project.
+That is enough for lint, format, type check and all tests of `services/api`. `20_boundaries.md` says which of these each language has. Add a line only where the project differs from the normal value. Every option with its normal value stands in `templates/complete/`; look there, and do not copy those files. For a project that still has a `fastgate.toml`, convert it with fastgate 0.9.0 first.
 
 ## Contents
 
@@ -47,7 +47,7 @@ That is enough for lint, format, type check and all tests of `services/api`. `20
 ## Rules for every file
 
 - **A file is named after the thing.** `boundaries/api.yaml` is the boundary `api`, its group of tests `unit` is `api.unit`. `recipes/engine.yaml` with the block `wasm` is `engine.wasm`. `resources/database.yaml` with the service `postgres` is `database.postgres`.
-- **No other file.** A misspelled folder, `api.yml`, or a file that lies one folder too deep is an error, because it would silently count for nothing. Only `.gitignore` and `README.md` may stand there too.
+- **No other file.** A misspelled folder, `api.yml`, or a file that lies one folder too deep is an error, because it would silently count for nothing. Hidden files (such as `.gitignore`), editor backups ending in `~`, and `README.md` are left alone.
 - **Paths start at the project's main folder**, in every file, also when a `root` says where the commands start. They are globs: `*` stays in one folder, `**` crosses folders.
 - **The order of a list of paths counts, and the last match wins**, as in `.gitignore`. A line with `!` leaves files out, and a later line takes some back.
 - **A command is a list of words**, the program first: `[bun, run, build]`. No shell reads it. For a pipe or a variable, call a script, or `[sh, -c, "…"]`.
@@ -90,10 +90,10 @@ From weak to strong. One setting is decided at a time, not one file:
 
 A list is replaced as a whole, and `env` and `args` are merged by their names. Three lists are different: `recipes`, `resources` and `reads` of a group are **added** to those at the top of its boundary.
 
-- `fastgate config show` lists every value that is set, with its file and line. `fastgate config explain api.unit case-limit` says which file won, and what lost. `fastgate config explain <key>` says what a key means.
+- `fastgate config show` lists every value that is set, with its file and line; `--effective` also lists built-in defaults and inherited values. `fastgate config explain api.unit.case-limit` says which file won, and what lost. `fastgate config explain <key>` says what a key means.
 - `fastgate config schema` prints the JSON Schema of `fastgate.yaml`. `--boundary`, `--recipe`, `--resource`, `--skip`, `--home` and `--language <name>` print the others.
 - `--set` takes the words of the files with dots: `checks.case-limit`, `reserve.cpu`, `api.unit.case-limit`. Of the computer's settings it takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, for that one command.
-- `FASTGATE_CONFIG_DIR` names another folder for the computer's settings.
+- `--config-dir <folder>` or `FASTGATE_CONFIG_DIR` names another folder for the computer's settings.
 
 `.fastgate/local/` may hold a `fastgate.yaml`, `languages/`, and so on: only what this person wants different here. `fastgate init` writes the `.gitignore` for it. What stands there can make a check green for one person only, so prefer the shared files.
 
@@ -118,7 +118,7 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 | `parallel` | `true` | tests and tools may use several threads. `false` runs tests one after another |
 | `fail-fast` | `true` | stop after the first red test |
 | `reuse` | `true` | § `reuse` |
-| `wrap` | none | words that go before every program, such as `[mise, exec, --]`. It reaches recipes and services too |
+| `wrap` | none | words that go before every program, such as `[mise, exec, --]`. It reaches recipes and services too. `wrap: []` in a boundary, group or `custom` leaves it out there |
 | `env` | none | variables for every check. Recipes and services do not get them |
 | `variables` | | what the checks see of your shell, § The variables that a check sees |
 | `data-names` | none | by the path of a script, names in it that are data and no program: `scripts/copy.ts: [build]` |

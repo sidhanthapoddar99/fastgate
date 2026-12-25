@@ -39,7 +39,7 @@ Write down every test, lint and type check that CI runs. Step 4 compares the con
 ## 2. Run `fastgate init`
 
 1. `fastgate --version`. When it is missing, read `01_install.md` and ask the user before you install it.
-2. `fastgate init` in the repository's top folder. When the project has a `fastgate.toml`, follow `01_install.md` § Move an older project in place of this step. When it has `.fastgate/fastgate.yaml`, run `fastgate init --print` and compare.
+2. `fastgate init` in the repository's top folder. When the project has an old `fastgate.toml`, convert it with fastgate 0.9.0 first. When it has `.fastgate/fastgate.yaml`, run `fastgate init --print` and compare.
 3. Read what it left out and why. Each one is a decision: add it, or say in your reply why not.
 4. Look at a `test` script in `package.json` that builds or generates before it tests. Make a recipe of the first part, and let the group run the tool itself.
 

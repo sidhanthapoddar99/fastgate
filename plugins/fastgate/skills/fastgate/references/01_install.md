@@ -31,20 +31,7 @@ fastgate looks for a newer release by itself at most once a day, only beside a r
 
 ## Move an older project
 
-fastgate reads only the YAML files in `.fastgate/`. A project that has only a `fastgate.toml` stops with exit 2 and FG2057, and an old `~/.fastgate/fastgate.toml` that sets something stops with FG2060. 0.9.0 is the last version that can convert them. Keep it beside the new one for that, and never as the `fastgate` on `PATH`:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh \
-  | sh -s -- --version 0.9.0 --to ~/.local/share/fastgate-0.9.0 --yes
-old=~/.local/share/fastgate-0.9.0/fastgate
-$old config migrate                # in the project: shows every new file and what is left to you
-$old config migrate --write        # writes them; the old files stay
-fastgate check && fastgate gate --all
-$old config migrate --remove-old   # deletes the old files, once Git holds them
-$old config migrate --global --write   # the same for the settings of this computer
-```
-
-Commit what is open in the config first, and at the end the new files together with the removal. The skill of 0.9.0 says where each old key went: `references/22_from-0.8.md` at the tag `v0.9.0` of the repository. Update fastgate on every machine and CI job that tests a project before you commit its new files, because 0.8 can't read them.
+fastgate reads only YAML in `.fastgate/`; for a project or home folder that still has an old `fastgate.toml`, convert it with fastgate 0.9.0 first.
 
 ## Build it from a checkout
 
