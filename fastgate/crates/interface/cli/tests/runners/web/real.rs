@@ -1,5 +1,7 @@
 //! The tools themselves over small projects.
 
+mod reads;
+
 use super::*;
 use std::collections::BTreeMap;
 use std::path::Path;
