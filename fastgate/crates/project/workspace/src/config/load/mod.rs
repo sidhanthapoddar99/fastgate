@@ -9,6 +9,7 @@ mod enter;
 mod folded;
 pub(in crate::config) mod folder;
 mod form;
+mod from_machine;
 pub(in crate::config) mod include;
 mod inherit;
 mod layers;
@@ -141,6 +142,8 @@ pub struct Layer {
 pub enum ConfigFile {
     Required,
     Optional,
+    /// One of the machine and of no project, which may be absent.
+    Machine,
 }
 
 /// A loaded project.
@@ -170,6 +173,8 @@ pub struct Loaded {
     declared: OnceLock<(include::Declarations, include::Declarations)>,
     /// Project-relative Cargo output declarations, only for diagnostics.
     target_dirs: OnceLock<Vec<(String, PathBuf)>>,
+    /// See [`Self::from_machine`].
+    from_machine: OnceLock<String>,
     /// Every config path consulted, including empty and missing optional files.
     pub consulted_files: BTreeMap<PathBuf, ConfigFile>,
     /// The directory listings and matches consulted by include globs, if any.
@@ -328,8 +333,9 @@ impl Loaded {
     }
 
     /// Each consulted config path that a pass of the project is keyed by: all of them, except the
-    /// project files that the walk up from the caller's folder found absent below the root. They
-    /// depend on the folder alone, and one that appears makes its folder a project of its own.
+    /// machine's, of which a pass counts [`Self::from_machine`], and the project files that the walk
+    /// up from the caller's folder found absent below the root. Those depend on the folder alone,
+    /// and one that appears makes its folder a project of its own.
     ///
     /// With the form of `.fastgate/` a pass counts the values instead, so there is none here.
     pub fn keyed_configs(&self) -> impl Iterator<Item = &PathBuf> {
@@ -344,7 +350,7 @@ impl Loaded {
         };
         let by_content = self.sources.is_none();
         let files = self.consulted_files.keys();
-        files.filter(move |path| by_content && !passed(path))
+        files.filter(move |path| by_content && !passed(path) && !self.is_machine_file(path))
     }
 
     /// Whether loading again with the same options would read the same thing: every consulted file
@@ -585,6 +591,7 @@ fn load_found(
         counted: OnceLock::new(),
         declared: OnceLock::new(),
         target_dirs: OnceLock::new(),
+        from_machine: OnceLock::new(),
         consulted_files: found.files,
         include_globs: found.include_globs,
         contents: found.contents,

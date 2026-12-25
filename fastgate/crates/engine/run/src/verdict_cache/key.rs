@@ -20,7 +20,10 @@ use std::{collections::BTreeMap, ffi::OsString, path::Path};
 /// stop a check and never makes it pass.
 pub(super) fn settings(loaded: &Loaded, target: &str, run: &Run) -> Vec<u8> {
     let Some(counted) = loaded.counted(target) else {
-        return run.settings.key_bytes();
+        let mut bytes = run.settings.key_bytes();
+        bytes.push(0);
+        bytes.extend_from_slice(loaded.from_machine().as_bytes());
+        return bytes;
     };
     let without_limits = EffectiveSettings {
         run: RunSettings::default(),

@@ -142,3 +142,42 @@ fn the_machines_rows_show_it_and_leave_out_the_keys_that_projects_share() {
     assert_eq!(value, false);
     assert!(source.ends_with("fastgate.toml:2:17"), "{source}");
 }
+
+/// What the machine says about itself, or a file that is not there yet, leaves every pass as it is.
+/// A failure under one of these would otherwise be out of sight under the next.
+#[test]
+fn a_pass_counts_what_projects_take_from_the_machine_s_file_and_nothing_else() {
+    let none = Setup::new(&[("fastgate.toml", TARGET)], &[]);
+    let none = none.load(&[], &[]).expect("loads without a file");
+    assert_eq!(none.from_machine(), "");
+    for own in [
+        "",
+        "# a word\n",
+        "[general]\ncheck-updates = false\nshow-insights = false\n",
+        "[cache]\nrun-graph = \"decide\"\n",
+        "[retention]\nhistory-days = 9\nmax-pass-bytes = 9000000\n",
+        "[reserve]\ncpu = \"10%\"\n",
+        "[ram]\nbudget = \"8GiB\"\n",
+        "[resources]\ncontainer-memory = \"64MiB\"\n",
+    ] {
+        let s = with_global(own);
+        let loaded = s.load(&[], &[]).expect("loads");
+        assert_eq!(loaded.from_machine(), "", "{own:?}");
+        let mut keyed = loaded.keyed_configs();
+        assert!(
+            !keyed.any(|file| file.starts_with(s.home.path())),
+            "{own:?}"
+        );
+    }
+    let of = |text| {
+        with_global(text)
+            .load(&[], &[])
+            .expect("loads")
+            .from_machine()
+            .to_owned()
+    };
+    let taken = of("[cache]\npass-env = [\"OTHER\"]\n");
+    assert!(taken.contains("OTHER"), "{taken}");
+    let beside = of("[cache]\nrun-graph = \"off\"\npass-env = [\"OTHER\"]\n");
+    assert_eq!(taken, beside);
+}

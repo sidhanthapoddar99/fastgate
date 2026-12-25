@@ -3,7 +3,7 @@
 //! know is a warning. A key that can change a result is a fault, because it belongs to the project.
 
 use super::super::layers::{Found, MachineRole, global_layer};
-use super::super::{Layer, LayerKind, lenient};
+use super::super::{ConfigFile, Layer, LayerKind, lenient};
 use crate::config::de::{Sink, check_fields};
 use crate::config::form::files::Shelf;
 use crate::config::form::home::{old_sets, wants_migration};
@@ -79,7 +79,9 @@ pub(in crate::config::load) fn read(
     if !reserve_only && let Some(rust) = languages(folder, found) {
         home.base.put(&[Shelf::Languages.name(), "rust"], rust);
     }
-    let Some(true) = found.optional_present(&file) else {
+    let present = found.optional_present(&file);
+    found.files.insert(file.clone(), ConfigFile::Machine);
+    let Some(true) = present else {
         home.layers = old_file(&old, role, found);
         return home;
     };
@@ -140,7 +142,9 @@ fn languages(folder: &Path, found: &mut Found) -> Option<Entry> {
     for language in Language::ALL {
         let name = format!("{}/{}.yaml", Shelf::Languages.name(), language.word());
         let file = folder.join(&name);
-        if found.optional_present(&file) != Some(true) {
+        let present = found.optional_present(&file);
+        found.files.insert(file.clone(), ConfigFile::Machine);
+        if present != Some(true) {
             continue;
         }
         let Some(mut tree) = file_tree(&file, found) else {
