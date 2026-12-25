@@ -65,7 +65,7 @@ could_not_run() { err "$*"; (( rc != 0 )) || rc=3; sf=1; }
 # exception_recorded <text> — 0 when a line under "## Exceptions to the standard layout" in AGENTS.md
 # holds <text>, because a recorded exception is a decision, not drift.
 exception_recorded() {
-  [[ -f AGENTS.md ]] && awk '/^## Exceptions to the standard layout/{f=1;next} /^## /{f=0} f' AGENTS.md | grep -qF -- "$1"
+  [[ -f AGENTS.md ]] && awk '/^## Exceptions to the standard layout/{f=1;next} /^## /{f=0} f' AGENTS.md | grep -F -- "$1" >/dev/null
 }
 # repo_files <dir>… — every file git sees below the dirs, untracked ones included; outside git, every
 # file below them, build output left out.

@@ -24,7 +24,7 @@ export DOTNET_ROOT="$HOME/.dotnet" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
 # The repo's pinned SDK, and the older runtimes its tests also target. Nothing is installed by fastgate.
 sdk() {                 # $1 = checkout
-  command -v dotnet >/dev/null && dotnet --list-sdks | grep -q "$(jq -r .sdk.version "$1/global.json")" && return
+  command -v dotnet >/dev/null && dotnet --list-sdks | grep -F -- "$(jq -r .sdk.version "$1/global.json")" >/dev/null && return
   dotnet-install.sh --jsonfile "$1/global.json" --install-dir "$DOTNET_ROOT"
   dotnet-install.sh --channel 9.0 --runtime dotnet --install-dir "$DOTNET_ROOT"
   dotnet-install.sh --channel 8.0 --runtime dotnet --install-dir "$DOTNET_ROOT"

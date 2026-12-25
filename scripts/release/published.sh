@@ -78,7 +78,7 @@ case $kind in
     code=$(status "$manifest" --head "${accept[@]}")
     if [[ $code == 401 ]]; then
       # The registry names where to get a token: WWW-Authenticate: Bearer realm="…",service="…",scope="…".
-      challenge=$(tr -d '\r' < "$headers" | sed -n 's/^www-authenticate: *Bearer *//Ip' | head -1)
+      challenge=$(tr -d '\r' < "$headers" | sed -n 's/^www-authenticate: *Bearer *//Ip' | awk 'NR==1')
       [[ -n $challenge ]] || die "$host refused the request without saying how to sign in"
       field() { sed -n "s/.*$1=\"\([^\"]*\)\".*/\1/p" <<<"$challenge"; }
       realm=$(field realm) service=$(field service) scope=$(field scope)
