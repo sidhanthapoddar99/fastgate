@@ -200,13 +200,21 @@ impl Tests<'_> {
             let GateRun::Done(outcome) = self.round(ctx, (queue, lease), answered)? else {
                 return Ok(GateRun::ReserveServices);
             };
-            let look = || self.look(queue, &BTreeSet::new());
-            let again = |answered: Answered| match self.round(ctx, (queue, lease), &answered)? {
-                GateRun::Done(outcome) => Ok(Some(*outcome)),
-                GateRun::ReserveServices => Ok(None),
+            let hooks = last_round::Hooks {
+                always: |name: &str| fastgate_run::verdict_cache::always_runs(self.loaded, name),
+                look: || self.look(queue, &BTreeSet::new()),
+                again: |answered: Answered| match self.round(ctx, (queue, lease), &answered)? {
+                    GateRun::Done(outcome) => Ok(Some(*outcome)),
+                    GateRun::ReserveServices => Ok(None),
+                },
+                recheck: |left: &[String]| {
+                    self.with(self.picked, None, |work| {
+                        work.leaves_moved(self.home, left, Stands::Inside)
+                    })
+                },
             };
             let ctx = coordinator(ctx);
-            return match last_round::after_or(&ctx, *outcome, &self.picked.targets, look, again)? {
+            return match last_round::after_or(&ctx, *outcome, &self.picked.targets, hooks)? {
                 Some(outcome) => Ok(GateRun::done(outcome)),
                 None => Ok(GateRun::ReserveServices),
             };
