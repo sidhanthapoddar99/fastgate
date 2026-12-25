@@ -2,8 +2,9 @@
 //! from NuGet.
 
 use super::says;
-use crate::common::{Sample, commit, document, git_command, target};
+use crate::common::{NO_NETWORK, Sample, commit, document, git_command, target};
 use serde_json::Value;
+use std::path::PathBuf;
 
 const TESTS: &str = r#"using Xunit;
 namespace Shop;
@@ -19,6 +20,8 @@ public class Cart {
 /// A solution of two test projects and the library they test, for the installed SDK.
 fn solution(packages: &str, properties: &str) -> Sample {
     let sample = Sample::new();
+    // `Width` expects each test project to see the threads that the check got.
+    sample.machine("cpu=2");
     let out = std::process::Command::new("dotnet")
         .arg("--version")
         .output();
@@ -70,8 +73,19 @@ fn solution(packages: &str, properties: &str) -> Sample {
     sample
 }
 
+/// A run that may fetch packages. They go to the user's own NuGet folder, because the sample's home
+/// can lie in memory, where they would take most of what the run may use.
 fn run(sample: &Sample) -> (Value, i32, [u64; 3]) {
     let mut command = sample.kept_command();
+    for (proxy, _) in NO_NETWORK {
+        command.env_remove(proxy);
+    }
+    let packages = std::env::var_os("NUGET_PACKAGES").map(PathBuf::from);
+    let packages = packages.or_else(|| Some(std::env::home_dir()?.join(".nuget/packages")));
+    command.env("NUGET_PACKAGES", packages.expect("a home"));
+    // NuGet's lock over that folder lies in its scratch folder, normally below a run's own `TMPDIR`.
+    let scratch = concat!(env!("CARGO_TARGET_TMPDIR"), "/nuget");
+    command.env("NUGET_SCRATCH", scratch);
     let out = command.args(["run", "net.unit", "--no-fail-fast", "--json"]);
     let (doc, exit) = document(&out.output().expect("run fastgate"));
     let counts = ["passed", "failed", "skipped"];

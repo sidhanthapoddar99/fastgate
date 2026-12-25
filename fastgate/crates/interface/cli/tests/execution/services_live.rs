@@ -275,6 +275,12 @@ fn a_server_without_memory_is_named_and_leaves_no_pass() {
     assert!(!green, "{doc:#}");
     assert!(doc.to_string().contains("killed for memory"), "{doc:#}");
     fs::remove_file(shop.log("hungry")).unwrap();
+    // A program inside the container outlives the test that started it, and would eat the next run's
+    // memory too.
+    until("no program eats memory any more", || {
+        let eats = |server: &String| docker(&["top", server]).contains("/dev/zero");
+        !shop.servers().iter().any(eats)
+    });
     let before = shop.seen();
     shop.green(&[]);
     assert_eq!(shop.seen(), before + 2);

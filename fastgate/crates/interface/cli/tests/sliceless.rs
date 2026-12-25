@@ -88,8 +88,7 @@ mod macos {
     const SECRET: &str = "sliceless-secret";
     const WATCHED: &str =
         "    run:\n      - { run: [sh, -c, 'exec sleep 60'], background: true }\n";
-    const FRESH_COPY: &str = "\
-    refresh:
+    const FRESH_COPY: &str = "    refresh:
       run: [sh, -c, 'f=$(mktemp \"$DATA_DIR/copy.XXXXXX\"); echo seed > \"$f\"; echo \"DATA=$f\" > \"$FASTGATE_ENV\"']
 ";
     const EACH_BOUNDARY: &str = "\
@@ -189,8 +188,7 @@ mod tests {
     /// A `background: true` server lives as long as the tests that use it and is gone afterwards.
     #[test]
     fn a_supervised_server_lives_as_long_as_the_tests_that_use_it() {
-        let resource = "\
-    request: { DATA_DIR: folder }
+        let resource = "    request: { DATA_DIR: folder }
     reads: []
     run:
       - { run: [sh, -c, 'echo $$ > \"$DATA_DIR/pid\"; exec sleep 60'], background: true }
@@ -232,7 +230,7 @@ mod tests {
             let (code, doc) = place.run(&["api.a"], &[]);
             let text = doc.to_string();
             assert_eq!(code, Some(3), "{doc:#}");
-            assert!(text.contains("need Linux with systemd"), "{doc:#}");
+            assert!(text.contains("needs Linux with systemd"), "{doc:#}");
             assert!(text.contains("FG6024"), "{doc:#}");
             assert!(!place.path("marks").exists(), "{doc:#}");
         }

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, exists, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 
@@ -457,6 +457,7 @@ exec "$@"
 `;
 
 const NODE_TOOLS = ["vitest", "jest", "typescript"];
+const live = () => join(fixture, "home/.cache/live-tools");
 let checkout: { dir: string; head: string } | undefined;
 async function checks_repo() {
   if (checkout) return checkout;
@@ -491,7 +492,7 @@ async function fake_checks(args: string[], cargo: string, scope_fails = false, m
   const tools = { cargo, "systemd-run": fake_systemd_run(scope_fails), ...more };
   for (const [name, text] of Object.entries(tools)) await writeFile(join(bin, name), text, { mode: 0o755 });
   const done = Bun.spawnSync(["bash", "scripts/release/checks.sh", ...args], { cwd: repo.dir,
-    env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME!, RELEASE_SHA: repo.head } });
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: join(fixture, "home"), RELEASE_SHA: repo.head } });
   return { code: done.exitCode, out: done.stdout.toString() + done.stderr.toString() };
 }
 const fake_test = (args: string[], passed = 1, scope_fails = false) =>
@@ -550,13 +551,12 @@ printf 'test result: ok. %s passed; 0 failed; 0 ignored; 0 measured; 3 filtered 
 }
 
 test("the tests with real tools get every pinned one, and a second run installs none again", async () => {
-  const live = join((await checks_repo()).dir, "fastgate/target/live-tools");
-  await rm(live, { recursive: true, force: true });
+  await rm(live(), { recursive: true, force: true });
   const first = await fake_live({ "fastgate-run": 2, fastgate: 3 });
   expect(first.out).not.toContain("not there");
   expect(first.out).toMatch(/cargo-args: test --locked --no-fail-fast -p fastgate-run --lib -- --ignored --skip /);
   expect(first.out).toMatch(/cargo-args: test --locked --no-fail-fast -p fastgate --test integration -- --ignored --skip /);
-  for (const tool of NODE_TOOLS) expect(first.out).toContain(`npm in ${tool}\n`);
+  for (const tool of NODE_TOOLS) expect(first.out).toMatch(new RegExp(`npm in ${tool}-\\d+\n`));
   expect(first.out).toContain("--require-hashes");
   expect(first.code).toBe(0);
   const second = await fake_live({ "fastgate-run": 2, fastgate: 3 });
@@ -565,12 +565,20 @@ test("the tests with real tools get every pinned one, and a second run installs 
   expect(second.code).toBe(0);
 });
 
+// fastgate passes over an active Python environment inside another checkout, so one in this checkout
+// would leave each sample without pytest.
+test("the packages of the tests with real tools lie outside the checkout", async () => {
+  const { dir } = await checks_repo();
+  await fake_live({ "fastgate-run": 2, fastgate: 3 });
+  expect((await readdir(live())).map((name) => name.replace(/-\d+$/, "")).sort()).toEqual(["jest", "pytest", "typescript", "vitest"]);
+  expect(await exists(join(dir, "fastgate/target"))).toBe(false);
+});
+
 test("a test program that ran none of the tests with real tools fails, and a tool that is missing could not run", async () => {
-  const live = join((await checks_repo()).dir, "fastgate/target/live-tools");
   const none = await fake_live({ "fastgate-run": 0, fastgate: 3 });
   expect(none.out).toContain("a test program passed none of these tests");
   expect(none.code).toBe(1);
-  await rm(live, { recursive: true, force: true });
+  await rm(live(), { recursive: true, force: true });
   const missing = await fake_live({ "fastgate-run": 2, fastgate: 3 }, "false");
   expect(missing.out).toContain("a pinned tool of fastgate/live-tools/ could not be installed");
   expect(missing.out).not.toContain("cargo-args:");

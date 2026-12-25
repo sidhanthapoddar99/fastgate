@@ -15,6 +15,8 @@ pub(super) fn configure(sample: &Sample, tool: &str, keys: &str) {
 /// A project with the packages of `modules`, a `node_modules` folder that is copied by links.
 pub(super) fn project(runner: &str, modules: &str, files: &[(&str, &str)]) -> Sample {
     let sample = Sample::new();
+    // A tool starts a process for each thread it gets, and the sample's memory holds only a few.
+    sample.machine("cpu=4");
     configure(&sample, runner, "parallel: true");
     sample.write(".gitignore", "node_modules\n.git-fixture-home/\n/logs/\n");
     sample.write("package.json", "{\"private\":true}");
