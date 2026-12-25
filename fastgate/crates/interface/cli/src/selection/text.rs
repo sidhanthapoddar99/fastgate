@@ -1,6 +1,6 @@
 //! A plan as text for a person: each check with its last time and why it was chosen.
 
-use super::Times;
+use super::{Times, older};
 use fastgate_workspace::select::{
     Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
 };
@@ -110,6 +110,8 @@ fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
         (Unseen::Compiled, _) => {
             format!("{path}: the check's build reads it, so the whole check runs")
         }
+        (Unseen::NotGreen { since_ms }, _) if path.is_empty() => older::words(since_ms),
+        (Unseen::NotGreen { since_ms }, _) => format!("{path}: {}", older::words(since_ms)),
         (Unseen::Reach, _) => {
             format!("{path}: in the reach of a pass that counts every listed file")
         }

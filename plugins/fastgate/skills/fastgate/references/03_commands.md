@@ -99,6 +99,7 @@ Runs four rungs in order, under one share of the machine:
 - `--exact <commit>` gates only while HEAD is that full commit ID and nothing is uncommitted. A script that lands what the gate passed uses it.
 - **`not run: web.browser (when: asked)`** names what the change reaches and the gate did not start, because such a check can be slow or reach a real service. The gate can be green without it. So read its command, run it by name when the change needs it, or tell the user that it did not run. `gate --all` and `merge` name every such check.
 - `--test-target <name>` runs only that group, under the gate's lock. Repeat it for more. `--test-all` runs all tests without the other rungs.
+- **A red check stays in the gate until it is green,** also after a commit. When no change leads to it, the gate says so: `api.unit is an older failure: not green in this checkout since 2026-12-19 14:32, and no change here leads to it`. Fix it, or tell the user that it was red before. `fastgate run api.unit` over a repaired check ends it.
 - A gate prints one line each minute with what runs now. One that stored passes answer prints only its result.
 
 **One gate for one checkout.** While another gate or a `fastgate run` holds the checkout, a gate exits 3 at once with FG8011. Wait for the other one, or gate another worktree.

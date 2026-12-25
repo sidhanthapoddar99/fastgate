@@ -197,6 +197,23 @@ fn a_target_whose_pass_counts_an_unseen_file_joins_the_plan_of_its_rung() {
     assert_eq!(same, kept);
 }
 
+/// Only the check itself was not green. No file changed for one that follows it.
+#[test]
+fn a_check_that_was_not_green_is_asked_again_without_its_followers() {
+    let c = model().compile();
+    let picked = |rung: Rung, by: Unseen| {
+        let why = Why::Unseen { by, kept_by: None };
+        let unseen = vec![("api".to_owned(), Reason { path: None, why })];
+        let nothing = for_rung(&c, plan(&c, &[]), rung).expect("rung plan");
+        let p = with_unseen(&c, nothing, (rung, None), unseen, &BTreeSet::new());
+        names(&p).join(" ")
+    };
+    let not_green = Unseen::NotGreen { since_ms: 1 };
+    assert_eq!(picked(Rung::Test, not_green), "api");
+    assert_eq!(picked(Rung::Lint, not_green), "");
+    assert_eq!(picked(Rung::Lint, Unseen::Moved), "api-ruff");
+}
+
 /// A part runs by name alone, so what its pass counts selects each target that runs it, once for
 /// the same file, and each unit that follows one of them. Named targets narrow all of that.
 #[test]

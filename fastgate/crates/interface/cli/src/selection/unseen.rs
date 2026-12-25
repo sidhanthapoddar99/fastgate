@@ -18,6 +18,7 @@ use told::Found;
 pub(crate) use told::{Seen, Sight};
 
 mod built;
+mod not_green;
 mod told;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
@@ -58,8 +59,8 @@ impl<'a> Candidates<'a> {
     }
 }
 
-/// The targets that a file Git never lists gives a reason to look up, and those whose records show
-/// no change.
+/// The targets that a file Git never lists gives a reason to look up, those that are not green in
+/// this checkout, and those whose records show no change.
 pub(crate) fn unseen(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
@@ -76,8 +77,22 @@ pub(crate) fn unseen(
 }
 
 fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: bool) -> Seen {
+    let store = crate::runview::kept_results(loaded, Some(candidates.repo));
+    // Beside any other reason, so that a gate can tell a failure that its change can have caused.
+    let not_green = not_green::found(loaded, store.as_ref());
+    let mut seen = changed(loaded, candidates, changes, (store, save));
+    seen.found.extend(not_green);
+    seen
+}
+
+/// The targets that count a file which Git never lists and that may have changed.
+fn changed(
+    loaded: &Loaded,
+    candidates: &Candidates<'_>,
+    changes: &Changes,
+    (store, save): (Option<Results>, bool),
+) -> Seen {
     let repo = candidates.repo;
-    let store = crate::runview::kept_results(loaded, Some(repo));
     let records = records(loaded, store.as_ref());
     let mut seen = Seen {
         found: declared(loaded, candidates, &records),

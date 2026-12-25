@@ -156,7 +156,7 @@ pub(in crate::ordinary) fn is_record(name: &str) -> bool {
     name.starts_with(RECORD) && name.ends_with(".json")
 }
 
-fn checkout(root: &Path) -> String {
+pub(super) fn checkout(root: &Path) -> String {
     let real = fastgate_base::path::canonical(root);
     checkout_id(real.as_deref().unwrap_or(root))
 }

@@ -38,6 +38,17 @@ pub fn stamp(ms: i64) -> fastgate_diag::Result<String> {
     .map_err(|e| failed(&e).into())
 }
 
+/// The local date and time of `ms` as `2026-12-19 14:32`, for a person.
+pub fn minute(ms: i64) -> fastgate_diag::Result<String> {
+    let conn = Connection::open_in_memory().map_err(|e| failed(&e))?;
+    conn.query_row(
+        "SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')",
+        [ms.div_euclid(1000)],
+        |row| row.get(0),
+    )
+    .map_err(|e| failed(&e).into())
+}
+
 /// The start of the local day that `date` names as `2026-12-19`, and the start of the next one,
 /// which a change of the clock can bring 23 or 25 hours later. `None`: no day is named so.
 pub fn day(date: &str) -> fastgate_diag::Result<Option<(i64, i64)>> {

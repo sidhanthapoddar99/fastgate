@@ -6,7 +6,7 @@ use fastgate_lang_rust::cargo::Widen;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{
-    Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why, every_automatic,
+    Changes, Plan, Planned, Reason, SelectionKind, Unseen, UnverifiedInput, Why, every_automatic,
     for_rung_with_inputs_and_configs, with_unseen,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -177,6 +177,10 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
     let full = kind.whole_unit()
         || tool == fastgate_workspace::check::Tool::Clippy
         || unit.reasons.iter().any(|r| match r.why {
+            Why::Unseen {
+                by: Unseen::NotGreen { .. },
+                ..
+            } => r.path.is_none(),
             Why::FullRun
             | Why::UnverifiedInput
             | Why::Unseen { .. }
@@ -198,5 +202,23 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
             | Why::CargoReader { .. }
             | Why::CargoEvery { .. } => false,
         });
-    UnitPick::new(unit.name, full)
+    let older = crate::selection::older::since(&unit.reasons);
+    let mut pick = UnitPick::new(unit.name, full);
+    pick.older = older;
+    let files: BTreeSet<_> = unit.reasons.into_iter().filter_map(not_green_over).collect();
+    if !full && !files.is_empty() {
+        pick.scope = UnitScope::With(files);
+    }
+    pick
+}
+
+/// The file that a unit was not green over, when the reason says so.
+fn not_green_over(reason: Reason) -> Option<String> {
+    match reason.why {
+        Why::Unseen {
+            by: Unseen::NotGreen { .. },
+            ..
+        } => reason.path,
+        _ => None,
+    }
 }

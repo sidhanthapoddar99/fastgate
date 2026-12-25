@@ -2,6 +2,7 @@
 //! run.
 
 mod after;
+mod agree;
 mod asked;
 mod beside;
 mod checkout;
@@ -11,6 +12,7 @@ mod languages;
 mod made;
 mod moved;
 mod names;
+mod not_green;
 mod owners;
 mod passes;
 mod platform;

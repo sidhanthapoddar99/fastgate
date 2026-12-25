@@ -5,6 +5,7 @@ use crate::commands::open_ends::OpenEnds;
 use crate::commands::run::{Folder, Home, Stands};
 use fastgate_diag::Diagnostic;
 use fastgate_queue::Lease;
+use fastgate_run::verdict::TargetStatus;
 use fastgate_store::Area;
 use std::collections::BTreeSet;
 
@@ -37,6 +38,9 @@ impl Work<'_> {
             left.settled();
             return Vec::new();
         }
+        let lost = left.leaves.iter();
+        let lost = lost.map(|leaf| (leaf.clone(), TargetStatus::Failed));
+        self.keep_ends(home, &lost.collect());
         let folder = home.project_dir(Area::Logs, self.project).ok();
         let folder = folder.map(|(runs, _)| runs.join(self.run_id));
         let dir = folder.and_then(|folder| Folder::open_private(&folder).ok());

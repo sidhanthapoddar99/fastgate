@@ -59,6 +59,7 @@ const fn unseen(by: Unseen) -> &'static str {
         Unseen::Everywhere => "every-target",
         Unseen::Reach => "ignored-reach",
         Unseen::Compiled => "compiled-in",
+        Unseen::NotGreen { .. } => "not-green",
     }
 }
 
