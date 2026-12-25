@@ -664,8 +664,7 @@ impl Driver<'_, '_> {
         let parallel = self.parallel_for(batch);
         let left = self.waits(batch, &ready);
         let waited = std::mem::replace(&mut batch.waits, left);
-        let late = ready.keys().filter(|id| batch.recipes.waited(id));
-        let late: BTreeSet<_> = late.cloned().collect();
+        let late = batch.recipes.take_waiting(ready.keys());
         let why = |id: &JobId| {
             let after_steps = after_steps && prepare::needs_steps(config, id);
             let begins = match after_steps || late.contains(id) {

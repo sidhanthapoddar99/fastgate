@@ -56,3 +56,62 @@ fn a_target_beside_a_step_builds_no_part_whose_parent_waits_for_it() {
         "`a` was built before its parent's step ran: {doc}"
     );
 }
+
+/// New-form equivalent: `rust.a` and `rust.b` wait for recipe `generate`, while `rust.c` needs no
+/// recipe and starts beside it. `rust.c`'s Cargo build must not compile `a` before `generate`
+/// finishes.
+#[test]
+fn a_check_beside_a_recipe_builds_no_other_check_that_waits_for_it() {
+    use crate::common::cargo::{generate_lockfile, write_workspace};
+    use crate::common::{Sample, commit};
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let _ = fs::remove_dir_all(root.join(".fastgate"));
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    sample.write(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+    sample.write(
+        ".fastgate/boundaries/rust.yaml",
+        "paths: ['**']\nlanguage: rust\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  a: { packages: [a], programs: [lib], recipes: [generate] }\n  \
+         b: { packages: [b], programs: [lib], recipes: [generate] }\n  \
+         c: { packages: [c], programs: [lib] }\n",
+    );
+    sample.write(
+        ".fastgate/recipes/generate.yaml",
+        "run: [sh, -c, 'i=0; while [ ! -e c-ran ]; do [ $i -lt 400 ] || exit 1; \
+         sleep 0.05; i=$((i+1)); done; touch generated']\nlimit: 30s\nreuse: false\n",
+    );
+    let c = "#[test] fn c() { std::fs::write(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../c-ran\"), \"\").unwrap(); }\n";
+    write_workspace(
+        root,
+        &[
+            ("a", "", "#[test] fn a() {}\n"),
+            ("b", "", "#[test] fn b() {}\n"),
+            ("c", "", c),
+        ],
+    );
+    generate_lockfile(root);
+    sample.write(".gitignore", "target\ngenerated\nc-ran\nbuilt-early\n");
+    fs::write(
+        root.join("a/build.rs"),
+        r#"fn main() {
+    let generated = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../generated");
+    println!("cargo::rerun-if-changed={}", generated.display());
+    if !generated.exists() {
+        std::fs::write(generated.with_file_name("built-early"), "").unwrap();
+    }
+}
+"#,
+    )
+    .expect("build script");
+    commit(root, "new-form workspace");
+    let path = std::env::var("PATH").unwrap_or_default();
+    let (doc, exit) = super::rust_group::run(&sample, &["rust.a", "rust.b", "rust.c"], &path);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(target(&doc, "rust.c")["cases"]["passed"], 1, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+    assert!(
+        !root.join("built-early").exists(),
+        "`a` was built before its recipe ran: {doc}"
+    );
+}

@@ -427,3 +427,45 @@ fn runs_lock_one_folder_only_when_all_of_them_build_there() {
         assert_eq!(folder(&format!("{one}{two}")), None, "{other}");
     }
 }
+
+#[test]
+fn targets_with_different_recipes_do_not_group() {
+    let dir = tempfile::tempdir().expect("project");
+    let root = dir.path();
+    let put = |rel: &str, text: &str| {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    put(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+    put(
+        ".fastgate/recipes/gen.yaml",
+        "run: ['true']\nreads: [Cargo.toml]\nwrites: [out]\n",
+    );
+    put(
+        ".fastgate/boundaries/rust.yaml",
+        "paths: ['**']\nlanguage: rust\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  a: { packages: [a], programs: [lib], recipes: [gen] }\n  \
+         b: { packages: [b], programs: [lib], recipes: [gen] }\n  \
+         c: { packages: [c], programs: [lib] }\n",
+    );
+    put(
+        "Cargo.toml",
+        "[workspace]\nmembers = ['a', 'b', 'c']\nresolver = '3'\n",
+    );
+    for name in ["a", "b", "c"] {
+        put(
+            &format!("{name}/Cargo.toml"),
+            &format!("[package]\nname = '{name}'\nversion = '0.0.0'\nedition = '2024'\n"),
+        );
+        put(&format!("{name}/src/lib.rs"), "");
+    }
+    let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).expect("loads");
+    let groups = declared(&loaded.config);
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[0].members, names(&["rust.a", "rust.b"]));
+    assert_eq!(
+        together(&loaded.config, &names(&["rust.a", "rust.b", "rust.c"])),
+        [names(&["rust.a", "rust.b"])]
+    );
+}

@@ -5,11 +5,11 @@ mod after;
 mod asked;
 mod beside;
 mod checkout;
-mod forgotten;
 mod folders;
+mod forgotten;
 mod hidden;
-mod left_out;
 mod languages;
+mod left_out;
 mod made;
 mod moved;
 mod names;
@@ -35,6 +35,7 @@ mod wide_reads;
 mod wrong_green;
 mod wrong_green_ignored;
 mod wrong_green_imports;
+mod wrong_green_recipes;
 #[cfg(target_os = "linux")]
 mod wrong_green_rust;
 #[cfg(target_os = "linux")]
