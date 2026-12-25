@@ -81,7 +81,7 @@ When something that a block reads changes while the block runs, the checks go on
 
 ## What it counts for a check
 
-Every file that it made, by its content, for each check and block that names it, and for each check behind a recipe that waits for it. So nobody needs `reads` for these files, also when Git ignores them. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count.
+Every file that it made, by its content, for each check and block that names it, and for each check behind a recipe that waits for it. So nobody needs `reads` for these files, also when Git ignores them. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count. A link into `node_modules` or another tool's cache counts by where it leads.
 
 ## What you have to name in `reads`
 

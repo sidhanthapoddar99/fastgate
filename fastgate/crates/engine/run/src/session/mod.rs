@@ -355,6 +355,8 @@ pub struct StepReport {
     /// Why the step could not start, when its log cannot say: it has no config, or its log or
     /// its child could not be made.
     pub why: Option<String>,
+    /// Why nothing could be kept of a recipe that ended well.
+    pub unkept: Option<String>,
     /// How long it waited until the machine had room to start it, which its time leaves out.
     pub start_wait: Option<Room>,
 }

@@ -150,6 +150,7 @@ pub(in crate::commands::native_check) fn check(
         if !made.steps.is_empty() {
             let steps = made.steps.iter().map(crate::runview::output::step);
             report = report.field("steps", steps.collect::<Vec<_>>());
+            report = report.diagnostics(crate::commands::recipes::unkept(&made.steps));
         }
         (report, judged.credited)
     };
