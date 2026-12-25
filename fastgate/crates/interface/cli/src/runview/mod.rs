@@ -385,7 +385,7 @@ pub(crate) fn last_times<'a>(
 /// be read is unknown.
 pub(crate) fn expected(
     (home, project): (&Home, &ProjectId),
-    (graph, targets): (&fastgate_workspace::config::RunGraph, &[String]),
+    (config, targets): (&fastgate_workspace::config::Config, &[String]),
     filter: Option<&str>,
 ) -> Vec<model::Planned> {
     let reader = fastgate_analytics::timings::open_reader(home)
@@ -408,7 +408,7 @@ pub(crate) fn expected(
                 filter: filter.map(str::to_owned),
                 median: stats.map(|s| std::time::Duration::from_secs_f64(s.p50_ms / 1000.0)),
                 cases,
-                needs: graph.steps(name),
+                needs: config.prerequisite_names(name),
             }
         })
         .collect()
@@ -504,9 +504,10 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
         };
         let runs = picked.targets.iter().filter(|target| contains(target));
         (picked.targets.contains(leaf) || runs.clone().next().is_some())
+            && !loaded.config.has_prerequisites(leaf)
             && runs
                 .into_iter()
-                .all(|target| loaded.config.runs[target].needs.is_empty())
+                .all(|target| !loaded.config.has_prerequisites_for_leaf(leaf, Some(target)))
     });
     picked
 }

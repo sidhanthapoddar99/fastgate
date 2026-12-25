@@ -547,8 +547,8 @@ impl<'a> Run<'a> {
         let mut above = leaves
             .filter(|leaf| leaf.id.run_name() == part)
             .map(|leaf| match &leaf.id {
-                JobId::Part { parent, .. } => &config.runs[parent].needs[..],
-                JobId::Target(_) => &[],
+                JobId::Part { parent, .. } => config.prerequisite_ids_for(part, [parent.as_str()]),
+                JobId::Target(_) => config.prerequisite_ids_for(part, []),
             });
         let first = above.next();
         if above.any(|other| Some(other) != first) {

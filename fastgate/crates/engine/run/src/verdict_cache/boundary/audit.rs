@@ -9,7 +9,7 @@ use super::watch::{Moment, Plan, Watch, ordinary_routes};
 use super::{Claims, Pending, Run};
 use crate::process::redact::Redactor;
 use crate::session::{Report, TargetReport};
-use crate::verdict_cache::{Finished, around};
+use crate::verdict_cache::Finished;
 use fastgate_base::ignored::build_state;
 use fastgate_cache::files::ignored::{cargo_left, cargo_sources};
 use fastgate_cache::{Unkeyable, declared::Listing, files::Files, outputs::Outputs};
@@ -238,6 +238,22 @@ impl Run<'_> {
         pending.watch = Watch::plan_wide(&before.files, &before.outputs);
     }
 
+    /// Prepares the watch plan for recipes that run before `targets` during a `--reads` audit.
+    pub fn audit_recipes(&mut self, targets: &[String]) {
+        if !self.audit {
+            return;
+        }
+        let leaves: Vec<&str> = targets
+            .iter()
+            .flat_map(|target| self.loaded.config.execution_names(target))
+            .collect();
+        if let Ok((files, outputs)) = self.audit_inputs(&leaves)
+            && let Watch::Planned(plan) = Watch::plan_wide(&files, &outputs)
+        {
+            self.stepped.plan = Some(plan);
+        }
+    }
+
     /// From here on, each step runs for `target` alone. A pass rests on what they read as well.
     pub(crate) fn audit_steps_of(&mut self, target: &str) {
         if self.audit
@@ -248,14 +264,14 @@ impl Run<'_> {
         }
     }
 
-    pub(crate) fn step_starts(&mut self) {
+    pub fn step_starts(&mut self) {
         if let Some(plan) = &self.stepped.plan {
             self.stepped.now = Watch::Planned(plan.clone());
             self.stepped.now.advance(Moment::Start);
         }
     }
 
-    pub(crate) fn step_ends(&mut self) {
+    pub fn step_ends(&mut self) {
         let Some(seen) = std::mem::take(&mut self.stepped.now).observed() else {
             return;
         };
@@ -400,15 +416,22 @@ impl Run<'_> {
             &pending.before.outputs,
             std::mem::take(&mut observed.marked),
         );
-        // The steps make their outputs anew before each run, so nobody has to count one.
+        // The steps and recipes make their outputs anew before each run, so nobody has to count
+        // one, and what a recipe declares in its own `reads` already counts for it.
         let config = &self.loaded.config;
         let above = self.above.get(name).map_or(&[][..], Vec::as_slice);
-        let steps = around::steps(config, above, &config.runs[name]);
+        let prereq_reads: Vec<_> = config
+            .prerequisites_for(name, above)
+            .into_iter()
+            .flat_map(|(_, prereq)| prereq.read_patterns())
+            .collect();
+        let reads_declared = fastgate_cache::declared::maker(&self.loaded.root, &prereq_reads).ok();
         let makes = self.step_makes(name);
         let made = self.counts_made(name);
         // A build that says what it read answers for its own programs. Else the key does, as for a
-        // command that calls Cargo or a step that may.
-        let alone = steps.is_empty() && !claims.compiled.is_empty();
+        // command that calls Cargo or a step or recipe that may.
+        let alone =
+            !config.has_prerequisites_with_above(name, above) && !claims.compiled.is_empty();
         let source = |path: &Path| match alone {
             true => claims.compiled.contains(path),
             false => claims.holds(path),
@@ -426,6 +449,9 @@ impl Run<'_> {
                     || build_state(path)
                     || makes(path)
                     || made(path)
+                    || reads_declared
+                        .as_ref()
+                        .is_some_and(|declared| declared(path))
                     || cargo_sources(path, source) == Some(true)
             },
             program: &program,

@@ -44,7 +44,7 @@ pub(crate) fn leaves(config: &Config, picked: &Picked, filter: Option<&Filter>) 
                         _ => None,
                     },
                 },
-                needs: leaf.prepares.clone(),
+                needs: config.prerequisite_names_for(target, part),
             });
         }
     }

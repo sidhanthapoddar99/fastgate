@@ -52,6 +52,14 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
     {
         return Err("serial execution keeps shared services with their verified owner".into());
     }
+    if work.audit
+        && !config
+            .recipes
+            .needed(graph.nodes().map(JobId::run_name))
+            .is_empty()
+    {
+        return Err("serial execution watches what recipes open for --reads".into());
+    }
     let steps = steps(&config.graph, &work.picked.targets, work.filter);
     if steps
         .iter()

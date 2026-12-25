@@ -505,3 +505,38 @@ fn an_audit_counts_protected_ignored_reads_without_naming_them_in_config_lines()
         }
     }
 }
+
+/// Task C (new form): the watch begins before the recipes, so what only a recipe reads is named
+/// too, both on the first run and when run again. What the recipe made and the check reads is in
+/// its `writes`, which count already.
+#[test]
+fn a_file_that_only_a_recipe_reads_is_named() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let _ = std::fs::remove_dir_all(root.join(".fastgate"));
+    let _ = std::fs::remove_file(root.join("fastgate.toml"));
+    sample.write(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+    sample.write(
+        ".fastgate/boundaries/front.yaml",
+        "paths: ['web/**']\ncustom:\n  ui:\n    type: test\n    recipes: [schema]\n    \
+         run: [sh, -c, 'cat web/dist/out > /dev/null']\n    reads: []\n",
+    );
+    sample.write(
+        ".fastgate/recipes/schema.yaml",
+        "run: [sh, -c, 'mkdir -p web/dist && cat web/input api/schema.sq? > web/dist/out']\n\
+         reads: [web/input]\nwrites: ['web/dist/**']\n",
+    );
+    sample.write(".gitignore", "/web/dist/\n");
+    sample.write("web/input", "own");
+    sample.write("api/schema.sql", "the other lane's");
+    commit(root, "a recipe before the check");
+    let expected: BTreeMap<String, String> =
+        [("api/schema.sql".to_owned(), "custom.ui reads".to_owned())].into();
+    for made in ["for the first time", "again"] {
+        let (doc, exit) = audit(&sample, "front.ui");
+        assert_eq!(exit, 0, "{made}: {doc}");
+        assert_eq!(doc["reads"]["complete"], true, "{made}: {doc}");
+        assert_eq!(doc["reads"]["run"]["status"], "passed", "{made}: {doc}");
+        assert_eq!(named(&doc), expected, "{made}: {doc}");
+    }
+}

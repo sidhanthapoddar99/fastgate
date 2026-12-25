@@ -16,10 +16,22 @@ impl Judge<'_> {
     /// for that recipe, which runs once in a gate, or has yet to begin.
     pub(super) fn read_after_its_recipe(
         &self,
+        unit: &str,
         parts: &BTreeSet<String>,
         named: &Named<'_>,
     ) -> Result<bool, Failure> {
-        let recipes = &self.whose.inputs.loaded.config.recipes;
+        let config = &self.whose.inputs.loaded.config;
+        let recipes = &config.recipes;
+        if parts.is_empty() {
+            // Commands on the check rung are selected only after the tests, so they are not in
+            // `ahead` yet; one that waits for the recipe reads the file after it ran.
+            let on_check = config
+                .model
+                .targets
+                .get(unit)
+                .is_some_and(|target| target.rung == fastgate_workspace::select::Rung::Check);
+            return Ok(on_check && self.written_by(recipes.needed([unit]), named)?);
+        }
         for part in parts
             .iter()
             .filter(|part| !self.ground.ahead.contains(*part))
@@ -28,7 +40,7 @@ impl Judge<'_> {
                 return Ok(false);
             }
         }
-        Ok(!parts.is_empty() && self.comes_from_a_recipe(named)?)
+        self.comes_from_a_recipe(named)
     }
 
     fn written_by<'b>(
