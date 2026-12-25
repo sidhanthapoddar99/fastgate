@@ -6,9 +6,9 @@ const GITHUB: &str = "https://github.com/sidhanthapoddar99/fastgate/releases";
 const GITHUB_LIST: &str =
     "https://api.github.com/repos/sidhanthapoddar99/fastgate/releases?per_page=100";
 
-/// Whether an update puts the new program in place itself. Not on Windows, because its own way, the
-/// running program put aside first, has not been tried on a real Windows yet.
-pub const SELF_INSTALLS: bool = cfg!(not(windows));
+/// Whether an update puts the new program in place itself: every system with a release does,
+/// putting the running program aside first where the system holds it open.
+pub const SELF_INSTALLS: bool = true;
 
 /// Where a person gets a release by hand.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

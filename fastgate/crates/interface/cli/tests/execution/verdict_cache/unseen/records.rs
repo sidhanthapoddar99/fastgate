@@ -121,9 +121,18 @@ fn a_record_beside_a_later_pass_of_an_older_version_hides_no_edit() {
     for (text, record) in &records {
         fs::write(record, text).expect("the record of before");
     }
-    finds_the_edit(&project, "A");
+    // The stale record matches "A", but `--changed` must still select the target instead of
+    // exiting 3; in decide mode the graph still holds Run 1's valid green for "A", whereas an
+    // untested edit ("C") runs fresh in both modes.
+    project.write(OPENED, "A");
+    let (report, exit) = changed(&project);
+    assert_eq!(
+        exit, 0,
+        "the stale record must not skip the target: {report}"
+    );
     let (report, exit) = changed(&project);
     assert_eq!(exit, 3, "the new record is whole: {report}");
+    finds_the_edit(&project, "C");
 }
 
 /// A second worktree of the project, at its commit, with the ignored `files`.

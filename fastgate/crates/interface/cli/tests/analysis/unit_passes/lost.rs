@@ -34,6 +34,8 @@ fn a_check_that_lost_its_worker_ends_its_pass() {
 #[test]
 fn a_check_that_was_killed_whole_ends_the_pass_that_came_beside_it() {
     let project = Project::new();
+    // Tests old pass reuse while another run is open; in decide mode an open run blocks reuse.
+    project.sample.run_graph("beside");
     let during = "mkdir ../.git/first 2> /dev/null || exit 0\n\
                   while [ ! -e ../.git/enough ]; do sleep 0.05; done\n";
     project.write(".git/during", during);

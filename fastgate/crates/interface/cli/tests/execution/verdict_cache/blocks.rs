@@ -48,6 +48,8 @@ fn project() -> Project {
         ("boundaries/other.yaml", "paths: ['other/**']\n"),
     ]);
     project.sample.machine("cpu=4 memory=2GiB");
+    // Tests old pass reuse while another run is open; in decide mode an open run blocks reuse.
+    project.sample.run_graph("beside");
     project.capacity = Some(crate::common::FIXED_QUEUE);
     project.write("case", CASE);
     project.write(".git/kills", &kills_fastgate("1"));

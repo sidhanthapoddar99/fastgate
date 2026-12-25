@@ -346,6 +346,14 @@ const needs = (job: string) => [workflow.jobs[job].needs ?? []].flat();
 const SHARDS = workflow.jobs["gate-tests"].strategy!.matrix.include;
 const words = (shard: Shard) => shard.tests.trim().split(/\s+/);
 
+test("the Windows try jobs exercise install.ps1 and self-update in PowerShell", () => {
+  const steps = workflow.jobs.try.steps;
+  const win = steps.find((s) => (s.run ?? "").includes("try-windows.ps1"));
+  expect(win).toBeDefined();
+  expect((win as { if?: string }).if).toBe("runner.os == 'Windows'");
+  expect((win as { shell?: string }).shell).toBe("powershell");
+});
+
 test("the gate jobs run on every tag, a test tag too, and start beside the builds", () => {
   for (const job of GATE_JOBS) {
     expect(workflow.jobs[job]).toBeDefined();

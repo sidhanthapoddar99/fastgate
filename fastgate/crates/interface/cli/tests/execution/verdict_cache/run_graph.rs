@@ -32,6 +32,8 @@ fn counted(project: &Project, why: &str) -> Option<Value> {
 #[test]
 fn a_killed_run_takes_the_older_green_away_and_the_next_run_is_compared_again() {
     let mut project = Project::custom(&format!("{CUSTOM}    parallel: false\n"));
+    // Tests beside mode comparing the graph against old pass reuse while another run is open.
+    project.sample.run_graph("beside");
     project.sample.machine("cpu=4 memory=2GiB");
     project.capacity = Some(FIXED_QUEUE);
     project.write(".git/hold", "");
@@ -154,6 +156,8 @@ const WAYS: [Way; 3] = [
 fn a_broken_or_missing_graph_costs_its_own_project_the_history_and_nobody_a_run() {
     for (what, breaks, (result, why), told) in WAYS {
         let (project, other) = (Project::custom(CUSTOM), Project::custom(CUSTOM));
+        // Tests beside mode where old passes still reuse when the graph is broken or missing.
+        project.sample.run_graph("beside");
         let home = home(&project);
         for of in [&project, &other] {
             run_at(&home, of, &[], 0);
