@@ -81,7 +81,7 @@
                   "description": "The name of this system's file on that page."
                 }
               },
-              "description": "Where to get the release by hand, on Windows, where fastgate does not replace itself yet; null with --check and on every other system."
+              "description": "Where to get the release by hand when fastgate does not replace itself on this system; null with --check and on systems where it replaces itself."
             }
           }
         }

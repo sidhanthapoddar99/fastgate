@@ -46,7 +46,7 @@ pub fn install(
     // Only the update that holds the folder sweeps, so it never takes another one's way back.
     let aside = cfg!(windows).then(|| {
         sweep(dir);
-        dir.join(format!("{OLD}{}.exe", std::process::id()))
+        aside_path(dir)
     });
     let archive = work.0.join(&release.archive);
     fetch::download(source, &release.url, &archive, progress)?;
@@ -97,11 +97,59 @@ fn make(path: &Path) -> io::Result<()> {
     atomic::private_dir_builder().create(path)
 }
 
+/// Removes old programs earlier updates put aside beside this one on Windows, when no update is
+/// running in that folder. A file still held by a running process is left for a later start.
+pub fn sweep_aside() {
+    if !cfg!(windows) {
+        return;
+    }
+    let Ok(own) = std::env::current_exe() else {
+        return;
+    };
+    let exe = fastgate_base::path::canonical(&own).unwrap_or(own);
+    if let Some(dir) = exe.parent() {
+        sweep_if_idle(dir, Some(&exe));
+    }
+}
+
+/// Picks a free `.fastgate-old-*` path in `dir` so a reused process ID never collides with a file
+/// an earlier process still holds open.
+fn aside_path(dir: &Path) -> PathBuf {
+    let pid = std::process::id();
+    let first = dir.join(format!("{OLD}{pid}.exe"));
+    if first.symlink_metadata().is_err() {
+        return first;
+    }
+    for n in 1u32.. {
+        let candidate = dir.join(format!("{OLD}{pid}-{n}.exe"));
+        if candidate.symlink_metadata().is_err() {
+            return candidate;
+        }
+    }
+    first
+}
+
+/// Removes `.fastgate-old-*` files in `dir` when no update work folder is present, skipping `keep`.
+fn sweep_if_idle(dir: &Path, keep: Option<&Path>) {
+    if dir.join(WORK).symlink_metadata().is_ok() {
+        return;
+    }
+    sweep_except(dir, keep);
+}
+
 /// Removes the programs earlier updates put aside, where the system lets them go by now.
 fn sweep(dir: &Path) {
+    sweep_except(dir, None);
+}
+
+fn sweep_except(dir: &Path, keep: Option<&Path>) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if keep.is_some_and(|own| own == path) {
+            continue;
+        }
         if entry.file_name().to_string_lossy().starts_with(OLD) {
-            drop(std::fs::remove_file(entry.path()));
+            drop(std::fs::remove_file(path));
         }
     }
 }
@@ -206,18 +254,37 @@ pub(crate) fn answer(program: &Path) -> Result<String, String> {
 }
 
 /// Puts `new` in the place of `program`. `aside` is where the old program goes first on a system
-/// that cannot write over one that runs; it comes back when the new one cannot take its place.
+/// that cannot write over one that runs; `new` is moved once inside its work folder first so a
+/// locked new file fails before `program` is touched, and `aside` comes back when `new` cannot
+/// take `program`'s place.
 fn swap(new: &Path, program: &Path, aside: Option<&Path>) -> io::Result<()> {
+    swap_with(new, program, aside, |from, to| std::fs::rename(from, to))
+}
+
+fn swap_with(
+    new: &Path,
+    program: &Path,
+    aside: Option<&Path>,
+    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let Some(aside) = aside else {
-        return std::fs::rename(new, program);
+        return rename(new, program);
     };
-    std::fs::rename(program, aside)?;
-    std::fs::rename(new, program).map_err(|error| match std::fs::rename(aside, program) {
-        Ok(()) => error,
-        Err(back) => io::Error::other(format!(
-            "{error}; the old program is at {}, because it could not be put back: {back}",
-            aside.display()
-        )),
+    let staged = new.with_file_name(format!(".fastgate-staged-{}", std::process::id()));
+    rename(new, &staged)?;
+    if let Err(error) = rename(program, aside) {
+        drop(rename(&staged, new));
+        return Err(error);
+    }
+    rename(&staged, program).map_err(|error| {
+        drop(rename(&staged, new));
+        match rename(aside, program) {
+            Ok(()) => error,
+            Err(back) => io::Error::other(format!(
+                "{error}; the old program is at {}, because it could not be put back: {back}",
+                aside.display()
+            )),
+        }
     })
 }
 
@@ -233,5 +300,7 @@ pub(crate) fn not_placed(cause: String) -> Box<Diagnostic> {
     Diagnostic::error(&code::UPDATE_NOT_PLACED, cause).boxed()
 }
 
+#[cfg(test)]
+mod swap_tests;
 #[cfg(all(test, unix))]
 mod tests;

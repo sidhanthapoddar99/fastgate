@@ -14,7 +14,7 @@ mod testing;
 
 pub use checked::Checked;
 pub use find::{Release, newer};
-pub use install::install;
+pub use install::{install, sweep_aside};
 pub use look::Look;
 pub use placed::{Placed, placed, version_of};
 pub use source::{Download, SELF_INSTALLS, Source};

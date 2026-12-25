@@ -42,7 +42,7 @@ pub(crate) fn check_now(home: &Path) -> Result<Updates, String> {
 /// then: that release, or a newer fastgate that took the place since the view started.
 pub(crate) fn install_newest(home: &Path) -> Result<String, String> {
     if !SELF_INSTALLS {
-        return Err("fastgate does not replace itself on Windows yet".to_owned());
+        return Err("fastgate does not replace itself here".to_owned());
     }
     let install = || {
         let source = source()?;
@@ -204,10 +204,7 @@ mod tests {
         assert_eq!(told("999.0.0", true).cannot, None);
         assert_eq!(told("0.0.1", false).cannot, None, "nothing newer to get");
         let why = told("999.0.0", false).cannot.expect("where to get it");
-        assert!(
-            why.starts_with("it does not replace itself on Windows yet"),
-            "{why}"
-        );
+        assert!(why.starts_with("it does not replace itself here"), "{why}");
         assert!(why.contains("/tag/v999.0.0 download fastgate-"), "{why}");
         assert_eq!(told("999.0.0", false).newer.as_deref(), Some("999.0.0"));
     }

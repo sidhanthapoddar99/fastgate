@@ -69,9 +69,7 @@ fn command() -> Command {
              that release, also an older one. --check only says what there is. It refuses while a \
              run holds or waits for a share of this machine. On a terminal, fastgate also looks \
              once a day beside a person's run and in the live view, and says when a newer release \
-             is out; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off. On \
-             Windows it does not replace itself yet: it names the release's page and the file to \
-             download there.",
+             is out; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off.",
         )
         .arg(
             Arg::new("release")
@@ -219,7 +217,7 @@ fn is_out(version: &str, have: &str) -> String {
 /// What a person does on a system whose program fastgate does not replace itself.
 fn by_hand(download: &Download) -> String {
     let Download { page, file } = download;
-    format!("does not replace itself on Windows yet: from {page} download {file}")
+    format!("does not replace itself here: from {page} download {file}")
 }
 
 /// Where the releases are, or why this copy has none to update from.
@@ -229,7 +227,7 @@ fn source() -> fastgate_diag::Result<Source> {
 }
 
 const DEVELOPMENT: &str = "this is a development build, which no release replaces; install a \
-                           release with fastgate's install.sh";
+                           release with fastgate's install.sh or install.ps1";
 
 /// The program an update replaces, and its version: this one, or the fastgate that took its place
 /// since it started. Both `fastgate update` and the live view's Install ask this.
@@ -311,7 +309,7 @@ mod tests {
             passed_over: None,
             download: Some(&download),
         };
-        let rest = "you have 0.3.1. fastgate does not replace itself on Windows yet: from \
+        let rest = "you have 0.3.1. fastgate does not replace itself here: from \
                     https://h/releases/tag/v0.3.2 download fastgate-x.zip, and put its program in \
                     the place of C:/bin/fastgate.exe.\n";
         assert_eq!(
