@@ -125,7 +125,7 @@ impl Judge<'_> {
         if !self.stage.late() && !self.whose.mode.test_only() {
             // Another unit joins the gate by such an edit, so what it planned is no more.
             return Ok(
-                match self.own && self.read_after_its_recipe(&parts, named)? {
+                match self.own && self.read_after_its_recipe(unit, &parts, named)? {
                     true => Meets::Nothing,
                     false => Meets::Another,
                 },

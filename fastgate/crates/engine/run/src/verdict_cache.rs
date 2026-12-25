@@ -39,8 +39,8 @@ mod python;
 mod reach;
 mod recipes;
 mod resources;
-pub(crate) use behind::{Behind, checkout, service_files, with_depended};
-pub use behind::{Look, check_scripts, hidden_by, look, moved, trusted_reads};
+pub(crate) use behind::{Behind, checkout, counts_every_file, service_files, with_depended};
+pub use behind::{Look, check_recipes, check_scripts, hidden_by, look, moved, trusted_reads};
 pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
 pub(crate) use resources::{
@@ -173,6 +173,9 @@ pub struct Run<'a> {
     place: Arc<Place<'a>>,
     /// The last look at the checkout's files. The next decision asks only what moved since.
     files: Option<Arc<Files>>,
+    /// The targets with a key, so that every word of their scripts was read and names no recipe that
+    /// they forget.
+    read: BTreeSet<String>,
     common_git_dir: PathBuf,
     /// The repository's other worktrees, asked of Git once and only for a target that has no run on
     /// record here.
@@ -434,6 +437,7 @@ impl<'a> Run<'a> {
             checkout_id,
             place: Arc::new(place),
             files: None,
+            read: BTreeSet::new(),
             above: BTreeMap::new(),
             looked: BTreeSet::new(),
             leaves: Vec::new(),
@@ -525,8 +529,8 @@ impl<'a> Run<'a> {
         let mut above = leaves
             .filter(|leaf| leaf.id.run_name() == part)
             .map(|leaf| match &leaf.id {
-                JobId::Part { parent, .. } => &config.runs[parent].needs[..],
-                JobId::Target(_) => &[],
+                JobId::Part { parent, .. } => config.prerequisite_ids_for(part, [parent.as_str()]),
+                JobId::Target(_) => config.prerequisite_ids_for(part, []),
             });
         let first = above.next();
         if above.any(|other| Some(other) != first) {
@@ -1040,7 +1044,10 @@ impl<'a> Run<'a> {
                 false => "a verified pass was stored",
             });
         }
-        Ok("the report did not prove a complete zero-retry pass")
+        Ok(match target.untested.is_empty() {
+            true => "the report did not prove a complete zero-retry pass",
+            false => "no test reaches the change, so there is no pass to store",
+        })
     }
 
     /// The `writes` line that declares `files`, relative to the checkout's top, with `more`

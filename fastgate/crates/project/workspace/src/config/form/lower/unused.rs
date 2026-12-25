@@ -6,6 +6,7 @@ use super::groups::test_tool;
 use super::{Model, resource};
 use crate::config::build::duration;
 use crate::config::de::{Sourced, closest};
+use crate::config::form::keys::boundary::{Boundary, Switch};
 use crate::config::form::keys::language::Tool;
 use crate::config::form::keys::words::{Language, Text};
 use crate::config::form::typed::Form;
@@ -14,7 +15,12 @@ use std::collections::BTreeMap;
 
 pub(super) fn check(model: &mut Model<'_>) {
     limits(model);
+    let before = model.faults.len();
     names(model);
+    // A name that nobody has is fault enough.
+    if model.faults.len() == before {
+        nobody(model);
+    }
     tools(model);
 }
 
@@ -40,50 +46,64 @@ fn limits(model: &mut Model<'_>) {
     model.faults.extend(bad);
 }
 
-/// The recipes and services that a boundary names for its tests.
-fn names(model: &mut Model<'_>) {
-    use crate::config::form::keys::boundary::Switch;
+/// Whether the boundary has groups of tests, or gets one by itself.
+fn tests(boundary: &Boundary) -> bool {
+    match boundary.test.as_ref().map(|test| &test.value) {
+        Some(Switch::Switch(on)) => *on && boundary.language.is_some(),
+        Some(Switch::Table(_)) => true,
+        None => boundary.language.is_some(),
+    }
+}
+
+/// Options at the top of a boundary that none of its checks can take.
+fn nobody(model: &mut Model<'_>) {
+    const TESTS: &str = "is for groups of tests here, and this boundary has none. Write it in the \
+                         `custom` that needs it";
     let form = model.form;
     for boundary in form.boundaries.values().map(|at| &at.value) {
-        let has_tests = boundary.language.is_some()
-            && match boundary.test.as_ref().map(|t| &t.value) {
-                None | Some(Switch::Switch(true)) => true,
-                Some(Switch::Switch(false)) => false,
-                Some(Switch::Table(groups)) => !groups.is_empty(),
-            };
-        let mut bad_recipe = false;
+        let language = boundary.language.as_ref().map(|at| at.value);
+        if let Some(folder) = &boundary.target_dir
+            && language != Some(Language::Rust)
+        {
+            model.fault(folder, "only Rust has a `target-dir`");
+        }
+        if let Some(root) = &boundary.root
+            && language.is_none()
+        {
+            let why = "`root` says where the code of the boundary's `language` lies, and it has none. \
+                       Write `root` in the `custom` that starts there";
+            model.fault(root, why);
+        }
+        if tests(boundary) {
+            continue;
+        }
+        if let Some(first) = boundary.recipes.first() {
+            model.fault(first, format!("`recipes` {TESTS}"));
+        }
+        if let Some(first) = boundary.resources.first() {
+            model.fault(first, format!("`resources` {TESTS}"));
+        }
+    }
+}
+
+/// The recipes and services that a boundary names for its tests.
+fn names(model: &mut Model<'_>) {
+    let form = model.form;
+    for boundary in form.boundaries.values().map(|at| &at.value) {
         for at in &boundary.recipes {
             let name = at.value.as_str();
             if form.recipes.contains_key(name) || model.blocks.contains_key(name) {
                 continue;
             }
-            bad_recipe = true;
             let why = unknown(form, &model.blocks, name);
             model.fault(at, why);
         }
-        if !has_tests
-            && !bad_recipe
-            && let Some(first) = boundary.recipes.first()
-        {
-            let why =
-                "`recipes` on a boundary applies to its `test` groups, and this boundary has none";
-            model.fault(first, why);
-        }
-        let mut bad_resource = false;
         for at in &boundary.resources {
             if let Ok((name, _)) = at.value.parts()
                 && let Err(why) = resource::behind(&form.resources, name)
             {
-                bad_resource = true;
                 model.fault(at, why);
             }
-        }
-        if !has_tests
-            && !bad_resource
-            && let Some(first) = boundary.resources.first()
-        {
-            let why = "`resources` on a boundary applies to its `test` groups, and this boundary has none";
-            model.fault(first, why);
         }
     }
 }

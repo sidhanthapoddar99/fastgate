@@ -248,6 +248,12 @@ fn check_triggers(
     triggers
 }
 
+/// The targets and the check units that the paths of `plan` lead to, by the config alone.
+pub(super) fn led(compiled: &Compiled, mut plan: Plan) -> BTreeSet<String> {
+    let triggers = check_triggers(compiled, &mut plan, Rung::Test, &BTreeMap::new());
+    triggers.into_keys().collect()
+}
+
 /// Those of `paths` that lead to one of `names`, a target or a check unit, by the config alone.
 pub fn led_to<'a>(
     compiled: &Compiled,

@@ -6,13 +6,13 @@ use super::{
     AtomicBool, Batch, Driver, Failure, Ordering, WorkerEvent, fault, mpsc, output_fault, prepare,
     services, thread,
 };
-use crate::commands::recipes::{Due, Kitchen, shown};
+use crate::commands::recipes::{Due, Kitchen, shown, unkept};
 use crate::frame::events::seen::Seen;
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::recipes::Told;
 use fastgate_run::session::{StepReport, run_redactor};
-use fastgate_workspace::config::JobId;
+use fastgate_workspace::config::{JobId, Loaded, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -23,8 +23,10 @@ pub(super) struct Awaited {
     open: BTreeMap<JobId, BTreeSet<String>>,
     /// The leaves whose recipes have all ended, until somebody looks for their passes.
     free: BTreeSet<JobId>,
-    /// Every leaf that waited.
+    /// Every leaf that waited for a recipe (beside or synchronously).
     all: BTreeSet<JobId>,
+    /// Leaves whose recipes ended and that have not yet competed in a launch wave.
+    fresh_after_recipe: BTreeSet<JobId>,
     /// How many recipes have not ended yet.
     left: usize,
 }
@@ -35,14 +37,26 @@ impl Awaited {
         self.open.contains_key(id) || self.free.contains(id)
     }
 
-    /// Whether the leaf had to wait for a recipe, so nothing that was found before counts for it.
-    pub(super) fn waited(&self, id: &JobId) -> bool {
-        self.all.contains(id)
-    }
-
-    /// Whether recipes ran beside the leaves.
+    /// Whether recipes ran for any leaf (beside or synchronously).
     pub(super) fn any(&self) -> bool {
         !self.all.is_empty()
+    }
+
+    /// Those of `ready` whose recipes just ended, clearing every leaf that is no longer held so
+    /// later waves record width/serial waits rather than step waits.
+    pub(super) fn take_waiting<'a>(
+        &mut self,
+        ready: impl IntoIterator<Item = &'a JobId>,
+    ) -> BTreeSet<JobId> {
+        let mut waiting = BTreeSet::new();
+        for id in ready {
+            if self.fresh_after_recipe.contains(id) {
+                waiting.insert(id.clone());
+            }
+        }
+        self.fresh_after_recipe
+            .retain(|id| self.open.contains_key(id) || self.free.contains(id));
+        waiting
     }
 
     /// Whether the look for passes that comes now is for the leaf: the first one takes all that wait
@@ -70,11 +84,17 @@ impl Awaited {
             recipes.remove(recipe);
             recipes.is_empty()
         });
-        self.free.extend(free.map(|(id, _)| id));
+        for (id, _) in free {
+            self.fresh_after_recipe.insert(id.clone());
+            self.free.insert(id);
+        }
     }
 
     fn all_ended(&mut self) {
-        self.free.extend(std::mem::take(&mut self.open).into_keys());
+        for id in std::mem::take(&mut self.open).into_keys() {
+            self.fresh_after_recipe.insert(id.clone());
+            self.free.insert(id);
+        }
     }
 }
 
@@ -103,27 +123,38 @@ impl Driver<'_, '_> {
         let beside = self.parallel
             && self.width > 1
             && !left.iter().any(|id| prepare::needs_steps(config, id));
-        if beside {
-            let mut waits = due.awaited(work.loaded, names());
-            if waits.len() < left.len() {
-                let open = left.iter().filter_map(|id| {
-                    let recipes = waits.remove(id.run_name())?;
-                    Some(((*id).clone(), recipes))
-                });
-                let open: BTreeMap<_, _> = open.collect();
-                batch.recipes = Awaited {
-                    all: open.keys().cloned().collect(),
-                    left: due.count(),
-                    free: BTreeSet::new(),
-                    open,
-                };
-                return Ok(Some(due));
-            }
+        let mut waits = due.awaited(work.loaded, names());
+        propagate_group_waits(work.loaded, work.selection, &mut waits);
+        if beside && waits.len() < left.len() {
+            let open = left.iter().filter_map(|id| {
+                let recipes = waits.remove(id.run_name())?;
+                Some(((*id).clone(), recipes))
+            });
+            let open: BTreeMap<_, _> = open.collect();
+            batch.recipes = Awaited {
+                all: open.keys().cloned().collect(),
+                left: due.count(),
+                free: BTreeSet::new(),
+                fresh_after_recipe: BTreeSet::new(),
+                open,
+            };
+            return Ok(Some(due));
         }
+        let waited: Vec<JobId> = left
+            .iter()
+            .filter(|id| waits.contains_key(id.run_name()))
+            .map(|id| (*id).clone())
+            .collect();
         let ran = self.kitchen((dir, self.width), &stopped, |kitchen| {
             kitchen.cook(due, &|name, told| self.show(name, told))
         })?;
         add(batch, &ran);
+        if !ran.is_empty() {
+            for id in waited {
+                batch.recipes.all.insert(id.clone());
+                batch.recipes.fresh_after_recipe.insert(id);
+            }
+        }
         Ok(None)
     }
 
@@ -203,7 +234,7 @@ impl Driver<'_, '_> {
             lease: self.lease,
             dir: Some(dir),
             redactor: &run_redactor(&self.work.loaded.config, self.work.filter),
-            fresh: self.work.args.is_some_and(reused),
+            fresh: self.work.audit || self.work.args.is_some_and(reused),
             stopped,
             threads,
         })
@@ -217,9 +248,60 @@ impl Driver<'_, '_> {
     }
 }
 
+/// Members of one Rust build group compile together, so when any member waits for a due recipe
+/// (for instance because it reads what the recipe writes), every member and guest of that group
+/// waits for the same recipes so no sibling builds it early.
+fn propagate_group_waits(
+    loaded: &Loaded,
+    selection: &[String],
+    waits: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    if waits.is_empty() {
+        return;
+    }
+    let planned = fastgate_lang_rust::builds::group::loaded_for_run(loaded, selection);
+    let mut groups: Vec<Vec<&str>> = Vec::new();
+    for run in planned.config.runs.values() {
+        let RunKind::Rust(test) = &run.kind else {
+            continue;
+        };
+        let Some(group) = &test.build.group else {
+            continue;
+        };
+        let mut members: Vec<&str> = group
+            .members
+            .iter()
+            .map(String::as_str)
+            .chain(group.guests.iter().map(|g| g.name.as_str()))
+            .collect();
+        members.sort_unstable();
+        members.dedup();
+        if !groups.contains(&members) {
+            groups.push(members);
+        }
+    }
+    for members in groups {
+        let combined: BTreeSet<String> = members
+            .iter()
+            .filter_map(|name| waits.get(*name))
+            .flatten()
+            .cloned()
+            .collect();
+        if !combined.is_empty() {
+            for name in members {
+                waits
+                    .entry(name.to_owned())
+                    .or_default()
+                    .extend(combined.iter().cloned());
+            }
+        }
+    }
+}
+
 fn add(batch: &mut Batch, ran: &[StepReport]) {
     let reports = ran.iter().map(crate::runview::output::step);
     batch.steps.extend(reports);
+    batch.warnings.extend(unkept(ran));
 }
 
 #[cfg(test)]
@@ -233,6 +315,7 @@ mod tests {
         let mut awaited = Awaited {
             open: [(id("one"), waits(&["a"])), (id("both"), waits(&["a", "b"]))].into(),
             all: [id("one"), id("both")].into(),
+            fresh_after_recipe: BTreeSet::new(),
             left: 2,
             free: BTreeSet::new(),
         };

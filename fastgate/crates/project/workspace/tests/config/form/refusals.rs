@@ -275,6 +275,18 @@ const WORDS: &[Case] = &[
         2,
         "write `depends-on`",
     ),
+    (
+        DATA,
+        "services:\n  a: { run: [x], root: web }\n",
+        2,
+        "start in the project's main folder",
+    ),
+    (
+        DATA,
+        "services:\n  a: { run: [x], rot: web }\n",
+        2,
+        "allowed here: ",
+    ),
     (MAIN, "checks: { tier: fast }\n", 1, "there are no tiers"),
     (
         MAIN,
@@ -427,6 +439,30 @@ const OPTIONS: &[Case] = &[
         "paths: [api/**]\nlanguage: python\nplatform: x\n",
         3,
         "only Rust has a `platform`",
+    ),
+    (
+        API,
+        "paths: [api/**]\nlanguage: python\ntarget-dir: x\n",
+        3,
+        "only Rust has a `target-dir`",
+    ),
+    (
+        API,
+        "paths: [api/**]\nroot: api\ncustom:\n  own: { type: test, run: [look] }\n",
+        2,
+        "Write `root` in the `custom`",
+    ),
+    (
+        API,
+        "paths: [api/**]\nrecipes: [types]\ncustom:\n  own: { type: test, run: [look] }\n",
+        2,
+        "this boundary has none. Write it in the `custom`",
+    ),
+    (
+        API,
+        "paths: [api/**]\nlanguage: rust\ntest: false\nresources: [store]\n",
+        4,
+        "this boundary has none. Write it in the `custom`",
     ),
     (
         API,

@@ -316,6 +316,7 @@ fn one(
         wall: Duration::ZERO,
         log,
         why: Some(why),
+        unkept: None,
         start_wait: None,
     };
     let Some(step) = req.config.steps.get(name) else {
@@ -396,6 +397,7 @@ fn one(
         wall,
         log,
         why,
+        unkept: None,
         start_wait: launcher.start_wait(),
     }
 }

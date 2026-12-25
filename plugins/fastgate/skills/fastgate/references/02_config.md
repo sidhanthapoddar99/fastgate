@@ -48,7 +48,7 @@ That is enough for lint, format, type check and all tests of `services/api`. `20
 
 - **A file is named after the thing.** `boundaries/api.yaml` is the boundary `api`, its group of tests `unit` is `api.unit`. `recipes/engine.yaml` with the block `wasm` is `engine.wasm`. `resources/database.yaml` with the service `postgres` is `database.postgres`.
 - **No other file.** A misspelled folder, `api.yml`, or a file that lies one folder too deep is an error, because it would silently count for nothing. Hidden files (such as `.gitignore`), editor backups ending in `~`, and `README.md` are left alone.
-- **Paths start at the project's main folder**, in every file, also when a `root` says where the commands start. They are globs: `*` stays in one folder, `**` crosses folders.
+- **Paths start at the project's main folder**, in every file, also when a `root` says where the commands start. They are globs: `*` stays in one folder, `**` crosses folders. In `paths`, `files`, `reads` and `writes` a folder means everything below it: `apps/web`, `apps/web/` and `apps/web/**` say the same, also behind a `!`.
 - **The order of a list of paths counts, and the last match wins**, as in `.gitignore`. A line with `!` leaves files out, and a later line takes some back.
 - **A command is a list of words**, the program first: `[bun, run, build]`. No shell reads it. For a pipe or a variable, call a script, or `[sh, -c, "…"]`.
 - **`run` takes one command, or a list of commands** that run in order. When one fails, the later ones do not run.
@@ -115,11 +115,11 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 | Key | Normal | Meaning |
 |---|---|---|
 | `limit`, `case-limit` | `60m`, `30s` | § `limit` and `case-limit` |
-| `parallel` | `true` | tests and tools may use several threads. `false` runs tests one after another |
+| `parallel` | `true` | tests and tools may use several threads. `false` runs tests one after another. A `custom` says it itself, or the top of its boundary does |
 | `fail-fast` | `true` | stop after the first red test |
 | `reuse` | `true` | § `reuse` |
-| `wrap` | none | words that go before every program, such as `[mise, exec, --]`. It reaches recipes and services too. `wrap: []` in a boundary, group or `custom` leaves it out there |
-| `env` | none | variables for every check. Recipes and services do not get them |
+| `wrap` | none | words that go before tests, `custom`, recipes and services, such as `[mise, exec, --]`, not before fastgate's own lint, format and type check. `wrap: []` in a boundary, group or `custom` leaves it out there |
+| `env` | none | variables for tests and `custom`, not for fastgate's own lint, format and type check, recipes or services |
 | `variables` | | what the checks see of your shell, § The variables that a check sees |
 | `data-names` | none | by the path of a script, names in it that are data and no program: `scripts/copy.ts: [build]` |
 
@@ -262,7 +262,7 @@ fastgate takes away the variables of one terminal or login session, because they
 | keep one that is taken away, or hand one on to recipes and services | `variables: { keep: [SSH_AUTH_SOCK] }`, exact names. At the top of a boundary it holds for its tests and `custom` only |
 | take away one more | `variables: { remove: [MY_SESSION] }` |
 | hand on only what is named and what the tools need | `variables: { mode: strict }`; normal: `inherit` |
-| set one | `env`, here or in a boundary or a group. It always wins |
+| set one | `env`, here or in a boundary or a group. It wins over your shell, and the nearest one wins. What a service exports stands between the boundary and the group (`18_resources.md` § Values and variables) |
 
 - A name in `keep` counts for a pass, so another value runs the check again. `keep` does not take `PWD`, `SHLVL`, `FASTGATE_*` and the like, and `remove` not `PATH`, `HOME`, `GIT_*` and what a run needs.
 - **Recipes and services see less:** `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`, `TZ`, the names in `checks.variables.keep`, and their own `env`. So no `DATABASE_URL` of your shell can lead them to a real database.

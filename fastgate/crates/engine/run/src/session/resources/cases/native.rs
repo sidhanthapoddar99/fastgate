@@ -36,7 +36,7 @@ impl RunCtx<'_> {
         let Some(cases) = self.cases else {
             return self.launcher.native_case(case);
         };
-        let mut instance = match cases.open(label, self.launcher, until) {
+        let mut instance = match cases.open(label, until) {
             Ok(instance) => instance,
             Err(why) => return NativeRan::unstarted(why),
         };

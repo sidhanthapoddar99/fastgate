@@ -199,3 +199,66 @@ fn a_switch_of_the_tool_before_a_look_at_its_command_reuses_no_pass() {
         assert_eq!(statuses(&doc)[3], "failed", "after {asked}: {doc}");
     }
 }
+
+/// Task E2 (new form): an unchanged new-form gate asks Git once for its listing per look, with
+/// no extra `ls-files` or `rev-parse` from `behind::look`.
+#[test]
+fn an_unchanged_new_form_gate_asks_git_and_mise_once_for_each_answer() {
+    if guard_off() {
+        return;
+    }
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let _ = fs::remove_dir_all(root.join(".fastgate"));
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    sample.write(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+    sample.write(
+        ".fastgate/boundaries/app.yaml",
+        "paths: [verdict.txt, app/**]\ncustom:\n  \
+         tests: { type: test, run: [/bin/sh, -c, 'test \"$(cat verdict.txt)\" = pass'], reads: [] }\n",
+    );
+    sample.write(
+        ".fastgate/boundaries/s.yaml",
+        "paths: [app/s]\ncustom:\n  \
+         ok: { type: lint, run: [/bin/sh, -c, 'test \"$(cat app/s)\" = ok'], reads: [] }\n",
+    );
+    sample.write(
+        ".fastgate/boundaries/t.yaml",
+        "paths: [app/t]\ncustom:\n  \
+         ok: { type: typecheck, run: [/bin/sh, -c, 'test \"$(cat app/t)\" = ok'], reads: [] }\n",
+    );
+    sample.write(
+        ".fastgate/boundaries/contract.yaml",
+        &format!(
+            "paths: [app/contract]\ncustom:\n  \
+             tool: {{ type: check, run: [{TOOL}, app/contract], reads: [] }}\n"
+        ),
+    );
+    sample.write("verdict.txt", "pass\n");
+    sample.write("app/s", "ok\n");
+    sample.write("app/t", "ok\n");
+    sample.write("app/contract", "ok\n");
+    commit(root, "new-form quiet gate");
+    let tools = Tools::new();
+    gate(&tools, &sample, 0);
+    tools.start_count();
+    let doc = gate(&tools, &sample, 0);
+    assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
+    let (git, mise) = (tools.read("git"), tools.read("mise"));
+    assert_eq!(tools.count("mise", "which"), 0, "{mise}");
+    let looks = 4;
+    assert!(tools.count("mise", "bin-paths") <= looks, "{mise}");
+    for (words, most) in [
+        ("--stage --cached --others", 2 + looks),
+        ("--directory --ignored", 2 * looks),
+        ("--verify --quiet HEAD", 2),
+        ("diff --raw", 4),
+        ("rev-parse --is-inside-work-tree", 2 + 2 * looks),
+        ("ls-files -z --cached --others", 0),
+        ("ls-files --stage", 0),
+    ] {
+        let calls = tools.count("git", words);
+        assert!(calls <= most, "{words}: {calls} calls, over {most}:\n{git}");
+    }
+    assert!(!git.lines().any(|call| call.ends_with("ls-files -z")));
+}

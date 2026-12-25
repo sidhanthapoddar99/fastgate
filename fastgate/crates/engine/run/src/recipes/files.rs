@@ -138,20 +138,42 @@ impl<'a> Walk<'a> {
             false => format!("{path}/{name}"),
         };
         // The folder says what most entries are, so only the others are asked themselves.
-        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            self.add(&path);
+        match entry.file_type() {
+            Ok(kind) if kind.is_file() => {
+                self.add(&path);
+                Ok(())
+            }
+            Ok(kind) if kind.is_symlink() && self.caches == Caches::Count => self.follow(&path),
+            _ => self.enter(&path),
+        }
+    }
+
+    /// A folder behind a link that a recipe made holds what somebody else made. Its files count, but
+    /// not a tool's cache in it. A link into such a cache, as to an installed package, is a file whose
+    /// content is where it leads.
+    fn follow(&mut self, path: &str) -> Result<(), String> {
+        let real = fastgate_base::path::canonical(self.root.join(path));
+        if real.is_ok_and(|real| real.is_dir() && self.in_cache(&real)) {
+            self.add(path);
             return Ok(());
         }
-        self.enter(&path)
+        self.caches = Caches::Pass;
+        let entered = self.enter(path);
+        self.caches = Caches::Count;
+        entered
+    }
+
+    fn in_cache(&self, folder: &Path) -> bool {
+        let own = folder.strip_prefix(self.root).unwrap_or(folder);
+        let mut names = own.iter().filter_map(|name| name.to_str());
+        names.any(cache) || fastgate_cache::outputs::tagged(folder)
     }
 
     fn passes(&self, name: &str, path: &Path) -> bool {
         name == ".git"
             || fastgate_base::ignored::ctest_note(path)
             || self.caches == Caches::Pass
-                && (name == "node_modules"
-                    || fastgate_cache::outputs::cache_name(name)
-                    || path.is_dir() && fastgate_cache::outputs::tagged(path))
+                && (cache(name) || path.is_dir() && fastgate_cache::outputs::tagged(path))
     }
 
     fn add(&mut self, path: &str) {
@@ -159,6 +181,10 @@ impl<'a> Walk<'a> {
             self.found.insert(path.to_owned());
         }
     }
+}
+
+fn cache(name: &str) -> bool {
+    name == "node_modules" || fastgate_cache::outputs::cache_name(name)
 }
 
 /// The fewest items for which one more thread pays: files to read, and files to ask for their state.
@@ -193,6 +219,7 @@ pub(super) fn seen(root: &Path, files: &BTreeSet<String>) -> Result<Option<Strin
         let mut steady = feed_state(&mut hash, path, &meta) < quiet;
         if meta.is_symlink()
             && let Ok(behind) = full.metadata()
+            && !behind.is_dir()
         {
             steady &= feed_state(&mut hash, path, &behind) < quiet;
         }
@@ -266,7 +293,7 @@ fn feed_content(hash: &mut Sha256, path: &Path) -> std::io::Result<()> {
     if path.symlink_metadata()?.is_symlink() {
         let to = std::fs::read_link(path)?;
         feed(hash, to.as_os_str().as_encoded_bytes());
-        if !path.exists() {
+        if !path.exists() || path.is_dir() {
             return Ok(());
         }
     }

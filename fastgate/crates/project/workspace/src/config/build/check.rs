@@ -21,6 +21,7 @@ use serde::de::DeserializeOwned;
 mod forbidden;
 mod home;
 mod paths;
+pub(in crate::config) use paths::plain_glob;
 
 pub use home::global_layer;
 

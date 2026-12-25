@@ -133,6 +133,8 @@ pub(crate) fn command_in(dir: &Path, home: &Path, runtime: &Path) -> Command {
             cmd.env_remove(&k);
         }
     }
+    // Two samples with a crate of the same name would overwrite each other's programs in it.
+    cmd.env_remove("CARGO_TARGET_DIR");
     cmd.envs(tool_homes()).envs(super::NO_NETWORK);
     // A sample below the build folder also lies below this checkout, whose `.mise.toml` is not trusted
     // in the sample's home. mise then answers nothing, on a machine where any usual program is a shim.

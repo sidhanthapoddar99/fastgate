@@ -188,6 +188,9 @@ pub enum Listing {
     /// The build failed before any case was listed: the code's fault, exit 1 when nothing else
     /// went wrong.
     Unbuilt(fastgate_diag::Diagnostic),
+    /// The run asked for the part of the target that a change reaches, these packages. They built,
+    /// and none of them has a test to run.
+    Untested(Vec<String>),
     /// Why the cases are not known.
     Unknown(fastgate_diag::Diagnostic),
 }

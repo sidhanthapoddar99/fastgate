@@ -15,6 +15,12 @@ pub fn old_alone(home: &Path) -> Option<PathBuf> {
     (!home.join(MAIN).exists() && old_sets(&old)).then_some(old)
 }
 
+/// The settings file that an older fastgate still reads in `home`, when a new one stands beside it.
+pub fn old_beside_new(home: &Path) -> Option<PathBuf> {
+    let old = home.join(OLD_MAIN);
+    (home.join(MAIN).exists() && old_sets(&old)).then_some(old)
+}
+
 /// Whether the settings file of an older fastgate is there and sets something. fastgate 0.8 put one
 /// into each home with nothing in it but comments, and nobody has to move that one.
 pub fn old_sets(old: &Path) -> bool {
@@ -78,9 +84,11 @@ mod tests {
         std::fs::write(&old, "# [reserve]\n\n# cpu = \"25%\"\n").expect("write");
         assert_eq!(old_alone(home.path()), None, "it sets nothing");
         std::fs::write(&old, "[reserve]\n").expect("write");
-        assert_eq!(old_alone(home.path()), Some(old));
+        assert_eq!(old_alone(home.path()), Some(old.clone()));
+        assert_eq!(old_beside_new(home.path()), None);
         std::fs::write(home.path().join(MAIN), "").expect("write");
         assert_eq!(old_alone(home.path()), None);
+        assert_eq!(old_beside_new(home.path()), Some(old));
     }
 
     #[test]

@@ -64,7 +64,8 @@ pub struct Boundary {
     /// How long one single test may take. Normal: the language's file, then `checks.case-limit`.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub case_limit: Option<Text>,
-    /// Whether its tests may run side by side. Normal: `checks.parallel`.
+    /// Whether its tests may run side by side, and its `custom` may use more than one thread. Normal:
+    /// for the tests `checks.parallel`, and none for a `custom`, because only its command knows.
     pub parallel: Option<Sourced<bool>>,
     /// Which earlier passes count: `true`, `whole` or `false`. Normal: `checks.reuse`.
     pub reuse: Option<Sourced<Reuse>>,

@@ -131,7 +131,7 @@ pub(super) fn gather(
     };
     enter.early(root, &form)?;
     let facts = Facts::new(root);
-    let lowered = lower::lower(&form, &merged, &facts, &mut found.faults);
+    let lowered = lower::lower(form, &merged, &facts, &mut found.faults);
     found
         .warnings
         .extend(super::with_root(lowered.warnings, root));

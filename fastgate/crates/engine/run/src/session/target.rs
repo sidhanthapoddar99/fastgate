@@ -371,6 +371,7 @@ pub(super) fn run(
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
         unmatched: verdict.unmatched,
+        untested: verdict.untested,
         tool: pass.tool,
         filterable: pass.filterable,
         build_mode: pass.built.mode,
@@ -612,17 +613,6 @@ fn launcher(
     .with_lease_slice(t.share.unit())
     .asking(t.run, req.root);
     let launcher = if let Some(workers) = workers {
-        if workers
-            .exports
-            .keys()
-            .any(|key| env.keys().any(|k| k.eq_ignore_ascii_case(key)))
-        {
-            return Err(Diagnostic::error(
-                &code::CANNOT_START,
-                "resource output collides with the test environment",
-            )
-            .boxed());
-        }
         launcher.borrowing(
             std::mem::take(&mut workers.exports),
             workers.until,

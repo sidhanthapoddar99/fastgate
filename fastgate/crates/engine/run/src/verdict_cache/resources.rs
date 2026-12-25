@@ -27,6 +27,8 @@ struct Proof {
     files: Vec<PathBuf>,
     /// The services whose commands name a folder.
     folders: Vec<Inputs>,
+    /// Input globs of this service and every service it depends on.
+    reads: Vec<fastgate_workspace::select::Pattern>,
 }
 
 impl Run<'_> {
@@ -150,9 +152,16 @@ impl Run<'_> {
         let loaded = self.loaded;
         let mut files = Vec::new();
         let mut before = vec![name];
+        let mut seen = BTreeSet::new();
         let mut lives = Vec::new();
         while let Some(name) = before.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
             let spec = &loaded.project.resource[name].value;
+            if spec.cache.is_some() {
+                return Err("cache: never".into());
+            }
             let service = spec
                 .service
                 .as_ref()
@@ -165,6 +174,7 @@ impl Run<'_> {
             before.extend(service.depends_on.iter().map(|other| other.value.as_str()));
         }
         let mut folders = Vec::new();
+        let mut all_reads = Vec::new();
         for (other, ..) in &lives {
             let inputs = Inputs::new(&loaded.root, other);
             files.extend(inputs.files(&loaded.root)?);
@@ -178,6 +188,7 @@ impl Run<'_> {
             );
             let reads = reads.map_err(|why| why.0)?;
             files.extend(reads.into_iter().map(|path| loaded.root.join(path)));
+            all_reads.extend(inputs.reads.iter().cloned());
             if inputs.has_folders(&loaded.root) {
                 folders.push(inputs);
             }
@@ -189,6 +200,7 @@ impl Run<'_> {
             digest: fastgate_base::hex::encode(digest),
             files,
             folders,
+            reads: all_reads,
         })
     }
 
@@ -242,6 +254,7 @@ impl Run<'_> {
             digest,
             files,
             folders: Vec::new(),
+            reads: inputs.reads.clone(),
         })
     }
 }
@@ -381,7 +394,7 @@ impl Batch {
                 files.extend(inputs.within(&loaded.root, seen));
             }
             if self.private.is_none() {
-                beside.reads.extend(self.inputs[name].reads.iter().cloned());
+                beside.reads.extend(value.reads.iter().cloned());
             }
             facts.push((format!("resource {name}"), value.digest.clone()));
         }

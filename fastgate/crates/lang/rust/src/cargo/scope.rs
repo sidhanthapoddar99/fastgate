@@ -78,7 +78,7 @@ struct Candidate<'c> {
 /// Cargo knows nothing of, keeps only the targets whole that it counts for.
 fn candidates<'c>(loaded: &'c Loaded, plan: &Plan, data: &[ChangedPath<'_>]) -> Vec<Candidate<'c>> {
     let candidate = |(name, run): (&'c String, &'c Run)| {
-        let (build, from) = automatic_scope(run)?;
+        let (build, from) = automatic_scope(&loaded.config, name, run)?;
         let whole = data.iter().any(|file| counts(plan, name, file.name));
         (!whole).then_some(Candidate { name, build, from })
     };
@@ -168,7 +168,11 @@ fn explain(loaded: &Loaded, plan: &mut Plan, leaf: &str, reason: &Reason) {
 /// and test programs relative to the packages of the call, a choice of tests by name may leave a
 /// package without one, and nobody knows which package reads what a step makes. The folder, the variables and the
 /// command before Cargo are the same for a part and for the whole, so they do not.
-fn automatic_scope(run: &Run) -> Option<(&RustBuild, Option<&Path>)> {
+pub(super) fn automatic_scope<'r>(
+    config: &fastgate_workspace::config::Config,
+    name: &str,
+    run: &'r Run,
+) -> Option<(&'r RustBuild, Option<&'r Path>)> {
     let RunKind::Rust(rust) = &run.kind else {
         return None;
     };
@@ -177,7 +181,7 @@ fn automatic_scope(run: &Run) -> Option<(&RustBuild, Option<&Path>)> {
         && build.targets.is_default()
         && !rust.doc_only
         && rust.names.is_empty()
-        && run.needs.is_empty())
+        && !config.has_prerequisites(name))
     .then_some((build, run.cwd.as_deref()))
 }
 
@@ -198,4 +202,39 @@ pub fn scoped_runs(runs: &BTreeMap<String, Run>, scopes: &Scopes) -> BTreeMap<St
             Some((name.clone(), run))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::automatic_scope;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use std::fs;
+
+    #[test]
+    fn a_rust_target_with_a_recipe_has_no_automatic_scope() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write");
+        };
+        write(
+            "Cargo.toml",
+            "[package]\nname = 'demo'\nversion = '0.1.0'\nedition = '2024'\n",
+        );
+        write("src/lib.rs", "");
+        write(".fastgate/fastgate.yaml", "");
+        write(".fastgate/recipes/gen.yaml", "run: ['true']\nreads: []\n");
+        write(
+            ".fastgate/boundaries/rust.yaml",
+            "paths: ['**']\nlanguage: rust\nlint: false\nformat: false\ntypecheck: false\n\
+             test:\n  stepped: { recipes: [gen] }\n  plain: {}\n",
+        );
+        let loaded =
+            load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).expect("config loads");
+        let stepped = &loaded.config.runs["rust.stepped"];
+        let plain = &loaded.config.runs["rust.plain"];
+        assert!(automatic_scope(&loaded.config, "rust.stepped", stepped).is_none());
+        assert!(automatic_scope(&loaded.config, "rust.plain", plain).is_some());
+    }
 }

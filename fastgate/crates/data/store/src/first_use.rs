@@ -94,6 +94,7 @@ mod tests {
         let root = dir.path();
         assert!(scan(root).expect("scan").is_clean());
         std::fs::write(root.join(MAIN), "").expect("write");
+        std::fs::write(root.join(OLD_MAIN), "").expect("write");
         std::fs::write(root.join(OLD_ASIDE), "").expect("write");
         std::fs::write(root.join(format!("{TEMP_PREFIX}1-x")), "").expect("write");
         assert!(scan(root).expect("scan").is_clean());

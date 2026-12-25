@@ -69,6 +69,8 @@ pub(crate) fn of(
         return Vec::new();
     }
     entries.extend(except.iter().flat_map(|at| taken_back(&at.value, at, root)));
+    // A folder and all that lies below it are one word for a tool.
+    entries.dedup_by(|a, b| a.value == b.value);
     entries
 }
 

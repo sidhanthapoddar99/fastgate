@@ -71,12 +71,16 @@ impl Redactor {
     }
 
     /// Command arguments can carry a URL credential even when no environment variable has it.
-    pub fn with_arguments<'a>(self, args: impl IntoIterator<Item = &'a String>) -> Self {
-        self.with_values(
-            args.into_iter()
-                .flat_map(|arg| url_passwords(arg))
-                .map(str::to_owned),
-        )
+    pub fn with_arguments<S: AsRef<str>>(self, args: impl IntoIterator<Item = S>) -> Self {
+        let found: Vec<String> = args
+            .into_iter()
+            .flat_map(|arg| {
+                url_passwords(arg.as_ref())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        self.with_values(found)
     }
 
     /// The secrets in this process's environment and in `extra`, which may name one variable

@@ -16,7 +16,7 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::capture::{Failed, ObservedExit, ObservedRun, Retired, Session};
 use fastgate_queue::launch::Interrupt;
 use fastgate_run::session::graph::{Graph, steps};
-use fastgate_workspace::config::RunKind;
+use fastgate_workspace::config::{JobId, RunKind};
 use std::sync::{Mutex, OnceLock};
 use std::{fs::File, process::Command};
 
@@ -38,6 +38,14 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
         })
     {
         return Err("serial execution keeps shared services with their verified owner".into());
+    }
+    if work.audit
+        && !config
+            .recipes
+            .needed(graph.nodes().map(JobId::run_name))
+            .is_empty()
+    {
+        return Err("serial execution watches what recipes open for --reads".into());
     }
     let steps = steps(&config.graph, &work.picked.targets, work.filter);
     if steps

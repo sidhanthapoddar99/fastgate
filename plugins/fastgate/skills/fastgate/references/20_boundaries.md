@@ -53,9 +53,10 @@ language: typescript
 | `language` | `rust`, `python`, `typescript`, `javascript`, `go`, `c` (C and C++) or `csharp` |
 | `root` | where the code lies: the folder of its `Cargo.toml`, `pyproject.toml` or `package.json`, or a list. fastgate finds it by itself; write it when it picks the wrong one |
 | `platform` | Rust: the system that lint and type check look at, such as `wasm32-unknown-unknown`, for code that exists only there. Tests stay on this computer |
-| `recipes`, `resources`, `reads` | for all its groups of tests. A group's own are added. `reads` holds for `custom` too. `recipes` or `resources` at the top without any group of tests is an error at load |
+| `recipes`, `resources`, `reads` | for all its groups of tests. A group's own are added. `reads` holds for `custom` too; a recipe or a service stands in the `custom` that needs it. `recipes` or `resources` at the top without any group of tests is an error at load |
 | `env` | variables for all its tests and `custom`. A group's own win, name by name |
-| `when`, `limit`, `case-limit`, `parallel`, `reuse`, `wrap`, `target-dir` | the normal value for its tests and `custom`. `wrap: []` drops `checks.wrap` here. `target-dir` is Rust's |
+| `when`, `limit`, `case-limit`, `parallel`, `reuse`, `wrap` | the normal value for its tests and `custom`. `wrap: []` drops `checks.wrap` here. A `custom` without `report` and `each` has no single tests, so `case-limit` is not for it |
+| `target-dir` | Rust: Cargo's build folder for its tests |
 | `variables` | `{ keep: [NAME] }`: names of your shell that its tests and `custom` get, added to those of `checks` |
 | `lint`, `format`, `typecheck`, `test`, `custom` | the checks, below |
 
@@ -215,7 +216,7 @@ custom:
 | `report` | `junit`: the command writes its list of tests to `{junit}`, which is `$FASTGATE_JUNIT`. Then each test is judged, timed and kept by itself. Without it the exit code decides |
 | `reads` | what counts besides the files of the boundary and of `uses`. What the command names counts by itself, but not a data file that Git ignores: name that here. **Without `reads` it runs every time**, because nobody knows what else it opens. `reads: []` says "nothing else", and then its pass is kept |
 
-It takes these of a group of tests too, with the same meaning: `description`, `when`, `recipes`, `resources`, `after`, `looks`, `writes`, `request`, `env`, `args`, `container-images`, `root`, `wrap`, `limit`, `case-limit`, `parallel` and `reuse`. `parallel: true` means that it uses the threads in `$FASTGATE_LEASE_THREADS`.
+It takes these of a group of tests too, with the same meaning: `description`, `when`, `recipes`, `resources`, `after`, `looks`, `writes`, `request`, `env`, `args`, `container-images`, `root`, `wrap`, `limit`, `case-limit`, `parallel` and `reuse`. `parallel: true` means that it uses the threads in `$FASTGATE_LEASE_THREADS`. With `each` it runs for several files side by side, unless `parallel` is `false`.
 
 - `fastgate gate` runs all of them. `fastgate lint` and `fastgate typecheck` alone run only the built-in ones.
 - A `custom` lint does not stand for a built-in one that the project also has: a changed Python file that Ruff should have seen still stops the gate (FG9016). Name such files in `lint.except`, or write `lint: false`.

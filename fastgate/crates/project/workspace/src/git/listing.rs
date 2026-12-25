@@ -88,7 +88,7 @@ impl LsFiles {
     }
 
     /// The path of each index entry and of each file Git would add, relative to the top.
-    fn names(&self) -> Option<Vec<String>> {
+    pub fn names(&self) -> Option<Vec<String>> {
         let mut names = self.tracked_names()?;
         for path in records(&self.untracked) {
             names.push(text(path)?);

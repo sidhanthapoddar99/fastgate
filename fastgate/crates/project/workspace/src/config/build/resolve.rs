@@ -354,8 +354,10 @@ fn made_from(
         let Some(target) = model.targets.get_mut(name) else {
             continue;
         };
-        let resources = run.resources.iter();
-        let resources = resources.filter_map(|name| file.resource.get(name));
+        let resources = file.service_closure(run.resources.iter().map(String::as_str));
+        let resources = resources
+            .into_iter()
+            .filter_map(|name| file.resource.get(name));
         let made = resources.flat_map(|resource| super::resources::inputs(resource, root));
         target.made_from = super::runs::inputs(steps, &run.needs);
         target.made_from.extend(made);

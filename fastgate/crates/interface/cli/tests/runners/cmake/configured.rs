@@ -113,34 +113,46 @@ fn a_file_that_a_started_program_reads_counts() {
 fn a_promise_of_what_a_started_program_reads_spares_the_configure_after_other_edits() {
     let started =
         "execute_process(COMMAND sh \"${CMAKE_SOURCE_DIR}/value.sh\" OUTPUT_VARIABLE VALUE)";
-    let Some(project) = Project::cxx() else {
+    let Some(project) = project(started) else {
         return;
     };
-    reads(&project, started);
     project.write("value.sh", "cat \"$(dirname \"$0\")/value.local\"\n");
     project.write("value.local", "10");
     passes(&project.run(&["c.unit"]));
-    let check = project.folders()[0].join("build/CMakeFiles/cmake.check_cache");
-    let written = || fs::metadata(&check).and_then(|file| file.modified()).ok();
-    let configures = |edit: &str| {
-        project.write("notes.txt", edit);
+    let configures = |file: &str, edit: &str| {
+        project.write(file, edit);
+        let written = || {
+            let folders = project.folders().into_iter();
+            let checks = folders.map(|at| at.join("build/CMakeFiles/cmake.check_cache"));
+            let times = checks.map(|file| fs::metadata(file).and_then(|file| file.modified()).ok());
+            times.collect::<Vec<_>>()
+        };
         let before = written();
         passes(&project.run(&["c.unit", "--no-cache"]));
         written() != before
     };
-    assert!(configures("1"), "with no promise, any edit may matter");
+    assert!(
+        configures("notes.txt", "1"),
+        "with no promise, any edit may matter"
+    );
     project.write(
         ".fastgate/languages/c.yaml",
-        "share-compiles: false\nconfigure: { reads: [value.local] }\n",
+        "share-compiles: false\nconfigure: { reads: [value.local], looks: [more.local] }\n",
     );
-    assert!(configures("22"), "a new promise is a new answer");
     assert!(
-        !configures("333"),
+        configures("notes.txt", "22"),
+        "a new promise is a new answer"
+    );
+    assert!(
+        !configures("notes.txt", "333"),
         "configured again for a file nothing promised reads"
     );
+    assert!(configures("more.local", "came"), "a path it looks for");
+    assert!(!configures("more.local", "edited"), "it looks for no text");
     project.write("value.local", "11");
     let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
+    fs::remove_file(project.sample.dir.path().join("more.local")).expect("removed");
 }
 
 /// `configure.looks: ['.git']` keeps the check cacheable without hitting `.git` unkeyable errors.

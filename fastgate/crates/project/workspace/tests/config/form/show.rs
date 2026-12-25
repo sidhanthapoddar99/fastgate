@@ -139,6 +139,12 @@ fn effective_adds_the_normal_values_and_the_ones_from_wider_keys() {
             shown.join("\n")
         );
     }
+    // Only a command itself knows whether it uses several threads.
+    let threads = shown.iter().filter(|row| row.contains("parallel"));
+    assert_eq!(
+        threads.collect::<Vec<_>>(),
+        ["checks.parallel = true built-in default"]
+    );
     known(&loaded);
     let empty = shown
         .iter()

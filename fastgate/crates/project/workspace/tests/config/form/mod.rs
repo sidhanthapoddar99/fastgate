@@ -5,6 +5,7 @@ mod checkout;
 mod checks;
 mod counts;
 mod enter;
+mod folders;
 #[cfg(feature = "schema")]
 mod explain;
 mod fastignore;
@@ -23,8 +24,10 @@ mod repairs;
 mod request;
 #[cfg(feature = "schema")]
 mod schemas;
+mod services;
 #[cfg(feature = "schema")]
 mod show;
+mod top;
 mod typescript;
 mod untold;
 mod whose;

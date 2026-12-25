@@ -40,11 +40,7 @@ impl Shown {
         let live = self.view.live();
         live.plan(Plan {
             command: "gate",
-            targets: runview::expected(
-                (home, project),
-                (&loaded.config.graph, &picked.targets),
-                None,
-            ),
+            targets: runview::expected((home, project), (&loaded.config, &picked.targets), None),
             header: picked.header.clone(),
             // The gate keeps its own log once it ended.
             log: None,

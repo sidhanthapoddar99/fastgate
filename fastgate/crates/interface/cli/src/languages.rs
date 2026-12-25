@@ -70,7 +70,9 @@ pub(crate) fn of_project<T>(
     let folder = |share| home.cache_dir(share, project).map(|(path, _)| path);
     let go_cache = || folder(CacheShare::Go);
     let go_temp = || folder(CacheShare::GoTemp);
-    let go = Go::new(&go_cache, &go_temp, fresh).over_change(only_go_source);
+    let go = Go::new(&go_cache, &go_temp, fresh)
+        .over_change(only_go_source)
+        .with_config(&loaded.config);
     let cmake_builds = || folder(CacheShare::Cmake);
     let cmake = Cmake::new(&cmake_builds);
     let jest_cache = || folder(CacheShare::Jest);

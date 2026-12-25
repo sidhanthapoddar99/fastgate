@@ -220,7 +220,8 @@ fn go_folders(at: &At<'_>) -> Vec<crate::config::form::keys::words::Text> {
     if bases.iter().any(|base| within(root, base)) {
         return Vec::new();
     }
-    let inside = bases.iter().filter(|base| within(base, root));
+    let outer = |base: &&&str| bases.iter().all(|other| other == *base || !within(base, other));
+    let inside = bases.iter().filter(|base| within(base, root)).filter(outer);
     let inside = inside.map(|base| {
         let below = base[root.len()..].trim_start_matches('/');
         placed(&at.place(), format!("./{below}/..."))

@@ -175,6 +175,13 @@ fn a_command_that_reads_the_config_of_a_tool_runs_when_only_that_changed() {
         if mode[0] == "--delta" {
             commit(root, "a Ruff setting the policy forbids");
         }
+        let base = mode.get(1).unwrap_or(&"HEAD");
+        let (plan, _) = sample.json(&["plan", "--changed", base, "--rung", rung]);
+        let named = plan["targets"].to_string();
+        assert!(named.contains("\"scripts.policy\""), "{rung}: {plan:#}");
+        if rung == "lint" {
+            assert!(named.contains("\"app.lint\""), "{rung}: {plan:#}");
+        }
         let doc = gate(&sample, mode, 1);
         assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
         assert_eq!(commands(&doc, index), ["scripts.policy"], "{rung}: {doc:#}");

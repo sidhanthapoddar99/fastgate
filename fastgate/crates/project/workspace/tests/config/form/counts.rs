@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// Keys that hold a type with rows of its own.
-const HOLDERS: [(&str, &[&str]); 8] = [
+const HOLDERS: [(&str, &[&str]); 7] = [
     (
         "Boundary",
         &["variables", "lint", "format", "typecheck", "test", "custom"],
@@ -21,8 +21,6 @@ const HOLDERS: [(&str, &[&str]); 8] = [
     ("javascript", &["tools", "lint", "format"]),
     ("c", &["configure"]),
     ("Checks", &["variables"]),
-    // Not built yet, so it is a fault.
-    ("Service", &["root"]),
 ];
 
 /// The project of `kind`, each config file as a table.

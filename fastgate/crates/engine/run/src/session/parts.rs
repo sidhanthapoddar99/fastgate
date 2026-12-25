@@ -95,16 +95,22 @@ pub(super) fn run(
             let excluded = matches!(Selection::for_part(name, req.filter), Selection::Excluded);
             excluded || passes.contains_key(name)
         })
-        && let Some((step, why)) = steps::run_needed(
+    {
+        if let Some(by) =
+            (req.recipes).and_then(|(blocks, moment)| blocks.blocked(parent.name, moment))
+        {
+            return steps::behind_recipe(parent.name, by);
+        }
+        if let Some((step, why)) = steps::run_needed(
             req,
             parent.run,
             cache.as_deref_mut(),
             (stage.done, stage.progress),
             parent.slice,
             parent.share,
-        )
-    {
-        return steps::blocked(req, parent.name, &step, why.as_deref());
+        ) {
+            return steps::blocked(req, parent.name, &step, why.as_deref());
+        }
     }
     let log_name = format!("{}.log", parent.name);
     let log = req.dir.path().join(&log_name);
@@ -278,6 +284,14 @@ fn one(
         return target::Leaf::reused(report);
     }
     // Check the parent here for a single assigned leaf or a pass we could not keep.
+    if let Some((blocks, moment)) = req.recipes {
+        let parent_name = part.part.map(|info| info.parent);
+        for owner in parent_name.into_iter().chain([part.name]) {
+            if let Some(by) = blocks.blocked(owner, moment) {
+                return target::Leaf::blocked(steps::behind_recipe(part.name, by));
+            }
+        }
+    }
     for run in [parent, part.run] {
         if let Some((step, why)) = steps::run_needed(
             req,
@@ -417,6 +431,7 @@ fn merge(
     combined.peak_scope = super::peak_scope(combined.peak_bytes);
     combined.skipped += leaf.skipped;
     combined.skip_list.add(&leaf.name, leaf.skip_list);
+    combined.untested.extend(leaf.untested);
     combined.diagnostics.extend(leaf.diagnostics);
     combined
         .cases

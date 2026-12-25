@@ -1,6 +1,7 @@
 //! Compare selection declarations with the tracked tree. Multiple boundaries can claim the same files.
 
 use crate::select::compiled::Compiled;
+use crate::select::matcher::written;
 use crate::select::model::{Model, Pattern, Rule};
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeSet;
@@ -71,7 +72,9 @@ fn unread_globs(
 }
 
 fn empty_rule(rule: &Rule) -> Diagnostic {
-    let globs: Vec<&str> = rule.paths.iter().map(|p| p.glob.as_str()).collect();
+    let paths = (0..rule.paths.len()).map(|at| &*written(&rule.paths, at).glob);
+    let mut globs: Vec<&str> = paths.collect();
+    globs.dedup();
     let (name, globs) = (&rule.boundary, globs.join(", "));
     Diagnostic::warning(
         &codes::select::RULE_MATCHES_NOTHING,

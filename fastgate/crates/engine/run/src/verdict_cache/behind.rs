@@ -2,6 +2,7 @@
 //! that such a script sources or starts. The reader is the one that follows a check's own command,
 //! so what counts for a check counts here as well.
 
+mod forgotten;
 mod hidden;
 mod look;
 
@@ -18,6 +19,9 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
 use fastgate_workspace::config::{Loaded, Run, RunKind, Step};
 use fastgate_workspace::git::Repo;
+pub use forgotten::check_recipes;
+pub(super) use forgotten::forgotten;
+pub(crate) use hidden::counts_every_file;
 pub use hidden::{check_scripts, hidden_by, trusted_reads};
 pub use look::Look;
 use std::collections::{BTreeMap, BTreeSet};
@@ -252,14 +256,29 @@ fn of_service(root: &Path, spec: &ResourceDef, service: &ServiceDef) -> Vec<Vec<
 
 /// A look at the checkout of a project outside a run.
 pub fn look(loaded: &Loaded) -> Result<Look, String> {
-    Ok(Look::new(loaded, Box::new(checkout(loaded)?)))
+    let repo = Repo::open_kept(&loaded.root).map_err(|why| why.cause)?;
+    if let Some(names) = repo.listing().ok().and_then(|listed| listed.names())
+        && !names.iter().any(|name| name == ".gitmodules")
+    {
+        return Ok(Look::new(
+            loaded,
+            Box::new(super::reach::Names::new(
+                super::words::canonical(&repo.top),
+                names,
+            )),
+        ));
+    }
+    let exclude = loaded.project.fastignore.prefixed(Path::new(&repo.prefix));
+    let files =
+        Files::look(&repo, &index(loaded, &repo), &exclude, until()).map_err(|why| why.0)?;
+    Ok(Look::new(loaded, Box::new(files)))
 }
 
 /// The files of the checkout, outside a run.
 pub(crate) fn checkout(loaded: &Loaded) -> Result<Files, String> {
-    let repo = Repo::open(&loaded.root).map_err(|why| why.cause)?;
+    let repo = Repo::open_kept(&loaded.root).map_err(|why| why.cause)?;
     let exclude = loaded.project.fastignore.prefixed(Path::new(&repo.prefix));
-    let files = Files::look(&repo, &index(loaded), &exclude, until());
+    let files = Files::look(&repo, &index(loaded, &repo), &exclude, until());
     files.map_err(|why| why.0)
 }
 
@@ -280,15 +299,12 @@ pub(crate) fn with_depended(loaded: &Loaded, names: &[String]) -> BTreeSet<Strin
 
 /// Where the project's home keeps what earlier looks read of a checkout. Without a home it is below
 /// a file, where nobody can write, and then each look reads the files again.
-fn index(loaded: &Loaded) -> PathBuf {
+fn index(loaded: &Loaded, repo: &Repo) -> PathBuf {
     let folder = || {
         let home = Home::existing(&fastgate_store::locate().ok()?).ok()??;
         let project = match loaded.config.project_id.as_deref() {
             Some(id) => ProjectId::explicit(id).ok()?,
-            None => {
-                let repo = Repo::open(&loaded.root).ok()?;
-                ProjectId::from_git_common_dir(&repo.common_dir().ok()?)
-            }
+            None => ProjectId::from_git_common_dir(&repo.common_dir().ok()?),
         };
         let store = Results::open_verdict(&home, &project).ok()?;
         Some(store.folder().to_owned())

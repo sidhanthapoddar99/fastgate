@@ -41,7 +41,8 @@ fn a_name_that_a_script_builds_makes_every_file_count_only_without_reads() {
         ("other/file", "1"),
         (
             "tools/make.sh",
-            "part=$(cat data/word)\nmkdir -p out\nsh \"tools/$part.sh\" > out/made\n",
+            // It ends long after the checks that do not wait for it.
+            "part=$(cat data/word)\nsleep 1\nmkdir -p out\nsh \"tools/$part.sh\" > out/made\n",
         ),
         (
             "tools/start.sh",

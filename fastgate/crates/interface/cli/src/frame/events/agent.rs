@@ -306,6 +306,7 @@ pub(crate) fn result(doc: &Value, max: usize, (kept, noted): (Option<&str>, bool
         lines.extend(crate::runview::faults::verdict_notes(doc));
     }
     lines.extend(crate::runview::skip_list::lines(doc));
+    lines.extend(crate::runview::untested::lines(doc));
     lines.extend(warning_lines(doc));
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));

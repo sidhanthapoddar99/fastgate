@@ -17,8 +17,8 @@ pub(crate) mod resources;
 mod reuse;
 pub use resources::{
     GenerationGuard, ResourceFault, ResourceGrant, RunServices, SharedRequest, SharedTicket,
-    end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource, resource_order,
-    service_content,
+    check_programs, end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource,
+    resource_order, service_content,
 };
 mod steps;
 mod target;
@@ -125,6 +125,8 @@ pub struct TargetReport {
     /// The texts of a filter of several that took none of the target's cases, which another target
     /// of the run may still take.
     pub unmatched: Vec<String>,
+    /// The packages that the change reaches, when they built and none of them has a test to run.
+    pub untested: Vec<String>,
     pub tool: Option<String>,
     /// The runner can run one chosen case, so a failure's rerun names it; else a rerun runs the
     /// whole target.
@@ -236,6 +238,7 @@ impl TargetReport {
             diagnostics: Vec::new(),
             filter_missed: false,
             unmatched: Vec::new(),
+            untested: Vec::new(),
             tool: None,
             filterable: false,
             build_mode: None,
@@ -352,6 +355,8 @@ pub struct StepReport {
     /// Why the step could not start, when its log cannot say: it has no config, or its log or
     /// its child could not be made.
     pub why: Option<String>,
+    /// Why nothing could be kept of a recipe that ended well.
+    pub unkept: Option<String>,
     /// How long it waited until the machine had room to start it, which its time leaves out.
     pub start_wait: Option<Room>,
 }
@@ -604,19 +609,21 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
     let target_args = config
         .runs
         .values()
-        .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()));
+        .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()))
+        .map(String::as_str);
     let blocks = config.recipes.blocks.values();
     let vars = vars.chain(blocks.flat_map(|block| {
         let set = block.env.iter().chain(&block.args);
         set.map(|(name, value)| (name.as_str(), value.as_str()))
     }));
-    let step_args = config
-        .steps
-        .values()
-        .flat_map(|step| step.wrap.iter().chain(&step.argv));
+    let prereq_args: Vec<&str> = config
+        .all_prerequisites()
+        .into_iter()
+        .flat_map(|(_, prereq)| prereq.arg_words())
+        .collect();
     let redactor = crate::process::redact::Redactor::open_to(&config.open_secrets)
         .with_process_and(vars)
-        .with_arguments(target_args.chain(step_args));
+        .with_arguments(target_args.chain(prereq_args));
     match filter {
         Some(filter) => redactor.with_filter(filter),
         None => redactor,
@@ -776,6 +783,9 @@ fn run_target(
     let pass = reuse::look_up(req, [*t], &[], cache.as_deref_mut(), stage.done).remove(t.name);
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
+    }
+    if let Some(d) = (cache.as_deref()).and_then(|cache| cache.forgotten(t.name)) {
+        return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), d);
     }
     if let Some(cache) = cache.as_deref_mut() {
         cache.audit_steps_of(t.name);

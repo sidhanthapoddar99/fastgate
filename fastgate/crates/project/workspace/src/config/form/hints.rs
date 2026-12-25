@@ -125,6 +125,11 @@ fn unknown(word: &str, above: &[&str]) -> Option<String> {
         }
         ("resources", "typecheck") => "a type check uses no service",
         ("typecheck", "javascript") => "JavaScript has no type check",
+        // Of a service, whose place is its file, `services` and its name.
+        ("root" | "cwd", _) if matches!(above, ["resources", _, "services", _]) => {
+            "the commands of a service start in the project's main folder, so it has no `root`. Write \
+             `[sh, -c, 'cd web && ...']`"
+        }
         ("tools", "rust") => {
             "Rust has one linter, one formatter and one test runner, so there is no `tools`"
         }

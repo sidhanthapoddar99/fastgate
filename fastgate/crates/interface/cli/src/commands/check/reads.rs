@@ -300,6 +300,7 @@ fn uncounted(target: &str, program: &Found) -> String {
 fn kind(file: &Found) -> &'static str {
     match (&file.place, file.git, file.counted_on_linux) {
         (None, ..) => "outside the project's folder, so no line in its config can name it",
+        _ if file.recipe.is_some() => "made by a recipe that the check does not name",
         _ if file.program => "a program in Cargo's build folder",
         (Some(_), "ignored", true) => "ignored by Git, eligible for automatic tracking on Linux",
         (Some(_), "ignored", false) => "ignored by Git, and no run watches it",

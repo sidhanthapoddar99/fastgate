@@ -85,8 +85,16 @@ fn add_run(loaded: &Loaded, run: &Run, paths: &mut Vec<PathBuf>) -> Result<(), F
 fn add_recipes(loaded: &Loaded, target: &str, paths: &mut Vec<PathBuf>) {
     let recipes = &loaded.config.recipes;
     for name in recipes.needed([target]) {
-        let writes = taken(&recipes.blocks[name].writes);
+        let block = &recipes.blocks[name];
+        let writes = taken(&block.writes);
         paths.extend(writes.map(|output| loaded.root.join(&output.glob)));
+        let cwd = match block.root.is_empty() {
+            true => loaded.root.clone(),
+            false => loaded.root.join(&block.root),
+        };
+        paths.extend(fastgate_lang_rust::builds::output_env(&cwd, |key| {
+            block.env.get(key).map(std::ffi::OsString::from)
+        }));
     }
 }
 

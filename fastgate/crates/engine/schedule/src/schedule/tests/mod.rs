@@ -173,6 +173,27 @@ fn busy_cpus_outside_fastgate_past_the_reserve_shrink_the_threads() {
     );
 }
 
+/// The end of a service asks for none, so that it gives back memory on a busy machine.
+#[test]
+fn what_needs_no_thread_starts_when_all_are_taken() {
+    let mut m = machine();
+    m.busy_threads = 32.0;
+    let mut held = live(suite("x", "p", 0), 24);
+    let mut end = ticket("a", "p", Class::Edit, (0, 1), 1, 0);
+    end.cap.threads = Some(8);
+    held.lease.ticket.cap = end.cap;
+    let p = run(&m, &[held], vec![end, edit("e", "q", 0)]);
+    assert_eq!(granted(&p), vec![("a".into(), 0)]);
+    assert!(matches!(
+        reason(&p, "e"),
+        Reason::Threads {
+            need: 1,
+            free: 0,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn saturated_outside_cpu_holds_both_edits_and_suites() {
     let mut m = machine();

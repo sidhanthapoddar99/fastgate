@@ -58,12 +58,6 @@ pub(super) fn steps<'a>(
     steps
 }
 
-/// What the `steps` say they make.
-pub(super) fn made(steps: &[(&str, &Step)]) -> Vec<Pattern> {
-    let outputs = steps.iter().flat_map(|(_, step)| &step.outputs);
-    outputs.map(placed).collect()
-}
-
 /// What the units of the boundaries [`beside`] those of `target` make in their steps and builds.
 pub(super) fn made_beside(loaded: &Loaded, target: &str) -> Vec<Pattern> {
     let others = beside(&loaded.project, &loaded.compiled, target);
@@ -74,13 +68,13 @@ pub(super) fn made_beside(loaded: &Loaded, target: &str) -> Vec<Pattern> {
     };
     let runs = loaded.config.runs.iter();
     let runs = runs.filter(|(name, _)| !others.is_empty() && there(name));
-    let made = |run: &Run| {
+    let made = |(name, run): (&String, &Run)| {
         [
             Beside::runner(&run.kind).made,
-            made(&steps(&loaded.config, &[], run)),
+            loaded.config.made_patterns(name, &[]),
         ]
     };
-    runs.flat_map(|(_, run)| made(run)).flatten().collect()
+    runs.flat_map(made).flatten().collect()
 }
 
 /// Whether a step that runs before `run` does not say what it reads.

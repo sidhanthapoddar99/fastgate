@@ -7,7 +7,7 @@
 
 mod trees;
 
-use crate::common::{Sample, code, fixture, git, product_version, write};
+use crate::common::{Sample, code, fixture, git, product_version, write, write_script};
 use fastgate_workspace::config::keys::gate::GateRung;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
 use std::fs;
@@ -75,7 +75,8 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
         }
         gate_rungs_can_pass(name, &loaded);
 
-        let tools = tool_env();
+        let programs = tempfile::tempdir().unwrap();
+        let tools = tool_env(programs.path());
         let tools: Vec<(&str, &str)> = tools.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let (doc, out) = sample.json_env(&["check"], &tools);
         assert_eq!(code(&out), 0, "{name}: {doc:#}");
@@ -161,8 +162,15 @@ fn gate_rungs_can_pass(name: &str, loaded: &Loaded) {
 }
 
 /// The account's own Cargo and rustup homes, and this build's toolchain, so the check can ask Cargo
-/// for the packages. The fixture's own home has no toolchain.
-fn tool_env() -> Vec<(&'static str, String)> {
+/// for the packages. The fixture's own home has no toolchain. The folder `programs` gets the one
+/// that a template's service needs and this machine can lack.
+fn tool_env(programs: &Path) -> Vec<(&'static str, String)> {
+    write_script(&programs.join("sqlx"), "#!/bin/sh\n");
+    let mut search = vec![programs.to_owned()];
+    search.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let search = std::env::join_paths(search).expect("a search path");
     let homes = fixture::tool_homes().into_iter();
     let mut env: Vec<_> = homes
         .map(|(key, home)| (key, home.into_string().expect("a UTF-8 tool home")))
@@ -170,6 +178,7 @@ fn tool_env() -> Vec<(&'static str, String)> {
     if let Ok(toolchain) = std::env::var("RUSTUP_TOOLCHAIN") {
         env.push(("RUSTUP_TOOLCHAIN", toolchain));
     }
+    env.push(("PATH", search.into_string().expect("a UTF-8 search path")));
     env
 }
 

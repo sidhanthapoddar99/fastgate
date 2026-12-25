@@ -6,19 +6,19 @@ use fastgate_workspace::select::SelectionKind;
 
 /// One warning for each group of such targets.
 pub(super) fn warnings(loaded: &Loaded) -> Vec<Diagnostic> {
-    let mut groups: Vec<(&Run, Vec<&str>)> = Vec::new();
+    let mut groups: Vec<(&str, &Run, Vec<&str>)> = Vec::new();
     for (name, run) in &loaded.config.runs {
         match groups
             .iter_mut()
-            .find(|(first, _)| same(loaded, first, run))
+            .find(|(first_name, first, _)| same(loaded, (first_name, first), (name, run)))
         {
-            Some((_, names)) => names.push(name),
-            None => groups.push((run, vec![name])),
+            Some((_, _, names)) => names.push(name),
+            None => groups.push((name, run, vec![name])),
         }
     }
     groups
         .into_iter()
-        .filter_map(|(_, mut names)| {
+        .filter_map(|(_, _, mut names)| {
             // The one that most runs take stays, so it can stand for the others.
             names.sort_by_key(|name| match loaded.config.model.targets[*name].selection {
                 _ if parent(loaded, name).is_some() => 0,
@@ -33,13 +33,17 @@ pub(super) fn warnings(loaded: &Loaded) -> Vec<Diagnostic> {
 
 /// Whether two targets do the same work. How long each may take decides nothing about which tests
 /// run, but another thread count can be why there are two.
-fn same(loaded: &Loaded, one: &Run, other: &Run) -> bool {
+fn same(loaded: &Loaded, (one_name, one): (&str, &Run), (other_name, other): (&str, &Run)) -> bool {
     let folder = |run: &Run| run.cwd.clone().unwrap_or_else(|| loaded.root.clone());
     one.kind == other.kind
         && folder(one) == folder(other)
         && one.wrap == other.wrap
         && one.env == other.env
-        && one.needs == other.needs
+        && loaded.config.prerequisite_names(one_name)
+            == loaded.config.prerequisite_names(other_name)
+        && one.resources == other.resources
+        && one.resource_env == other.resource_env
+        && one.requests == other.requests
         && one.settings == other.settings
         && one.skips == other.skips
 }

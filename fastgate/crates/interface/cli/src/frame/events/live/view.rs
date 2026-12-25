@@ -222,6 +222,7 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
     let notes = notes.filter_map(|line| line.trim().strip_prefix("= ").map(str::to_owned));
     let mut tail: Vec<(String, String)> = notes
         .chain(crate::runview::skip_list::lines(doc))
+        .chain(crate::runview::untested::lines(doc))
         .filter_map(|line| {
             let (label, text) = line.split_once(": ")?;
             Some((label.to_owned(), text.to_owned()))

@@ -9,10 +9,11 @@ use super::around::{self, Beside};
 use super::behind::Behind;
 use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, followed, reach};
-use super::settings::Place;
+use super::settings::{LeftOut, Place, Seen};
 use super::words::Named;
 use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
+use fastgate_base::parallel::along;
 use fastgate_cache::{
     Unkeyable,
     declared::{self, Around, Derived, Elsewhere, Listing, RunInputs, Sees, Which},
@@ -393,7 +394,8 @@ impl Reader<'_> {
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&loaded.config, above, run);
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-        let asked = asked_from(cwd, &loaded.root, !steps.is_empty())?;
+        let prepared = loaded.config.has_prerequisites_with_above(target, above);
+        let asked = asked_from(cwd, &loaded.root, prepared)?;
         let from = (cwd, asked);
         let check = self.checked.get(target);
         let draft = self.draft((target, check.is_some()), !steps.is_empty())?;
@@ -454,6 +456,10 @@ impl Reader<'_> {
             unasked: &*asks.unasked,
         });
         let elsewhere: Vec<Elsewhere<'_>> = steps_elsewhere.chain(before).collect();
+        let (inputs, settings) = match check {
+            Some(check) => (check.inputs.clone(), Default::default()),
+            None => self.with_settings(target, from, &own, listing)?,
+        };
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
             folders,
@@ -466,12 +472,7 @@ impl Reader<'_> {
             warning,
             whole_reach,
             tests_from,
-        } = match check {
-            Some(check) => check.inputs.clone(),
-            None => self
-                .derived(target, from, &own, listing)?
-                .unwrap_or_default(),
-        };
+        } = inputs;
         let mut facts: Facts = facts.into_iter().map(Into::into).collect();
         let leads_back = own.leads_back;
         facts.extend(own.fact.map(|digest| (inside::FACT.to_owned(), digest)));
@@ -489,7 +490,8 @@ impl Reader<'_> {
             &mut facts,
             &mut beside,
         )?;
-        self.count_settings(target, listing.files(), (&mut files, &mut facts));
+        files.extend(settings.0);
+        facts.extend(settings.1.into_iter().map(Into::into));
         let (behind, hidden) = self.behind_services(&run.resources, listing)?;
         if let Some(branch) = behind.git() {
             let state = fastgate_base::hex::encode(listing.git_state(branch)?);
@@ -520,6 +522,9 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
+        if let Some(why) = super::behind::forgotten(loaded, target, &reach.words) {
+            return Err(Unkeyable::keyless(why));
+        }
         facts.extend(ignore_rules(loaded));
         let data_note = reach.data_note();
         // What the commands that start in the target's own context reached: its own, its hooks'
@@ -679,21 +684,30 @@ impl Reader<'_> {
         Ok(facts)
     }
 
-    /// Counts the settings of a test tool that its boundary leaves out. A lint or a type check has
-    /// none here, because it says itself which settings it reads.
-    fn count_settings(
+    /// What the language says of the target, with the settings of its test tool that its boundary
+    /// leaves out: the files that count, and the facts. The language waits for the tool, and the
+    /// settings can be hundreds of files, so both go on at once. A lint or a type check does not come
+    /// here, because it says itself which settings it reads.
+    fn with_settings(
         &self,
         target: &str,
-        listed: &Files,
-        (files, facts): (&mut Vec<PathBuf>, &mut Vec<(String, String)>),
-    ) {
-        let project = (self.loaded, &*self.repo.prefix);
-        let check = self.checked.contains_key(target);
-        let place = Place::of(self.languages, project, target);
-        if let Some(place) = place.filter(|_| !check) {
-            files.extend(place.counted(listed, &Path::is_file));
-            facts.extend(place.unopened(listed).into_iter().map(Into::into));
-        }
+        from: (&Path, &Path),
+        own: &Own,
+        listing: &Listing<'_>,
+    ) -> Result<(PassInputs, LeftOut), Unkeyable> {
+        let place = Place::of(self.languages, (self.loaded, &self.repo.prefix), target);
+        let place = place.filter(Place::has_tool);
+        let settings = || {
+            let (files, texts) = (&**listing.files(), &self.sources.texts);
+            let left_out = |place: &Place<'_>| place.left_out(&Seen { files, texts });
+            place.as_ref().map(left_out).unwrap_or_default()
+        };
+        let derived = || self.derived(target, from, own, listing);
+        let (derived, settings) = match place.is_some() {
+            true => along(derived, settings),
+            false => (derived(), settings()),
+        };
+        Ok((derived?.unwrap_or_default(), settings))
     }
 
     /// The scripts behind the commands of `services` and of those that they depend on, and what a
@@ -1106,5 +1120,43 @@ fn widened<'a>(
         listing.reaching_all(&loaded.project, target, until())
     } else {
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asked_from;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use std::fs;
+
+    #[test]
+    fn a_target_with_a_recipe_is_prepared_for_missing_root() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write");
+        };
+        write(".fastgate/fastgate.yaml", "");
+        write(".fastgate/recipes/gen.yaml", "run: ['true']\nreads: []\n");
+        write(
+            ".fastgate/boundaries/app.yaml",
+            "paths: ['app/**']\ncustom:\n  \
+             t: { type: test, root: dist/app, recipes: [gen], run: ['true'], reads: [] }\n  \
+             plain: { type: test, root: dist/app, run: ['true'], reads: [] }\n",
+        );
+        write("app/code", "");
+        let options = LoadOptions::files_only(Find::Upward(dir.path().to_path_buf()));
+        let loaded = load(&options).expect("config loads");
+        let missing = dir.path().join("dist/app");
+        let prepared = loaded.config.has_prerequisites_with_above("app.t", &[]);
+        assert!(prepared);
+        assert_eq!(
+            asked_from(&missing, dir.path(), prepared).unwrap(),
+            dir.path()
+        );
+        let plain = loaded.config.has_prerequisites_with_above("app.plain", &[]);
+        assert!(!plain);
+        assert!(asked_from(&missing, dir.path(), plain).is_err());
     }
 }

@@ -93,19 +93,21 @@ fn one(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Custom>) -> Out {
 
 /// Without `reads` nobody knows what the command opens, so no earlier pass counts.
 fn inputs(out: &mut Out, lane: &Lane<'_>, at: &Sourced<Custom>) {
+    let wide = lane.boundary().reads.iter().flatten();
+    out.list(&["looks"], &at.value.looks);
     let Some(own) = &at.value.reads else {
         // With `reuse: false` it runs every time anyway, and `reads` would not end that.
         if !out.has(&["cache-inputs"]) {
             out.word(&["says-reads"], &place(at), false);
         }
         out.word(&["cache-inputs"], &place(at), "never");
+        let reads: Vec<_> = wide.cloned().collect();
+        out.list(&["reads"], &reads);
         return;
     };
     out.word(&["says-reads"], &place(at), true);
-    let wide = lane.boundary().reads.iter().flatten();
     let reads = wide.chain(own);
     out.list(&["reads"], &reads.cloned().collect::<Vec<_>>());
-    out.list(&["looks"], &at.value.looks);
 }
 
 /// The fault of a word with a name that a service gives.

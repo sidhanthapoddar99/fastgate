@@ -150,7 +150,7 @@ const MEMORY_PATTERN: &str = r"^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(Ki
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Limits {
-    /// A positive binary size such as 512MiB. Defaults to 1GiB.
+    /// A positive binary size such as 512MiB. Defaults to 3GiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
@@ -164,6 +164,28 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
     match parse(text, Unit::Memory).ok()? {
         Amount::Count(bytes) if bytes > 0 => Some(bytes),
         _ => None,
+    }
+}
+
+impl crate::config::keys::project::ProjectFile {
+    /// `names` and every service reached through `service.depends_on`, each once.
+    pub fn service_closure<'a>(
+        &'a self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> std::collections::BTreeSet<&'a str> {
+        let mut found = std::collections::BTreeSet::new();
+        let mut open: Vec<&str> = names.into_iter().collect();
+        while let Some(name) = open.pop() {
+            let Some((key, at)) = self.resource.get_key_value(name) else {
+                continue;
+            };
+            if found.insert(key.as_str())
+                && let Some(service) = &at.value.service
+            {
+                open.extend(service.depends_on.iter().map(|dep| dep.value.as_str()));
+            }
+        }
+        found
     }
 }
 
@@ -195,10 +217,22 @@ impl crate::config::Loaded {
         Err("this launch is not yet supported")
     }
 
-    /// Whether `run` uses a service that other targets of a run use too.
+    /// Every service in `names`, together with every service reached through `depends-on`.
+    pub fn resource_closure(&self, names: &[String]) -> Vec<String> {
+        self.project
+            .service_closure(names.iter().map(String::as_str))
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Whether `run` uses a service (directly or via `depends-on`) that other targets of a run use
+    /// too.
     pub fn borrows_shared(&self, run: &crate::config::Run) -> bool {
-        let shared = |name: &String| self.project.resource[name].value.share == Share::Run;
-        run.resources.iter().any(shared)
+        self.project
+            .service_closure(run.resources.iter().map(String::as_str))
+            .into_iter()
+            .any(|name| self.project.resource[name].value.share == Share::Run)
     }
 
     /// What the service `name` is charged: the machine's `container-memory`, or fastgate's own
@@ -227,5 +261,49 @@ impl crate::config::Loaded {
                 )
             })
             .and_then(|text| memory(&text))
+    }
+}
+
+#[cfg(test)]
+mod closure_tests {
+    use crate::config::{Find, LoadOptions, load};
+
+    /// Row 12: a per-worker (`refresh: each-test`) service that `depends-on` a shared service
+    /// still causes `borrows_shared` to return `true` and `resource_closure` to include both.
+    #[test]
+    fn a_service_depending_on_a_shared_service_borrows_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+        put(
+            ".fastgate/resources/svc.yaml",
+            "services:\n  \
+             shared_db:\n    run: ['true']\n    cleanup: ['true']\n    reads: []\n  \
+             worker_api:\n    depends-on: [shared_db]\n    run: ['true']\n    cleanup: ['true']\n    \
+             reads: []\n    refresh:\n      run: ['true']\n      cleanup: ['true']\n",
+        );
+        put(
+            ".fastgate/boundaries/app.yaml",
+            "paths: ['**']\ncustom:\n  \
+             t:\n    type: test\n    run: ['true']\n    reads: []\n    \
+             resources:\n      - svc.worker_api: { refresh: true }\n",
+        );
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).unwrap();
+        let run = &loaded.config.runs["app.t"];
+        assert!(
+            loaded.borrows_shared(run),
+            "transitive shared_db must count"
+        );
+        let closure = loaded.resource_closure(&run.resources);
+        assert!(closure.iter().any(|s| s == "svc.shared_db"), "{closure:?}");
+        assert!(
+            closure.iter().any(|s| s.starts_with("svc.worker_api")),
+            "{closure:?}"
+        );
     }
 }

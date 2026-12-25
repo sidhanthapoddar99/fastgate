@@ -1,6 +1,9 @@
 //! Which config line makes a target's pass count a file it read: the `reads` of the target, which
 //! counts a file for that one target wherever it lies, also one that Git ignores. The line goes in
 //! the boundary's own file, under the target's keys.
+//!
+//! A file that a recipe makes needs no such line: the target names the recipe in its `recipes`, and
+//! waits for it.
 
 use fastgate_run::verdict_cache::Unclaimed;
 use fastgate_workspace::config::Loaded;
@@ -9,8 +12,9 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-/// The key that counts a file.
+/// The keys that count a file or name a recipe.
 const READS: &str = "reads";
+const RECIPES: &str = "recipes";
 
 /// The `reads` of one target in the project's config.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -38,6 +42,9 @@ pub(super) struct Found {
     /// Whether it is a program that Cargo left for others to start, and that nothing counts.
     pub(super) program: bool,
     pub(super) place: Option<Place>,
+    /// The recipe that makes it, when the target does not name that one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) recipe: Option<String>,
 }
 
 /// The line for one place, and the files it counts, sorted.
@@ -49,6 +56,7 @@ pub(super) struct Line {
     pub(super) file: PathBuf,
     /// The keys that the line goes under.
     pub(super) section: String,
+    /// What the line names: files, or recipes.
     pub(super) paths: Vec<String>,
     /// The key to add there, with its value.
     pub(super) line: String,
@@ -63,18 +71,34 @@ impl Line {
 
 /// Where the line that counts each of `files`, which `target` opened, goes.
 pub(super) fn found(loaded: &Loaded, target: &str, files: &[Unclaimed]) -> Vec<Found> {
+    let table = loaded.spot(target).path;
     let place = Place {
-        table: loaded.spot(target).path,
+        table: table.clone(),
         key: READS,
         name: target.to_owned(),
     };
-    let found = files.iter().map(|file| Found {
-        path: file.path.clone(),
-        own: file.own.clone(),
-        git: if file.listed { "listed" } else { "ignored" },
-        counted_on_linux: file.watched,
-        program: file.program,
-        place: file.own.as_ref().map(|_| place.clone()),
+    let others = loaded.config.recipes.made_by_others(target);
+    let maker = |file: &Unclaimed| Some(others.maker(file.own.as_deref()?)?.to_owned());
+    let waits = || Place {
+        table: table.clone(),
+        key: RECIPES,
+        name: target.to_owned(),
+    };
+    let found = files.iter().map(|file| {
+        let recipe = maker(file);
+        let place = match &recipe {
+            Some(_) => Some(waits()),
+            None => file.own.as_ref().map(|_| place.clone()),
+        };
+        Found {
+            path: file.path.clone(),
+            own: file.own.clone(),
+            git: if file.listed { "listed" } else { "ignored" },
+            counted_on_linux: file.watched,
+            program: file.program,
+            place,
+            recipe,
+        }
     });
     found.collect()
 }
@@ -84,7 +108,8 @@ pub(super) fn lines(loaded: &Loaded, found: &[Found]) -> Vec<Line> {
     let mut grouped: BTreeMap<&Place, BTreeSet<&str>> = BTreeMap::new();
     for file in found {
         if let (Some(place), Some(own)) = (&file.place, &file.own) {
-            grouped.entry(place).or_default().insert(own);
+            let named = file.recipe.as_deref().unwrap_or(own.as_str());
+            grouped.entry(place).or_default().insert(named);
         }
     }
     let line = |(place, paths): (&Place, BTreeSet<&str>)| {
@@ -92,7 +117,7 @@ pub(super) fn lines(loaded: &Loaded, found: &[Found]) -> Vec<Line> {
         Line {
             file: loaded.spot(&place.name).file,
             section: place.table.clone(),
-            line: format!("{READS}: [{}]", quoted.join(", ")),
+            line: format!("{}: [{}]", place.key, quoted.join(", ")),
             place: place.clone(),
             paths: paths.into_iter().map(str::to_owned).collect(),
         }

@@ -2,63 +2,26 @@
 //! the files that say how they run, such as the `pyproject.toml` of the main folder. The key counts
 //! these files, and the gate asks for a check by the same answer.
 
+mod listed;
+mod texts;
+
 use super::behind::{FOLLOWERS, Look};
-use super::reach::Checkout;
-use crate::language::{Fact, Language, Languages, Setting, Settings};
+use crate::language::{Fact, Language, Languages, Outside, Setting};
 use fastgate_base::parallel::ordered;
 use fastgate_base::path::slashes;
-use fastgate_base::sync::lock;
 use fastgate_base::threads::own_or_one;
-use fastgate_cache::files::Files;
 use fastgate_workspace::boundary::{Scope, Tracking};
 use fastgate_workspace::config::{Loaded, Run, RunKind};
+pub(super) use listed::Seen;
+use listed::{Listed, Searched};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use texts::Own;
+pub(super) use texts::Texts;
 
-/// The files of a checkout, for somebody who looks for a few of them by their names.
-pub(super) trait Listed: Sync {
-    fn root(&self) -> &Path;
-
-    /// The path of every file with a name that `takes` accepts, from the checkout's top. Every
-    /// target of one `tool` asks the same, so the list is searched once for all of them.
-    fn named(&self, tool: &'static str, takes: &dyn Fn(&str) -> bool) -> Arc<[String]>;
-}
-
-impl Listed for Files {
-    fn root(&self) -> &Path {
-        self.root()
-    }
-
-    fn named(&self, tool: &'static str, takes: &dyn Fn(&str) -> bool) -> Arc<[String]> {
-        self.named(tool, takes)
-    }
-}
-
-/// A look outside a run, with what each tool found in it.
-struct Searched<'a> {
-    checkout: &'a dyn Checkout,
-    found: Mutex<BTreeMap<&'static str, Arc<[String]>>>,
-}
-
-impl Listed for Searched<'_> {
-    fn root(&self) -> &Path {
-        self.checkout.root()
-    }
-
-    fn named(&self, tool: &'static str, takes: &dyn Fn(&str) -> bool) -> Arc<[String]> {
-        let name = |path: &Path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(takes)
-        };
-        let search = || {
-            let own = self.checkout.paths().filter(|path| name(path));
-            own.filter_map(slashes).collect()
-        };
-        Arc::clone(lock(&self.found).entry(tool).or_insert_with(search))
-    }
-}
+/// The settings that a boundary leaves out: the files that count by their content, and the facts of
+/// those that nobody opens.
+pub(super) type LeftOut = (BTreeSet<PathBuf>, Vec<Fact>);
 
 /// Where the tool of one target looks for its settings. Every path is from the checkout's top.
 pub(super) struct Place<'a> {
@@ -91,6 +54,11 @@ impl<'a> Place<'a> {
             project,
             scope: Scope::new(&loaded.project, target).ok()?,
         })
+    }
+
+    /// Whether a tool takes its settings from here. A compiler says itself what it read.
+    pub(super) fn has_tool(&self) -> bool {
+        self.tool.is_some()
     }
 
     /// Whether an edit of the file at `path`, which the boundary leaves out, asks for the target.
@@ -133,8 +101,13 @@ impl<'a> Place<'a> {
         own.cloned().collect()
     }
 
+    /// What counts for a run beside the boundary.
+    pub(super) fn left_out(&self, files: &dyn Listed) -> LeftOut {
+        (self.counted(files, &BTreeSet::new()), self.unopened(files))
+    }
+
     /// The settings that nobody opens, each with its size and time.
-    pub(super) fn unopened(&self, files: &dyn Listed) -> Vec<Fact> {
+    fn unopened(&self, files: &dyn Listed) -> Vec<Fact> {
         let mut own = self.above(files, Setting::Unopened);
         own.retain(|path| !self.holds(Path::new(path)));
         let fact = |path: String| Fact::unopened(path.clone(), &files.root().join(path));
@@ -142,24 +115,25 @@ impl<'a> Place<'a> {
     }
 
     /// The whole path of each file outside the boundary whose content the key counts here: every
-    /// setting that the tool reads, and the files that its settings name. `there` says which files
-    /// exist.
-    pub(super) fn counted(
-        &self,
-        files: &dyn Listed,
-        there: &dyn Fn(&Path) -> bool,
-    ) -> BTreeSet<PathBuf> {
-        let top = files.root();
-        let own = self.above(files, Setting::Read);
-        let settings: BTreeSet<_> = own.iter().map(|path| top.join(path)).collect();
-        let held = |path: &Path| path.strip_prefix(top).is_ok_and(|path| self.holds(path));
-        let mut counted = self.language.led_to(&Settings {
-            files: &settings,
-            cwd: &top.join(&self.cwd),
-            held: &held,
-            there,
+    /// setting that the tool reads, and the files that its settings name. Those of `gone` count
+    /// where they stood.
+    fn counted(&self, files: &dyn Listed, gone: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+        let Some(tool) = self.tool else {
+            return BTreeSet::new();
+        };
+        let (language, cwd) = (self.language, &*self.cwd);
+        let settings = &*self.above(files, Setting::Read);
+        let places = files.places(&Own {
+            language,
+            tool,
+            cwd,
+            settings,
         });
-        counted.extend(settings);
+        let top = files.root();
+        let held = |path: &Path| path.strip_prefix(top).is_ok_and(|path| self.holds(path));
+        let held = &held;
+        let mut counted = language.led_to(&places, &Outside { held, gone });
+        counted.extend(settings.iter().map(|path| top.join(path)));
         // Fastgate opens no file that may hold credentials.
         counted.retain(|path| !held(path) && !fastgate_base::forbidden(path));
         counted
@@ -174,12 +148,8 @@ pub fn moved(
     (loaded, project, look): (&Loaded, &str, &Look),
     changed: &[String],
 ) -> BTreeMap<String, String> {
-    let files = Searched {
-        checkout: look.checkout(),
-        found: Mutex::default(),
-    };
+    let files = Searched::of(look.checkout());
     let whole: BTreeSet<PathBuf> = changed.iter().map(|at| files.root().join(at)).collect();
-    let there = |path: &Path| whole.contains(path) || path.is_file();
     let runs = loaded.config.runs.iter();
     let groups: HashMap<_, _> = runs
         .clone()
@@ -190,7 +160,7 @@ pub fn moved(
         let place = Place::of(languages, (loaded, project), target)?;
         let by_name = changed.iter().find(|path| place.takes(path)).cloned();
         let led = || {
-            let counted = place.counted(&files, &there);
+            let counted = place.counted(&files, &whole);
             let path = counted.iter().find(|path| whole.contains(*path))?;
             slashes(path.strip_prefix(files.root()).ok()?)
         };
@@ -234,10 +204,7 @@ pub fn no_settings<'p>(
     (loaded, look): (&Loaded, &Look),
     mut paths: Vec<&'p str>,
 ) -> Vec<&'p str> {
-    let files = Searched {
-        checkout: look.checkout(),
-        found: Mutex::default(),
-    };
+    let files = Searched::of(look.checkout());
     let mut asked = HashSet::new();
     let places = loaded.config.runs.iter().filter_map(|(target, run)| {
         let new = asked.insert(alike(loaded, (target, run))?);
@@ -248,7 +215,7 @@ pub fn no_settings<'p>(
         if paths.is_empty() {
             break;
         }
-        let counted = place.counted(&files, &Path::is_file);
+        let counted = place.counted(&files, &BTreeSet::new());
         paths.retain(|path| !counted.contains(&files.root().join(path)));
     }
     paths

@@ -2,11 +2,13 @@
 
 use super::At;
 use crate::config::form::facts::{Facts, Globs, Unread};
+use crate::config::form::folders::written;
 use crate::config::form::keys::words::{Text, Texts};
 use crate::config::form::lower::out::placed;
 use crate::config::keys::target::Runner;
 use crate::init::tree::within;
 use crate::select::braces::alternatives;
+use std::collections::BTreeSet;
 
 /// What the tool gets, from its working folder. Empty for all that it finds there.
 pub(crate) enum Files {
@@ -102,7 +104,7 @@ impl Search<'_> {
         self.has(path)
             && self.named(path).is_some()
             && self.at.scope.holds(path)
-            && holds(&self.globs, &self.written, path)
+            && self.globs.holds(path)
     }
 
     fn is_test(&self, facts: &Facts<'_>, path: &str) -> bool {
@@ -146,11 +148,8 @@ impl Search<'_> {
             });
         }
         let asks = |glob: &&Text| folders(std::slice::from_ref(*glob)).is_none();
-        let glob = self
-            .written
-            .iter()
-            .find(asks)
-            .or_else(|| self.written.first());
+        let first = || Some(written(&self.written).next()?.0);
+        let glob = self.written.iter().find(asks).or_else(first);
         if let Some((open, glob)) = open.zip(glob) {
             return Files::Unread(glob.clone(), open);
         }
@@ -181,15 +180,6 @@ fn spelled(at: &Text) -> Texts {
     all
 }
 
-/// A folder in the list means every file below it.
-fn holds(globs: &Globs, written: &[Text], path: &str) -> bool {
-    let folder = |glob: &Text| {
-        let plain = glob.value.trim_end_matches('/');
-        !plain.starts_with('!') && within(path, plain)
-    };
-    globs.holds(path) || written.iter().any(folder)
-}
-
 /// Whether an entry names files, and not only a folder or an ending: `check_*.py`, not `*.py`.
 fn says(glob: &str) -> bool {
     let name = glob.rsplit('/').next().unwrap_or(glob);
@@ -209,7 +199,10 @@ fn folders(written: &[Text]) -> Option<Texts> {
         let folder = if folder == "**" { "" } else { folder };
         (!is_glob(folder)).then(|| placed(glob, folder.to_owned()))
     };
-    written.iter().map(plain).collect()
+    let mut folders: Texts = written.iter().map(plain).collect::<Option<_>>()?;
+    let mut known = BTreeSet::new();
+    folders.retain(|folder| known.insert(folder.value.clone()));
+    Some(folders)
 }
 
 /// `path` as seen from `folder`.
