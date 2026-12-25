@@ -238,7 +238,7 @@ impl Work<'_, '_> {
                     ladder.stage = Some(Stage::Tests);
                 }
                 let outcome = match self.test(ladder.lease, picked, memory) {
-                    Ok(run::GateRun::Done(outcome)) => Ok(outcome),
+                    Ok(run::GateRun::Done(outcome)) => Ok(*outcome),
                     Ok(run::GateRun::ReserveServices) => return Ok(None),
                     Err(failure) => Err(failure),
                 };
@@ -347,7 +347,7 @@ impl Work<'_, '_> {
             let answered = tests.look(self.queue, self.drawn);
             tests.run(self.ctx, (self.queue, ladder.lease), (&answered, looked))
         }) {
-            Ok(run::GateRun::Done(outcome)) => Ok(outcome),
+            Ok(run::GateRun::Done(outcome)) => Ok(*outcome),
             Ok(run::GateRun::ReserveServices) => return None,
             Err(failure) => Err(failure),
         };
@@ -475,7 +475,7 @@ impl Work<'_, '_> {
                 None => (self.answered, self.inputs.mark),
             };
             let outcome = match tests.run(self.ctx, (self.queue, lease), given)? {
-                run::GateRun::Done(outcome) => outcome,
+                run::GateRun::Done(outcome) => *outcome,
                 run::GateRun::ReserveServices => {
                     reserve = true;
                     return Ok(Outcome::new());
@@ -491,7 +491,7 @@ impl Work<'_, '_> {
         if reserve {
             Ok(run::GateRun::ReserveServices)
         } else {
-            Ok(run::GateRun::Done(outcome))
+            Ok(run::GateRun::done(outcome))
         }
     }
 }

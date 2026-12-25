@@ -183,9 +183,15 @@ impl Tests<'_> {
 
 /// Result of running a gate rung under the current lease.
 pub(in crate::commands) enum GateRun {
-    Done(Outcome),
+    Done(Box<Outcome>),
     /// A check that started late needs a service whose memory is not reserved on the current lease.
     ReserveServices,
+}
+
+impl GateRun {
+    pub(in crate::commands) fn done(outcome: Outcome) -> Self {
+        Self::Done(Box::new(outcome))
+    }
 }
 
 impl Tests<'_> {
@@ -203,12 +209,12 @@ impl Tests<'_> {
             };
             let look = || self.look(queue, &BTreeSet::new());
             let again = |answered: Answered| match self.round(ctx, (queue, lease), &answered)? {
-                GateRun::Done(outcome) => Ok(Some(outcome)),
+                GateRun::Done(outcome) => Ok(Some(*outcome)),
                 GateRun::ReserveServices => Ok(None),
             };
             let ctx = coordinator(ctx);
-            return match last_round::after_or(&ctx, outcome, &self.picked.targets, look, again)? {
-                Some(outcome) => Ok(GateRun::Done(outcome)),
+            return match last_round::after_or(&ctx, *outcome, &self.picked.targets, look, again)? {
+                Some(outcome) => Ok(GateRun::done(outcome)),
                 None => Ok(GateRun::ReserveServices),
             };
         }
@@ -222,7 +228,7 @@ impl Tests<'_> {
             })
         };
         if moved.is_empty() {
-            return self.reused(ctx, answered).map(GateRun::Done);
+            return self.reused(ctx, answered).map(GateRun::done);
         }
         let mut answered = answered.clone();
         answered.passes.retain(|name, _| !moved.contains_key(name));
@@ -230,7 +236,7 @@ impl Tests<'_> {
             return Ok(GateRun::ReserveServices);
         };
         let left = answered.left(&self.picked.targets);
-        last_round::ended(&coordinator(ctx), outcome, &left, |_| ()).map(GateRun::Done)
+        last_round::ended(&coordinator(ctx), *outcome, &left, |_| ()).map(GateRun::done)
     }
 
     /// Runs once what `answered` leaves of the rung.
@@ -271,7 +277,7 @@ impl Tests<'_> {
         });
         // A target may have made what a tool waited for.
         self.waited.borrow_mut().reopen();
-        outcome.map(GateRun::Done)
+        outcome.map(GateRun::done)
     }
 
     /// What `answered` leaves of the rung.
