@@ -206,7 +206,7 @@ fn native_runner_passes_hyphenated_sibling_binary_variables() {
 #[cfg(unix)]
 #[test]
 fn a_missing_libtest_witness_is_could_not_run_even_when_the_harness_exits_zero() {
-    let sample = project("");
+    let sample = project("#[test] fn passes() {}");
     let root = sample.dir.path();
     let wrapper = root.join("without-verdict-witness");
     write_script(

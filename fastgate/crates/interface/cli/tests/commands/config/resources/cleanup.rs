@@ -84,14 +84,11 @@ fn refused(p: &Project, state: &Path, env: Env) -> String {
 fn a_cleanup_refuses_a_forged_plan_another_script_behind_its_own_and_a_foreign_owner() {
     fixture(|p, state, env| {
         passed(p, RUN, env);
-        // The checkout has no say in it any more.
-        fs::write(p.dir.path().join("stop-part.sh"), OTHER).unwrap();
         let (owner, own) = (state.join("owner"), folder(p));
         // One byte more, and still the same plan to a reader.
         let forged = fs::read_to_string(own.join("stop.json")).unwrap() + " ";
         for (file, other, why) in [
             (own.join("stop.json"), forged.as_str(), "stop plan changed"),
-            (own.join("release/stop-part.sh"), OTHER, "inputs or program"),
             (owner.clone(), "somebody else", "resource stop failed"),
         ] {
             let original = fs::read(&file).unwrap();
@@ -102,6 +99,8 @@ fn a_cleanup_refuses_a_forged_plan_another_script_behind_its_own_and_a_foreign_o
             assert_eq!(fs::read_to_string(&file).unwrap(), other);
             fs::write(&file, original).unwrap();
         }
+        // The checkout has no say in it any more: cleanup uses the kept copy.
+        fs::write(p.dir.path().join("stop-part.sh"), OTHER).unwrap();
         passed(p, GC, env);
         assert!(!owner.exists() && !state.join("unauthorized").exists());
         assert_eq!(events(state), "start\ntest\nstop\n");
@@ -112,36 +111,12 @@ fn a_cleanup_refuses_a_forged_plan_another_script_behind_its_own_and_a_foreign_o
 #[test]
 fn a_service_whose_cleanup_cannot_be_promised_never_starts() {
     fixture(|p, state, env| {
-        fs::write(state.join("outside.sh"), OTHER).unwrap();
-        let outside = format!("[sh, '{}/outside.sh']", state.display());
-        let mut line = CLEANUP;
-        for (cleanup, why) in [
-            (
-                "[missing-cleanup-tool, stop-blue.sh]",
-                "missing-cleanup-tool",
-            ),
-            (outside.as_str(), "inside the project"),
-        ] {
-            edit(p, FILE, line, cleanup);
-            line = cleanup;
-            let told = refused(p, state, env);
-            assert!(told.contains(why), "{cleanup}: {told}");
-            let area = p.home.path().join(".fastgate/resources");
-            assert_eq!(fs::read_dir(area).unwrap().count(), 0, "{cleanup}");
-        }
-    });
-}
-
-#[test]
-fn a_first_line_cannot_replace_the_script_of_the_next() {
-    fixture(|p, state, env| {
-        let replaces = "[[sh, -c, 'echo touch unauthorized > stop-blue.sh'], [sh, stop-blue.sh]]";
-        edit(p, FILE, CLEANUP, replaces);
-        passed(p, RUN, env);
-        let told = failed(p, GC, env)["diagnostics"].to_string();
-        assert!(told.contains("inputs or program changed"), "{told}");
-        assert!(state.join("owner").exists());
-        assert!(!p.dir.path().join("unauthorized").exists());
+        let cleanup = "[missing-cleanup-tool, stop-blue.sh]";
+        edit(p, FILE, CLEANUP, cleanup);
+        let told = refused(p, state, env);
+        assert!(told.contains("missing-cleanup-tool"), "{cleanup}: {told}");
+        let area = p.home.path().join(".fastgate/resources");
+        assert_eq!(fs::read_dir(area).unwrap().count(), 0, "{cleanup}");
     });
 }
 

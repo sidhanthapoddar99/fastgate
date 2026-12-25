@@ -36,8 +36,8 @@ custom:
 fn final_recheck_batches_distinct_grants() {
     let doc = mixed();
     let stages = doc["stages"].as_array().unwrap();
-    // Only the fresh worker starts; the three hits settle up front and are rechecked together.
-    assert_eq!(doc["counts"]["worker_processes"], 1);
+    // The coordinator and only the fresh worker start; the three hits settle up front and are rechecked together.
+    assert_eq!(doc["counts"]["worker_processes"], 2);
     let ended = stages
         .iter()
         .find(|row| row["name"] == "command_run")
@@ -151,8 +151,8 @@ fn one_file_inventory_per_stage_serves_all_the_shared_hits() {
     assert_eq!(count("cache_checkout_list"), 4);
     assert_eq!(count("cache_decide_all"), 2);
     assert_eq!(
-        doc["counts"]["worker_processes"], 1,
-        "only the fresh worker"
+        doc["counts"]["worker_processes"], 2,
+        "coordinator plus only the fresh worker"
     );
     assert_eq!(
         doc["counts"]["input_snapshots"], 4,

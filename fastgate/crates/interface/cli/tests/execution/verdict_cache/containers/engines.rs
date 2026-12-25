@@ -60,7 +60,7 @@ fn a_target_that_names_its_engine_keeps_its_pass_without_docker() {
             write_script(&bin.path().join(name), &script);
         }
         let shell = format!("['sh', '-c', '{engine} run db:1 && sh note']");
-        let command = CUSTOM.replace("['sh', 'note']", &shell);
+        let command = CUSTOM.replace("[sh, note]", &shell);
         let project = Project::custom(&format!("{command}    container-images: ['db:1']\n"));
         kept(&project, &format!("{}:{SYSTEM}", bin.path().display()));
     }

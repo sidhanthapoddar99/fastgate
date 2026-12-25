@@ -231,7 +231,7 @@ fn an_inherited_value_that_the_targets_own_env_hides_keeps_the_pass() {
         let command = command.env("VARIANT", inherited);
         passed(
             command
-                .args(["run", "--cache", "--json", "t"])
+                .args(["run", "--cache", "--json", CHECK])
                 .output()
                 .unwrap(),
         )
@@ -240,7 +240,7 @@ fn an_inherited_value_that_the_targets_own_env_hides_keeps_the_pass() {
     let before = f.count();
     let report = run("second");
     assert_eq!(f.count(), before, "{report}");
-    assert_reused(&report, &["t"]);
+    assert_reused(&report, &[CHECK]);
 }
 
 #[test]

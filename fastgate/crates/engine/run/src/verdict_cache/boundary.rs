@@ -28,7 +28,7 @@ use fastgate_workspace::config::{Loaded, Reuse, RunKind};
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A loaded layer can supply several targets. Verify the exact bytes
 /// parsed by the loader once, sharing the answer across snapshot workers.
@@ -240,8 +240,18 @@ impl Run<'_> {
         let whole = start.inputs().whole();
         let reach = self.watch_reach(target, pending);
         let root = start.files.root();
-        let watch = Watch::plan(root, whole.uncovered(), &start.outputs, &reach);
+        let makes = Arc::new(self.step_makes(target));
+        let watch = Watch::plan(root, whole.uncovered(), (&start.outputs, makes), &reach);
         pending.watch = watch;
+    }
+
+    /// Whether a recipe before `target` says that it makes the file at an absolute path.
+    pub(super) fn step_makes(&self, target: &str) -> impl Fn(&Path) -> bool + use<> {
+        let config = &self.loaded.config;
+        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+        let made = config.made_patterns(target, above);
+        let makes = fastgate_cache::declared::maker(&self.loaded.root, &made).ok();
+        move |path| makes.as_ref().is_some_and(|makes| makes(path))
     }
 
     fn watch_reach(&self, target: &str, pending: &Pending) -> watch::Reach {

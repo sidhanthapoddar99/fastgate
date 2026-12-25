@@ -357,12 +357,6 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "app.fail.parallel",
-          "value": "false",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
           "key": "app.fail.reads",
           "value": "[]",
           "source": ".fastgate/boundaries/app.yaml:4:84",
@@ -399,20 +393,8 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "app.parallel",
-          "value": "true",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
           "key": "app.pass.limit",
           "value": "60m",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
-          "key": "app.pass.parallel",
-          "value": "false",
           "source": "built-in default",
           "overrides": 0
         },

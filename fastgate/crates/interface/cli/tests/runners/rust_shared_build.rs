@@ -158,6 +158,7 @@ fn a_run_and_a_gate_name_what_set_their_end() {
         let file = format!("{name}/src/lib.rs");
         checkout.sample.write(&file, "#[test]\nfn edited() {}\n");
     }
+    std::fs::remove_file(checkout.sample.dir.path().join("made")).expect("remove recipe output");
     said(&stdout(&checkout.ran(&["gate", "--test-all"])));
     // The grant of a gate is older than its tests, and still they say what they waited for.
     let kept = checkout.kept();

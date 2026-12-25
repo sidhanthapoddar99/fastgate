@@ -29,7 +29,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 /// A name that stands for any file of a folder: a glob that matches it there names all of them.
-const ANY: &str = "\u{1}";
+pub const ANY: &str = "\u{1}";
 
 /// Why a path is an output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -19,7 +19,7 @@ fn planned(root: &Path, uncovered: &[&str], outputs: &Arc<Outputs>) -> Watch {
         prefix: PathBuf::new(),
         scope: None,
     };
-    Watch::plan(root, &uncovered, outputs, &everything)
+    Watch::plan(root, &uncovered, (outputs, Arc::new(|_| false)), &everything)
 }
 
 /// The real path of a new folder, as a checkout's top is.
@@ -130,7 +130,12 @@ mod plans {
         let plan = |target: &str| {
             let reach = Reach::of(&loaded, "proj/", target);
             let none = outputs(Path::new("/top"), &[], &[]);
-            match Watch::plan(Path::new("/top"), &uncovered, &none, &reach) {
+            match Watch::plan(
+                Path::new("/top"),
+                &uncovered,
+                (&none, std::sync::Arc::new(|_| false)),
+                &reach,
+            ) {
                 Watch::Planned(plan) => plan.entries,
                 _ => Vec::new(),
             }

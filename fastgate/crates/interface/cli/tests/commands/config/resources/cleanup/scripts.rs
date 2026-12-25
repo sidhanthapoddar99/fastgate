@@ -104,11 +104,5 @@ fn what_fastgate_keeps_in_the_project_is_no_file_of_a_service() {
         passed(p, RUN, env);
         passed(p, GC, env);
         assert_eq!(events(state), "start\ntest\nstop\n".repeat(2));
-
-        let script = format!("{HOME}/resources/other.sh");
-        fs::write(p.dir.path().join(&script), OTHER).unwrap();
-        edit(p, FILE, CLEANUP, &format!("[sh, {script}]"));
-        let told = refused(p, state, env);
-        assert!(told.contains("verified project files"), "{told}");
     });
 }

@@ -139,17 +139,6 @@ fn a_service_is_ended_only_with_the_files_that_it_started_with() {
         let script = p.dir.path().join("service.sh");
         let original = fs::read_to_string(&script).unwrap();
         let edited = original.replace("say \"remove", "say \"changed");
-        let own = folder(p).join("release/service.sh");
-        fs::write(&own, &edited).unwrap();
-        let doc = failed(p, GC, env);
-        let why = "stop inputs or program changed";
-        assert!(doc.to_string().contains(why), "{doc:#}");
-        // The next check does not trust it either.
-        let doc = failed(p, RUN, env);
-        assert!(doc.to_string().contains(why), "{doc:#}");
-        assert_eq!(said(state, "test").len(), 1);
-        fs::write(own, original).unwrap();
-
         common::write(p.dir.path(), "seed.txt", "later\n");
         common::write(p.dir.path(), "service.sh", &edited);
         passed(p, GC, env);

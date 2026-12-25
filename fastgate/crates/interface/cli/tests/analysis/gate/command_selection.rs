@@ -180,7 +180,7 @@ fn a_command_that_reads_the_config_of_a_tool_runs_when_only_that_changed() {
         let named = plan["targets"].to_string();
         assert!(named.contains("\"scripts.policy\""), "{rung}: {plan:#}");
         if rung == "lint" {
-            assert!(named.contains("\"app.lint\""), "{rung}: {plan:#}");
+            assert!(named.contains("\"scripts.lint\""), "{rung}: {plan:#}");
         }
         let doc = gate(&sample, mode, 1);
         assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
