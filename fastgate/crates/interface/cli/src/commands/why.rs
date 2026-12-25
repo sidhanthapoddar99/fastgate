@@ -89,13 +89,7 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
         None => {
             let opened = crate::commands::queue::project::Checkout::new(&loaded.root);
             let changed = m.get_one::<String>("changed").map(String::as_str);
-            let pick = runview::choose(
-                &loaded,
-                &opened,
-                changed,
-                crate::selection::unseen::Sight::ReadOnly,
-            )?;
-            explain::Selection::from_pick(&pick, name).map(|selection| explain::Target {
+            current_selection(&loaded, &opened, name, changed)?.map(|selection| explain::Target {
                 selection,
                 execution: None,
                 cache: latest_cache(&loaded, name),
@@ -121,6 +115,55 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("run_id", run)
         .field("explanation", target)
         .diagnostics(warnings))
+}
+
+/// Explains why `name` is selected or left out now, on its own rung, so a project without any
+/// default test target still answers for its checks.
+fn current_selection(
+    loaded: &fastgate_workspace::config::Loaded,
+    opened: &crate::commands::queue::project::Checkout,
+    name: &str,
+    changed: Option<&str>,
+) -> Result<Option<explain::Selection>, Failure> {
+    let Some(target) = loaded.config.model.targets.get(name) else {
+        return Ok(None);
+    };
+    if let Some(reference) = changed {
+        let made = crate::commands::plan::changed(
+            loaded,
+            reference,
+            target.rung,
+            opened.repo()?,
+            (None, crate::selection::unseen::Sight::ReadOnly),
+        )?;
+        let pick = runview::from_changed(loaded, made);
+        return Ok(explain::Selection::from_pick(&pick, name));
+    }
+    use fastgate_workspace::select::{Reason, SelectionKind, Why};
+    let selection = match target.selection {
+        SelectionKind::Default => {
+            let reason = Reason {
+                path: None,
+                why: Why::FullRun,
+            };
+            explain::Selection {
+                selected: true,
+                because: crate::selection::text::reason(&reason),
+                reasons: vec![crate::selection::json::reason(&reason)],
+            }
+        }
+        SelectionKind::Affected => explain::Selection {
+            selected: false,
+            because: "`when: change`: runs only when changes reach it".into(),
+            reasons: Vec::new(),
+        },
+        SelectionKind::OptIn => explain::Selection {
+            selected: false,
+            because: "`when: asked`: runs only by name or with `fastgate run --all`".into(),
+            reasons: Vec::new(),
+        },
+    };
+    Ok(Some(selection))
 }
 
 fn resolve_why_target(

@@ -322,3 +322,34 @@ fn a_protected_name_among_the_ignored_files_is_only_counted() {
         "{told}"
     );
 }
+
+#[test]
+fn why_answers_in_a_project_without_any_test() {
+    let sample = Sample::new();
+    sample.write("scripts/check.sh", "echo ok\n");
+    sample.config(&[
+        ("fastgate.yaml", "checks: { reuse: true }\n"),
+        (
+            "boundaries/repo.yaml",
+            "paths: [scripts/**]\ncustom:\n  links:\n    type: check\n    run: [sh, scripts/check.sh]\n    reads: []\n",
+        ),
+    ]);
+    commit(sample.dir.path(), "check only");
+
+    let (doc, out) = sample.json(&["why", "repo.links"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(doc["target"], "repo.links", "{doc:#}");
+    assert_eq!(doc["explanation"]["selection"]["selected"], true, "{doc:#}");
+
+    let (doc, out) = sample.json(&["why", "repo.links", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(
+        doc["explanation"]["selection"]["selected"], false,
+        "{doc:#}"
+    );
+
+    sample.write("scripts/check.sh", "echo edited\n");
+    let (doc, out) = sample.json(&["why", "repo.links", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(doc["explanation"]["selection"]["selected"], true, "{doc:#}");
+}
