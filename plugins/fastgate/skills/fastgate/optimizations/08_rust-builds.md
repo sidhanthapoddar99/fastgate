@@ -1,0 +1,81 @@
+# Rust: one build, and only the crates that an edit reaches
+
+Most of a Rust run is building. Two traps cost it twice: settings that make another build of the same code, and settings that make fastgate run all crates.
+
+## Every difference in settings is another build
+
+```yaml
+# slow .fastgate/boundaries/crates.yaml
+paths: [crates/**, Cargo.toml, Cargo.lock]
+language: rust
+test:
+  unit: {}
+  api:
+    packages: [api]
+    features: [test-util]
+  store:
+    packages: [store]
+    features: [test-util, fixtures]
+```
+
+Three groups, and three builds: Cargo compiles a package again for each set of features, and with it all packages that use it.
+
+```yaml
+# .fastgate/boundaries/crates.yaml
+paths: [crates/**, Cargo.toml, Cargo.lock]
+language: rust
+test:
+  unit: {}
+```
+
+For this, turn the features on where the tests are, in the package itself, so that no config needs them:
+
+```toml
+# crates/api/Cargo.toml
+[dev-dependencies]
+store = { path = "../store", features = ["test-util"] }
+```
+
+- When a feature must stay out of the plain tests, make one group with all special features and not one for each.
+- `build-type` and `flags` also make a build of their own. Give all groups the same, in `.fastgate/languages/rust.yaml`.
+- `target-dir` switches the shared build folders off, so each worktree compiles the outside packages again. Write it only when something needs the build at a fixed path.
+- A `custom` or a recipe that calls `cargo` builds in a folder of its own and with Cargo's own settings. For another system or other flags use `lint.also` and not a `custom`:
+
+```yaml
+# .fastgate/boundaries/engine.yaml
+paths: [crates/engine/**]
+language: rust
+lint:
+  also:
+    wasm: { platform: wasm32-unknown-unknown }
+```
+
+## Keep `unit` plain
+
+Within a group of Rust tests only the packages run that an edit reaches. That holds for a group without `features`, `programs`, `only` and `except`. So leave the group with most tests plain, and put the few special ones in a group of their own (`03_split-by-what-tests-need.md`).
+
+These start the whole group, whatever they change:
+
+| An edit in | Do |
+|---|---|
+| a file in `reads` of the group | keep test data inside the package that reads it, such as `crates/orders/tests/data/`. It then counts for that package only, and needs no `reads` |
+| a recipe or a service of the group | name them only in the group that needs them |
+| the `Cargo.toml` of the workspace, `Cargo.lock` | nothing. That is right |
+
+## Fewer programs to link
+
+Each file directly in `tests/` is a program of its own, which Cargo links after every edit of the package. Twenty files are twenty programs with the same code in them. One program with modules links once:
+
+```text
+crates/orders/tests/integration/main.rs      mod cancel; mod create; mod refund;
+crates/orders/tests/integration/cancel.rs
+crates/orders/tests/integration/create.rs
+crates/orders/tests/integration/refund.rs
+```
+
+`references/15_test-speed.md` § Rust builds that write less has the settings for `Cargo.toml` that make each program smaller.
+
+## Prove it
+
+- `fastgate analyze run <ID>`: how long was `built`, and for how many groups? A second run after a small edit must build once.
+- Edit one leaf crate, and look at how many tests ran: those of the crate and of the ones that use it.
