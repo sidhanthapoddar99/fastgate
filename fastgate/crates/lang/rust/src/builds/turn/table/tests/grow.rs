@@ -134,6 +134,67 @@ fn no_order_of_a_growing_build_and_larger_cases_leaves_a_case_without_room() {
     }
 }
 
+/// Cases can sleep for minutes, so a build does not wait until they end. It starts with the jobs that
+/// fit beside them, and all that comes free is for its other jobs before anything new starts.
+#[test]
+fn a_build_starts_beside_the_cases_and_gets_its_other_jobs_first() {
+    let mut run = table(4 * JOB + CASE, 8);
+    for _ in 0..3 {
+        assert!(starts(&mut run, "b", case(0)));
+    }
+    assert!(
+        !starts(&mut run.clone(), "a", build(1, 8)),
+        "it cannot grow"
+    );
+    assert_eq!(jobs(&mut run, "a", soon(1, 8)), Some(2));
+    for gets in [3, 4] {
+        assert!(!starts(&mut run, "s", small(2)) && !starts(&mut run, "b", case(0)));
+        granted(&mut run, "s", Ask::LongEnded);
+        granted(&mut run, "b", CASE_ENDED);
+        assert_eq!(run.jobs(), Some(gets));
+    }
+    granted(&mut run, "b", CASE_ENDED);
+    assert_eq!(run.jobs(), Some(4), "as many as after a wait");
+    assert!(starts(&mut run, "b", case(0)));
+}
+
+/// What a build lacks waits for no loan, and a run that got narrower needs less.
+#[test]
+fn what_a_build_lacks_is_no_more_than_the_run_can_use() {
+    let mut run = table(4 * JOB + CASE, 8);
+    for _ in 0..3 {
+        assert!(starts(&mut run, "b", case(0)));
+    }
+    assert_eq!(jobs(&mut run, "a", soon(1, 8)), Some(2));
+    assert!(!starts(&mut run, "b", case(0)));
+    let look = granted(&mut run, "run", IDLE).expect("an answer");
+    assert_eq!(look.bytes, 0, "no case could use a loan");
+    granted(&mut run, "run", Ask::Width { slots: Some(2) });
+    assert_eq!((run.lacks_jobs(), run.jobs()), (0, Some(2)));
+}
+
+/// A build that starts beside cases, in every order of its jobs, new cases and a suite.
+#[test]
+fn no_order_of_a_build_that_starts_beside_cases_breaks_a_rule() {
+    holds(&[
+        ("a", soon(1, 4)),
+        ("b", case(0)),
+        ("b", case(0)),
+        ("s", small(2)),
+    ]);
+    holds(&[
+        ("a", soon(0, 2)),
+        ("b", case(1)),
+        ("c", case(2)),
+        ("c", soon(2, 4)),
+    ]);
+    let actors = [("a", soon(0, 4)), ("b", case(1)), ("b", case(1))];
+    let run = Table::new(gate(2 * JOB + CASE), 2);
+    let worlds = walk(run, &actors, Looks::Lend);
+    let lacks = |world: &World| world.table.lacks_jobs() > 0;
+    assert!(worlds.iter().any(lacks), "some build starts narrow");
+}
+
 /// Long work that waits for the cases to end keeps the room that comes free.
 #[test]
 fn a_build_takes_nothing_that_a_suite_in_line_keeps() {

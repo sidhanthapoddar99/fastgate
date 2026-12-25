@@ -6,7 +6,7 @@
 //! memory: a target takes its group's record before the turn, and gives the turn back before it
 //! takes the lock of an output folder's retries. If its processes cannot be shown gone the target ends at once, so the run can settle it.
 
-use crate::builds::turn::{Grant, Place, Turns};
+use crate::builds::turn::{Grant, Grows, Place, Turns};
 use crate::jobs::Funding;
 use crate::jobserver;
 use crate::runner::{clock, incomplete, remaining};
@@ -140,6 +140,16 @@ fn opened(
     Ok(opening)
 }
 
+/// What is known of a build's jobs before it starts.
+fn grows(ctx: &RunCtx<'_>) -> Grows {
+    let env = || ctx.launcher.launch_env().whole(std::env::vars_os());
+    match ctx.leads_back.told() {
+        Some(true) if env().is_some_and(|env| jobserver::takes_tokens(&env)) => Grows::Surely,
+        Some(false) => Grows::No,
+        Some(true) | None => Grows::Perhaps,
+    }
+}
+
 /// Waits for the run's turn, the memory for a call of up to `width` jobs and `slots` test slots, for
 /// the doctests the call runs itself. Meanwhile the target's clock stands still. The call starts with
 /// `extra_env` besides the target's own variables.
@@ -158,9 +168,7 @@ pub(in crate::runner) fn fund(
     let began = Instant::now();
     let turns = Turns::open(place(ctx), allowance, funding.width).map_err(refused)?;
     let line = turns.line(&funding.member, funding.place);
-    let mut line = line
-        .alone(funding.alone)
-        .growing(ctx.leads_back.told() != Some(false));
+    let mut line = line.alone(funding.alone).growing(grows(ctx));
     let mut grant = loop {
         turns.waits("a build's turn").map_err(refused)?;
         if let Some(grant) = line.ready(width, slots).map_err(refused)? {

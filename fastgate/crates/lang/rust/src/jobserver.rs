@@ -9,6 +9,7 @@
 
 use crate::jobs::JOBS;
 use fastgate_run::process::Opening;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -77,6 +78,12 @@ fn variables(
         env.push((FLAGS[0], with_pipe(&cargo, pipe).into()));
     }
     env
+}
+
+/// Whether a Cargo call that starts with `env` takes the tokens of its build's pipe.
+pub(crate) fn takes_tokens(env: &BTreeMap<String, String>) -> bool {
+    let sets = |name| env.get(name).is_some_and(|flags| sets_jobs(flags));
+    cfg!(target_os = "linux") && !FLAGS.into_iter().any(sets)
 }
 
 /// The place in make's `flags` of the word `--`, after which come variables and no options.
@@ -216,6 +223,16 @@ mod tests {
             for flags in ["-j2", "-j --jobserver-auth=3,4"] {
                 assert_eq!(given(&[(name, flags)]), [(JOBS, "2".to_owned())]);
             }
+        }
+    }
+
+    /// A build that starts narrow can count on its tokens only when [`variables`] names them.
+    #[test]
+    fn a_call_takes_tokens_when_no_job_count_is_there() {
+        for (name, flags) in [("MAKEFLAGS", "-k"), ("OTHER", "-j2"), (FLAGS[0], "-j2")] {
+            let named = given(&[(name, flags)]).len() > 1;
+            let env = [(name.to_owned(), flags.to_owned())].into();
+            assert_eq!(takes_tokens(&env), named && cfg!(target_os = "linux"));
         }
     }
 
