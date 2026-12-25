@@ -162,14 +162,14 @@ impl Report {
     ) -> fastgate_diag::Result<()> {
         if gc {
             // A dead borrower must drop its copies before the generation
-            // can be released in this same collection.
-            records.sort_by_key(|(reg, keys)| {
-                keys.iter().any(|key| {
-                    Entry::decode(key, root, reg.run.as_str(), reg.seq)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|e| e.kept.is_some())
-                })
+            // can be released in this same collection. The newest generation goes first, because a
+            // service starts after the ones that it needs.
+            records.sort_by_cached_key(|(reg, keys)| {
+                let entries = keys
+                    .iter()
+                    .filter_map(|key| Entry::decode(key, root, reg.run.as_str(), reg.seq).ok()?);
+                let kept = entries.filter(|entry| entry.kept.is_some());
+                kept.map(|entry| std::cmp::Reverse(entry.issued_ms())).min()
             });
         }
         for (registration, keys) in records {

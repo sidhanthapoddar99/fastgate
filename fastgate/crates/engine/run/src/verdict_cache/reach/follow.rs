@@ -239,6 +239,7 @@ impl Reader<'_> {
             folders,
             depth: parent.depth + 1,
             certain: parent.certain && matches!(mode, Mode::Package),
+            started: parent.started && parent.origin == Origin::Call,
             from: Some(shown.clone()),
             task: None,
             origin: Origin::Call,

@@ -46,14 +46,14 @@ impl Observation {
         })
     }
 
-    /// Looks again once the recipes behind the units made the files `made`. Git may not list such
+    /// Looks again once the recipes behind the units `ran` or made the files `made`. Git may not list such
     /// a file, and a unit may read none that nobody looked at before it.
     pub(super) fn with_made(
         &self,
         checked: (&Loaded, &Repo, &Pick),
-        made: BTreeSet<String>,
+        (ran, made): (bool, BTreeSet<String>),
     ) -> Result<(), Failure> {
-        if !made.is_empty() {
+        if ran || !made.is_empty() {
             let now = look(checked, true, &made)?;
             let first = self.again.set((now, made)).is_ok();
             assert!(first, "the recipes of one check run once");

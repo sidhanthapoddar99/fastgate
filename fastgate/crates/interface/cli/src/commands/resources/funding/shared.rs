@@ -4,6 +4,7 @@ use super::service_id;
 use fastgate_base::fs::flock::{FileLock, open_private_lock};
 use fastgate_base::sync::lock;
 use fastgate_queue::Store;
+use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -54,7 +55,10 @@ impl<'a> Sharing<'a> {
         bytes: u64,
     ) -> Result<String> {
         let start = self.start(store, project, scope)?;
-        let content = fastgate_run::session::service_content(self.loaded, self.name, store.kept())?;
+        let home = fastgate_store::locate().and_then(|at| Home::existing(&at));
+        let home = home.map_err(|why| why.cause)?;
+        let home = home.ok_or("fastgate has no home yet")?;
+        let content = fastgate_run::session::service_content(self.loaded, self.name, home.root())?;
         let id = |number: u32| {
             let of = format!("{content} {bytes} {number}");
             let rest = fastgate_base::hex::encode(Sha256::digest(of));

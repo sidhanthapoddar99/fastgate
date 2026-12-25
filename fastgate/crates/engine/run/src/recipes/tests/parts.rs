@@ -71,3 +71,31 @@ fn a_part_that_a_block_leaves_out_belongs_to_another_block() {
     let engine = std::fs::read_to_string(project.path("out/engines/x")).unwrap();
     assert_eq!(engine, "two\n", "the copy leaves them");
 }
+
+#[test]
+fn a_block_behind_one_that_does_not_say_what_it_makes_is_never_kept() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let boundary = format!("paths = ['**']\n{}", target("['b']"));
+    let recipes = copies("a", "in", "a.out", "reads = ['in']").replace("writes = ['a.out']\n", "")
+        + &copies(
+            "b",
+            "a.out",
+            "b.out",
+            "depends-on = ['a']\nreads = ['other']",
+        );
+    let files = [
+        ("in", "one\n"),
+        ("other", ""),
+        (".fastgate/boundaries/all.toml", boundary.as_str()),
+    ];
+    let project = Project::new(&recipes, &files);
+    assert_eq!(project.make(), ["a", "b"]);
+    project.write("in", "two\n");
+    assert_eq!(project.make(), ["a", "b"]);
+    assert_eq!(
+        std::fs::read_to_string(project.path("b.out")).unwrap(),
+        "two\n"
+    );
+}

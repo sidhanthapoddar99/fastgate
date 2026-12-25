@@ -26,6 +26,8 @@ struct Proof {
     digest: String,
     identity: Option<String>,
     files: Vec<PathBuf>,
+    /// The services whose commands name a folder.
+    folders: Vec<Inputs>,
 }
 
 impl Run<'_> {
@@ -178,17 +180,12 @@ impl Run<'_> {
             .transpose()
     }
 
-    /// What a service counts for a pass: its lines, the files it reads and the scripts it names, the
+    /// What a service counts for a pass: its lines, the files it reads and what its lines name, the
     /// variables of the shell that it sees, and the same of the services it depends on. The ports,
     /// names and folders that it got do not count, because each run has others.
-    fn observe_service(
-        &self,
-        name: &str,
-        spec: &ResourceDef,
-        inputs: &Inputs,
-    ) -> Result<Proof, String> {
+    fn observe_service(&self, name: &str, spec: &ResourceDef) -> Result<Proof, String> {
         let loaded = self.loaded;
-        let mut files = inputs.files(&loaded.root)?;
+        let mut files = Vec::new();
         let mut before = vec![name];
         let mut lives = Vec::new();
         while let Some(name) = before.pop() {
@@ -204,6 +201,7 @@ impl Run<'_> {
             lives.push((spec, kept.collect::<Vec<_>>()));
             before.extend(service.depends_on.iter().map(|other| other.value.as_str()));
         }
+        let mut folders = Vec::new();
         for (other, ..) in &lives {
             let inputs = Inputs::new(&loaded.root, other);
             files.extend(inputs.files(&loaded.root)?);
@@ -217,6 +215,9 @@ impl Run<'_> {
             );
             let reads = reads.map_err(|why| why.0)?;
             files.extend(reads.into_iter().map(|path| loaded.root.join(path)));
+            if inputs.has_folders(&loaded.root) {
+                folders.push(inputs);
+            }
         }
         let state = (3u8, spec, lives);
         let data = serde_json::to_vec(&state).map_err(|_| "cannot encode resource facts")?;
@@ -225,6 +226,7 @@ impl Run<'_> {
             digest: fastgate_base::hex::encode(digest),
             identity: None,
             files,
+            folders,
         })
     }
 
@@ -238,7 +240,7 @@ impl Run<'_> {
             return Err("cache: never".into());
         }
         if spec.service.is_some() {
-            return self.observe_service(name, spec, inputs);
+            return self.observe_service(name, spec);
         }
         if inputs.moving && spec.identity.is_none() {
             return Err("moving external input has no identity".into());
@@ -293,6 +295,7 @@ impl Run<'_> {
             digest,
             identity,
             files,
+            folders: Vec::new(),
         })
     }
 }
@@ -333,6 +336,23 @@ pub(crate) fn resource_names(
     inputs.names()
 }
 
+/// The files of the folders that the commands of a service name, from the project's main folder.
+pub(crate) fn service_folders(
+    loaded: &fastgate_workspace::config::Loaded,
+    spec: &ResourceDef,
+    home: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let (root, inputs) = (&loaded.root, Inputs::new(&loaded.root, spec));
+    if !inputs.has_folders(root) {
+        return Ok(Vec::new());
+    }
+    let files = super::looked::files(loaded, home)?;
+    let found = inputs.within(root, &files).into_iter();
+    Ok(found
+        .filter_map(|path| Some(path.strip_prefix(root).ok()?.to_owned()))
+        .collect())
+}
+
 impl Batch {
     pub(super) fn new(loaded: &fastgate_workspace::config::Loaded, home: &std::path::Path) -> Self {
         use fastgate_workspace::config::LayerKind;
@@ -362,7 +382,10 @@ impl Batch {
     pub(super) fn append(
         &self,
         bindings: &[String],
-        loaded: &fastgate_workspace::config::Loaded,
+        (loaded, seen): (
+            &fastgate_workspace::config::Loaded,
+            &fastgate_cache::files::Files,
+        ),
         files: &mut Vec<PathBuf>,
         facts: &mut Vec<(String, String)>,
         beside: &mut super::around::Beside,
@@ -387,6 +410,9 @@ impl Batch {
                 files.push(loaded.root.join(loaded.resource_path(name)));
             }
             files.extend(value.files.iter().cloned());
+            for inputs in &value.folders {
+                files.extend(inputs.within(&loaded.root, seen));
+            }
             if self.private.is_none() {
                 beside.reads.extend(self.inputs[name].reads.iter().cloned());
             }

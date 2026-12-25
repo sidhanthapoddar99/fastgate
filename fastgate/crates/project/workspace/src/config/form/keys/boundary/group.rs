@@ -68,7 +68,9 @@ pub struct Group {
     #[serde(default)]
     pub writes: Texts,
     /// What must be different in each run, by the variable that gets it: `port`, `name` or
-    /// `folder`. Each program that fastgate starts gets its own. Normal: none.
+    /// `folder`. Each program that fastgate starts gets its own, so each Rust test does, and all
+    /// tests of one pytest or Vitest process share theirs. The doctests of a group share one set
+    /// too, so two of them that take the port would meet. Normal: none.
     #[serde(default)]
     pub request: Request,
     /// Variables of the tests. `{NAME}` takes a value of `args`, `request` or an exported name of a

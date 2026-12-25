@@ -91,6 +91,30 @@ impl ServiceDef {
         Ok(known)
     }
 
+    /// `text` with each `{name}` whose value is known before the service starts. The others stay as
+    /// they are written, such as a port that it asks for.
+    pub fn filled(&self, project: &str, text: &str) -> String {
+        self.fill(project, text, &mut Vec::new())
+    }
+
+    fn fill<'a>(&'a self, project: &str, text: &'a str, open: &mut Vec<&'a str>) -> String {
+        let filled = super::words::expand(text, |name| {
+            let env = self.env.get_key_value(name);
+            let env = env.map(|(name, text)| (name, &text.value));
+            Ok(match self.args.get_key_value(name).or(env) {
+                _ if name == PROJECT => project.to_owned(),
+                Some((name, text)) if !open.contains(&name.as_str()) => {
+                    open.push(name);
+                    let value = self.fill(project, text, open);
+                    open.pop();
+                    value
+                }
+                _ => format!("{{{name}}}"),
+            })
+        });
+        filled.unwrap_or_else(|_| text.to_owned())
+    }
+
     /// Whether `{name}` has a value here.
     pub fn knows(&self, name: &str) -> bool {
         name == PROJECT

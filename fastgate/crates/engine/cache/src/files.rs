@@ -370,6 +370,13 @@ impl Files {
         &paths[from..from + count]
     }
 
+    /// The whole paths of what Git lists below the folder at the whole path `folder`.
+    pub fn under(&self, folder: &Path) -> Vec<PathBuf> {
+        let own = folder.strip_prefix(&self.root);
+        let listed = own.map_or(&[][..], |folder| self.listed_under(folder));
+        listed.iter().map(|path| self.root.join(path)).collect()
+    }
+
     /// The scoped scan omits regular files but always identifies links.
     /// Index the link rows once for all the targets sharing this look.
     pub(crate) fn listed_links(&self) -> impl Iterator<Item = (&str, Option<&Path>)> {

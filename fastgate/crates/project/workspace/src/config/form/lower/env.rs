@@ -2,12 +2,14 @@
 //! the nearest value of each name.
 
 use super::lane::Lane;
-use super::out::Out;
+use super::out::{Out, placed};
 use super::values::Values;
 use super::{Model, resource};
 use crate::config::de::Sourced;
-use crate::config::form::keys::words::{Args, Env, ResourceUse, Text};
+use crate::config::form::keys::words::{Args, Env, Request, ResourceUse, Text};
 use crate::config::keys::words::expand;
+use fastgate_base::env::resource_output_name;
+use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 use std::collections::BTreeSet;
 
 /// What one check says of its variables.
@@ -17,13 +19,16 @@ pub(crate) struct Asked<'a> {
     pub(crate) given: Env,
     pub(crate) own: &'a Env,
     pub(crate) args: &'a Args,
+    /// What each of its programs gets for its own.
+    pub(crate) request: &'a Request,
     /// The services that it uses, its boundary's too.
     pub(crate) uses: Vec<&'a Sourced<ResourceUse>>,
 }
 
 pub(crate) fn lower(model: &mut Model<'_>, out: &mut Out, asked: &Asked<'_>) {
     let form = model.form;
-    let served = resource::exported(&form.resources, asked.uses.iter().copied());
+    let mut served = resource::exported(&form.resources, asked.uses.iter().copied());
+    served.extend(asked.request.keys().map(String::as_str));
     let boundary = asked.lane.boundary();
     let mut wide = [
         Level {
@@ -48,12 +53,13 @@ pub(crate) fn lower(model: &mut Model<'_>, out: &mut Out, asked: &Asked<'_>) {
     let mut all = project.env;
     all.extend(asked.given.clone());
     all.extend(boundary.env);
+    all.retain(|name, _| !asked.request.contains_key(name));
     all.extend(asked.own.clone());
     let values = Values {
         args: asked.args,
         later: &[],
     };
-    let mut faults = Vec::new();
+    let mut faults = unfit(asked);
     let (env, later) = values.env(&all, &served, &mut faults);
     // The checks of a boundary share its variables, and one wrong value is one fault.
     for fault in faults {
@@ -63,6 +69,25 @@ pub(crate) fn lower(model: &mut Model<'_>, out: &mut Out, asked: &Asked<'_>) {
     }
     out.map(&["env"], &env);
     out.map(&["resource-env"], &later);
+    let request = asked.request.iter();
+    let request = request.map(|(name, at)| (name.clone(), placed(at, at.value.name().to_owned())));
+    out.map(&["request"], &request.collect());
+}
+
+/// A fault for each name in `request` that the check cannot get that way.
+fn unfit(asked: &Asked<'_>) -> Vec<Diagnostic> {
+    let request = asked.request.iter();
+    let faults = request.filter_map(|(name, at)| {
+        let why = match resource_output_name(name) {
+            false => format!("`{name}` cannot be asked for: the name has another use"),
+            true if asked.own.contains_key(name) || asked.args.contains_key(name) => {
+                format!("`{name}` stands in `request` and has another value too")
+            }
+            true => return None,
+        };
+        Some(at.diagnostic(&BAD_VALUE, why))
+    });
+    faults.collect()
 }
 
 /// Variables that stand above a check, and the names that the services give anywhere below there.

@@ -6,8 +6,9 @@ pub(super) use to_worker::SnapshotHandoff;
 
 use super::apart::{Apart, Before, Steps};
 use super::around::{self, Beside};
+use super::behind::Behind;
 use super::inside::{self, Launch, Under};
-use super::reach::{Allowed, Reach, reach};
+use super::reach::{Allowed, Reach, followed, reach};
 use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
 use fastgate_cache::{
@@ -497,17 +498,25 @@ impl Reader<'_> {
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
         facts.extend(self.database_fact(run, check.is_some(), &moment)?);
-        self.resources
-            .append(&run.resources, loaded, &mut files, &mut facts, &mut beside)?;
+        self.resources.append(
+            &run.resources,
+            (loaded, listing.files()),
+            &mut files,
+            &mut facts,
+            &mut beside,
+        )?;
+        let behind = self.behind_services(&run.resources, listing)?;
+        files.extend(behind.scripts);
+        if let Some(branch) = behind.git {
+            let state = fastgate_base::hex::encode(listing.git_state(branch)?);
+            facts.push(("git behind its services".to_owned(), state));
+        }
         let made = (loaded, self.recipes);
         super::recipes::append(target, made, &mut facts, &mut beside)?;
-        let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
-        let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
-        beside_it.extend(hooks(loaded, run));
+        let beside_it = super::behind::beside(loaded, run, &steps);
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
-        let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
-        let inspect = !compiles || !beside_it.is_empty() || !run.wrap.is_empty();
+        let inspect = super::behind::inspected(run, &beside_it);
         let everything = check.is_none() && super::always_runs(loaded, target);
         let allowed = Allowed {
             containers: !images.is_empty(),
@@ -536,7 +545,7 @@ impl Reader<'_> {
                 .map(|(source, name)| (format!("cache.data-names:{source}"), name.clone())),
         );
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
-        let computed = !reach.computed.is_empty();
+        let computed = !reach.computed.is_empty() || !behind.computed.is_empty();
         beside.include_routes(loaded, target, computed);
         let roots = (listing.files().root(), &*loaded.root);
         beside.count_scripts(roots, &steps, &reach.unlisted)?;
@@ -649,6 +658,7 @@ impl Reader<'_> {
         snapshot.data_note = data_note;
         snapshot.draft = draft;
         snapshot.computed = reach.computed;
+        snapshot.computed.extend(behind.computed);
         snapshot.wrapped = by_mise.wrapped;
         snapshot.test_files = test_files;
         snapshot.leads_back = leads_back;
@@ -701,6 +711,34 @@ impl Reader<'_> {
         Ok(facts)
     }
 
+    /// The scripts behind the commands of `services` and of those that they depend on.
+    fn behind_services(
+        &self,
+        services: &[String],
+        listing: &Listing<'_>,
+    ) -> Result<Behind, Unkeyable> {
+        if services.is_empty() {
+            return Ok(Behind::default());
+        }
+        let env = crate::resource_command::environment();
+        let all = super::behind::with_depended(self.loaded, services);
+        let commands = || {
+            let commands = all
+                .iter()
+                .flat_map(|name| super::behind::of_resource(self.loaded, name));
+            commands.map(|(folder, words)| (folder, words, &env))
+        };
+        let mut found = followed(self.sources, listing.files(), commands());
+        let mut root = listing.files().root().to_owned();
+        if found.needs_checkout
+            && let Some(all) = listing.checkout(until())?
+        {
+            found = followed(self.sources, all.files(), commands());
+            all.files().root().clone_into(&mut root);
+        }
+        Ok(Behind::of(found, &root))
+    }
+
     /// Find computed launches before deciding how much of the checkout to count.
     fn commands(
         &self,
@@ -711,11 +749,7 @@ impl Reader<'_> {
         mut preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Reach, Unkeyable> {
         let run = &self.loaded.config.runs[target];
-        let mut own = run.wrap.clone();
-        // A Rust target's own words are a filter, which names tests and no program.
-        if !matches!(run.kind, RunKind::Rust(_)) {
-            own.extend(run.kind.arguments().cloned());
-        }
+        let mut own = super::behind::own_words(run);
         if let RunKind::PerFile(per_file) = &run.kind {
             let matcher = per_file.matcher().map_err(Unkeyable::new)?;
             own.extend(

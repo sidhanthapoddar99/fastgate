@@ -245,7 +245,7 @@ fn def(
         memory: None,
         identity: None,
         inputs: service.reads.clone().unwrap_or_default(),
-        service: Some(special(file, own, service, around, faults)),
+        service: Some(special(file, own, service, around)),
     }
 }
 
@@ -255,7 +255,6 @@ fn special(
     own: &str,
     service: Service,
     around: Around<'_>,
-    faults: &mut Vec<Diagnostic>,
 ) -> ServiceDef {
     // The reader of the file refused a limit that is no duration.
     let limit = service.limit.as_ref().and_then(|limit| {

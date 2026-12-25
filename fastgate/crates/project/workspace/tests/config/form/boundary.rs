@@ -60,3 +60,53 @@ fn reads_of_a_boundary_count_documents_for_its_tests_and_give_it_no_file() {
     }
     assert!(loaded.project.boundary["api"].value.include.is_empty());
 }
+
+/// What a boundary or the project says for all its checks holds for those that can have it.
+#[test]
+fn a_wide_variable_is_left_out_of_a_check_without_the_service_that_it_names() {
+    const SERVICE: &str = "\
+services:
+  server:
+    run: [sh, start.sh]
+    cleanup: [sh, end.sh]
+    env: { DATABASE_URL: 'db://127.0.0.1' }
+    export: [DATABASE_URL]
+";
+    let load = |main: &str, wide: &str, own: &str| {
+        let boundary = format!(
+            "paths: [src/**]\nenv: {{ {wide} }}\ncustom:\n  \
+             with: {{ type: test, run: [make], reads: [], resources: [database] }}\n  \
+             without: {{ type: test, run: [make], reads: [], env: {{ {own} }} }}\n"
+        );
+        Project::new(&[
+            (".fastgate/fastgate.yaml", main),
+            (".fastgate/resources/database.yaml", SERVICE),
+            (".fastgate/boundaries/api.yaml", &boundary),
+        ])
+    };
+    let url = "TEST_URL: '{DATABASE_URL}?x={{y}}'";
+    let main = "checks: { env: { ALL_URL: '{DATABASE_URL}', PLAIN: '1' } }\n";
+    let loaded = load(main, url, "").loaded();
+    let env = |name: &str| {
+        let run = &loaded.config.runs[name];
+        let served = run
+            .resource_env
+            .iter()
+            .map(|(name, text)| format!("{name}={text}"));
+        (served.collect::<Vec<_>>(), run.env.contains_key("PLAIN"))
+    };
+    let served = ["ALL_URL={DATABASE_URL}", "TEST_URL={DATABASE_URL}?x={{y}}"];
+    assert_eq!(env("api.with"), (served.map(str::to_owned).to_vec(), true));
+    assert_eq!(env("api.without"), (vec![], true));
+
+    // A check that names it itself wants it, and a name that nothing gives is a mistake.
+    for (wide, own) in [("", url), ("TEST_URL: '{DATABASE}'", "")] {
+        let faults = load("", wide, own).faults();
+        assert!(
+            faults
+                .iter()
+                .any(|why| why.contains("nothing gives `{DATABASE")),
+            "{faults:?}"
+        );
+    }
+}

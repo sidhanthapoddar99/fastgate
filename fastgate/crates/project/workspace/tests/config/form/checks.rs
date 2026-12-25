@@ -9,8 +9,15 @@ const CRATE: &str = "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = 
 fn workspace(files: &[(&str, &str)]) -> Project {
     let crates = ["api", "core", "tools"].map(|name| (name, CRATE.replace("NAME", name)));
     let manifests = crates.map(|(name, text)| (format!("{name}/Cargo.toml"), text));
-    let mut all = vec![("Cargo.toml", "[workspace]\nmembers = [\"api\", \"core\", \"tools\"]\n")];
-    all.extend(manifests.iter().map(|(path, text)| (path.as_str(), text.as_str())));
+    let mut all = vec![(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"api\", \"core\", \"tools\"]\n",
+    )];
+    all.extend(
+        manifests
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str())),
+    );
     for path in ["api/src/lib.rs", "core/src/lib.rs", "tools/src/lib.rs"] {
         all.push((path, ""));
     }
@@ -37,9 +44,17 @@ fn boundaries_of_one_workspace_share_a_lint_of_their_packages() {
     let named = ["--package=api", "--package=core"];
     assert_eq!(args(&loaded, "lint.rust"), named);
     // Clippy's lint checks the types too, so it stands for the type check of both.
-    for (kind, name) in [("lint", "lint.rust"), ("format", "format.rust"), ("typecheck", "lint.rust")] {
+    for (kind, name) in [
+        ("lint", "lint.rust"),
+        ("format", "format.rust"),
+        ("typecheck", "lint.rust"),
+    ] {
         for boundary in ["api", "core"] {
-            assert_eq!(Vec::from_iter(loaded.checks_for(kind, Some(boundary))), [name], "{kind}");
+            assert_eq!(
+                Vec::from_iter(loaded.checks_for(kind, Some(boundary))),
+                [name],
+                "{kind}"
+            );
         }
     }
 }
@@ -59,7 +74,13 @@ fn an_option_of_a_kind_stays_with_its_first_run_and_one_of_the_language_reaches_
     let found: Vec<_> = checks
         .iter()
         .filter(|(_, check)| check.unit.tool == fastgate_workspace::check::Tool::Clippy)
-        .map(|(name, check)| (name.as_str(), check.unit.clippy.all_targets, check.unit.clippy.no_deps))
+        .map(|(name, check)| {
+            (
+                name.as_str(),
+                check.unit.clippy.all_targets,
+                check.unit.clippy.no_deps,
+            )
+        })
         .collect();
     let expected = [
         ("api.lint", true, false),

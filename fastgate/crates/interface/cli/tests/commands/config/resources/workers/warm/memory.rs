@@ -131,7 +131,7 @@ fn a_kept_server_that_was_killed_is_released_and_not_rebuilt_in_the_same_run() {
         assert!(!out.status.success(), "{doc:#}");
         let said = doc["diagnostics"].to_string();
         assert!(
-            said.contains("`web` was killed for memory. Its file sets `memory` to 64.0 MiB"),
+            said.contains("`web` was killed for memory, with 64.0 MiB for it"),
             "{said}"
         );
         assert_eq!(entries(root, "build").len(), 1, "no second server");

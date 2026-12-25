@@ -303,7 +303,8 @@ impl<'a, 'r> Group<'a, 'r> {
             share,
             (&self.t.run.env, self.t.run.timeout),
         )?
-        .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten());
+        .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten())
+        .asking(self.t.run, self.req.root);
         let launcher = match &self.home {
             Some(home) => {
                 let until = clock::real(self.deadline);

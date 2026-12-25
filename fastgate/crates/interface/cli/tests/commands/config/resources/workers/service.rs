@@ -33,9 +33,11 @@ copy)
     kill -0 "$FASTGATE_OWNER_PID"
     ;;
 drop)
+    test ! -f "$EVENTS/slow-drop" || sleep 0.8
     test "$ADMIN_URL" = "fake://root@127.0.0.1:$DB_PORT/app"
     rm -f "$EVENTS/$DB_NAME/${DATABASE_URL##*/}"
     say "drop ${DATABASE_URL##*/}"
+    test ! -f "$EVENTS/killed" || echo "the server was killed for memory"
     ;;
 remove)
     rm -rf "${EVENTS:?}/$DB_NAME"
@@ -53,11 +55,14 @@ test "$FULL" = "$DATABASE_URL?schema=a"
 test "${ADMIN_URL%%@*}" = fake://root
 echo spoiled > "$file"
 if test "$#" = 1; then
-    mkdir -p "$LOG/busy"
-    touch "$LOG/busy/$$"
-    test "$(ls "$LOG/busy" | wc -l)" -le 3
+    folder=${file%/*}
+    busy="$LOG/busy/${folder##*/}"
+    mkdir -p "$busy"
+    touch "$busy/${DATABASE_URL##*/}"
+    test "$(ls "$busy" | wc -l)" -le 3
+    while test -f "$LOG/hold"; do sleep 0.05; done
     sleep 0.05
-    rm "$LOG/busy/$$"
+    rm "$busy/${DATABASE_URL##*/}"
 fi
 echo "test ${DATABASE_URL##*/}" >> "$LOG/log"
 "#;
@@ -105,9 +110,20 @@ fn boundary() -> String {
 }
 
 fn fixture(check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
+    let cases: Vec<_> = (0..5).map(|case| format!("cases/{case}.txt")).collect();
+    let cases: Vec<_> = cases.iter().map(|name| (name.as_str(), "one")).collect();
+    project(&boundary(), &cases, check);
+}
+
+/// A project with the service, this boundary and these files.
+fn project(
+    boundary: &str,
+    files: &[(&str, &str)],
+    check: impl FnOnce(&Project, &Path, &[(&str, &str)]),
+) {
     let state = tempfile::tempdir().unwrap();
     let here = |text: &str| text.replace("ROOT", state.path().to_str().unwrap());
-    let (service, boundary) = (here(SERVICE), here(&boundary()));
+    let (service, boundary) = (here(SERVICE), here(boundary));
     let p = Project::new(&[
         (".fastgate/fastgate.yaml", ""),
         (".fastgate/resources/database.yaml", &service),
@@ -116,11 +132,12 @@ fn fixture(check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
         ("client.sh", CLIENT),
         ("seed.txt", "first data\n"),
     ]);
-    for case in 0..5 {
-        common::write(p.dir.path(), &format!("cases/{case}.txt"), "one");
+    for (name, text) in files {
+        common::write(p.dir.path(), name, text);
     }
     common::commit(p.dir.path(), "a service of the project");
-    container_memory(&p, LIGHT_SERVICE);
+    let machine = format!("resources:\n  container-memory: {LIGHT_SERVICE}\n");
+    common::write(p.home.path(), ".fastgate/fastgate.yaml", &machine);
     let runtime = common::fixture::runtime();
     let scratch = common::scratch_runtime(runtime.path());
     let env = [
@@ -222,3 +239,54 @@ fn a_refresh_that_wrote_and_then_failed_still_gets_its_cleanup() {
         assert_eq!(copies(state), Vec::<String>::new());
     });
 }
+
+/// Only the command that ends a copy can see that the service lost a process and went on. Its test
+/// passed, and still nobody knows on what.
+#[test]
+fn a_cleanup_that_reports_a_kill_for_memory_leaves_no_pass() {
+    fixture(|p, state, env| {
+        for (group, cases) in [("api.a", 5), ("api.own", 1)] {
+            let before = said(state, "test").len();
+            fs::write(state.join("killed"), "").unwrap();
+            let (doc, out) = p.json(&["run", group, "--json"], env);
+            assert!(!out.status.success(), "{doc:#}");
+            let text = doc["diagnostics"].to_string();
+            for told in [
+                "`database.fake` was killed for memory",
+                "`container-memory`",
+            ] {
+                assert_eq!(
+                    text.matches(told).count(),
+                    2,
+                    "once, as text and as shown: {doc:#}"
+                );
+            }
+            assert_eq!(copies(state), Vec::<String>::new(), "each copy ended");
+            fs::remove_file(state.join("killed")).unwrap();
+            let (doc, out) = p.json(&["run", group, "--json"], env);
+            assert!(out.status.success(), "{doc:#}");
+            assert_eq!(
+                said(state, "test").len(),
+                before + 2 * cases,
+                "no pass was kept"
+            );
+        }
+    });
+}
+
+/// A copy whose end nobody saw is no pass, and the message says what was not seen.
+#[test]
+fn a_copy_that_cannot_be_shown_gone_is_told_with_its_reason() {
+    fixture(|p, _, env| {
+        let unseen = [("FG_TEST_UNPROVED_RETIREMENT", "drop")];
+        let (doc, out) = p.json(&["run", "api.a", "--json"], &[env, &unseen].concat());
+        assert_eq!(out.status.code(), Some(3), "{doc:#}");
+        let why = "`sh service.sh drop`: resource command retirement could not be confirmed: \
+                   process retirement could not be confirmed";
+        assert!(doc.to_string().contains(why), "{doc:#}");
+    });
+}
+
+mod groups;
+mod lives;
+mod named;

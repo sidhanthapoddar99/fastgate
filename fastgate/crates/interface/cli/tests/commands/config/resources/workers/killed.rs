@@ -3,7 +3,7 @@ use super::*;
 
 /// The words that tell fastgate a service was killed for memory.
 const KILL: &str = "echo \"the server was killed for memory at 64 MiB\"";
-const NAMED: [&str; 3] = ["`web`", "killed for memory", "`memory`"];
+const NAMED: [&str; 3] = ["`web`", "killed for memory", "`container-memory`"];
 
 /// Runs `a` against `recipe`. The run must fail with the line that names the resource, its limit
 /// and its key, and store no pass.
@@ -58,10 +58,7 @@ fn a_start_that_fails_after_a_kill_names_the_key() {
             for word in NAMED {
                 assert!(said.contains(word), "{word} in {said}");
             }
-            assert_eq!(
-                said.contains("sets `memory` to 64.0 MiB"),
-                !memory.is_empty()
-            );
+            assert_eq!(said.contains("with 64.0 MiB for it"), !memory.is_empty());
         });
     }
 }

@@ -1,12 +1,13 @@
 //! A fresh copy of a service for each test of a group. The copies are made ahead of the tests and
 //! beside them, from the moment the group starts, so a test seldom waits for one.
-use super::{self as service, Fresh, Hold, place::Places};
-use crate::session::resources::{
-    Batch, Claimed, ResourceFault, Session, Workers, warm, worker::Worker,
-};
+mod hands;
+use super::{Fresh, Hold, place::Places};
+use crate::session::resources::{Batch, ResourceFault, Session, Workers};
 use fastgate_base::{fs::flock::FileLock, sync::lock};
 use fastgate_resources::Entry;
-use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
+use fastgate_workspace::config::keys::service::ServiceDef;
+use hands::Hand;
+pub(in crate::session) use hands::beside;
 use std::{
     collections::VecDeque,
     sync::{
@@ -16,10 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The most threads that make and end the copies of one group.
-const HANDS: u32 = 6;
-/// How many times as many copies as tests can run at once are made ahead, at most.
-const AHEAD: u32 = 4;
+/// How long a group makes none ahead after it found the service's stock full.
+const FULL: Duration = Duration::from_millis(50);
 
 /// The copies of one service that a group of tests takes, one for each test.
 pub(in crate::session::resources) struct Shelf {
@@ -41,18 +40,28 @@ struct State {
     /// Whether a command may still run.
     unsure: bool,
     opening: bool,
-    ready: VecDeque<Fresh>,
+    ready: VecDeque<Ready>,
     making: u32,
+    /// Until when no copy is made ahead, because the service has enough of them.
+    full: Option<Instant>,
     /// The tests that wait for a copy now.
     waiting: u32,
     /// The tests that will still ask, when somebody said how many there are.
     left: Option<u32>,
     ahead: u32,
     used: VecDeque<Fresh>,
+    /// Why there are no more copies, and whether a test told it already.
     fault: Option<ResourceFault>,
+    told: bool,
     /// What went wrong when copies ended.
     late: Vec<ResourceFault>,
     waited: Duration,
+}
+
+/// A copy made ahead keeps its place in the service's stock until a test takes it.
+struct Ready {
+    copy: Fresh,
+    _stock: Option<FileLock>,
 }
 
 /// The running service, as the group's hands use it.
@@ -60,6 +69,8 @@ struct Open {
     /// Holds the service for the group, with the files of its copies.
     hold: Hold,
     places: Places,
+    /// The copies that may wait for a test, over all groups and runs.
+    stock: Places,
 }
 
 /// A copy in the hands of one test, with its place at the service.
@@ -71,17 +82,40 @@ pub(in crate::session::resources) struct Taken {
 
 enum Work {
     Open,
-    Make(u32),
+    /// So many copies, of which some are for tests that wait already.
+    Make(u32, u32),
     End(Fresh),
 }
 
 impl State {
     /// How many copies to begin now.
     fn wanted(&self) -> u32 {
-        let left = self.left.map_or(self.ahead, |left| left.min(self.ahead));
+        let ahead = if self.full.is_some() { 0 } else { self.ahead };
+        let left = self.left.map_or(ahead, |left| left.min(ahead));
         let there = u32::try_from(self.ready.len()).unwrap_or(u32::MAX);
         left.max(self.waiting)
             .saturating_sub(there.saturating_add(self.making))
+    }
+
+    /// How many of the copies to begin now are for tests that wait already.
+    fn missing(&self) -> u32 {
+        let there = u32::try_from(self.ready.len()).unwrap_or(u32::MAX);
+        self.waiting
+            .saturating_sub(there.saturating_add(self.making))
+    }
+
+    fn make(&mut self, count: u32) -> Option<Work> {
+        let missing = self.missing().min(count);
+        self.making += count;
+        Some(Work::Make(count, missing))
+    }
+
+    /// Earlier runs had this many tests, or none when nobody knows. No more copies are made ahead
+    /// than that until somebody says how many tests there are now.
+    fn usual(&mut self, tests: usize) {
+        if tests > 0 {
+            self.ahead = self.ahead.min(tests.try_into().unwrap_or(u32::MAX));
+        }
     }
 
     /// The next thing to do. Ends wait while copies are missing, but for one hand.
@@ -93,22 +127,20 @@ impl State {
             self.opening = true;
             return Some(Work::Open);
         }
+        self.full = self.full.filter(|until| Instant::now() < *until);
         let wanted = match over || self.fault.is_some() {
             true => 0,
             false => self.wanted(),
         };
         let first = self.making == 0 || self.waiting > self.making;
         if wanted > 0 && first {
-            let count = if several { wanted } else { 1 };
-            self.making += count;
-            return Some(Work::Make(count));
+            return self.make(if several { wanted } else { 1 });
         }
         if let Some(copy) = self.used.pop_front() {
             return Some(Work::End(copy));
         }
         if wanted > 0 && !several {
-            self.making += 1;
-            return Some(Work::Make(1));
+            return self.make(1);
         }
         None
     }
@@ -140,6 +172,11 @@ impl Shelf {
         }
     }
 
+    /// Says how many tests the group had in earlier runs.
+    pub(in crate::session::resources) fn usual(&self, tests: usize) {
+        lock(&self.state).usual(tests);
+    }
+
     /// Says how many of the group's tests will ask for a copy.
     pub(in crate::session::resources) fn expect(&self, tests: usize) {
         lock(&self.state).left = Some(tests.try_into().unwrap_or(u32::MAX));
@@ -152,30 +189,28 @@ impl Shelf {
     }
 
     /// A fresh copy for one test. `inline` does the work itself, when nothing may run beside the
-    /// tests.
+    /// tests. What went wrong for all tests is told to the first of them only.
     pub(in crate::session::resources) fn take(
         &self,
         batch: &Batch<'_>,
         inline: bool,
-    ) -> Result<Taken, ResourceFault> {
+    ) -> Result<Taken, Option<ResourceFault>> {
         let began = Instant::now();
         let hand = Hand::new(batch, self);
         let mut state = lock(&self.state);
         state.waiting += 1;
-        if state.ready.is_empty() && state.open.is_some() {
-            let most = self.width.saturating_mul(AHEAD);
-            state.ahead = state.ahead.saturating_mul(2).min(most);
-        }
         self.changed.notify_all();
         let copy = loop {
-            if let Some(copy) = state.ready.pop_front() {
-                break Ok(copy);
+            if let Some(ready) = state.ready.pop_front() {
+                break Ok(ready.copy);
             }
-            if let Some(why) = &state.fault {
-                break Err(why.clone());
+            if let Some(why) = state.fault.clone() {
+                let again = std::mem::replace(&mut state.told, true);
+                break Err((!again).then_some(why));
             }
             if batch.grant.cancelled() || Instant::now() >= self.until {
-                break Err("the time of the tests was over before a copy was there".into());
+                let why = "the time of the tests was over before a copy was there";
+                break Err(Some(why.into()));
             }
             if inline && let Some(work) = state.next(false, hand.service.several) {
                 drop(state);
@@ -191,8 +226,9 @@ impl Shelf {
         let open = state.open.clone();
         drop(state);
         self.changed.notify_all();
-        let (copy, open) = (copy?, open.ok_or("a service vanished before its test")?);
-        self.placed(batch, hand.service, copy, &open)
+        let copy = copy?;
+        let open = open.ok_or_else(|| Some("a service vanished before its test".into()))?;
+        self.placed(batch, hand.service, copy, &open).map_err(Some)
     }
 
     fn placed(
@@ -237,7 +273,9 @@ impl Shelf {
         self.over.store(true, Ordering::Release);
         let mut state = lock(&self.state);
         let unused = std::mem::take(&mut state.ready);
-        state.used.extend(unused);
+        state
+            .used
+            .extend(unused.into_iter().map(|ready| ready.copy));
         drop(state);
         self.changed.notify_all();
     }
@@ -257,202 +295,22 @@ impl Shelf {
     }
 }
 
-/// One of the threads that work for a shelf.
-struct Hand<'a> {
-    batch: &'a Batch<'a>,
-    shelf: &'a Shelf,
-    spec: &'a ResourceDef,
-    service: &'a ServiceDef,
-}
-
-impl<'a> Hand<'a> {
-    fn new(batch: &'a Batch<'a>, shelf: &'a Shelf) -> Self {
-        let spec = &batch.loaded.project.resource[&shelf.name].value;
-        let service = spec.service.as_ref().expect("a shelf belongs to a service");
-        Self {
-            batch,
-            shelf,
-            spec,
-            service,
-        }
-    }
-
-    fn run(&self) {
-        let shelf = self.shelf;
-        let mut state = lock(&shelf.state);
-        loop {
-            let over = shelf.over.load(Ordering::Acquire);
-            if let Some(work) = state.next(over, self.service.several) {
-                drop(state);
-                self.work(work);
-                state = lock(&shelf.state);
-                continue;
-            }
-            if over && state.done() {
-                return;
-            }
-            if over && !state.ready.is_empty() {
-                let unused = std::mem::take(&mut state.ready);
-                state.used.extend(unused);
-                continue;
-            }
-            state = shelf.wait(state);
-        }
-    }
-
-    fn work(&self, work: Work) {
-        let mut own = Workers::with_capture(self.shelf.capture.clone(), self.shelf.until);
-        let result = match work {
-            Work::Open => {
-                let _span = fastgate_base::trace::span("service");
-                let opened = self.open(&mut own);
-                lock(&self.shelf.state).opening = false;
-                opened.map(|open| lock(&self.shelf.state).open = Some(Arc::new(open)))
-            }
-            Work::Make(count) => {
-                let _span = fastgate_base::trace::span("service_copy");
-                let made = self.make(count, &mut own);
-                let mut state = lock(&self.shelf.state);
-                state.making -= count;
-                made.map(|made| state.ready.extend(made))
-            }
-            Work::End(copy) => {
-                let _span = fastgate_base::trace::span("service_copy_end");
-                if let Err(why) = self.end(&copy, &mut own) {
-                    let why = own.protect(why);
-                    lock(&self.shelf.state).late.push(why);
-                }
-                Ok(())
-            }
-        };
-        let mut state = lock(&self.shelf.state);
-        state.unsure |= own.uncertain.load(Ordering::Acquire);
-        if let Err(why) = result {
-            state.fault.get_or_insert(own.protect(why));
-        }
-        drop(state);
-        self.shelf.changed.notify_all();
-    }
-
-    fn open(&self, own: &mut Workers) -> Result<Open, ResourceFault> {
-        let (loaded, grant) = (self.batch.loaded, self.batch.grant);
-        let name = &self.shelf.name;
-        let locked = warm::acquire(
-            loaded,
-            grant,
-            name,
-            None,
-            self.shelf.until,
-            Some(&self.shelf.over),
-            warm::Scope {
-                parent: self.batch.slice,
-                cases: None,
-                borrower: own,
-            },
-        )?;
-        let locked = locked.ok_or("a program in the background has no copy for each test")?;
-        let hold = service::hold(loaded, grant, name, &locked, &self.shelf.capture)?;
-        let places = Places::new(&hold.folder, self.service, self.batch.target)?;
-        lock(&self.shelf.state).before.append(&mut own.held);
-        Ok(Open { hold, places })
-    }
-
-    fn opened(&self) -> Result<Arc<Open>, ResourceFault> {
-        let open = lock(&self.shelf.state).open.clone();
-        Ok(open.ok_or("a service vanished before its copies")?)
-    }
-
-    fn make(&self, count: u32, own: &mut Workers) -> Result<Vec<Fresh>, ResourceFault> {
-        let open = self.opened()?;
-        let calm = lock(&self.shelf.state).waiting == 0;
-        own.held.push(open.hold.entry.clone());
-        let mut worker = self.worker(own, &open.hold.dir);
-        let check = self
-            .batch
-            .check
-            .as_ref()
-            .ok_or("no leave to start a service's command")?;
-        let made = worker.fresh(
-            self.spec,
-            self.service,
-            &open.hold.told,
-            (count, calm),
-            check,
-        )?;
-        // A name that no command set is the same for every copy, so it is told before a test runs.
-        for copy in &made {
-            open.hold.told.exports(self.service, &copy.written)?;
-        }
-        Ok(made)
-    }
-
-    fn end(&self, copy: &Fresh, own: &mut Workers) -> Result<(), ResourceFault> {
-        let open = self.opened()?;
-        let check = self.batch.grant.stop_check()?;
-        let mut worker = self.worker(own, &open.hold.dir);
-        worker
-            .end(self.spec, &open.hold.told, copy, &check)
-            .map_err(|why| {
-                why.within(|why| format!("a copy of `{}` did not end: {why}", self.service.name))
-            })
-    }
-
-    fn worker<'w>(&'w self, own: &'w mut Workers, dir: &'w Claimed) -> Worker<'w> {
-        Worker {
-            name: &self.service.name,
-            root: &self.batch.loaded.root,
-            file: self.batch.loaded.resource_path(&self.shelf.name),
-            dir,
-            grant: self.batch.grant,
-            capture: &own.capture,
-            held: &mut own.held,
-            published: &own.published,
-            uncertain: &own.uncertain,
-            servers: &mut own.servers,
-            until: self.shelf.until,
-            server_until: self.shelf.until,
-            cancelled: None,
-        }
-    }
-}
-
-/// Runs `tests` while hands make copies for them and end the used ones.
-pub(in crate::session) fn beside<R>(
-    batch: &Batch<'_>,
-    shelves: &[Arc<Shelf>],
-    tests: impl FnOnce() -> R,
-) -> R {
-    std::thread::scope(|scope| {
-        for shelf in shelves {
-            let hands = if shelf.capture.can_overlap() {
-                shelf.width.div_ceil(2).clamp(2, HANDS)
-            } else {
-                0
-            };
-            for _ in 0..hands {
-                scope.spawn(|| Hand::new(batch, shelf).run());
-            }
-        }
-        let result = tests();
-        for shelf in shelves {
-            shelf.close();
-            if !shelf.capture.can_overlap() {
-                Hand::new(batch, shelf).run();
-            }
-        }
-        result
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ready_one() -> Ready {
+        Ready {
+            copy: Fresh::default(),
+            _stock: None,
+        }
+    }
 
     #[test]
     fn no_more_copies_are_begun_than_tests_can_still_take() {
         let state = |left, ready: usize, making, waiting| State {
             left,
-            ready: vec![Fresh::default(); ready].into(),
+            ready: std::iter::repeat_with(ready_one).take(ready).collect(),
             making,
             waiting,
             ahead: 8,
@@ -469,6 +327,26 @@ mod tests {
             (state(Some(0), 0, 0, 1), 1),
         ] {
             assert_eq!(state.wanted(), wanted);
+        }
+        // With a full stock, only the tests that wait already get a copy.
+        let mut full = state(None, 0, 1, 3);
+        full.full = Some(Instant::now());
+        assert_eq!((full.wanted(), full.missing()), (2, 2));
+    }
+
+    #[test]
+    fn copies_made_before_the_tests_are_known_follow_earlier_runs() {
+        for (earlier, wanted) in [(0, 40), (2, 2), (300, 40)] {
+            let mut state = State {
+                ahead: 40,
+                ..State::default()
+            };
+            state.usual(earlier);
+            assert_eq!(state.wanted(), wanted);
+            // More tests than before wait for no more than their turn.
+            state.left = Some(50);
+            state.waiting = 5;
+            assert_eq!(state.wanted(), wanted.max(5));
         }
     }
 }

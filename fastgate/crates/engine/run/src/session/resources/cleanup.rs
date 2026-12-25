@@ -6,6 +6,7 @@ use super::{
     fault::{self, Output, ResourceFault},
 };
 use crate::machine::WorkCheck;
+use crate::process::quiet;
 use fastgate_base::fs::erase;
 use fastgate_base::fs::{
     atomic,
@@ -426,10 +427,11 @@ fn execute(
             .checked_duration_since(Instant::now())
             .ok_or("resource stop timed out")?;
         let (output, sink) = Output::within(copy.path())?;
-        let out = capture
-            .run_redirected_observed(&cmd, left, sink, check, &mut |_| Instant::now() >= until);
+        let mut over = |_| Instant::now() >= until;
+        let out =
+            quiet::command(|| capture.run_redirected_observed(&cmd, left, sink, check, &mut over));
         if out.retired != Retired::Proved {
-            return Err("stop did not prove retirement".into());
+            return Err(fault::unproved("stop did not prove retirement", out.exit).into());
         }
         if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
             failed = true;

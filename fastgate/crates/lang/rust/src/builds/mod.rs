@@ -235,6 +235,7 @@ mod tests {
             skips: Vec::new(),
             database: None,
             resources: Vec::new(),
+            requests: Default::default(),
             connections_per_case: None,
             resource_env: Default::default(),
             kind: RunKind::Rust(RustTest {
@@ -250,6 +251,8 @@ mod tests {
                     group: None,
                 },
                 case_prefixes: Vec::new(),
+                names: Default::default(),
+                flags: Vec::new(),
                 run_ignored: Default::default(),
                 parallel: true,
                 data_readers: None,

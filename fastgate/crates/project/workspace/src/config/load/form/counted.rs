@@ -25,14 +25,15 @@ const NEVER: [&str; 8] = [
     "recipe",
 ];
 
-/// Settings that can stop a check, slow it down or put it behind another one, and never make it
-/// pass.
-const LIMITS: [&str; 6] = [
+/// Settings that can stop a check, slow it down, put it behind another one or make it run again,
+/// and never make it pass.
+const LIMITS: [&str; 7] = [
     "budget",
     "timeout",
     "parallel",
     "fail-fast",
     "after",
+    "reuse",
     "description",
 ];
 

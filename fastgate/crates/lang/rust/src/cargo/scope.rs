@@ -173,6 +173,7 @@ pub(super) fn automatic_scope(run: &Run) -> Option<&RustBuild> {
         && build.targets.is_default()
         && !rust.doc_only
         && rust.filter.is_none()
+        && rust.names.is_empty()
         && run.cwd.is_none()
         && run.env.is_empty()
         && run.wrap.is_empty()

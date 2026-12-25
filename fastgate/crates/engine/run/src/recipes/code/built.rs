@@ -101,6 +101,8 @@ impl Blocks<'_> {
             case_wrap: Vec::new(),
             filter: None,
             case_prefixes: Vec::new(),
+            names: Default::default(),
+            flags: Vec::new(),
             run_ignored: Default::default(),
             parallel: true,
             data_readers: None,
@@ -126,6 +128,7 @@ fn asked(kind: RunKind, folder: PathBuf) -> Run {
         database: None,
         resources: Vec::new(),
         resource_env: BTreeMap::new(),
+        requests: Default::default(),
         connections_per_case: None,
     }
 }

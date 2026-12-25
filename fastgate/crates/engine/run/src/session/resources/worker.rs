@@ -177,7 +177,7 @@ impl Worker<'_> {
                 if wrote.is_some() {
                     self.dir.remove(&file)?;
                 }
-                result
+                result.map(drop)
             })?;
             let bytes = wrote.ok_or("resource command removed its output")?;
             exports(&bytes, bound, &mut step_env)?;
@@ -217,28 +217,30 @@ impl Worker<'_> {
         }
     }
 
+    /// Gives the kill for memory that a command reports although it passed. Only the end of a copy
+    /// asks: a server that lost a process and went on may have served its test wrongly.
     pub(super) fn execute(
         &self,
         cmd: &ResourceCommand,
         child: &std::process::Command,
         check: fastgate_exec::process::capture::WorkCheck<'_>,
-    ) -> Result<()> {
+    ) -> Result<Option<ResourceFault>> {
         let (output, sink) = Output::within(self.dir.path())?;
-        let out = self.capture.run_redirected_observed(
-            child,
-            self.remaining()?,
-            sink,
-            check,
-            &mut |_| {
-                self.interrupted()
-                    || Instant::now() >= self.until
-                    || self.servers.iter().any(Server::ended)
-            },
-        );
+        let mut over = |_| {
+            self.interrupted()
+                || Instant::now() >= self.until
+                || self.servers.iter().any(Server::ended)
+        };
+        let out = crate::process::quiet::command(|| {
+            let left = self.remaining()?;
+            let run = &self.capture;
+            Ok::<_, ResourceFault>(run.run_redirected_observed(child, left, sink, check, &mut over))
+        })?;
         if out.retired != Retired::Proved {
             self.uncertain
                 .store(true, std::sync::atomic::Ordering::Release);
-            return Err("resource command retirement could not be confirmed".into());
+            let what = "resource command retirement could not be confirmed";
+            return Err(fault::unproved(what, out.exit).into());
         }
         if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
             self.served()?;
@@ -246,7 +248,10 @@ impl Worker<'_> {
             let why = format!("resource command failed at {}", cmd.run.source);
             return Err(ResourceFault::new(why, said));
         }
-        Ok(())
+        if output.is_empty() {
+            return Ok(None);
+        }
+        Ok(fault::kill(self.name, child, output.last(&fault::secrets(child))).err())
     }
 
     /// Hides from now on the secrets among `bytes`, which a command wrote for later steps and the

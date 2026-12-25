@@ -450,7 +450,7 @@ fn whole(req: &Request<'_>, t: &In<'_>, verdict: &verdict::Verdict) -> bool {
         && !verdict.cases.iter().any(|case| case.result.rested)
 }
 
-fn part_case_order(
+pub(super) fn part_case_order(
     req: &Request<'_>,
     parent: &str,
     part: &str,
@@ -621,7 +621,8 @@ fn launcher(
         (&t.run.env, t.run.timeout),
     )?
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-    .with_lease_slice(t.share.unit());
+    .with_lease_slice(t.share.unit())
+    .asking(t.run, req.root);
     let launcher = if let Some(workers) = workers {
         if workers
             .exports

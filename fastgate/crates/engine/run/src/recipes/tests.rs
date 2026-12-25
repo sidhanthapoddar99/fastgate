@@ -4,6 +4,7 @@ use super::{Blocks, Making};
 use crate::language::Languages;
 use crate::process::redact::Redactor;
 use fastgate_base::fs::claimed::Claimed;
+use fastgate_base::test_git::git;
 use fastgate_exec::process::capture::Session;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
@@ -39,6 +40,7 @@ impl Project {
             root.join("fastgate.toml"),
         )));
         let loaded = loaded.unwrap_or_else(|faults| panic!("{faults:#?}"));
+        git(&root, &["init", "--quiet"]);
         Self {
             home: Home::fixture(dir.path().join("home")),
             project: ProjectId::from_git_common_dir(&root.join(".git")),
@@ -155,6 +157,7 @@ mod code;
 mod moments;
 mod parts;
 mod requested;
+mod scripts;
 
 #[test]
 fn a_block_runs_again_only_when_what_it_builds_on_or_what_it_made_moved() {

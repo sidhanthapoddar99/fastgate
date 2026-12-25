@@ -1,0 +1,168 @@
+//! How long a service and its copies live, over several runs and after a crash.
+use super::*;
+use std::time::{Duration, Instant};
+
+#[test]
+fn worktrees_share_a_service_until_a_file_of_it_differs() {
+    fixture(|p, state, env| {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = tmp.path().join("peer");
+        p.git(&["worktree", "add", "-q", "--detach", other.to_str().unwrap()]);
+        let args = ["run", "api.a", "api.whole", "--no-cache", "--json"];
+        let both = || {
+            std::thread::scope(|scope| {
+                let left = scope.spawn(|| p.run(&args, env));
+                let right = common::fastgate(&other, p.home.path(), &args, env);
+                for out in [left.join().unwrap(), right] {
+                    assert!(
+                        out.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&out.stdout)
+                    );
+                }
+            });
+        };
+        // The client also counts that no more than `at-once` tests of both runs use it.
+        both();
+        assert_eq!(said(state, "start").len(), 1, "one service for both");
+        fs::write(other.join("seed.txt"), "data of the peer\n").unwrap();
+        both();
+        assert_eq!(said(state, "start").len(), 2, "each has its own");
+        assert_eq!(
+            said(state, "remove").len(),
+            0,
+            "neither took the other's away"
+        );
+        assert_eq!(copies(state), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn a_killed_run_leaves_a_service_that_works_and_copies_that_the_next_run_ends() {
+    fixture(|p, state, env| {
+        let hold = state.join("hold");
+        fs::write(&hold, "").unwrap();
+        let runtime = Path::new(env[1].1);
+        let mut run = common::fixture::command_in(p.dir.path(), p.home.path(), runtime);
+        // Its home is the one of the other runs, below `HOME`.
+        run.env_remove("FASTGATE_HOME");
+        run.envs(env.iter().copied()).args(["run", "api.a"]);
+        run.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let mut run = run.spawn().unwrap();
+        let busy = state.join("busy");
+        let until = Instant::now() + Duration::from_secs(60);
+        while fs::read_dir(&busy).map_or(0, |files| files.count()) == 0 {
+            assert!(
+                run.try_wait().unwrap().is_none(),
+                "the run ended before a test began"
+            );
+            assert!(Instant::now() < until, "no test began");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        run.kill().unwrap();
+        run.wait().unwrap();
+        assert!(!copies(state).is_empty(), "the killed run left copies");
+
+        // The marks of its tests stay too, and they are not the service's.
+        fs::remove_dir_all(&busy).unwrap();
+        fs::remove_file(&hold).unwrap();
+        let (doc, out) = p.json(&["run", "api.b", "--json"], env);
+        assert!(out.status.success(), "{doc:#} {}", stderr(&out));
+        assert_eq!(copies(state), Vec::<String>::new());
+        assert_eq!(said(state, "start").len(), 1, "the same service");
+        p.run(&["resources", "gc"], env);
+        assert_eq!(said(state, "remove").len(), 1);
+    });
+}
+
+const STACK: &str = r#"env: { EVENTS: 'ROOT' }
+services:
+  base:
+    request: { BASE_NAME: name }
+    run: [sh, stack.sh, base]
+    cleanup: [sh, stack.sh, end, '{BASE_NAME}']
+    export: [BASE_NAME]
+  top:
+    depends-on: [base]
+    args: { size: small }
+    request: { TOP_NAME: name }
+    run: [sh, stack.sh, top, '{size}']
+    cleanup: [sh, stack.sh, end, '{TOP_NAME}']
+    export: [TOP_NAME, SIZE]
+  live:
+    request: { LIVE_NAME: name }
+    run:
+      - { run: [sh, stack.sh, stay], background: true }
+    ready: [test, -f, 'ROOT/{LIVE_NAME}']
+    export: [LIVE_NAME]
+"#;
+
+const STACK_SCRIPT: &str = r#"set -eu
+case "$1" in
+base) touch "$EVENTS/$BASE_NAME"; echo "base $BASE_NAME" >> "$EVENTS/log" ;;
+top)
+    test -f "$EVENTS/$BASE_NAME"
+    touch "$EVENTS/$TOP_NAME"
+    echo "SIZE=$2" >> "$FASTGATE_ENV"
+    echo "top $2 $BASE_NAME" >> "$EVENTS/log"
+    ;;
+stay)
+    touch "$EVENTS/$LIVE_NAME"
+    echo "live $$" >> "$EVENTS/log"
+    exec sleep 600
+    ;;
+look)
+    test "$SIZE" = "$2"
+    test -f "$FILE"
+    test -z "${BASE_NAME-}"
+    ;;
+end)
+    test -f "$EVENTS/$2" || exit 0
+    rm "$EVENTS/$2"
+    echo "end $2" >> "$EVENTS/log"
+    ;;
+esac
+"#;
+
+#[test]
+fn a_service_starts_after_what_it_needs_and_other_args_make_another_one() {
+    const BOUNDARY: &str = "\
+paths: ['**']
+custom:
+  plain:
+    type: test
+    run: [sh, stack.sh, look, small]
+    env: { FILE: 'ROOT/{TOP_NAME}' }
+    reads: []
+    resources: [stack.top]
+  large:
+    type: test
+    run: [sh, stack.sh, look, large]
+    env: { FILE: 'ROOT/{LIVE_NAME}' }
+    reads: []
+    resources: [stack.top: { args: { size: large } }, stack.live]
+";
+    project(BOUNDARY, &[("stack.sh", STACK_SCRIPT)], |p, state, env| {
+        let stack = STACK.replace("ROOT", state.to_str().unwrap());
+        common::write(p.dir.path(), ".fastgate/resources/stack.yaml", &stack);
+        common::commit(p.dir.path(), "services that need one another");
+        let (doc, out) = p.json(&["run", "api.plain", "api.large", "--json"], env);
+        assert!(out.status.success(), "{doc:#} {}", stderr(&out));
+        let base = said(state, "base");
+        assert_eq!(base.len(), 1, "both use the same one below");
+        let mut tops = said(state, "top");
+        tops.sort();
+        let want = ["large", "small"].map(|size| format!("{size} {}", base[0]));
+        assert_eq!(tops, want);
+        // A program in the background ends with its run.
+        let live = said(state, "live");
+        assert!(!Path::new("/proc").join(&live[0]).exists());
+
+        let out = p.run(&["resources", "gc"], env);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let ends = said(state, "end");
+        assert_eq!(ends.len(), 3, "{ends:?}");
+        assert_eq!(ends[2], base[0], "what others need ends last");
+    });
+}

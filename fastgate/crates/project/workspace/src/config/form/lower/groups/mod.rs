@@ -241,14 +241,12 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
         given,
         own: &group.env,
         args: &group.args,
+        request: &group.request,
         uses: boundary.resources.iter().chain(&group.resources).collect(),
     };
     env::lower(model, &mut out, &asked);
     reuse(model, &mut out, [&group.reuse, &boundary.reuse]);
     out.list(&["after"], &earlier(lane, &group.after));
-    if let Some(first) = group.request.values().next() {
-        model.later(first, "`request` in a group of tests");
-    }
     out
 }
 
@@ -267,8 +265,8 @@ pub(super) fn wrap<'a>(
     }
 }
 
-/// `false` is a check that always runs. `whole` for one check alone has no place in the model yet.
-pub(super) fn reuse(model: &mut Model<'_>, out: &mut Out, levels: [&Option<Sourced<Reuse>>; 2]) {
+/// `false` is a check that always runs. The project's own `false` holds for every check.
+pub(super) fn reuse(model: &Model<'_>, out: &mut Out, levels: [&Option<Sourced<Reuse>>; 2]) {
     let Some(reuse) = first(levels) else {
         return;
     };
@@ -276,7 +274,7 @@ pub(super) fn reuse(model: &mut Model<'_>, out: &mut Out, levels: [&Option<Sourc
     match reuse.value {
         Reuse::Nothing => out.word(&["cache-inputs"], &place(reuse), "never"),
         other if usual.map(|at| at.value).unwrap_or_default() == other => {}
-        _ => model.later(reuse, "`reuse` with another value than the project's"),
+        _ => out.set(&["reuse"], Some(reuse)),
     }
 }
 
@@ -305,9 +303,10 @@ impl At<'_> {
     /// The words for the test program.
     fn flags(&self, model: &mut Model<'_>, out: &mut Out) {
         let group = &self.group.value;
+        let later: Vec<&str> = group.request.keys().map(String::as_str).collect();
         let values = Values {
             args: &group.args,
-            later: &[],
+            later: &later,
         };
         let flags = values.words(&group.flags, &mut model.faults);
         out.list(&["args"], &flags);

@@ -31,8 +31,9 @@ pub use build::recipes::{Block, Filled, Recipes, follows_scripts};
 pub use build::resolve::{Config, Log, RustBuilds};
 pub(crate) use build::runs::suite_owns_flag;
 pub use build::runs::{
-    DEFAULT_TIMEOUT, DataReaders, GoTest, PerFile, Reader, Run, RunKind, RustBuild, RustGroup,
-    RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite, SuiteTool, WorkerDatabase,
+    DEFAULT_TIMEOUT, DataReaders, GoTest, Names, PerFile, Reader, Requests, Run, RunKind,
+    RustBuild, RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite,
+    SuiteTool, WorkerDatabase,
 };
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,

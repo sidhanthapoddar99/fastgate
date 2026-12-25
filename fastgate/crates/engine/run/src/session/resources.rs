@@ -364,6 +364,13 @@ pub(super) fn beside<R>(
     if shelves.is_empty() {
         return tests(Some(workers));
     }
+    let usual = match t.part {
+        Some(part) => crate::session::target::part_case_order(req, part.parent, t.name).len(),
+        None => req.priorities.get(t.name).map_or(0, Vec::len),
+    };
+    for shelf in &shelves {
+        shelf.usual(usual);
+    }
     let batch = Batch::new(req, t, held, None);
     let result = service::beside(&batch, &shelves, || tests(Some(&mut *workers)));
     for shelf in shelves {
