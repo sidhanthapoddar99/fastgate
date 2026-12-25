@@ -252,6 +252,7 @@ pub(super) fn equipped(
     Ok(launcher
         .with_unexported_env(languages.unexported_env())
         .with_removed_env(removed(own, config)?)
+        .with_own_env(own)
         .with_isolated_environment(config.strict_env)
         .with_share(share, limit)
         .with_unit_evidence(share.unit()))
