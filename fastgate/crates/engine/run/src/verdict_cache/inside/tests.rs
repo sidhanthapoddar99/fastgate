@@ -163,7 +163,12 @@ fn a_wrap_is_asked_in_the_environment_that_the_build_starts_in() {
         let script = "env -0 > env.$(ls | grep -c '^env'); exec \"$@\"";
         let launcher = (place.launcher(script))
             .with_isolated_environment(isolated)
-            .with_removed_env(gone[..1.min(gone.len())].to_vec());
+            .with_removed_env(
+                gone[..1.min(gone.len())]
+                    .iter()
+                    .map(|&name| name.to_owned())
+                    .collect(),
+            );
         let shared = Claimed::claim(&place.dir.path().join("run")).unwrap();
         let own = Env::new();
         let leads = LeadsBack::unknown(&own, (&shared, &|_| None));

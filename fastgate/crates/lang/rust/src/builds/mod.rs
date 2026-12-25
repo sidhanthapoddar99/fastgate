@@ -258,6 +258,8 @@ mod tests {
             cwd: None,
             wrap: vec![],
             env: BTreeMap::new(),
+            pass_env: vec![],
+            strip_session_env: vec![],
             budget: None,
             needs: vec![],
             timeout: fastgate_workspace::config::DEFAULT_TIMEOUT,

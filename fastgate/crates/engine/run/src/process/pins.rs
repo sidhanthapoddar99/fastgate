@@ -55,7 +55,8 @@ fn render(out: &mut String, title: &str, launcher: &Launcher) {
     let argv = ["runner".to_owned(), "--case".to_owned(), "a b".to_owned()];
     let extra = [("EXTRA".to_owned(), "x".to_owned())];
     let env = launcher.child_env(&extra);
-    match launcher.command_line((&[], &argv), env, &launcher.removed_env, false) {
+    let removed: Vec<&str> = launcher.removed_env.iter().map(String::as_str).collect();
+    match launcher.command_line((&[], &argv), env, &removed, false) {
         Ok(args) => {
             fastgate_exec::snapshot::startup_words(out, &args.composed.words);
             let _ = writeln!(out, "marker {}", args.marker.display());

@@ -24,9 +24,12 @@ pub(super) struct Server {
     until: Instant,
     thread: Option<JoinHandle<ObservedRun>>,
     /// Where its command stands, what it prints, and the secrets among that.
+    name: String,
+    memory: Option<u64>,
     source: String,
-    /// The reason when the kernel killed it for memory.
-    kill: Arc<OnceLock<String>>,
+    /// Whether the kernel killed it for memory, and the message once recorded.
+    killed: Arc<AtomicBool>,
+    reason: OnceLock<String>,
     output: Stream,
     secrets: Redactor,
 }
@@ -39,16 +42,17 @@ impl Server {
         until: Instant,
         uncertain: Arc<AtomicBool>,
         shared: bool,
-        (name, source): (&str, String),
+        (name, source, grant): (&str, String, Option<&dyn super::ResourceGrant>),
     ) -> Result<Self, ResourceFault> {
         let secrets = fault::secrets(&command);
+        let memory = fault::memory_of(&command);
         let (output, sink) = Stream::open()?;
         let stopping = Arc::new(AtomicBool::new(false));
         let requested = stopping.clone();
         let ended = Arc::new(AtomicBool::new(false));
         let done = ended.clone();
-        let kill = Arc::new(OnceLock::new());
-        let (found, reason) = (kill.clone(), fault::killed(name, &command));
+        let killed = Arc::new(AtomicBool::new(false));
+        let found = killed.clone();
         let (notify, started) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("resource-server".into())
@@ -78,7 +82,7 @@ impl Server {
                 if let Err(Failed::Incomplete(why)) = &result.exit
                     && killed_for_memory(why)
                 {
-                    let _ = found.set(reason);
+                    found.store(true, Ordering::Release);
                 }
                 done.store(true, Ordering::Release);
                 result
@@ -91,8 +95,11 @@ impl Server {
             exit: None,
             until,
             thread: Some(thread),
+            name: name.to_owned(),
+            memory,
             source,
-            kill,
+            killed,
+            reason: OnceLock::new(),
             output,
             secrets,
         };
@@ -102,16 +109,21 @@ impl Server {
             .flatten();
         if server.exit.is_none() {
             let live = server.request_stop();
-            server.join(Instant::now(), live)?;
+            server.join(Instant::now(), live, grant)?;
         }
         Ok(server)
     }
 
     /// Why nothing is served any more: the server ended by itself. Its supervisor holds the output
     /// open until the whole tree is gone, so ask only once that has ended.
-    pub(super) fn fault(&self) -> ResourceFault {
-        let early = || format!("the background resource at {} exited early", self.source);
-        let why = self.kill.get().cloned().unwrap_or_else(early);
+    pub(super) fn fault(&self, grant: Option<&dyn super::ResourceGrant>) -> ResourceFault {
+        let why = if self.killed.load(Ordering::Acquire) {
+            self.reason
+                .get_or_init(|| fault::killed_with(&self.name, self.memory, grant))
+                .clone()
+        } else {
+            format!("the background resource at {} exited early", self.source)
+        };
         ResourceFault::new(why, self.output.last(&self.secrets))
     }
 
@@ -131,7 +143,12 @@ impl Server {
     }
 
     /// Waits for the server's end, which is a fault unless the owner's stop found it `live`.
-    pub(super) fn join(&mut self, retired_at: Instant, live: bool) -> Result<(), ResourceFault> {
+    pub(super) fn join(
+        &mut self,
+        retired_at: Instant,
+        live: bool,
+        grant: Option<&dyn super::ResourceGrant>,
+    ) -> Result<(), ResourceFault> {
         let expired = retired_at >= self.until;
         let Some(thread) = self.thread.take() else {
             return Ok(());
@@ -152,14 +169,17 @@ impl Server {
             return Err("resource deadline expired before the test retired".into());
         }
         if !live || !matches!(result.exit, Ok(ObservedExit::Stopped)) {
-            return Err(self.fault());
+            return Err(self.fault(grant));
         }
         Ok(())
     }
 }
 
 impl super::Workers {
-    pub(super) fn stop_servers(&mut self) -> Vec<ResourceFault> {
+    pub(super) fn stop_servers(
+        &mut self,
+        grant: Option<&dyn super::ResourceGrant>,
+    ) -> Vec<ResourceFault> {
         let retired_at = Instant::now();
         // Every server is asked before the first is waited for.
         let live: Vec<bool> = self.servers.iter().map(Server::request_stop).collect();
@@ -167,7 +187,7 @@ impl super::Workers {
             .iter_mut()
             .zip(live)
             .rev()
-            .filter_map(|(server, live)| server.join(retired_at, live).err())
+            .filter_map(|(server, live)| server.join(retired_at, live, grant).err())
             .collect()
     }
 }
@@ -175,7 +195,7 @@ impl super::Workers {
 impl Drop for Server {
     fn drop(&mut self) {
         let live = self.request_stop();
-        let _ = self.join(Instant::now(), live);
+        let _ = self.join(Instant::now(), live, None);
     }
 }
 
@@ -199,12 +219,12 @@ mod tests {
             until,
             Default::default(),
             false,
-            ("web", "web.yaml:1:1".into()),
+            ("web", "web.yaml:1:1".into(), None),
         )
         .unwrap();
         // The stop still finds the server alive, but its borrower retired only at the deadline.
         assert!(server.request_stop());
-        assert!(server.join(until, true).is_err());
+        assert!(server.join(until, true, None).is_err());
     }
 
     #[test]
@@ -224,7 +244,10 @@ mod tests {
             exit: None,
             until,
             thread: Some(thread::spawn(|| panic!("supervisor lost"))),
-            kill: Default::default(),
+            name: String::new(),
+            memory: None,
+            killed: Default::default(),
+            reason: OnceLock::new(),
             source: String::new(),
             output: Stream::open().unwrap().0,
             secrets: Redactor::default(),
@@ -259,7 +282,10 @@ mod tests {
                     wall: None,
                 }
             })),
-            kill: Default::default(),
+            name: String::new(),
+            memory: None,
+            killed: Default::default(),
+            reason: OnceLock::new(),
             source: "web.yaml:3:5".into(),
             output,
             secrets: Redactor::default(),
@@ -288,7 +314,7 @@ mod tests {
             thread::yield_now();
         }
         for asked in ["first", "again"] {
-            let shown = format!("{:?}", workers.lost());
+            let shown = format!("{:?}", workers.lost(None));
             assert!(shown.contains("got [redacted]"), "{asked}: {shown}");
         }
     }
@@ -311,7 +337,10 @@ mod tests {
                 uncertain: Default::default(),
                 exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
                 until,
-                kill: Default::default(),
+                name: String::new(),
+                memory: None,
+                killed: Default::default(),
+                reason: OnceLock::new(),
                 source: String::new(),
                 output: Stream::open().unwrap().0,
                 secrets: Redactor::default(),

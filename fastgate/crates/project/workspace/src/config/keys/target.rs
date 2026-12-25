@@ -70,6 +70,14 @@ macro_rules! definitions {
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             #[cfg_attr(feature = "schema", schemars(skip))]
             pub settings_args: Vec<Sourced<String>>,
+            /// Inherited shell variables kept for this target alone, from its boundary's `variables.keep`.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            pub pass_env: Vec<Sourced<String>>,
+            /// Inherited shell variables removed for this target alone, from its boundary's `variables.remove`.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            pub strip_session_env: Vec<Sourced<String>>,
             $($settings)*
         }
 

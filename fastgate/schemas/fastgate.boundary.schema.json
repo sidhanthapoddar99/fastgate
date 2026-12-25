@@ -130,7 +130,7 @@
     },
     "variables": {
       "$ref": "#/$defs/Kept",
-      "description": "Variables of the shell that its tests and `custom` see, besides those of `checks`."
+      "description": "Variables of the shell that its tests and `custom` keep or remove, besides those of `checks`."
     },
     "target-dir": {
       "type": [
@@ -346,18 +346,50 @@
       "properties": {
         "keep": {
           "type": "array",
+          "default": [],
           "items": {
             "type": [
               "string",
-              "number",
               "boolean"
+            ],
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "not": {
+              "pattern": "^(FASTGATE_|(_|OLDPWD|PWD|SHLVL|INVOCATION_ID|FG_TEMP_CONTROL|TMPDIR|CARGO_BUILD_JOBS|RUST_TEST_THREADS|CMAKE_BUILD_PARALLEL_LEVEL|CTEST_PARALLEL_LEVEL|PYTEST_XDIST_AUTO_NUM_WORKERS)$)"
+            }
+          },
+          "description": "Names that are handed on. Their values count for the pass. Normal: none."
+        },
+        "remove": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "anyOf": [
+              {
+                "enum": [
+                  "XDG_SESSION_CLASS",
+                  "XDG_SESSION_DESKTOP",
+                  "XDG_SESSION_EXTRA_DEVICE_ACCESS",
+                  "XDG_SESSION_ID",
+                  "XDG_SESSION_PATH",
+                  "XDG_SESSION_TYPE"
+                ]
+              },
+              {
+                "not": {
+                  "pattern": "^(HOME|PATH)$|^(FASTGATE_|FG_|GIT_|LD_|XDG_)"
+                }
+              }
             ]
           },
-          "description": "Names that are handed on. Their values count for the pass. Normal: none.",
-          "default": []
+          "description": "Names taken away before its tests and `custom` start. Normal: none."
         }
       },
-      "description": "Which variables of the shell a boundary adds."
+      "description": "Which variables of the shell a boundary keeps or removes for its tests and `custom`."
     },
     "LintOrOff": {
       "anyOf": [

@@ -87,6 +87,8 @@ pub struct Loaded {
     pub(super) setting_sources: OnceLock<BTreeMap<String, BTreeMap<String, Place>>>,
     /// `config.model` validated and compiled, once: every glob built and every name checked.
     pub compiled: crate::select::Compiled,
+    /// Remembered higher memory for services that were killed for memory, keyed by shown name.
+    pub service_memory: BTreeMap<String, u64>,
     pub warnings: Vec<Diagnostic>,
 }
 

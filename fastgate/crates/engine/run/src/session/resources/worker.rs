@@ -52,7 +52,7 @@ impl Worker<'_> {
     /// server, so past it none of them is the reason.
     fn served(&self) -> Result<()> {
         match self.servers.iter().find(|server| server.ended()) {
-            Some(server) if Instant::now() < self.until => Err(server.fault()),
+            Some(server) if Instant::now() < self.until => Err(server.fault(Some(self.grant))),
             _ => Ok(()),
         }
     }
@@ -84,14 +84,25 @@ impl Worker<'_> {
         }
         if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
             self.served()?;
-            let said = fault::kill(self.name, child, output.last(&fault::secrets(child)))?;
+            let said = fault::kill(
+                self.name,
+                child,
+                output.last(&fault::secrets(child)),
+                Some(self.grant),
+            )?;
             let why = format!("resource command failed at {}", cmd.run.source);
             return Err(ResourceFault::new(why, said));
         }
         if output.is_empty() {
             return Ok(None);
         }
-        Ok(fault::kill(self.name, child, output.last(&fault::secrets(child))).err())
+        Ok(fault::kill(
+            self.name,
+            child,
+            output.last(&fault::secrets(child)),
+            Some(self.grant),
+        )
+        .err())
     }
 
     /// Hides from now on the secrets among `bytes`, which a command wrote for later steps and the

@@ -337,6 +337,7 @@ pub(super) fn changed_from(
         paths: changed.paths,
         outside: changed.outside,
         untracked: changed.untracked,
+        content_only: changed.content_only,
     };
     let candidates = selection::unseen::Candidates::new(repo, &changed.links);
     // What nobody could compare, for a plan that a language may narrow.
@@ -572,6 +573,7 @@ mod tests {
                 glob: "web/**".into(),
                 source: source.clone(),
             }],
+            looks: Vec::new(),
             rewrites: Vec::new(),
             made_from: Vec::new(),
             follows: Vec::new(),

@@ -86,6 +86,13 @@ impl Probe {
     }
 }
 
+/// The machine's total memory, using the configured test machine when a private queue sets one.
+pub fn machine_memory() -> fastgate_diag::Result<u64> {
+    Probe::configured()
+        .read()
+        .map(|machine| machine.memory_total)
+}
+
 impl crate::Queue {
     /// The machine's state now.
     pub fn machine(&self) -> fastgate_diag::Result<Machine> {

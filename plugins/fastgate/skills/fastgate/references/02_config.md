@@ -260,7 +260,7 @@ fastgate takes away the variables of one terminal or login session, because they
 | To | Write under `checks` |
 |---|---|
 | keep one that is taken away, or hand one on to recipes and services | `variables: { keep: [SSH_AUTH_SOCK] }`, exact names. At the top of a boundary it holds for its tests and `custom` only |
-| take away one more | `variables: { remove: [MY_SESSION] }` |
+| take away one more | `variables: { remove: [MY_SESSION] }`. At the top of a boundary it holds for its tests and `custom` only |
 | hand on only what is named and what the tools need | `variables: { mode: strict }`; normal: `inherit` |
 | set one | `env`, here or in a boundary or a group. It wins over your shell, and the nearest one wins. What a service exports stands between the boundary and the group (`18_resources.md` § Values and variables) |
 
@@ -279,7 +279,7 @@ It checks every file, key, name and glob, and compares them with the files that 
 
 | Code | Means | Do |
 |---|---|---|
-| FG4014 | a glob in `reads` matches no file | correct it |
+| FG4014 | a positive glob in `reads` matches no file (`!` lines never warn) | correct it |
 | FG9018 | a type check stays on `tsc`, and why | `20_boundaries.md` § TypeScript and JavaScript |
 
 It also names each boundary that has no lint, format or type check, with the tool that is missing.

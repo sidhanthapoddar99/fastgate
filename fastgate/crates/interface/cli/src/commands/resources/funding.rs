@@ -321,6 +321,33 @@ impl Budget {
 #[cfg(test)]
 mod tests;
 
+/// Loads any higher memory remembered for services of this project that were previously killed
+/// for memory, so the next start reserves and passes the raised amount.
+pub(in crate::commands) fn load_service_memory(loaded: &mut Loaded) {
+    if loaded.project.resource.is_empty() {
+        return;
+    }
+    let Some((home, project)) = crate::runview::kept_home(loaded, None) else {
+        return;
+    };
+    let Ok(machine) = fastgate_queue::machine_memory() else {
+        return;
+    };
+    let kept = home.path(fastgate_store::Area::Queue);
+    let mut seen = std::collections::BTreeSet::new();
+    for key in loaded.project.resource.keys() {
+        let shown = loaded.shown(key);
+        if !seen.insert(shown.to_owned()) {
+            continue;
+        }
+        if let Ok(Some(bytes)) =
+            fastgate_queue::history::service_memory_in(&kept, project.as_str(), shown, machine)
+        {
+            loaded.service_memory.insert(shown.to_owned(), bytes);
+        }
+    }
+}
+
 /// Whether `lease` already covers every service that `targets` need.
 pub(in crate::commands) fn covers_targets(
     loaded: &Loaded,

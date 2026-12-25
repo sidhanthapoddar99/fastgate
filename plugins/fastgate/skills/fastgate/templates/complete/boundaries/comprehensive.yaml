@@ -20,6 +20,7 @@ reads: [schema/**]                  # files that fastgate can't see itself; also
 env: { MODE: test }                 # also for `custom`
 variables:
   keep: [CI_TOKEN_FILE]             # names of your shell, for its tests and `custom` only
+  remove: [MY_SESSION]              # names taken away for its tests and `custom` only
 
 # ── FOR ALL ITS TESTS AND `custom` (a group's own value wins) ─
 when: always                        # always, change, asked; normal: always

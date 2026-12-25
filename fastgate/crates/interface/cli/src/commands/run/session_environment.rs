@@ -1,7 +1,7 @@
 //! Remove inherited session state and normalize the locale before admission or execution.
 
 use crate::frame::spec::Failure;
-use fastgate_base::env::{display_term, fixed_locale, fold_name, is_locale_name};
+use fastgate_base::env::display_term;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::CANNOT_START;
 use fastgate_workspace::config::Loaded;
@@ -9,7 +9,7 @@ use fastgate_workspace::config::load::{Enter, Named};
 use fastgate_workspace::config::{Config, session_environment};
 use fastgate_workspace::git::{Repo, in_a_checkout};
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::Path;
 
 /// As [`load`], for a process that will look at the whole checkout. Git lists it while the rest of
@@ -36,7 +36,8 @@ fn load_with(
     whole: fn(&Path, &Config) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<Loaded, Failure> {
     let early = enter_early;
-    let loaded = crate::selection::load_entering(args, Enter { early, whole })?;
+    let mut loaded = crate::selection::load_entering(args, Enter { early, whole })?;
+    crate::commands::resources::funding::load_service_memory(&mut loaded);
     // Latch fastgate's own terminal display hints once after any self-restart.
     let _ = display_term();
     Ok(loaded)
@@ -49,8 +50,9 @@ pub(in crate::commands) fn enter(root: &Path, config: &Config) -> Result<(), Fai
         crate::commands::gate::pinned_rust(|| fastgate_lang_rust::pinned::settle(root, config));
     let mut rust = pinned.map_or_else(Default::default, |pinned| pinned.variables.clone());
     rust.retain(|name, value| std::env::var_os(name) != wanted(value));
+    let keep = config.all_pass_env();
     restart(
-        &Change::of(&config.pass_env, &config.strip_session_env),
+        &session_environment::Filtered::of(&keep, &config.strip_session_env),
         &rust,
     )
 }
@@ -61,41 +63,11 @@ fn enter_early(root: &Path, named: &Named) -> Result<(), Vec<Diagnostic>> {
     if fastgate_lang_rust::pinned::may_replace(root) {
         return Ok(());
     }
-    restart(&Change::of(&named.keep, &named.remove), &BTreeMap::new()).map_err(|e| e.0)
-}
-
-/// What the checks get in place of the shell's own variables.
-struct Change {
-    gone: Vec<OsString>,
-    locale: Option<&'static str>,
-}
-
-impl Change {
-    fn of(keep: &[String], remove: &[String]) -> Self {
-        let locale = fixed_locale();
-        let passed = |name: &str| {
-            let folded = fold_name(name.to_owned());
-            keep.iter().any(|item| fold_name(item.clone()) == folded)
-        };
-        let pass_other_locale = keep.iter().any(|name| {
-            let folded = fold_name(name.clone());
-            is_locale_name(&folded) && folded != "LC_ALL"
-        });
-        let other_locale = |name: &str| {
-            let folded = fold_name(name.to_owned());
-            is_locale_name(&folded) && !passed(name) && (folded != "LC_ALL" || pass_other_locale)
-        };
-        let gone = std::env::vars_os().filter(|(name, value)| {
-            session_environment::strips(name, value, remove, keep)
-                || (locale.is_some() && name.to_str().is_some_and(other_locale))
-        });
-        Self {
-            gone: gone.map(|(name, _)| name).collect(),
-            locale: locale
-                .filter(|_| !passed("LC_ALL") && !pass_other_locale)
-                .filter(|want| std::env::var_os("LC_ALL").as_deref() != Some(OsStr::new(*want))),
-        }
-    }
+    restart(
+        &session_environment::Filtered::of(&named.keep, &named.remove),
+        &BTreeMap::new(),
+    )
+    .map_err(|e| e.0)
 }
 
 /// An empty value stands for a variable that is not set.
@@ -106,7 +78,10 @@ fn wanted(value: &str) -> Option<OsString> {
 /// Restarts the same executable with the same PID, arguments and descriptors, when something
 /// changes. This runs before admission so tool probes, recipes and runners share the same
 /// environment.
-fn restart(change: &Change, rust: &BTreeMap<String, String>) -> Result<(), Failure> {
+fn restart(
+    change: &session_environment::Filtered,
+    rust: &BTreeMap<String, String>,
+) -> Result<(), Failure> {
     if change.gone.is_empty() && change.locale.is_none() && rust.is_empty() {
         return Ok(());
     }

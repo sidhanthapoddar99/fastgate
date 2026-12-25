@@ -384,6 +384,8 @@ fn check_context<'a>(
             report_limits: Some(REPORT_LIMITS),
             publication_baseline: Some(observed.baseline()),
             receipts: Some(&observed.receipts),
+            pass_env: &loaded.config.pass_env,
+            strip_session_env: &loaded.config.strip_session_env,
             ..control
         },
     }

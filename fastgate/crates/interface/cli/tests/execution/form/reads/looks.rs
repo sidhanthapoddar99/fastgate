@@ -47,3 +47,59 @@ fn a_link_among_the_looks_counts_by_what_is_behind_it() {
     project.link(".insta.yaml", "config/none.yaml");
     breaks_a(&project);
 }
+
+#[test]
+fn a_custom_looks_ignores_content_edits_runs_on_rename_and_gives_no_fg4014_for_a_folder() {
+    use super::super::Project;
+    use crate::common::target;
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", "{}\n"),
+        (
+            ".fastgate/boundaries/app.yaml",
+            "paths: ['app/**']\ncustom:\n  t:\n    type: test\n    run: ['true']\n    reads: []\n    looks: ['marker.txt', 'docs_dir']\n",
+        ),
+        ("app/code.txt", "1\n"),
+        ("marker.txt", "v1\n"),
+        ("docs_dir/a.txt", "d1\n"),
+    ]);
+    let (doc, exit) = project.ask(&["check"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(
+        !doc["diagnostics"].to_string().contains("FG4014"),
+        "a folder in `looks` must not trigger FG4014: {doc}"
+    );
+
+    let (doc, exit) = project.ask(&["run", "app.t"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(target(&doc, "app.t")["cache"]["state"], "fresh", "{doc}");
+
+    // Content edit in a looked-for file or inside a looked-for folder keeps the pass and is not selected.
+    project.write("marker.txt", "v2\n");
+    let (plan, exit) = project.ask(&["plan", "--changed", "HEAD"]);
+    assert_eq!(exit, 0, "{plan}");
+    assert_eq!(plan["targets"].as_array().unwrap().len(), 0, "{plan}");
+    let (doc, exit) = project.ask(&["run", "app.t"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(target(&doc, "app.t")["cache"]["state"], "reused", "{doc}");
+
+    project.write("docs_dir/a.txt", "d2\n");
+    let (doc, exit) = project.ask(&["run", "app.t"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(target(&doc, "app.t")["cache"]["state"], "reused", "{doc}");
+
+    // Renaming (removing) the looked-for file selects and reruns the check.
+    project.remove("marker.txt");
+    project.write("marker2.txt", "v2\n");
+    let (plan, exit) = project.ask(&["plan", "--changed", "HEAD"]);
+    assert_eq!(exit, 0, "{plan}");
+    let names: Vec<_> = plan["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(names, ["app.t"], "{plan}");
+    let (doc, exit) = project.ask(&["run", "app.t"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(target(&doc, "app.t")["cache"]["state"], "fresh", "{doc}");
+}

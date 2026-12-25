@@ -1,6 +1,7 @@
 //! Inherited terminal, desktop and agent session state removed before a run can execute.
 
-use std::ffi::OsStr;
+use fastgate_base::env::{fixed_locale, fold_name, is_locale_name};
+use std::ffi::{OsStr, OsString};
 
 const BUILTIN: &[&str] = &[
     // Terminal emulators and shell state
@@ -155,6 +156,45 @@ pub fn strips(name: &OsStr, value: &OsStr, extra: &[String], pass: &[String]) ->
                     .any(|prefix| text.starts_with(prefix))
                 || extra.iter().any(|item| item == text))
     })
+}
+
+/// Inherited session variables a process must not see, and the fixed `LC_ALL` it needs when
+/// fastgate's own process holds another locale.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Filtered {
+    pub gone: Vec<OsString>,
+    pub locale: Option<&'static str>,
+}
+
+impl Filtered {
+    pub fn of(keep: &[String], remove: &[String]) -> Self {
+        let locale = fixed_locale();
+        let passed = |name: &str| {
+            let folded = fold_name(name.to_owned());
+            keep.iter().any(|item| fold_name(item.clone()) == folded)
+        };
+        let pass_other_locale = keep.iter().any(|name| {
+            let folded = fold_name(name.clone());
+            is_locale_name(&folded) && folded != "LC_ALL"
+        });
+        let other_locale = |name: &str| {
+            let folded = fold_name(name.to_owned());
+            is_locale_name(&folded) && !passed(name) && (folded != "LC_ALL" || pass_other_locale)
+        };
+        let gone = std::env::vars_os()
+            .filter(|(name, value)| {
+                strips(name, value, remove, keep)
+                    || (locale.is_some() && name.to_str().is_some_and(other_locale))
+            })
+            .map(|(name, _)| name)
+            .collect();
+        Self {
+            gone,
+            locale: locale
+                .filter(|_| !passed("LC_ALL") && !pass_other_locale)
+                .filter(|want| std::env::var_os("LC_ALL").as_deref() != Some(OsStr::new(*want))),
+        }
+    }
 }
 
 pub fn is_name(name: &str) -> bool {

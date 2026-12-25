@@ -66,7 +66,7 @@ pub struct Launcher {
     /// Prefixes of variables whose names a shell cannot export, passed through `env` after the
     /// guard.
     unexported_env: Vec<&'static str>,
-    removed_env: Vec<&'static str>,
+    removed_env: Vec<String>,
     /// The names that the config sets for this target.
     own_env: BTreeSet<String>,
     isolated_environment: bool,
@@ -342,7 +342,7 @@ impl Launcher {
         self
     }
 
-    pub(crate) fn with_removed_env(mut self, names: Vec<&'static str>) -> Self {
+    pub(crate) fn with_removed_env(mut self, names: Vec<String>) -> Self {
         self.removed_env = names;
         self
     }
@@ -469,11 +469,7 @@ impl Launcher {
         fastgate_base::env::LaunchEnv {
             set: self.env.clone(),
             isolated: self.isolated_environment,
-            removed: self
-                .removed_env
-                .iter()
-                .map(|&name| name.to_owned())
-                .collect(),
+            removed: self.removed_env.clone(),
         }
     }
 
@@ -692,7 +688,10 @@ impl Launcher {
         let filled = given.as_ref().map(|given| given.words(argv));
         let argv = filled.as_deref().unwrap_or(argv);
         let (env, removed) = match binding {
-            Binding::Tool => (self.child_env(&[]), self.removed_env.clone()),
+            Binding::Tool => (
+                self.child_env(&[]),
+                self.removed_env.iter().map(String::as_str).collect(),
+            ),
             Binding::Test(extra_env) => self.bound_env(extra_env, None, given.as_ref()),
             Binding::Build(extra_env, opening) => self.build_env(extra_env, opening),
         };

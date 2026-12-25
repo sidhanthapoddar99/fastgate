@@ -134,25 +134,63 @@ pub(super) fn secrets(command: &Command) -> Redactor {
     Redactor::from_process_and(given).with_arguments(&args)
 }
 
-/// Why the resource `name` no longer serves after a kill for memory, and the key to change.
-pub(super) fn killed(name: &str, command: &Command) -> String {
-    let set = command
+/// The memory in bytes that `command` was given in `FASTGATE_MEMORY`, if any.
+pub(super) fn memory_of(command: &Command) -> Option<u64> {
+    command
         .get_envs()
         .find(|(name, _)| *name == "FASTGATE_MEMORY")
         .and_then(|(_, value)| value?.to_str()?.parse().ok())
-        .map(fastgate_base::format::bytes);
-    let had = set.map_or_else(String::new, |size| format!(", with {size} for it"));
+}
+
+/// Why the resource `name` no longer serves after a kill for memory, what its next start gets, and
+/// the key to change.
+pub(super) fn killed_with(
+    name: &str,
+    had: Option<u64>,
+    grant: Option<&dyn super::ResourceGrant>,
+) -> String {
+    let next = had.and_then(|bytes| grant?.record_kill(name, bytes));
+    let had_text = had.map_or_else(String::new, |bytes| {
+        format!(", with {} for it", fastgate_base::format::bytes(bytes))
+    });
+    let next_text = match (had, next) {
+        (Some(had), Some(next)) if next > had => {
+            format!(
+                " The next start gets {}.",
+                fastgate_base::format::bytes(next)
+            )
+        }
+        (Some(had), Some(_)) => format!(
+            " The next start stays at {} (at most a quarter of this machine's memory).",
+            fastgate_base::format::bytes(had)
+        ),
+        _ => String::new(),
+    };
     format!(
-        "resource `{name}` was {KILLED_FOR_MEMORY}{had}. Raise `container-memory` under \
-         `resources` in ~/.fastgate/fastgate.yaml"
+        "resource `{name}` was {KILLED_FOR_MEMORY}{had_text}.{next_text} Raise `container-memory` \
+         under `resources` in ~/.fastgate/fastgate.yaml"
     )
+}
+
+/// Why the resource `name` no longer serves after a kill for memory, and the key to change.
+pub(super) fn killed(
+    name: &str,
+    command: &Command,
+    grant: Option<&dyn super::ResourceGrant>,
+) -> String {
+    killed_with(name, memory_of(command), grant)
 }
 
 /// The fault for a kill that `said`, what `command` printed, reports. fastgate sees no kill in a
 /// service that runs outside its own processes, so the command says it.
-pub(super) fn kill(name: &str, command: &Command, said: Vec<String>) -> Result<Vec<String>> {
+pub(super) fn kill(
+    name: &str,
+    command: &Command,
+    said: Vec<String>,
+    grant: Option<&dyn super::ResourceGrant>,
+) -> Result<Vec<String>> {
     if said.iter().any(|line| killed_for_memory(line)) {
-        return Err(ResourceFault::new(killed(name, command), said));
+        return Err(ResourceFault::new(killed(name, command, grant), said));
     }
     Ok(said)
 }

@@ -71,7 +71,14 @@ impl Launcher {
         env.retain(|set| !own.contains(&set.0) || bound(set));
         env.extend(given.into_iter().flat_map(Given::variables));
         let own = own.iter().map(String::as_str);
-        (env, self.removed_env.iter().copied().chain(own).collect())
+        (
+            env,
+            self.removed_env
+                .iter()
+                .map(String::as_str)
+                .chain(own)
+                .collect(),
+        )
     }
 
     /// New values of what the target asks for, for one launch with these variables and this `copy`.

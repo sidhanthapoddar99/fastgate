@@ -128,6 +128,19 @@ fn command(
     }
     argv.splice(0..0, ctx.control.front.iter().cloned());
     let configure = environment(unit, env, toolchain);
+    let filtered = fastgate_workspace::config::session_environment::Filtered::of(
+        ctx.control.pass_env,
+        ctx.control.strip_session_env,
+    );
+    let configure = move |command: &mut Command| {
+        for name in &filtered.gone {
+            command.env_remove(name);
+        }
+        if let Some(want) = filtered.locale {
+            command.env("LC_ALL", want);
+        }
+        configure(command);
+    };
     let own;
     let search = match ctx.control.bound.and_then(|bound| bound.search) {
         Some(search) => Some(search),
