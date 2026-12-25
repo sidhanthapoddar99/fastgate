@@ -3,12 +3,13 @@
 
 use super::Project;
 
-const RECIPE: &str = "run: [sh, -c, 'mkdir -p out/gen; cat seed > out/gen/x.txt']\nreads: [seed]\nwrites: [out/gen/**]\n";
+const RECIPE: &str = "run: [sh, -c, 'mkdir -p out/gen; cat seed > out/gen/x.txt; cat seed > out/gen/x']\nreads: [seed]\nwrites: [out/gen/**]\n";
 const LINE: &str = "Add `recipes: [gen]`";
 /// The checks that must name the recipe.
-const FORGETS: [&str; 5] = [
+const FORGETS: [&str; 6] = [
     "api.always",
     "api.folder",
+    "api.plain",
     "api.script",
     "api.silent",
     "api.words",
@@ -25,6 +26,7 @@ fn boundary(more: &str) -> String {
         group("words", "[grep, -q, good, out/gen/x.txt]", &said),
         group("folder", "[grep, -rq, good, out/gen]", &said),
         group("script", "[sh, tools/look]", &said),
+        group("plain", "[sh, tools/plain]", &said),
         group("silent", "[sh, tools/look]", more),
         group(
             "always",
@@ -50,11 +52,13 @@ fn project() -> Project {
             "tools/look",
             "echo look >> NOTES/log\ngrep -q good out/gen/x.txt\n",
         ),
+        ("tools/plain", "grep -q good out/gen/x\n"),
         ("tools/hides", "cat \"$(echo zut/gen/x.txt | tr z o)\"\n"),
         ("tools/other", "made=out/gen\necho \"$made\"\n"),
         (".gitignore", "out\n"),
     ]);
     project.write("out/gen/x.txt", "good\n");
+    project.write("out/gen/x", "good\n");
     project
 }
 
