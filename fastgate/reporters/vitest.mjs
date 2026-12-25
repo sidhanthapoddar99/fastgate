@@ -213,14 +213,21 @@ function exactFiles(vitest) {
   if (!path) return;
   const { files, dirs } = JSON.parse(readFileSync(path, "utf8"));
   const exact = new Set(files);
+  const seen = new Map();
   const canonical = (file) => {
+    let id = seen.get(file);
+    if (id !== undefined) return id;
     try {
-      return realpathSync(file).replaceAll(sep, "/");
+      id = realpathSync(file).replaceAll(sep, "/");
     } catch {
-      return file.replaceAll(sep, "/");
+      id = file.replaceAll(sep, "/");
     }
+    seen.set(file, id);
+    return id;
   };
   const matches = (spec) => {
+    const raw = spec.moduleId.replaceAll(sep, "/");
+    if (exact.has(raw) || dirs.some((dir) => raw.startsWith(dir))) return true;
     const id = canonical(spec.moduleId);
     return exact.has(id) || dirs.some((dir) => id.startsWith(dir));
   };
