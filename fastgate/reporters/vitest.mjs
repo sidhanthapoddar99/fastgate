@@ -1,5 +1,5 @@
 // Reports each Vitest case to fastgate as it ends. For Vitest 3 and newer.
-import { existsSync, openSync, readFileSync, writeSync } from "node:fs";
+import { existsSync, openSync, readFileSync, realpathSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
 
@@ -24,6 +24,7 @@ export default class FastgateReporter {
   #files = new Map();
   #open = new Map();
   #setup = new Map();
+  #exact;
 
   onInit(vitest) {
     // Tests run in child processes and threads, which copy the environment later.
@@ -33,6 +34,7 @@ export default class FastgateReporter {
     // A missing snapshot fails, and none is written. The workers read this setting when they start.
     vitest.config.snapshotOptions.updateSnapshot = "none";
     nearFirstFiles(vitest, this.#root);
+    this.#exact = exactFiles(vitest);
     this.fd = openSync(this.#events, "a");
     this.#put("start", { v: 1, tool: "vitest", version: vitest.version, root: this.#root });
     this.opened = globalThis[Symbol.for("fastgate.opened")];
@@ -56,9 +58,10 @@ export default class FastgateReporter {
   };
 
   onTestRunStart(files) {
+    const chosen = this.#exact ? files.filter(this.#exact) : files;
     this.began = Date.now();
-    this.#left = files.length;
-    for (const file of files) this.#files.set(fileKey(file), this.#place(file));
+    this.#left = chosen.length;
+    for (const file of chosen) this.#files.set(fileKey(file), this.#place(file));
   }
 
   onTestModuleQueued(module) {
@@ -200,6 +203,39 @@ function nearFirstFiles(vitest, root) {
       return nearFirst(sorted, answer, root, (spec) => spec.moduleId, together, (spec) => lastTime(vitest, spec));
     }
   };
+}
+
+// Restricts Vitest to the exact files and folders fastgate chose, because Vitest's positional
+// CLI filters match any path containing them as a substring.
+function exactFiles(vitest) {
+  const path = process.env.FASTGATE_FILES;
+  delete process.env.FASTGATE_FILES;
+  if (!path) return;
+  const { files, dirs } = JSON.parse(readFileSync(path, "utf8"));
+  const exact = new Set(files);
+  const canonical = (file) => {
+    try {
+      return realpathSync(file).replaceAll(sep, "/");
+    } catch {
+      return file.replaceAll(sep, "/");
+    }
+  };
+  const matches = (spec) => {
+    const id = canonical(spec.moduleId);
+    return exact.has(id) || dirs.some((dir) => id.startsWith(dir));
+  };
+  const sequence = vitest.config.sequence;
+  const Own = sequence?.sequencer;
+  if (!Own) return undefined;
+  sequence.sequencer = class FastgateExactSequencer extends Own {
+    async sort(specs) {
+      return super.sort(specs.filter(matches));
+    }
+    async shuffle(specs) {
+      return super.shuffle(specs.filter(matches));
+    }
+  };
+  return matches;
 }
 
 // How long a file took last time, as Vitest's own order reads it. Vitest 3 and 4 know it by a key.

@@ -123,7 +123,7 @@ fn bun_uses_the_same_sorted_selection_for_execution_and_reuse() {
     };
     assert_eq!(
         run("fresh", 0),
-        ["a.test.ts", "b.test.ts", "slow/also.test.ts"]
+        ["./a.test.ts", "./b.test.ts", "./slow/also.test.ts"]
     );
     run("reused", 0);
     project.sample.write("slow/ignored.test.ts", "fail");
@@ -131,7 +131,12 @@ fn bun_uses_the_same_sorted_selection_for_execution_and_reuse() {
     project.sample.write("new.test.ts", "fail");
     assert_eq!(
         run("fresh", 1),
-        ["a.test.ts", "b.test.ts", "new.test.ts", "slow/also.test.ts"]
+        [
+            "./a.test.ts",
+            "./b.test.ts",
+            "./new.test.ts",
+            "./slow/also.test.ts"
+        ]
     );
     project.sample.write("new.test.ts", "ok");
     run("fresh", 0);
