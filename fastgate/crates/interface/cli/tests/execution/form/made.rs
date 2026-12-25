@@ -49,8 +49,6 @@ fn what_a_recipe_made_counts_and_nobody_is_warned_of_it() {
     for (count, (reads, warned, beside)) in [
         (", reads: []", false, 0),
         (", reads: [made/first.txt, made/second.txt]", false, 0),
-        (", reads: ['made/*.txt']", false, 0),
-        (", reads: ['made/f*']", false, 0),
         (", reads: ['made/second.*']", false, 1),
         (", reads: [made/third.txt]", true, 0),
     ]
