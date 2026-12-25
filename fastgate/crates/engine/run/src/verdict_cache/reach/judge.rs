@@ -34,7 +34,26 @@ impl Refusals {
 }
 
 impl Reader<'_> {
+    fn judge_light(&mut self, line: &Line) {
+        let programs = if line.origin != Origin::Call {
+            &line.words[..]
+        } else {
+            &line.words[..1]
+        };
+        for word in programs {
+            let program = base(word);
+            self.found.git |= matches!(program, "eval" | "git");
+            if let Some(engine) = containers::engine(word) {
+                self.found.engines.insert(engine);
+            }
+        }
+    }
+
     pub(super) fn judge(&mut self, line: &Line) {
+        if !self.record_reasons {
+            self.judge_light(line);
+            return;
+        }
         let words: Vec<&str> = line.words.iter().map(String::as_str).collect();
         let place = line
             .from

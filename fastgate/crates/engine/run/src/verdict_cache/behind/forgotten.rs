@@ -47,10 +47,10 @@ pub fn check_recipes_in(loaded: &Loaded, look: &Look) -> Vec<Diagnostic> {
     if unique.is_empty() {
         return Vec::new();
     }
-    let words = follow_all(look, &unique);
+    let summaries = follow_all(look, &unique);
     items
         .into_iter()
-        .filter_map(|(name, slot)| forgotten(loaded, name, &words[slot]))
+        .filter_map(|(name, slot)| forgotten(loaded, name, &summaries[slot].0))
         .map(|why| Diagnostic::error(&BAD_VALUE, why))
         .collect()
 }
@@ -58,17 +58,15 @@ pub fn check_recipes_in(loaded: &Loaded, look: &Look) -> Vec<Diagnostic> {
 fn follow_all(
     look: &Look,
     unique: &[(Vec<Command>, BTreeMap<String, String>)],
-) -> Vec<BTreeSet<String>> {
+) -> Vec<super::look::FollowSummary> {
     if unique.len() <= 1 {
         return unique
             .iter()
-            .map(|(cmds, env)| look.follow(cmds.iter().cloned(), env).words)
+            .map(|(cmds, env)| look.follow_cached(cmds, env))
             .collect();
     }
     let threads = own_or_one().min(FOLLOWERS).min(unique.len());
-    let followed = ordered(unique, threads, |(cmds, env)| {
-        look.follow(cmds.iter().cloned(), env).words
-    });
+    let followed = ordered(unique, threads, |(cmds, env)| look.follow_cached(cmds, env));
     followed.into_iter().map(Option::unwrap_or_default).collect()
 }
 

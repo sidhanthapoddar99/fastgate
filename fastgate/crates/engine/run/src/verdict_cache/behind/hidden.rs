@@ -20,32 +20,48 @@ pub fn check_scripts(loaded: &Loaded) -> Vec<Diagnostic> {
     check_scripts_in(loaded, &look)
 }
 
-/// As [`check_scripts`], reusing a shared checkout look and following scripts in parallel.
+/// As [`check_scripts`], reusing a shared checkout look and deduplicating identical command sets.
 pub fn check_scripts_in(loaded: &Loaded, look: &Look) -> Vec<Diagnostic> {
-    let mut work: Vec<(String, Vec<Command>)> = Vec::new();
+    let mut items: Vec<(String, usize)> = Vec::new();
+    let mut unique: Vec<Vec<Command>> = Vec::new();
+    let mut index: BTreeMap<Vec<Command>, usize> = BTreeMap::new();
+    let mut push = |who: String, cmds: Vec<Command>| {
+        let slot = *index.entry(cmds.clone()).or_insert_with(|| {
+            let at = unique.len();
+            unique.push(cmds);
+            at
+        });
+        items.push((who, slot));
+    };
     for (name, block) in loaded.config.recipes.blocks.iter().filter(|(_, b)| !b.has_reads) {
         let folder = loaded.root.join(&block.root);
         let cmds = block.run.iter().map(|words| (folder.clone(), words.clone())).collect();
-        work.push((format!("the recipe `{name}`"), cmds));
+        push(format!("the recipe `{name}`"), cmds);
     }
     for (name, _) in loaded.project.resource.iter().filter(|(_, at)| !at.value.says_reads()) {
-        work.push((service(loaded, name), of_resource(loaded, name)));
+        push(service(loaded, name), of_resource(loaded, name));
     }
-    if work.is_empty() {
+    if unique.is_empty() {
         return Vec::new();
     }
     let env = environment();
-    let threads = own_or_one().min(FOLLOWERS).min(work.len());
-    let results = if work.len() <= 1 {
-        work.iter()
-            .map(|(who, cmds)| Some(Behind::look(look, cmds.iter().cloned(), &env, false).told(who)))
+    let threads = own_or_one().min(FOLLOWERS).min(unique.len());
+    let results: Vec<Behind> = if unique.len() <= 1 {
+        unique
+            .iter()
+            .map(|cmds| Behind::look(look, cmds.iter().cloned(), &env, false))
             .collect()
     } else {
-        ordered(&work, threads, |(who, cmds)| {
-            Behind::look(look, cmds.iter().cloned(), &env, false).told(who)
+        ordered(&unique, threads, |cmds| {
+            Behind::look(look, cmds.iter().cloned(), &env, false)
         })
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect()
     };
-    let told = results.into_iter().flatten().flatten();
+    let told = items
+        .into_iter()
+        .flat_map(|(who, slot)| results[slot].told(&who));
     warnings(told)
 }
 
@@ -104,11 +120,13 @@ fn first_all(
     if unique.len() <= 1 {
         return unique
             .iter()
-            .map(|(cmds, env)| first(look, cmds.clone(), env))
+            .map(|(cmds, env)| look.first_computed_cached(cmds, env))
             .collect();
     }
     let threads = own_or_one().min(FOLLOWERS).min(unique.len());
-    let found = ordered(unique, threads, |(cmds, env)| first(look, cmds.clone(), env));
+    let found = ordered(unique, threads, |(cmds, env)| {
+        look.first_computed_cached(cmds, env)
+    });
     found.into_iter().map(Option::flatten).collect()
 }
 

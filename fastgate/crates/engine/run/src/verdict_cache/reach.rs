@@ -54,6 +54,8 @@ pub(super) struct Reach {
     /// A command may ask Git something, so the state of the repository is an input.
     pub(super) git: bool,
     pub(super) computed: BTreeSet<String>,
+    /// The first computed site encountered in traversal order (matches `followed_to_doubt`).
+    pub(super) first_computed: Option<String>,
     /// A literal script was listed, but outside the original content scope.
     pub(super) needs_checkout: bool,
     /// Every source the scan read must still count after the boundary is applied.
@@ -184,6 +186,9 @@ struct Reader<'a> {
     /// folder with the same environment.
     contexts: Vec<usize>,
     allowed: Allowed,
+    /// When false (`followed` / `followed_to_doubt`), refusal reasons and per-command word tables
+    /// are never read, so skip computing them.
+    record_reasons: bool,
     queue: Vec<Line>,
     /// What was followed: a file, with the recipes taken from it.
     seen: BTreeMap<Visit, BTreeMap<PathBuf, u8>>,
@@ -203,7 +208,7 @@ pub(super) fn reach<'a, 'e: 'a>(
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
     preparation: Option<&mut Option<Unkeyable>>,
 ) -> Result<Reach, Unkeyable> {
-    let reader = walk(sources, files, allowed, commands);
+    let reader = walk(sources, files, allowed, true, commands);
     if !reader.reasons.is_empty() {
         let why = reader.explain();
         // Shared steps still need the file proof of an always-fresh
@@ -223,7 +228,7 @@ pub(super) fn followed<'a, 'e: 'a>(
     files: &'a dyn Checkout,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reach {
-    walk(sources, files, FREE, commands).found
+    walk(sources, files, FREE, false, commands).found
 }
 
 /// As [`followed`], up to the first name that nobody can follow. Then every file counts, and what
@@ -233,7 +238,7 @@ pub(super) fn followed_to_doubt<'a, 'e: 'a>(
     files: &'a dyn Checkout,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reach {
-    let mut reader = started(sources, files, FREE, commands);
+    let mut reader = started(sources, files, FREE, false, commands);
     while reader.found.computed.is_empty() && reader.step() {}
     reader.found
 }
@@ -247,9 +252,10 @@ fn walk<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a dyn Checkout,
     allowed: Allowed,
+    record_reasons: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reader<'a> {
-    let mut reader = started(sources, files, allowed, commands);
+    let mut reader = started(sources, files, allowed, record_reasons, commands);
     while reader.step() {}
     reader
 }
@@ -259,6 +265,7 @@ fn started<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a dyn Checkout,
     allowed: Allowed,
+    record_reasons: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reader<'a> {
     let mut reader = Reader {
@@ -267,6 +274,7 @@ fn started<'a, 'e: 'a>(
         envs: Vec::new(),
         contexts: Vec::new(),
         allowed,
+        record_reasons,
         queue: Vec::new(),
         seen: BTreeMap::new(),
         found: Reach::default(),
@@ -314,7 +322,11 @@ impl Reader<'_> {
         }
         self.judge(&line);
         self.follow(&line);
-        self.found.saw(line.entry, line.words);
+        if self.record_reasons {
+            self.found.saw(line.entry, line.words);
+        } else {
+            self.found.words.extend(line.words);
+        }
         true
     }
 
@@ -352,10 +364,11 @@ impl Reader<'_> {
             return;
         }
         self.found.git = true;
-        self.found.computed.insert(format!(
-            "{}:{at}",
-            line.from.as_deref().unwrap_or("command")
-        ));
+        let site = format!("{}:{at}", line.from.as_deref().unwrap_or("command"));
+        if self.found.first_computed.is_none() {
+            self.found.first_computed = Some(site.clone());
+        }
+        self.found.computed.insert(site);
     }
 
     fn enqueue(&mut self, mut line: Line) {
@@ -376,7 +389,11 @@ impl Reader<'_> {
                 return;
             }
             self.candidates(&line, &line.words, Origin::Arguments);
-            self.found.saw(line.entry, line.words.drain(..skip));
+            if self.record_reasons {
+                self.found.saw(line.entry, line.words.drain(..skip));
+            } else {
+                self.found.words.extend(line.words.drain(..skip));
+            }
             for word in &mut line.words {
                 if word.contains('$') {
                     *word = expand(word, self.envs[line.entry]);
@@ -433,13 +450,19 @@ impl Reader<'_> {
         words: impl IntoIterator<Item = &'w String>,
         origin: Origin,
     ) {
-        let words = words
-            .into_iter()
-            .flat_map(|w| split(&expand(w, self.envs[parent.entry])).collect::<Vec<_>>())
-            .collect::<Vec<_>>();
-        if !words.is_empty() {
+        let env = self.envs[parent.entry];
+        let mut out = Vec::new();
+        for w in words {
+            if w.contains('$') {
+                let expanded = expand(w, env);
+                out.extend(split(&expanded));
+            } else {
+                out.extend(split(w));
+            }
+        }
+        if !out.is_empty() {
             self.queue.push(Line {
-                words,
+                words: out,
                 origin,
                 ..parent.clone()
             });
@@ -576,6 +599,7 @@ impl Reach {
     pub(super) fn limited(mut self, said: bool) -> Self {
         if said && !self.computed.is_empty() {
             self.computed.clear();
+            self.first_computed = None;
             self.git = self.programs.iter().any(|name| base(name) == "git");
         }
         self

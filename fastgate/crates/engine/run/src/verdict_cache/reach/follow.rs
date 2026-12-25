@@ -150,6 +150,13 @@ impl Reader<'_> {
     }
 
     fn script_in(&mut self, folder: &Path, word: &str, line: &Line) {
+        if folder.as_os_str().is_empty() && !word.starts_with('.') && is_plain_relative(word) {
+            let path = Path::new(word);
+            if self.lists(path) && self.is_script(path) {
+                self.read(path, line, Mode::Script);
+            }
+            return;
+        }
         // `$TOP/lib.sh` is `/lib.sh` here when only the run knows `TOP`.
         let path = joined(self.files, folder, word)
             .or_else(|| joined(self.files, folder, word.trim_start_matches('/')));
@@ -179,8 +186,16 @@ impl Reader<'_> {
     fn folders(&self, line: &Line, words: &BTreeSet<&str>) -> Vec<PathBuf> {
         let mut folders = line.folders.clone();
         for own in &line.folders {
+            let at_root = own.as_os_str().is_empty();
             for word in words {
                 let word = word.rsplit('=').next().unwrap_or(word);
+                if at_root && is_plain_relative(word) {
+                    let path = Path::new(word);
+                    if self.files.holds_folder(path) && !folders.iter().any(|f| f == path) {
+                        folders.push(path.to_owned());
+                    }
+                    continue;
+                }
                 if let Some(path) = joined(self.files, own, word)
                     && !folders.contains(&path)
                     && self.files.holds_folder(&path)
@@ -356,17 +371,40 @@ fn includes_a_variable(text: &str) -> bool {
         .any(|line| takes(line) && line.contains('$'))
 }
 
+/// Whether `word` is already a normalized relative path with no `.`, `..`, `\\`, `//`, or edge `/`.
+fn is_plain_relative(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('/')
+        && !word.ends_with('/')
+        && !word.contains('\\')
+        && !word.contains("//")
+        && word != "."
+        && word != ".."
+        && !word.starts_with("./")
+        && !word.starts_with("../")
+        && !word.contains("/./")
+        && !word.contains("/../")
+        && !word.ends_with("/.")
+        && !word.ends_with("/..")
+}
+
 /// `word` as a path from `folder`, or from the checkout's top for the whole path of something in it,
 /// without `.` and `..`. `None` when it leaves the checkout.
 pub(super) fn joined(files: &dyn Checkout, folder: &Path, word: &str) -> Option<PathBuf> {
-    let word = Path::new(word);
+    if word.is_empty() {
+        return None;
+    }
+    let word_path = Path::new(word);
     let of_top = |path: &Path| Some(path.strip_prefix(files.root()).ok()?.to_owned());
-    let (mut out, own) = if word.is_absolute() {
+    let (mut out, own_buf);
+    let own: &Path = if word_path.is_absolute() {
         // A whole path may lead to the checkout through a link.
-        let own = of_top(word).or_else(|| of_top(&canonical(word).ok()?))?;
-        (PathBuf::new(), own)
+        own_buf = of_top(word_path).or_else(|| of_top(&canonical(word_path).ok()?))?;
+        out = PathBuf::new();
+        &own_buf
     } else {
-        (folder.to_owned(), word.to_owned())
+        out = folder.to_owned();
+        word_path
     };
     for part in own.components() {
         match part {
