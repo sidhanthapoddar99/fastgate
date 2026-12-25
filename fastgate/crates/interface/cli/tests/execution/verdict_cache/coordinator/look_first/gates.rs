@@ -100,7 +100,7 @@ fn a_gate_that_chooses_again_says_why_to_the_one_who_watches() {
         .collect();
     let again = "a file changed while the gate waited, so it chose its work again";
     assert_eq!(said.len(), 2, "{text}");
-    assert!(said[0].starts_with("3 targets · "), "{text}");
+    assert!(said[0].starts_with("3 checks with tests · "), "{text}");
     assert_eq!(said[1], again, "{text}");
 }
 

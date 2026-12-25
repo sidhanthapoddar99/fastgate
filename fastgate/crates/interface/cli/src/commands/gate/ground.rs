@@ -72,9 +72,9 @@ impl Stage {
         match self {
             Self::Passes => "the gate read its stored passes".to_owned(),
             Self::Native => "the lint and typecheck tools ran".to_owned(),
-            Self::Commands(rung) => format!("the commands of the {} rung ran", rung.name()),
+            Self::Commands(rung) => format!("the {} commands ran", rung.name()),
             Self::Tests => "the tests ran".to_owned(),
-            Self::Check => "the check rung ran".to_owned(),
+            Self::Check => "the checks after the tests ran".to_owned(),
         }
     }
 }

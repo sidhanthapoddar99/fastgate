@@ -21,7 +21,7 @@ the merge base with REF, including staged, unstaged and untracked paths.
 someone names it.
 
 A .fastignore file applies from its folder down, even to tracked paths. For example,
-a root /logs/ rule leaves bench-data/logs in scope. The same rule in web/.fastignore
+a root /logs/ line leaves bench-data/logs in scope. The same line in web/.fastignore
 applies to web/logs. To leave files out of one boundary alone, write a line with ! in its `paths`.
 Changing a .fastignore file changes the project config. Commit the file before reuse.
 

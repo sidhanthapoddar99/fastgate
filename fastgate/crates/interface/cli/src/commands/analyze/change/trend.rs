@@ -54,7 +54,7 @@ pub(in super::super) fn command() -> Command {
         }
     }
     Command::new("trend")
-        .about("Follow one target over time, and find the day it got slower or faster")
+        .about("Follow one check over time, and find the day it got slower or faster")
         .long_about(format!(
             "Show the middle of one target's times on each day and with each version of fastgate, \
              and the days from which it was clearly another one than before. Only the times count \

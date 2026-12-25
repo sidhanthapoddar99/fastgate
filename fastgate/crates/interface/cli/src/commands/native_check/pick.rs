@@ -451,7 +451,7 @@ fn named(
     if !on_rung(kind, loaded, target) || !loaded.config.checks.contains_key(target) {
         return Err(Diagnostic::error(
             &fastgate_diag::codes::run::UNKNOWN_TARGET,
-            format!("no native {} unit is named `{target}`", kind.label()),
+            format!("no {} check is named `{target}`", kind.label()),
         )
         .into());
     }

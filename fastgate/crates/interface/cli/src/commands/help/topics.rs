@@ -27,7 +27,7 @@ pub(crate) const ALL: &[Topic] = &[
     },
     Topic {
         name: "selection",
-        summary: "which targets a change reaches, and why",
+        summary: "which checks a change reaches, and why",
         body: include_str!("topics/selection.txt"),
     },
     Topic {

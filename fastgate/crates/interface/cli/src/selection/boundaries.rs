@@ -6,7 +6,7 @@ pub(crate) mod unowned;
 use crate::frame::spec::Failure;
 use fastgate_diag::{Code, Diagnostic, codes::config as code};
 use fastgate_workspace::boundary::{
-    Filter, Owners, Tracking, default_ignored, default_ignored_as, is_code,
+    Filter, Owners, Tracking, default_ignored, default_ignored_as, is_code, is_document,
 };
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Repo, in_a_checkout};
@@ -66,7 +66,11 @@ pub(crate) fn warnings<R: Borrow<Repo>>(
 }
 
 /// The files that Git tracks and those that are new, each where it is asked for.
-fn list(repo: &Repo, tracked: bool, new: bool) -> fastgate_diag::Result<(Vec<String>, Vec<String>)> {
+fn list(
+    repo: &Repo,
+    tracked: bool,
+    new: bool,
+) -> fastgate_diag::Result<(Vec<String>, Vec<String>)> {
     let tracked = tracked.then(|| repo.first_tracked()).transpose()?;
     let new = new.then(|| repo.first_new()).transpose()?;
     Ok((tracked.unwrap_or_default(), new.unwrap_or_default()))
@@ -142,7 +146,7 @@ fn inventory(
     };
     for path in tracked {
         if default_ignored_as(path, Tracking::Tracked) {
-            if flags.tracked_ignored {
+            if flags.tracked_ignored && !is_document(path) {
                 ignored.ignored(path, None, &visible);
             }
             if includes {
@@ -175,7 +179,7 @@ fn inventory(
     notes.extend(unowned.warning(&code::UNOWNED_CODE, "Add missing paths to a boundary"));
     notes.extend(ignored.warning(
         &code::TRACKED_IGNORED,
-        "Check whether these files belong in Git",
+        "If a test reads one, name it in the `reads` of that test",
     ));
     notes.extend(forced.warning(&code::FORCE_INCLUDE, "These files count as inputs"));
     Ok(notes)

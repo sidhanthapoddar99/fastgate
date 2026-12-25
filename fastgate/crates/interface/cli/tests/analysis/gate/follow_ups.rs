@@ -23,7 +23,10 @@ fn a_failed_gate_shows_its_failure_as_run_does_and_last_knows_it() {
     assert_eq!(doc["last"]["report"]["command"], "gate", "{doc:#}");
     let said = stdout(&out);
     let (progress, result) = said.split_once('\n').expect("its first line");
-    assert!(progress.starts_with("fastgate gate: 1 target · "), "{said}");
+    assert!(
+        progress.starts_with("fastgate gate: 1 check with tests · "),
+        "{said}"
+    );
     assert!(text.ends_with(result), "{text}");
     assert!(last(&["--failed"]).0["last"].is_null());
 

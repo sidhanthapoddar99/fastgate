@@ -133,6 +133,8 @@ pub(super) fn always<'t>(
 ) -> Vec<String> {
     let recipes = &loaded.config.recipes;
     let needed = recipes.needed(targets).into_iter();
+    // FG6048 tells of each one without `writes`, wherever the config is read.
+    let needed = needed.filter(|name| !recipes.blocks[*name].makes_unknown());
     let told = needed.filter_map(|name| Some((name, recipes.blocks[name].always()?)));
     told.map(|(name, why)| format!("the recipe `{name}` runs each time a check needs it: {why}"))
         .collect()

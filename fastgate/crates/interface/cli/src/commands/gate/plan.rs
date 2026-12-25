@@ -334,7 +334,7 @@ impl Inputs {
         let names: Vec<_> = runview::automatic_tests(loaded).cloned().collect();
         if names.is_empty() {
             return Err(super::supervisor::fault(
-                "the config declares no default or affected test target",
+                "the config has no test that runs without being asked for",
             ));
         }
         if let Scope::Changed(changed, inventory) = &self.scope {
@@ -350,7 +350,7 @@ impl Inputs {
             Ok(runview::from_changed(loaded, made))
         } else {
             let mut picked = runview::named(loaded, &names)?;
-            picked.header = "every default and affected target".into();
+            picked.header = "the whole project".into();
             runview::covered::leave_out(loaded, &mut picked, &[]);
             Ok(picked)
         }

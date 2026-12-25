@@ -24,7 +24,8 @@ pub fn old_root(find: &Find) -> Result<Option<PathBuf>, Vec<Diagnostic>> {
             let file = std::path::absolute(file).map_err(|e| unreadable(file, &e))?;
             if !file.is_file() {
                 let why = format!("{} is not a file", file.display());
-                return Err(vec![Diagnostic::error(&codes::config::NOT_FOUND, why)]);
+                let missing = Diagnostic::error(&codes::config::NOT_FOUND, why);
+                return Err(vec![missing.next("fastgate config migrate")]);
             }
             let root = match file.ends_with(PROJECT) {
                 true => file.parent().and_then(Path::parent),

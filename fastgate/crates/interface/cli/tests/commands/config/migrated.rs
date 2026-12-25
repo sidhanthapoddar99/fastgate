@@ -80,6 +80,34 @@ fn a_project_moves_in_steps() {
     ends(&project, &["run", "area.files"], 0);
 }
 
+/// The help and the errors name the file that this command reads, which is not the one of every
+/// other command.
+#[test]
+fn the_old_file_is_the_one_that_the_command_speaks_of() {
+    let project = old_project();
+    let help = run(&project, &["config", "migrate", "--help"]);
+    let help = String::from_utf8_lossy(&help.stdout).into_owned();
+    assert!(
+        help.contains("the first fastgate.toml in this folder"),
+        "{help}"
+    );
+    assert!(
+        !help.contains("the first .fastgate/fastgate.yaml"),
+        "{help}"
+    );
+    let said = ends(
+        &project,
+        &["config", "migrate", "--config", "no/fastgate.toml"],
+        2,
+    );
+    assert!(said.contains("is not a file"), "{said}");
+    assert!(
+        said.contains("hint: run fastgate config migrate\n"),
+        "{said}"
+    );
+    assert!(!said.contains("fastgate init"), "{said}");
+}
+
 #[test]
 fn a_step_can_be_done_again() {
     let project = old_project();
@@ -200,6 +228,10 @@ fn the_settings_of_the_computer_move_and_the_old_file_stays_under_another_name()
         (doc, out.status.code())
     };
     assert_eq!(global(&["--check"]).1, Some(1));
+    // `config schema` calls the same place `--home`.
+    let args = ["config", "migrate", "--home", "--check", "--json"];
+    let (doc, out) = project.json(&args, &[RELEASED, ("FASTGATE_CONFIG_DIR", folder)]);
+    assert_eq!(out.status.code(), Some(1), "{doc}");
     let (doc, code) = global(&["--write"]);
     assert_eq!(code, Some(0), "{doc}");
     let new = text(home.path(), "fastgate.yaml");

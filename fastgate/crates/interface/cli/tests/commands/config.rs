@@ -128,7 +128,7 @@ fn an_unknown_target_is_answered_with_the_ones_there_are() {
     let out = p.run(&["run", "something-else"], &[]);
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        stderr(&out).contains("the targets are: t"),
+        stderr(&out).contains("the checks are: t"),
         "{}",
         stderr(&out)
     );

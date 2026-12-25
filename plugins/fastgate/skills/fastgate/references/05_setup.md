@@ -75,7 +75,7 @@ A test that fails for now goes in `.fastgate/skip.yaml`, with the user's yes. Un
 
 ## 4. Verify
 
-1. `git add` the new files. `fastgate check`, and read each warning. A README in FG2049 is mostly intended, a code file outside every boundary is not.
+1. `git add` the new files. `fastgate check`, and read each warning. A file in FG2049 is mostly fine, a code file outside every boundary is not.
 2. `fastgate plan` lists the checks. `fastgate plan --explain <path>` for one source file of each part, a shared file and a doc. Compare with the survey.
 3. Compare each CI command with the check that runs it: features, flags, variables. Name every command that stays in CI.
 4. `fastgate run`. When a test also fails under the project's own command, report it as a fault of the project. Look at what `when: asked` groups do before you start one, because they can reach real services.

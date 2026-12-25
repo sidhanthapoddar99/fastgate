@@ -100,7 +100,7 @@ The second run looks like this:
 
 ```console
 $ fastgate run
-fastgate run: green · 3 targets · 3 cases · reused from the last pass, nothing ran, `--no-cache` runs fresh · 85ms
+fastgate run: green · 3 checks · 3 cases · reused from the last pass, nothing ran, `--no-cache` runs fresh · 85ms · in shop (main)
 ```
 
 ### Teach your coding agent
@@ -207,15 +207,15 @@ The scripts are in [`scripts/bench/`](scripts/bench/).
 
 When no person sits at the terminal, tens of thousands of characters of passing lines only crowd the agent's context. When fastgate's output goes through a pipe, which is how coding agents read a command, it turns short by itself. You can ask for the same format by name with `--agent`, or get one document with `--json` on any command. The full log is always written to a file, so nothing is lost.
 
-Here is the real output for one broken test in [ruff](https://github.com/astral-sh/ruff):
+Here is the output for one broken test in [ruff](https://github.com/astral-sh/ruff):
 
 ```text
-fastgate run: 1 target · about 853 cases · about 1.2s
-fastgate run: red · 1 of 1 target failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · idle 6%
-✗ source ruff_source_file line_index::tests::ascii_index crates/ruff_source_file/src/line_index.rs:754:9 assertion `left != right` failed
+fastgate run: 1 check · about 853 cases · about 1.2s
+fastgate run: red · 1 of 1 check failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · idle 6% · in ruff (main)
+✗ source.unit ruff_source_file line_index::tests::ascii_index crates/ruff_source_file/src/line_index.rs:754:9 assertion: left [0], right [0]
   left: [0]
   right: [0]
-  rerun: fastgate run --no-fail-fast source --case 'ruff_source_file line_index::tests::ascii_index'
+  rerun: fastgate run --no-fail-fast source.unit --case 'ruff_source_file line_index::tests::ascii_index'
 next: fix crates/ruff_source_file/src/line_index.rs:754:9
 log: ~/.fastgate/logs/ruff-92baf5516513-8c61474c9a1a/logs/1797274407740-1319992/run.log
 ```
@@ -270,7 +270,7 @@ When agents run the tests on their own, you still need to see what the whole mac
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/tui-runs-dark.svg">
-    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run ends with its time line: a bar for the whole run and for each target, split into waiting, building and testing, which targets were reused, and a table with each one's threads, memory and disk writes.">
+    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run ends with its time line: a bar for the whole run and for each check, split into waiting, building and testing, which targets were reused, and a table with each one's threads, memory and disk writes.">
   </picture>
 </p>
 

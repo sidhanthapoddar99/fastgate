@@ -43,7 +43,7 @@ pub(super) const DOC: Doc = Doc {
 
 pub(super) fn command() -> Command {
     Command::new("reuse")
-        .about("Show why targets ran though an earlier pass could have answered")
+        .about("Show why checks ran though an earlier pass could have answered")
         .long_about(
             "Show how often an earlier pass answered for a test target or for a unit of a gate's \
              lint, typecheck and check, and why the others ran, with the time and the core time \

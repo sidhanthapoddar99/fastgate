@@ -307,7 +307,7 @@ fn details(name: &str, outcome: Result<Outcome, Failure>) -> (u8, Value) {
     });
     parsed.unwrap_or_else(|error| {
         let why = fault(format!(
-            "the {name} rung's report could not be read ({error})"
+            "the report of the gate's {name} part could not be read ({error})"
         ));
         let (diagnostics, exit) = (why.diagnostics(), why.exit_code());
         (3, emit::diagnostics_envelope(name, &diagnostics, exit))

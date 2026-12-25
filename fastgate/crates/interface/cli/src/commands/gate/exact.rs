@@ -53,7 +53,7 @@ pub(super) fn confirm(args: &ArgMatches, repo: &Repo) -> Result<Option<String>, 
     };
     holds(repo, commit).map_err(|why| {
         fault(format!(
-            "`--exact {commit}`: after the gate ran, {why}, so the rungs may not have checked that commit"
+            "`--exact {commit}`: after the gate ran, {why}, so the gate may not have checked that commit"
         ))
     })?;
     Ok(Some(commit.clone()))

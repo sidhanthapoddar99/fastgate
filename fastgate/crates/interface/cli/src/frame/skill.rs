@@ -28,12 +28,12 @@ const WORKFLOW: &[Step] = &[
         command: "fastgate run --dir FOLDER",
     },
     Step {
-        purpose: "Choose a target and see why it was selected",
+        purpose: "See which checks your change reaches, and why",
         command: "fastgate plan --changed main",
     },
     Step {
-        purpose: "During edits, run one case by name to keep feedback quick. Replace TARGET and CASE with real names",
-        command: "fastgate run TARGET --filter CASE --agent",
+        purpose: "During edits, run one case by name to keep feedback quick. Replace CHECK, such as `api.unit`, and CASE with real names",
+        command: "fastgate run CHECK --filter CASE --agent",
     },
     Step {
         purpose: "Read the failure, its rerun command, and its log",

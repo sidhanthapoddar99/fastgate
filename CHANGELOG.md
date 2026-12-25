@@ -40,7 +40,7 @@ Added
 
 Changed
 
-- **A gate no longer stops because the project has no linter or type checker.** 0.8.1 ended with exit 3 (`FG9014`) when the config had none. Now the gate goes on and names in one line what no tool looked at, and `fastgate check` says for each boundary which tool is missing.
+- **A gate no longer stops because the project has no linter or type checker.** 0.8.1 ended with exit 3 (`FG9014`) when the config had none. Now the gate goes on and names in one line what no tool looked at, and `fastgate check` says for each boundary which tool is missing. `fastgate plan --rung lint` ends with exit 0 there too.
 - **Clippy and rustfmt no longer need an exact release in `rust-toolchain.toml`.** 0.8.1 refused to run them without one (`FG9008`). Now the toolchain runs that Cargo would take, and what is in it counts for the pass, so after `rustup update` the checks run again.
 - **A test file that nothing would run is an error,** such as a Vitest file in a project that shows no test tool. fastgate also knows test names of your own, from `python_files` of pytest, `include` of Vitest or `testMatch` of Jest. `test: false` says that it should not run them. In a boundary with groups of its own, a test file that no group takes is a warning (`FG2069`).
 - **Words:** a time limit is `case-limit` for one test and `limit` for a whole check. The flags are `--case-limit` and `--limit`, and the variables `FASTGATE_CASE_LIMIT` and `FASTGATE_LIMIT`. `--budget`, `--timeout`, `FASTGATE_BUDGET` and `FASTGATE_TIMEOUT` still work.
@@ -69,6 +69,7 @@ Fixed
 - **Tests run again after an edit of their tool's settings above the boundary,** such as `conftest.py`, `pytest.ini` or `vitest.config.ts` in the main folder. In 0.8.1 the old pass answered.
 - **A warning of a tool no longer ends its check.** 0.8.1 stopped with exit 3 and `FG9004` when ruff warned that two rules exclude each other (`select = ["D"]`), when `rustfmt.toml` had a setting that only the nightly rustfmt knows, and at such words of mypy, ty, oxlint, oxfmt, `tsc` and Node. Now the exit code and the report decide. A file that ruff can't read is a finding (`E902`), whatever rules you pick.
 - **A TypeScript type check no longer stops at a folder that you may not open** (`FG9004`), such as the data folder of a database. It leaves the folder out, as the other checks do.
+- **No more question whether `README.md` and `LICENSE` belong in Git.** `fastgate check` and `fastgate plan` asked it (`FG2049`) in nearly every project.
 - **A very busy computer no longer ends a run with exit 3 when fastgate asks the system many short questions at once.** They wait for their turn.
 - **A good pass stays when a test's name shows a pointer of Rust's,** such as `Py(0x000000003905c2c0)`, which is another number in each run. Now and then a run starts although a pass matches, to check the pass. With such a name it called the good pass wrong and deleted it, and after the second time the check reused no pass for 30 days.
 

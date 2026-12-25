@@ -15,6 +15,16 @@ custom:
     run: ['true']
     reads: []
 ";
+/// Each file is one test. Its name is what pytest calls a test.
+const CASES: &str = "\
+paths: ['**']
+custom:
+  unit:
+    type: test
+    each: ['tests/*']
+    run: [sh, '{file}']
+    reads: []
+";
 const PYTHON: &str = "\
 language: python
 root: app
@@ -38,6 +48,18 @@ impl Sample {
     pub(crate) fn of_the_examples() -> Self {
         let sample = Self::new();
         sample.take_new_form(API);
+        commit(sample.dir.path(), "the config in .fastgate/");
+        sample
+    }
+
+    /// The same project with two tests, one of which the examples of `run` choose.
+    pub(crate) fn of_the_run_examples() -> Self {
+        let sample = Self::new();
+        for test in ["test_total", "test_none"] {
+            let file = format!("tests/test_items.py::{test}");
+            write(sample.dir.path(), &file, "true\n");
+        }
+        sample.take_new_form(CASES);
         commit(sample.dir.path(), "the config in .fastgate/");
         sample
     }

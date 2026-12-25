@@ -112,7 +112,8 @@ pub(crate) const SPEC: Spec = Spec {
     project: crate::frame::spec::Project::When(|args| match args.subcommand() {
         Some(("schema", _)) => false,
         Some(("explain", sub)) => sub.contains_id("key"),
-        Some(("migrate", sub)) => !sub.get_flag("global"),
+        // It looks for the old files itself, and a missing one is no reason for `fastgate init`.
+        Some(("migrate", sub)) => !sub.get_flag("global") && !sub.contains_id("config"),
         _ => true,
     }),
     command,
