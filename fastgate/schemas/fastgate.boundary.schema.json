@@ -101,8 +101,7 @@
           "boolean"
         ]
       },
-      "description": "Words that go before every program of its tests and `custom`. Normal: `checks.wrap`.",
-      "minItems": 1
+      "description": "Words that go before every program of its tests and `custom`. `[]` is none. Normal: `checks.wrap`."
     },
     "when": {
       "default": "always",
@@ -400,7 +399,7 @@
               "boolean"
             ]
           },
-          "description": "More words for the tool, such as `[--, -Dwarnings]`. Normal: none.",
+          "description": "More words for the tool, such as `[--no-default-features]`. Normal: none.",
           "default": []
         },
         "platform": {
@@ -850,8 +849,7 @@
               "boolean"
             ]
           },
-          "description": "Words that go before the test program. Normal: the boundary's.",
-          "minItems": 1
+          "description": "Words that go before the test program. `[]` is none. Normal: the boundary's."
         },
         "limit": {
           "type": "string",
@@ -1153,8 +1151,7 @@
               "boolean"
             ]
           },
-          "description": "Words that go before the command. Normal: the boundary's.",
-          "minItems": 1
+          "description": "Words that go before the command. `[]` is none. Normal: the boundary's."
         },
         "limit": {
           "type": "string",

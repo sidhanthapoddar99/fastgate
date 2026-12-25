@@ -111,27 +111,6 @@ fn refuse_waivers(mut refuse: impl FnMut(&str, &str)) {
     }
 }
 
-/// Why a file of `kind` may not hold the key at `path`, naming the file that may; `None` when it
-/// may. It runs the same check a load runs, on a tree that holds the key alone, so the two cannot
-/// disagree.
-#[cfg(feature = "schema")]
-pub(in crate::config) fn refusal(kind: &LayerKind, path: &[&str]) -> Option<String> {
-    use crate::config::tree::source::Source;
-    use crate::config::tree::{Entry, Value};
-    let mut tree = Node::empty_table();
-    let leaf = Node::new(Value::Bool(false), Source::Default);
-    tree.put(
-        path,
-        Entry {
-            key_source: Source::Default,
-            node: leaf,
-        },
-    );
-    let mut found = Found::default();
-    enforce(&mut tree, kind, "this file", &mut found);
-    found.faults.into_iter().next().map(|d| d.cause)
-}
-
 /// Refuses the keys that one file alone may set for a person, because the files of the project's
 /// local folder have no order in which one could win.
 pub(super) fn enforce_folder(tree: &mut Node, what: &str, found: &mut Found) {

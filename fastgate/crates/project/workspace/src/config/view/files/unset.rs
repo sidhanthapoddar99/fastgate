@@ -1,4 +1,4 @@
-//! The keys that nothing sets, in every file and every table that this project has.
+//! Every key, and those that nothing sets, in every file and every table that this project has.
 
 use super::address::{self, Address};
 use super::shape::{self, Shape};
@@ -11,6 +11,13 @@ use std::collections::BTreeSet;
 
 /// Every key without a value of its own, with what its schema says about it.
 pub(in crate::config::view) fn unset(values: &Values<'_>) -> Vec<(Address, Shape)> {
+    let mut found = every(values);
+    found.retain(|(at, _)| values.at(&at.names()).is_none());
+    found
+}
+
+/// Every key of the project's files and of the home's own, with what its schema says about it.
+pub(in crate::config::view) fn every(values: &Values<'_>) -> Vec<(Address, Shape)> {
     let mut found: Vec<(Address, Shape)> = Vec::new();
     for names in tables(values) {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -27,13 +34,23 @@ pub(in crate::config::view) fn unset(values: &Values<'_>) -> Vec<(Address, Shape
     found
 }
 
+/// Every key of the home's file for Rust, which it takes whether a project has any Rust or not.
+pub(in crate::config::view) fn of_home_rust(values: &Values<'_>) -> Vec<(Address, Shape)> {
+    let mut found = Vec::new();
+    let file = [Shelf::Languages.name(), Language::Rust.word()];
+    below(values, File::HomeRust, &file, &mut found);
+    found
+}
+
 /// Where a file starts, for each file that says something or that a boundary reads. A boundary
 /// without a group of tests has one all the same.
 fn tables(values: &Values<'_>) -> Vec<Vec<String>> {
     let mut tables = vec![Vec::new()];
     let mut languages = BTreeSet::new();
     for shelf in Shelf::ALL {
-        for (name, node) in entries(values.at(&[shelf.name()])) {
+        // The home has a `resources` too, which is no folder of files.
+        let folder = values.project.and_then(|tree| tree.at(&[shelf.name()]));
+        for (name, node) in entries(folder) {
             if shelf == Shelf::Languages {
                 languages.insert(name);
                 continue;
@@ -63,14 +80,18 @@ fn entries(node: Option<&Node>) -> impl Iterator<Item = (&str, &Node)> {
     entries.map(|(name, entry)| (name.as_str(), &entry.node))
 }
 
-/// The keys of the table `names` in `file` that nothing sets, and those of the tables inside it.
+/// The keys of the table `names` in `file`, and those of the tables inside it.
 fn below(values: &Values<'_>, file: File, names: &[&str], found: &mut Vec<(Address, Shape)>) {
     let find = |names: &[&str]| {
-        let mut at = match names.is_empty() {
-            true => return shape::find(schema::of(file), &[]).ok().map(|shape| (None, shape)),
+        let at = match names.is_empty() {
+            true => {
+                return shape::find(schema::of(file), &[])
+                    .ok()
+                    .map(|shape| (None, shape));
+            }
+            false if matches!(file, File::Project | File::Home) => address::at_the_top(names),
             false => address::of_path(names)?,
         };
-        at.files = vec![file];
         let shape = shape::find(schema::of(file), at.inside()).ok()?;
         Some((Some(at), shape))
     };
@@ -90,8 +111,27 @@ fn below(values: &Values<'_>, file: File, names: &[&str], found: &mut Vec<(Addre
         };
         match values.at(&names) {
             None if shape.kind != "table" => found.push((at, shape)),
-            Some(node) if node.table().is_none() => {}
+            Some(node) if node.table().is_none() => found.push((at, shape)),
             _ => below(values, file, &names, found),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::tree::yaml_doc::parse_file;
+
+    /// `resources` is a folder of the project and a key of the home, and only the folder has files.
+    #[test]
+    fn a_setting_of_the_home_is_no_file_of_the_project() {
+        let parse = |text: &str| parse_file(text, "file.yaml".as_ref()).expect("YAML");
+        let project = parse("recipes: { types: { run: [just] } }");
+        let home = parse("resources: { container-memory: 512MiB }");
+        let unset = unset(&Values::of(&project, Some(&home)));
+        let keys: Vec<String> = unset.iter().map(|(at, _)| at.dotted()).collect();
+        let below = |name: &str| keys.iter().any(|key| key.starts_with(name));
+        assert!(below("recipes.types."), "{keys:?}");
+        assert!(!below("resources.container-memory."), "{keys:?}");
     }
 }

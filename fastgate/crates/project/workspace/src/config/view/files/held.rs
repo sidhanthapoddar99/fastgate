@@ -9,8 +9,8 @@ use super::shape::{self, Shape};
 use super::values::{Values, shown};
 use crate::config::form::files::Shelf;
 use crate::config::form::keys::words::Language;
-use crate::config::tree::{self, Node};
 use crate::config::tree::source::Source;
+use crate::config::tree::{self, Node};
 use crate::config::view::schema;
 use serde::Serialize;
 use serde_json::Value;
@@ -62,14 +62,25 @@ pub(in crate::config::view) fn held(
     shape: &Shape,
 ) -> (Option<Held>, Option<Value>) {
     let places = places(values, at, shape);
-    let from = |place: &Place| (place.at.path != at.path).then(|| place.at.dotted());
-    let normal = |place: &Place| Some((from(place), place.shape.default.clone()?));
+    let normal = |place: &Place| Some((from(&places[0], place), place.shape.default.clone()?));
     let normal = places.iter().find_map(normal);
     let default = normal.as_ref().map(|(_, value)| value.clone());
     let together = matches!(takes(&shape.comment), Takes::All(_));
+    let normal = normal.map(|(from_key, value)| Held {
+        value,
+        source: Source::Default,
+        from_key,
+        others: Vec::new(),
+    });
+    let said = said(values, &places, together);
+    (said.or(normal), default)
+}
 
+/// What the files say at `places`, the nearest first. With `together`, the wider values count
+/// beside the nearest one.
+fn said(values: &Values<'_>, places: &[Place], together: bool) -> Option<Held> {
     let mut held: Option<Held> = None;
-    for place in &places {
+    for place in places {
         for (rank, node) in place.said(values).into_iter().enumerate() {
             let value = shown(node, &place.at.names());
             let source = node.source.clone();
@@ -77,7 +88,7 @@ pub(in crate::config::view) fn held(
                 held = Some(Held {
                     value,
                     source,
-                    from_key: from(place),
+                    from_key: from(&places[0], place),
                     others: Vec::new(),
                 });
                 continue;
@@ -90,13 +101,12 @@ pub(in crate::config::view) fn held(
             });
         }
     }
-    let normal = normal.map(|(from_key, value)| Held {
-        value,
-        source: Source::Default,
-        from_key,
-        others: Vec::new(),
-    });
-    (held.or(normal), default)
+    held
+}
+
+/// The key of `place`, when it is not the key that was asked for.
+fn from(asked: &Place, place: &Place) -> Option<String> {
+    (place.at.path != asked.at.path).then(|| place.at.dotted())
 }
 
 /// The place `at` and every wider one that its value can come from, from near to far.
@@ -142,7 +152,9 @@ fn wider(values: &Values<'_>, place: &Place) -> Vec<Place> {
         Takes::First(named) => (named, true),
         Takes::All(named) => (named, false),
     };
-    let tables = named.into_iter().filter_map(|wider| table(values, &names, wider));
+    let tables = named
+        .into_iter()
+        .filter_map(|wider| table(values, &names, wider));
     let paths = tables.flat_map(|table| {
         let key = inside(&names);
         // An option of one kind of check can stand for all kinds together too, as `platform` does.
@@ -204,24 +216,45 @@ mod tests {
         let Ok(shape) = shape::find(schema::of(file), at.inside()) else {
             return;
         };
-        found.push((names.iter().map(|&name| name.to_owned()).collect(), shape.comment));
+        found.push((
+            names.iter().map(|&name| name.to_owned()).collect(),
+            shape.comment,
+        ));
         for key in &shape.keys {
             keys(file, &[names, &[key]].concat(), found);
         }
     }
 
-    #[test]
-    fn a_wider_place_that_a_comment_names_has_the_key() {
+    /// Each key of every kind of file that names a wider place.
+    fn all_keys() -> Vec<(Vec<String>, String)> {
         let mut found = Vec::new();
         for table in [&["test", "a"][..], &["custom", "a"], &[]] {
             let names = [&["boundaries", "api"], table].concat();
             keys(File::Boundary, &names, &mut found);
         }
-        keys(File::Recipe, &["recipes", "types", "blocks", "a"], &mut found);
-        keys(File::Resource, &["resources", "db", "services", "a"], &mut found);
+        keys(
+            File::Recipe,
+            &["recipes", "types", "blocks", "a"],
+            &mut found,
+        );
+        keys(
+            File::Resource,
+            &["resources", "db", "services", "a"],
+            &mut found,
+        );
         for language in Language::ALL {
-            keys(File::Language(language), &["languages", language.word()], &mut found);
+            keys(
+                File::Language(language),
+                &["languages", language.word()],
+                &mut found,
+            );
         }
+        found
+    }
+
+    #[test]
+    fn a_wider_place_that_a_comment_names_has_the_key() {
+        let found = all_keys();
         assert!(found.len() > 100, "{found:?}");
         // A boundary's own language says which file is meant, and any of them may have the key.
         let trees = Language::ALL.map(|language| {
@@ -232,7 +265,7 @@ mod tests {
             let (Takes::First(named) | Takes::All(named)) = takes(comment);
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
             let has = |tree| {
-                let values = Values::of_project(tree);
+                let values = Values::of(tree, None);
                 let at = address::of_path(&names).expect("a key");
                 let shape = shape::find(schema::of(at.files[0]), at.inside()).expect("a key");
                 !wider(&values, &Place { at, shape }).is_empty()

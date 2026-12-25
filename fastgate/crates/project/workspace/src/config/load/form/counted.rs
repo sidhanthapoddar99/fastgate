@@ -60,11 +60,11 @@ const LANGUAGES: [&str; 4] = ["rust", "go", "python", "typescript"];
 
 /// What of the config one check uses: itself and each part that it runs.
 #[derive(Default)]
-struct Used<'a> {
-    targets: BTreeMap<&'a str, &'a Sourced<TargetDef>>,
-    boundaries: BTreeSet<String>,
-    blocks: BTreeSet<String>,
-    services: BTreeSet<String>,
+pub(super) struct Used<'a> {
+    pub(super) targets: BTreeMap<&'a str, &'a Sourced<TargetDef>>,
+    pub(super) boundaries: BTreeSet<String>,
+    pub(super) blocks: BTreeSet<String>,
+    pub(super) services: BTreeSet<String>,
 }
 
 impl Loaded {
@@ -115,7 +115,11 @@ impl Loaded {
             let texts = def.boundary.iter().chain(&def.reads).chain(&def.rewrites);
             found.extend(texts.map(|at| &at.source));
         }
-        for at in used.blocks.iter().filter_map(|name| project.recipe.get(name)) {
+        for at in used
+            .blocks
+            .iter()
+            .filter_map(|name| project.recipe.get(name))
+        {
             found.push(&at.source);
             let texts = at.value.reads.iter().chain(&at.value.writes);
             found.extend(texts.map(|at| &at.source));
@@ -136,7 +140,7 @@ impl Loaded {
     }
 
     /// Everything of the config that `target` uses, or `None` when there is no such check.
-    fn used(&self, target: &str) -> Option<Used<'_>> {
+    pub(super) fn used(&self, target: &str) -> Option<Used<'_>> {
         let project = &self.project;
         let mut used = Used::default();
         let mut open: Vec<&str> = vec![project.target.get_key_value(target)?.0];

@@ -224,7 +224,12 @@ impl From<Vec<Item>> for Yaml {
 
 impl From<Vec<String>> for Yaml {
     fn from(texts: Vec<String>) -> Self {
-        Self::List(texts.into_iter().map(|text| Self::Text(text).into()).collect())
+        Self::List(
+            texts
+                .into_iter()
+                .map(|text| Self::Text(text).into())
+                .collect(),
+        )
     }
 }
 

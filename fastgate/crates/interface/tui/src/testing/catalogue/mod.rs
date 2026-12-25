@@ -21,6 +21,11 @@ pub(super) fn file(layer: Layer) -> String {
     }
 }
 
+/// The main file of each of these layers.
+pub(super) fn main_files(layers: &[Layer]) -> Vec<(Layer, String)> {
+    layers.iter().map(|layer| (*layer, file(*layer))).collect()
+}
+
 pub(super) fn held(value: &str, layer: Layer, line: u32) -> Held {
     Held {
         value: value.to_owned(),
@@ -42,7 +47,8 @@ pub(super) fn entry(
         about: about.to_owned(),
         kind,
         default: default.map(str::to_owned),
-        layers: Layer::ALL.to_vec(),
+        name: key.split_once('.').map_or(key, |(_, name)| name).to_owned(),
+        files: main_files(&Layer::ALL),
         set: Vec::new(),
         note: None,
         setup: None,
@@ -86,15 +92,15 @@ fn general() -> Vec<Entry> {
         held("\"quick\"", Layer::Project, 4),
     ];
     let mut insights = entry(
-        "general.show-insights",
+        "show-insights",
         "general",
         "Whether a run ends with a tip about what would make it faster.",
         Kind::Flag,
         Some("true"),
     );
-    insights.layers = vec![Layer::Global, Layer::Project, Layer::Local];
+    insights.files = main_files(&[Layer::Global, Layer::Project, Layer::Local]);
     insights.set = vec![held("false", Layer::Global, 3)];
-    insights.setup = Some("general.show-insights".into());
+    insights.setup = Some("show-insights".into());
     let mut updates = entry(
         "general.check-updates",
         "general",
@@ -102,7 +108,7 @@ fn general() -> Vec<Entry> {
         Kind::Flag,
         Some("true"),
     );
-    updates.layers = vec![Layer::Global];
+    updates.files = main_files(&[Layer::Global]);
     vec![tier, insights, updates]
 }
 
@@ -140,7 +146,7 @@ fn machine() -> Vec<Entry> {
         },
         Some("\"75%\""),
     );
-    reserve.layers = vec![Layer::Global];
+    reserve.files = main_files(&[Layer::Global]);
     reserve.set = vec![held("\"90%\"", Layer::Global, 6)];
     reserve.setup = Some("reserve.cpu".into());
     let mut passes = entry(
@@ -150,7 +156,7 @@ fn machine() -> Vec<Entry> {
         size(),
         Some("\"512 MiB\""),
     );
-    passes.layers = vec![Layer::Global, Layer::Project, Layer::Local];
+    passes.files = main_files(&[Layer::Global, Layer::Project, Layer::Local]);
     passes.setup = Some("retention.max-pass-bytes".into());
     vec![reserve, passes]
 }
@@ -163,7 +169,7 @@ fn boundary() -> Vec<Entry> {
         Kind::List,
         None,
     );
-    paths.layers = vec![Layer::Project, Layer::Local];
+    paths.files = main_files(&[Layer::Project, Layer::Local]);
     paths.set = vec![held(
         "[\"crates/**\", \"Cargo.toml\", \"Cargo.lock\"]",
         Layer::Project,
@@ -187,7 +193,7 @@ fn boundary() -> Vec<Entry> {
         ]),
         None,
     );
-    runner.layers = vec![Layer::Project, Layer::Local];
+    runner.files = main_files(&[Layer::Project, Layer::Local]);
     runner.set = vec![held("\"cargo\"", Layer::Project, 20)];
     let mut rules = entry(
         "rule",
@@ -196,7 +202,7 @@ fn boundary() -> Vec<Entry> {
         Kind::Other,
         None,
     );
-    rules.layers = vec![Layer::Project];
+    rules.files = main_files(&[Layer::Project]);
     rules.set = vec![held("2 rules", Layer::Project, 30)];
     vec![paths, runner, rules]
 }
@@ -240,7 +246,7 @@ pub(crate) fn save(
 ) -> Result<Saved, String> {
     let entry = catalogue.entries.iter_mut().find(|e| e.key == key);
     let entry = entry.ok_or_else(|| format!("fastgate has no setting {key}"))?;
-    if !entry.layers.contains(&layer) {
+    if entry.file(layer).is_none() {
         return Err(format!("{key} cannot be set in the {} file", layer.name()));
     }
     let was = entry.set.iter().position(|h| h.from == From::Layer(layer));

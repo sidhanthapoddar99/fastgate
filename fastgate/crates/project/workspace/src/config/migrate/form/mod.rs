@@ -14,6 +14,7 @@ mod home;
 mod languages;
 mod note;
 mod old;
+mod own;
 mod paths;
 mod plan;
 mod project;
@@ -40,6 +41,8 @@ pub struct NewForm {
     pub files: BTreeMap<PathBuf, String>,
     /// The old files that go, from the project's main folder.
     pub old: Vec<PathBuf>,
+    /// The old files that a person keeps for this checkout alone.
+    own: Vec<PathBuf>,
     /// The new files that take the place of an old one with the same name.
     replaced: BTreeSet<PathBuf>,
     pub notes: Vec<Note>,
@@ -54,7 +57,12 @@ pub fn new_form(root: &Path, version: &str) -> Result<NewForm, Vec<Diagnostic>> 
     let old = Old::read(root)?;
     let mut draft = Draft::new(&old);
     convert(&mut draft, version);
-    Ok(finished(draft))
+    let shared = draft.pages.clone();
+    let mut form = finished(draft);
+    own::add(&mut form, &shared, root, version);
+    form.notes.sort();
+    form.notes.dedup();
+    Ok(form)
 }
 
 /// The new form of the home file in `home`. It writes nothing.
@@ -67,8 +75,18 @@ pub fn new_home(home: &Path) -> Result<NewForm, Vec<Diagnostic>> {
 
 fn finished(draft: Draft<'_>) -> NewForm {
     let mut files: BTreeMap<PathBuf, String> = BTreeMap::new();
-    files.extend(draft.pages.iter().map(|(path, page)| (path.into(), page.text())));
-    files.extend(draft.plain.iter().map(|(path, text)| (path.into(), text.clone())));
+    files.extend(
+        draft
+            .pages
+            .iter()
+            .map(|(path, page)| (path.into(), page.text())),
+    );
+    files.extend(
+        draft
+            .plain
+            .iter()
+            .map(|(path, text)| (path.into(), text.clone())),
+    );
     let mut notes = draft.notes;
     notes.extend(draft.comments.left().into_iter().map(|left| Note {
         kind: NoteKind::Comment,
@@ -80,12 +98,17 @@ fn finished(draft: Draft<'_>) -> NewForm {
     notes.sort();
     let old = draft.old;
     let there = |file: &&PathBuf| *file != Path::new(paths::IGNORE);
-    let (same, gone): (Vec<_>, Vec<_>) =
-        old.files.keys().filter(there).cloned().partition(|file| files.contains_key(file));
+    let (same, gone): (Vec<_>, Vec<_>) = old
+        .files
+        .keys()
+        .filter(there)
+        .cloned()
+        .partition(|file| files.contains_key(file));
     let kept = |file: &PathBuf| !old.gone.contains(file);
     NewForm {
         files,
         old: gone.into_iter().chain(old.scripts()).collect(),
+        own: Vec::new(),
         replaced: same.into_iter().filter(kept).collect(),
         notes,
         names: draft.names,
@@ -106,9 +129,12 @@ fn convert(draft: &mut Draft<'_>, version: &str) {
         draft.comments.header(Path::new(&file))
     });
     let headers: Vec<Vec<String>> = headers.collect();
-    let tops = plan.boundaries.iter().map(|boundary| groups::boundary(draft, &plan, boundary));
+    let tops = plan
+        .boundaries
+        .iter()
+        .map(|boundary| groups::boundary(draft, &plan, boundary));
     let mut pages: Vec<Map> = tops.collect();
-    checks::write(draft, &plan, &mut pages, &mut languages);
+    checks::write(draft, &plan, &waits, (&mut pages, &mut languages));
     let checks = groups::write(draft, &plan, &waits, &mut pages, &mut languages);
     project::languages(draft, &mut languages);
     let mut project = project::write(draft, checks, version);

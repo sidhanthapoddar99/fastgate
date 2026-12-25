@@ -54,7 +54,7 @@ impl Shelf {
     /// Whether the page lists this setting.
     fn holds(self, entry: &Entry) -> bool {
         self.layer()
-            .is_none_or(|layer| entry.layers.contains(&layer))
+            .is_none_or(|layer| entry.file(layer).is_some())
     }
 }
 
@@ -220,8 +220,8 @@ impl Setup {
         self.others = catalogue.sources.iter().map(|s| s.file.clone()).collect();
     }
 
-    /// Where a value comes from, with a file of the project other than a layer's own named by
-    /// its path, so a value set there says where to look.
+    /// Where a value comes from, with a file other than a layer's main one named by its path, so a
+    /// value set there says where to look.
     fn from(&self, cx: &Cx<'_>, held: &Held) -> String {
         let file = crate::catalogue::without_line(&held.file);
         match self.others.iter().any(|other| other == file) {
@@ -275,7 +275,7 @@ impl PageModel for Setup {
             Place::Entry(at) if updates::is_daily(self.shelf, &self.entries[at]) => {
                 Some(updates::HEADING)
             }
-            Place::Entry(at) => languages::heading(&self.entries[at].key),
+            Place::Entry(at) => languages::heading(&self.entries[at].group),
             Place::Look | Place::Install => Some(updates::HEADING),
             _ => None,
         }

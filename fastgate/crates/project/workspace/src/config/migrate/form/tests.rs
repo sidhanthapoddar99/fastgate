@@ -8,7 +8,7 @@ use crate::config::form::keys::recipe::Recipe;
 use crate::config::form::keys::resource::Resource;
 use crate::config::form::keys::skip::Skip;
 use crate::config::form::testing::read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Prints the new form of the config in `$FASTGATE_SHOW`, for a person who looks at it.
 #[test]
@@ -22,7 +22,13 @@ fn show() {
 
 fn migrated(root: &Path) -> NewForm {
     new_form(root, "0.9.0").unwrap_or_else(|faults| {
-        panic!("{}", faults.iter().map(|f| format!("{f:?}\n")).collect::<String>())
+        panic!(
+            "{}",
+            faults
+                .iter()
+                .map(|f| format!("{f:?}\n"))
+                .collect::<String>()
+        )
     })
 }
 
@@ -31,6 +37,7 @@ fn read_back(form: &NewForm) {
     for (path, text) in &form.files {
         let path = path.to_string_lossy().replace('\\', "/");
         let name = path.strip_prefix(".fastgate/").unwrap_or(&path);
+        let name = name.strip_prefix("local/").unwrap_or(name);
         match name.split_once('/') {
             None if name == "fastgate.yaml" => drop(read::<Project>(text)),
             None if name == "skip.yaml" => drop(read::<Vec<Skip>>(text)),
@@ -44,7 +51,10 @@ fn read_back(form: &NewForm) {
             Some(("languages", "go.yaml")) => drop(read::<Go>(text)),
             Some(("languages", "c.yaml")) => drop(read::<C>(text)),
             Some(("languages", "csharp.yaml")) => drop(read::<CSharp>(text)),
-            _ => assert!(!path.ends_with(".yaml"), "{path} is no file of the new form"),
+            _ => assert!(
+                !path.ends_with(".yaml"),
+                "{path} is no file of the new form"
+            ),
         }
     }
 }
@@ -57,7 +67,13 @@ fn print(form: &NewForm) {
     for note in &form.notes {
         let place = note.file.as_ref().map(|file| file.display().to_string());
         let line = note.line.unwrap_or_default();
-        println!("{:?} {}:{line}: {}\n    {}", note.kind, place.unwrap_or_default(), note.old, note.text);
+        println!(
+            "{:?} {}:{line}: {}\n    {}",
+            note.kind,
+            place.unwrap_or_default(),
+            note.old,
+            note.text
+        );
     }
     println!("=== END");
 }
@@ -93,7 +109,10 @@ fn a_boundarys_include_of_docs_counts_them_in_fastignore() {
     ]);
     let ignore = text(&form, ".fastignore");
     assert!(ignore.lines().any(|line| line == "!docs/**"), "{ignore}");
-    assert!(ignore.lines().any(|line| line == "!gen/out.json"), "{ignore}");
+    assert!(
+        ignore.lines().any(|line| line == "!gen/out.json"),
+        "{ignore}"
+    );
     let boundary = text(&form, ".fastgate/boundaries/all.yaml");
     assert!(boundary.contains("paths: [\"**\"]"), "{boundary}");
 }
@@ -104,23 +123,123 @@ fn a_command_keeps_its_threads() {
     let tools = "paths = [\"tools/**\"]\n\
                  [target.wide]\nrunner = \"command\"\ncommand = [\"make\", \"wide\"]\nparallel = true\n\
                  [target.one]\nrunner = \"command\"\ncommand = [\"make\", \"one\"]\nparallel = false\n";
-    let form = of(&[("fastgate.toml", ""), (".fastgate/boundaries/tools.toml", tools)]);
+    let form = of(&[
+        ("fastgate.toml", ""),
+        (".fastgate/boundaries/tools.toml", tools),
+    ]);
     let page = text(&form, ".fastgate/boundaries/tools.yaml");
     let (one, wide) = page.split_once("  wide:").expect("both commands");
-    assert!(wide.contains("parallel: true") && !one.contains("parallel"), "{page}");
+    assert!(
+        wide.contains("parallel: true") && !one.contains("parallel"),
+        "{page}"
+    );
 }
 
 /// A file that no boundary has started one target. Now it makes the gate red.
 #[test]
 fn a_rule_for_files_without_an_owner_becomes_strict() {
     let main = "[[rule]]\npaths = [\"**\"]\nowner = \"helpers\"\n";
-    let map = "paths = [\"map/**\"]\n[target.helpers]\nrunner = \"command\"\ncommand = [\"make\"]\n";
+    let map =
+        "paths = [\"map/**\"]\n[target.helpers]\nrunner = \"command\"\ncommand = [\"make\"]\n";
     let form = of(&[
         ("fastgate.toml", main),
         (".fastgate/boundaries/map.toml", map),
         ("stray.sh", ""),
     ]);
     let project = text(&form, ".fastgate/fastgate.yaml");
-    assert!(project.contains("strict: [outside-boundaries]"), "{project}");
-    assert!(form.notes.iter().any(|note| note.text.contains("`stray.sh`")), "{:?}", form.notes);
+    assert!(
+        project.contains("strict: [outside-boundaries]"),
+        "{project}"
+    );
+    assert!(
+        form.notes
+            .iter()
+            .any(|note| note.text.contains("`stray.sh`")),
+        "{:?}",
+        form.notes
+    );
+}
+
+/// Only what the person sets differently goes to the local folder, and Git leaves it out.
+#[test]
+fn a_persons_own_files_become_local_ones() {
+    let area =
+        "paths = [\"area/**\"]\n\n[target.one]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+    let form = of(&[
+        (
+            "fastgate.toml",
+            "[test]\nbudget = \"15s\"\nfail-fast = true\n",
+        ),
+        (".fastgate/boundaries/area.toml", area),
+        (
+            "fastgate.local.toml",
+            "[test]\n# this laptop is slow\nbudget = \"60s\"\n",
+        ),
+    ]);
+    let local = text(&form, ".fastgate/local/fastgate.yaml");
+    assert_eq!(
+        local,
+        "checks:\n  # this laptop is slow\n  case-limit: 60s\n"
+    );
+    assert!(text(&form, ".fastgate/fastgate.yaml").contains("case-limit: 15s"));
+    assert_eq!(text(&form, ".fastgate/.gitignore"), "local/\n");
+    let locals = form.files.keys();
+    let locals = locals.filter(|file| file.starts_with(".fastgate/local"));
+    assert_eq!(locals.count(), 1);
+    assert!(!form.old.contains(&PathBuf::from("fastgate.local.toml")));
+}
+
+/// Tests run where a recipe copies them to, and a boundary owns the tests of its groups.
+#[test]
+fn tests_that_lie_or_run_elsewhere_keep_their_place() {
+    let view = "[target.view]\nrunner = \"bun\"\ncwd = \"out/view/web\"\npaths = [\"src\"]\nneeds = [\"copy\"]\n";
+    let shared = "[target.tools]\nrunner = \"bun\"\ncwd = \".\"\npaths = [\"tools/a.test.ts\"]\n";
+    let form = of(&[
+        (
+            "fastgate.toml",
+            "[step.copy]\ncommand = [\"sh\", \"copy.sh\"]\n",
+        ),
+        (
+            ".fastgate/boundaries/web.toml",
+            &format!("paths = [\"web/**\"]\n\n{view}"),
+        ),
+        (
+            ".fastgate/boundaries/lib.toml",
+            &format!("paths = [\"lib/**\"]\n\n{shared}"),
+        ),
+        ("web/package.json", "{}"),
+        ("web/src/b.test.ts", ""),
+        ("lib/c.ts", ""),
+        ("tools/a.test.ts", ""),
+    ]);
+    let web = text(&form, ".fastgate/boundaries/web.yaml");
+    let (top, group) = web.split_once("test:").expect("a group");
+    assert!(top.contains("root: web\n"), "{web}");
+    assert!(group.contains("root: out/view/web\n"), "{web}");
+    let lib = text(&form, ".fastgate/boundaries/lib.yaml");
+    let (paths, _) = lib.split_once("language:").expect("a language");
+    assert!(paths.contains("tools/a.test.ts"), "{lib}");
+}
+
+/// A type check that reads made files is red without them, so it keeps what it waited for.
+#[test]
+fn a_type_check_waits_for_the_recipe_that_makes_its_types() {
+    let web = "paths = [\"web/**\"]\n\n[target.types]\nrunner = \"tsc\"\nrung = \"typecheck\"\n\
+               version = \"5.9.2\"\nexecutable = \"node_modules/.bin/tsc\"\nroot = \"web\"\n\
+               needs = [\"client\"]\n\n[target.unit]\nrunner = \"bun\"\ncwd = \"web\"\n";
+    let form = of(&[
+        (
+            "fastgate.toml",
+            "[step.client]\ncommand = [\"sh\", \"client.sh\"]\n",
+        ),
+        (".fastgate/boundaries/web.toml", web),
+        ("web/package.json", "{}"),
+        ("web/tsconfig.json", "{}"),
+        ("web/a.test.ts", ""),
+    ]);
+    let page = text(&form, ".fastgate/boundaries/web.yaml");
+    let language = text(&form, ".fastgate/languages/typescript.yaml");
+    let said = format!("{page}{language}");
+    let (_, check) = said.split_once("typecheck:").expect("a type check");
+    assert!(check.contains("recipes: [client]"), "{said}");
 }

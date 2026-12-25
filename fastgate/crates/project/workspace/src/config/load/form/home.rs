@@ -9,6 +9,7 @@ use crate::config::form::files::Shelf;
 use crate::config::form::home::{FILE, wants_migration};
 use crate::config::form::keys::home::{Home, HomeRust};
 use crate::config::form::keys::words::Language;
+use crate::config::form::typed;
 use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::tree::{Entry, Node, yaml_doc};
 use fastgate_diag::{Diagnostic, Severity, codes};
@@ -91,6 +92,9 @@ pub(in crate::config::load) fn read(
     refuse(&mut tree, "", OF_A_PROJECT, FILE, found);
     let mut tree = known::<Home>(tree, "", found);
     if let Some(checks) = tree.take(&["checks"]).filter(|_| !reserve_only) {
+        found
+            .faults
+            .extend(typed::bad_limits(&checks.node, "checks"));
         home.base.put(&["checks"], checks);
     }
     if reserve_only && let Some(table) = tree.table_mut() {

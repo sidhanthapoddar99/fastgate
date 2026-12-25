@@ -9,8 +9,6 @@
 // costs nothing that matters.
 
 pub mod build;
-#[cfg(feature = "schema")]
-pub mod catalogue;
 pub mod de;
 pub mod edit;
 pub mod form;
@@ -62,7 +60,7 @@ pub use load::{
 pub use tree::source::Source;
 pub use view::show;
 #[cfg(feature = "schema")]
-pub use view::{explain, schema};
+pub use view::{catalogue, explain, schema};
 
 mod fast_ignore;
 pub use fast_ignore::{FastIgnore, IgnoreDecision, Reopens};

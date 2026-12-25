@@ -65,27 +65,27 @@ fn config_view(
         )),
     }
     found.sort_by(|a, b| a.key.cmp(&b.key));
-    let rows = found
-        .into_iter()
-        .map(|row| ConfigRow {
-            value: match &row.value {
-                serde_json::Value::String(text) => text.clone(),
-                other => other.to_string(),
-            },
-            source: row.source.to_string(),
-            overrides: u32::try_from(row.overrides.len()).unwrap_or(u32::MAX),
-            key: row.key,
-        })
-        .collect();
     Read {
         view: Part::Read(ConfigView {
             root: loaded.root.clone(),
             file: loaded.file.clone(),
-            rows,
+            rows: found.into_iter().map(row_view).collect(),
             warnings,
             read_at_ms: now_ms,
         }),
         explicit_project: loaded.config.project_id.clone(),
+    }
+}
+
+fn row_view(row: show::Row) -> ConfigRow {
+    ConfigRow {
+        value: match &row.value {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        },
+        source: row.source.to_string(),
+        overrides: u32::try_from(row.overrides.len()).unwrap_or(u32::MAX),
+        key: row.key,
     }
 }
 

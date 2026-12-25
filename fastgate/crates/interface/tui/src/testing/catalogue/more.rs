@@ -1,7 +1,7 @@
 //! The story's other settings: the checks, the machine's room and storage, the languages, a
 //! second boundary and target, and the block every boundary shares. Nothing is experimental.
 
-use super::{ROOT, duration, entry, held, size};
+use super::{ROOT, duration, entry, held, main_files, size};
 use crate::catalogue::{Entry, From, Held, Kind, Layer};
 
 fn flag(key: &str, group: &str, about: &str, default: bool) -> Entry {
@@ -29,7 +29,7 @@ fn at(mut entry: Entry, value: &str, layer: Layer, line: u32) -> Entry {
 
 /// Kept in this layer's file alone.
 fn only(mut entry: Entry, layers: &[Layer]) -> Entry {
-    entry.layers = layers.to_vec();
+    entry.files = main_files(layers);
     entry
 }
 

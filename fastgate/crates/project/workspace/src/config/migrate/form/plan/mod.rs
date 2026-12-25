@@ -75,7 +75,11 @@ pub(super) fn plan(old: &Old) -> Plan<'_> {
 }
 
 pub(super) fn files_of(def: &BoundaryDef) -> Globs {
-    let ignored: Vec<_> = def.ignore.iter().map(|glob| format!("!{}", glob.value)).collect();
+    let ignored: Vec<_> = def
+        .ignore
+        .iter()
+        .map(|glob| format!("!{}", glob.value))
+        .collect();
     let paths = def.paths.iter().map(|glob| glob.value.as_str());
     let back = def.include.iter().map(|glob| glob.value.as_str());
     Globs::new(paths.chain(ignored.iter().map(String::as_str)).chain(back))
@@ -109,7 +113,9 @@ fn languages(
     members: &[Member<'_>],
 ) -> Vec<Language> {
     let suites = members.iter().filter(|member| !member.custom);
-    let tested: Vec<_> = suites.filter_map(|m| language(m.target.value.runner)).collect();
+    let tested: Vec<_> = suites
+        .filter_map(|m| language(m.target.value.runner))
+        .collect();
     let mut found: Vec<(usize, Language)> = Vec::new();
     for language in Language::ALL {
         let tests = tested.iter().filter(|other| **other == language).count();
@@ -139,7 +145,11 @@ fn reads(old: &Old, unit: &Unit<'_>, boundary: &str, files: &Globs, empty: bool)
         return there.any(|path| files.holds(path) && unit.files.holds(path));
     }
     let elsewhere = || {
-        let others = old.project.boundary.iter().filter(|(name, _)| *name != boundary);
+        let others = old
+            .project
+            .boundary
+            .iter()
+            .filter(|(name, _)| *name != boundary);
         let mut others = others.map(|(_, def)| files_of(&def.value));
         others.any(|other| other.may_meet(&unit.files))
     };

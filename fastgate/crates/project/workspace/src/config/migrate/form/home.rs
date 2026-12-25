@@ -6,8 +6,17 @@ use super::note::NoteKind;
 use crate::config::form::yaml::Map;
 
 const ORDER: [&str; 11] = [
-    "checks", "check-updates", "show-insights", "run-graph", "reserve", "ram", "retention", "log",
-    "vulnerabilities", "resources", "",
+    "checks",
+    "check-updates",
+    "show-insights",
+    "run-graph",
+    "reserve",
+    "ram",
+    "retention",
+    "log",
+    "vulnerabilities",
+    "resources",
+    "",
 ];
 
 pub(super) fn write(draft: &mut Draft<'_>) {
@@ -21,7 +30,14 @@ pub(super) fn write(draft: &mut Draft<'_>) {
     draft.copy(&mut map, "check-updates", &["general", "check-updates"]);
     draft.copy(&mut map, "show-insights", &["general", "show-insights"]);
     draft.copy(&mut map, "run-graph", &["cache", "run-graph"]);
-    for key in ["reserve", "ram", "retention", "log", "vulnerabilities", "resources"] {
+    for key in [
+        "reserve",
+        "ram",
+        "retention",
+        "log",
+        "vulnerabilities",
+        "resources",
+    ] {
         draft.copy(&mut map, key, &[key]);
         if let Some(section) = map.map_mut(key) {
             section.shape = Map::open().shape;
@@ -43,25 +59,57 @@ fn notes(draft: &mut Draft<'_>) {
     }
     let profile = "holds for a project now: write it into `.fastgate/languages/rust.yaml`";
     draft.note_at(NoteKind::ByHand, &["rust", "test", "profile"], profile);
-    draft.note_at(NoteKind::Dropped, &["general", "tier"], "goes, because `limit` is enough");
+    draft.note_at(
+        NoteKind::Dropped,
+        &["general", "tier"],
+        "goes, because `limit` is enough",
+    );
     for key in ["build-once", "one-target"] {
-        draft.note_at(NoteKind::Dropped, &["rust", "test", key], "goes: fastgate decides it");
+        draft.note_at(
+            NoteKind::Dropped,
+            &["rust", "test", key],
+            "goes: fastgate decides it",
+        );
     }
     let one = "goes: one value holds for all of a computer's checks, under `checks`";
     let wide: [&[&str]; 12] = [
-        &["lint", "parallel"], &["format", "parallel"], &["typecheck", "parallel"],
-        &["rust", "parallel"], &["rust", "test", "parallel"], &["rust", "test", "budget"],
-        &["rust", "lint", "parallel"], &["rust", "typecheck", "parallel"],
-        &["typescript"], &["python", "parallel"], &["python", "test"], &["go"],
+        &["lint", "parallel"],
+        &["format", "parallel"],
+        &["typecheck", "parallel"],
+        &["rust", "parallel"],
+        &["rust", "test", "parallel"],
+        &["rust", "test", "budget"],
+        &["rust", "lint", "parallel"],
+        &["rust", "typecheck", "parallel"],
+        &["typescript"],
+        &["python", "parallel"],
+        &["python", "test"],
+        &["go"],
     ];
     for path in wide {
         draft.note_at(NoteKind::ByHand, path, one);
     }
     let database = [
-        ("memory", NoteKind::Dropped, "goes: fastgate learns it from earlier runs"),
-        ("tmpfs", NoteKind::ByHand, "stands in a service now: `PG_DATA_SIZE` under its `env`"),
-        ("max-connections", NoteKind::ByHand, "stands in a service now: `max_connections` in its `run`"),
-        ("idle-stop-minutes", NoteKind::Dropped, "goes: fastgate decides it"),
+        (
+            "memory",
+            NoteKind::Dropped,
+            "goes: fastgate learns it from earlier runs",
+        ),
+        (
+            "tmpfs",
+            NoteKind::ByHand,
+            "stands in a service now: `PG_DATA_SIZE` under its `env`",
+        ),
+        (
+            "max-connections",
+            NoteKind::ByHand,
+            "stands in a service now: `max_connections` in its `run`",
+        ),
+        (
+            "idle-stop-minutes",
+            NoteKind::Dropped,
+            "goes: fastgate decides it",
+        ),
     ];
     for (key, kind, text) in database {
         draft.note_at(kind, &["db", key], text);

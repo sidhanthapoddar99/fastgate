@@ -264,7 +264,8 @@ fn main_and_includes(
             _ => read_toml(root, &inc, found),
         };
         // A half-made migration has files of the new form beside the old ones.
-        let new_form = |tree: &Node| part == Some(Part::Resource) && tree.at(&["services"]).is_some();
+        let new_form =
+            |tree: &Node| part == Some(Part::Resource) && tree.at(&["services"]).is_some();
         if tree.as_ref().is_some_and(new_form) {
             continue;
         }

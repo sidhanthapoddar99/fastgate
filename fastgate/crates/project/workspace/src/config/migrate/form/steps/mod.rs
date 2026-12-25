@@ -13,9 +13,15 @@ use crate::config::form::SINCE;
 use crate::config::form::home::FILE as HOME;
 use crate::config::load::{Find, LoadOptions, MAIN_FILE, load_given, load_global_instead};
 pub use compare::{Compared, Outcome};
-use fastgate_diag::{Diagnostic, Severity, codes};
+use fastgate_diag::{Diagnostic, Location, Severity, codes};
 pub use old_files::{leftovers, old_root};
 use std::path::{Path, PathBuf};
+
+/// Why nothing was written or deleted.
+fn refused(file: &Path, why: String) -> Diagnostic {
+    let fault = Diagnostic::error(&codes::config::NOT_MIGRATED, why);
+    fault.at(Location::file(file.to_owned()))
+}
 
 /// What is wanted of the new files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +105,12 @@ pub fn project(root: &Path, step: Step) -> Result<Moved, Vec<Diagnostic>> {
     let form = new_form(root, SINCE)?;
     let mut moved = Moved {
         root: root.to_owned(),
-        old: form.old.iter().filter(|file| root.join(file).exists()).cloned().collect(),
+        old: form
+            .old
+            .iter()
+            .filter(|file| root.join(file).exists())
+            .cloned()
+            .collect(),
         ..Moved::default()
     };
     if step == Step::RemoveOld {
@@ -107,12 +118,16 @@ pub fn project(root: &Path, step: Step) -> Result<Moved, Vec<Diagnostic>> {
     }
     let files = write::states(root, &form)?;
     moved.look(&form, &files);
-    compare::refuse_lost(&moved.checks)?;
+    let kept = compare::refuse_lost(&moved.checks);
     if step == Step::Write {
+        kept?;
         moved.warnings = write::write(root, &files)?;
         moved.written = true;
         // The files count now as they lie on the disk.
         moved.look(&form, &[]);
+    } else if let Err(lost) = kept {
+        // The files still show, so a person sees where the check should be.
+        moved.faults.extend(lost);
     }
     moved.files = files;
     moved.notes = form.notes;
@@ -123,7 +138,9 @@ impl Moved {
     /// Loads the new config, with `files` in place of what the disk holds, and compares both sides.
     fn look(&mut self, form: &NewForm, files: &[NewFile]) {
         let given = files.iter().filter(|file| file.state != State::There);
-        let given = given.map(|file| (self.root.join(&file.path), file.text.clone())).collect();
+        let given = given
+            .map(|file| (self.root.join(&file.path), file.text.clone()))
+            .collect();
         let options = LoadOptions::files_only(Find::File(self.root.join(MAIN_FILE)));
         match load_given(&options, given) {
             Ok(new) => {
@@ -140,18 +157,23 @@ fn remove_old(mut moved: Moved, form: &NewForm) -> Result<Moved, Vec<Diagnostic>
     moved.look(form, &[]);
     if !moved.faults.is_empty() {
         let why = "the old files stay, because the new ones do not load yet";
-        let mut faults = vec![Diagnostic::error(&codes::config::OLD_LAYOUT, why)];
+        let mut faults = vec![Diagnostic::error(&codes::config::NOT_MIGRATED, why)];
         faults.append(&mut moved.faults);
         return Err(faults);
     }
     // A person may have taken a check out since, so this only says it.
-    moved.warnings = compare::refuse_lost(&moved.checks).err().unwrap_or_default();
+    moved.warnings = compare::refuse_lost(&moved.checks)
+        .err()
+        .unwrap_or_default();
     for warning in &mut moved.warnings {
         warning.severity = Severity::Warning;
     }
     moved.removed = old_files::remove(&moved.root, form)?;
     let gone = std::mem::take(&mut moved.old);
-    moved.old = gone.into_iter().filter(|file| moved.root.join(file).exists()).collect();
+    moved.old = gone
+        .into_iter()
+        .filter(|file| moved.root.join(file).exists())
+        .collect();
     Ok(moved)
 }
 
@@ -161,7 +183,10 @@ pub fn home(home: &Path, step: Step) -> Result<Moved, Vec<Diagnostic>> {
     let form = new_home(home)?;
     let files = write::states(home, &form)?;
     let text = |file: &&NewFile| file.path == Path::new(HOME);
-    let main = files.iter().find(text).map_or("", |file| file.text.as_str());
+    let main = files
+        .iter()
+        .find(text)
+        .map_or("", |file| file.text.as_str());
     let mut moved = Moved {
         root: home.to_owned(),
         old: form.old.clone(),

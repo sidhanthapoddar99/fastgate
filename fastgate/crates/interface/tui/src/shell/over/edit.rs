@@ -65,14 +65,13 @@ pub(crate) fn popup(
 /// `<Group> · <Setting>`, then the file a save writes, or that it is shown only.
 fn title(t: &Theme, editor: &Editor) -> Line<'static> {
     let entry = &editor.entry;
-    let name = entry.key.rsplit('.').next().unwrap_or(&entry.key);
     let place = editor
         .layer
         .as_ref()
         .map_or("in force".to_owned(), |(l, _)| format!("{} file", l.name()));
     Line::from(vec![
         t.span(Role::Dim, format!("{} · ", entry.group)),
-        Span::styled(name.to_owned(), t.bold()),
+        Span::styled(entry.name.clone(), t.bold()),
         t.span(Role::Dim, format!("  {place}")),
     ])
 }

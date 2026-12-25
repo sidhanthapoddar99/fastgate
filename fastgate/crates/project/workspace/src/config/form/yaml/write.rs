@@ -121,7 +121,10 @@ fn one_line(value: &Yaml, room: usize) -> Option<String> {
                 return None;
             }
             let short = |field: &Field| {
-                let text = field.comment.is_empty().then(|| one_line(&field.value, room))??;
+                let text = field
+                    .comment
+                    .is_empty()
+                    .then(|| one_line(&field.value, room))??;
                 Some(format!("{}: {text}", quoted(&field.key)))
             };
             let fields: Vec<_> = map.fields.iter().map(short).collect::<Option<_>>()?;

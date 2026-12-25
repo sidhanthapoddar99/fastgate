@@ -115,6 +115,11 @@ fn defined_by(repo: &Repo, commit: &str, loaded: &Loaded) -> Result<(), String> 
             .filter(|layer| defines(&layer.kind))
             .filter_map(|layer| layer.file.clone()),
     );
+    let own = |file: &&PathBuf| {
+        let inside = file.strip_prefix(&loaded.root);
+        !inside.is_ok_and(|path| loaded.is_private(path))
+    };
+    files.extend(loaded.includes.iter().filter(own).cloned());
     let mut wanted = BTreeSet::new();
     for file in files {
         chain(&top, &file, &mut wanted)?;
@@ -251,21 +256,25 @@ fn real_folder(folder: &Path) -> Result<PathBuf, String> {
 pub(super) fn local_changes(args: &ArgMatches, loaded: &Loaded) -> Option<Diagnostic> {
     let commit = args.get_one::<String>(ARG)?;
     let mut named = BTreeSet::new();
-    for layer in loaded
-        .layers
-        .iter()
-        .filter(|layer| layer.kind == LayerKind::Local)
-    {
-        for (table, what) in [("target", "target"), ("boundary", "boundary")] {
-            let keys = layer.tree.at(&[table]).and_then(Node::table);
+    let layers = loaded.layers.iter();
+    let local = layers.filter(|layer| layer.kind == LayerKind::Local);
+    for tree in local.map(|layer| &layer.tree).chain(loaded.local()) {
+        for (table, what) in [
+            ("target", "target"),
+            ("boundary", "boundary"),
+            ("boundaries", "boundary"),
+        ] {
+            let keys = tree.at(&[table]).and_then(Node::table);
             named.extend(
                 keys.into_iter()
                     .flat_map(|t| t.entries.keys())
                     .map(|name| format!("{what} `{name}`")),
             );
         }
-        if layer.tree.at(&["gate"]).is_some() {
-            named.insert("the `gate` settings".to_owned());
+        for section in ["gate", "languages"] {
+            if tree.at(&[section]).is_some() {
+                named.insert(format!("the `{section}` settings"));
+            }
         }
     }
     if named.is_empty() {

@@ -30,7 +30,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         "Recommended",
         "fastgate's own default. `✓ recommended` where this machine is on it; else the value to \
          take. `d` takes it for the row, `D` for every row after a list of what would change. \
-         Where fastgate has none, such as a list of tags, the project decides.",
+         Where fastgate has none, such as a list of paths, the project decides.",
     ),
     (
         "+1",
@@ -81,7 +81,7 @@ pub(super) fn entry(cx: &Cx<'_>, root: Option<&str>, entry: &Entry) -> Vec<(Stri
     let mut said = Vec::new();
     for held in &entry.set {
         let from = setting::from(cx, root, held);
-        said.push((from, format!("{} = {}", entry.key, held.value)));
+        said.push((from, format!("{}: {}", entry.key, held.value)));
     }
     if !entry.about.is_empty() {
         said.push(("What it does".into(), entry.about.clone()));

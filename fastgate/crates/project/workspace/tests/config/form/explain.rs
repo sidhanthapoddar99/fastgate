@@ -36,14 +36,23 @@ fn project() -> Project {
             ".fastgate/fastgate.yaml",
             "checks:\n  case-limit: 45s\n  env: { MODE: all, REGION: eu }\n",
         ),
-        (".fastgate/languages/rust.yaml", "build-type: release\n"),
+        (
+            ".fastgate/languages/rust.yaml",
+            "build-type: release\ncase-limit: 70s\n",
+        ),
         (".fastgate/boundaries/api.yaml", &api),
         (
             ".fastgate/resources/db.yaml",
             "services: { main: { run: [serve] }, mail: { run: [serve] } }\n",
         ),
-        (".fastgate/local/fastgate.yaml", "checks: { case-limit: 90s }\n"),
-        ("Cargo.toml", "[package]\nname = \"api\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        (
+            ".fastgate/local/fastgate.yaml",
+            "checks: { case-limit: 90s }\n",
+        ),
+        (
+            "Cargo.toml",
+            "[package]\nname = \"api\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
         ("src/lib.rs", ""),
     ])
     .home(&[(
@@ -87,8 +96,18 @@ fn the_nearest_value_wins_and_the_others_are_named() {
             vec!["\"release\" languages.rust.build-type .fastgate/languages/rust.yaml:1:13".into()],
         ),
         (
+            "api.slow.case-limit",
+            vec![
+                "\"70s\" languages.rust.case-limit .fastgate/languages/rust.yaml:2:13".into(),
+                "lost \"90s\" checks.case-limit .fastgate/local/fastgate.yaml:1:23".into(),
+                "lost \"45s\" checks.case-limit .fastgate/fastgate.yaml:2:15".into(),
+            ],
+        ),
+        (
             "api.lint.platform",
-            vec![format!("\"wasm32-unknown-unknown\" api.platform {api}:5:11")],
+            vec![format!(
+                "\"wasm32-unknown-unknown\" api.platform {api}:5:11"
+            )],
         ),
         (
             "api.unit.resources",
@@ -110,7 +129,10 @@ fn the_nearest_value_wins_and_the_others_are_named() {
             vec![format!("\"[redacted]\" {api}:6:30")],
         ),
         ("checks.fail-fast", vec!["true built-in default".into()]),
-        ("api.unit.parallel", vec!["true checks.parallel built-in default".into()]),
+        (
+            "api.unit.parallel",
+            vec!["true checks.parallel built-in default".into()],
+        ),
         ("reserve.cpu", vec![format!("4 {home}:2:17")]),
         ("check-updates", vec![format!("false {home}:1:16")]),
         ("api.unit.packages", Vec::new()),
@@ -139,7 +161,11 @@ fn a_run_uses_the_value_that_is_explained() {
         let env = value("env");
         for (name, text) in env.as_object().expect("a table") {
             if name != "API_TOKEN" {
-                assert_eq!(run.env.get(name).map(String::as_str), text.as_str(), "{name}");
+                assert_eq!(
+                    run.env.get(name).map(String::as_str),
+                    text.as_str(),
+                    "{name}"
+                );
             }
         }
     }
@@ -150,7 +176,10 @@ fn a_flag_beats_a_file_and_is_named() {
     let loaded = project().set(&["api.unit.limit=1m"]).expect("loads");
     let held = said(&asked(&loaded, "api.unit.limit"));
     assert_eq!(held[0], "\"1m\" flag --set api.unit.limit=1m");
-    assert!(held[1].starts_with("lost \"5m\" api.unit.limit"), "{held:?}");
+    assert!(
+        held[1].starts_with("lost \"5m\" api.unit.limit"),
+        "{held:?}"
+    );
 }
 
 #[test]
@@ -161,12 +190,19 @@ fn a_key_is_explained_without_a_project_and_keeps_its_forms() {
     let limit = key("checks.case-limit");
     let both = [".fastgate/fastgate.yaml", "~/.fastgate/fastgate.yaml"];
     assert_eq!(limit.files, both);
-    assert_eq!((limit.kind.as_str(), limit.default), ("string", Some("30s".into())));
+    assert_eq!(
+        (limit.kind.as_str(), limit.default),
+        ("string", Some("30s".into()))
+    );
     assert_eq!(limit.flag, Some("--case-limit"));
     assert_eq!(limit.held, None, "no project says what is in force");
 
     let shared = key("languages.rust.share-builds");
-    let allowed: Vec<_> = shared.allowed.iter().map(|one| one.value.as_str()).collect();
+    let allowed: Vec<_> = shared
+        .allowed
+        .iter()
+        .map(|one| one.value.as_str())
+        .collect();
     assert_eq!(allowed, ["auto", "true", "false"]);
     let reuse = key("<name>.reuse");
     assert_eq!(reuse.files, [".fastgate/boundaries/<name>.yaml"]);
@@ -175,13 +211,20 @@ fn a_key_is_explained_without_a_project_and_keeps_its_forms() {
         ("api.unit.env", "table of names"),
         ("api.unit.reads", "array of strings"),
         ("skip[0].until", "string"),
-        ("recipes.types.blocks.all.run", "array of strings or array of arrays of strings or tables"),
+        (
+            "recipes.types.blocks.all.run",
+            "array of strings or array of arrays of strings or tables",
+        ),
     ] {
         assert_eq!(key(of).kind, kind, "{of}");
     }
     let test = key("api.test");
     assert!(test.keys.is_empty() && test.kind == "table of names");
-    assert!(key("api.unit").keys.contains(&"case-limit".to_owned()));
+    assert!(key("<name>.<test>").keys.contains(&"case-limit".to_owned()));
+    // Two unknown words could be anything, and `checks` is no boundary's name.
+    for unknown in ["general.tier", "checks.case-limt", "checks.variables.limit"] {
+        assert!(explain(unknown, &none).is_err(), "{unknown}");
+    }
 }
 
 #[test]
@@ -202,7 +245,10 @@ fn an_unknown_key_names_the_nearest_one() {
         let fault = explain(key, &values).expect_err(key);
         assert_eq!(fault.code.id, "FG2030", "{key}");
         let text = fault.notes.join("; ");
-        assert!(text.contains(&format!("did you mean `{near}`?")), "{key}: {text}");
+        assert!(
+            text.contains(&format!("did you mean `{near}`?")),
+            "{key}: {text}"
+        );
     }
     for key in ["target.web.budget", "general.tier", "rule", "", "a..b"] {
         assert!(explain(key, &values).is_err(), "{key}");
@@ -218,11 +264,16 @@ fn a_fault_names_a_key_that_can_be_explained() {
             ".fastgate/boundaries/api.yaml",
             "paths: [a]\ncustom: { e2e: { type: test, run: [a], limits: 5m, env: [] } }\n",
         ),
-        (".fastgate/recipes/types.yaml", "blocks: { all: { runn: [a] } }\n"),
+        (
+            ".fastgate/recipes/types.yaml",
+            "blocks: { all: { runn: [a] } }\n",
+        ),
     ]);
     let faults = project.load().expect_err("faults");
     let start = "fastgate config explain ";
-    let hints = faults.iter().filter_map(|fault| fault.next.as_deref()?.strip_prefix(start));
+    let hints = faults
+        .iter()
+        .filter_map(|fault| fault.next.as_deref()?.strip_prefix(start));
     let hints: Vec<_> = hints.collect();
     assert!(hints.len() > 2, "{faults:#?}");
     for key in hints {

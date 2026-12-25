@@ -2,11 +2,11 @@
 //! config, its comments and the list of what could not be carried over.
 
 use super::comments::Comments;
-use crate::config::form::yaml::Comment;
 use super::note::{Note, NoteKind};
 use super::old::Old;
-use crate::config::form::yaml::{Item, Map, Yaml, document};
 use crate::config::de::Sourced;
+use crate::config::form::yaml::Comment;
+use crate::config::form::yaml::{Item, Map, Yaml, document};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Value};
 use std::collections::BTreeMap;
@@ -48,7 +48,12 @@ impl<'a> Draft<'a> {
         }
     }
 
-    pub(crate) fn page(&mut self, path: impl Into<String>, header: Vec<String>, body: impl Into<Yaml>) {
+    pub(crate) fn page(
+        &mut self,
+        path: impl Into<String>,
+        header: Vec<String>,
+        body: impl Into<Yaml>,
+    ) {
         let body = body.into();
         if !body.is_empty() {
             self.pages.insert(path.into(), Page { header, body });
@@ -129,7 +134,11 @@ impl<'a> Draft<'a> {
         self.list_as(texts, Clone::clone)
     }
 
-    pub(crate) fn list_as(&mut self, texts: &[Sourced<String>], new: impl Fn(&String) -> String) -> Yaml {
+    pub(crate) fn list_as(
+        &mut self,
+        texts: &[Sourced<String>],
+        new: impl Fn(&String) -> String,
+    ) -> Yaml {
         let items = texts.iter().map(|text| Item {
             value: Yaml::Text(new(&text.value)),
             comment: self.comments.take(&text.source),

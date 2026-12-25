@@ -7,15 +7,33 @@ use super::note::NoteKind;
 use crate::config::form::keys::words::Language;
 use crate::config::form::yaml::{Map, Yaml};
 
-pub(super) const ORDER: [&str; 8] = ["min-version", "id", "checks", "gate", "merge", "vulnerabilities", "quiet", "strict"];
+pub(super) const ORDER: [&str; 8] = [
+    "min-version",
+    "id",
+    "checks",
+    "gate",
+    "merge",
+    "vulnerabilities",
+    "quiet",
+    "strict",
+];
 const CHECKS: [&str; 10] = [
-    "limit", "case-limit", "parallel", "fail-fast", "reuse", "wrap", "env", "variables",
-    "data-names", "run",
+    "limit",
+    "case-limit",
+    "parallel",
+    "fail-fast",
+    "reuse",
+    "wrap",
+    "env",
+    "variables",
+    "data-names",
+    "run",
 ];
 
 pub(super) fn write(draft: &mut Draft<'_>, mut checks: Map, version: &str) -> Map {
     let mut map = Map::open();
-    let comment = draft.comment(&["general", "min-version"]);
+    let mut comment = draft.comment(&["general"]);
+    comment.join(draft.comment(&["general", "min-version"]));
     map.put_with("min-version", version, comment);
     draft.copy(&mut map, "id", &["general", "id"]);
     draft.copy(&mut checks, "fail-fast", &["test", "fail-fast"]);
@@ -35,7 +53,10 @@ pub(super) fn write(draft: &mut Draft<'_>, mut checks: Map, version: &str) -> Ma
         }
     }
     checks.sort(&CHECKS);
-    map.put_full("checks", checks);
+    if !checks.is_empty() {
+        let comment = draft.comment(&["test"]);
+        map.put_with("checks", checks, comment);
+    }
     let mut gate = Map::lines();
     draft.copy(&mut gate, "without", &["gate", "without"]);
     map.put_full("gate", gate);
@@ -66,10 +87,16 @@ pub(super) fn write(draft: &mut Draft<'_>, mut checks: Map, version: &str) -> Ma
 
 /// The warnings that were switched off, one by one.
 fn quiet(draft: &mut Draft<'_>) -> Vec<String> {
-    let Some(table) = draft.old.tree.at(&["warnings"]).and_then(|node| node.table()) else {
+    let Some(table) = draft
+        .old
+        .tree
+        .at(&["warnings"])
+        .and_then(|node| node.table())
+    else {
         return Vec::new();
     };
-    let off = |entry: &crate::config::tree::Entry| entry.node.to_json() == serde_json::Value::Bool(false);
+    let off =
+        |entry: &crate::config::tree::Entry| entry.node.to_json() == serde_json::Value::Bool(false);
     let off = table.entries.iter().filter(|(_, entry)| off(entry));
     off.map(|(name, _)| name.clone()).collect()
 }
@@ -88,7 +115,11 @@ pub(super) fn languages(draft: &mut Draft<'_>, languages: &mut Languages) {
     clippy(draft, languages);
     let incremental = ["python", "typecheck", "mypy", "incremental"];
     if draft.old.sets(&incremental) {
-        draft.copy(languages.of(Language::Python), "mypy-incremental", &incremental);
+        draft.copy(
+            languages.of(Language::Python),
+            "mypy-incremental",
+            &incremental,
+        );
     }
 }
 
@@ -127,7 +158,8 @@ fn clippy(draft: &mut Draft<'_>, languages: &mut Languages) {
 
 /// Settings of the whole project that go, or that belong into the home file.
 fn gone(draft: &mut Draft<'_>) {
-    let home = "holds for a computer now, not for a project: write it into `~/.fastgate/fastgate.yaml`";
+    let home =
+        "holds for a computer now, not for a project: write it into `~/.fastgate/fastgate.yaml`";
     let moved: [&[&str]; 3] = [&["general", "show-insights"], &["retention"], &["log"]];
     for path in moved {
         draft.note_at(NoteKind::ByHand, path, home);
@@ -135,32 +167,58 @@ fn gone(draft: &mut Draft<'_>) {
     let decides = "goes: fastgate decides it";
     let dropped: [(&[&str], &str); 9] = [
         (&["general", "tier"], "goes, because `limit` is enough"),
-        (&["general", "include"], "goes: every file in `.fastgate/` is read, and what the included files said is in the new ones"),
+        (
+            &["general", "include"],
+            "goes: every file in `.fastgate/` is read, and what the included files said is in the new ones",
+        ),
         (&["cache", "git-ignore"], "goes: it did nothing since 0.8.0"),
-        (&["cache", "default-excludes"], "goes: it did nothing since 0.8.0"),
+        (
+            &["cache", "default-excludes"],
+            "goes: it did nothing since 0.8.0",
+        ),
         (&["rust", "test", "build-once"], decides),
         (&["rust", "test", "one-target"], decides),
         (&["beta"], "goes: it did nothing yet"),
-        (&["group"], "goes: a boundary's name runs all of its checks, and nothing else used it"),
-        (&["config-dir"], "goes: set the variable `FASTGATE_CONFIG_DIR`"),
+        (
+            &["group"],
+            "goes: a boundary's name runs all of its checks, and nothing else used it",
+        ),
+        (
+            &["config-dir"],
+            "goes: set the variable `FASTGATE_CONFIG_DIR`",
+        ),
     ];
     for (path, text) in dropped {
         draft.note_at(NoteKind::Dropped, path, text);
     }
-    if let Some(table) = draft.old.tree.at(&["external"]).and_then(|node| node.table()) {
+    if let Some(table) = draft
+        .old
+        .tree
+        .at(&["external"])
+        .and_then(|node| node.table())
+    {
         for name in table.entries.keys() {
             let text = "goes: its targets have `reuse: false` now, so they run every time";
             draft.note_at(NoteKind::Changed, &["external", name], text);
         }
     }
     let tools: [&[&str]; 9] = [
-        &["lint", "parallel"], &["format", "parallel"], &["typecheck", "parallel"],
-        &["rust", "lint", "parallel"], &["rust", "typecheck", "parallel"],
-        &["typescript", "lint", "parallel"], &["typescript", "typecheck", "parallel"],
-        &["python", "lint", "parallel"], &["python", "typecheck", "parallel"],
+        &["lint", "parallel"],
+        &["format", "parallel"],
+        &["typecheck", "parallel"],
+        &["rust", "lint", "parallel"],
+        &["rust", "typecheck", "parallel"],
+        &["typescript", "lint", "parallel"],
+        &["typescript", "typecheck", "parallel"],
+        &["python", "lint", "parallel"],
+        &["python", "typecheck", "parallel"],
     ];
     for path in tools {
-        draft.note_at(NoteKind::ByHand, path, "one value holds for all: `checks.parallel`");
+        draft.note_at(
+            NoteKind::ByHand,
+            path,
+            "one value holds for all: `checks.parallel`",
+        );
     }
     for file in &draft.old.outside {
         let text = format!(

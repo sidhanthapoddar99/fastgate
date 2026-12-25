@@ -6,6 +6,7 @@ mod counted;
 mod home;
 mod over;
 mod spots;
+mod whose;
 
 pub(super) use home::{HomeFiles, file as home_file, read as read_home};
 pub(super) use spots::written;
@@ -148,13 +149,7 @@ pub(super) fn gather(
             resources: lowered.resources,
             sources: Some(Sources {
                 tree: merged,
-                levels: vec![
-                    machine.base,
-                    levels.project,
-                    levels.local,
-                    variables,
-                    flags,
-                ],
+                levels: vec![machine.base, levels.project, levels.local, variables, flags],
                 listings: levels.listings,
                 code: facts.into_seen(),
                 names: lowered.names,

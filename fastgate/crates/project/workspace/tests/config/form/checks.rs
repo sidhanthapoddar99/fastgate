@@ -68,3 +68,28 @@ fn an_option_of_a_kind_stays_with_its_first_run_and_one_of_the_language_reaches_
     ];
     assert_eq!(found, expected);
 }
+
+/// A person who has only the format check reads there which check the gate still has.
+#[test]
+fn a_gate_without_a_kind_that_the_project_has_names_the_check() {
+    let main = ".fastgate/fastgate.yaml";
+    let without = |core: &str, kind: &str| {
+        let core = format!("{}{core}", CORE.1);
+        let gate = format!("gate:\n  without: [{kind}]\n");
+        workspace(&[(CORE.0, &core), (main, &gate)]).faults()
+    };
+    let says = |fault: &str, words: &str| {
+        assert!(fault.contains(".fastgate/fastgate.yaml:2: "), "{fault}");
+        assert!(fault.ends_with(words), "{fault}");
+    };
+    let faults = without("lint: false\nformat: true\n", "lint");
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    says(
+        &faults[0],
+        "`gate.without` says that the project has no `lint`, but it has the check `core.format`, \
+         and a format check counts as lint; remove one of the two",
+    );
+    let faults = without("lint: false\ntypecheck: true\n", "typecheck");
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    says(&faults[0], "; remove one of the two");
+}

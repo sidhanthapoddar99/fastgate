@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import shutil
 
-from db_sides import Failed, SCHEMAS, run
+from db_sides import SCHEMAS, run
 
 SKILL = Path(__file__).resolve().parents[2] / "plugins/fastgate/skills/fastgate"
 
@@ -66,7 +66,7 @@ NEW_SERVICE = """services:
     env:
       DATABASE_URL: "postgres://postgres:test@127.0.0.1:{{DB_PORT}}/app"
       PG_IMAGE: {image}
-    export: [DATABASE_URL, DB_NAME]
+    export: [DATABASE_URL]
     reads: [migrations/**]
     run:
       - [sh, .fastgate/scripts/pg.sh, start, max_connections=200, max_prepared_transactions=10]
@@ -90,33 +90,12 @@ def write(file, text):
 
 
 def old_form(project, image, name, uses):
-    """The config below 0.9.0: the database of the broker, and the recipe as a resource file."""
+    """The config below 0.9.0, with the database of the broker."""
     write(project / "schema.sql", MIGRATION)
     write(project / "migrate.sh", MIGRATE)
     write(project / "fastgate.toml", OLD_PROJECT.format(image=image))
-    gives = {"broker": 'database = "d"\n', "recipe": 'resources = ["orders-db"]\n'}.get(name, "") if uses else ""
+    gives = 'database = "d"\n' if uses and name == "broker" else ""
     write(project / ".fastgate/boundaries/all.toml", 'paths = ["**"]\n' + OLD_TARGET.format(name=name, gives=gives))
-    if name != "recipe":
-        return
-    script = project / ".fastgate/resources/scripts/postgres.sh"
-    script.parent.mkdir(parents=True)
-    shutil.copy(SKILL / "recipes/postgres.sh", script)
-    if uses:
-        write(project / ".fastgate/resources/orders-db.yaml", old_recipe(image))
-
-
-def old_recipe(image):
-    """The skill's recipe file, with this project's migration in the place of its example."""
-    text = (SKILL / "recipes/postgres.yaml").read_text()
-    step = "[sqlx, migrate, run, --source, migrations]"
-    script = "[sh, .fastgate/resources/scripts/postgres.sh, "
-    for old, new in ((step, script + "each, sh, migrate.sh]"), ('"migrations/*.sql"', "schema.sql, migrate.sh"),
-                     ('"postgres:19.0"', f'"{image}"')):
-        if old not in text:
-            raise Failed(f"the recipe no longer holds {old}")
-        text = text.replace(old, new)
-    lines = [line + ("\n    env: { SCHEMAS: \"app_a app_b\" }" if script in line else "") for line in text.splitlines()]
-    return "\n".join(lines) + "\n"
 
 
 def new_form(project, image, name, uses):
@@ -143,8 +122,8 @@ def make_project(work, args, form, name, files=True):
     shutil.rmtree(project, ignore_errors=True)
     # Without `files` the folder serves the script alone, and no fastgate run.
     FORMS[form](project, args.image, name, files)
-    write(project / "case.sh", 'printf "%s\\n" "${DATABASE_URL:-}" >> seen\nprintf "%s\\n" "${DB_NAME:-}" > server\n')
-    write(project / ".gitignore", "/home/\n/copies/\n/prepared/\n/session*\n/seen\n/server\n")
+    write(project / "case.sh", 'printf "%s\\n" "${DATABASE_URL:-}" >> seen\n')
+    write(project / ".gitignore", "/home/\n/copies/\n/session*\n/seen\n")
     for number in range(args.copies if files else 1):
         write(project / f"cases/{number:04}.txt", f"{number}\n")
     git = ["git", "-c", "user.name=parity", "-c", "user.email=parity@localhost"]

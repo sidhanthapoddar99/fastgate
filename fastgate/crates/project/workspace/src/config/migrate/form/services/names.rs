@@ -35,7 +35,10 @@ mod tests {
         let schemas = ["a".to_owned(), "b".to_owned()];
         let one = "{DATABASE_URL}?options=-c%20search_path%3D";
         assert_eq!(service("{url}", &schemas, 0), format!("{one}a"));
-        assert_eq!(service("{url:1} {schema}", &schemas, 0), format!("{one}b a"));
+        assert_eq!(
+            service("{url:1} {schema}", &schemas, 0),
+            format!("{one}b a")
+        );
         assert_eq!(service("{urls}", &schemas, 0), format!("{one}a {one}b"));
         assert_eq!(service("{base-url}{x}", &schemas, 0), "{DATABASE_URL}{{x}}");
     }

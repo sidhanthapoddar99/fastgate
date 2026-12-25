@@ -257,9 +257,9 @@ fn special(
     around: Around<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> ServiceDef {
+    // The reader of the file refused a limit that is no duration.
     let limit = service.limit.as_ref().and_then(|limit| {
         let time = fastgate_base::duration::parse(&limit.value);
-        let time = time.map_err(|why| faults.push(limit.diagnostic(&BAD_VALUE, why)));
         u64::try_from(time.ok()?.as_millis()).ok()
     });
     let beside = |other: Text| {

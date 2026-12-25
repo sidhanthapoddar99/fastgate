@@ -42,6 +42,18 @@ pub(super) fn show_config(
         set_values(&loaded)
     };
     let files = files(&loaded);
+    Ok(Outcome::new()
+        .text(text(&loaded, &files, &rows))
+        .field("root", &loaded.root)
+        .field("files", &files)
+        .field("machine_folder", &loaded.machine_folder)
+        .field("effective", is_effective)
+        .field("values", &rows)
+        .diagnostics(diagnostics)
+        .next("fastgate config explain checks.case-limit"))
+}
+
+fn text(loaded: &Loaded, files: &[FileRow<'_>], rows: &[Row]) -> String {
     let mut text = format!("root: {}\n", loaded.root.display());
     if let Some(folder) = &loaded.machine_folder {
         text.push_str(&format!(
@@ -50,20 +62,12 @@ pub(super) fn show_config(
             folder.source
         ));
     }
-    for f in &files {
+    for f in files {
         text.push_str(&format!("{:<8} {}\n", f.layer, f.file.display()));
     }
     text.push('\n');
     rows.iter().for_each(|row| text.push_str(&row_text(row)));
-    Ok(Outcome::new()
-        .text(text)
-        .field("root", &loaded.root)
-        .field("files", &files)
-        .field("machine_folder", &loaded.machine_folder)
-        .field("effective", is_effective)
-        .field("values", &rows)
-        .diagnostics(diagnostics)
-        .next("fastgate config explain checks.case-limit"))
+    text
 }
 
 /// Every file that was read, the lowest layer first. The files of `.fastgate/` make one layer, so
@@ -76,7 +80,10 @@ fn files(loaded: &Loaded) -> Vec<FileRow<'_>> {
         })
     });
     let local = loaded.root.join(LOCAL_FOLDER);
-    let beside = loaded.includes.iter().filter(|_| loaded.written().is_some());
+    let beside = loaded
+        .includes
+        .iter()
+        .filter(|_| loaded.written().is_some());
     let beside = beside.map(|file| FileRow {
         layer: layer_name(match file.starts_with(&local) {
             true => &LayerKind::Local,

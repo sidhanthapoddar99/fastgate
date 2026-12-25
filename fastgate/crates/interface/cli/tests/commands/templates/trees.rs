@@ -263,7 +263,11 @@ const MONOREPO: &[(&str, &str)] = &[
     ("apps/web/bun.lock", "{}\n"),
     ("apps/web/src/index.ts", "export {};\n"),
     ("apps/web/src/index.test.ts", "export {};\n"),
-    ("services/api/pyproject.toml", "[project]\nname = \"api\"\n"),
+    (
+        "services/api/pyproject.toml",
+        "[project]\nname = \"api\"\nversion = \"0.1.0\"\n\n\
+         [dependency-groups]\ndev = [\"pytest\", \"ruff\", \"mypy\"]\n",
+    ),
     ("services/api/uv.lock", "version = 1\n"),
     ("services/api/src/api/__init__.py", "\n"),
     ("services/api/tests/test_api.py", "\n"),

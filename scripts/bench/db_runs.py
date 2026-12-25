@@ -3,7 +3,7 @@
 import subprocess
 
 from db_project import make_project
-from db_sides import Broker, Failed, Side, SIDES, timed
+from db_sides import Broker, Failed, Side, SIDES, run, timed
 
 
 def whole_runs(work, args, form):
@@ -14,7 +14,8 @@ def whole_runs(work, args, form):
         project = make_project(work, args, form, name)
         env = Side(project, args).env
         try:
-            rows[project.name] = whole_run(project, args, env, name)
+            check = name if form == "toml" else f"all.{name}"     # with its boundary, from 0.9.0 on
+            rows[project.name] = whole_run(project, args, env, check)
         except (Failed, subprocess.TimeoutExpired) as error:
             rows[project.name] = {"could_not_run": str(error)}
         finally:
@@ -22,18 +23,19 @@ def whole_runs(work, args, form):
     return rows
 
 
-def whole_run(project, args, env, name):
+def whole_run(project, args, env, check):
     """The times of the first run and of the ones after it, when every case of each had a database of its own."""
     times = []
     for _ in range(args.runs + 1):
-        ms, out = timed(lambda: subprocess.run([args.fastgate, "run", name, "--json"], env=env, cwd=project,
+        ms, out = timed(lambda: subprocess.run([args.fastgate, "run", check, "--json"], env=env, cwd=project,
                                                capture_output=True, text=True, timeout=600))
         if out.returncode:
             raise Failed(out.stdout[-3000:] + out.stderr[-1000:])
         times.append(ms)
     seen = (project / "seen").read_text().splitlines()
     wanted = args.copies * (args.runs + 1)
-    if len(seen) != wanted or (name != "plain" and len(set(seen)) != wanted) or (name == "plain") != (set(seen) == {""}):
+    plain = check.endswith("plain")
+    if len(seen) != wanted or (not plain and len(set(seen)) != wanted) or plain != (set(seen) == {""}):
         raise Failed(f"{len(seen)} cases ran with {len(set(seen))} databases, and {wanted} should have run")
     return {"first": times[:1], "warm": times[1:]}
 
@@ -42,11 +44,5 @@ def stop_servers(project, args, form):
     """End the servers that outlive the run that started them."""
     if form == "toml":
         Broker(project, args).end()
-        # The helper's private file names the server of the recipe.
-        held = [state.read_text() for state in (project / "home").rglob("server") if state.is_file()]
-        names = [text.split("\n")[0] for text in held if "\n" in text]
     else:
-        told = project / "server"       # written by the cases
-        names = told.read_text().split() if told.exists() else []
-    for name in names:
-        subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True)
+        run([args.fastgate, "resources", "gc"], Side(project, args).env, project)

@@ -22,7 +22,11 @@ pub(super) fn write(draft: &mut Draft<'_>, waits: &mut Waits) {
         let service = service(draft, name, &resource.value);
         let mut services = Map::open();
         services.put(name, service);
-        draft.page(format!(".fastgate/resources/{name}.yaml"), header, file(services));
+        draft.page(
+            format!(".fastgate/resources/{name}.yaml"),
+            header,
+            file(services),
+        );
         let served = Served {
             service: format!("{name}.{name}"),
             fresh: resource.value.share == Share::PerWorker,
@@ -38,7 +42,12 @@ pub(super) fn write(draft: &mut Draft<'_>, waits: &mut Waits) {
 /// The scripts move beside the ones of the recipes.
 fn scripts(draft: &mut Draft<'_>) {
     let from = format!("{SCRIPTS}/");
-    let names: Vec<_> = draft.old.paths.iter().filter_map(|path| path.strip_prefix(&from)).collect();
+    let names: Vec<_> = draft
+        .old
+        .paths
+        .iter()
+        .filter_map(|path| path.strip_prefix(&from))
+        .collect();
     for name in names {
         let text = std::fs::read_to_string(draft.old.root.join(&from).join(name));
         if let Ok(text) = text {
@@ -52,11 +61,18 @@ fn service(draft: &mut Draft<'_>, name: &str, def: &ResourceDef) -> Map {
     let mut words = Words::default();
     let shared = def.share == Share::Run;
     let commands = |words: &mut Words, list: &[ResourceCommand]| -> Vec<Item> {
-        list.iter().map(|command| words.command(command).into()).collect()
+        list.iter()
+            .map(|command| words.command(command).into())
+            .collect()
     };
     let start = commands(&mut words, &def.start.value);
     let stop = commands(&mut words, &def.stop);
-    let release = def.release.iter().flat_map(|list| &list.value).cloned().collect::<Vec<_>>();
+    let release = def
+        .release
+        .iter()
+        .flat_map(|list| &list.value)
+        .cloned()
+        .collect::<Vec<_>>();
     if shared {
         let mut run = commands(&mut words, &def.prepare);
         run.extend(start);
@@ -102,7 +118,12 @@ impl Words {
             let value = self.text(&value.value);
             self.env.put(key, value);
         }
-        let words: Vec<_> = command.run.value.iter().map(|word| self.text(word)).collect();
+        let words: Vec<_> = command
+            .run
+            .value
+            .iter()
+            .map(|word| self.text(word))
+            .collect();
         let words = Yaml::Words(words);
         if command.background.as_ref().is_some_and(|on| on.value) {
             let mut line = Map::default();
@@ -125,7 +146,11 @@ impl Words {
                 _ => return None,
             };
             found.borrow_mut().push((key.to_owned(), kind.to_owned()));
-            Some(if key.is_empty() { format!("{{{{{name}}}}}") } else { format!("{{{key}}}") })
+            Some(if key.is_empty() {
+                format!("{{{{{name}}}}}")
+            } else {
+                format!("{{{key}}}")
+            })
         });
         for (key, kind) in asked {
             if key.is_empty() {

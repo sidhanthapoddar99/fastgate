@@ -127,7 +127,10 @@ mod tests {
 
     #[test]
     fn a_path_starts_at_the_main_folder() {
-        assert_eq!(joined("services/api", "../shared/./a.py"), "services/shared/a.py");
+        assert_eq!(
+            joined("services/api", "../shared/./a.py"),
+            "services/shared/a.py"
+        );
         assert_eq!(joined("api", "!tests/**"), "!api/tests/**");
     }
 }

@@ -16,7 +16,10 @@ fn hide(line: &str, out: &mut String) {
     let mut rest = line;
     while let Some(at) = rest.find(": ") {
         let (before, value) = (&rest[..at], &rest[at + 2..]);
-        let name = before.rsplit(['{', ',', ' ', '-']).next().unwrap_or_default();
+        let name = before
+            .rsplit(['{', ',', ' ', '-'])
+            .next()
+            .unwrap_or_default();
         out.push_str(&rest[..at + 2]);
         rest = value;
         if is_secret_name(name.trim_matches(['"', '\''])) && !before.trim_start().starts_with('#') {
@@ -53,9 +56,15 @@ mod tests {
     #[test]
     fn a_value_with_a_secret_name_is_not_shown() {
         for (text, shown) in [
-            ("env: {PORT: \"1\", API_KEY: abc}\n", "env: {PORT: \"1\", API_KEY: MASK}\n"),
+            (
+                "env: {PORT: \"1\", API_KEY: abc}\n",
+                "env: {PORT: \"1\", API_KEY: MASK}\n",
+            ),
             ("  DB_PASSWORD: \"a: b, c\"\n", "  DB_PASSWORD: MASK\n"),
-            ("  PORT: 80\n# TOKEN: see the wiki\n", "  PORT: 80\n# TOKEN: see the wiki\n"),
+            (
+                "  PORT: 80\n# TOKEN: see the wiki\n",
+                "  PORT: 80\n# TOKEN: see the wiki\n",
+            ),
         ] {
             let shown = shown.replace("MASK", fastgate_base::secret::MASK);
             assert_eq!(hidden(text), shown);

@@ -86,9 +86,9 @@ pub trait Actions: Send + Sync + 'static {
     /// Saves one choice at option `picked` as `fastgate setup` would, and gives back the files
     /// written: none when it was saved so already.
     fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String>;
-    /// Takes these keys out of the machine's file in one write, so fastgate's defaults, its
-    /// recommended options, hold. It gives back the file written: `None` when it held none.
-    fn take_advice(&self, keys: &[String]) -> Result<Option<String>, String>;
+    /// Takes these keys out of the home's files, so fastgate's defaults, its recommended options,
+    /// hold. It gives back the files written: none when they held no such key.
+    fn take_advice(&self, keys: &[String]) -> Result<Vec<String>, String>;
     /// Every setting with its value in each layer, for the project the view was opened in.
     fn settings(&self) -> Result<catalogue::Catalogue, String>;
     /// Checks and saves one setting in one layer's file, keeping the file's comments. A change

@@ -175,7 +175,13 @@ pub fn clear(root: &Path, keep: Duration, until: Instant) -> io::Result<Cleared>
     let lock =
         flock::open_private_lock(&root.join(LOCK), "log retention lock is not a plain file")?;
     match lock.try_lock() {
-        Ok(()) => prune(root, SystemTime::now(), (keep, u64::MAX), Some(until)),
+        Ok(()) => {
+            let cleared = prune(root, SystemTime::now(), (keep, u64::MAX), Some(until));
+            // A child that starts in this moment has the open file too, so closing it here is not
+            // enough: the lock would hold until the child's program runs.
+            lock.unlock()?;
+            cleared
+        }
         Err(TryLockError::WouldBlock) => Ok(Cleared::default()),
         Err(TryLockError::Error(why)) => Err(why),
     }

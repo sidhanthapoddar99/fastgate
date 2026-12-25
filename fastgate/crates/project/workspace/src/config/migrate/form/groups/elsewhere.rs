@@ -65,7 +65,11 @@ fn copies(draft: &mut Draft<'_>, boundary: &Planned<'_>, page: &mut Map) {
 /// The folder of the project that `copy` is a copy of: no file of the project lies in `copy`, and
 /// the end of its name is a folder with files.
 fn original(paths: &[String], copy: &str) -> Option<String> {
-    let there = |folder: &str| paths.iter().any(|path| path != folder && inside(path, folder));
+    let there = |folder: &str| {
+        paths
+            .iter()
+            .any(|path| path != folder && inside(path, folder))
+    };
     if there(copy) {
         return None;
     }
@@ -96,8 +100,15 @@ fn tests(draft: &mut Draft<'_>, boundary: &Planned<'_>, page: &mut Map) {
         let owned = words(&own);
         let owned = Globs::new(owned.iter().map(String::as_str));
         let mut foreign = BTreeSet::new();
-        for path in draft.old.paths.iter().filter(|path| chosen.holds(path) && !owned.holds(path)) {
-            let by = files.iter().find(|glob| Globs::new([glob.as_str()]).holds(path));
+        for path in draft
+            .old
+            .paths
+            .iter()
+            .filter(|path| chosen.holds(path) && !owned.holds(path))
+        {
+            let by = files
+                .iter()
+                .find(|glob| Globs::new([glob.as_str()]).holds(path));
             foreign.extend(by.cloned());
         }
         if foreign.is_empty() {

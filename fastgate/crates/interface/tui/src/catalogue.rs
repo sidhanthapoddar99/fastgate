@@ -4,14 +4,16 @@
 //! without a change to the view. The view changes a setting only through [`crate::Actions`], which
 //! checks and writes the file.
 
-/// A place a person keeps settings in, each with its own file.
+use serde_json::Value as Json;
+
+/// A place a person keeps settings in, each a folder of files with one main file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Layer {
-    /// `fastgate.toml` in fastgate's home: every project on this machine.
+    /// fastgate's home: every project on this machine.
     Global,
-    /// The project's `fastgate.toml`, committed: everyone who works on it.
+    /// The project's `.fastgate/`, committed: everyone who works on it.
     Project,
-    /// `fastgate.local.toml` beside it, ignored by Git: this checkout alone.
+    /// `.fastgate/local/`, ignored by Git: this checkout alone.
     Local,
 }
 
@@ -34,8 +36,7 @@ pub enum From {
     Default,
     /// One of the files a person edits here.
     Layer(Layer),
-    /// Another file the project reads with its own: an include, a file under `.fastgate/`, or
-    /// `fastgate.extra.json`. The view shows it but writes only to a layer's own file.
+    /// A file outside every layer. The view shows its value and never writes to it.
     Other,
     /// An environment variable, named.
     Env(String),
@@ -46,7 +47,7 @@ pub enum From {
 /// A value and where it is set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
-    /// As TOML writes it: `true`, `4`, `"2 GiB"`, `["a", "b"]`.
+    /// As JSON writes it on one line: `true`, `4`, `"2GiB"`, `["a", "b"]`.
     pub value: String,
     pub from: From,
     /// `path:line`, shortened by the view; empty for a default, a variable or a flag.
@@ -72,24 +73,27 @@ pub enum Kind {
     OneOf(Vec<(String, String)>),
     /// A list of strings, such as globs or a command's words.
     List,
-    /// A shape the view does not edit, such as `[[rule]]`; it says the file to edit instead.
+    /// A shape the view does not edit, such as a list of tables; it says the file to edit instead.
     Other,
 }
 
 /// One setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// Dotted, as `fastgate config explain` takes it: `test.budget`, `target.web.timeout`.
+    /// Dotted, as `fastgate config explain` takes it: `checks.limit`, `api.unit.limit`.
     pub key: String,
-    /// The table it is in, for the view's headings: `test`, `target web`, `boundary api`.
+    /// The table or the file it is in, for the view's headings: `checks`, `boundary api`,
+    /// `language rust`.
     pub group: String,
+    /// Its name inside the group: `limit`, `unit.limit`.
+    pub name: String,
     /// What it does, from the schema.
     pub about: String,
     pub kind: Kind,
-    /// fastgate's default, as TOML writes it; `None` when it has none.
+    /// What holds while nothing sets it, as JSON writes it; `None` when nothing does.
     pub default: Option<String>,
-    /// The layers whose file may hold it. A key no layer may hold is shown and not edited.
-    pub layers: Vec<Layer>,
+    /// The one file of each layer that may hold it, whether or not the file exists yet.
+    pub files: Vec<(Layer, String)>,
     /// Its value in each place that sets it, the one in force first.
     pub set: Vec<Held>,
     /// What a person should know before changing it here, such as that a project's boundary must
@@ -113,7 +117,13 @@ impl Entry {
         })
     }
 
-    /// Its value in one layer's own file.
+    /// The file of this layer that may hold it.
+    pub fn file(&self, layer: Layer) -> Option<&str> {
+        let found = self.files.iter().find(|(l, _)| *l == layer);
+        found.map(|(_, file)| file.as_str())
+    }
+
+    /// Its value in one layer's file.
     pub fn at(&self, layer: Layer) -> Option<&Held> {
         self.set.iter().find(|h| h.from == From::Layer(layer))
     }
@@ -124,26 +134,25 @@ impl Entry {
 pub struct Catalogue {
     /// The project's root, or `None` outside a project: then only the global layer is shown.
     pub root: Option<String>,
-    /// Each layer's file, whether or not it exists yet.
+    /// Each layer's main file, whether or not it exists yet.
     pub files: Vec<(Layer, String)>,
     pub entries: Vec<Entry>,
-    /// The project's other config files: includes, `.fastgate/boundaries/*.toml`,
-    /// `.fastignore`, `.fastgate/skip.toml`, `fastgate.extra.json` and `.fastgate/local/*.toml`.
+    /// Every other config file: those of the languages, recipes, resources and boundaries, the
+    /// skip lists and the `.fastignore` files.
     pub sources: Vec<Source>,
     /// Why some layer could not be read; its settings are then missing, never guessed.
     pub problems: Vec<String>,
 }
 
-/// A value as TOML writes it, as a person reads it: yes and no, text without its quotes, a list
+/// A value as JSON writes it, as a person reads it: yes and no, text without its quotes, a list
 /// with commas, and a command as it is typed.
 pub(crate) fn readable(key: &str, written: &str) -> String {
-    let parsed = written.trim().parse::<toml_edit::Value>();
-    let said = match parsed {
-        Ok(toml_edit::Value::Boolean(on)) => (if *on.value() { "yes" } else { "no" }).to_owned(),
-        Ok(toml_edit::Value::String(text)) if text.value().is_empty() => "empty".to_owned(),
-        Ok(toml_edit::Value::String(text)) => text.value().clone(),
-        Ok(toml_edit::Value::Array(items)) if items.is_empty() => "none".to_owned(),
-        Ok(toml_edit::Value::Array(items)) => list(key, &items),
+    let said = match serde_json::from_str(written) {
+        Ok(Json::Bool(on)) => (if on { "yes" } else { "no" }).to_owned(),
+        Ok(Json::String(text)) if text.is_empty() => "empty".to_owned(),
+        Ok(Json::String(text)) => text,
+        Ok(Json::Array(items)) if items.is_empty() => "none".to_owned(),
+        Ok(Json::Array(items)) => list(key, &items),
         _ => written.trim().to_owned(),
     };
     // A value over several lines would break the row.
@@ -151,12 +160,13 @@ pub(crate) fn readable(key: &str, written: &str) -> String {
 }
 
 /// A command reads as it is typed. Any other list has commas.
-fn list(key: &str, items: &toml_edit::Array) -> String {
-    let command = key.ends_with("command") || key.ends_with("wrap");
+fn list(key: &str, items: &[Json]) -> String {
+    let name = key.rsplit('.').next().unwrap_or(key);
+    let command = matches!(name, "run" | "wrap" | "ready");
     let texts = items.iter().map(|item| match item.as_str() {
         Some(text) if command => crate::copy::quote(text),
         Some(text) => text.to_owned(),
-        None => item.to_string().trim().to_owned(),
+        None => item.to_string(),
     });
     texts
         .collect::<Vec<_>>()
@@ -177,17 +187,18 @@ pub(crate) fn inside<'a>(root: Option<&str>, file: &'a str) -> Option<&'a str> {
     rest.strip_prefix(['/', '\\'])
 }
 
-/// A config file other than a layer's own, which the view lists by its path and opens as text.
+/// A config file other than a layer's main one, which the view lists by its path and opens as
+/// text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     /// Absolute.
     pub file: String,
-    /// What it is, in a few words: `boundary`, `ignore list`, `include`, `skip list`,
-    /// `extra JSON`, `local file`.
+    /// What it is, in a few words: `boundary`, `language`, `recipe`, `resource`, `skip list`,
+    /// `ignore list`.
     pub role: String,
     /// The layer it belongs to: Project for committed files, Local for a person's own.
     pub layer: Layer,
-    /// The dotted keys it sets, such as `target.web` or `boundary.core.paths`.
+    /// The dotted keys it sets, such as `api.paths` or `languages.rust.profile`.
     pub keys: Vec<String>,
 }
 
@@ -200,7 +211,7 @@ pub enum Value {
     List(Vec<String>),
 }
 
-/// What to do to a setting in one layer's file.
+/// What to do to a setting in the file of one layer that may hold it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Set(Value),

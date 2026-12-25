@@ -1,8 +1,8 @@
 //! The files in `.fastgate/languages/`, filled from the old tables of each language and from what
 //! most boundaries of a language have in common.
 
-use crate::config::form::yaml::{Map, Yaml};
 use crate::config::form::keys::words::Language;
+use crate::config::form::yaml::{Map, Yaml};
 use std::collections::BTreeMap;
 
 /// The keys of the language files in the order of the samples.

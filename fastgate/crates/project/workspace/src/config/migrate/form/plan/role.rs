@@ -80,14 +80,17 @@ pub(in crate::config::migrate::form) fn tool(
     checker: Option<TypeScriptChecker>,
 ) -> &'static str {
     match (runner, checker) {
-        (Runner::BunCheck, None) | (Runner::BunCheck | Runner::Tsc, Some(TypeScriptChecker::BunCheck)) => "bun",
+        (Runner::BunCheck, None)
+        | (Runner::BunCheck | Runner::Tsc, Some(TypeScriptChecker::BunCheck)) => "bun",
         (Runner::BunCheck | Runner::Tsc, _) => "tsc",
         (runner, _) => runner.name(),
     }
 }
 
 /// The endings of a language's files.
-pub(in crate::config::migrate::form) const fn endings(language: Language) -> &'static [&'static str] {
+pub(in crate::config::migrate::form) const fn endings(
+    language: Language,
+) -> &'static [&'static str] {
     match language {
         Language::Rust => &["rs"],
         Language::Python => &["py", "pyi"],

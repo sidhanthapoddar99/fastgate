@@ -1,12 +1,12 @@
 //! The top of a boundary: what it is, which files it owns, and where its code lies.
 
 use crate::config::form::yaml::Comment;
+use crate::config::form::yaml::{Item, Map, Yaml};
 use crate::config::migrate::form::draft::Draft;
 use crate::config::migrate::form::note::NoteKind;
 use crate::config::migrate::form::plan::cover::{Globs, folder};
 use crate::config::migrate::form::plan::role::{Role, language, role};
 use crate::config::migrate::form::plan::{Plan, Planned};
-use crate::config::form::yaml::{Item, Map, Yaml};
 
 pub(in crate::config::migrate::form) fn boundary(
     draft: &mut Draft<'_>,
@@ -23,7 +23,10 @@ pub(in crate::config::migrate::form) fn boundary(
     let paths = paths(draft, boundary);
     let comment = draft.comment(&at("paths"));
     map.put_with("paths", paths, comment);
-    let uses = def.uses.iter().filter(|name| !plan.gone.contains(&name.value.as_str()));
+    let uses = def
+        .uses
+        .iter()
+        .filter(|name| !plan.gone.contains(&name.value.as_str()));
     let uses: Vec<_> = uses.cloned().collect();
     let uses = draft.list(&uses);
     draft.put(&mut map, "uses", uses, &at("uses"));
@@ -41,7 +44,13 @@ pub(in crate::config::migrate::form) fn boundary(
         }
         [root] => map.put("root", root.as_str()),
         roots => {
-            let main = |root: &String| if root.is_empty() { ".".to_owned() } else { root.clone() };
+            let main = |root: &String| {
+                if root.is_empty() {
+                    ".".to_owned()
+                } else {
+                    root.clone()
+                }
+            };
             map.put("root", roots.iter().map(main).collect::<Vec<_>>());
         }
     }
@@ -66,13 +75,19 @@ fn description(draft: &Draft<'_>, boundary: &Planned<'_>) -> Option<String> {
         role(&target.value) == Role::Parts && own.is_some_and(|own| own.value == boundary.old)
     });
     let (_, first) = parts.next()?;
-    first.value.description.clone().filter(|_| parts.next().is_none())
+    first
+        .value
+        .description
+        .clone()
+        .filter(|_| parts.next().is_none())
 }
 
 /// `paths`, then what the boundary ignored, then what it took back in.
 fn paths(draft: &mut Draft<'_>, boundary: &Planned<'_>) -> Yaml {
     let def = &boundary.def.value;
-    let mut comment = draft.comment(&["boundary", boundary.old, "ignore"]).all_above();
+    let mut comment = draft
+        .comment(&["boundary", boundary.old, "ignore"])
+        .all_above();
     let Yaml::List(mut items) = draft.list(&def.paths) else {
         return Yaml::List(Vec::new());
     };
@@ -82,9 +97,14 @@ fn paths(draft: &mut Draft<'_>, boundary: &Planned<'_>) -> Yaml {
     add(&mut items, ignored, &mut comment);
     // What `ignore` did not leave out counts again by a line in `.fastignore`, and only by that.
     let own = Globs::new(def.ignore.iter().map(|glob| glob.value.as_str()));
-    let back = def.include.iter().filter(|glob| Globs::new([glob.value.as_str()]).may_meet(&own));
+    let back = def
+        .include
+        .iter()
+        .filter(|glob| Globs::new([glob.value.as_str()]).may_meet(&own));
     let back: Vec<_> = back.cloned().collect();
-    let mut comment = draft.comment(&["boundary", boundary.old, "include"]).all_above();
+    let mut comment = draft
+        .comment(&["boundary", boundary.old, "include"])
+        .all_above();
     if let Yaml::List(back) = draft.list(&back) {
         add(&mut items, back, &mut comment);
     }
@@ -101,7 +121,10 @@ fn add(items: &mut Vec<Item>, mut more: Vec<Item>, comment: &mut Comment) {
 }
 
 /// The folders where the boundary's code is built and its tests start, `""` for the main folder.
-pub(in crate::config::migrate::form) fn roots(plan: &Plan<'_>, boundary: &Planned<'_>) -> Vec<String> {
+pub(in crate::config::migrate::form) fn roots(
+    plan: &Plan<'_>,
+    boundary: &Planned<'_>,
+) -> Vec<String> {
     let suites = boundary.members.iter().filter(|member| !member.custom);
     let mut roots: Vec<String> = suites.map(|member| code(&member.target.value)).collect();
     if roots.is_empty() {
@@ -120,7 +143,13 @@ fn others(draft: &Draft<'_>, boundary: &Planned<'_>) -> bool {
     use crate::config::form::keys::words::Language;
     let files: &[&str] = match boundary.language {
         Some(Language::Rust) => &["Cargo.toml"],
-        Some(Language::Python) => &["pyproject.toml", "setup.py", "setup.cfg", "pytest.ini", "tox.ini"],
+        Some(Language::Python) => &[
+            "pyproject.toml",
+            "setup.py",
+            "setup.cfg",
+            "pytest.ini",
+            "tox.ini",
+        ],
         Some(Language::TypeScript | Language::JavaScript) => &["package.json"],
         Some(Language::Go) => &["go.mod"],
         Some(Language::C) => &["CMakeLists.txt"],
@@ -128,7 +157,8 @@ fn others(draft: &Draft<'_>, boundary: &Planned<'_>) -> bool {
     };
     let below = |path: &&String| {
         let named = path.rsplit_once('/').is_some_and(|(_, name)| {
-            files.contains(&name) || (boundary.language == Some(Language::CSharp) && name.ends_with("proj"))
+            files.contains(&name)
+                || (boundary.language == Some(Language::CSharp) && name.ends_with("proj"))
         });
         named && boundary.files.holds(path)
     };
@@ -151,6 +181,9 @@ pub(super) fn root(def: &crate::config::keys::target::TargetDef) -> String {
 
 /// The folder where the code lies. A suite that runs in a copy names the real files by it.
 pub(super) fn code(def: &crate::config::keys::target::TargetDef) -> String {
-    let files = def.test_files.as_ref().and_then(|files| files.value.root.as_ref());
+    let files = def
+        .test_files
+        .as_ref()
+        .and_then(|files| files.value.root.as_ref());
     files.map_or_else(|| root(def), |code| folder(code))
 }

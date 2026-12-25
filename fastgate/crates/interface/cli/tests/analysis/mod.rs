@@ -1,4 +1,5 @@
 mod check_tree;
+mod config_files;
 mod evidence;
 pub(crate) mod gate;
 mod lint;

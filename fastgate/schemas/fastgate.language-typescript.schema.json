@@ -169,7 +169,7 @@
               "boolean"
             ]
           },
-          "description": "More words for the tool, such as `[--, -Dwarnings]`. Normal: none.",
+          "description": "More words for the tool, such as `[--no-default-features]`. Normal: none.",
           "default": []
         },
         "platform": {

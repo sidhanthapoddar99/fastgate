@@ -103,6 +103,8 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2062 | a service runs a script and has no `reads`, or its command names a file that is not in `reads` | Name in `reads` what the script opens, or write `reads: []` when it opens nothing else |
 | FG2063 | the build reads a file that the boundary does not have, such as one that `include_str!` names | Add it to `reads`, or its boundary to `uses`. Until then a new machine tests nothing for an edit to it |
 | FG2064 | a `custom` calls `ctest`, so its pass counts no header | Give the boundary `language: c` |
+| FG2066 | files of the old form are still there, which `config migrate --check` looks for | `22_from-0.8.md` |
+| FG2067 | `config migrate` wrote or deleted nothing | Do what the message says: commit the old file, or move your own file away |
 | FG2065 | an ignored file appeared or was opened while CTest ran, so single tests keep no pass | Run again when another program did it. Else name the file in `reads`, or in `.fastignore` when no test reads it |
 | FG4024 | a script computes the name of a program, so the whole checkout counts | Write the name as it is |
 | FG4025 | a name in `checks.data-names` is gone | Remove it |

@@ -21,7 +21,10 @@ type Table<'a> = (&'a String, &'a Sourced<DatabaseDef>);
 pub(super) fn write(draft: &mut Draft<'_>, waits: &mut Waits) {
     let mut sets: Vec<Vec<Table<'_>>> = Vec::new();
     for table in &draft.old.project.database {
-        match sets.iter_mut().find(|set| same_data(&set[0].1.value, &table.1.value)) {
+        match sets
+            .iter_mut()
+            .find(|set| same_data(&set[0].1.value, &table.1.value))
+        {
             Some(set) => set.push(table),
             None => sets.push(vec![table]),
         }
@@ -41,14 +44,22 @@ pub(super) fn write(draft: &mut Draft<'_>, waits: &mut Waits) {
         }
     }
     if !services.is_empty() {
-        draft.page(".fastgate/resources/database.yaml", Vec::new(), file(services));
-        draft.plain.insert(SCRIPT_PATH.to_owned(), SCRIPT.to_owned());
+        draft.page(
+            ".fastgate/resources/database.yaml",
+            Vec::new(),
+            file(services),
+        );
+        draft
+            .plain
+            .insert(SCRIPT_PATH.to_owned(), SCRIPT.to_owned());
     }
 }
 
 /// Whether two tables differ only in what their tests get.
 fn same_data(one: &DatabaseDef, other: &DatabaseDef) -> bool {
-    let hooks = |def: &DatabaseDef| [&def.before_rename, &def.after_copy, &def.before_drop].map(Option::is_some);
+    let hooks = |def: &DatabaseDef| {
+        [&def.before_rename, &def.after_copy, &def.before_drop].map(Option::is_some)
+    };
     one.image.value == other.image.value
         && one.settings == other.settings
         && one.initdb_args == other.initdb_args
@@ -88,7 +99,10 @@ fn service(draft: &mut Draft<'_>, set: &[Table<'_>]) -> Map {
     let env = env(draft, set);
     map.put("env", env);
     let mut export = vec!["DATABASE_URL".to_owned(), "ADMIN_URL".to_owned()];
-    if set.iter().any(|(_, table)| table.value.env.values().any(|text| names_server(text))) {
+    if set
+        .iter()
+        .any(|(_, table)| table.value.env.values().any(|text| names_server(text)))
+    {
         export.push("DB_NAME".to_owned());
     }
     map.put("export", export);
@@ -98,8 +112,17 @@ fn service(draft: &mut Draft<'_>, set: &[Table<'_>]) -> Map {
     map.put("ready", pg(&["ready"]));
     let refresh = refresh(draft, name, def);
     map.put("refresh", refresh);
-    let most = set.iter().map(|(_, table)| room(&table.value)).max().unwrap_or(1);
-    draft.put(&mut map, "at-once", most, &["database", name, "connections-per-case"]);
+    let most = set
+        .iter()
+        .map(|(_, table)| room(&table.value))
+        .max()
+        .unwrap_or(1);
+    draft.put(
+        &mut map,
+        "at-once",
+        most,
+        &["database", name, "connections-per-case"],
+    );
     map.put("cleanup", pg(&["remove"]));
     if def.shards.value != 1 {
         let text = "goes: one service is one server. A second service spreads the tests over two";
@@ -115,9 +138,14 @@ fn names_server(text: &str) -> bool {
 
 /// `max_connections` of the server: enough for each kind of test at its own limit.
 fn connections(set: &[Table<'_>]) -> u32 {
-    let kinds: BTreeSet<u32> = set.iter().map(|(_, t)| t.value.connections_per_case()).collect();
+    let kinds: BTreeSet<u32> = set
+        .iter()
+        .map(|(_, t)| t.value.connections_per_case())
+        .collect();
     let most = |each: &u32| {
-        let of = set.iter().filter(|(_, t)| t.value.connections_per_case() == *each);
+        let of = set
+            .iter()
+            .filter(|(_, t)| t.value.connections_per_case() == *each);
         of.map(|(_, t)| room(&t.value) * each).max().unwrap_or(0)
     };
     kinds.iter().map(most).sum::<u32>() + SPARE
@@ -136,14 +164,30 @@ fn env(draft: &mut Draft<'_>, set: &[Table<'_>]) -> Map {
     let (name, table) = set[0];
     let def = &table.value;
     let mut env = Map::lines();
-    env.put("DATABASE_URL", "postgres://postgres:test@127.0.0.1:{DB_PORT}/app");
+    env.put(
+        "DATABASE_URL",
+        "postgres://postgres:test@127.0.0.1:{DB_PORT}/app",
+    );
     env.put("ADMIN_URL", "{DATABASE_URL}");
-    let each = set.iter().map(|(_, table)| table.value.connections_per_case()).max();
+    let each = set
+        .iter()
+        .map(|(_, table)| table.value.connections_per_case())
+        .max();
     env.put("PG_COPY_CONNECTIONS", each.unwrap_or_default().to_string());
-    draft.put(&mut env, "PG_IMAGE", &def.image, &["database", name, "image"]);
+    draft.put(
+        &mut env,
+        "PG_IMAGE",
+        &def.image,
+        &["database", name, "image"],
+    );
     if !def.initdb_args.is_empty() {
         let words = def.initdb_args.join(" ");
-        draft.put(&mut env, "POSTGRES_INITDB_ARGS", words, &["database", name, "initdb-args"]);
+        draft.put(
+            &mut env,
+            "POSTGRES_INITDB_ARGS",
+            words,
+            &["database", name, "initdb-args"],
+        );
     }
     let schemas = &def.schemas.value;
     for (key, value) in &def.build_env {
@@ -159,7 +203,11 @@ fn env(draft: &mut Draft<'_>, set: &[Table<'_>]) -> Map {
         env.put("FASTGATE_DB_URL", named("{url}", schemas, 0));
     }
     // `pg.sh` reads the server's own address, and sets the schema's one itself.
-    if let Some(field) = env.fields.iter_mut().find(|field| field.key == "DATABASE_URL") {
+    if let Some(field) = env
+        .fields
+        .iter_mut()
+        .find(|field| field.key == "DATABASE_URL")
+    {
         field.value = "postgres://postgres:test@127.0.0.1:{DB_PORT}/app".into();
     }
     env
@@ -186,13 +234,23 @@ fn run(def: &DatabaseDef, connections: u32) -> Yaml {
     let schemas = &def.schemas.value;
     for (at, schema) in schemas.iter().enumerate() {
         let mut words = vec!["in".to_owned(), schema.clone()];
-        let own = def.build_env.iter().filter(|(_, value)| schemas.len() > 1 && by_schema(value));
-        let own: Vec<_> = own.map(|(key, value)| format!("{key}={}", named(value, schemas, at))).collect();
+        let own = def
+            .build_env
+            .iter()
+            .filter(|(_, value)| schemas.len() > 1 && by_schema(value));
+        let own: Vec<_> = own
+            .map(|(key, value)| format!("{key}={}", named(value, schemas, at)))
+            .collect();
         if !own.is_empty() {
             words.push("env".to_owned());
             words.extend(own);
         }
-        words.extend(def.build_template.value.iter().map(|word| named(word, schemas, at)));
+        words.extend(
+            def.build_template
+                .value
+                .iter()
+                .map(|word| named(word, schemas, at)),
+        );
         lines.push(pg(&refs(&words)));
     }
     lines.push(pg(&["seed"]));
@@ -209,7 +267,10 @@ fn refresh(draft: &mut Draft<'_>, name: &str, def: &DatabaseDef) -> Map {
     let mut run = vec![Item::from(pg(&["copy"]))];
     let mut cleanup = vec![Item::from(pg(&["drop"]))];
     let mut hooks = false;
-    for (key, hook) in [("before-rename", &def.before_rename), ("after-copy", &def.after_copy)] {
+    for (key, hook) in [
+        ("before-rename", &def.before_rename),
+        ("after-copy", &def.after_copy),
+    ] {
         if let Some(hook) = hook {
             run.push(command(draft, name, key, (hook, def)));
             hooks = true;
@@ -228,7 +289,12 @@ fn refresh(draft: &mut Draft<'_>, name: &str, def: &DatabaseDef) -> Map {
     map
 }
 
-fn command(draft: &mut Draft<'_>, name: &str, key: &str, (hook, def): (&HookDef, &DatabaseDef)) -> Item {
+fn command(
+    draft: &mut Draft<'_>,
+    name: &str,
+    key: &str,
+    (hook, def): (&HookDef, &DatabaseDef),
+) -> Item {
     let schemas = &def.schemas.value;
     let words = hook.command.value.iter().map(|word| match hook.expand {
         Some(_) => named(word, schemas, 0),
@@ -252,7 +318,12 @@ fn command(draft: &mut Draft<'_>, name: &str, key: &str, (hook, def): (&HookDef,
 }
 
 /// What the tests of one table say about the service.
-fn served(draft: &mut Draft<'_>, service: &str, set: &[Table<'_>], (name, table): Table<'_>) -> Served {
+fn served(
+    draft: &mut Draft<'_>,
+    service: &str,
+    set: &[Table<'_>],
+    (name, table): Table<'_>,
+) -> Served {
     let def = &table.value;
     let schemas = &def.schemas.value;
     let most = set.iter().map(|(_, table)| room(&table.value)).max();

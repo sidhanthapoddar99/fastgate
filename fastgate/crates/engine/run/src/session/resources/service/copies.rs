@@ -177,13 +177,11 @@ impl Shelf {
             if batch.grant.cancelled() || Instant::now() >= self.until {
                 break Err("the time of the tests was over before a copy was there".into());
             }
-            if inline {
-                if let Some(work) = state.next(false, hand.service.several) {
-                    drop(state);
-                    hand.work(work);
-                    state = lock(&self.state);
-                    continue;
-                }
+            if inline && let Some(work) = state.next(false, hand.service.several) {
+                drop(state);
+                hand.work(work);
+                state = lock(&self.state);
+                continue;
             }
             state = self.wait(state);
         };

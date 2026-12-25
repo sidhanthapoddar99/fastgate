@@ -14,6 +14,10 @@ fn check(name: &str, after: &str) -> String {
     )
 }
 
+/// What a run shows, the data that changes before it, the checks that it asks for, the lines that
+/// they note, and its exit code.
+type Step<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], i32);
+
 #[test]
 fn a_check_waits_for_the_end_of_another_one_that_runs() {
     // By its name alone, `again` would go before `first`.
@@ -29,7 +33,7 @@ fn a_check_waits_for_the_end_of_another_one_that_runs() {
     let all = ["again.run", "first.run"];
     let red = project.notes.join("red");
     let both = ["start first", "end first", "start again", "end again"];
-    let steps: [(&str, &[&str], &[&str], &[&str], i32); 7] = [
+    let steps: [Step<'_>; 7] = [
         ("both run", &[], &all, &both, 0),
         ("the first has its pass", &["again"], &all, &both[2..], 0),
         (

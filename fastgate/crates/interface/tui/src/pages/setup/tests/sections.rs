@@ -135,7 +135,10 @@ fn with_files() -> Catalogue {
         about: "The Cargo features the checks build with.".into(),
         kind: Kind::List,
         default: None,
-        layers: vec![Layer::Project, Layer::Local],
+        name: "features".into(),
+        files: [Layer::Project, Layer::Local]
+            .map(|layer| (layer, "fastgate.yaml".into()))
+            .into(),
         set: Vec::new(),
         note: None,
         setup: None,

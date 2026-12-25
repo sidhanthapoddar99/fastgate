@@ -257,8 +257,8 @@ fn check_examples_of(path: &str) {
 fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
     let sample = sample_of(path);
     if path == "init" {
-        // Its failing example is a project where nothing is missing.
-        assert_eq!(code(&sample.run(&["init"])), 0, "init adds its folder");
+        // Its failing example is a project that has its config already.
+        assert_eq!(code(&sample.run(&["init"])), 0, "the first init writes");
     }
     let schema = command_schema(command, path, &sample);
     // The drift command is exercised in its external fixture, outside fastgate's own gate.
@@ -327,10 +327,11 @@ fn sample_of(path: &str) -> Sample {
     match path {
         "lint" | "typecheck" | "gate" => Sample::of_the_python_examples(),
         "merge" => Sample::of_the_merge_examples(),
+        "init" => init_sample(),
         "improve set" => insights::tracked_sample().0,
         path if path.starts_with("analyze") => super::analyze::shop_and_its_export(),
-        // Each starts from the older form.
-        "init" | "config migrate" => Sample::new(),
+        // It starts from the older form.
+        "config migrate" => Sample::new(),
         _ => Sample::of_the_examples(),
     }
 }

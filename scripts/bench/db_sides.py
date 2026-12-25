@@ -48,8 +48,7 @@ def container_of(port):
 class Side:
     """One way to get a copy. `copy` answers (handle, its variables, the core's own ms or None)."""
 
-    # Each copy has a login of its own, which can enter no other database, and its end also ends a transaction that a
-    # test prepared and left.
+    # Each copy has a login of its own, which can enter no other database.
     strict = True
 
     def __init__(self, project, args):
@@ -142,63 +141,6 @@ class Broker(Side):
             run(["docker", "rm", "-f", "-v", self.container])
 
 
-class Recipe(Side):
-    name, copies_like = "recipe", "copy_%"
-
-    def __init__(self, project, args):
-        super().__init__(project, args)
-        self.id = f"parity-{random.getrandbits(48):012x}"
-        self.shared = project / "prepared"
-        self.env.update(SCHEMAS=" ".join(SCHEMAS), FASTGATE_PREPARED=str(self.shared))
-
-    def step(self, id, *args):
-        folder = self.project / "copies" / id
-        folder.mkdir(parents=True, exist_ok=True)
-        env = dict(self.env, FASTGATE_ID=id, FASTGATE_DIR=str(folder), FASTGATE_ENV=str(folder / "env"))
-        if id != self.id:
-            env["FASTGATE_COPY"] = "0"
-        return ["sh", ".fastgate/resources/scripts/postgres.sh", *args], env
-
-    def verb(self, id, *args):
-        command, env = self.step(id, *args)
-        run(command, env, self.project)
-
-    def prepare(self):
-        self.shared.mkdir(exist_ok=True)
-        image = run(["docker", "image", "inspect", "--format", "{{.Id}}", self.args.image]).strip()
-        self.verb(self.id, "server", image, "-c", "max_connections=200", "-c", "max_prepared_transactions=10")
-        self.verb(self.id, "each", "sh", "migrate.sh")
-        self.verb(self.id, "seal")
-
-    def reuse(self):
-        self.verb(self.id, "ready")
-
-    def finish(self):
-        pass
-
-    def command(self, number):
-        return self.step(f"{self.id}-{number}", "copy", "URLS={urls}")
-
-    def copy(self, number):
-        args, env = self.command(number)
-        run(args, env, self.project)
-        lines = Path(env["FASTGATE_ENV"]).read_text().splitlines()
-        return number, dict(line.split("=", 1) for line in lines), None
-
-    def drop(self, number):
-        self.verb(f"{self.id}-{number}", "drop")
-
-    def recover(self, numbers):
-        for number in numbers:
-            self.drop(number)
-
-    def server(self):
-        return run(["docker", "ps", "-q", "--filter", f"label=fastgate.resource={self.id}"]).strip()
-
-    def end(self):
-        self.verb(self.id, "release")
-
-
 class Service(Side):
     """The script of the skill's templates, called as the service in templates/resources/database.yaml calls it."""
 
@@ -270,4 +212,4 @@ class Service(Side):
 
 
 # The sides that a fastgate has, by the form of config it reads.
-SIDES = {"toml": (Broker, Recipe), "yaml": (Service,)}
+SIDES = {"toml": (Broker,), "yaml": (Service,)}

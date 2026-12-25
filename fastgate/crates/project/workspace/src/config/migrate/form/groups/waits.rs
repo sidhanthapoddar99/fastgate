@@ -2,6 +2,7 @@
 //! side, so none waits for another.
 
 use super::Leaf;
+use crate::config::de::Sourced;
 use crate::config::form::yaml::{Comment, Field, Map, Yaml};
 use crate::config::keys::target::Runner;
 use crate::config::migrate::form::draft::Draft;
@@ -36,19 +37,22 @@ pub(in crate::config::migrate::form) struct Waits {
 /// The new name of an old target: `boundary.group`.
 pub(super) fn place(plan: &Plan<'_>, target: &str) -> Option<String> {
     plan.boundaries.iter().find_map(|boundary| {
-        let member = boundary.members.iter().find(|member| member.old == target)?;
+        let member = boundary
+            .members
+            .iter()
+            .find(|member| member.old == target)?;
         Some(format!("{}.{}", boundary.name, member.name))
     })
 }
 
-pub(super) fn write(
-    draft: &mut Draft<'_>,
-    waits: &Waits,
-    member: &Member<'_>,
-    leaf: &mut Leaf,
-) {
+pub(super) fn write(draft: &mut Draft<'_>, waits: &Waits, member: &Member<'_>, leaf: &mut Leaf) {
     let recipes = recipes(draft, waits, member);
-    draft.put(&mut leaf.map, "recipes", recipes, &["target", member.old, "needs"]);
+    draft.put(
+        &mut leaf.map,
+        "recipes",
+        recipes,
+        &["target", member.old, "needs"],
+    );
     resources(draft, waits, member, leaf);
 }
 
@@ -56,19 +60,33 @@ pub(super) fn write(
 fn recipes(draft: &mut Draft<'_>, waits: &Waits, member: &Member<'_>) -> Vec<String> {
     let old = draft.old;
     let parents = parents(draft, member.old);
-    let wide = parents.iter().flat_map(|parent| &old.project.target[*parent].value.needs);
-    let mut names: Vec<String> = Vec::new();
-    for step in member.target.value.needs.iter().chain(wide) {
-        match waits.steps.get(&step.value) {
-            Some(new) if names.contains(new) => {}
-            Some(new) => names.push(new.clone()),
-            None => {
-                let text = "no `[step]` has this name; write it in `recipes`";
-                draft.note(NoteKind::ByHand, &step.source, text);
+    let wide = parents
+        .iter()
+        .flat_map(|parent| &old.project.target[*parent].value.needs);
+    let needs = member.target.value.needs.iter().chain(wide);
+    waits.recipes(draft, needs)
+}
+
+impl Waits {
+    /// The recipes that took the place of these steps.
+    pub(in crate::config::migrate::form) fn recipes<'a>(
+        &self,
+        draft: &mut Draft<'_>,
+        steps: impl Iterator<Item = &'a Sourced<String>>,
+    ) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for step in steps {
+            match self.steps.get(&step.value) {
+                Some(new) if names.contains(new) => {}
+                Some(new) => names.push(new.clone()),
+                None => {
+                    let text = "no `[step]` has this name; write it in `recipes`";
+                    draft.note(NoteKind::ByHand, &step.source, text);
+                }
             }
         }
+        whole(&names, &self.blocks)
     }
-    whole(&names, &waits.blocks)
 }
 
 /// `engine` in place of all of its blocks.
@@ -89,7 +107,10 @@ fn whole(names: &[String], blocks: &BTreeMap<String, usize>) -> Vec<String> {
 
 fn resources(draft: &mut Draft<'_>, waits: &Waits, member: &Member<'_>, leaf: &mut Leaf) {
     let def = &member.target.value;
-    let database = def.database.iter().filter_map(|name| waits.databases.get(&name.value));
+    let database = def
+        .database
+        .iter()
+        .filter_map(|name| waits.databases.get(&name.value));
     let named = def.resources.iter().flatten();
     let named = named.filter_map(|name| waits.resources.get(&name.value));
     // A Rust test and a file of `each` are a program each, so each one can have its own copy.
@@ -106,15 +127,28 @@ fn resources(draft: &mut Draft<'_>, waits: &Waits, member: &Member<'_>, leaf: &m
             });
         }
     }
-    let key = if def.database.is_some() { "database" } else { "resources" };
-    draft.put(&mut leaf.map, "resources", list, &["target", member.old, key]);
+    let key = if def.database.is_some() {
+        "database"
+    } else {
+        "resources"
+    };
+    draft.put(
+        &mut leaf.map,
+        "resources",
+        list,
+        &["target", member.old, key],
+    );
 }
 
 /// One entry of `resources`: the name, with options where they are needed.
 fn entry(served: &Served, each: bool) -> Yaml {
     let mut options = Map::default();
     if served.fresh {
-        let word: Yaml = if each { "each-test".into() } else { true.into() };
+        let word: Yaml = if each {
+            "each-test".into()
+        } else {
+            true.into()
+        };
         options.put("refresh", word);
     }
     if let Some(most) = served.at_once.filter(|_| each) {

@@ -4,9 +4,9 @@
 use super::draft::Draft;
 use super::note::NoteKind;
 use super::plan::cover::Globs;
+use crate::boundary::is_doc;
 use crate::config::de::Sourced;
 use crate::config::form::yaml::{Item, Map, Yaml};
-use crate::boundary::is_doc;
 use crate::config::keys::boundaries::Docs;
 
 pub(super) const IGNORE: &str = ".fastignore";
@@ -18,27 +18,51 @@ pub(super) fn ignore(draft: &mut Draft<'_>) {
     let mut parts: Vec<(&str, Vec<String>)> = Vec::new();
     let line = |glob: &Sourced<String>| glob.value.clone();
     let back = |glob: &Sourced<String>| format!("!{}", glob.value);
-    let rules = project.rule.iter().filter(|rule| rule.value.ignore.as_ref().is_some_and(|on| on.value));
+    let rules = project
+        .rule
+        .iter()
+        .filter(|rule| rule.value.ignore.as_ref().is_some_and(|on| on.value));
     let mut never: Vec<String> = project.ignore.iter().map(line).collect();
     for rule in rules {
         never.extend(rule.value.paths.iter().map(line));
         never.extend(rule.value.except.iter().map(back));
     }
     parts.push(("Never counts", never));
-    let new = project.selection.ignore_untracked.iter().map(line).collect();
+    let new = project
+        .selection
+        .ignore_untracked
+        .iter()
+        .map(line)
+        .collect();
     parts.push(("New files that never count", new));
     let of_boundaries = project.boundary.values().flat_map(|def| {
-        let own: Vec<&str> = def.value.ignore.iter().map(|glob| glob.value.as_str()).collect();
-        def.value.include.iter().filter(move |glob| !only_own(&glob.value, &own))
+        let own: Vec<&str> = def
+            .value
+            .ignore
+            .iter()
+            .map(|glob| glob.value.as_str())
+            .collect();
+        def.value
+            .include
+            .iter()
+            .filter(move |glob| !only_own(&glob.value, &own))
     });
     let counts: Vec<_> = project.include.iter().chain(of_boundaries).collect();
-    let (of_docs, others): (Vec<_>, Vec<_>) =
-        counts.into_iter().partition(|glob| is_doc(&sample(&glob.value)));
-    parts.push(("Counts, although Git ignores it", others.into_iter().map(back).collect()));
+    let (of_docs, others): (Vec<_>, Vec<_>) = counts
+        .into_iter()
+        .partition(|glob| is_doc(&sample(&glob.value)));
+    parts.push((
+        "Counts, although Git ignores it",
+        others.into_iter().map(back).collect(),
+    ));
     let mut of_docs: Vec<String> = of_docs.into_iter().map(back).collect();
     of_docs.extend(docs(draft));
     parts.push(("These docs count, because tests read them", of_docs));
-    let mut text = old.files.get(std::path::Path::new(IGNORE)).cloned().unwrap_or_default();
+    let mut text = old
+        .files
+        .get(std::path::Path::new(IGNORE))
+        .cloned()
+        .unwrap_or_default();
     let known: Vec<String> = text.lines().map(|line| line.trim().to_owned()).collect();
     let before = text.len();
     for (title, lines) in parts {
@@ -66,7 +90,9 @@ pub(super) fn ignore(draft: &mut Draft<'_>) {
 /// say it all. Every other one names files that Git or the rule for docs leaves out.
 fn only_own(glob: &str, ignored: &[&str]) -> bool {
     let name = glob.rsplit('/').next().unwrap_or_default();
-    let named = name.rsplit_once('.').is_some_and(|(_, extension)| !extension.contains(['*', '?', '{', '[']));
+    let named = name
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| !extension.contains(['*', '?', '{', '[']));
     let own = Globs::new(ignored.iter().copied());
     named && !is_doc(&sample(glob)) && Globs::new([glob]).may_meet(&own)
 }
@@ -79,7 +105,11 @@ fn sample(glob: &str) -> String {
 /// Lines that count documentation again, for the project or below the paths of one boundary.
 fn docs(draft: &mut Draft<'_>) -> Vec<String> {
     let project = &draft.old.project;
-    let whole = project.boundaries.docs.as_ref().is_some_and(|docs| docs.value == Docs::Include);
+    let whole = project
+        .boundaries
+        .docs
+        .as_ref()
+        .is_some_and(|docs| docs.value == Docs::Include);
     let mut lines = Vec::new();
     if whole {
         lines.extend(["!*.md", "!docs/"].map(str::to_owned));
@@ -92,12 +122,23 @@ fn docs(draft: &mut Draft<'_>) -> Vec<String> {
     }
     let mut own = Vec::new();
     for (name, def) in &project.boundary {
-        if def.value.docs.as_ref().is_some_and(|docs| docs.value == Docs::Include) {
+        if def
+            .value
+            .docs
+            .as_ref()
+            .is_some_and(|docs| docs.value == Docs::Include)
+        {
             own.push(name.as_str());
-            lines.extend(def.value.paths.iter().filter(|glob| !glob.value.starts_with('!')).map(|glob| {
-                let folder = glob.value.trim_end_matches("**").trim_end_matches('/');
-                format!("!/{folder}/**/*.md")
-            }));
+            lines.extend(
+                def.value
+                    .paths
+                    .iter()
+                    .filter(|glob| !glob.value.starts_with('!'))
+                    .map(|glob| {
+                        let folder = glob.value.trim_end_matches("**").trim_end_matches('/');
+                        format!("!/{folder}/**/*.md")
+                    }),
+            );
         }
     }
     for name in own {
@@ -119,7 +160,10 @@ pub(super) fn skips(draft: &mut Draft<'_>) {
             match draft.names.get(&target.value).map(Vec::as_slice) {
                 Some([one]) => map.put("check", one.as_str()),
                 _ => {
-                    let text = format!("`{}` is no longer one check; name it in `check`", target.value);
+                    let text = format!(
+                        "`{}` is no longer one check; name it in `check`",
+                        target.value
+                    );
                     draft.note(NoteKind::ByHand, &target.source, text);
                     map.put("check", target);
                 }
@@ -135,6 +179,8 @@ pub(super) fn skips(draft: &mut Draft<'_>) {
             comment: draft.comments.take(&skip.source).all_above(),
         });
     }
-    let header = draft.comments.header(std::path::Path::new(".fastgate/skip.toml"));
+    let header = draft
+        .comments
+        .header(std::path::Path::new(".fastgate/skip.toml"));
     draft.page(".fastgate/skip.yaml", header, items);
 }

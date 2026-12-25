@@ -55,7 +55,10 @@ fn one(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Custom>) -> Out {
         first([&custom.limit, &boundary.limit, &checks.limit]),
     );
     out.set(&["parallel"], custom.parallel.as_ref());
-    out.set(&["wrap"], wrap([&custom.wrap, &boundary.wrap], &checks.wrap));
+    out.set(
+        &["wrap"],
+        wrap([&custom.wrap, &boundary.wrap], &checks.wrap),
+    );
     let tells = custom.report.is_some() || !custom.each.is_empty();
     let wide = boundary.case_limit.as_ref().filter(|_| tells);
     out.set(&["budget"], custom.case_limit.as_ref().or(wide));

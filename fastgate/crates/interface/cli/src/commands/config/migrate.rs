@@ -26,19 +26,19 @@ pub(super) const MIGRATE: Doc = Doc {
             run: "fastgate config migrate --remove-old",
             does: "Delete the old files, once the new ones load and Git holds the old ones",
         },
-        Example {
-            run: "fastgate config migrate --check",
-            does: "Exit 1 while old files are there",
-        },
     ],
     failing: &[
+        Example {
+            run: "fastgate config migrate --check",
+            does: "Exit 1: old files are there",
+        },
         Example {
             run: "fastgate config migrate --config missing.toml",
             does: "Exit 2: the named project file does not exist",
         },
         Example {
-            run: "fastgate config migrate --write --remove-old",
-            does: "Exit 2: look at the new files between the two steps",
+            run: "fastgate config migrate --global --remove-old",
+            does: "Exit 2: this computer's old file is renamed, and never deleted",
         },
     ],
     related: &["config show", "config schema", "check"],
@@ -55,7 +55,8 @@ pub(super) fn command() -> Command {
     let flag = |name: &'static str, help: &'static str| {
         let others = STEPS.into_iter().filter(move |other| *other != name);
         let arg = Arg::new(name).long(name).action(ArgAction::SetTrue);
-        arg.conflicts_with_all(others.collect::<Vec<_>>()).help(help)
+        arg.conflicts_with_all(others.collect::<Vec<_>>())
+            .help(help)
     };
     Command::new("migrate")
         .about("Turn the config of fastgate 0.8 into the YAML files of this version")
@@ -84,7 +85,10 @@ pub(super) fn command() -> Command {
             "remove-old",
             "Delete the old files, once the new ones load and the old ones are committed",
         ))
-        .arg(flag("check", "Exit 1 while old files are there; write nothing"))
+        .arg(flag(
+            "check",
+            "Exit 1 while old files are there; write nothing",
+        ))
 }
 
 pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -116,9 +120,16 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     let moved = moved.map_err(Failure)?;
     let mut diagnostics = moved.faults.clone();
     diagnostics.extend(moved.warnings.iter().cloned());
-    let exit = if moved.faults.is_empty() { Exit::Passed } else { Exit::Failed };
+    let exit = if moved.faults.is_empty() {
+        Exit::Passed
+    } else {
+        Exit::Failed
+    };
     let text = text::of(&moved, step, global);
-    Ok(outcome(&moved, step).text(text).diagnostics(diagnostics).exit(exit))
+    Ok(outcome(&moved, step)
+        .text(text)
+        .diagnostics(diagnostics)
+        .exit(exit))
 }
 
 /// The old files of a place, and whether the one that makes it a config is among them.
@@ -183,15 +194,18 @@ fn checked(root: &Path, old: &OldFiles) -> Outcome {
         true => "fastgate config migrate",
         false => "fastgate help config-files",
     };
-    let fault = Diagnostic::error(&codes::config::OLD_LAYOUT, why).next(next);
-    out.text(text::list("old files:", &moved.old)).diagnostics(vec![fault]).exit(Exit::Failed)
+    let fault = Diagnostic::error(&codes::config::OLD_FILES, why).next(next);
+    out.text(text::list("old files:", &moved.old))
+        .diagnostics(vec![fault])
+        .exit(Exit::Failed)
 }
 
 /// The lists of `--json`.
 fn outcome(moved: &Moved, step: Step) -> Outcome {
-    let files = moved.files.iter().map(|file| {
-        json!({"path": file.path, "state": file.state.word(), "text": file.shown()})
-    });
+    let files = moved
+        .files
+        .iter()
+        .map(|file| json!({"path": file.path, "state": file.state.word(), "text": file.shown()}));
     let checks = moved.checks.iter().map(check);
     Outcome::new()
         .field("root", &moved.root)
@@ -205,9 +219,10 @@ fn outcome(moved: &Moved, step: Step) -> Outcome {
 }
 
 fn check(check: &Compared) -> Value {
-    let changes = check.changes.iter().map(|change| {
-        json!({"what": change.what, "old": change.old, "new": change.new})
-    });
+    let changes = check
+        .changes
+        .iter()
+        .map(|change| json!({"what": change.what, "old": change.old, "new": change.new}));
     json!({
         "old": check.old,
         "new": check.new,

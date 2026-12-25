@@ -29,9 +29,10 @@ pub(super) fn comes(old: &Old, plan: &Plan<'_>, language: Language, kind: CheckK
 /// Whether the project holds settings of the check's tool.
 fn settings(old: &Old, language: Language, kind: CheckKind) -> bool {
     let (files, words): (&[&str], &[&str]) = match (language, kind) {
-        (Language::Python, CheckKind::Lint | CheckKind::Format) => {
-            (&["ruff.toml", ".ruff.toml"], &["[tool.ruff", "\"ruff", "ruff="])
-        }
+        (Language::Python, CheckKind::Lint | CheckKind::Format) => (
+            &["ruff.toml", ".ruff.toml"],
+            &["[tool.ruff", "\"ruff", "ruff="],
+        ),
         (Language::Python, CheckKind::Typecheck) => (
             &["mypy.ini", ".mypy.ini", "ty.toml"],
             &["[tool.mypy", "[tool.ty", "\"mypy", "\"ty"],

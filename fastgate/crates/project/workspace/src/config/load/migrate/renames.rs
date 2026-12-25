@@ -91,20 +91,6 @@ fn moved() -> impl Iterator<Item = (&'static str, &'static str)> {
     renamed.chain([OLD_BUILDS_SWITCH])
 }
 
-/// The older names that a file may still hold in place of the dotted `key`.
-pub(in crate::config) fn older_names(key: &str) -> Vec<String> {
-    let testing = key.strip_prefix("test.");
-    let testing = testing.map(|rest| format!("testing.{rest}"));
-    let moved = moved().filter(|(_, new)| *new == key);
-    let number = key.strip_suffix(numbers::NEW);
-    let number = number.map(|table| format!("{table}{}", numbers::OLD));
-    moved
-        .map(|(old, _)| old.to_owned())
-        .chain(testing)
-        .chain(number.filter(|old| canonical_key(old).as_deref() == Some(key)))
-        .collect()
-}
-
 /// Maps a legacy dotted key (or `[testing]` spelling) to its canonical dotted key, when one exists.
 pub(crate) fn canonical_key(key: &str) -> Option<String> {
     if let Some(rest) = key.strip_prefix("testing.") {

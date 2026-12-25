@@ -67,8 +67,11 @@ fn command(value: &mut Yaml, wrap: &[String]) -> bool {
             true
         }
         Yaml::List(items) => {
-            let each = items.iter_mut().map(|item| command(&mut item.value, wrap));
-            each.fold(true, |all, had| all && had)
+            let mut all = true;
+            for item in items {
+                all &= command(&mut item.value, wrap);
+            }
+            all
         }
         Yaml::Map(inner) => map(inner, wrap),
         _ => false,
@@ -81,11 +84,23 @@ mod tests {
 
     #[test]
     fn the_projects_wrap_stands_once() {
-        let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        let words = |words: &[&str]| {
+            words
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>()
+        };
         let mut block = Map::open();
         block.put("run", Yaml::Words(words(&["mise", "exec", "--", "make"])));
         assert!(map(&mut block, &words(&["mise", "exec", "--"])));
-        assert!(block.get("run").is_some_and(|run| run.same(&Yaml::Words(words(&["make"])))));
-        assert!(!map(&mut block, &words(&["mise", "exec", "--"])), "it ran without the wrap");
+        assert!(
+            block
+                .get("run")
+                .is_some_and(|run| run.same(&Yaml::Words(words(&["make"]))))
+        );
+        assert!(
+            !map(&mut block, &words(&["mise", "exec", "--"])),
+            "it ran without the wrap"
+        );
     }
 }

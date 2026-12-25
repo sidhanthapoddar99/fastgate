@@ -10,12 +10,12 @@ mod top;
 mod waits;
 mod wide;
 
-use crate::config::form::yaml::Comment;
 use super::draft::Draft;
 use super::languages::Languages;
 use super::note::NoteKind;
 use super::plan::role::{Role, role};
 use super::plan::{Member, Plan};
+use crate::config::form::yaml::Comment;
 use crate::config::form::yaml::{Field, Map, Yaml};
 use std::collections::BTreeMap;
 pub(super) use top::boundary;
@@ -43,23 +43,89 @@ pub(super) struct Leaf {
 
 /// The order of a boundary's keys, as in the samples.
 pub(super) const BOUNDARY: [&str; 22] = [
-    "description", "paths", "uses", "language", "platform", "root", "recipes", "resources",
-    "reads", "env", "wrap", "when", "limit", "case-limit", "parallel", "reuse", "target-dir",
-    "lint", "format", "typecheck", "test", "custom",
+    "description",
+    "paths",
+    "uses",
+    "language",
+    "platform",
+    "root",
+    "recipes",
+    "resources",
+    "reads",
+    "env",
+    "wrap",
+    "when",
+    "limit",
+    "case-limit",
+    "parallel",
+    "reuse",
+    "target-dir",
+    "lint",
+    "format",
+    "typecheck",
+    "test",
+    "custom",
 ];
 
 /// The order of a group's keys, as in the samples.
 const GROUP: [&str; 32] = [
-    "description", "when", "packages", "features", "programs", "files", "tool", "project", "only",
-    "except", "ignored", "recipes", "resources", "after", "reads", "looks", "writes", "request",
-    "env", "args", "flags", "container-images", "root", "wrap", "limit", "case-limit", "parallel",
-    "reuse", "build-type", "target-dir", "runtime", "bunfig",
+    "description",
+    "when",
+    "packages",
+    "features",
+    "programs",
+    "files",
+    "tool",
+    "project",
+    "only",
+    "except",
+    "ignored",
+    "recipes",
+    "resources",
+    "after",
+    "reads",
+    "looks",
+    "writes",
+    "request",
+    "env",
+    "args",
+    "flags",
+    "container-images",
+    "root",
+    "wrap",
+    "limit",
+    "case-limit",
+    "parallel",
+    "reuse",
+    "build-type",
+    "target-dir",
+    "runtime",
+    "bunfig",
 ];
 
 const CUSTOM: [&str; 22] = [
-    "description", "type", "run", "each", "report", "when", "recipes", "resources", "after",
-    "reads", "looks", "writes", "request", "env", "args", "container-images", "root", "wrap",
-    "limit", "case-limit", "parallel", "reuse",
+    "description",
+    "type",
+    "run",
+    "each",
+    "report",
+    "when",
+    "recipes",
+    "resources",
+    "after",
+    "reads",
+    "looks",
+    "writes",
+    "request",
+    "env",
+    "args",
+    "container-images",
+    "root",
+    "wrap",
+    "limit",
+    "case-limit",
+    "parallel",
+    "reuse",
 ];
 
 /// Writes `test` and `custom` into the boundaries' `pages`, and what most of them share into the
@@ -120,9 +186,10 @@ fn leaf(
         suite::write(draft, boundary, member, &mut leaf);
     }
     waits::write(draft, waits, member, &mut leaf);
-    draft
-        .names
-        .insert(member.old.to_owned(), vec![format!("{}.{}", boundary.name, member.name)]);
+    draft.names.insert(
+        member.old.to_owned(),
+        vec![format!("{}.{}", boundary.name, member.name)],
+    );
     leaf
 }
 
@@ -141,7 +208,11 @@ fn orders(draft: &mut Draft<'_>, plan: &Plan<'_>) {
             }
             Role::Nothing => {
                 draft.names.insert(name.clone(), Vec::new());
-                draft.note(NoteKind::ByHand, source, "fastgate has no place for Unity tests");
+                draft.note(
+                    NoteKind::ByHand,
+                    source,
+                    "fastgate has no place for Unity tests",
+                );
             }
             _ => {}
         }
@@ -151,7 +222,10 @@ fn orders(draft: &mut Draft<'_>, plan: &Plan<'_>) {
 /// The words that run all of `names`: a boundary's name where they are all that it has.
 fn umbrella(plan: &Plan<'_>, names: &[String]) -> String {
     let whole = plan.boundaries.iter().find(|boundary| {
-        let all = boundary.members.iter().map(|member| format!("{}.{}", boundary.name, member.name));
+        let all = boundary
+            .members
+            .iter()
+            .map(|member| format!("{}.{}", boundary.name, member.name));
         boundary.members.len() == names.len() && all.into_iter().all(|name| names.contains(&name))
     });
     whole.map_or_else(|| names.join(" "), |boundary| boundary.name.clone())
@@ -160,8 +234,18 @@ fn umbrella(plan: &Plan<'_>, names: &[String]) -> String {
 fn put(plan: &Plan<'_>, pages: &mut [Map], mut leaf: Leaf) {
     let page = &mut pages[leaf.at];
     let boundary = &plan.boundaries[leaf.at];
-    let alone = boundary.members.iter().filter(|member| !member.custom).count() == 1;
-    if !leaf.custom && alone && leaf.name == "unit" && leaf.map.is_empty() && leaf.comment.is_empty() {
+    let alone = boundary
+        .members
+        .iter()
+        .filter(|member| !member.custom)
+        .count()
+        == 1;
+    if !leaf.custom
+        && alone
+        && leaf.name == "unit"
+        && leaf.map.is_empty()
+        && leaf.comment.is_empty()
+    {
         return;
     }
     let (key, order): (_, &[&str]) = if leaf.custom {

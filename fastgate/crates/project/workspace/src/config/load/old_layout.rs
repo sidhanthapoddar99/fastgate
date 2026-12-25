@@ -147,7 +147,8 @@ fn folders(root: &Path, out: &mut Vec<Diagnostic>) {
         let at = format!("{}/{name}", boundary_file::FOLDER);
         out.push(refusal(why).at(Location::file(at)));
     }
-    let stray = |name: &str, is_dir: bool| !is_dir && !name.ends_with(".toml") && !name.ends_with(".yaml");
+    let stray =
+        |name: &str, is_dir: bool| !is_dir && !name.ends_with(".toml") && !name.ends_with(".yaml");
     if let Some(name) = first(&root.join(boundary_file::FOLDER), stray) {
         let at = format!("{}/{name}", boundary_file::FOLDER);
         let why = format!(

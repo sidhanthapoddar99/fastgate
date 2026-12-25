@@ -122,7 +122,7 @@ impl Stage {
     }
 
     /// Every one of these settings and choices on its default, as the program does it.
-    fn take_advice(&mut self, keys: &[String]) -> Option<String> {
+    fn take_advice(&mut self, keys: &[String]) -> Vec<String> {
         for choice in self.setup.iter_mut().filter(|c| keys.contains(&c.key)) {
             choice.picked = choice.recommended;
         }
@@ -136,7 +136,7 @@ impl Stage {
                 remove,
             ));
         }
-        Some(super::choices::FILE.to_owned())
+        vec![super::choices::FILE.to_owned()]
     }
 
     pub(crate) fn theme(self, theme: Theme) -> Self {

@@ -278,32 +278,32 @@
  │ Errors        ✗2 3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 2 set here    │ │ none                 │
  │                    │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 17         │ │ runs stay here       │
  │ Resources          │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰───────────────╯ ╰──────────────────────╯
- │ Speed            4 │ ╭ St╭ Setup · Stored passes, and their room per project ──────────────────────────────────╮───╮
- │ Disk             5 │ │▌St│   When nothing a test reads has changed, fastgate answers with the pass it          │   │
- │ Activity         6 │ ╰───│   stored, in every worktree, instead of running the test again. Each project on     │───╯
- │ Remote CI        · │     │   this machine gets this much disk for its passes, and fastgate cache prune         │
- │                    │     │   --apply removes the oldest ones above it.                                         │
- │ Analytics          │     │                                                                                     │
- │ Analytics        · │     │     ○ off                   ⚠ Every run builds and tests again, as with             │
- │ Improve          7 │     │                             --no-cache, so fastgate saves no time. A project        │
- │ Vulnerable    !2 · │     │                             that sets its own reuse keeps it.                       │
- │ AI slop guard    · │     │     ○ 256 MiB               Keeps yesterday's branches.                             │
- │ Code quality     · │     │     ○ 512 MiB  recommended  Keeps a week of branches and worktrees.                 │
- │                    │     │     ○ 2 GiB                 Keeps a month of them; for a large project.             │
- │ Settings           │     │   › ● manual                ‹ 1.5 GiB › In steps of 128 MiB.                        │
- │ In force         8 │     │                             128 MiB  ━━━●─────────────────────────────────  16 GiB  │
- │▌Global        !1 9 │     │                                                                                     │
- │ Project          · │     │   How long a run takes, in an example project                                       │
- │ Project local    · │     │     First run            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s                       │
- │ Export           · │     │     Nothing changed      ▆                               0.3 s                      │
- │                    │     │     Small edit           ▆▆▆                             5 s: what it reaches       │
- │ Help             ? │     │     Yesterday's branch   ▆                               0.3 s: still stored        │
- │ Integrations     · │     │     Last week's branch   ▆                               0.3 s: still stored        │
- │                    │     │     Last month's branch  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s: removed for room     │
+ │ Speed            4 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Disk             5 │ │▌Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │ Activity         6 │ ╰───╭ Setup · Stored passes, and their room per project ──────────────────────────────────╮───╯
+ │ Remote CI        · │     │   When nothing a test reads has changed, fastgate answers with the pass it          │
+ │                    │     │   stored, in every worktree, instead of running the test again. Each project on     │
+ │ Analytics          │     │   this machine gets this much disk for its passes, and fastgate cache prune         │
+ │ Analytics        · │     │   --apply removes the oldest ones above it.                                         │
+ │ Improve          7 │     │                                                                                     │
+ │ Vulnerable    !2 · │     │     ○ 256 MiB               Keeps yesterday's branches.                             │
+ │ AI slop guard    · │     │     ○ 512 MiB  recommended  Keeps a week of branches and worktrees.                 │
+ │ Code quality     · │     │     ○ 2 GiB                 Keeps a month of them; for a large project.             │
+ │                    │     │   › ● manual                ‹ 1.5 GiB › In steps of 128 MiB.                        │
+ │ Settings           │     │                             128 MiB  ━━━●─────────────────────────────────  16 GiB  │
+ │ In force         8 │     │                                                                                     │
+ │▌Global        !1 9 │     │   How long a run takes, in an example project                                       │
+ │ Project          · │     │     First run            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s                       │
+ │ Project local    · │     │     Nothing changed      ▆                               0.3 s                      │
+ │ Export           · │     │     Small edit           ▆▆▆                             5 s: what it reaches       │
+ │                    │     │     Yesterday's branch   ▆                               0.3 s: still stored        │
+ │ Help             ? │     │     Last week's branch   ▆                               0.3 s: still stored        │
+ │ Integrations     · │     │     Last month's branch  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s: removed for room     │
  │                    │     │                          ▆ build   ▆ tests                                          │
- │ Machine            │     │                                                                                     │
- │ Processor      72% │     │ ↑↓ select   ←→ change   PgUp/PgDn faster   Enter save   Esc close                   │
- │ Memory         65% │     ╰─────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │     │                                                                                     │
+ │ Machine            │     │ ↑↓ select   ←→ change   PgUp/PgDn faster   Enter save   Esc close                   │
+ │ Processor      72% │     ╰─────────────────────────────────────────────────────────────────────────────────────╯
+ │ Memory         65% │
  │ Writes    212 MB/s │
  │                    │
  │ fastgate slot-3    │

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Compare the ways a test gets a private PostgreSQL database. A fastgate below 0.9.0 has two: the
-`[database.<name>]` broker and the PostgreSQL resource recipe. From 0.9.0 on there is one: the script of the
-skill's templates, as a service. All serve the same made-up project, answer the same checks and are timed by
-the same loop. Docker and the image are needed; nothing outside the work folder is written.
+"""Compare the ways a test gets a private PostgreSQL database: the `[database.<name>]` broker of a fastgate
+below 0.9.0, and from 0.9.0 on the script of the skill's templates, as a service. Both serve the same made-up
+project, answer the same checks and are timed by the same loop. Docker and the image are needed; nothing
+outside the work folder is written.
 
 Usage: db-parity.py <work folder> [--fastgate PATH]... [--copies N] [--width W] [--kills K] [--image REF]
 
-Name an older and a new fastgate with two --fastgate to see all three beside each other.
+Name an older and a new fastgate with two --fastgate to see both beside each other.
 
 Writes <work folder>/results.json and prints a table. Exit 0: every check passed on every side.
 Exit 1: a check failed. Exit 3: every check that ran passed, and some could not run.
@@ -28,7 +28,7 @@ import time
 
 from db_project import make_project
 from db_runs import whole_runs
-from db_sides import Broker, Failed, Recipe, SCHEMAS, SIDES, psql, run, timed
+from db_sides import Broker, Failed, SCHEMAS, SIDES, psql, run, timed
 import forms
 
 
@@ -70,10 +70,10 @@ def isolation(side):
     yield "a copy's login cannot enter the template", refused(into(url, seed))
     if side.strict:
         yield from own_login(url, b, says, refused)
-        psql(server, "BEGIN; LOCK orders; PREPARE TRANSACTION 'left'", url)
+    psql(server, "BEGIN; LOCK orders; PREPARE TRANSACTION 'left'", url)
     side.drop(one)
     side.drop(two)
-    yield "a dropped copy leaves nothing" + ", a prepared transaction included" * side.strict, left(side, server)
+    yield "a dropped copy leaves nothing, a prepared transaction included", left(side, server)
 
 
 def own_login(url, other, says, refused):
@@ -117,7 +117,7 @@ def recovery(side, typical):
         except (Failed, OSError):
             pass
     else:
-        yield "a dead server is not ready", dead(side, server)
+        yield "a dead server is not ready", dead(side)
     side.prepare()
     handle, got, _ = side.copy(6002)
     count = psql(side.container_for(got), "SELECT total()", got["DATABASE_URL"])
@@ -157,17 +157,14 @@ def gone(server):
         time.sleep(0.1)
 
 
-def dead(side, server):
-    """Clean up after a dead server. What went wrong, or None."""
-    if isinstance(side, Recipe):        # the other one keeps its container, which can say why it died
-        gone(server)
+def dead(side):
+    """Clean up after a dead server, whose container stays to say why it died. What went wrong, or None."""
     try:
         side.reuse()
         broken = "a dead server is called ready"
     except Failed:
         broken = None
-    if isinstance(side, Recipe):
-        side.drop(6001)
+    side.drop(6001)                     # the copy went with its server
     side.end()
     return broken
 

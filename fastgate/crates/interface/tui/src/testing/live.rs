@@ -132,7 +132,7 @@ impl Actions for Nothing {
         Ok(vec![super::choices::FILE.to_owned()])
     }
 
-    fn take_advice(&self, keys: &[String]) -> Result<Option<String>, String> {
+    fn take_advice(&self, keys: &[String]) -> Result<Vec<String>, String> {
         let mut choices = fastgate_base::sync::lock(&self.choices);
         for choice in choices.iter_mut().filter(|c| keys.contains(&c.key)) {
             choice.picked = choice.recommended;
@@ -143,7 +143,7 @@ impl Actions for Nothing {
             let global = crate::catalogue::Layer::Global;
             drop(super::catalogue::save(&mut settings, global, key, remove));
         }
-        Ok(Some(super::choices::FILE.to_owned()))
+        Ok(vec![super::choices::FILE.to_owned()])
     }
 
     fn projects(&self, measured: bool) -> Result<Vec<crate::projects::Project>, String> {

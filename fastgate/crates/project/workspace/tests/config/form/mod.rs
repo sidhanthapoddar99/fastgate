@@ -1,16 +1,18 @@
 //! Projects in the form of `.fastgate/`: what their files say, and which checks come out.
 
 mod boundary;
+mod checks;
 #[cfg(feature = "schema")]
 mod explain;
-mod order;
-mod checks;
 mod groups;
+mod limits;
+mod order;
 mod passes;
 #[cfg(feature = "schema")]
 mod schemas;
 #[cfg(feature = "schema")]
 mod show;
+mod whose;
 
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Loaded, load};
@@ -65,7 +67,8 @@ impl Project {
 
     /// The loaded project. The faults show when it does not load.
     fn loaded(&self) -> Loaded {
-        self.load().unwrap_or_else(|faults| panic!("{}", texts(&faults).join("\n")))
+        self.load()
+            .unwrap_or_else(|faults| panic!("{}", texts(&faults).join("\n")))
     }
 
     fn faults(&self) -> Vec<String> {

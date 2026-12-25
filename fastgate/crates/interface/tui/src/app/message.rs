@@ -80,11 +80,11 @@ pub(crate) enum Msg {
         key: String,
         saved: Result<crate::catalogue::Saved, String>,
     },
-    /// The recommended options of these keys were taken: the file written, `None` when nothing
+    /// The recommended options of these keys were taken: the files written, none when nothing
     /// changed.
     AdviceTaken {
         keys: Vec<String>,
-        saved: Result<Option<String>, String>,
+        saved: Result<Vec<String>, String>,
     },
     /// One setup choice was saved at option `picked`, in these files.
     SetupSaved {

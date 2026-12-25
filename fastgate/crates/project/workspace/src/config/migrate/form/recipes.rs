@@ -12,7 +12,15 @@ use crate::config::keys::target::StepDef;
 use crate::config::tree::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
-const BLOCK: [&str; 7] = ["description", "depends-on", "run", "reads", "writes", "env", "limit"];
+const BLOCK: [&str; 7] = [
+    "description",
+    "depends-on",
+    "run",
+    "reads",
+    "writes",
+    "env",
+    "limit",
+];
 
 pub(super) fn write(draft: &mut Draft<'_>, waits: &mut Waits) {
     let before = before(draft);
@@ -31,7 +39,10 @@ pub(super) fn write(draft: &mut Draft<'_>, waits: &mut Waits) {
         let names = short(&steps);
         let mut blocks = Map::open();
         for (step, name) in steps.iter().zip(&names) {
-            let needs = steps.iter().zip(&names).filter(|(other, _)| before[step].contains(*other));
+            let needs = steps
+                .iter()
+                .zip(&names)
+                .filter(|(other, _)| before[step].contains(*other));
             let needs: Vec<String> = needs.map(|(_, name)| name.clone()).collect();
             blocks.put(name, block(draft, step, &needs));
             waits.steps.insert(step.clone(), format!("{file}.{name}"));
@@ -51,7 +62,10 @@ fn shared(draft: &mut Draft<'_>, file: &str, page: &mut Map, blocks: &mut Map) {
     for wanted in &wide.fields {
         let new = lifted(blocks, wanted);
         if !new.is_empty() {
-            let new: Vec<_> = new.iter().map(|block| format!("`{file}.{block}`")).collect();
+            let new: Vec<_> = new
+                .iter()
+                .map(|block| format!("`{file}.{block}`"))
+                .collect();
             let text = format!(
                 "`{}` stands at the top of `{file}` now, because most of its blocks have it. So it \
                  reaches these too: {}",
@@ -64,7 +78,9 @@ fn shared(draft: &mut Draft<'_>, file: &str, page: &mut Map, blocks: &mut Map) {
     page.put_full("env", wide);
     let limits: Vec<Option<Yaml>> = values(blocks, "limit");
     if let Some(Some(first)) = limits.first()
-        && limits.iter().all(|limit| limit.as_ref().is_some_and(|limit| limit.same(first)))
+        && limits
+            .iter()
+            .all(|limit| limit.as_ref().is_some_and(|limit| limit.same(first)))
     {
         page.put("limit", first.clone());
         for block in maps(blocks) {
@@ -74,10 +90,13 @@ fn shared(draft: &mut Draft<'_>, file: &str, page: &mut Map, blocks: &mut Map) {
 }
 
 fn maps(blocks: &mut Map) -> impl Iterator<Item = (&String, &mut Map)> {
-    blocks.fields.iter_mut().filter_map(|field| match &mut field.value {
-        Yaml::Map(map) => Some((&field.key, map)),
-        _ => None,
-    })
+    blocks
+        .fields
+        .iter_mut()
+        .filter_map(|field| match &mut field.value {
+            Yaml::Map(map) => Some((&field.key, map)),
+            _ => None,
+        })
 }
 
 /// What each block says for `key`.
@@ -97,7 +116,9 @@ fn common_env(blocks: &Map) -> Map {
         let Yaml::Map(env) = env else { continue };
         for field in &env.fields {
             let has = |other: &&Option<Yaml>| match other {
-                Some(Yaml::Map(other)) => other.get(&field.key).is_some_and(|v| v.same(&field.value)),
+                Some(Yaml::Map(other)) => {
+                    other.get(&field.key).is_some_and(|v| v.same(&field.value))
+                }
                 _ => false,
             };
             let count = envs.iter().filter(has).count();
@@ -114,7 +135,9 @@ fn common_env(blocks: &Map) -> Map {
 fn lifted(blocks: &mut Map, wanted: &Field) -> Vec<String> {
     let mut new = Vec::new();
     for (name, block) in maps(blocks) {
-        let own = block.map_mut("env").and_then(|env| env.get(&wanted.key).cloned());
+        let own = block
+            .map_mut("env")
+            .and_then(|env| env.get(&wanted.key).cloned());
         match own {
             None => new.push(name.clone()),
             Some(own) if own.same(&wanted.value) => {
@@ -124,7 +147,10 @@ fn lifted(blocks: &mut Map, wanted: &Field) -> Vec<String> {
             }
             Some(_) => {}
         }
-        if block.map_mut("env").is_some_and(|env| env.fields.is_empty()) {
+        if block
+            .map_mut("env")
+            .is_some_and(|env| env.fields.is_empty())
+        {
             block.take("env");
         }
     }
@@ -144,11 +170,16 @@ fn free(name: &str, taken: &BTreeSet<String>) -> String {
 /// For each step, the ones that must be done before it.
 fn before(draft: &Draft<'_>) -> BTreeMap<String, BTreeSet<String>> {
     let steps = &draft.old.project.step;
-    let mut before: BTreeMap<String, BTreeSet<String>> =
-        steps.keys().map(|name| (name.clone(), BTreeSet::new())).collect();
+    let mut before: BTreeMap<String, BTreeSet<String>> = steps
+        .keys()
+        .map(|name| (name.clone(), BTreeSet::new()))
+        .collect();
     for target in draft.old.project.target.values() {
         let wanted: BTreeSet<&String> = target.value.needs.iter().map(|need| &need.value).collect();
-        let wanted: Vec<_> = wanted.into_iter().filter(|name| steps.contains_key(*name)).collect();
+        let wanted: Vec<_> = wanted
+            .into_iter()
+            .filter(|name| steps.contains_key(*name))
+            .collect();
         for (at, step) in wanted.iter().enumerate() {
             for (distance, earlier) in wanted[..at].iter().rev().enumerate() {
                 if waits(&steps[*earlier].value, &steps[*step].value, distance == 0)
@@ -166,7 +197,11 @@ fn before(draft: &Draft<'_>) -> BTreeMap<String, BTreeSet<String>> {
 /// the one right before it.
 fn waits(earlier: &StepDef, step: &StepDef, next: bool) -> bool {
     let globs = |list: &[crate::config::de::Sourced<String>]| {
-        Globs::new(list.iter().map(|glob| glob.value.as_str()).collect::<Vec<_>>())
+        Globs::new(
+            list.iter()
+                .map(|glob| glob.value.as_str())
+                .collect::<Vec<_>>(),
+        )
     };
     if earlier.outputs.is_empty() || step.inputs.is_empty() {
         return next;
@@ -186,7 +221,10 @@ fn joined(before: &BTreeMap<String, BTreeSet<String>>) -> Vec<Vec<String>> {
         sets = rest;
         sets.push(set);
     }
-    let mut sets: Vec<Vec<String>> = sets.into_iter().map(|set| set.into_iter().collect()).collect();
+    let mut sets: Vec<Vec<String>> = sets
+        .into_iter()
+        .map(|set| set.into_iter().collect())
+        .collect();
     sets.sort();
     sets
 }
@@ -199,7 +237,11 @@ fn short(steps: &[String]) -> Vec<String> {
     };
     let names: Vec<String> = steps.iter().map(cut).collect();
     let once: BTreeSet<_> = names.iter().collect();
-    if once.len() == names.len() { names } else { steps.to_vec() }
+    if once.len() == names.len() {
+        names
+    } else {
+        steps.to_vec()
+    }
 }
 
 fn block(draft: &mut Draft<'_>, step: &str, needs: &[String]) -> Map {
@@ -213,7 +255,10 @@ fn block(draft: &mut Draft<'_>, step: &str, needs: &[String]) -> Map {
     let words: Vec<String> = wrap.chain(&def.command.value).cloned().collect();
     let run = commands(vec![Yaml::Words(braces::words(&words))]);
     draft.put(&mut map, "run", run, &at("command"));
-    for (key, old, list) in [("reads", "inputs", &def.inputs), ("writes", "outputs", &def.outputs)] {
+    for (key, old, list) in [
+        ("reads", "inputs", &def.inputs),
+        ("writes", "outputs", &def.outputs),
+    ] {
         let list = draft.list(list);
         draft.put(&mut map, key, list, &at(old));
     }

@@ -84,14 +84,20 @@ const SCHEMA: Doc = Doc {
             does: "The JSON Schema of a boundary's file, .fastgate/boundaries/<name>.yaml",
         },
         Example {
-            run: "fastgate config schema --language rust",
-            does: "The JSON Schema of a language's file, .fastgate/languages/rust.yaml",
+            run: "fastgate config schema --home --language rust",
+            does: "The JSON Schema of this computer's file for Rust, ~/.fastgate/languages/rust.yaml",
         },
     ],
-    failing: &[Example {
-        run: "fastgate config schema --boundary --recipe",
-        does: "Exit 2: the two flags name different files",
-    }],
+    failing: &[
+        Example {
+            run: "fastgate config schema --boundary --recipe",
+            does: "Exit 2: the two flags name different files",
+        },
+        Example {
+            run: "fastgate config schema --resource --skip",
+            does: "Exit 2: so do these two",
+        },
+    ],
     related: &["config show"],
     schema: Some(include_str!(
         "../../../../../schemas/commands/config-schema.json"

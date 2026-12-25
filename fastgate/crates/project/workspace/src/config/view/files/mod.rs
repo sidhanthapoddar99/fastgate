@@ -21,3 +21,5 @@ pub use values::Values;
 #[cfg(feature = "schema")]
 use values::{CHECKS, UNIT};
 pub(super) use values::{dotted, shown};
+#[cfg(feature = "schema")]
+pub(super) use values::{is_masked, leaves};

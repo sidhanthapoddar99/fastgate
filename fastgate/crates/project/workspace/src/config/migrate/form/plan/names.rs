@@ -59,7 +59,10 @@ mod tests {
     #[test]
     fn a_name_leaves_out_its_boundary() {
         assert_eq!(groups("base", &["test-base"]), ["unit"]);
-        assert_eq!(groups("api", &["api-http", "test-api", "http"]), ["http", "unit", "http-2"]);
+        assert_eq!(
+            groups("api", &["api-http", "test-api", "http"]),
+            ["http", "unit", "http-2"]
+        );
     }
 
     #[test]

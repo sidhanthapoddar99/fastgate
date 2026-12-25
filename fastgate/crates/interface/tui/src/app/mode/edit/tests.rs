@@ -24,7 +24,7 @@ fn typed(editor: &mut Editor, text: &str) {
 
 #[test]
 fn a_flag_starts_on_its_value_and_enter_saves_the_one_picked() {
-    let mut on = editor("general.show-insights", Layer::Global);
+    let mut on = editor("show-insights", Layer::Global);
     assert_eq!(on.rows(), [Row::Option(0), Row::Option(1), Row::Remove]);
     assert_eq!(on.at, 1, "the global file says false");
     on.step(-1);

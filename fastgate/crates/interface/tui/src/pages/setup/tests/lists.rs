@@ -26,7 +26,10 @@ fn with_command() -> crate::catalogue::Catalogue {
         about: "The command that runs this target's tests.".into(),
         kind: Kind::List,
         default: None,
-        layers: vec![Layer::Project, Layer::Local],
+        name: "command".into(),
+        files: [Layer::Project, Layer::Local]
+            .map(|layer| (layer, "fastgate.yaml".into()))
+            .into(),
         set: vec![Held {
             value: format!("[{}]", items.join(", ")),
             from: From::Layer(Layer::Project),

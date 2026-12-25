@@ -35,11 +35,20 @@ pub(super) fn write(
     }
     files(draft, member, &mut leaf.map);
     if let Some(file) = &def.project_file {
-        draft.put(&mut leaf.map, "project", folder(&file.value), &at("project-file"));
+        draft.put(
+            &mut leaf.map,
+            "project",
+            folder(&file.value),
+            &at("project-file"),
+        );
     }
     let root = top::root(def);
     if own_root(boundary, member) || root != top::code(def) {
-        let root = if root.is_empty() { ".".to_owned() } else { root };
+        let root = if root.is_empty() {
+            ".".to_owned()
+        } else {
+            root
+        };
         leaf.map.put("root", root);
     }
     choices(member, leaf);
@@ -50,21 +59,35 @@ pub(super) fn write(
 fn own_root(boundary: &Planned<'_>, member: &Member<'_>) -> bool {
     let mine = top::code(&member.target.value);
     let suites = boundary.members.iter().filter(|other| !other.custom);
-    suites.map(|other| top::code(&other.target.value)).any(|root| root != mine)
+    suites
+        .map(|other| top::code(&other.target.value))
+        .any(|root| root != mine)
 }
 
 /// Which of Cargo's programs run: the chosen ones, or all but the ones that are off.
 fn programs(def: &TargetDef) -> Vec<String> {
-    let kinds = [("lib", &def.lib), ("bins", &def.bins), ("tests", &def.tests), ("doc", &def.doc)];
+    let kinds = [
+        ("lib", &def.lib),
+        ("bins", &def.bins),
+        ("tests", &def.tests),
+        ("doc", &def.doc),
+    ];
     let set = |wanted: bool| {
-        let kinds = kinds.iter().filter(|(_, on)| on.as_ref().is_some_and(|on| on.value == wanted));
-        kinds.map(|(name, _)| (*name).to_owned()).collect::<Vec<_>>()
+        let kinds = kinds
+            .iter()
+            .filter(|(_, on)| on.as_ref().is_some_and(|on| on.value == wanted));
+        kinds
+            .map(|(name, _)| (*name).to_owned())
+            .collect::<Vec<_>>()
     };
     let (mut chosen, off) = (set(true), set(false));
     chosen.extend(def.test.iter().map(|test| test.value.clone()));
     if chosen.is_empty() && off.iter().any(|name| name != "doc") {
         let kinds = ["lib", "bins", "tests"].map(str::to_owned);
-        return kinds.into_iter().filter(|name| !off.contains(name)).collect();
+        return kinds
+            .into_iter()
+            .filter(|name| !off.contains(name))
+            .collect();
     }
     chosen
 }
@@ -80,7 +103,11 @@ fn only(draft: &mut Draft<'_>, member: &Member<'_>, map: &mut Map) {
                     too; check which tests run";
         draft.note_at(NoteKind::ByHand, &at("filter"), text);
     }
-    let key = if prefixes.is_some() { "case-prefixes" } else { "filter" };
+    let key = if prefixes.is_some() {
+        "case-prefixes"
+    } else {
+        "filter"
+    };
     let names: Vec<String> = prefixes.unwrap_or_else(|| filter.into_iter().collect());
     draft.put(map, "only", names, &at(key));
 }
@@ -91,13 +118,20 @@ fn files(draft: &mut Draft<'_>, member: &Member<'_>, map: &mut Map) {
     let at = |key| ["target", member.old, key];
     let start = folder(def.cwd.as_ref().map_or("", |cwd| &cwd.value));
     if let Some(files) = &def.test_files {
-        let root = files.value.root.as_ref().map_or(start.clone(), |root| folder(root));
+        let root = files
+            .value
+            .root
+            .as_ref()
+            .map_or(start.clone(), |root| folder(root));
         let patterns = files.value.patterns.iter().map(|glob| joined(&root, glob));
         let patterns: Vec<_> = patterns.collect();
         draft.put(map, "files", patterns, &at("test-files"));
         return;
     }
-    if matches!(language(def.runner), Some(Language::Python | Language::TypeScript)) {
+    if matches!(
+        language(def.runner),
+        Some(Language::Python | Language::TypeScript)
+    ) {
         let files = draft.list_as(&def.paths, |path| joined(&start, path));
         draft.put(map, "files", files, &at("paths"));
     }
@@ -119,7 +153,10 @@ fn choices(member: &Member<'_>, leaf: &mut Leaf) {
             put("target-dir", def.target_dir.as_ref().map(Yaml::from));
         }
         Runner::Vitest => {
-            let bun = def.runtime.as_ref().is_some_and(|r| r.value == WebRuntime::Bun);
+            let bun = def
+                .runtime
+                .as_ref()
+                .is_some_and(|r| r.value == WebRuntime::Bun);
             put("runtime", bun.then(|| "bun".into()));
         }
         Runner::Bun => {
@@ -150,7 +187,11 @@ fn lost(draft: &mut Draft<'_>, member: &Member<'_>, leaf: &mut Leaf) {
     let def = &member.target.value;
     let at = |key| ["target", member.old, key];
     if let Some(readers) = &def.data_readers {
-        let globs: Vec<_> = readers.values().flat_map(|globs| &globs.value).cloned().collect();
+        let globs: Vec<_> = readers
+            .values()
+            .flat_map(|globs| &globs.value)
+            .cloned()
+            .collect();
         let mut reads = match leaf.map.get("reads") {
             Some(Yaml::List(items)) => items.clone(),
             _ => Vec::new(),
@@ -165,5 +206,9 @@ fn lost(draft: &mut Draft<'_>, member: &Member<'_>, leaf: &mut Leaf) {
     let text = "fastgate gives one address, not one for each pytest worker: let a fixture make a \
                 database for each worker with the login in `ADMIN_URL`";
     draft.note_at(NoteKind::ByHand, &at("worker-urls-env"), text);
-    draft.note_at(NoteKind::Dropped, &at("case-wrap"), "goes, because nothing used it");
+    draft.note_at(
+        NoteKind::Dropped,
+        &at("case-wrap"),
+        "goes, because nothing used it",
+    );
 }

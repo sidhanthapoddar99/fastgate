@@ -143,7 +143,9 @@ fn said(state: &Path, word: &str) -> Vec<String> {
 
 /// The copies that are there now.
 fn copies(state: &Path) -> Vec<String> {
-    let folders = fs::read_dir(state).unwrap().map(|entry| entry.unwrap().path());
+    let folders = fs::read_dir(state)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
     let services = folders.filter(|path| {
         let name = path.file_name().unwrap().to_string_lossy();
         name.starts_with("fastgate-")
@@ -164,10 +166,17 @@ fn every_group_shares_one_service_and_every_test_has_a_copy_of_its_own() {
         assert_eq!(said(state, "ready").len(), 1, "a run asks it once");
         let used = said(state, "test");
         let own: BTreeSet<_> = used.iter().collect();
-        assert_eq!((used.len(), own.len()), (12, 12), "no copy served two tests");
+        assert_eq!(
+            (used.len(), own.len()),
+            (12, 12),
+            "no copy served two tests"
+        );
         let made = said(state, "made");
         assert!(own.iter().all(|copy| made.contains(copy)));
-        assert!(said(state, "copy").len() < made.len(), "one call makes several");
+        assert!(
+            said(state, "copy").len() < made.len(),
+            "one call makes several"
+        );
         assert_eq!(copies(state), Vec::<String>::new(), "each copy has ended");
 
         // Nothing changed, so no command of the service runs.

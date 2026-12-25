@@ -2,6 +2,7 @@
 //! run.
 
 mod after;
+mod wrong_green;
 
 use crate::common::{Sample, commit, document};
 use serde_json::Value;

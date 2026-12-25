@@ -12,7 +12,7 @@
 | `forms.py` | which form of config the measured fastgate reads, and the files of that form |
 | `preflight.py`, `check-sample.py`, `summarise.py`, `shadow-summary.py` | refuse a bad setup, check a sample, sum up a run |
 | `samples.py`, `counts.py`, `compare.py` | read a sample's reports, read the case counts an own command prints, compare fastgate with the own command |
-| `db-parity.py`, `db_sides.py`, `db_project.py`, `db_runs.py` | the ways to get a private PostgreSQL database, on a made-up project: isolation, copies killed at random moments, and the time of each copy. Below 0.9.0 they are the `[database]` broker and the resource recipe, from 0.9.0 on the skill's `pg.sh` as a service. Two `--fastgate` set an older and a new one beside each other. It runs by itself, not in a plan |
+| `db-parity.py`, `db_sides.py`, `db_project.py`, `db_runs.py` | the ways to get a private PostgreSQL database, on a made-up project: isolation, copies killed at random moments, and the time of each copy. Below 0.9.0 it is the `[database]` broker, from 0.9.0 on the skill's `pg.sh` as a service. Two `--fastgate` set an older and a new one beside each other. It runs by itself, not in a plan |
 | `tests/` | the harness against a toy project and a fake fastgate: `python3 -I scripts/bench/tests/test_harness.py` and `test_reading.py` |
 | `server-setup.sh` | the server's boot script, sent as its user data: the packages and tools, and a shutdown timer after `HOURS` hours (24 without one) |
 | `lab.sh` | the commands on the server: `idle`, `has`, `push`, `start`, `script`, `stop` and `state` |

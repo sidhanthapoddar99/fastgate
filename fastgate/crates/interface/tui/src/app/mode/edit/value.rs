@@ -1,32 +1,31 @@
-//! A setting's values as TOML writes them and as a person reads them, the draft each kind of
+//! A setting's values as JSON writes them and as a person reads them, the draft each kind of
 //! setting starts from, and the edits a text field takes.
 
 use super::{Draft, Opt};
 use crate::app::act::Edit;
 use crate::catalogue::{Entry, From, Kind, Layer, Value};
+use serde_json::Value as Json;
 
 /// The value the editor starts from: this layer's own, else the one in force.
-pub(super) fn start(entry: &Entry, layer: Layer) -> Option<toml_edit::Value> {
+pub(super) fn start(entry: &Entry, layer: Layer) -> Option<Json> {
     let held = entry.at(layer).cloned().or_else(|| entry.in_force())?;
-    parsed(&held.value)
-}
-
-/// A value as TOML writes it.
-fn parsed(value: &str) -> Option<toml_edit::Value> {
-    let doc: toml_edit::DocumentMut = format!("v = {value}").parse().ok()?;
-    doc.get("v")?.as_value().cloned()
+    serde_json::from_str(&held.value).ok()
 }
 
 /// A value as a person reads it: a text without its quotes, a list's items with commas.
 pub(crate) fn plain(value: &str) -> String {
-    match parsed(value) {
-        Some(toml_edit::Value::String(s)) => s.value().clone(),
-        Some(toml_edit::Value::Array(items)) => {
-            let items: Vec<String> = items.iter().map(|i| plain(&i.to_string())).collect();
-            items.join(", ")
-        }
-        Some(other) => other.to_string().trim().to_owned(),
-        None => value.to_owned(),
+    match serde_json::from_str(value) {
+        Ok(Json::Array(items)) => items.iter().map(word).collect::<Vec<_>>().join(", "),
+        Ok(one) => word(&one),
+        Err(_) => value.to_owned(),
+    }
+}
+
+/// One value as a person types it.
+fn word(value: &Json) -> String {
+    match value {
+        Json::String(text) => text.clone(),
+        other => other.to_string(),
     }
 }
 
@@ -50,14 +49,11 @@ pub(crate) fn said(value: &Value) -> String {
     }
 }
 
-pub(super) fn draft(kind: &Kind, start: Option<toml_edit::Value>) -> Draft {
-    let text = start.as_ref().map(|v| match v {
-        toml_edit::Value::String(s) => s.value().clone(),
-        other => other.to_string().trim().to_owned(),
-    });
+pub(super) fn draft(kind: &Kind, start: Option<&Json>) -> Draft {
+    let text = start.map(word);
     match kind {
         Kind::Flag => {
-            let on = start.as_ref().and_then(toml_edit::Value::as_bool);
+            let on = start.and_then(Json::as_bool);
             let options = vec![flag(true), flag(false)];
             Draft::Pick {
                 options,
@@ -71,11 +67,11 @@ pub(super) fn draft(kind: &Kind, start: Option<toml_edit::Value>) -> Draft {
             Draft::Text { text, cursor }
         }
         Kind::List => Draft::List {
-            items: start
-                .as_ref()
-                .and_then(toml_edit::Value::as_array)
-                .map(|a| a.iter().map(|i| plain(&i.to_string())).collect())
-                .unwrap_or_default(),
+            // A file may write a list of one item as the item alone.
+            items: match start {
+                Some(Json::Array(items)) => items.iter().map(word).collect(),
+                _ => text.into_iter().collect(),
+            },
             cursor: 0,
         },
         Kind::Other => Draft::Nothing,

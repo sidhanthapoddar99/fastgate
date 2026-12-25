@@ -31,17 +31,6 @@ pub(super) fn file(cx: &Cx<'_>, root: Option<&str>, file: &str) -> String {
     inside.map_or_else(|| cx.facts.names.path(file), str::to_owned)
 }
 
-/// The key without the table its group names: `timeout` in the box `target web`.
-pub(super) fn short(entry: &Entry) -> &str {
-    let table = entry.group.replace(' ', ".");
-    entry
-        .key
-        .strip_prefix(table.as_str())
-        .and_then(|rest| rest.strip_prefix('.'))
-        .filter(|rest| !rest.is_empty())
-        .unwrap_or(&entry.key)
-}
-
 /// Whether someone set it anywhere, so it stands out from what nobody changed.
 pub(super) fn is_set(entry: &Entry) -> bool {
     !entry.set.is_empty()
@@ -54,15 +43,11 @@ pub(super) fn overridden(entry: &Entry) -> usize {
 
 /// The words in the place of a value the view does not edit: the file to edit it in.
 pub(super) fn elsewhere(cx: &Cx<'_>, root: Option<&str>, entry: &Entry, layer: Layer) -> String {
-    let file = entry
-        .at(layer)
-        .map(|held| held.file.clone())
-        .or_else(|| layer_file(cx, layer))
-        .unwrap_or_default();
-    format!("edit in {}", self::file(cx, root, &file))
+    let file = entry.file(layer).unwrap_or_default();
+    format!("edit in {}", self::file(cx, root, file))
 }
 
-/// The file a layer writes, from the catalogue.
+/// A layer's main file, from the catalogue.
 pub(super) fn layer_file(cx: &Cx<'_>, layer: Layer) -> Option<String> {
     let crate::cx::Catalogued::Read(catalogue) = cx.catalogue else {
         return None;
@@ -73,7 +58,7 @@ pub(super) fn layer_file(cx: &Cx<'_>, layer: Layer) -> Option<String> {
 
 /// Whether the view can change it at all.
 pub(super) fn editable(entry: &Entry) -> bool {
-    entry.kind != Kind::Other && !entry.layers.is_empty()
+    entry.kind != Kind::Other && !entry.files.is_empty()
 }
 
 #[cfg(test)]
@@ -86,8 +71,8 @@ mod tests {
         assert_eq!(value("a", "\"4m\""), "4m");
         assert_eq!(value("a", "[\"a, b\", \"c\"]"), "a, b, c");
         assert_eq!(
-            value("target.x.command", "[\"cargo\", \"test\"]"),
-            "cargo test"
+            value("api.unit.wrap", "[\"nice\", \"-n\", \"5 5\"]"),
+            "nice -n '5 5'"
         );
         assert_eq!(value("a", "[]"), "none");
         assert_eq!(value("a", "8"), "8");

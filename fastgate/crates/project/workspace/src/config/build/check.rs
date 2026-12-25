@@ -442,14 +442,9 @@ fn check_fields_except<T: DeserializeOwned>(node: &Node, key: &str, skip: &[&str
     check_fields::<T>(&part, key, sink);
 }
 
-/// The form of the duration `name` in the table at `key`. A value of the wrong type was reported
-/// already.
+/// The form of the duration `name` in the table at `key`.
 fn check_duration(node: &Node, key: &str, name: &str, faults: &mut Vec<Diagnostic>) {
-    if let Some(value) = node.at(&[name])
-        && let Value::String(text) = &value.value
-    {
-        faults.extend(duration::fault(text, &value.source, &join_key(key, name)));
-    }
+    faults.extend(duration::fault_in(node, key, name));
 }
 
 /// The values of each target that are wrong whatever another layer sets. Their types were

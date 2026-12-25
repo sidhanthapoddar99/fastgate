@@ -3,6 +3,8 @@
 use super::masked;
 use crate::config::form::files::Shelf;
 use crate::config::load::{LayerKind, Loaded, LoadedGlobal};
+#[cfg(feature = "schema")]
+use crate::config::tree::source::Source;
 use crate::config::tree::{Node, Value, join_key};
 use serde_json::Value as Json;
 
@@ -10,6 +12,7 @@ use serde_json::Value as Json;
 /// `api.unit.limit`.
 pub(in crate::config::view) const CHECKS: [&str; 2] = ["test", "custom"];
 /// The group of tests that a boundary has when it names none.
+#[cfg(feature = "schema")]
 pub(in crate::config::view) const UNIT: &str = "unit";
 
 /// What the files, the variables and the flags say.
@@ -18,7 +21,7 @@ pub struct Values<'a> {
     /// The project's files, merged, in their own words.
     pub(in crate::config::view) project: Option<&'a Node>,
     /// The parts of `project`, the lowest first.
-    levels: &'a [Node],
+    pub(in crate::config::view) levels: &'a [Node],
     /// This computer's settings, the ones that win first.
     machine: Vec<&'a Node>,
 }
@@ -40,17 +43,18 @@ impl<'a> From<&'a LoadedGlobal> for Values<'a> {
         Self {
             project: None,
             levels: &[],
-            machine: vec![&global.tree],
+            machine: vec![&global.tree, &global.base],
         }
     }
 }
 
 impl<'a> Values<'a> {
-    /// A project that has only these merged files.
+    /// A project that has only these merged files, on a computer with these settings.
     #[cfg(all(test, feature = "schema"))]
-    pub(in crate::config::view) fn of_project(tree: &'a Node) -> Self {
+    pub(in crate::config::view) fn of(project: &'a Node, home: Option<&'a Node>) -> Self {
         Self {
-            project: Some(tree),
+            project: Some(project),
+            machine: home.into_iter().collect(),
             ..Self::default()
         }
     }
@@ -62,6 +66,7 @@ impl<'a> Values<'a> {
     }
 
     /// The value in force at the key `names`.
+    #[cfg(feature = "schema")]
     pub(in crate::config::view) fn at(&self, names: &[&str]) -> Option<&'a Node> {
         self.every(names).next()
     }
@@ -77,9 +82,9 @@ impl<'a> Values<'a> {
         let lower = levels.chain(self.every(names).skip(1));
         let lower = lower.filter(|node| node.source != winner.source && !table(node));
         let parts = |node: &&Node| match (&winner.value, &node.value) {
-            (Value::Array(all), Value::Array(part)) => {
-                part.iter().any(|one| all.iter().any(|held| held.source == one.source))
-            }
+            (Value::Array(all), Value::Array(part)) => part
+                .iter()
+                .any(|one| all.iter().any(|held| held.source == one.source)),
             _ => false,
         };
         lower.filter(|node| !parts(node)).collect()
@@ -87,10 +92,28 @@ impl<'a> Values<'a> {
 
     fn every(&self, names: &[&str]) -> impl Iterator<Item = &'a Node> {
         let in_project = self.project.and_then(|tree| tree.at(names));
-        let machine = self.machine.iter();
-        let machine = machine.filter_map(|tree| tree.at(names).or_else(|| renamed(tree, names)));
-        let all: Vec<&'a Node> = in_project.into_iter().chain(machine).collect();
+        let all: Vec<&'a Node> = in_project.into_iter().chain(self.own(names)).collect();
         all.into_iter()
+    }
+
+    /// The value of this computer's own settings at the key `names`.
+    fn own(&self, names: &[&str]) -> impl Iterator<Item = &'a Node> {
+        let machine = self.machine.iter();
+        machine.filter_map(|tree| tree.at(names).or_else(|| renamed(tree, names)))
+    }
+
+    /// The value that each place sets at the key `names`, the one in force first. A list that is put
+    /// together from more places shows the part of each.
+    #[cfg(feature = "schema")]
+    pub(in crate::config::view) fn set(&self, names: &[&str]) -> Vec<&'a Node> {
+        // A `--set` is no level: it stands in the merged files alone.
+        let merged = self.project.and_then(|tree| tree.at(names));
+        let forced = merged.filter(|node| {
+            matches!(&node.source, Source::Flag { flag } if flag.starts_with("--set "))
+        });
+        let levels = self.levels.iter().rev().filter_map(|level| level.at(names));
+        let all = forced.into_iter().chain(levels).chain(self.own(names));
+        all.filter(|node| node.table().is_none()).collect()
     }
 
     /// Calls `f` with each value that something sets: its place, its number when it is an entry of
@@ -113,7 +136,7 @@ impl<'a> Values<'a> {
     }
 }
 
-type Each<'f, 'a> = dyn FnMut(&[&str], Option<usize>, &'a Node) + 'f;
+pub(in crate::config::view) type Each<'f, 'a> = dyn FnMut(&[&str], Option<usize>, &'a Node) + 'f;
 
 /// A setting of the computer that stands under another name in the model keeps the one that its
 /// file has.
@@ -128,7 +151,8 @@ fn renamed<'a>(tree: &'a Node, names: &[&str]) -> Option<&'a Node> {
     values.find_map(|entry| Some(&entry.node).filter(of_name))
 }
 
-fn leaves<'a>(node: &'a Node, names: &mut Vec<&'a str>, f: &mut Each<'_, 'a>) {
+/// Calls `f` as [`Values::each`] does, for one tree.
+pub(in crate::config::view) fn leaves<'a>(node: &'a Node, names: &mut Vec<&'a str>, f: &mut Each<'_, 'a>) {
     match &node.value {
         Value::Table(table) => {
             for (name, entry) in &table.entries {
@@ -144,6 +168,12 @@ fn leaves<'a>(node: &'a Node, names: &mut Vec<&'a str>, f: &mut Each<'_, 'a>) {
         }
         _ => f(names, None, node),
     }
+}
+
+/// Whether a view hides a part of the value.
+#[cfg(feature = "schema")]
+pub(in crate::config::view) fn is_masked(node: &Node, names: &[&str]) -> bool {
+    shown(node, names) != as_written(node)
 }
 
 /// The value as a view shows it, with secrets masked. A number that would lose a digit, such as

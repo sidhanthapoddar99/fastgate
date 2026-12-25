@@ -10,6 +10,7 @@ use super::keys::recipe::{Block, Recipe};
 use super::keys::resource::{Resource, Service};
 use super::keys::skip::Skip;
 use super::tree::SKIP;
+use crate::config::build::duration;
 use crate::config::de::{DeError, Sink, Sourced, check_fields, read};
 use crate::config::tree::{Node, Table, Value, join_index, join_key};
 use fastgate_diag::Diagnostic;
@@ -31,6 +32,9 @@ pub(crate) struct Form {
 pub(crate) fn faults(tree: &Node) -> Vec<Diagnostic> {
     let mut all = Faults::default();
     all.fields::<Project>(&project_part(tree), "");
+    if let Some(checks) = tree.at(&["checks"]) {
+        all.0.extend(bad_limits(checks, "checks"));
+    }
     all.parts::<Boundary>(tree, Shelf::Boundaries, "", &["test", "custom"]);
     for (name, node) in named(tree, Shelf::Boundaries) {
         all.each::<Group>(node, name, "test");
@@ -137,6 +141,12 @@ fn only(node: &Node, keep: impl Fn(&str) -> bool) -> Node {
     }
 }
 
+/// Each limit in the table `node` at `key` that is no duration, also one that no check uses.
+pub(crate) fn bad_limits(node: &Node, key: &str) -> impl Iterator<Item = Diagnostic> {
+    let limits = ["limit", "case-limit"].into_iter();
+    limits.filter_map(move |name| duration::fault_in(node, key, name))
+}
+
 /// The faults found so far, each once.
 #[derive(Default)]
 struct Faults(Vec<Diagnostic>);
@@ -154,6 +164,7 @@ impl Faults {
         let sink = Sink::default();
         check_fields::<T>(node, key, &sink);
         self.add(&sink.into_errors());
+        self.0.extend(bad_limits(node, key));
     }
 
     /// Each file of `shelf` as a `T`, without the `inner` tables, whose entries are read alone.

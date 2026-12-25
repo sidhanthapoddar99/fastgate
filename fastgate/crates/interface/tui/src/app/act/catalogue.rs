@@ -71,23 +71,21 @@ impl App {
         let Some(layer) = layer_of(self.page) else {
             return (None, Some(change_where(entry)));
         };
-        let file = catalogue.files.iter().find(|(l, _)| *l == layer);
-        let file = file.map(|(_, f)| f.clone()).unwrap_or_default();
         let why = if layer != Layer::Global && catalogue.root.is_none() {
             "Open fastgate tui inside a project to change its settings.".to_owned()
-        } else if !entry.layers.contains(&layer) {
-            format!(
-                "The {} file cannot hold it. {}",
-                layer.name(),
-                change_where(entry)
-            )
-        } else if entry.kind == Kind::Other {
-            format!(
-                "The view does not edit this. Edit {} instead.",
-                self.short(&file)
-            )
         } else {
-            return (Some((layer, file)), None);
+            match entry.file(layer) {
+                None => format!(
+                    "The {} file cannot hold it. {}",
+                    layer.name(),
+                    change_where(entry)
+                ),
+                Some(file) if entry.kind == Kind::Other => format!(
+                    "The view does not edit this. Edit {} instead.",
+                    self.short(file)
+                ),
+                Some(file) => return (Some((layer, file.to_owned())), None),
+            }
         };
         (None, Some(why))
     }
@@ -208,7 +206,8 @@ fn page_of(layer: Layer) -> Page {
 
 /// Where a setting can be changed, in words.
 fn change_where(entry: &Entry) -> String {
-    let pages: Vec<&str> = entry.layers.iter().map(|l| page_of(*l).title()).collect();
+    let pages = entry.files.iter().map(|(layer, _)| page_of(*layer).title());
+    let pages: Vec<&str> = pages.collect();
     match pages.as_slice() {
         [] => "No file a person edits can hold it.".to_owned(),
         [one] => format!("Change it on the {one} page."),

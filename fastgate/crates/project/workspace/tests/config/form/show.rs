@@ -20,7 +20,10 @@ fn project() -> Project {
             ".fastgate/fastgate.yaml",
             "checks:\n  env: { V: 1.10 }\n  case-limit: 45s\n",
         ),
-        (".fastgate/local/fastgate.yaml", "checks: { case-limit: 90s }\n"),
+        (
+            ".fastgate/local/fastgate.yaml",
+            "checks: { case-limit: 90s }\n",
+        ),
         (
             ".fastgate/boundaries/api.yaml",
             "paths: [\"api/**\", \"lib/**\"]\nlimit: 20m\ncustom:\n  unit:\n    type: test\n    \
@@ -36,7 +39,10 @@ fn project() -> Project {
         ),
         ("api/main.sh", ""),
     ])
-    .home(&[("fastgate.yaml", "run-graph: \"off\"\nreserve: { cpu: 4 }\n")])
+    .home(&[(
+        "fastgate.yaml",
+        "run-graph: \"off\"\nreserve: { cpu: 4 }\nresources: { container-memory: 512MiB }\n",
+    )])
 }
 
 fn rows(rows: Vec<Row>) -> Vec<String> {
@@ -70,6 +76,7 @@ fn each_value_has_the_name_and_the_place_that_its_file_has() {
             .to_owned(),
         format!("run-graph = \"off\" {home}:1:12"),
         format!("reserve.cpu = 4 {home}:2:17"),
+        format!("resources.container-memory = \"512MiB\" {home}:3:32"),
     ];
     expected.sort();
     assert_eq!(shown, expected);
@@ -77,17 +84,26 @@ fn each_value_has_the_name_and_the_place_that_its_file_has() {
 
 #[test]
 fn a_flag_is_the_source_and_shows_what_it_beat() {
-    let loaded = project().set(&["api.limit=1m", "reserve.cpu=0"]).expect("loads");
+    let loaded = project()
+        .set(&["api.limit=1m", "reserve.cpu=0"])
+        .expect("loads");
     let shown = rows(set_values(&loaded));
     let row = |key: &str| {
         let start = format!("{key} = ");
-        shown.iter().find(|row| row.starts_with(&start)).expect(key).as_str()
+        shown
+            .iter()
+            .find(|row| row.starts_with(&start))
+            .expect(key)
+            .as_str()
     };
     assert_eq!(
         row("api.limit"),
         "api.limit = \"1m\" flag --set api.limit=1m over \"20m\" .fastgate/boundaries/api.yaml:2:8"
     );
-    assert!(row("reserve.cpu").contains(" flag --set reserve.cpu=0 over 4 "), "{shown:?}");
+    assert!(
+        row("reserve.cpu").contains(" flag --set reserve.cpu=0 over 4 "),
+        "{shown:?}"
+    );
 }
 
 /// The normal values come in the same words, and no key of the older form is among them.
@@ -103,11 +119,21 @@ fn effective_adds_the_normal_values_and_the_ones_from_wider_keys() {
         "recipes.types.sandbox = true built-in default",
         "check-updates = true built-in default",
     ] {
-        assert!(shown.contains(&row.to_owned()), "{row}\n{}", shown.join("\n"));
+        assert!(
+            shown.contains(&row.to_owned()),
+            "{row}\n{}",
+            shown.join("\n")
+        );
     }
     known(&loaded);
-    let empty = shown.iter().filter(|row| row.contains(" = [] ") || row.contains(" = {} "));
-    assert_eq!(empty.count(), 0, "a key without a value says nothing: {shown:#?}");
+    let empty = shown
+        .iter()
+        .filter(|row| row.contains(" = [] ") || row.contains(" = {} "));
+    assert_eq!(
+        empty.count(),
+        0,
+        "a key without a value says nothing: {shown:#?}"
+    );
 }
 
 /// Every name that is shown is one that `config explain` knows, so a file can have it.
@@ -123,6 +149,9 @@ fn known(loaded: &Loaded) {
 fn an_export_hides_the_secrets_of_every_file() {
     let secrets = secret_values(&project().loaded());
     for planted in ["planted", "planted-too"] {
-        assert!(secrets.iter().any(|secret| secret == planted), "{secrets:?}");
+        assert!(
+            secrets.iter().any(|secret| secret == planted),
+            "{secrets:?}"
+        );
     }
 }

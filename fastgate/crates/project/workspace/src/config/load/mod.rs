@@ -5,7 +5,6 @@
 
 pub mod boundary_file;
 mod discover;
-pub mod fastignore;
 pub(in crate::config) mod folder;
 mod form;
 pub(in crate::config) mod include;
@@ -226,6 +225,15 @@ impl Loaded {
                     && layer.tree.at(&PASS_LIMIT).is_some()
             })
             .then_some(self.project.retention.max_pass_bytes)
+    }
+
+    /// Every file that this load looked for, with its text, or `None` when it was not there.
+    #[cfg(feature = "schema")]
+    pub(in crate::config) fn read_files(
+        &self,
+    ) -> impl Iterator<Item = (&PathBuf, Option<&String>)> {
+        let files = self.contents.iter();
+        files.map(|(file, text)| (file, text.as_ref()))
     }
 
     /// The original contents of a configuration file, before merging and overrides.
@@ -469,14 +477,15 @@ fn load_found(
     fastgate_base::trace::record_config_load();
     let _span = fastgate_base::trace::span("config_load");
     let unwritten = found.unwritten();
-    let (root, file) = discover::find_with(&options.find, &unwritten, |path, absent| match absent {
-        discover::Absent::Config => {
-            found.files.insert(path.to_owned(), ConfigFile::Optional);
-            found.absent(path);
-        }
-        discover::Absent::Boundary => found.boundaries.push(path.to_owned()),
-    })
-    .map_err(|d| vec![*d])?;
+    let (root, file) =
+        discover::find_with(&options.find, &unwritten, |path, absent| match absent {
+            discover::Absent::Config => {
+                found.files.insert(path.to_owned(), ConfigFile::Optional);
+                found.absent(path);
+            }
+            discover::Absent::Boundary => found.boundaries.push(path.to_owned()),
+        })
+        .map_err(|d| vec![*d])?;
     let user_home = std::env::home_dir();
     let gathered = match form::is_main(&file) {
         true => form::gather(options, (&root, &file), user_home.as_deref(), &mut found),
@@ -574,6 +583,8 @@ pub struct LoadedGlobal {
     pub global: GlobalFile,
     /// The file's tree, which has the place of each key it sets.
     pub tree: Node,
+    /// The normal values that it gives every project, in the words of a project's files.
+    pub base: Node,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -598,8 +609,16 @@ pub fn run_graph(home: &Path) -> RunGraph {
 /// The global config in the home at `home`, with `text` read as its file whatever the disk
 /// holds.
 pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<Diagnostic>> {
+    load_global_given(home, vec![(form::home_file(home), text.to_owned())])
+}
+
+/// The global config in the home at `home`, with each file's text given in place of the disk's.
+pub fn load_global_given(
+    home: &Path,
+    given: Vec<(PathBuf, String)>,
+) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let found = Found {
-        instead: vec![(form::home_file(home), text.to_owned())],
+        instead: given,
         ..Found::default()
     };
     load_global_found(home, found)
@@ -615,13 +634,13 @@ pub(in crate::config) fn load_old_global(home: &Path) -> Result<LoadedGlobal, Ve
 }
 
 fn load_global_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {
-    let (file, layer) = if found.old_form {
+    let (file, layer, base) = if found.old_form {
         let file = home.join(crate::config::keys::global::GLOBAL_FILE);
         let layer = layers::global_layer(&file, MachineRole::Home, &mut found);
-        (file, layer)
+        (file, layer, Node::empty_table())
     } else {
-        let layer = form::read_home(home, MachineRole::Home, &mut found).layers.pop();
-        (form::home_file(home), layer)
+        let mut read = form::read_home(home, MachineRole::Home, &mut found);
+        (form::home_file(home), read.layers.pop(), read.base)
     };
     found.warn_of_limits();
     let mut faults = found.faults;
@@ -646,6 +665,7 @@ fn load_global_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<
             file,
             global,
             tree,
+            base,
             warnings: found.warnings,
         })
     } else {

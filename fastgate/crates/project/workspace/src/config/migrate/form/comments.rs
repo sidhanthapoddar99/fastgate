@@ -40,7 +40,11 @@ impl Comments {
         for (line, comment, alone) in found {
             let comment = comment.trim_start_matches('#');
             let comment = comment.strip_prefix(' ').unwrap_or(comment).trim_end();
-            let into = if alone { &mut lines.alone } else { &mut lines.beside };
+            let into = if alone {
+                &mut lines.alone
+            } else {
+                &mut lines.beside
+            };
             into.insert(line, comment.to_owned());
         }
         let setting = |line: &str| !line.trim().is_empty() && !line.trim().starts_with('#');
@@ -184,7 +188,8 @@ mod tests {
     #[test]
     fn a_comment_goes_with_its_setting_and_the_rest_is_told() {
         let mut comments = Comments::default();
-        let text = "# About the file.\n\n# Above\n# two\na = \"# no\" # beside\n\n# Alone\n\nb = 1\n";
+        let text =
+            "# About the file.\n\n# Above\n# two\na = \"# no\" # beside\n\n# Alone\n\nb = 1\n";
         comments.add(Path::new("a.toml"), text);
         assert_eq!(comments.header(Path::new("a.toml")), ["About the file."]);
         let comment = comments.take(&at(5));

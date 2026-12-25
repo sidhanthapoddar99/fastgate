@@ -5,10 +5,10 @@ mod options;
 mod rust;
 mod suites;
 
+use super::env::{self, Asked};
 use super::lane::{Lane, Usual, trimmed};
 use super::out::{Out, Place, place, placed};
 use super::values::Values;
-use super::env::{self, Asked};
 use super::{Model, recipe};
 use crate::config::de::Sourced;
 use crate::config::form::facts::Globs;
