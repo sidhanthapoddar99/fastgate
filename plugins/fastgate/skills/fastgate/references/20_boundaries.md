@@ -230,7 +230,8 @@ A run over a change, such as `fastgate run --changed main`, takes these:
 3. Everything with `when: always`, when a lockfile or a toolchain file of the main folder changed.
 4. Within a group of Rust or Go tests, only the packages that the change reaches.
 5. For a file of the config: the checks that use the boundary, the recipe or the service in it. For any other file in `.fastgate/`, every check. Those whose settings are still the same answer from their pass.
-6. Every check that was not green when it last ran in this checkout, also after you commit. A check over changed files, such as a linter, takes the files that it was not green over, and no other old ones. A green run of that check, over at least as much, ends this. A check with `when: asked` stays out.
+
+`fastgate gate` also takes every check that was not green when it last ran in this checkout, also after you commit. It asks only for what was red: a group of Rust tests for those packages, and a linter over changed files for those files. A green run over at least as much ends this. A check with `when: asked` stays out. `fastgate run --changed` never takes more for an older failure.
 
 `fastgate plan --explain <path>` says what one path runs, and `fastgate why api.unit --changed main` says why. A file that no check counts runs nothing.
 

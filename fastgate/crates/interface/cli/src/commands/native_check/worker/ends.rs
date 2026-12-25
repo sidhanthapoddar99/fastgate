@@ -21,15 +21,18 @@ pub(super) fn keep<'u>(
     let jobs = pick.jobs(loaded);
     let ends = units.filter_map(|(unit, green)| {
         let job = jobs.iter().find(|job| job.unit.name == unit.name())?;
-        let files = match job.scope {
+        let over = match job.scope {
             Scope::Full => None,
-            Scope::Changed(files) if green => Some(Cow::Borrowed(files)),
-            Scope::Changed(files) => Some(blamed(unit, files)),
+            Scope::Changed(files) => Some(files),
         };
-        (green || !owned::stopping()).then_some(End {
-            check: &job.unit.name,
-            green,
-            files,
+        let check = &job.unit.name;
+        if green {
+            return Some(End::green(check, over.map(Cow::Borrowed)));
+        }
+        (!owned::stopping()).then(|| End {
+            check,
+            over: over.map(Cow::Borrowed),
+            left: over.map(|files| blamed(unit, files)),
         })
     });
     let ends: Vec<_> = ends.collect();

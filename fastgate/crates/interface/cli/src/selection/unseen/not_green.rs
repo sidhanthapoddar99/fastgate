@@ -2,31 +2,54 @@
 
 use super::Found;
 use fastgate_cache::ordinary::Results;
+use fastgate_cache::ordinary::not_green::NotGreen;
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::Unseen;
+use fastgate_workspace::select::{Rung, Unseen};
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Each target whose last end in this checkout was not green. One that was asked over some files
-/// alone is found once for each of them that is still there.
-pub(super) fn found(loaded: &Loaded, store: Option<&Results>) -> Vec<Found> {
-    let targets = loaded.config.model.targets.keys();
-    let found = targets.filter_map(|target| {
-        let known = store?.not_green(&loaded.root, target)?;
-        let by = Unseen::NotGreen {
-            since_ms: known.since_ms,
+/// The checks whose last end in this checkout was not green.
+#[derive(Default)]
+pub(super) struct Known {
+    /// A linter that was asked over some files alone is here once for each of them that is still
+    /// there.
+    pub(super) found: Vec<Found>,
+    /// The packages that a Rust target was not green in, where that is known.
+    pub(super) packages: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Known {
+    pub(super) fn read(loaded: &Loaded, store: &Results) -> Self {
+        let model = &loaded.config.model;
+        let over_files = |name: &str| {
+            let target = model.targets.get(name);
+            target.is_some_and(|it| it.rung != Rung::Test)
         };
-        let one = |path| Found {
-            target: target.clone(),
-            path,
-            by,
-            kept_by: None,
-        };
-        let there = |file: &String| loaded.root.join(file).exists();
-        Some(match known.files {
-            None => vec![one(None)],
-            Some(files) => (files.into_iter().filter(there))
-                .map(|file| one(Some(file)))
-                .collect(),
-        })
-    });
-    found.flatten().collect()
+        let parts = model.parts.values().flatten();
+        let checks: BTreeSet<_> = model.targets.keys().chain(parts).collect();
+        let mut all = Self::default();
+        for check in checks {
+            let Some(NotGreen { since_ms, parts }) = store.not_green(&loaded.root, check) else {
+                continue;
+            };
+            let one = |path| Found {
+                target: check.clone(),
+                path,
+                by: Unseen::NotGreen { since_ms },
+                kept_by: None,
+            };
+            let there = |file: &String| loaded.root.join(file).exists();
+            match parts {
+                Some(files) if over_files(check) => {
+                    let files = files.into_iter().filter(there);
+                    all.found.extend(files.map(|file| one(Some(file))));
+                }
+                parts => {
+                    all.found.push(one(None));
+                    all.packages
+                        .extend(parts.map(|parts| (check.clone(), parts)));
+                }
+            }
+        }
+        all
+    }
 }

@@ -39,7 +39,7 @@ impl Work<'_> {
             return Vec::new();
         }
         let lost = left.leaves.iter();
-        let lost = lost.map(|leaf| (leaf.clone(), TargetStatus::Failed));
+        let lost = lost.map(|leaf| (leaf.clone(), TargetStatus::Failed.into()));
         self.keep_ends(home, &lost.collect());
         let folder = home.project_dir(Area::Logs, self.project).ok();
         let folder = folder.map(|(runs, _)| runs.join(self.run_id));

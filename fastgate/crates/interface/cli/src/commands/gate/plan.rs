@@ -208,7 +208,8 @@ impl Inputs {
     }
 
     fn sight(&self) -> Sight<'_> {
-        Sight::Save(self.seen.as_ref())
+        let first = self.seen.as_ref();
+        first.map_or(Sight::Gate, |seen| Sight::Save(Some(seen)))
     }
 
     fn place(&self) -> (&Loaded, &Repo, Sight<'_>) {

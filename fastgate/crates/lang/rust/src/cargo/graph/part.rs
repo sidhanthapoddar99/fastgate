@@ -149,6 +149,25 @@ impl Graph {
         Scoped { scope, reasons }
     }
 
+    /// The packages of the `known` scope and those that `names` names, as Cargo calls them. `None`,
+    /// which is the whole target, when it does not select one of them.
+    pub(in crate::cargo) fn scope_with_packages(
+        &self,
+        target: Selects<'_>,
+        known: Option<&RustScope>,
+        names: &BTreeSet<String>,
+    ) -> Option<RustScope> {
+        let members = self.members(target)?;
+        let all: BTreeSet<_> = members.iter().map(|it| it.package.name.as_str()).collect();
+        if !names.iter().all(|name| all.contains(name.as_str())) {
+            return None;
+        }
+        let known = known.map_or(&[][..], RustScope::packages);
+        part(target, &members, |member| {
+            names.contains(&member.package.name) || known.iter().any(|spec| spec == member.spec)
+        })
+    }
+
     /// Each package that the target selects. `None` when only Cargo can say which they are.
     fn members<'g>(&'g self, target: Selects<'g>) -> Option<Vec<Member<'g>>> {
         let member = |package: &'g Package, spec: &'g str| {

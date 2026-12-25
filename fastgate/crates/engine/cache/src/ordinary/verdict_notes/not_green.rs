@@ -5,8 +5,9 @@
 //! repaired. So each end that is not green leaves a file here, and only a green end takes it away.
 //! What was seen in a checkout can only add to a selection: no file here lets a check rest.
 //!
-//! A check can go over the changed files alone, such as a linter. Its file names those that it was
-//! not green over, because the whole check can find what nobody asked it for before.
+//! A check can go over parts alone: a linter over the changed files, and a Rust target over the
+//! packages that a change reaches. Its file here names the parts that were not green, so a red one is
+//! over when these are green, and it costs no more than these.
 
 use super::super::{Results, Stored, read};
 use super::counted::checkout;
@@ -29,31 +30,43 @@ const NOT_GREEN: &str = "not-green-";
 pub struct NotGreen {
     /// When the first of its ends since the last green one was, in milliseconds since 1970.
     pub since_ms: i64,
-    /// The files that it was not green over, or `None` for the whole check.
-    pub files: Option<BTreeSet<String>>,
+    /// The files or packages that were not green, or `None` for the whole check.
+    pub parts: Option<BTreeSet<String>>,
 }
 
 /// How a check ended in a checkout.
 #[derive(Debug)]
 pub struct End<'a> {
     pub check: &'a str,
-    pub green: bool,
-    /// The files that a green check went over, or that another one was not green over. `None` for the
-    /// whole check. A green end that proves less than that is no end to tell.
-    pub files: Option<Cow<'a, BTreeSet<String>>>,
+    /// The parts that this end speaks for, or `None` for the whole check.
+    pub over: Option<Cow<'a, BTreeSet<String>>>,
+    /// Those that were not green, or `None` for all that it speaks for.
+    pub left: Option<Cow<'a, BTreeSet<String>>>,
+}
+
+impl<'a> End<'a> {
+    /// The end of a check that was green over all of `over`.
+    pub fn green(check: &'a str, over: Option<Cow<'a, BTreeSet<String>>>) -> Self {
+        let left = Some(Cow::Owned(BTreeSet::new()));
+        Self { check, over, left }
+    }
+
+    fn is_green(&self) -> bool {
+        self.left.as_ref().is_some_and(|left| left.is_empty())
+    }
 }
 
 /// Keeps the `ends` of a command in the checkout at `root`. Where nothing can be written, the passes
 /// that a red end should have ended cannot be ended either, and the run tells of that.
 pub fn keep((home, project): (&Home, &ProjectId), root: &Path, ends: &[End<'_>]) {
     let store = match Results::open_read_only(home, project) {
-        Err(_) if ends.iter().any(|end| !end.green) => Results::open_verdict(home, project),
+        Err(_) if ends.iter().any(|end| !end.is_green()) => Results::open_verdict(home, project),
         store => store,
     };
     let Ok(store) = store else { return };
     let mut told = ends
         .iter()
-        .filter(|end| !end.green || store.not_green_path(root, end.check).exists())
+        .filter(|end| !end.is_green() || store.not_green_path(root, end.check).exists())
         .peekable();
     if told.peek().is_none() {
         return;
@@ -75,7 +88,7 @@ impl Results {
             Stored::Kept(known) => Some(known),
             Stored::Unreadable => Some(NotGreen {
                 since_ms: written_ms(&path).unwrap_or_default(),
-                files: None,
+                parts: None,
             }),
         }
     }
@@ -83,11 +96,7 @@ impl Results {
     fn keep_end(&self, root: &Path, end: &End<'_>, now_ms: i64) -> io::Result<()> {
         let path = self.not_green_path(root, end.check);
         let known = self.not_green(root, end.check);
-        let left = match end.green {
-            true => known.and_then(|known| known.after(end.files.as_deref())),
-            false => Some(NotGreen::with(known, end.files.as_deref(), now_ms)),
-        };
-        match left {
+        match NotGreen::after(known, end, now_ms) {
             Some(left) => super::write_ordinary(&path, &serde_json::to_vec(&left)?),
             None => match fs::remove_file(path) {
                 Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
@@ -104,33 +113,19 @@ impl Results {
 }
 
 impl NotGreen {
-    /// What is known after one more end that is not green, over `files`.
-    fn with(known: Option<Self>, files: Option<&BTreeSet<String>>, now_ms: i64) -> Self {
-        let Some(known) = known else {
-            return Self {
-                since_ms: now_ms,
-                files: files.cloned(),
-            };
+    /// What is known after one more `end`: what was `known` of the parts that it does not speak for,
+    /// and those that it left.
+    fn after(known: Option<Self>, end: &End<'_>, now_ms: i64) -> Option<Self> {
+        let since_ms = known.as_ref().map_or(now_ms, |known| known.since_ms);
+        let left = end.left.as_deref().or(end.over.as_deref());
+        let parts = match (known.map(|known| known.parts), end.over.as_deref()) {
+            // One that was not green at all is not over with some of its parts.
+            (Some(None), Some(_)) => None,
+            (Some(Some(known)), Some(over)) => left.map(|left| &(&known - over) | left),
+            (_, None) | (None, _) => left.cloned(),
         };
-        let both = known.files.zip(files);
-        Self {
-            files: both.map(|(older, files)| &older | files),
-            ..known
-        }
-    }
-
-    /// What is left after a green end over `files`.
-    fn after(self, files: Option<&BTreeSet<String>>) -> Option<Self> {
-        let green = files?;
-        let Some(own) = &self.files else {
-            return Some(self);
-        };
-        let left = own - green;
-        let files = Some(left).filter(|left| !left.is_empty())?;
-        Some(Self {
-            files: Some(files),
-            ..self
-        })
+        let green = parts.as_ref().is_some_and(BTreeSet::is_empty);
+        (!green).then_some(Self { since_ms, parts })
     }
 }
 

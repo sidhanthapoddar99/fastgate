@@ -45,7 +45,11 @@ fn some(names: &[&str]) -> Vec<String> {
 
 #[test]
 fn a_red_check_stays_asked_until_it_is_green() {
-    for (reuse, more) in [("", &[][..]), ("reuse: false, ", &[]), ("", &["--no-cache"])] {
+    for (reuse, more) in [
+        ("", &[][..]),
+        ("reuse: false, ", &[]),
+        ("", &["--no-cache"]),
+    ] {
         let project = project(reuse);
         project.write("b/t.sh", "exit 1\n");
         let mut words = vec!["run", "b.t"];
@@ -85,10 +89,13 @@ fn a_gate_says_that_a_failure_is_older_than_its_change() {
     let line = "b.t is an older failure: not green in this checkout since 20";
     assert!(text.contains(line), "{text}");
     let (plan, _) = project.ask(&["plan", "--changed", "HEAD"]);
-    let targets = plan["targets"].as_array().expect("targets");
-    let asked = targets.iter().find(|target| target["name"] == "b.t");
-    let reasons = &asked.expect("asked")["reasons"];
-    assert_eq!(reasons[0]["kind"], "not-green", "{plan:#}");
+    let targets = plan["targets"].as_array().expect("targets").iter();
+    let names: Vec<_> = targets.map(|target| &target["name"]).collect();
+    assert_eq!(
+        names,
+        ["a.t"],
+        "a run of the changes asks for no older failure"
+    );
 }
 
 /// The exit of a gate, the files that its linter names, and its older failures.

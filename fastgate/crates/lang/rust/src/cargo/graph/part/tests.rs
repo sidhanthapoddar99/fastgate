@@ -99,3 +99,36 @@ fn a_change_cuts_the_list_down_to_what_cargo_builds_with_it() {
         assert_eq!(found.as_deref(), runs, "{packages:?} after {changed:?}");
     }
 }
+
+/// The packages that were not green run beside what the change reaches, and alone without one.
+#[test]
+fn what_was_not_green_joins_what_the_change_reaches() {
+    let whole = |packages: &[&str], known: Option<&[&str]>, names: &[&str]| {
+        let own = |names: &[&str]| -> Vec<String> { names.iter().map(|&it| it.into()).collect() };
+        let packages = own(packages);
+        let target = Selects {
+            manifest: &manifest(),
+            packages: &packages,
+            counts: &|_| false,
+        };
+        let known = known.map(|known| RustScope::Packages(own(known)));
+        let names = own(names).into_iter().collect();
+        let scope = graph(&[]).scope_with_packages(target, known.as_ref(), &names)?;
+        Some(scope.packages().join(" "))
+    };
+    let all = &["low", "high", "apart"][..];
+    for (packages, known, names, runs) in [
+        (all, None, &["high"][..], Some("high")),
+        (all, Some(&["low"][..]), &["high"], Some("low high")),
+        (all, Some(&["high"]), &["high"], Some("high")),
+        (all, Some(&["low", "apart"]), &["high"], None),
+        // Nobody can say what a package that is gone was red for.
+        (all, Some(&["low"]), &["gone"], None),
+        (&["low@0.1.0", "high"], None, &["low"], Some("low@0.1.0")),
+        (&[], None, &["apart"], Some("apart")),
+        (&[], None, &["low"], None),
+    ] {
+        let ran = whole(packages, known, names);
+        assert_eq!(ran.as_deref(), runs, "{packages:?} {known:?} {names:?}");
+    }
+}
