@@ -87,6 +87,10 @@ fn a_command_that_names_a_file_of_a_recipe_must_name_the_recipe() {
         assert_eq!(exit, 3, "{name}: {report:#}");
         assert!(report.to_string().contains(LINE), "{name}: {report:#}");
     }
+    // Side by side they get their files from one look of the run.
+    let (report, exit) = project.ask(&[&["run"][..], &FORGETS].concat());
+    let told = report.to_string().matches("which the recipe `gen` makes").count();
+    assert!(exit == 3 && told >= FORGETS.len(), "{told}: {report:#}");
     assert_eq!(project.noted(), [""; 0]);
     assert_eq!(run("api.other").1, 0);
     project.write(

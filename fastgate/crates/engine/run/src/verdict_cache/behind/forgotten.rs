@@ -16,7 +16,6 @@ use fastgate_diag::codes::{config::BAD_VALUE, run::CANNOT_START};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
 
 /// An error for each `custom` that forgets a recipe.
 pub fn check_recipes(loaded: &Loaded) -> Vec<Diagnostic> {
@@ -33,13 +32,11 @@ pub fn check_recipes(loaded: &Loaded) -> Vec<Diagnostic> {
 impl Run<'_> {
     /// Why `target` must not start, although nothing that it waits for failed.
     pub(crate) fn forgotten(&self, target: &str) -> Option<Diagnostic> {
-        if !can_forget(self.loaded, target) {
+        if self.read.contains(target) || !can_forget(self.loaded, target) {
             return None;
         }
-        let look = match &self.files {
-            Some(files) => Look::of_files(self.loaded, Arc::clone(files)),
-            None => look(self.loaded).ok()?,
-        };
+        // The files of this run can be only those that its own targets count.
+        let look = look(self.loaded).ok()?;
         let why = looked(self.loaded, &look, target, &environment())?;
         Some(Diagnostic::error(&CANNOT_START, why))
     }
