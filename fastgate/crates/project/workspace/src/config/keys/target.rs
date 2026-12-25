@@ -330,6 +330,10 @@ definitions! {
     /// Steps, by name, that run before this target, once per run.
     #[serde(default)]
     pub needs: Vec<Sourced<String>>,
+    /// The blocks of recipes whose files it reads, by their full names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub recipes: Vec<Sourced<String>>,
     /// Which runs include this target.
     #[serde(default)]
     pub selection: Selection,

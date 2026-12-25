@@ -13,6 +13,7 @@ pub mod build;
 pub mod catalogue;
 pub mod de;
 pub mod edit;
+pub mod form;
 pub mod keys;
 pub mod load;
 pub mod migrate;

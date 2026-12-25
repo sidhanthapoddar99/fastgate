@@ -79,6 +79,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 faults.extend(super::database::layer_faults(node, name));
             }
             "step" => each_entry::<StepDef>(node, name, &sink),
+            "recipe" => each_entry::<crate::config::keys::recipe::BlockDef>(node, name, &sink),
             _ => tool_section(name, node, &sink, &mut faults),
         }
     }
