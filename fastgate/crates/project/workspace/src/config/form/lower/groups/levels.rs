@@ -5,9 +5,7 @@ use crate::config::form::keys::words::Reuse;
 use crate::config::form::lower::Model;
 use crate::config::form::lower::out::{Out, place};
 
-pub(crate) fn first<T, const N: usize>(
-    values: [&Option<Sourced<T>>; N],
-) -> Option<&Sourced<T>> {
+pub(crate) fn first<T, const N: usize>(values: [&Option<Sourced<T>>; N]) -> Option<&Sourced<T>> {
     values.into_iter().find_map(Option::as_ref)
 }
 

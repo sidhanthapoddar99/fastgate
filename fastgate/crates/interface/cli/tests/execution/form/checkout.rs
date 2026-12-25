@@ -7,7 +7,8 @@ const TOOLS: &str = "paths: [tools/**]\ncustom:\n  one:\n    type: test\n    rea
      args: { AT: '{project}/data/a' }\n    \
      run: [sh, tools/note.sh, '-I{project}/x', '{AT}']\n";
 /// The folder of Git is one for all worktrees, and no text here names it.
-const NOTE: &str = "echo \"$1 $2\" >> \"$(git rev-parse --git-common-dir)/notes/log\"\ncat \"$2\"\n";
+const NOTE: &str =
+    "echo \"$1 $2\" >> \"$(git rev-parse --git-common-dir)/notes/log\"\ncat \"$2\"\n";
 
 #[test]
 fn a_command_gets_the_path_of_its_checkout_and_two_worktrees_share_the_pass() {
@@ -20,7 +21,10 @@ fn a_command_gets_the_path_of_its_checkout_and_two_worktrees_share_the_pass() {
     let trees = tempfile::tempdir().expect("a folder");
     let tree = trees.path().join("tree");
     let path = tree.to_str().expect("a plain path");
-    crate::common::git(project.root(), &["worktree", "add", "-q", "--detach", path, "HEAD"]);
+    crate::common::git(
+        project.root(),
+        &["worktree", "add", "-q", "--detach", path, "HEAD"],
+    );
     // What the command notes of a run at `root`.
     let ran = |root: &Path, words: &[&str]| {
         let mut command = project.sample.kept_command();
@@ -35,7 +39,11 @@ fn a_command_gets_the_path_of_its_checkout_and_two_worktrees_share_the_pass() {
         vec![format!("-I{root}/x {root}/data/a")]
     };
     assert_eq!(ran(project.root(), &["run"]), told(project.root()));
-    assert_eq!(ran(&tree, &["run"]), Vec::<String>::new(), "the pass counts in both");
+    assert_eq!(
+        ran(&tree, &["run"]),
+        Vec::<String>::new(),
+        "the pass counts in both"
+    );
     assert_eq!(ran(&tree, &["run", "--no-cache"]), told(&tree));
     // A file that a word names counts, though no boundary has it.
     std::fs::write(tree.join("data/a"), "b").expect("written");

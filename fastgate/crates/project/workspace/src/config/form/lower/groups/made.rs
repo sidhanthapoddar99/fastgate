@@ -34,7 +34,10 @@ impl<'a> Made<'a> {
         let globs = blocks.values().flat_map(|block| &block.writes);
         let bases = globs.flat_map(|glob| Globs::new(std::iter::once(glob.value.as_str())).bases);
         Self {
-            written: bases.map(|base| base.path).filter(|path| !path.is_empty()).collect(),
+            written: bases
+                .map(|base| base.path)
+                .filter(|path| !path.is_empty())
+                .collect(),
             silent: blocks.values().any(|block| block.writes.is_empty()),
             facts: model.facts,
             own: &lane.globs,

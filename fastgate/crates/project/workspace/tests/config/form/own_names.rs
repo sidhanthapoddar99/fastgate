@@ -12,7 +12,11 @@ fn handed(language: &str, settings: (&str, &str), list: &str, files: &[&str]) ->
     );
     let mut all: Vec<(&str, &str)> = files.iter().map(|file| (*file, "")).collect();
     let package = r#"{ "devDependencies": { "TOOL": "1" } }"#;
-    let tool = if settings.0.contains("jest") { "jest" } else { "vitest" };
+    let tool = if settings.0.contains("jest") {
+        "jest"
+    } else {
+        "vitest"
+    };
     let package = package.replace("TOOL", tool);
     if language != "python" {
         all.push(("package.json", &package));
@@ -33,7 +37,12 @@ const LEAVES_OUT: &str = "[a/**, \"!a/made/**\"]";
 
 #[test]
 fn pytests_own_names_are_tests() {
-    let files = ["a/check_b.py", "a/test_a.py", "a/sub/code.py", "a/made/check_c.py"];
+    let files = [
+        "a/check_b.py",
+        "a/test_a.py",
+        "a/sub/code.py",
+        "a/made/check_c.py",
+    ];
     let ini = "[pytest]\n# names\npython_files =\n    check_*.py\n    *_spec.py\naddopts = -q\n";
     let toml = "[tool.pytest.ini_options]\npython_files = [\"check_*.py\", \"test_*.py\"]\n";
     let word = "[tool.pytest.ini_options]\npython_files = \"a/s*.py\"\n";
@@ -41,22 +50,45 @@ fn pytests_own_names_are_tests() {
         (("pytest.ini", ini), "a/check_b.py"),
         (("pyproject.toml", toml), "a/check_b.py a/test_a.py"),
         (("pyproject.toml", word), "a/sub/code.py"),
-        (("setup.cfg", "[tool:pytest]\npython_files: check_*.py\n"), "a/check_b.py"),
-        (("tox.ini", "[tox]\npython_files = check_*.py\n"), "a/test_a.py"),
+        (
+            ("setup.cfg", "[tool:pytest]\npython_files: check_*.py\n"),
+            "a/check_b.py",
+        ),
+        (
+            ("tox.ini", "[tox]\npython_files = check_*.py\n"),
+            "a/test_a.py",
+        ),
         (
             ("a/pytest.ini", "[pytest]\naddopts = --doctest-modules\n"),
             "check_b.py sub/code.py test_a.py",
         ),
     ] {
-        assert_eq!(handed("python", settings, LEAVES_OUT, &files), expected, "{settings:?}");
+        assert_eq!(
+            handed("python", settings, LEAVES_OUT, &files),
+            expected,
+            "{settings:?}"
+        );
     }
-    let own = handed("python", ("pytest.ini", ini), "[a/**, b/**]", &["a/check_b.py", "b/c.py"]);
-    assert_eq!(own, "a", "a folder with tests of these names alone is one with tests");
+    let own = handed(
+        "python",
+        ("pytest.ini", ini),
+        "[a/**, b/**]",
+        &["a/check_b.py", "b/c.py"],
+    );
+    assert_eq!(
+        own, "a",
+        "a folder with tests of these names alone is one with tests"
+    );
 }
 
 #[test]
 fn the_own_names_of_vitest_and_jest_are_tests() {
-    let files = ["a/b.check.mjs", "a/a.test.mjs", "a/code.mjs", "a/made/c.check.mjs"];
+    let files = [
+        "a/b.check.mjs",
+        "a/a.test.mjs",
+        "a/code.mjs",
+        "a/made/c.check.mjs",
+    ];
     let both = "a/a.test.mjs a/b.check.mjs";
     let vitest = |test: &str| format!("export default defineConfig({{ test: {{ {test} }} }})\n");
     let list = vitest("include: ['**/*.check.?(c|m)js'], // 'x'\n globals: true");
@@ -78,7 +110,10 @@ fn the_own_names_of_vitest_and_jest_are_tests() {
         ("jest.config.js", regex, "Write `testMatch` there"),
     ] {
         let fault = handed("javascript", (file, text), LEAVES_OUT, &files);
-        assert!(fault.contains("a.yaml:2") && fault.contains(says), "{fault}");
+        assert!(
+            fault.contains("a.yaml:2") && fault.contains(says),
+            "{fault}"
+        );
         assert_eq!(handed("javascript", (file, text), "[a/**]", &files), "a");
     }
 }
@@ -88,7 +123,12 @@ fn the_own_names_of_vitest_and_jest_are_tests() {
 fn a_group_gets_the_files_that_its_own_glob_names() {
     let text = "language: python\npaths: [a/**]\nlint: false\nformat: false\ntypecheck: false\n\
                 test: { unit: { files: [a/check_*.py, \"a/sub/*.py\"] } }\n";
-    let files = ["a/check_b.py", "a/other.py", "a/sub/code.py", "a/sub/test_c.py"];
+    let files = [
+        "a/check_b.py",
+        "a/other.py",
+        "a/sub/code.py",
+        "a/sub/test_c.py",
+    ];
     let mut all: Vec<(&str, &str)> = files.iter().map(|file| (*file, "")).collect();
     all.extend([("pytest.ini", ""), (".fastgate/boundaries/a.yaml", text)]);
     let loaded = Project::new(&all).loaded();

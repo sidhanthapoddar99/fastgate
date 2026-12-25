@@ -7,7 +7,9 @@ const PYTEST: &str = "def test_total():\n    assert False\n";
 
 /// A boundary `shop` with `more` lines, beside these files.
 fn project(language: &str, more: &str, files: &[(&str, &str)]) -> Project {
-    let text = format!("language: {language}\npaths: [shop/**]\nlint: false\nformat: false\ntypecheck: false\n{more}");
+    let text = format!(
+        "language: {language}\npaths: [shop/**]\nlint: false\nformat: false\ntypecheck: false\n{more}"
+    );
     let boundary = [(".fastgate/boundaries/shop.yaml", text.as_str())];
     Project::new(&[files, &boundary].concat())
 }
@@ -21,7 +23,11 @@ fn a_python_test_has_its_group_wherever_the_project_names_pytest() {
             ("shop/pyproject.toml", "[project]\nname = \"shop\"\n"),
             (test, PYTEST),
         ];
-        assert_eq!(names(&project("python", "", &files).loaded()), ["shop.unit"], "{test}");
+        assert_eq!(
+            names(&project("python", "", &files).loaded()),
+            ["shop.unit"],
+            "{test}"
+        );
     }
     let without = project("python", "", &[("shop/shop.py", "")]);
     assert!(names(&without.loaded()).is_empty());
@@ -30,9 +36,21 @@ fn a_python_test_has_its_group_wherever_the_project_names_pytest() {
 #[test]
 fn a_test_without_a_known_tool_is_a_fault_with_the_line_to_write() {
     for (language, file, says) in [
-        ("typescript", "shop/a.test.ts", "`tools: { test: vitest }` in `.fastgate/languages/typescript.yaml`"),
-        ("javascript", "shop/__tests__/a.js", "`.fastgate/languages/javascript.yaml`"),
-        ("rust", "shop/src/lib.rs", "Add the package's `Cargo.toml` to `paths`"),
+        (
+            "typescript",
+            "shop/a.test.ts",
+            "`tools: { test: vitest }` in `.fastgate/languages/typescript.yaml`",
+        ),
+        (
+            "javascript",
+            "shop/__tests__/a.js",
+            "`.fastgate/languages/javascript.yaml`",
+        ),
+        (
+            "rust",
+            "shop/src/lib.rs",
+            "Add the package's `Cargo.toml` to `paths`",
+        ),
     ] {
         let files = [("shop/package.json", "{}"), (file, "")];
         let faults = project(language, "", &files).faults();
@@ -42,7 +60,11 @@ fn a_test_without_a_known_tool_is_a_fault_with_the_line_to_write() {
         }
         assert!(names(&project(language, "test: false\n", &files).loaded()).is_empty());
     }
-    let none = project("typescript", "", &[("shop/package.json", "{}"), ("shop/a.ts", "")]);
+    let none = project(
+        "typescript",
+        "",
+        &[("shop/package.json", "{}"), ("shop/a.ts", "")],
+    );
     assert!(names(&none.loaded()).is_empty());
 }
 
@@ -50,9 +72,14 @@ fn a_test_without_a_known_tool_is_a_fault_with_the_line_to_write() {
 #[test]
 fn a_test_in_none_of_the_projects_is_a_fault() {
     let project = |more: &str| {
-        let shop = format!("language: typescript\npaths: [shop/**, loose/**]\nlint: false\nformat: false\ntypecheck: false\n{more}");
+        let shop = format!(
+            "language: typescript\npaths: [shop/**, loose/**]\nlint: false\nformat: false\ntypecheck: false\n{more}"
+        );
         Project::new(&[
-            ("shop/package.json", r#"{ "devDependencies": { "vitest": "3.0.0" } }"#),
+            (
+                "shop/package.json",
+                r#"{ "devDependencies": { "vitest": "3.0.0" } }"#,
+            ),
             ("shop/a.test.ts", ""),
             ("loose/b.test.ts", ""),
             (".fastgate/boundaries/shop.yaml", &shop),
@@ -60,7 +87,10 @@ fn a_test_in_none_of_the_projects_is_a_fault() {
     };
     let faults = project("").faults();
     assert_eq!(faults.len(), 1, "{faults:?}");
-    for says in ["`loose/b.test.ts`", "Name the folder where it runs in `root`, beside `shop`"] {
+    for says in [
+        "`loose/b.test.ts`",
+        "Name the folder where it runs in `root`, beside `shop`",
+    ] {
         assert!(faults[0].contains(says), "{says}: {faults:?}");
     }
     let tool = "root: [shop, loose]\n";
@@ -72,19 +102,33 @@ fn a_test_in_none_of_the_projects_is_a_fault() {
 #[test]
 fn tests_that_something_else_runs_need_no_word() {
     let own = "custom:\n  all: { type: test, run: [make, test], reads: [] }\n";
-    for (language, test) in [("python", "shop/test_a.py"), ("typescript", "shop/a.test.ts")] {
+    for (language, test) in [
+        ("python", "shop/test_a.py"),
+        ("typescript", "shop/a.test.ts"),
+    ] {
         let files = [(test, ""), ("shop/b.ts", "")];
-        assert_eq!(names(&project(language, own, &files).loaded()), ["shop.all"], "{language}");
+        assert_eq!(
+            names(&project(language, own, &files).loaded()),
+            ["shop.all"],
+            "{language}"
+        );
 
         let lint = "custom:\n  all: { type: lint, run: [make, lint] }\n";
         let told = project(language, lint, &files).load();
         assert_eq!(told.is_ok(), language == "python", "a lint runs no test");
 
-        let tool = if language == "python" { "" } else { ", tool: vitest" };
+        let tool = if language == "python" {
+            ""
+        } else {
+            ", tool: vitest"
+        };
         for (files, runs) in [
             (String::new(), true),
             (format!(", files: [{test}]"), true),
-            (", files: [whole/x.test.ts, whole/test_x.py]".to_owned(), false),
+            (
+                ", files: [whole/x.test.ts, whole/test_x.py]".to_owned(),
+                false,
+            ),
         ] {
             let whole = format!(
                 "language: {language}\npaths: [\"**\"]\nlint: false\nformat: false\n\

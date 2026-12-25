@@ -3,7 +3,8 @@
 
 use super::*;
 
-const SKIPS: &str = "- check: api.unit\n  case: api tests::slow\n  reason: down\n  until: 2099-01-01\n";
+const SKIPS: &str =
+    "- check: api.unit\n  case: api tests::slow\n  reason: down\n  until: 2099-01-01\n";
 
 fn place() -> Place {
     Place::new()
@@ -19,12 +20,19 @@ fn every_other_file_is_listed_once_with_its_role_and_keys() {
     let place = place();
     let read = place.read();
     let listed = read.sources.iter().map(|source| {
-        let file = source.file.strip_prefix(place.root.parent().expect("a folder"));
+        let file = source
+            .file
+            .strip_prefix(place.root.parent().expect("a folder"));
         let file = file.expect("inside").display().to_string();
         (source.layer, file, source.role, source.keys.join(" "))
     });
     let want = [
-        (Layer::Global, "home/languages/rust.yaml", "language", "languages.rust.share-builds"),
+        (
+            Layer::Global,
+            "home/languages/rust.yaml",
+            "language",
+            "languages.rust.share-builds",
+        ),
         (
             Layer::Project,
             "project/.fastgate/boundaries/api.yaml",
@@ -38,7 +46,12 @@ fn every_other_file_is_listed_once_with_its_role_and_keys() {
             "language",
             "languages.rust.build-type",
         ),
-        (Layer::Project, "project/.fastgate/skip.yaml", "skip list", "skip"),
+        (
+            Layer::Project,
+            "project/.fastgate/skip.yaml",
+            "skip list",
+            "skip",
+        ),
         (Layer::Project, "project/.fastignore", "ignore list", ""),
         (
             Layer::Local,
@@ -47,9 +60,8 @@ fn every_other_file_is_listed_once_with_its_role_and_keys() {
             "api.limit",
         ),
     ];
-    let want = want.map(|(layer, file, role, keys)| {
-        (layer, file.to_owned(), role, keys.to_owned())
-    });
+    let want =
+        want.map(|(layer, file, role, keys)| (layer, file.to_owned(), role, keys.to_owned()));
     assert_eq!(listed.collect::<Vec<_>>(), want);
 }
 
@@ -61,7 +73,10 @@ fn only_a_config_file_can_be_read() {
     assert_eq!(read(".fastgate/skip.yaml").as_deref(), Ok(SKIPS));
     assert_eq!(read(LOCAL).as_deref(), Ok(""), "it is not there yet");
     let refused = read("src/secret.txt").expect_err("not a config file");
-    assert!(refused.contains("is not one of this project's config files"), "{refused}");
+    assert!(
+        refused.contains("is not one of this project's config files"),
+        "{refused}"
+    );
 }
 
 /// A config that does not load is the one that a person needs to see.

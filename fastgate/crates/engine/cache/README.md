@@ -21,7 +21,7 @@ A verdict key holds the target triple the crate was built for, which `build.rs` 
 
 - `fastgate-base`, for the regular-file reads, atomic writes, file locks, hex, the credential-path check and the `PATH` lookup of a check's tools.
 - `fastgate-graph`, for the file format of a run graph.
-- `fastgate-workspace`, for the selection model that maps a unit to its paths, the Git file list and ignore rules, and the `[cache]` config section.
+- `fastgate-workspace`, for the selection model that maps a unit to its paths, the Git file list and ignore rules, and the config's keys for reuse.
 - `fastgate-store`, for the cache home, the project ID and the folders each project's passes and runs live in.
 - `sha2` for the input and key digests, and `sha1` for the Git blob ID of a file's bytes.
 - `serde` and `serde_json`, because a pass record and a disable reason are JSON files.

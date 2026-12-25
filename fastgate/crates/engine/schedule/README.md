@@ -12,7 +12,7 @@ Holds the queue's scheduling rules as pure functions over data: the ticket and l
 | `claim` | `uncovered` and `ClaimError`: the slots and locks a nested claim asks for that its enclosing run does not hold |
 | `reason` | `reason_text`: why a run waits, in the one line every command and view shows |
 
-`Ask`, `Budget`, `Cap`, `Class`, `Limits`, `Machine`, `Priority`, `Slot`, `connection_pool`, `POOL_PREFIX`, `Request` and `Wait` are also at the crate root. The `test-defaults` feature adds `Limits::test_defaults`, the limits an empty `[reserve]` gives, for the tests of crates that build a queue without a config.
+`Ask`, `Budget`, `Cap`, `Class`, `Limits`, `Machine`, `Priority`, `Slot`, `connection_pool`, `POOL_PREFIX`, `Request` and `Wait` are also at the crate root. The `test-defaults` feature adds `Limits::test_defaults`, the limits an empty `reserve` gives, for the tests of crates that build a queue without a config.
 
 ## Depends on
 

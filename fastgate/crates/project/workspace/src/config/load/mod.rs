@@ -438,10 +438,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
 
 /// A command may need to restart with its selected environment. Resolve those
 /// settings before asking Git, so only the final process asks about the index.
-pub fn after_environment(
-    options: &LoadOptions,
-    enter: Enter,
-) -> Result<Loaded, Vec<Diagnostic>> {
+pub fn after_environment(options: &LoadOptions, enter: Enter) -> Result<Loaded, Vec<Diagnostic>> {
     load_found(options, Found::default(), enter)
 }
 

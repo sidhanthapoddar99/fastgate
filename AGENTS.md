@@ -34,7 +34,7 @@ These bind every agent on every change.
 - Run focused tests for what you change. Run the full ladder when the lead asks for it.
 - A change that adds or changes a config key, a command, a flag or a behaviour users configure also updates the agent skill, `plugins/fastgate/skills/fastgate/`, in the same change: when to use it, a filled example and its traps. Raise the `version` of both plugin manifests past the one on `main` then, because the skill is how agents learn fastgate and a stale page teaches them a wrong config. The test `commands::skill_names` fails when a schema key or a top-level command is missing from the skill's references, but it checks names only, so the rest is on you.
 - Leave `fastgate/VERSION` alone on a working branch, because only a release commit raises it. `fastgate merge <branch>` lands a branch on main: it merges main in, gates the merged tree and moves main, and sets no version. Merge only when the maintainer authorizes the merge.
-- Raise `OLDEST_CONFIG` in `fastgate/crates/project/workspace/src/config/load/versions.rs` to the release that ships a change that stops reading an old config layout or key, in that change, because a config written for an older release then stops with one FG2060 and the migrate hint instead of an error per key. The release commit sets this repo's own `[general] min-version` in `fastgate.toml` to at least the new release's `OLDEST_CONFIG` when the one there is lower or missing, after the last `fastgate run` on the old release, because the new release stops on an older one (FG2060) and the old release stops on a newer one (FG2035). Until then the file may hold none, which both releases read key by key.
+- Raise `OLDEST_CONFIG` in `fastgate/crates/project/workspace/src/config/load/versions.rs` to the release that ships a change that stops reading an old config layout or key, in that change, because a config written for an older release then stops with one FG2060 and the migrate hint instead of an error per key. The release commit sets this repo's own `min-version` in `.fastgate/fastgate.yaml` to at least the new release's `OLDEST_CONFIG` when the one there is lower or missing, after the last `fastgate run` on the old release, because the new release stops on an older one (FG2060) and the old release stops on a newer one (FG2035). Until then the file may hold none, which both releases read key by key.
 - Keep this file to current facts: what to do, with its reason. Git holds the history, and the tracker holds plans and deferrals. `ctl check` fails a brief over 200 lines, all briefs over 32 KiB together, or a date in a brief.
 
 ## How to fix fastgate
@@ -46,7 +46,7 @@ These rules decide every trade-off in a change to fastgate. They come before how
 - Remove every inefficiency you find, however small. Do each piece of work once per run: ask git or a tool once and pass the answer on, read each file once, and wait for an event, never a fixed sleep or a poll loop. Never walk a whole tree or store when a count or a record would do. Work that grows with the project costs seconds on a large one.
 - Do not build intricate machinery to trim a few milliseconds off a cost that is already small, because the complexity costs more than the time it saves. A fixed start-up cost under 100 ms per run is acceptable where the project's own command is already fast. This allows no inefficiency; it limits how much engineering a small, fixed cost deserves.
 - fastgate is never slower than the project's own command by more than that start-up cost, and aims at ten times faster when nothing a test reads changed. A case that is seconds slower is a bug, not a trade-off.
-- A run costs what changed, not the size of the project. An unchanged target answers from its stored pass without starting a build tool or reading every file in the checkout.
+- A run costs what changed, not the size of the project. An unchanged check answers from its stored pass without starting a build tool or reading every file in the checkout.
 - Never a wrong pass on an ordinary edit. Keep a refusal, a reason to store no pass, only where a wrong pass would be common: an ordinary edit to code, config or data the tests read. Give a rare or unusual setup a warning that names it, not a refusal, because a refusal makes every project rerun to guard one setup.
 - Before you add or widen a refusal, or add work to every run, time a "nothing changed" run and a small edit against the last release, on the project the change targets and two others, on a benchmark server. Record the numbers in the subtask, because two correct but broad refusals once made two projects rerun everything unseen.
 - Make every fix general. Put it in the shared code so it covers every language. Put it in one language's crate only when the cause is that language's own tool, such as Cargo, `go list` or CMake, and then cover that language as a whole, because a fix shaped to one project misses the next one.
@@ -58,13 +58,13 @@ These rules decide every trade-off in a change to fastgate. They come before how
 
 | Axis | Choice |
 |---|---|
-| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. An unchanged test target, lint, format or typecheck unit answers from its last pass. |
-| App shape | the `<cli>` surface: a Cargo workspace at `fastgate/`, crates under `fastgate/crates/`, gate target `fastgate` |
+| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. An unchanged group of tests, lint, format or type check answers from its last pass. |
+| App shape | the `<cli>` surface: a Cargo workspace at `fastgate/`, crates under `fastgate/crates/` |
 | Development sign-in | none, no user accounts |
 | Schema owner and migration style | none: the program's own SQLite store is owned by `fastgate-analytics` |
-| Theme modes | none for a web frontend; the terminal view has nine colour themes, chosen with `fastgate tui theme <name>`, its Setup page or `fastgate setup` and saved as `theme` in `tui.toml` in fastgate's home, not in `fastgate.toml`, so versions without the view never read it or warn |
+| Theme modes | none for a web frontend; the terminal view has nine colour themes, chosen with `fastgate tui theme <name>`, its Setup page or `fastgate setup` and saved as `theme` in `tui.toml` in fastgate's home, not in `fastgate.yaml`, so versions without the view never read it or warn |
 | Protection tier | none, no public app |
-| Gate ladder | `lint typecheck test check`, run by the installed `fastgate gate` from `fastgate.toml` and `.fastgate/boundaries/`; the program fixes the order |
+| Gate ladder | `lint typecheck test check`, run by the installed `fastgate gate` from the files in `.fastgate/`; the program fixes the order |
 | Optional pieces added | none |
 | Package stage | published program: prebuilt binaries on GitHub Releases; `publish = false` for crates.io |
 | CI and releases | `.github/workflows/release-fastgate.yml`, part `fastgate`: a version tag `v<x.y.z>` builds six systems, tries each file on its own kind of machine, runs every check beside them in read-only jobs through the tools themselves, never fastgate (`scripts/release/checks.sh`: rustfmt, Clippy, `cargo check` per target, `ctl check` and the `cargo test` shards) and the tests that only a Mac can run (`scripts/release/macos-tests.sh`), and, once they passed, publishes the OS groups whose files all passed; `v<x.y.z>-<name>` does the same and publishes nothing. Nothing else starts a build. `install.sh` installs a release. `scripts/release/try-binary.sh` is the try |
@@ -72,11 +72,11 @@ These rules decide every trade-off in a change to fastgate. They come before how
 | Licence | MIT: `LICENSE` at the root, `license` in the workspace |
 | Docs home | `../fastgate-docs/`, its own unpublished repo beside this one: the agent-ks tracker, committed on its `main` |
 | Sibling repos | none |
-| Test runner | the installed fastgate: `fastgate run`, doctests included, with `fastgate.toml` at the root for the project's settings and one file per boundary, `.fastgate/boundaries/<name>.toml`, with its paths, what it uses, its tests' environment and its targets. `fastgate gate` runs it as its test rung. The release workflow's shards run `cargo test --only` and `--skip` instead, through `scripts/release/checks.sh`. |
-| Test boundaries | one boundary and one target per crate group, with `engine` and `data` split where the two depend on each other, because boundaries cannot form a circle. The boundary `scripts` runs the Bun tests in `scripts/tests/` when `scripts/` or the release workflow changes. A test in `fastgate-workspace` fails when a `uses` line misses a Cargo dependency or no target names a crate. |
+| Test runner | the installed fastgate: `fastgate run`, doctests included, with `.fastgate/fastgate.yaml` for the project's settings and one file per boundary, `.fastgate/boundaries/<name>.yaml`, with its paths, what it uses and its groups of tests. `fastgate gate` runs it as its test rung. The release workflow's shards run `cargo test --only` and `--skip` instead, through `scripts/release/checks.sh`. |
+| Test boundaries | one boundary with one group of tests per crate group, with `engine` and `data` split where the two depend on each other, because boundaries cannot form a circle. The boundary `scripts` runs the Bun tests in `scripts/tests/` when `scripts/` or the release workflow changes. A test in `fastgate-workspace` fails when a `uses` line misses a Cargo dependency or no group names a crate. |
 | Benchmarks | `scripts/bench/` runs on AWS servers tagged `project=fastgate`: one, or several side by side, each with a name. The lead starts them with the AWS CLI for now, and anyrig will later; `server-setup.sh` is their user data and `lab.sh` their commands. Private projects stay in the folder `BENCH_PRIVATE_DIR` names, never in this repo, because it may be published. |
 | State machines | the explicit form is an enum with one move function; every allowed move goes through it, with a test for each move |
-| Gate selection | fastgate's own: each boundary's paths and `uses`, and each unit's `reads`. `repo-contract` reads every path, so every change runs the check rung. Skill templates and reference pages reach the app because its tests read them. `fastgate plan` shows what a change reaches. |
+| Gate selection | fastgate's own: each boundary's `paths` and `uses`, and each check's `reads`. `repo-contract` reads every path, so every change runs the check rung. Skill templates and reference pages reach the app because its tests read them. `fastgate plan` shows what a change reaches. |
 
 ## Skeletons
 
@@ -107,15 +107,15 @@ No web frontend. The terminal view's palettes live in `fastgate/crates/interface
 ## Exceptions to the standard layout
 
 - This CLI has no Compose stack or local data core. The template's data-service and schema settings are empty. So the repo keeps no `data/` folder: `.env.template` declares no `DATA_DIR`, and `ctl check` checks that folder only when `DATA_SVCS` names a service.
-- `ctl gate`, `ctl test` and `ctl merge` are deleted, with `scripts/gate/` but `_lock.sh`, `scripts/test/` and `scripts/release/merge.sh`: the installed `fastgate gate` checks a change and `fastgate merge` lands it, so where the template says green means a `ctl gate` run passed, here it means a `fastgate gate` run passed. `.fastgate/boundaries/tree.toml` holds the ladder's units: rustfmt, Clippy on the lint and typecheck rungs, one Clippy unit with `--target=<t>` per target in `fastgate/rust-toolchain.toml`, and `ctl check` as the command unit `repo-contract` on the check rung. Change the targets there and in the toolchain file together. `[merge]` in `fastgate.toml` has no version step. The release workflow runs the same checks through the tools, so fastgate never judges its own release.
-- Every boundary with tests sets `env` and `wrap` in its `.fastgate/boundaries/<name>.toml`, because Cargo hands its tests three things that fastgate does not: the `[env]` table of `.cargo/config.toml`, the pinned toolchain on `PATH`, and the umask 077 the old worker set. Copy both lines into a new boundary's file. A test that makes the kernel kill a process for memory starts with `fastgate_exec::outside::reran()`, which reruns it outside the run, because fastgate cannot judge a target with such a kill in its slice.
+- `ctl gate`, `ctl test` and `ctl merge` are deleted, with `scripts/gate/` but `_lock.sh`, `scripts/test/` and `scripts/release/merge.sh`: the installed `fastgate gate` checks a change and `fastgate merge` lands it, so where the template says green means a `ctl gate` run passed, here it means a `fastgate gate` run passed. Rustfmt and Clippy come by themselves for each Rust boundary. `.fastgate/languages/rust.yaml` adds one Clippy per target in `fastgate/rust-toolchain.toml` to the typecheck rung, so change the targets there and in the toolchain file together. `.fastgate/boundaries/tree.yaml` holds `ctl check` as `repo-contract` on the check rung. `merge` in `.fastgate/fastgate.yaml` has no version step. The release workflow runs the same checks through the tools, so fastgate never judges its own release.
+- `checks` in `.fastgate/fastgate.yaml` sets `env` and `wrap` for every check, because Cargo hands its tests three things that fastgate does not: the `[env]` table of `.cargo/config.toml`, the pinned toolchain on `PATH`, and the umask 077 the old worker set. A test that makes the kernel kill a process for memory starts with `fastgate_exec::outside::reran()`, which reruns it outside the run, because fastgate cannot judge a check with such a kill in its slice.
 - `scripts/common/memory-scope.sh` keeps the template's per-user lock and memory lid, `scripts/gate/_lock.sh` sized by `scripts/common/_test-settings.sh`, for raw commands, because fastgate has no command that runs one under its queue. The scope preserves dollar signs in command arguments and closes lock descriptors before running tools. From the Cargo workspace, run raw commands as `umask 077; ../scripts/common/memory-scope.sh -- cargo …`.
 - `ctl worktree create` and `remove` differ from the template: they hold the slot's two run locks from the idle check until the branch has changed (`slot_hold` in `scripts/worktree/_busy.sh`), so no run reads half of each tree. Keep this when you sync the template, until the template has it too.
 - The template's parts for things this repo lacks are deleted; copy them back from the template if one arrives. They are: the migrations step and the `apps/*/config.yaml` rules of `scripts/config/check.sh`; the data core and stack sections of `scripts/config/status.sh`; and the verbs `ctl dev`, `ctl stop` and `ctl ps`, with `scripts/dev/` and `scripts/config/_validate-env.sh`, because fastgate has no server to start. Leave all of them out when you sync the template. `ctl check` compares the files in `scripts/common/` with the template, so two of them keep parts nothing here uses: `_test-settings.sh` reads `TEST_DB_WORKERS`, and `_lib.sh` holds `health_table`, `list_configs`, `list_presets` and `or_none`.
 - `scripts/bench/projects/configs/files/` holds links to the reporters in `fastgate/reporters/`, so the benchmarks test the ones that ship. A push packs the files they name, with `tar --dereference`.
 - fastgate is the repo's only app, so its Cargo workspace sits in `fastgate/` at the top level instead of `apps/fastgate/`. `scripts/release/versions.sh` reads `fastgate/VERSION`. `ctl check`, `ctl status` and `ctl setup` read `fastgate/` as well as `apps/`.
 - `doc-pointer scripts/common/_container-logs.sh` keeps the copied helper's link to the template documentation, so the helper stays identical to the template.
-- `scripts/config/check.sh` batches source size, doc pointer and platform fork checks through `scripts/config/_source-checks.sh`. Run the helper's fixtures with `fastgate run script-tests` when changing those checks.
+- `scripts/config/check.sh` batches source size, doc pointer and platform fork checks through `scripts/config/_source-checks.sh`. Run the helper's fixtures with `fastgate run scripts` when changing those checks.
 - `scripts/config/check.sh` checks the crate layering through `scripts/config/_crate-checks.sh`: it reads `cargo metadata --no-deps --offline` for the edges between workspace packages and greps each crate's `src/` for a `pub use` of another workspace crate.
 - `scripts/config/check.sh` reports an informational line count for tracked and unignored Rust under `apps/`, `fastgate/`, `tools/` and `vendor/`. There is no Rust line cap. Neon reviews milestones for bloat.
 - `plugins/fastgate/` is the agent skill's plugin, which ships with the program. § Working rules says when it changes.
@@ -127,7 +127,7 @@ No web frontend. The terminal view's palettes live in `fastgate/crates/interface
 |---|---|
 | Language | Rust 1.100.1 with clippy and rustfmt, pinned in `fastgate/rust-toolchain.toml` and `.mise.toml`. The toolchain file also lists the `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` targets, which the typecheck rung checks. Wild 0.11.0 links x86_64 Linux dev and test builds faster. The stripped release profile uses the toolchain driver. `ctl setup` installs the linker pin. |
 | Argument parser | clap 4.6.10 |
-| Config readers | toml 1.2.3 (with spans), saphyr-parser and saphyr 0.4.1 (YAML 1.2 resources with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
+| Config readers | toml 1.2.3 (with spans), saphyr-parser and saphyr 0.4.1 (YAML 1.2, the config, with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
 | Globs | globset 0.4.22, one engine for rules and includes |
 | Test reports | quick-xml 0.42.0, for the JUnit files runners write |
 | JSON Schemas | schemars 1.2.3, generated from the config types |
@@ -149,21 +149,21 @@ Crates added beyond this list, with their reasons: `fastgate/README.md`, § Stac
 | To | Run in your slot |
 |---|---|
 | run one test | `fastgate run <boundary> --filter <part of its name>`, such as `fastgate run tui --filter theme::` |
-| run several tests | one run with the flag repeated, `fastgate run cli --filter fmt --filter runners::go::`, never one run per text, because each run pays its own start and queue wait; needs the installed fastgate at 0.4.5 or later |
-| run everything your edits reach | `fastgate run`: a target whose inputs did not change answers from its last pass |
-| see why a target runs or reuses | `fastgate why <target>` |
+| run several tests | one run with the flag repeated, `fastgate run cli --filter fmt --filter runners::go::`, never one run per text, because each run pays its own start and queue wait |
+| run everything your edits reach | `fastgate run`: a check whose inputs did not change answers from its last pass |
+| see why a check runs or reuses | `fastgate why <check>` |
 | read the last failure | `fastgate last --failed` |
 | run every test again | `fastgate run --no-cache` |
 | check the uncommitted change | `fastgate gate`; `--delta main` for the branch's commits, `--all` when the lead asks for the whole ladder |
 | land a branch | `fastgate merge <branch>`, only when the maintainer authorizes the merge |
 
-Commit an edit to `fastgate.toml` or `.fastgate/` before you time a run, because no pass is reused while they differ from `HEAD`.
+Commit an edit to `.fastgate/` before you time a run, because no pass is reused while it differs from `HEAD`.
 
 `fastgate gate`'s lint rung runs rustfmt and Clippy. Typecheck runs Clippy for the host and each cross target. The test rung runs the tests the change reaches. The check rung runs `fastgate check` and `ctl check`: the repository layout, environment contract and source checks. Exit 3 means a check could not run, and it is never green.
 
 The TESTING section of `.env` sets the cores, the compiler jobs and the memory budget of a raw command under `memory-scope.sh`. fastgate takes its share from its own queue. The RUST section sets the debug info of the dev and test builds `memory-scope.sh` starts. Keep it empty, so a cargo you run yourself builds the same way. Leave incremental compilation on for workspace crates so small edits build quickly. The workspace disables it for dependencies because their inputs rarely change and their incremental state adds writes to a fresh build. Never export one `CARGO_TARGET_DIR` for every checkout, because the checkouts then wait on one build lock and rebuild each other's crates.
 
-Get the maintainer's approval before adding a unit to another rung. A project verb is a `scripts/<group>/<name>.sh` worker plus a `run` line and a help row in `ctl`, so `ctl --help` shows it.
+Get the maintainer's approval before adding a check to another rung. A project verb is a `scripts/<group>/<name>.sh` worker plus a `run` line and a help row in `ctl`, so `ctl --help` shows it.
 
 ## Review passes
 

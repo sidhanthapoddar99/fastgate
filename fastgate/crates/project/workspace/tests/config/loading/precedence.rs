@@ -20,7 +20,13 @@ fn each_layer_wins_over_the_one_below() {
         &[("fastgate.toml", "[defaults]\nbudget = \"1s\"\n")],
     );
     let env = [("FASTGATE_BUDGET", "5s")];
-    assert_budget(&s, &env, &[("defaults.budget", "6s")], 6, "flag --case-limit");
+    assert_budget(
+        &s,
+        &env,
+        &[("defaults.budget", "6s")],
+        6,
+        "flag --case-limit",
+    );
     assert_budget(&s, &env, &[], 5, "env FASTGATE_BUDGET");
     assert_budget(&s, &[], &[], 4, "fastgate.local.toml:2:10");
     std::fs::remove_file(s.project.path().join("fastgate.local.toml")).expect("rm");

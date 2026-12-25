@@ -108,10 +108,7 @@ fn given(text: &str) -> Result<String, String> {
 
 /// `text` with its names in place. Nobody could tell a plain `{root}` in it from the path of the
 /// checkout, so it is refused.
-fn put(
-    text: &str,
-    value: impl FnMut(&str) -> Result<String, String>,
-) -> Result<String, String> {
+fn put(text: &str, value: impl FnMut(&str) -> Result<String, String>) -> Result<String, String> {
     if text.contains(CHECKOUT) && expand(text, |_| Ok(String::new()))?.contains(CHECKOUT) {
         return Err(format!(
             "fastgate cannot tell the plain text `{CHECKOUT}` from the path of the checkout, so let \

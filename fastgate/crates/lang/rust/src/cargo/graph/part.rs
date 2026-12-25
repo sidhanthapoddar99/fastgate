@@ -222,6 +222,5 @@ fn part(
     (!chosen.is_empty() && !whole).then(|| RustScope::Packages(packages()))
 }
 
-
 #[cfg(test)]
 mod tests;
