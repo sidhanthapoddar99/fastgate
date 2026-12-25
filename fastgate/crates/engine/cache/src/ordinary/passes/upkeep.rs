@@ -12,7 +12,7 @@ use super::blocks;
 use super::marks::MARKS;
 use super::withdraw::ERA;
 use crate::maintenance::{LockMode, with_ordinary};
-use crate::ordinary::counted;
+use crate::ordinary::{counted, not_green};
 use fastgate_base::fs::{atomic, era};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -23,6 +23,9 @@ const DAY: Duration = Duration::from_hours(24);
 const LAST_LOOK: &str = ".last-look";
 /// No pass from before this answers. The day more is for a clock that ticks between two looks.
 const NO_PASS: Duration = Duration::from_secs(MAX_AGE.as_secs() + DAY.as_secs());
+/// A checkout that nobody ran a check in for so long is gone. Until then a check that is not green
+/// there stays known, because a gate would pass without it.
+const GONE: Duration = Duration::from_hours(365 * 24);
 /// So many marks that nobody needs any more stay, each a file of some bytes.
 pub(super) const MAY_STAY: usize = 4096;
 
@@ -52,9 +55,13 @@ pub(crate) fn clean(folder: &Path) -> io::Result<()> {
     }
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
-        if entry.file_name().to_str().is_some_and(counted::is_record)
-            && older(&entry.path(), NO_PASS)
-        {
+        let name = entry.file_name();
+        let age = match name.to_str() {
+            Some(name) if counted::is_record(name) => NO_PASS,
+            Some(name) if not_green::is_one(name) => GONE,
+            _ => continue,
+        };
+        if older(&entry.path(), age) {
             fs::remove_file(entry.path())?;
         }
     }

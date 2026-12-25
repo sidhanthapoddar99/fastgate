@@ -221,6 +221,7 @@
             "ignored-reach",
             "every-target",
             "compiled-in",
+            "not-green",
             "tracked-link-changed",
             "hidden-index-entry",
             "cargo-graph",

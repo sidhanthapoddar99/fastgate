@@ -18,6 +18,7 @@ use crate::commands::{
 use crate::frame::events::worker::{Relay, Tells};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
+use crate::selection::older::{self, Older};
 use clap::ArgMatches;
 use fastgate_base::{RunId, started::Mark};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
@@ -50,9 +51,16 @@ pub(super) struct Work<'a, 'b> {
     pub(super) waited: &'a RefCell<Waited>,
 }
 
-/// A native rung's outcome, and the native units whose config files its pick found changed, when it
-/// made one.
-pub(super) type NativeOutcome = (Result<Outcome, Failure>, Option<pick::ChangedConfigs>);
+/// What the pick of a native rung found of its units.
+pub(super) struct Reached {
+    /// Those whose config files changed.
+    configs: pick::ChangedConfigs,
+    /// Those that no change leads to.
+    older: Older,
+}
+
+/// A native rung's outcome, and what its pick found, when it made one.
+pub(super) type NativeOutcome = (Result<Outcome, Failure>, Option<Reached>);
 
 /// What the rungs of one gate hand on, from each to the next.
 struct Ladder<'l, 's> {
@@ -218,12 +226,14 @@ impl Work<'_, '_> {
         match step {
             Step::Test => {
                 let picked = ladder.tests.take().expect("one test rung");
+                let older = older_of(&picked);
                 if let Ok(picked) = &picked {
                     ladder.ground.runs(picked);
                     ladder.stage = Some(Stage::Tests);
                 }
                 let outcome = self.test(ladder.lease, picked, memory);
-                Ok(Row::outcome(step, outcome, start.elapsed()))
+                let row = Row::outcome(step, outcome, start.elapsed());
+                Ok(row.telling(&older))
             }
             _ => Ok(self.check_rung(ladder, start)),
         }
@@ -263,14 +273,17 @@ impl Work<'_, '_> {
     ) -> Result<Row, Failure> {
         let prepared = ladder.picks.map(|picks| kind.of(picks));
         let given = (ladder.clippy.as_mut(), &mut ladder.ground);
-        let (outcome, configs) = self
+        let (outcome, reached) = self
             .native(kind, prepared, given)
             .map_err(|_| fault("a gate rung under a grant left units to run"))?;
         ladder.stage = Some(Stage::Native);
-        let commands = self
-            .inputs
-            .commands(self.mode, step.units(), configs.as_ref());
+        let configs = reached.as_ref().map(|reached| &reached.configs);
+        let commands = self.inputs.commands(self.mode, step.units(), configs);
         let native = Row::outcome(step, outcome, start.elapsed());
+        let native = match &reached {
+            Some(reached) => native.telling(&reached.older),
+            None => native,
+        };
         let commands = match commands.transpose() {
             Some(picked) => {
                 // From here on the project's own programs write files too.
@@ -303,6 +316,7 @@ impl Work<'_, '_> {
         start: Instant,
     ) -> Row {
         inputs.repo.offer_listing();
+        let older = older_of(&picked);
         let outcome = picked.and_then(|picked| {
             ladder.ground.runs(&picked);
             let tests = run::Tests {
@@ -314,7 +328,7 @@ impl Work<'_, '_> {
             let answered = tests.look(self.queue, self.drawn);
             tests.run(self.ctx, (self.queue, ladder.lease), (&answered, looked))
         });
-        Row::commands(step, outcome, start.elapsed())
+        Row::commands(step, outcome, start.elapsed()).telling(&older)
     }
 
     /// The run of `picked`, test targets or the command units of a rung, selected from `inputs`.
@@ -412,7 +426,11 @@ impl Work<'_, '_> {
                 outcome.field("checkers", chosen.checkers)
             }
         });
-        Ok((outcome, Some(pick.changed_configs.clone())))
+        let reached = Reached {
+            configs: pick.changed_configs.clone(),
+            older: pick.older(),
+        };
+        Ok((outcome, Some(reached)))
     }
 
     fn test(
@@ -443,4 +461,10 @@ impl Work<'_, '_> {
             Ok(outcome)
         })
     }
+}
+
+/// The checks of `picked` that no change leads to.
+fn older_of(picked: &Result<Picked, Failure>) -> Older {
+    let picked = picked.as_ref().ok();
+    picked.map_or_else(Older::new, |picked| older::of(&picked.reasons))
 }

@@ -14,7 +14,9 @@ the merge base with REF, including staged, unstaged and untracked paths.
   1. The `reads` of a group select it, even for a path that nothing else counts.
   2. Each boundary that counts the edited path selects its tests. A shared file selects all
      matching boundaries, and every boundary that uses one of them, directly or through others.
-  3. Adding a README or changing a file outside every boundary ordinarily selects nothing.
+  3. A check that was not green when it last ran in this checkout stays selected until it is,
+     also after a commit.
+  4. Adding a README or changing a file outside every boundary ordinarily selects nothing.
      A line with ! in .fastignore brings a file back that fastgate leaves out by itself.
 
 `when: change` runs a group only when a file that it reads changed. `when: asked` runs it only when

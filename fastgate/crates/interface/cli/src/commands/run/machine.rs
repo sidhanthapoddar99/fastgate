@@ -11,6 +11,7 @@ use fastgate_run::placement::Placement;
 pub(super) mod again;
 mod allowance;
 pub(super) mod builds;
+mod ends;
 pub(super) mod forecast;
 mod growth;
 mod idle;
@@ -714,7 +715,10 @@ pub(super) fn gate_launch(
         ObservedExit::Stopped => 130,
     };
     let (outcome, timing) = match settled_run(ctx, report, exit, Default::default(), None) {
-        Ok(settled) => (settled.outcome, settled.timings),
+        Ok(settled) => {
+            work.keep_ends(home, &settled.ends);
+            (settled.outcome, settled.timings)
+        }
         Err(_) if exit == 130 => (interrupted_outcome(ctx, &[]), None),
         Err(fault) => return Err(fault),
     };
@@ -979,6 +983,7 @@ struct Settled {
     outcome: Outcome,
     timings: Option<crate::runview::record::Pending>,
     judged: Option<forecast::Judged>,
+    ends: ends::Ends,
 }
 
 impl Settled {
@@ -987,6 +992,7 @@ impl Settled {
             outcome,
             timings: None,
             judged: None,
+            ends: ends::Ends::new(),
         }
     }
 }
@@ -1100,6 +1106,7 @@ fn settled_run(
     packet.document["ok"] = (exit == 0).into();
     warnings.extend(cleanup);
     let judged = forecast::Judged::read(&packet.document, exit);
+    let ends = ends::told(&packet.document, exit);
     let timings = match std::mem::take(&mut packet.timings) {
         emit::JobTimings::Pending(rows) if rows.matches_subset(&packet.document) => Some(*rows),
         emit::JobTimings::Omitted => {
@@ -1150,6 +1157,7 @@ fn settled_run(
         outcome: Outcome::supervised(printed),
         timings,
         judged,
+        ends,
     })
 }
 

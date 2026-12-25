@@ -1,6 +1,7 @@
 //! Run the selected checks inside the queue's owned process tree.
 
 mod check;
+mod ends;
 mod open;
 mod recipes;
 pub(super) mod report;

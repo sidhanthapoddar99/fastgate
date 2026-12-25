@@ -351,10 +351,12 @@ impl Starter<'_> {
             outcome,
             mut timings,
             judged,
+            ends,
         }: Settled,
     ) -> Result<Outcome, Failure> {
         let (ctx, home, work) = (self.ctx, self.home, self.work);
         let _report = fastgate_base::trace::span("report");
+        work.keep_ends(home, &ends);
         if !work.audit {
             let ran = (work.picked.targets.as_slice(), lease.held_threads());
             forecast::record(history, &finished, judged, ran, lease);

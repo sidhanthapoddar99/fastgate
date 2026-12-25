@@ -2,12 +2,14 @@
 //! run.
 
 mod after;
+mod agree;
 mod asked;
 mod beside;
 mod checkout;
 mod hidden;
 mod made;
 mod names;
+mod not_green;
 mod passes;
 mod request;
 mod reuse;
