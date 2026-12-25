@@ -7,7 +7,6 @@ mod look;
 
 use super::named;
 use super::reach::{Reach, ends_as_script};
-use super::self_selecting::base;
 use super::snapshot::until;
 use super::words::Named;
 use crate::resource_command::{environment, evidence_words};
@@ -18,7 +17,7 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
 use fastgate_workspace::config::{Loaded, Run, RunKind, Step};
 use fastgate_workspace::git::Repo;
-pub use hidden::{check_scripts, hidden_by};
+pub use hidden::{check_scripts, hidden_by, trusted_reads};
 pub use look::Look;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -58,15 +57,8 @@ impl Behind {
         env: &BTreeMap<String, String>,
         said: bool,
     ) -> Self {
-        Self::of(look.follow(commands, env), |path| look.whole(path)).limited(said)
-    }
-
-    pub(super) fn limited(mut self, said: bool) -> Self {
-        if said {
-            self.computed.clear();
-            self.asks_git = self.programs.iter().any(|name| base(name) == "git");
-        }
-        self
+        let reach = look.follow(commands, env).limited(said);
+        Self::of(reach, |path| look.whole(path))
     }
 
     /// Whether what Git says counts, and then whether the branch does too.
@@ -85,15 +77,16 @@ impl Behind {
 
     /// Says of each place that hides a name what it costs `who`, and the cure.
     pub(super) fn told(&self, who: &str) -> Vec<String> {
-        let told = self.computed.iter().map(|site| {
-            format!(
-                "{who} runs `{site}`, which builds the name of a program or a script only when it \
-                 runs, so every file of the checkout counts. Name the files that it opens in \
-                 `reads`"
-            )
-        });
-        told.collect()
+        self.computed.iter().map(|site| unread(who, site)).collect()
     }
+}
+
+/// What the place `site` that hides a name costs `who`, a recipe or a service without `reads`.
+fn unread(who: &str, site: &str) -> String {
+    format!(
+        "{who} runs `{site}`, which builds the name of a program or a script only when it runs, so \
+         every file of the checkout counts. Name the files that it opens in `reads`"
+    )
 }
 
 /// What a check's own command that hides a name costs it.
@@ -137,10 +130,17 @@ pub fn moved(loaded: &Loaded, look: &Look, changed: &[PathBuf]) -> BTreeMap<Stri
         let words = Named::of(look.checkout.root(), loaded, (name, run));
         let mut named = changed.iter();
         let path = named.find(|path| words.holds(&look.below_top(path)));
-        let path = path.or_else(|| led_to(loaded, look, (run, &base), changed));
+        let path = path.or_else(|| led_to(loaded, look, (name, run, &base), changed));
         Some((name.clone(), path?.clone()))
     });
     led.collect()
+}
+
+/// Whether the project says in `reads` what the command of the check `name` opens. Only a `custom`
+/// can: the `reads` of other checks add to what their tool is known to open.
+pub(super) fn says_reads(loaded: &Loaded, name: &str) -> bool {
+    let target = loaded.project.target.get(name);
+    target.is_some_and(|target| target.value.says_reads == Some(true))
 }
 
 /// The commands of `run` with the variables that they start with, or `None` for a check that starts
@@ -168,11 +168,14 @@ fn commands(
 fn led_to<'c>(
     loaded: &Loaded,
     look: &Look,
-    (run, base): (&Run, &BTreeMap<String, String>),
+    (name, run, base): (&str, &Run, &BTreeMap<String, String>),
     changed: &'c [PathBuf],
 ) -> Option<&'c PathBuf> {
     let (commands, env) = commands(loaded, run, base)?;
-    let mut reach = look.follow_to_doubt(commands, &env);
+    let mut reach = match says_reads(loaded, name) {
+        true => look.follow(commands, &env).limited(true),
+        false => look.follow_to_doubt(commands, &env),
+    };
     let data = std::mem::take(&mut reach.data_files);
     let data: BTreeSet<PathBuf> = data.iter().map(|path| look.whole(path)).collect();
     let words = std::mem::take(&mut reach.words);

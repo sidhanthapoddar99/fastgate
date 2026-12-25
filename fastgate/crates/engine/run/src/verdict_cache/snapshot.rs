@@ -772,9 +772,11 @@ impl Reader<'_> {
         {
             let found = followed(self.sources, &**all.files(), commands());
             let whole = |path: &Path| all.files().root().join(path);
-            return Ok(Behind::of(found, whole).limited(said));
+            return Ok(Behind::of(found.limited(said), whole));
         }
-        Ok(Behind::of(found, |path| files.root().join(path)).limited(said))
+        Ok(Behind::of(found.limited(said), |path| {
+            files.root().join(path)
+        }))
     }
 
     /// Find computed launches before deciding how much of the checkout to count.
@@ -787,6 +789,7 @@ impl Reader<'_> {
         mut preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Reach, Unkeyable> {
         let run = &self.loaded.config.runs[target];
+        let said = super::behind::says_reads(self.loaded, target);
         let mut own = super::behind::own_words(run);
         if let RunKind::PerFile(per_file) = &run.kind {
             let matcher = per_file.matcher().map_err(Unkeyable::new)?;
@@ -826,9 +829,9 @@ impl Reader<'_> {
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.
             complete.needs_checkout = true;
-            return Ok(complete);
+            return Ok(complete.limited(said));
         }
-        Ok(found)
+        Ok(found.limited(said))
     }
 
     fn reached(

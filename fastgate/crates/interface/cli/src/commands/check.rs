@@ -201,6 +201,7 @@ pub(super) fn findings(
     hints.extend(steps::hints(loaded, tracked));
     let runs = loaded.config.runs.keys().map(String::as_str);
     hints.extend(super::recipes::always(loaded, runs));
+    hints.extend(fastgate_run::verdict_cache::trusted_reads(loaded));
     hints.extend(unnamed::hint(loaded));
     (diagnostics, hints)
 }
