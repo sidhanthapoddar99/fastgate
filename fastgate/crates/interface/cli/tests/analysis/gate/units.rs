@@ -120,7 +120,7 @@ fn a_rung_left_out_must_have_no_unit() {
     let sample = leaving_out(&["app-lint"], r#"["lint"]"#);
     let out = sample.run(&["gate", "--all"]);
     let said = format!("{}{}", stdout(&out), stderr(&out));
-    assert_eq!(code(&out), 3, "{said}");
+    assert_eq!(code(&out), 2, "{said}");
     assert!(said.contains("FG2013"), "{said}");
     assert!(
         said.contains("has no `lint`, but it has the check `app-lint`"),

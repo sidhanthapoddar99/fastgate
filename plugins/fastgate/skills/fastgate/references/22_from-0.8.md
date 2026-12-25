@@ -40,7 +40,7 @@ Ask the user before you install 0.9, because every project on the computer then 
 | `[step.<name>]` | `recipes/<name>.yaml` |
 | `[database.<name>]`, and a resource file with `prepare`, `start`, `stop`, `release` | a service in `resources/<name>.yaml`, for a database with `scripts/pg.sh` |
 | `[target.<name>]` in a boundary | a group under `test`, called `<boundary>.<name>`, or a `custom` |
-| a target with `rung` | nothing: lint, format and type check come by themselves. Its settings go under `lint`, `format`, `typecheck` |
+| a target with `rung` | nothing: lint, format and type check come by themselves, and stand as `false` where 0.8 had none. Its settings go under `lint`, `format`, `typecheck` |
 | `needs` | `recipes`, `resources` or `after`; inside a recipe or a service `depends-on` |
 | `budget`, `timeout` | `case-limit`, `limit` |
 | `cwd`, `runner`, `threads` | `root`; `language` and `tool`; `parallel` |
@@ -62,6 +62,7 @@ Ask the user before you install 0.9, because every project on the computer then 
 
 ## What is left to you
 
+- **A lint, format or type check that is off.** 0.8 ran only the checks that the config named. 0.9 brings them with the language, so the migration writes `lint: false`, `format: false` or `typecheck: false` in the file of the boundary or the language where 0.8 had none. The end of its output names each place. Take a line out to turn that check on, then run `fastgate gate --all`.
 - **A boundary with two languages.** Make one boundary for each. The same paths may stand in both.
 - **A rule or a group** that gave files to a target. Name them in `reads` of the group, or in the `paths` of a boundary that others `uses`.
 - **A command target that ran a known tool**, such as `sh -c "cd web && bun test"`. As a `test` group it gets its own list of tests; as a `custom` it goes on as before.

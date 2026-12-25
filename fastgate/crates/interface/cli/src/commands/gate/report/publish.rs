@@ -194,6 +194,7 @@ impl Report {
         let verdict = match exit {
             0 => "passed",
             1 => "failed",
+            2 => "did not start, because its config does not load",
             130 => "was interrupted",
             _ => "could not run in full",
         };

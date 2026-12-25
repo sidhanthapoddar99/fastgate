@@ -563,14 +563,14 @@ pub const IGNORE_LINE: Code = Code {
 pub const OLD_LAYOUT: Code = Code {
     id: "FG2057",
     exit: ExitClass::Usage,
-    title: "the project's config has the layout of fastgate 0.3.2 and older",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. From 0.3.3, \
-fastgate.toml holds only the settings of the whole project. Each boundary has a file of its own \
-with the targets that test it, `.fastgate/boundaries/<name>.toml`, and the paths every boundary \
-leaves out are in `.fastignore`. fastgate no longer reads `[boundary.<name>]`, `[target.<name>]` \
-or `ignore` in fastgate.toml and its includes, the files `.fastgate/boundaries/<name>/settings`, \
-or the folder `.fastgate/targets/`. fastgate 0.8.1 still converts such a project: run its \
-`fastgate config migrate` first, then the one of this version.",
+    title: "the config has the form of fastgate 0.8 or older",
+    explain: "The project still has a `fastgate.toml`, and no `.fastgate/fastgate.yaml` that \
+takes its place. From 0.9.0, fastgate reads only the YAML files in `.fastgate/`, so nothing runs \
+before the config is moved. Run `fastgate config migrate`: it shows the new files and writes \
+nothing. Then run it with `--write`. The old files stay until `--remove-old`. As a warning, this \
+code names a `fastgate.toml` in `~/.fastgate`, whose settings hold no more; `fastgate config \
+migrate --global` moves them. fastgate 0.8.1 is the last version that reads the old form. A config \
+from before 0.4.2 needs its `fastgate config migrate` first, then the one of this version.",
     next: Some("fastgate config migrate"),
 };
 

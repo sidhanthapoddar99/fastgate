@@ -21,6 +21,7 @@ use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::Waited;
 use fastgate_schedule::{Cap, Class};
 use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -44,7 +45,7 @@ pub(super) fn run(
     if ctx.run_worker.is_some() {
         crate::frame::worker::receive_known(0);
     }
-    let loaded = run::session_environment::load(args)?;
+    let loaded = load(args, report)?;
     let repo = Repo::open_kept(&loaded.root)?;
     let sight = crate::frame::WorkerPlan::sight(ctx.run_worker.as_ref());
     if let Some(worker) = &ctx.run_worker {
@@ -67,10 +68,16 @@ pub(super) fn run(
             Round::Again(earlier) => *earlier,
         };
         report.begin_again(&earlier.why);
-        let loaded = run::session_environment::load(args)?;
+        let loaded = load(args, report)?;
         let repo = Repo::open_kept(&loaded.root)?;
         round = selected(ctx, (args, mode), (loaded, repo), earlier, report)?;
     }
+}
+
+/// Reads the config. A gate without one ends as any other command does then.
+fn load(args: &ArgMatches, report: &mut Report) -> Result<Loaded, Failure> {
+    let loaded = run::session_environment::load(args);
+    loaded.inspect_err(|why| report.unread_config = Some(why.exit_code()))
 }
 
 /// How a gate ended that selected its work once.
@@ -98,7 +105,7 @@ struct Earlier {
 fn selected(
     ctx: &Ctx<'_>,
     (args, mode): (&ArgMatches, &Mode<'_>),
-    (loaded, repo): (fastgate_workspace::config::Loaded, Repo),
+    (loaded, repo): (Loaded, Repo),
     earlier: Earlier,
     report: &mut Report,
 ) -> Result<Round, Failure> {

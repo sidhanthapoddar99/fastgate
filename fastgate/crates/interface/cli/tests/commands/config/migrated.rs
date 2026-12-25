@@ -1,7 +1,7 @@
 //! `fastgate config migrate`, from an old project to a new one, in the steps that a person takes.
 
 use super::{Project, stderr};
-use crate::common::{commit, write};
+use crate::common::{commit, stdout, write};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Output;
@@ -78,6 +78,26 @@ fn a_project_moves_in_steps() {
     let old = json!([".fastgate/boundaries/area.toml", "fastgate.toml"]);
     assert_eq!(gone["removed"], old, "{gone}");
     ends(&project, &["run", "area.files"], 0);
+}
+
+/// 0.8 ran only the checks that the config named. The new files switch the others off, and the
+/// summary says where and how to turn them on.
+#[test]
+fn the_summary_names_each_check_that_it_switches_off() {
+    let project = old_project();
+    let root = project.dir.path();
+    let rust = "paths = [\"core/**\"]\n\n[target.unit]\nrunner = \"rust\"\n\
+        manifest = \"core/Cargo.toml\"\n";
+    write(root, ".fastgate/boundaries/core.toml", rust);
+    let package = "[package]\nname = \"core\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    write(root, "core/Cargo.toml", package);
+    write(root, "core/src/lib.rs", "\n");
+    commit(root, "a crate without a lint");
+    let out = run(&project, &["config", "migrate"]);
+    let shown = format!("{}{}", stdout(&out), stderr(&out));
+    let says = "had no built-in check of this kind there:\n  .fastgate/boundaries/core.yaml: \
+        `lint: false`, `format: false`, `typecheck: false`. Take a line out, and that check runs\n";
+    assert!(shown.contains(says), "{shown}");
 }
 
 #[test]

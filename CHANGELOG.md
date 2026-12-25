@@ -13,7 +13,7 @@ A new config. It is YAML in one folder, `.fastgate/`, and most of what an old on
      | sh -s -- --version 0.8.1 --to ~/.local/share/fastgate-0.8.1 --yes
    ```
 
-2. `fastgate config migrate` shows the new files and lists what it could not carry over. `fastgate config migrate --write` writes them. The old files stay.
+2. `fastgate config migrate` shows the new files and lists what it could not carry over. It also names each lint, format and type check that it switches off because 0.8 had none there. `fastgate config migrate --write` writes them. The old files stay.
 3. `fastgate check`, then `fastgate gate --all`. Compare the number of tests with your last run of 0.8.1.
 4. `fastgate config migrate --remove-old` takes the old files out, once Git holds them. Commit both together.
 5. `fastgate config migrate --global` does the same for `~/.fastgate/fastgate.toml`.
@@ -42,6 +42,7 @@ Changed
 
 - **A gate no longer stops because the project has no linter or type checker.** 0.8.1 ended with exit 3 (`FG9014`) when the config had none. Now the gate goes on and names in one line what no tool looked at, and `fastgate check` says for each boundary which tool is missing.
 - **Clippy and rustfmt no longer need an exact release in `rust-toolchain.toml`.** 0.8.1 refused to run them without one (`FG9008`). Now the toolchain runs that Cargo would take, and what is in it counts for the pass, so after `rustup update` the checks run again.
+- **A gate whose config does not load ends with exit 2,** as every other command does. 0.8.1 ended with exit 3.
 - **A test file that nothing would run is an error,** such as a Vitest file in a project that shows no test tool. fastgate also knows test names of your own, from `python_files` of pytest, `include` of Vitest or `testMatch` of Jest. `test: false` says that it should not run them. In a boundary with groups of its own, a test file that no group takes is a warning (`FG2069`).
 - **Words:** a time limit is `case-limit` for one test and `limit` for a whole check. The flags are `--case-limit` and `--limit`, and the variables `FASTGATE_CASE_LIMIT` and `FASTGATE_LIMIT`. `--budget`, `--timeout`, `FASTGATE_BUDGET` and `FASTGATE_TIMEOUT` still work.
 - `fastgate config show`, `fastgate config explain` and `--set` speak in the words of the files, with dots: `checks.case-limit`, `api.unit.limit`, `reserve.cpu`.

@@ -151,6 +151,10 @@ fn notes(moved: &Moved, text: &mut String) {
     let titles = [
         (NoteKind::ByHand, "Not carried over, and yours to do"),
         (
+            NoteKind::SwitchedOff,
+            "Switched off, because the old config had no built-in check of this kind there",
+        ),
+        (
             NoteKind::Changed,
             "Carried over, and a little different now",
         ),

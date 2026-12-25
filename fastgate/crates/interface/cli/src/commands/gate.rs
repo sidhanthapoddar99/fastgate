@@ -79,7 +79,10 @@ pub(crate) const SPEC: Spec = Spec {
                 1,
                 "a rung failed and stopped the ladder, or a package has a vulnerability that `vulnerabilities.fail-on` calls red",
             ),
-            (2, "the command line is invalid"),
+            (
+                2,
+                "the command line is invalid, or the config does not load",
+            ),
             (
                 3,
                 "one or more required checks could not run, or with `fail-on` a package could not be checked",
