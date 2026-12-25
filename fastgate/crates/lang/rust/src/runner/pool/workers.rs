@@ -217,20 +217,38 @@ impl<'e> Desk<'e> {
         }
     }
 
-    /// Runs one claimed case, which holds `launch` until its process is shown gone, and sends its
-    /// result. `false` when the worker must stop.
+    /// Runs one claimed case and sends its result. `false` when the worker must stop.
     fn one(&self, case: &Case, launch: Launch, send: &mpsc::Sender<Done>) -> bool {
-        let (pool, queue) = (self.pool, self.queue);
+        let queue = self.queue;
+        let done = match self.counting(case, launch) {
+            Ok(Some(done)) => done,
+            Ok(None) => return false,
+            Err(why) => {
+                stopped(queue, send, *why);
+                return false;
+            }
+        };
+        let first = self.pool.fail_fast && done.failed() && queue.stop();
+        if owned::launches_blocked() {
+            queue.stop();
+        }
+        if send.send((done, first)).is_err() {
+            queue.stop();
+            return false;
+        }
+        true
+    }
+
+    /// Runs `case`, which holds `launch` until its process is shown gone. An error stops the target's
+    /// cases.
+    pub(super) fn ran(&self, case: &Case, launch: Launch) -> fastgate_diag::Result<Completed> {
+        let pool = self.pool;
         let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
         self.counts.ran.fetch_add(1, Ordering::AcqRel);
         // A case stopped before its launch started nothing, so its slot goes back.
-        let unstarted = |launch: Launch, why: Diagnostic| {
-            let why = match launch.end(Ended::NotStarted) {
-                Ok(()) => why,
-                Err(kept) => *incomplete(ctx, kept),
-            };
-            stopped(queue, send, why);
-            false
+        let unstarted = |launch: Launch, why: Diagnostic| match launch.end(Ended::NotStarted) {
+            Ok(()) => Err(why.boxed()),
+            Err(kept) => Err(incomplete(ctx, kept)),
         };
         if clock::now() >= deadline {
             let why = crate::runner::remaining(ctx, deadline).expect_err("expired target deadline");
@@ -244,26 +262,16 @@ impl<'e> Desk<'e> {
             Err(why) => return unstarted(launch, why.clone()),
         };
         let database = session.zip(pool.database);
-        let run = || case.run(ctx, deadline, (case_wrap, database));
+        let when = (deadline, launch.is_guest());
+        let run = || case.run(ctx, when, (case_wrap, database));
         let (done, ended) = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
             owned::block_launches();
             let why = "a Rust case launcher stopped unexpectedly";
             let done = Completed::fault(Diagnostic::error(&code::INTERRUPTED, why));
             (done, Ended::Unknown(why.into()))
         });
-        if let Err(kept) = launch.end(ended) {
-            stopped(queue, send, *incomplete(ctx, kept));
-            return false;
-        }
-        let first = pool.fail_fast && done.failed() && queue.stop();
-        if owned::launches_blocked() {
-            queue.stop();
-        }
-        if send.send((done, first)).is_err() {
-            queue.stop();
-            return false;
-        }
-        true
+        launch.end(ended).map_err(|kept| incomplete(ctx, kept))?;
+        Ok(done)
     }
 }
 

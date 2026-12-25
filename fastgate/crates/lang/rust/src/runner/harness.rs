@@ -183,7 +183,8 @@ fn listed(
         let result = match member.asker().list(crate::jobs::CASE_BYTES, stop) {
             Ok(Some(launch)) => {
                 let mut ended = Ended::NotStarted;
-                let result = list(ctx, binary, (ignored, deadline), stop, &mut ended);
+                let how = (ignored, launch.is_guest(), deadline);
+                let result = list(ctx, binary, how, stop, &mut ended);
                 match launch.end(ended) {
                     Ok(()) => result,
                     Err(why) => Err(incomplete(ctx, why)),
@@ -222,12 +223,12 @@ fn judged(
     listed.names.map_err(|why| incomplete(ctx, why))
 }
 
-/// One listing of `binary`, the ignored cases when asked. `ended` learns what became of its
-/// process once it started.
+/// One listing of `binary`, the ignored cases when asked, at a `low` priority or not. `ended` learns
+/// what became of its process once it started.
 fn list(
     ctx: &RunCtx<'_>,
     binary: &Binary,
-    (ignored, deadline): (bool, Instant),
+    (ignored, low, deadline): (bool, bool, Instant),
     stop: &dyn Fn() -> bool,
     ended: &mut Ended,
 ) -> fastgate_diag::Result<Listed> {
@@ -257,6 +258,7 @@ fn list(
         copy: none.as_ref(),
         cap: remaining(ctx, deadline)?,
         bytes: MAX_OUTPUT,
+        low,
         stop: Some(stop),
         pooled: false,
     });
@@ -306,6 +308,13 @@ impl Completed {
         }
     }
 
+    /// Whether the case ran and did not pass within `limit`.
+    pub(super) fn missed(&self, limit: Option<Duration>) -> bool {
+        let time = self.row.as_ref().and_then(CaseResult::time_or_bound);
+        let over = time.zip(limit).is_some_and(|(time, limit)| time > limit);
+        self.failed() || over && self.faults.is_empty()
+    }
+
     pub(super) fn failed(&self) -> bool {
         self.faults.is_empty()
             && self
@@ -319,11 +328,12 @@ impl Case {
     /// Runs the case, on a copy of its own when the target has a database `session`. A copy that
     /// could not be made or dropped is a fault of the target, whatever the case said. One whose
     /// case could not be seen to end is left to the session's end. A failed case is noted on the
-    /// target's database with its copy and its time. It also says what became of its process.
+    /// target's database with its copy and its time, but not a `guest`, which runs at a low priority
+    /// and whose failure counts for nothing. It also says what became of its process.
     pub(super) fn run(
         &self,
         ctx: &RunCtx<'_>,
-        deadline: Instant,
+        (deadline, guest): (Instant, bool),
         (case_wrap, database): (&[String], Option<(&dyn Session, &TargetDatabase<'_>)>),
     ) -> (Completed, Ended) {
         let session = database.map(|(session, _)| session);
@@ -332,8 +342,9 @@ impl Case {
             let copy = session.map(|session| session.copy(&self.name));
             let copy = copy.transpose()?;
             let from = std::time::SystemTime::now();
-            let row = self.execute(ctx, deadline, (case_wrap, copy.as_ref()), &mut ended)?;
-            let failed = matches!(row.reported, Reported::Failed | Reported::TimedOut);
+            let how = (case_wrap, copy.as_ref());
+            let row = self.execute(ctx, (deadline, guest), how, &mut ended)?;
+            let failed = matches!(row.reported, Reported::Failed | Reported::TimedOut) && !guest;
             if let (Some((_, target)), Some(copy), true) = (database, &copy, failed) {
                 target.failed(Launched {
                     copy: copy.name.clone(),
@@ -362,7 +373,7 @@ impl Case {
     fn execute(
         &self,
         ctx: &RunCtx<'_>,
-        deadline: Instant,
+        (deadline, low): (Instant, bool),
         (case_wrap, copy): (&[String], Option<&Copy>),
         ended: &mut Ended,
     ) -> fastgate_diag::Result<CaseResult> {
@@ -409,6 +420,7 @@ impl Case {
                 copy,
                 cap,
                 bytes: CASE_CAPTURE,
+                low,
                 stop: None,
                 pooled: true,
             },

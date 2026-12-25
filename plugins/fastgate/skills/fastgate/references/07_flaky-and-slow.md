@@ -8,7 +8,7 @@ The code is FG6016. Find out why the first attempt failed, and do not hide the r
 
 | Tests | What fastgate does |
 |---|---|
-| Rust | one attempt for each test |
+| Rust | one attempt for each test. One that ran on a thread which a sleeping suite left idle, and did not pass, runs again on a thread of its own. When it passes there, the run is green with the warning |
 | pytest | a file that fails beside others may run once more, in the project's own order. When it passes there, the run is green with the warning |
 | CTest | a test that fails beside others runs once more alone. Later runs keep it apart |
 | a `custom` with `report` | a test that its JUnit report shows with a retry is red: `flakyFailure`, `flakyError`, `rerunFailure`, `rerunError`, or a `fastgate.retries` property above zero |

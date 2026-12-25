@@ -25,6 +25,30 @@ fn inventory_keeps_qualified_labels_and_rejects_duplicate_rows() {
     assert!(names(b"running 0 tests\n").is_err());
 }
 
+/// What makes a guest run again on a slot of its own. A fault stands: a second run proves nothing of it.
+#[test]
+fn a_case_misses_its_limit_when_it_fails_or_takes_longer() {
+    let limit = Duration::from_secs(2);
+    for (reported, seconds, missed) in [
+        (Reported::Passed, 2, false),
+        (Reported::Passed, 3, true),
+        (Reported::Failed, 1, true),
+        (Reported::TimedOut, 1, true),
+    ] {
+        let took = Some(Duration::from_secs(seconds));
+        let mut done = Completed {
+            row: Some(CaseResult::new(CaseId("a".into()), reported, took)),
+            faults: Vec::new(),
+        };
+        assert_eq!(done.missed(Some(limit)), missed, "{reported:?} {seconds}");
+        done.faults = vec![Diagnostic::error(
+            &fastgate_diag::codes::run::INTERRUPTED,
+            "a fault",
+        )];
+        assert!(!done.missed(Some(limit)));
+    }
+}
+
 #[test]
 fn rounded_time_cannot_pass_a_budget_inside_its_uncertainty() {
     let line = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s";

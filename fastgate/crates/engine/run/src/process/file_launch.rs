@@ -140,7 +140,13 @@ impl Launcher {
         // No other case has the variables of this one's own copy, resources or requests.
         let own = case.own_values || case.copy.is_some() || given.is_some();
         let filled = given.as_ref().map(|given| given.words(case.argv));
-        let args = crate::language::wrapped(&self.wrap, filled.as_deref().unwrap_or(case.argv));
+        let mut args = match case.low {
+            true => fastgate_exec::producer::yielding(),
+            false => Vec::new(),
+        };
+        let wrap = args.len() + self.wrap.len();
+        let words = filled.as_deref().unwrap_or(case.argv);
+        args.extend(crate::language::wrapped(&self.wrap, words));
         let (mut env, removed) = self.bound_env(case.extra_env, case.copy, given.as_ref());
         if let Err(why) = self.names_tmpdir(&mut env) {
             return NativeRan::unstarted(why);
@@ -158,7 +164,7 @@ impl Launcher {
         self.work.case_started(super::clock::now());
         let ran = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
-            wrap: if own { 0 } else { self.wrap.len() },
+            wrap: if own { 0 } else { wrap },
             environment: &env,
             cwd: case.cwd,
             evidence: case.folder.path(),
@@ -299,6 +305,8 @@ pub struct NativeCase<'a> {
     pub cap: std::time::Duration,
     /// How much of its output is kept.
     pub bytes: usize,
+    /// It runs at a low priority, beside work that may need the core at any time.
+    pub low: bool,
     /// The case is stopped once this answers true, and gives an error, never a result.
     pub stop: Option<&'a dyn Fn() -> bool>,
     /// The case belongs to a pool, which [`finish_case_group`] must end. It runs on a supervisor

@@ -143,6 +143,11 @@ impl Grant {
         matches!(self.held, Held::Launch(room) if room.jobs > 0)
     }
 
+    /// Whether it is a launch on a core that other work holds and leaves idle.
+    pub(crate) fn is_guest(&self) -> bool {
+        matches!(self.held, Held::Launch(room) if room.guest)
+    }
+
     /// Hands it to the thread that will use it, which takes it with [`Self::taken`].
     pub(crate) fn pass(&mut self) {
         self.holds.pass();

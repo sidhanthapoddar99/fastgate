@@ -120,23 +120,58 @@ fn the_memory_says_how_many_cases_go_beyond_the_slots() {
     assert!(table.held(true).bytes <= table.allowance.memory);
 }
 
-/// A suite can have a time limit for a test, or repeat one that failed, and nobody outside sees it.
+/// A suite, or a doctest call, that holds its slots and sleeps: three eighths of the slots go to cases
+/// beside it, one for each look that finds a core idle. Each one is marked, because it runs at a low
+/// priority. Once only cases run, those beyond the slots are no guests.
 #[test]
-fn no_case_goes_beyond_the_slots_beside_a_suite_or_doctests() {
-    for (long, held) in [(suite(0, 1, CASE), 1), (doctests(0, 1, 1), 1)] {
-        let mut table = table(64 * CASE, 3);
+fn a_few_cases_are_guests_on_the_cores_that_a_suite_leaves_idle() {
+    for (long, held) in [(suite(0, 8, CASE), 8), (doctests(0, 1, 1), 1)] {
+        let mut table = table(64 * CASE, 8);
         assert!(starts(&mut table, "s", long));
-        for _ in held..3 {
-            assert!(starts(&mut table, "a", case(1)));
+        for _ in held..8 {
+            let own = granted(&mut table, "a", case(1)).expect("a slot is free");
+            assert!(!own.guest);
         }
         assert!(!starts(&mut table, "a", case(1)));
-        look(&mut table, (0, 0, 3));
-        assert!(!starts(&mut table, "a", case(1)));
+        look(&mut table, (701, 0, 8));
+        assert!(!starts(&mut table, "a", case(1)), "the suite is awake");
+        for guest in 0..5 {
+            look(&mut table, (0, 0, 8));
+            let room = granted(&mut table, "a", case(1));
+            assert_eq!(room.is_some_and(|room| room.guest), guest < 3, "{guest}");
+            assert!(!starts(&mut table, "a", case(1)), "one for each look");
+        }
+        assert_eq!(in_use(&mut table), 8, "a guest holds no thread of the run");
         granted(&mut table, "s", Ask::LongEnded);
-        assert!(starts(&mut table, "a", case(1)), "its slot is free");
-        assert!(!starts(&mut table, "a", case(1)));
-        look(&mut table, (0, 0, 3));
-        assert!(starts(&mut table, "a", case(1)), "only cases run now");
+        assert_eq!(
+            in_use(&mut table),
+            8.min(8 - held + 3),
+            "each has its thread"
+        );
+        while starts(&mut table, "a", case(1)) {}
+        assert_eq!(table.held(true).slots, 8.max(8 - held + 3));
+        look(&mut table, (0, 0, 8));
+        let room = granted(&mut table, "a", case(1)).expect("only cases run");
+        assert!(!room.guest);
+    }
+}
+
+/// A case that failed the last time is no guest. While a suite holds every slot, the end of no case
+/// gives it one, so it keeps no other from being a guest meanwhile.
+#[test]
+fn a_repeated_case_keeps_no_guest_back_while_a_suite_holds_every_slot() {
+    for (slots, goes) in [(8, true), (7, false)] {
+        let mut table = table(8 * CASE, 8);
+        assert!(starts(&mut table, "s", suite(0, slots, CASE)));
+        for _ in slots..8 {
+            assert!(starts(&mut table, "a", case(1)));
+        }
+        look(&mut table, (0, 0, 8));
+        assert!(!starts(&mut table, "c", failed_before(3)));
+        assert!(!starts(&mut table, "b", case(2)), "none waited at the look");
+        look(&mut table, (0, 0, 8));
+        assert!(!starts(&mut table, "c", failed_before(3)));
+        assert_eq!(starts(&mut table, "b", case(2)), goes, "{slots}");
     }
 }
 

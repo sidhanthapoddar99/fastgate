@@ -1,0 +1,96 @@
+//! Suites can hold every thread of the run and sleep. A few Rust tests then run beside them as guests,
+//! at a low priority, and a guest that does not pass runs again on a thread of its own.
+
+use super::rust_pool::{log, workspace};
+use crate::common::{fixture, target};
+
+/// Four suites that hold the run's four threads and sleep until each file in `waits` is there. They
+/// fail without them, so they are red when no Rust test runs beside them.
+fn config(waits: &[&str]) -> String {
+    let there: Vec<String> = waits.iter().map(|file| format!("[ -e {file} ]")).collect();
+    let until = there.join(" && ");
+    let suites = SUITES.map(|name| {
+        format!(
+            "[target.{name}]\nrunner = 'command'\nparallel = false\ncommand = ['sh', '-c', \
+             'n=0; until {until}; do n=$((n+1)); [ $n -lt 1200 ] || exit 1; sleep 0.05; done; \
+             touch ended']\n"
+        )
+    });
+    let cases = "[target.cases]\nrunner = 'rust'\npackages = ['cases']\n";
+    format!("[machine]\ncpu = '4'\n{}{cases}", suites.concat())
+}
+
+const SUITES: [&str; 4] = ["one", "two", "three", "four"];
+
+/// What a case knows of itself: its priority, and whether a suite has ended.
+const HELPERS: &str = r#"
+fn file(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(name)
+}
+fn low() -> bool {
+    let me = std::process::id().to_string();
+    let ps = std::process::Command::new("ps").args(["-o", "nice=", "-p", &me]).output().unwrap();
+    String::from_utf8(ps.stdout).unwrap().trim() == "10"
+}
+fn beside(name: &str) {
+    assert!(low() && !file("ended").exists());
+    std::fs::write(file(name), "").unwrap();
+}
+"#;
+
+/// `picky` fails at a low priority, so it is red as a guest and green on a thread of its own, which it
+/// gets once a suite has ended. The others go on beside the suites meanwhile.
+#[test]
+fn a_guest_that_does_not_pass_runs_again_on_a_thread_of_its_own() {
+    let cases = format!(
+        "{HELPERS}
+#[test] fn a() {{ beside(\"a\"); }}
+#[test] fn b() {{ beside(\"b\"); }}
+#[test] fn picky() {{
+    std::fs::write(file(\"picky\"), \"\").unwrap();
+    assert!(!low() && file(\"ended\").exists());
+}}
+#[test] fn y() {{ beside(\"y\"); }}
+#[test] fn z() {{ beside(\"z\"); }}
+"
+    );
+    let sample = workspace(
+        &config(&["a", "b", "picky", "y", "z"]),
+        &[("cases", &cases)],
+    );
+    let (doc, exit) = fixture::run_json(
+        sample.dir.path(),
+        &sample.home.path().join("fastgate"),
+        &[
+            &["run"],
+            &SUITES[..],
+            &["cases", "--json", "--no-fail-fast"],
+        ]
+        .concat(),
+        &[
+            crate::common::FIXED_QUEUE,
+            crate::common::RUN_MEMORY,
+            ("FG_TEST_BUSY_CORES", "0.5 0.5"),
+        ],
+    );
+    let rust = target(&doc, "cases");
+    assert_eq!(exit, 0, "{doc}\n{}", log(rust));
+    assert_eq!(rust["cases"]["passed"], 5, "{doc}");
+    let said = doc["diagnostics"].as_array().expect("the diagnostics");
+    let causes: Vec<&str> = (said.iter())
+        .filter(|one| one["code"] == "FG6016")
+        .map(|one| one["cause"].as_str().expect("a cause"))
+        .collect();
+    let [cause] = causes.as_slice() else {
+        panic!("not one warning: {doc}");
+    };
+    assert!(
+        cause.contains("::picky`") || cause.contains(" picky`"),
+        "{cause}"
+    );
+    assert_eq!(
+        cause.matches('`').count(),
+        4,
+        "the target and one test: {cause}"
+    );
+}
