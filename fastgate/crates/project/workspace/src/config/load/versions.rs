@@ -37,7 +37,8 @@ pub(super) fn check(
                  newer version"
             ),
         )
-    } else if let Some(oldest) = oldest.filter(|oldest| Some(wanted) < parse_semver(oldest)) {
+    } else {
+        let oldest = oldest.filter(|oldest| Some(wanted) < parse_semver(oldest))?;
         let this = running.map_or_else(|| "this fastgate".to_owned(), |c| format!("fastgate {c}"));
         Diagnostic::error(
             &codes::config::OLD_CONFIG,
@@ -46,8 +47,6 @@ pub(super) fn check(
                  {oldest} on; run fastgate config migrate"
             ),
         )
-    } else {
-        return None;
     };
     Some(node.source.place(diag, "general.min-version"))
 }
