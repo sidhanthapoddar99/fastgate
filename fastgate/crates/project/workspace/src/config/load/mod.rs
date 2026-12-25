@@ -56,6 +56,21 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     after_environment(options, Enter::NOTHING)
 }
 
+/// The `id` written in the project's main file or `.fastgate/local/fastgate.yaml`, read without
+/// checking boundaries or other files. `None` when absent, non-string or unreadable.
+pub fn project_id_hint(root: &Path, file: &Path) -> Option<String> {
+    let read_id = |path: &Path| {
+        let text = std::fs::read_to_string(path).ok()?;
+        let node = crate::config::tree::yaml_doc::parse_file(&text, path).ok()?;
+        let id = node.at(&["id"])?.text()?.trim();
+        (!id.is_empty()).then(|| id.to_owned())
+    };
+    let local = root
+        .join(LOCAL_FOLDER)
+        .join(fastgate_base::config_files::MAIN);
+    read_id(&local).or_else(|| read_id(file))
+}
+
 /// A command may need to restart with its selected environment. Resolve those
 /// settings before asking Git, so only the final process asks about the index.
 pub fn after_environment(options: &LoadOptions, enter: Enter) -> Result<Loaded, Vec<Diagnostic>> {
