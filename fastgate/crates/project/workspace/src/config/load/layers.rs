@@ -67,7 +67,7 @@ impl Found {
         files.sort();
     }
 
-    fn optional_present(&mut self, file: &Path) -> Option<bool> {
+    pub(super) fn optional_present(&mut self, file: &Path) -> Option<bool> {
         self.files.insert(file.to_owned(), ConfigFile::Optional);
         if self.given(file).is_some() {
             return Some(true);
@@ -290,7 +290,7 @@ fn main_and_includes(
 
 /// The lines of `.fastignore` as the project's ignore list, each glob with the place of its
 /// line. A line that cannot be kept is refused, because leaving it out would count its files.
-fn read_ignored(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
+pub(super) fn read_ignored(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
     found
         .files
         .entry(file.to_owned())

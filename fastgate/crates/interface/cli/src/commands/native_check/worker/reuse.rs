@@ -386,7 +386,7 @@ impl<'a> Ground<'a> {
                     let unit = &self.loaded.config.checks[name].unit;
                     let result = UnitResult::new(name, unit.tool.name());
                     let mut result = result.from_pass(&pass.origin, covered);
-                    result.version = Some(unit.version.clone());
+                    result.version = Some(unit.version.clone()).filter(|pin| !pin.is_empty());
                     units.push(result);
                 }
                 None => verdicts.forget(name),

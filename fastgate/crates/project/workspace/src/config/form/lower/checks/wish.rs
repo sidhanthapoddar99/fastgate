@@ -1,0 +1,329 @@
+//! What one boundary asks of lint, format or type check, for each project that it has code in.
+
+use super::tools::{self, Chosen};
+use super::{built, only_rust};
+use crate::config::de::Sourced;
+use crate::config::form::keys::boundary::{Format, Lint, More, Switch, Typecheck};
+use crate::config::form::keys::words::{Language, Text, Texts};
+use crate::config::form::lower::lane::{Lane, Usual};
+use crate::config::form::lower::out::{Place, place, placed};
+use crate::config::form::lower::{Model, recipe};
+use crate::config::keys::target::Runner;
+use crate::init::tree::within;
+use std::collections::BTreeMap;
+
+/// The three checks that come by themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Lint,
+    Format,
+    Typecheck,
+}
+
+impl Kind {
+    pub(crate) const ALL: [Self; 3] = [Self::Lint, Self::Format, Self::Typecheck];
+
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Lint => "lint",
+            Self::Format => "format",
+            Self::Typecheck => "typecheck",
+        }
+    }
+}
+
+/// One run of one tool over a boundary's code in one project.
+pub(crate) struct Wish {
+    pub(crate) kind: Kind,
+    pub(crate) language: Language,
+    pub(crate) at: Place,
+    pub(crate) runner: Runner,
+    pub(crate) tool: Chosen,
+    pub(crate) root: Text,
+    /// The name of a further run.
+    pub(crate) also: Option<String>,
+    pub(crate) flags: Texts,
+    pub(crate) platform: Option<Text>,
+    pub(crate) features: Texts,
+    pub(crate) all_targets: Option<Sourced<bool>>,
+    pub(crate) no_deps: Option<Sourced<bool>>,
+    pub(crate) project: Option<Text>,
+    pub(crate) recipes: Texts,
+    pub(crate) except: Texts,
+    /// What it checks below `root`, or `None` for all of it.
+    pub(crate) paths: Option<Texts>,
+}
+
+impl Wish {
+    /// Whether one run of the tool answers both.
+    pub(crate) fn same_run(&self, other: &Self) -> bool {
+        let words = |list: &[Text]| list.iter().map(|at| at.value.clone()).collect::<Vec<_>>();
+        let word = |at: &Option<Text>| at.as_ref().map(|at| at.value.clone());
+        let flag = |at: &Option<Sourced<bool>>| at.as_ref().map(|at| at.value);
+        self.kind == other.kind
+            && self.runner == other.runner
+            && self.tool.same(&other.tool)
+            && self.root.value == other.root.value
+            && self.also == other.also
+            && words(&self.flags) == words(&other.flags)
+            && word(&self.platform) == word(&other.platform)
+            && words(&self.features) == words(&other.features)
+            && flag(&self.all_targets) == flag(&other.all_targets)
+            && flag(&self.no_deps) == flag(&other.no_deps)
+            && word(&self.project) == word(&other.project)
+            && words(&self.recipes) == words(&other.recipes)
+    }
+
+    /// The words for the tool.
+    pub(crate) fn args(&self) -> Texts {
+        let mut args = Vec::new();
+        if let Some(platform) = &self.platform {
+            args.push(placed(platform, format!("--target={}", platform.value)));
+        }
+        if let Some(first) = self.features.first() {
+            let names: Vec<&str> = self.features.iter().map(|at| at.value.as_str()).collect();
+            args.push(placed(first, format!("--features={}", names.join(","))));
+        }
+        args.extend(self.flags.iter().cloned());
+        args
+    }
+}
+
+/// The settings of a kind in one shape.
+#[derive(Default)]
+struct Settings {
+    except: Texts,
+    more: More,
+    all_targets: Option<Sourced<bool>>,
+    no_deps: Option<Sourced<bool>>,
+    project: Option<Text>,
+    recipes: Texts,
+    also: BTreeMap<String, Sourced<More>>,
+}
+
+impl From<Lint> for Settings {
+    fn from(lint: Lint) -> Self {
+        Self {
+            except: lint.except,
+            more: More {
+                flags: lint.flags,
+                platform: lint.platform,
+                features: lint.features,
+            },
+            all_targets: lint.all_targets,
+            no_deps: lint.no_deps,
+            also: lint.also,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<Format> for Settings {
+    fn from(format: Format) -> Self {
+        Self {
+            except: format.except,
+            more: More {
+                flags: format.flags,
+                ..More::default()
+            },
+            ..Self::default()
+        }
+    }
+}
+
+impl From<Typecheck> for Settings {
+    fn from(check: Typecheck) -> Self {
+        Self {
+            except: check.except,
+            more: More {
+                flags: check.flags,
+                platform: check.platform,
+                features: check.features,
+            },
+            all_targets: check.all_targets,
+            no_deps: check.no_deps,
+            project: check.project,
+            recipes: check.recipes,
+            also: check.also,
+        }
+    }
+}
+
+/// The boundary's own word, else the language's file, else the normal check. `None` is off.
+fn settings<T: Default + Clone + Into<Settings>>(
+    own: Option<&Sourced<Switch<T>>>,
+    usual: Option<&Sourced<Switch<T>>>,
+) -> Option<(Settings, Option<Place>)> {
+    let mut made: Settings = match usual {
+        Some(usual) => usual.value.on()?.into(),
+        None => Settings::default(),
+    };
+    let Some(at) = own else {
+        return Some((made, usual.map(place)));
+    };
+    let own: Settings = at.value.on()?.into();
+    if !own.except.is_empty() {
+        made.except = own.except;
+    }
+    if !own.more.flags.is_empty() {
+        made.more.flags = own.more.flags;
+    }
+    if !own.more.features.is_empty() {
+        made.more.features = own.more.features;
+    }
+    if !own.recipes.is_empty() {
+        made.recipes = own.recipes;
+    }
+    made.more.platform = own.more.platform.or(made.more.platform);
+    made.all_targets = own.all_targets.or(made.all_targets);
+    made.no_deps = own.no_deps.or(made.no_deps);
+    made.project = own.project.or(made.project);
+    made.also.extend(own.also);
+    Some((made, Some(place(at))))
+}
+
+/// A check needs a language. `false` says nothing new and is allowed.
+pub(crate) fn without_language(model: &mut Model<'_>, lane: &Lane<'_>) {
+    let boundary = lane.boundary();
+    let on = [
+        on_place(boundary.lint.as_ref()),
+        on_place(boundary.format.as_ref()),
+        on_place(boundary.typecheck.as_ref()),
+    ];
+    for at in on.into_iter().flatten() {
+        model.fault(&at, "needs the `language` of the boundary; else use `custom`");
+    }
+}
+
+fn on_place<T: Default + Clone>(at: Option<&Sourced<Switch<T>>>) -> Option<Place> {
+    at.filter(|at| at.value.on().is_some()).map(place)
+}
+
+/// Every run of `kind` that the boundary asks for.
+pub(crate) fn of(
+    model: &mut Model<'_>,
+    lane: &Lane<'_>,
+    language: Language,
+    kind: Kind,
+) -> Vec<Wish> {
+    let boundary = lane.boundary();
+    let usual = Usual::of(&model.form.languages, language);
+    let (found, on) = match kind {
+        Kind::Lint => (
+            settings(boundary.lint.as_ref(), usual.lint.as_ref()),
+            on_place(boundary.lint.as_ref()),
+        ),
+        Kind::Format => (
+            settings(boundary.format.as_ref(), usual.format.as_ref()),
+            on_place(boundary.format.as_ref()),
+        ),
+        Kind::Typecheck => (
+            settings(boundary.typecheck.as_ref(), usual.typecheck.as_ref()),
+            on_place(boundary.typecheck.as_ref()),
+        ),
+    };
+    if !built(language, kind) {
+        if let Some(at) = on {
+            model.fault(&at, not_built(language, kind));
+        }
+        return Vec::new();
+    }
+    let Some((settings, said)) = found else {
+        return Vec::new();
+    };
+    let mut wishes = Vec::new();
+    for root in &lane.roots {
+        let Some((runner, tool)) = tools::choose(model, &usual, language, kind, (root, &said))
+        else {
+            continue;
+        };
+        let Some(paths) = paths(lane, root, runner) else {
+            continue;
+        };
+        let mut runs = vec![(None, &settings.more, said.clone())];
+        let further = settings.also.iter();
+        runs.extend(further.map(|(name, more)| (Some(name), &more.value, Some(place(more)))));
+        for (also, more, at) in runs {
+            let wish = Wish {
+                kind,
+                language,
+                at: at.unwrap_or_else(|| lane.place()),
+                runner,
+                tool: tool.clone(),
+                root: root.clone(),
+                also: also.cloned(),
+                flags: more.flags.clone(),
+                platform: more.platform.clone().or_else(|| boundary.platform.clone()),
+                features: more.features.clone(),
+                all_targets: also.is_none().then(|| settings.all_targets.clone()).flatten(),
+                no_deps: also.is_none().then(|| settings.no_deps.clone()).flatten(),
+                project: settings.project.clone(),
+                recipes: names(model, &settings.recipes),
+                except: settings.except.clone(),
+                paths: paths.clone(),
+            };
+            only_rust(model, &wish);
+            wishes.push(cargo_wide(model, wish));
+        }
+    }
+    wishes
+}
+
+fn names(model: &Model<'_>, recipes: &[Text]) -> Texts {
+    let files = &model.form.recipes;
+    let names = recipes.iter().flat_map(|at| recipe::named(files, at));
+    names.collect()
+}
+
+/// Rust's file has a normal value for the two switches of clippy.
+fn cargo_wide(model: &Model<'_>, mut wish: Wish) -> Wish {
+    let rust = &model.form.languages.rust;
+    match wish.runner {
+        Runner::Clippy => {
+            wish.all_targets = wish.all_targets.or_else(|| rust.all_targets.clone());
+            wish.no_deps = wish.no_deps.or_else(|| rust.no_deps.clone());
+        }
+        // rustfmt looks at the files, so it has one run for every system.
+        Runner::Rustfmt => wish.platform = None,
+        _ => {}
+    }
+    wish
+}
+
+fn not_built(language: Language, kind: Kind) -> String {
+    let (language, kind) = (language.word(), kind.word());
+    match language {
+        "javascript" => "JavaScript has no type check".to_owned(),
+        _ => format!("{language} has no {kind} in fastgate yet; use `custom`"),
+    }
+}
+
+/// What the tool looks at below `root`: `Some(None)` for all of it, `None` when nothing of the
+/// boundary is there. A tool that reads its own project file always looks at all of it.
+fn paths(lane: &Lane<'_>, root: &Text, runner: Runner) -> Option<Option<Texts>> {
+    let reads_project = matches!(
+        runner,
+        Runner::Clippy | Runner::Rustfmt | Runner::Mypy | Runner::Ty | Runner::Tsc | Runner::BunCheck
+    );
+    if reads_project {
+        return Some(None);
+    }
+    let mut own = Vec::new();
+    for glob in &lane.boundary().paths {
+        let text = glob.value.strip_prefix('!').unwrap_or(&glob.value);
+        let out = glob.value.starts_with('!');
+        let folder = text.strip_suffix("/**");
+        let folder = folder.or((text == "**").then_some(""));
+        if !out && folder.is_some_and(|folder| within(&root.value, folder)) {
+            return Some(None);
+        }
+        let below = match root.value.as_str() {
+            "" => Some(text),
+            root => text.strip_prefix(root).and_then(|rest| rest.strip_prefix('/')),
+        };
+        if let Some(below) = below.filter(|_| !out) {
+            own.push(placed(glob, below.to_owned()));
+        }
+    }
+    (!own.is_empty()).then_some(Some(own))
+}

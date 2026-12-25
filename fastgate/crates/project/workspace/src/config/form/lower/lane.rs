@@ -1,0 +1,139 @@
+//! One boundary with what the code and the language's file say about it.
+
+use super::out::{Out, place, placed};
+use super::{Model, Place};
+use crate::config::de::Sourced;
+use crate::config::form::facts::{Facts, Globs};
+use crate::config::form::keys::boundary::{Boundary, Format, Lint, Switch, Typecheck};
+use crate::config::form::keys::language::{Languages, Tools};
+use crate::config::form::keys::words::{Language, Text, Texts};
+use crate::config::keys::target::WebRuntime;
+
+/// A boundary on its way into the model.
+pub(crate) struct Lane<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) at: &'a Sourced<Boundary>,
+    pub(crate) language: Option<&'a Sourced<Language>>,
+    pub(crate) globs: Globs,
+    /// The folders of its projects, from the main folder.
+    pub(crate) roots: Texts,
+}
+
+impl<'a> Lane<'a> {
+    pub(crate) fn new(name: &'a str, at: &'a Sourced<Boundary>, facts: &Facts<'_>) -> Self {
+        let boundary = &at.value;
+        let globs = Globs::new(boundary.paths.iter().map(|glob| glob.value.as_str()));
+        let language = boundary.language.as_ref();
+        let roots = match (&boundary.root, language) {
+            (Some(root), _) => root.folders().iter().map(trimmed).collect(),
+            (None, Some(language)) => facts
+                .roots(&globs, language.value)
+                .into_iter()
+                .map(|root| placed(language, root))
+                .collect(),
+            (None, None) => Vec::new(),
+        };
+        Self {
+            name,
+            at,
+            language,
+            globs,
+            roots,
+        }
+    }
+
+    pub(crate) fn boundary(&self) -> &'a Boundary {
+        &self.at.value
+    }
+
+    /// Where the boundary starts, for what comes by itself.
+    pub(crate) fn place(&self) -> Place {
+        self.language.map_or_else(|| place(self.at), place)
+    }
+
+    /// The boundary itself: its paths and whose files it needs.
+    pub(crate) fn lower(&self, model: &mut Model<'_>) {
+        let boundary = self.boundary();
+        let mut out = Out::at(&place(self.at));
+        out.list(&["paths"], &boundary.paths);
+        out.list(&["uses"], &boundary.uses);
+        if let Some(platform) = &boundary.platform
+            && self.language.map(|at| at.value) != Some(Language::Rust)
+        {
+            model.fault(platform, "only Rust has a `platform`");
+        }
+        model.out.node(&["boundary", self.name], out.node);
+    }
+}
+
+/// A folder without the `./` or `/` that a person may write around it.
+fn trimmed(folder: &Text) -> Text {
+    let plain = folder.value.trim_start_matches("./").trim_end_matches('/');
+    let plain = if plain == "." { "" } else { plain };
+    placed(folder, plain.to_owned())
+}
+
+/// What a language's file says for every boundary of the language.
+#[derive(Default)]
+pub(crate) struct Usual {
+    pub(crate) lint: Option<Sourced<Switch<Lint>>>,
+    pub(crate) format: Option<Sourced<Switch<Format>>>,
+    pub(crate) typecheck: Option<Sourced<Switch<Typecheck>>>,
+    pub(crate) tools: Tools,
+    pub(crate) runtime: Option<Sourced<WebRuntime>>,
+    pub(crate) bunfig: Option<Text>,
+    pub(crate) isolate: Option<Sourced<bool>>,
+}
+
+impl Usual {
+    /// JavaScript takes TypeScript's file first, and its own file wins.
+    pub(crate) fn of(languages: &Languages, language: Language) -> Self {
+        let web = &languages.typescript;
+        match language {
+            Language::Rust => Self {
+                lint: languages.rust.lint.clone(),
+                format: languages.rust.format.clone(),
+                typecheck: languages.rust.typecheck.clone(),
+                ..Self::default()
+            },
+            Language::Python => Self {
+                lint: languages.python.lint.clone(),
+                format: languages.python.format.clone(),
+                typecheck: languages.python.typecheck.clone(),
+                tools: languages.python.tools.clone(),
+                ..Self::default()
+            },
+            Language::TypeScript => Self {
+                lint: web.lint.clone(),
+                format: web.format.clone(),
+                typecheck: web.typecheck.clone(),
+                tools: web.tools.clone(),
+                runtime: web.runtime.clone(),
+                bunfig: web.bunfig.clone(),
+                isolate: web.isolate.clone(),
+            },
+            Language::JavaScript => {
+                let own = &languages.javascript;
+                Self {
+                    lint: own.lint.clone().or_else(|| web.lint.clone()),
+                    format: own.format.clone().or_else(|| web.format.clone()),
+                    typecheck: None,
+                    tools: Tools {
+                        lint: own.tools.lint.clone().or_else(|| web.tools.lint.clone()),
+                        format: own
+                            .tools
+                            .format
+                            .clone()
+                            .or_else(|| web.tools.format.clone()),
+                        typecheck: None,
+                        test: own.tools.test.clone().or_else(|| web.tools.test.clone()),
+                    },
+                    runtime: own.runtime.clone().or_else(|| web.runtime.clone()),
+                    bunfig: own.bunfig.clone().or_else(|| web.bunfig.clone()),
+                    isolate: own.isolate.clone().or_else(|| web.isolate.clone()),
+                }
+            }
+            Language::Go | Language::C | Language::CSharp => Self::default(),
+        }
+    }
+}

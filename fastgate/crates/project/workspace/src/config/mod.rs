@@ -27,6 +27,7 @@ pub use build::checks::Check;
 pub use build::gate::WithoutPaths;
 pub use build::graph::{JobId, RunGraph};
 pub use build::join::Place;
+pub use build::recipes::{Block, Filled, Recipes, follows_scripts};
 pub use build::resolve::{Config, Log, RustBuilds};
 pub use build::runs::{
     DEFAULT_TIMEOUT, DataReaders, GoTest, PerFile, Reader, Run, RunKind, RustBuild, RustGroup,
@@ -42,6 +43,7 @@ pub use build::vulnerabilities::{Accepted, Vulnerabilities};
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
+pub use keys::recipe::{Language as CodeLanguage, Requested};
 pub use keys::reuse::Reuse;
 pub use keys::share_builds::ShareBuilds;
 pub use keys::test_profile::{

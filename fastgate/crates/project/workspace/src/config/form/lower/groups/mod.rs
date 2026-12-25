@@ -1,0 +1,250 @@
+//! The groups of tests of a boundary, each as one check of the model.
+
+mod files;
+mod options;
+mod rust;
+mod suites;
+
+use super::lane::Lane;
+use super::out::{Out, Place, place, placed};
+use super::values::Values;
+use super::{Model, recipe};
+use crate::config::de::Sourced;
+use crate::config::form::keys::boundary::Group;
+use crate::config::form::keys::words::{Env, Language, ResourceUse, Reuse, Text, When};
+use crate::config::keys::target::Runner;
+
+/// The group that a boundary has when it names none.
+const USUAL: &str = "unit";
+
+pub(crate) fn lower(model: &mut Model<'_>, lane: &Lane<'_>) {
+    let boundary = lane.boundary();
+    let Some(language) = lane.language else {
+        if let Some((_, group)) = boundary.test.iter().flatten().next() {
+            model.fault(group, "a group of tests needs the `language` of the boundary");
+        }
+        return;
+    };
+    match &boundary.test {
+        None => {
+            let group = placed(language, Group::default());
+            one(model, lane, language.value, (USUAL, &group, false));
+        }
+        Some(groups) => {
+            for (name, group) in groups {
+                one(model, lane, language.value, (name, group, true));
+            }
+        }
+    }
+}
+
+/// One group. In a boundary with several projects it is one check for each of them, under one
+/// name. A group that nobody wrote is left out where there is no test.
+fn one(
+    model: &mut Model<'_>,
+    lane: &Lane<'_>,
+    language: Language,
+    (name, group, written): (&str, &Sourced<Group>, bool),
+) {
+    options::check(model, group, language);
+    let full = format!("{}.{name}", lane.name);
+    let mut made = Vec::new();
+    for root in &lane.roots {
+        let mut out = common(model, lane, group);
+        let at = At {
+            lane,
+            group,
+            root,
+            written,
+        };
+        let there = match language {
+            Language::Rust => rust::fill(model, &at, &mut out),
+            Language::Go => suites::go(model, &at, &mut out),
+            Language::Python => suites::python(model, &at, &mut out),
+            Language::TypeScript | Language::JavaScript => {
+                suites::web(model, &at, language, &mut out)
+            }
+            Language::C => suites::c(model, &at, &mut out),
+            Language::CSharp => suites::csharp(model, &at, &mut out),
+        };
+        if there {
+            made.push((root, out));
+        }
+    }
+    if made.is_empty() && written {
+        model.fault(group, "the boundary has no test for this group");
+    }
+    put(model, lane, (&full, group), made);
+}
+
+/// Where one check of a group is made.
+struct At<'a> {
+    lane: &'a Lane<'a>,
+    group: &'a Sourced<Group>,
+    root: &'a Text,
+    /// Whether the config has the group, or it comes by itself.
+    written: bool,
+}
+
+/// One project gives the check itself. Several give a check that runs one for each project.
+fn put(
+    model: &mut Model<'_>,
+    lane: &Lane<'_>,
+    (full, group): (&str, &Sourced<Group>),
+    made: Vec<(&Text, Out)>,
+) {
+    let several = made.len() > 1;
+    let mut parts = Vec::new();
+    for (root, mut out) in made {
+        let own = match several {
+            true => format!("{full}-{}", super::checks::word_of(&root.value, "main")),
+            false => full.to_owned(),
+        };
+        if several {
+            out.word(&["selection"], &place(group), "opt-in");
+            parts.push(placed(root, own.clone()));
+        }
+        services(model, lane, group, &own);
+        model.target(&own, out);
+    }
+    if several {
+        let at = place(group);
+        let mut out = Out::at(&at);
+        out.word(&["boundary"], &at, lane.name);
+        out.word(&["runner"], &at, Runner::Parts.name());
+        out.list(&["parts"], &parts);
+        out.word(&["selection"], &at, selection(when(lane, group)));
+        model.target(full, out);
+    }
+}
+
+/// The services of the boundary and of the group. Where both name one, the group's options win.
+fn services(model: &mut Model<'_>, lane: &Lane<'_>, group: &Sourced<Group>, target: &str) {
+    let own = &group.value.resources;
+    let name = |at: &Sourced<ResourceUse>| at.value.parts().ok().map(|(name, _)| name.to_owned());
+    let wide = lane.boundary().resources.iter();
+    let wide = wide.filter(|at| name(at).is_none_or(|n| own.iter().all(|o| name(o) != Some(n.clone()))));
+    let all: Vec<_> = wide.chain(own).cloned().collect();
+    if !all.is_empty() {
+        model.uses.insert(target.to_owned(), all);
+    }
+}
+
+fn when(lane: &Lane<'_>, group: &Sourced<Group>) -> When {
+    let when = group.value.when.as_ref().or(lane.boundary().when.as_ref());
+    when.map(|at| at.value).unwrap_or_default()
+}
+
+pub(super) fn selection(when: When) -> &'static str {
+    match when {
+        When::Always => "default",
+        When::Change => "affected",
+        When::Asked => "opt-in",
+    }
+}
+
+/// What a group has in every language.
+fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
+    let (boundary, group) = (lane.boundary(), &at.value);
+    let checks = &model.form.project.value.checks;
+    let here = place(at);
+    let mut out = Out::at(&here);
+    out.word(&["boundary"], &here, lane.name);
+    out.word(&["selection"], &here, selection(when(lane, at)));
+    out.set(&["description"], group.description.as_ref());
+    out.set(
+        &["timeout"],
+        first([&group.limit, &boundary.limit, &checks.limit]),
+    );
+    out.set(&["budget"], first([&group.case_limit, &boundary.case_limit]));
+    out.set(&["parallel"], first([&group.parallel, &boundary.parallel]));
+    out.set(&["wrap"], first([&group.wrap, &boundary.wrap, &checks.wrap]));
+    out.list(&["rewrites"], &group.writes);
+    out.list(&["container-images"], &group.container_images);
+    let reads = boundary.reads.iter().flatten();
+    let reads: Vec<Text> = reads
+        .chain(&group.reads)
+        .chain(&group.looks)
+        .cloned()
+        .collect();
+    out.list(&["reads"], &reads);
+    let recipes = boundary.recipes.iter().chain(&group.recipes);
+    let recipes: Vec<Text> = recipes
+        .flat_map(|name| recipe::named(&model.form.recipes, name))
+        .collect();
+    out.list(&["recipes"], &recipes);
+    let wide = [&checks.env, &boundary.env, &group.env];
+    env(model, &mut out, wide, &group.args);
+    reuse(model, &mut out, [&group.reuse, &boundary.reuse]);
+    if let Some(first) = group.after.first() {
+        model.later(first, "the order of groups");
+    }
+    if let Some(first) = group.request.values().next() {
+        model.later(first, "`request` in a group of tests");
+    }
+    out
+}
+
+pub(super) fn first<'a, T, const N: usize>(
+    values: [&'a Option<Sourced<T>>; N],
+) -> Option<&'a Sourced<T>> {
+    values.into_iter().find_map(Option::as_ref)
+}
+
+/// The variables of a check, the nearest value of each name.
+pub(super) fn env(
+    model: &mut Model<'_>,
+    out: &mut Out,
+    levels: [&Env; 3],
+    args: &std::collections::BTreeMap<String, Text>,
+) {
+    let mut all = Env::new();
+    for level in levels {
+        all.extend(level.clone());
+    }
+    let values = Values { args, later: &[] };
+    let env = values.env(&all, &mut model.faults);
+    out.map(&["env"], &env);
+}
+
+/// `false` is a check that always runs. `whole` for one check alone has no place in the model yet.
+pub(super) fn reuse(
+    model: &mut Model<'_>,
+    out: &mut Out,
+    levels: [&Option<Sourced<Reuse>>; 2],
+) {
+    let Some(reuse) = first(levels) else {
+        return;
+    };
+    let usual = model.form.project.value.checks.reuse.as_ref();
+    match reuse.value {
+        Reuse::Nothing => out.word(&["cache-inputs"], &place(reuse), "never"),
+        other if usual.map(|at| at.value).unwrap_or_default() == other => {}
+        _ => model.later(reuse, "`reuse` with another value than the project's"),
+    }
+}
+
+impl At<'_> {
+    fn place(&self) -> Place {
+        place(self.group)
+    }
+
+    /// The folder where the tests start.
+    fn cwd(&self, out: &mut Out) {
+        let cwd = self.group.value.root.as_ref().unwrap_or(self.root);
+        if !cwd.value.is_empty() {
+            out.set(&["cwd"], Some(cwd));
+        }
+    }
+
+    /// The words for the test program.
+    fn flags(&self, model: &mut Model<'_>, out: &mut Out) {
+        let group = &self.group.value;
+        let values = Values {
+            args: &group.args,
+            later: &[],
+        };
+        let flags = values.words(&group.flags, &mut model.faults);
+        out.list(&["args"], &flags);
+    }
+}

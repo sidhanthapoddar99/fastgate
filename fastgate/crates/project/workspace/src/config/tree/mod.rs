@@ -23,6 +23,9 @@ pub struct Node {
     /// When a renamed key or alias was normalized to its new path, the original table and key
     /// spelling (such as `defaults.budget` or `testing.threads`) for diagnostics and `explain`.
     pub original_key: Option<String>,
+    /// A bare number or true/false as it stands in a YAML file, such as `1.10`. Where the config
+    /// wants a text, this is the text.
+    pub written: Option<String>,
 }
 
 impl Node {
@@ -33,6 +36,7 @@ impl Node {
             source: self.source.clone(),
             local_index: self.local_index,
             original_key: self.original_key.clone(),
+            written: None,
         }
     }
 
@@ -48,6 +52,7 @@ impl Node {
             source,
             local_index: None,
             original_key: None,
+            written: None,
         }
     }
 }

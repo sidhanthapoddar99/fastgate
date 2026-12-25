@@ -54,6 +54,7 @@ fn merge_at(base: &mut Node, top: Node, policy: Policy, key: &str, faults: &mut 
                 source: top.source,
                 local_index: top.local_index,
                 original_key: top.original_key,
+                written: top.written,
             };
             merge_leaf(base, top, policy, key, faults);
         }
