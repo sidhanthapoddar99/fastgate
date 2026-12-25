@@ -9,10 +9,11 @@ use super::around::{self, Beside};
 use super::behind::Behind;
 use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, followed, reach};
-use super::settings::Place;
+use super::settings::{LeftOut, Place, Seen};
 use super::words::Named;
 use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
+use fastgate_base::parallel::along;
 use fastgate_cache::{
     Unkeyable,
     declared::{self, Around, Derived, Elsewhere, Listing, RunInputs, Sees, Which},
@@ -474,6 +475,10 @@ impl Reader<'_> {
             unasked: &*asks.unasked,
         });
         let elsewhere: Vec<Elsewhere<'_>> = steps_elsewhere.chain(before).collect();
+        let (inputs, settings) = match check {
+            Some(check) => (check.inputs.clone(), Default::default()),
+            None => self.with_settings(target, from, &own, listing)?,
+        };
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
             folders,
@@ -486,12 +491,7 @@ impl Reader<'_> {
             warning,
             whole_reach,
             tests_from,
-        } = match check {
-            Some(check) => check.inputs.clone(),
-            None => self
-                .derived(target, from, &own, listing)?
-                .unwrap_or_default(),
-        };
+        } = inputs;
         let mut facts: Facts = facts.into_iter().map(Into::into).collect();
         let leads_back = own.leads_back;
         facts.extend(own.fact.map(|digest| (inside::FACT.to_owned(), digest)));
@@ -508,7 +508,8 @@ impl Reader<'_> {
             &mut facts,
             &mut beside,
         )?;
-        self.count_settings(target, listing.files(), (&mut files, &mut facts));
+        files.extend(settings.0);
+        facts.extend(settings.1.into_iter().map(Into::into));
         let (behind, hidden) = self.behind_services(&run.resources, listing)?;
         if let Some(branch) = behind.git() {
             let state = fastgate_base::hex::encode(listing.git_state(branch)?);
@@ -722,21 +723,30 @@ impl Reader<'_> {
         Ok(facts)
     }
 
-    /// Counts the settings of a test tool that its boundary leaves out. A lint or a type check has
-    /// none here, because it says itself which settings it reads.
-    fn count_settings(
+    /// What the language says of the target, with the settings of its test tool that its boundary
+    /// leaves out: the files that count, and the facts. The language waits for the tool, and the
+    /// settings can be hundreds of files, so both go on at once. A lint or a type check does not come
+    /// here, because it says itself which settings it reads.
+    fn with_settings(
         &self,
         target: &str,
-        listed: &Files,
-        (files, facts): (&mut Vec<PathBuf>, &mut Vec<(String, String)>),
-    ) {
-        let project = (self.loaded, &*self.repo.prefix);
-        let check = self.checked.contains_key(target);
-        let place = Place::of(self.languages, project, target);
-        if let Some(place) = place.filter(|_| !check) {
-            files.extend(place.counted(listed, &Path::is_file));
-            facts.extend(place.unopened(listed).into_iter().map(Into::into));
-        }
+        from: (&Path, &Path),
+        own: &Own,
+        listing: &Listing<'_>,
+    ) -> Result<(PassInputs, LeftOut), Unkeyable> {
+        let place = Place::of(self.languages, (self.loaded, &self.repo.prefix), target);
+        let place = place.filter(Place::has_tool);
+        let settings = || {
+            let (files, texts) = (&**listing.files(), &self.sources.texts);
+            let left_out = |place: &Place<'_>| place.left_out(&Seen { files, texts });
+            place.as_ref().map(left_out).unwrap_or_default()
+        };
+        let derived = || self.derived(target, from, own, listing);
+        let (derived, settings) = match place.is_some() {
+            true => along(derived, settings),
+            false => (derived(), settings()),
+        };
+        Ok((derived?.unwrap_or_default(), settings))
     }
 
     /// The scripts behind the commands of `services` and of those that they depend on, and what a

@@ -38,6 +38,18 @@ pub fn ordered_beside_waits<T: Sync, R: Send>(
     crew.list.answers()
 }
 
+/// Does `work` on the calling thread and `beside` on a helper meanwhile, for a `work` that waits for
+/// another program. Without a helper, which the OS can refuse, `beside` comes after it.
+pub fn along<A, B: Send>(work: impl FnOnce() -> A, beside: impl Fn() -> B + Sync) -> (A, B) {
+    std::thread::scope(|scope| {
+        let helper = Builder::new().spawn_scoped(scope, &beside);
+        let done = work();
+        let answer = helper.ok().and_then(|helper| helper.join().ok());
+        // The panic of the helper comes out on this thread.
+        (done, answer.unwrap_or_else(&beside))
+    })
+}
+
 fn with_helpers<T: Sync, R: Send>(
     items: &[T],
     work: impl Fn(&T) -> R + Sync,
@@ -185,6 +197,14 @@ mod tests {
         let own = std::thread::current().id();
         let out = ordered_beside_waits(&items, 4, |_, _| std::thread::current().id());
         assert_eq!(out, vec![Some(own); 12]);
+    }
+
+    #[test]
+    fn work_that_waits_goes_on_while_a_helper_does_the_rest() {
+        let (tell, told) = std::sync::mpsc::channel();
+        let told = || told.recv_timeout(std::time::Duration::from_secs(20));
+        let out = along(told, || tell.send(1).is_ok());
+        assert_eq!(out, (Ok(1), true));
     }
 
     #[test]
