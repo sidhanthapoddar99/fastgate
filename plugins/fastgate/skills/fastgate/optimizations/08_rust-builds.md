@@ -37,7 +37,7 @@ store = { path = "../store", features = ["test-util"] }
 ```
 
 - When a feature must stay out of the plain tests, make one group with all special features and not one for each.
-- `build-type` and `flags` also make a build of their own. Give all groups the same, in `.fastgate/languages/rust.yaml`.
+- `build-type`, `target-dir`, `env`, `wrap` and `recipes` also make a build of their own. Give all groups the same `build-type` in `.fastgate/languages/rust.yaml`, and the same `env` and `wrap` in the boundary or `fastgate.yaml`. (`flags` goes to the test binary, not Cargo.)
 - `target-dir` switches the shared build folders off, so each worktree compiles the outside packages again. Write it only when something needs the build at a fixed path.
 - A `custom` or a recipe that calls `cargo` builds in a folder of its own and with Cargo's own settings. For another system or other flags use `lint.also` and not a `custom`:
 
@@ -58,7 +58,7 @@ These start the whole group, whatever they change:
 
 | An edit in | Do |
 |---|---|
-| a file in `reads` of the group | keep test data inside the package that reads it, such as `crates/orders/tests/data/`. It then counts for that package only, and needs no `reads` |
+| a non-`.rs` data file in the boundary or in `reads` | Cargo only maps `.rs` files to crates, so any other file runs every package in the group. Put tests that read busy data files in a group with `packages: [orders]` (or in their own boundary) |
 | a recipe or a service of the group | name them only in the group that needs them |
 | the `Cargo.toml` of the workspace, `Cargo.lock` | nothing. That is right |
 

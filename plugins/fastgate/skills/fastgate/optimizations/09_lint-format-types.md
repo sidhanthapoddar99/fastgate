@@ -69,5 +69,5 @@ custom:
 
 ## Prove it
 
-- `fastgate gate --all` names each lint, format and type check with its time. No folder stands there twice without a reason.
+- `fastgate gate --all` lists every lint, format and type check under its rung (with the rung's time), and `fastgate analyze run <ID>` gives each check's own time. No folder should stand there twice without a reason.
 - Put a fault into one file of each part, and see it red. A fast lint that looks at no file is green too.

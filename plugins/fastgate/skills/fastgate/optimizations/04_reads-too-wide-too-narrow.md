@@ -30,12 +30,11 @@ custom:
     reads: ["**/Cargo.toml", "**/package.json", deny.toml]
   links:
     type: check
-    run: [sh, scripts/links.sh]
+    run: [sh, scripts/links.sh]         # checks links inside the docs
     reads: ["**/*.md"]
-    looks: ["**"]                       # a link needs its target to exist, whatever is in it
 ```
 
-`looks` counts only whether a file is there, not what it holds. So a renamed file starts `links`, and an edit in it does not.
+Only Markdown files count for `links`, so editing source code leaves it alone. (`looks` takes plain paths, not globs, so `looks: ["**"]` is refused.)
 
 `reads: ["**"]` is right for a check that looks at every file, such as a search for secrets. Keep that one quick.
 
@@ -64,7 +63,7 @@ test:
 
 ## A folder where one file changes all the time
 
-A folder of data often holds a log, a lock, a cache or a report beside the files that matter. Name the kind of file: `reads: [testdata/**/*.json]`, or leave the busy one out: `reads: [testdata/**, "!testdata/runs/**"]`.
+A folder of data often holds a log, a lock, a cache or a report beside the files that matter. Name the kind of file: `reads: [testdata/**/*.json]`, or move busy run output outside `testdata` (or into `.fastignore`).
 
 ## Too narrow: a green that is wrong
 

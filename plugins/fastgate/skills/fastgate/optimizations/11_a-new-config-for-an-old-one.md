@@ -7,7 +7,7 @@ After a config was converted, or written again, green is not enough. Two things 
 Write down, on the old config or with the project's own commands:
 
 1. the number of tests in each suite, from the tools' own counts;
-2. the number of files that each linter and formatter looked at: `ruff check --show-files | wc -l`, the last line of oxlint or oxfmt;
+2. the number of files that each linter and formatter looked at: `ruff check --show-files | wc -l`, the last line of `oxlint` or `oxfmt --check`;
 3. every command of the CI, with its features, flags and variables;
 4. the seconds of two edits: nothing changed, and one line in a leaf.
 

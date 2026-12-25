@@ -45,7 +45,7 @@ The same holds for `parallel: false` at the top of a boundary, for `--runInBand`
 
 ## A command that could use more threads
 
-fastgate gives a `custom` one thread, unless you say that it can use more:
+fastgate gives a `custom` one thread unless you write `parallel: true` or `run` itself names `$FASTGATE_LEASE_THREADS`. A script that reads `$FASTGATE_LEASE_THREADS` inside it (or runs work on several threads) needs `parallel: true`:
 
 ```yaml
 # .fastgate/boundaries/firmware.yaml
@@ -53,7 +53,7 @@ paths: [firmware/**]
 custom:
   tests:
     type: test
-    run: [sh, -c, 'make -C firmware -j"$FASTGATE_LEASE_THREADS" check']
+    run: [sh, scripts/test-firmware.sh]     # passes -j"$FASTGATE_LEASE_THREADS" inside
     parallel: true
     reads: []
 ```
@@ -66,7 +66,7 @@ When the tests are files of their own, `each` is better: fastgate runs them side
 
 | Write | For |
 |---|---|
-| `when: change` | a slow group that should run only when a file that it reads changed, and not for a new lockfile |
+| `when: change` | a slow group left out of a plain `fastgate run` (no `--changed`); it runs when `--changed` or `--delta` reaches a file it counts (lockfiles included), or by name or `--all` |
 | `when: asked` | a benchmark, a long search with random input, a suite that reaches a real service. No gate starts it, so CI must name it |
 
 ## Prove it

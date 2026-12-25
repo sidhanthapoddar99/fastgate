@@ -53,7 +53,7 @@ A log, a report, a cache or a snapshot that changes while tests run takes the pa
        request: { REPORT_DIR: folder }     # an empty folder for this run
    ```
 
-2. When these tests alone write it, and it belongs to the project: `writes: [services/api/snapshots/**]`.
+2. When these tests alone rewrite it with the same content, and it belongs to the project: `writes: [services/api/snapshots/**]`.
 3. When no test reads it: a line in `.gitignore` and in `.fastignore`.
 
 Look at the files that changed last after a run: `git status --short --ignored`, and `find . -newer .git/index -type f` for the ones that Git ignores.
@@ -68,13 +68,13 @@ checks:
   variables: { keep: [SSH_AUTH_SOCK, SESSION_ID, CI_JOB_ID] }
 ```
 
-Keep only what a test needs, and only in the boundary that needs it:
+Drop from `keep` every variable that tests don't truly need (any `keep`, even inside a boundary file, counts for every check), and strip noisy shell variables with `remove` (or use `mode: strict`):
 
 ```yaml
-# .fastgate/boundaries/deploy.yaml
-paths: [deploy/**]
-language: python
-variables: { keep: [SSH_AUTH_SOCK] }
+# .fastgate/fastgate.yaml
+checks:
+  variables:
+    remove: [SESSION_ID, CI_JOB_ID]
 ```
 
 Two terminals with a different `PATH` do the same. Start both from the same shell setup.
