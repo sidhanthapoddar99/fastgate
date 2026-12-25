@@ -64,6 +64,20 @@ fn what_cannot_be_right_is_an_error_with_its_line_before_anything_runs() {
 }
 
 #[test]
+fn two_blocks_share_a_folder_when_one_leaves_the_part_of_the_other_out() {
+    let writes = |all: &str| {
+        let first = format!("[recipe.a]\nrun = [['x']]\nreads = ['in']\nwrites = [{all}]\n");
+        first + "[recipe.b]\nrun = [['x']]\nreads = ['in']\nwrites = ['web/gen/**']\n"
+    };
+    loaded(&writes("'web/**', '!web/gen/**'"), "").expect("the last line wins");
+    let faults = loaded(&writes("'!web/gen/**', 'web/**'"), "").expect_err("taken in again");
+    assert!(
+        faults[0].cause.contains("both write `web/gen/**`"),
+        "{faults:#?}"
+    );
+}
+
+#[test]
 fn a_block_without_writes_is_told_and_runs_each_time() {
     let loaded = loaded("[recipe.a]\nrun = [['x']]\nreads = ['y']", "").unwrap();
     assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);

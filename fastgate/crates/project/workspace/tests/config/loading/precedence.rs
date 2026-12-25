@@ -20,7 +20,7 @@ fn each_layer_wins_over_the_one_below() {
         &[("fastgate.toml", "[defaults]\nbudget = \"1s\"\n")],
     );
     let env = [("FASTGATE_BUDGET", "5s")];
-    assert_budget(&s, &env, &[("defaults.budget", "6s")], 6, "flag --budget");
+    assert_budget(&s, &env, &[("defaults.budget", "6s")], 6, "flag --case-limit");
     assert_budget(&s, &env, &[], 5, "env FASTGATE_BUDGET");
     assert_budget(&s, &[], &[], 4, "fastgate.local.toml:2:10");
     std::fs::remove_file(s.project.path().join("fastgate.local.toml")).expect("rm");
@@ -283,7 +283,7 @@ fn a_bad_duration_from_a_variable_or_flag_names_it() {
     );
     let err = s.load(&[], &[("defaults.budget", "0s")]).expect_err("flag");
     assert!(
-        err[0].cause.contains("(from flag --budget)"),
+        err[0].cause.contains("(from flag --case-limit)"),
         "{}",
         err[0].cause
     );

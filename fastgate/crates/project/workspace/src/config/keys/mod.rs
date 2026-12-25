@@ -12,6 +12,7 @@ pub mod project;
 pub mod recipe;
 pub mod resource;
 pub mod reuse;
+pub mod service;
 pub(crate) mod set;
 pub mod share_builds;
 pub mod skip;

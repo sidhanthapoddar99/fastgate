@@ -110,7 +110,7 @@ fn a_check_gets_the_exported_variables_of_the_blocks_that_it_names() {
     let get = |texts: &[(&str, &str)]| {
         let (blocks, mut faults) = lowered(texts);
         assert!(faults.is_empty(), "{faults:#?}");
-        let names: Vec<_> = blocks.iter().map(|(name, block)| Sourced {
+        let names = blocks.iter().map(|(name, block)| Sourced {
             value: name.clone(),
             source: block.source.clone(),
             key: block.key.clone(),

@@ -9,11 +9,13 @@ mod fault;
 mod kept_folder;
 mod prepare;
 mod proof;
+mod service;
 mod shared;
 pub use cleanup::recover_resource;
 pub use copies::copies_on;
 pub use fault::ResourceFault;
 pub(super) use fault::blocked;
+pub use service::service_content;
 
 pub(super) use shared::Serial;
 pub use shared::{RunServices, SharedRequest, SharedTicket, order as resource_order};
@@ -105,6 +107,10 @@ pub(super) struct Workers {
     uncertain: Arc<std::sync::atomic::AtomicBool>,
     servers: Vec<Server>,
     deferred: Vec<(String, Option<String>)>,
+    /// The services that give each test a copy of its own.
+    shelves: Vec<Arc<service::Shelf>>,
+    /// What the group's log says of its tests' waits.
+    waits: Vec<String>,
     retirement: std::sync::Mutex<cases::Retirement>,
     held: Vec<fastgate_resources::Entry>,
     folders: Vec<(tempfile::TempDir, Claimed)>,
@@ -165,6 +171,8 @@ impl Workers {
             folders: Vec::new(),
             capture,
             deferred: Vec::new(),
+            shelves: Vec::new(),
+            waits: Vec::new(),
             retirement: Default::default(),
             servers: Vec::new(),
         }
@@ -342,6 +350,38 @@ pub(super) fn prepare(
     Ok(Some(workers))
 }
 
+/// Runs the group's `tests` while fresh copies of its services are made for them beside it.
+pub(super) fn beside<R>(
+    req: &Request<'_>,
+    t: &In<'_>,
+    workers: Option<&mut Workers>,
+    tests: impl FnOnce(Option<&mut Workers>) -> R,
+) -> R {
+    let (Some(workers), Some(held)) = (workers, req.languages.resources) else {
+        return tests(None);
+    };
+    let shelves = workers.shelves.clone();
+    if shelves.is_empty() {
+        return tests(Some(workers));
+    }
+    let batch = Batch::new(req, t, held, None);
+    let result = service::beside(&batch, &shelves, || tests(Some(&mut *workers)));
+    for shelf in shelves {
+        let waited = shelf.settle(workers);
+        if waited >= WORTH_TELLING {
+            let name = held.0.shown(&shelf.name);
+            workers.waits.push(format!(
+                "fastgate: the tests waited {} in all for a fresh `{name}`",
+                fastgate_base::format::duration(waited.as_millis() as u64)
+            ));
+        }
+    }
+    result
+}
+
+/// A shorter wait of all tests together says nothing of a service.
+const WORTH_TELLING: std::time::Duration = std::time::Duration::from_secs(1);
+
 struct Batch<'a> {
     checked: warm::Checks,
     check: Option<crate::machine::WorkCheck>,
@@ -351,6 +391,7 @@ struct Batch<'a> {
     scratch: &'a fastgate_exec::scratch::Scratch,
     /// How many copies a ranged pool gets. `None` for the cases of a target, which have no pool.
     count: Option<u32>,
+    target: &'a str,
 }
 
 impl<'a> Batch<'a> {
@@ -365,6 +406,7 @@ impl<'a> Batch<'a> {
     ) -> Self {
         Self {
             count,
+            target: t.name,
             check: t.share.work_check(Box::new(|_| {})),
             slice: t.slice.into(),
             checked: Default::default(),
@@ -395,13 +437,21 @@ impl<'a> Batch<'a> {
             if spec.share == fastgate_workspace::config::keys::resource::Share::Run {
                 return Err("missing shared resource ticket".into());
             }
-            if t.run.kind.case_resources() {
+            if spec.each_test() {
+                let width = self.loaded.case_limit(t.run, u32::MAX).min(t.share.width());
+                let capture = workers.capture.clone();
+                let shelf = service::Shelf::new(name, width.max(1), workers.until, capture);
+                workers.shelves.push(Arc::new(shelf));
+            } else if t.run.kind.case_resources() && spec.service.is_none() {
                 workers
                     .deferred
                     .push((name.clone(), verified.map(str::to_owned)));
             } else {
                 self.start_private(name, t.name, verified, workers, stage)?;
             }
+        }
+        if !t.run.kind.case_resources() {
+            service::fill(self.loaded, t.run, &mut workers.exports)?;
         }
         self.check_bindings(t.name, t.run, workers)?;
         self.check_ready(workers)
@@ -452,6 +502,9 @@ impl<'a> Batch<'a> {
                 borrower: workers,
             },
         )?;
+        if spec.service.is_some() {
+            return self.start_alone(name, warm, workers, check);
+        }
         let count = spec
             .fixed_copies()
             .or(self.count)
@@ -492,6 +545,51 @@ impl<'a> Batch<'a> {
             worker.start(intent, spec, verified, &mut copies, check.clone())?;
         }
         workers.secrets.extend(copies.secrets());
+        Ok(())
+    }
+
+    /// Makes a service fresh for this group alone.
+    fn start_alone(
+        &self,
+        name: &str,
+        warm: Option<warm::Locked<'_>>,
+        workers: &mut Workers,
+        check: &crate::machine::WorkCheck,
+    ) -> Result<(), ResourceFault> {
+        let warm = warm.ok_or("a service in the background belongs to the whole run")?;
+        let place = (workers.held.len(), workers.until);
+        let (intent, dir) = self.claim(
+            name,
+            place,
+            &mut workers.folders,
+            &workers.capture,
+            Some(&warm),
+        )?;
+        let mut worker = Worker {
+            name,
+            published: &workers.published,
+            uncertain: &workers.uncertain,
+            servers: &mut workers.servers,
+            held: &mut workers.held,
+            root: &self.loaded.root,
+            file: self.loaded.resource_path(name),
+            grant: self.grant,
+            capture: &workers.capture,
+            until: workers.until,
+            server_until: workers.until,
+            cancelled: None,
+            dir: &dir,
+        };
+        let service = (self.loaded, name);
+        let given = Default::default();
+        worker.serve(
+            service,
+            intent,
+            Some(&warm),
+            given,
+            &mut workers.exports,
+            check,
+        )?;
         Ok(())
     }
 

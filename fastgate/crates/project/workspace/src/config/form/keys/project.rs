@@ -40,6 +40,9 @@ pub struct Project {
     /// Warnings to switch off. Normal: none.
     #[serde(default)]
     pub quiet: Vec<Sourced<Warning>>,
+    /// Warnings that make the gate red. Normal: none.
+    #[serde(default)]
+    pub strict: Vec<Sourced<Strict>>,
 }
 
 /// The normal values for every check. All of them are optional.
@@ -109,6 +112,15 @@ pub struct Gate {
     /// it, a gate that checked nothing of a kind is not green. Normal: none.
     #[serde(default)]
     pub without: Vec<Sourced<GateRung>>,
+}
+
+/// A warning that `strict` turns into a fault of the gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum Strict {
+    /// A changed file that no boundary has.
+    OutsideBoundaries,
 }
 
 /// A warning that `quiet` switches off.

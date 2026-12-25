@@ -37,7 +37,7 @@ pub struct Lint {
     /// Files that are not checked. They still count for the tests. Normal: none.
     #[serde(default)]
     pub except: Texts,
-    /// More words for the tool, such as `[--, -Dwarnings]`. Normal: none.
+    /// More words for the tool, such as `[--no-default-features]`. Normal: none.
     #[serde(default)]
     pub flags: Texts,
     /// The system it looks at. Only for Rust. Normal: the boundary's.

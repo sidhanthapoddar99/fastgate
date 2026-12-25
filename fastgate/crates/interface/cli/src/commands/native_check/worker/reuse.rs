@@ -387,7 +387,7 @@ impl<'a> Ground<'a> {
                     let unit = &self.loaded.config.checks[name].unit;
                     let result = UnitResult::new(name, unit.tool.name());
                     let mut result = result.from_pass(&pass.origin, covered);
-                    result.version = Some(unit.version.clone());
+                    result.version = Some(unit.version.clone()).filter(|pin| !pin.is_empty());
                     units.push(result);
                 }
                 None => verdicts.forget(name),
@@ -489,6 +489,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
         parallel: None,
     };
     let run = Run {
+        resource_env: Default::default(),
         kind,
         cwd: Some(cwd),
         wrap: Vec::new(),

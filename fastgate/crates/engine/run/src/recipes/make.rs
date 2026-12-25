@@ -1,14 +1,13 @@
 //! Runs the blocks that must run: each behind what it waits for, and side by side otherwise.
 
-use super::Blocks;
 use super::evidence::Evidence;
-use super::record::{Failure, Record};
+use super::record::{Failure, Files, Open, Record};
 use super::run::{Ended, Runner};
+use super::{Blocks, Moment};
 use crate::process::redact::Redactor;
 use crate::session::StepReport;
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_exec::process::capture::{Session, WorkCheck};
-use fastgate_workspace::config::{Config, Filled};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -42,23 +41,6 @@ pub struct Blocked {
     pub log: PathBuf,
 }
 
-/// The variables that a block's commands get.
-pub(super) fn environment(config: &Config, filled: &Filled) -> BTreeMap<String, String> {
-    let mut env = crate::resource_command::environment();
-    let language = std::env::vars_os().filter_map(|(name, value)| {
-        let name = name
-            .into_string()
-            .ok()
-            .filter(|name| name.starts_with("LC_"))?;
-        Some((name, value.into_string().ok()?))
-    });
-    env.extend(language);
-    let kept = config.pass_env.iter();
-    env.extend(kept.filter_map(|name| Some((name.clone(), std::env::var(name).ok()?))));
-    env.extend(filled.env.clone());
-    env
-}
-
 /// The blocks that ran, those still to come, and those that failed.
 struct Progress {
     waiting: BTreeSet<String>,
@@ -67,29 +49,39 @@ struct Progress {
     reports: Vec<StepReport>,
 }
 
+impl Progress {
+    fn of(needed: BTreeSet<&str>) -> Self {
+        Self {
+            waiting: needed.into_iter().map(str::to_owned).collect(),
+            running: BTreeSet::new(),
+            failed: BTreeMap::new(),
+            reports: Vec::new(),
+        }
+    }
+}
+
+/// What a block depended on when it started, and the times and sizes of these files.
+struct Before {
+    evidence: Evidence,
+    revision: [u8; 32],
+}
+
 /// One block's run as it ended, with what it depended on before.
 struct Done {
     name: String,
-    before: Option<Evidence>,
+    before: Option<Before>,
     ended: Ended,
 }
 
 impl Blocks<'_> {
     /// Runs every block behind `targets` that must run, and says how each ended.
     pub fn make(&self, targets: &[&str], making: &Making<'_>, tells: Tells<'_>) -> Vec<StepReport> {
-        let recipes = &self.config.recipes;
-        let needed = recipes.needed(targets.iter().copied());
-        let mut progress = Progress {
-            waiting: needed.into_iter().map(str::to_owned).collect(),
-            running: BTreeSet::new(),
-            failed: BTreeMap::new(),
-            reports: Vec::new(),
-        };
-        let runner = Runner::new(self.root, self.config, making);
-        let most = if making.session.can_overlap() {
-            making.width.max(1)
-        } else {
-            1
+        let needed = self.config.recipes.needed(targets.iter().copied());
+        let mut progress = Progress::of(needed);
+        let runner = Runner::new(self, making);
+        let most = match making.session.can_overlap() {
+            true => making.width.max(1),
+            false => 1,
         };
         let (send, receive) = mpsc::channel::<Done>();
         std::thread::scope(|scope| {
@@ -98,23 +90,14 @@ impl Blocks<'_> {
                     && let Some(name) = self.next(&progress)
                 {
                     progress.waiting.remove(&name);
-                    let record = self.record(&name);
-                    let failed = self.behind(&name, &progress);
-                    if let Some(failure) = failed.or_else(|| self.failed(record.as_ref())) {
-                        progress.failed.insert(name, failure);
+                    let Some((before, open)) = self.start(&name, making, &mut progress) else {
                         continue;
-                    }
-                    if self.why_due(&name, record.as_ref(), making.fresh).is_none() {
-                        continue;
-                    }
-                    let before = self.before(&name, record.as_ref());
-                    let left = self.begin(&name, record.as_ref(), making.dir.path());
+                    };
                     tells(&name, None);
                     progress.running.insert(name.clone());
                     let (send, runner) = (send.clone(), &runner);
-                    let block = self.block(&name);
                     scope.spawn(move || {
-                        let ended = runner.run(&name, block, left);
+                        let ended = runner.run(&name, self.block(&name), open);
                         let _ = send.send(Done {
                             name,
                             before,
@@ -133,6 +116,27 @@ impl Blocks<'_> {
             }
         });
         progress.reports
+    }
+
+    /// What a block that must run starts with, or `None` for one that is kept or cannot run.
+    fn start(
+        &self,
+        name: &str,
+        making: &Making<'_>,
+        progress: &mut Progress,
+    ) -> Option<(Option<Before>, Open)> {
+        // What ran before may have made new files, so each block gets its own look.
+        let moment = Moment::default();
+        let record = self.record(name);
+        let failed = self.behind(name, progress);
+        if let Some(failure) = failed.or_else(|| self.failed(record.as_ref())) {
+            progress.failed.insert(name.to_owned(), failure);
+            return None;
+        }
+        self.why_due(name, record.as_ref(), (making.fresh, &moment))?;
+        let before = self.before(name, record.as_ref(), &moment);
+        let open = self.begin(name, record.as_ref(), making.dir.path());
+        Some((before, open))
     }
 
     /// A block that waits for nothing that is still to come.
@@ -158,9 +162,13 @@ impl Blocks<'_> {
         record.failed.clone()
     }
 
-    fn before(&self, name: &str, record: Option<&Record>) -> Option<Evidence> {
-        let known = self.block(name).always().is_none();
-        known.then(|| self.evidence(name, record).ok()).flatten()
+    fn before(&self, name: &str, record: Option<&Record>, moment: &Moment) -> Option<Before> {
+        if self.block(name).always().is_some() {
+            return None;
+        }
+        let evidence = self.evidence(name, record, moment).ok()?;
+        let revision = evidence.revision(self.root);
+        Some(Before { evidence, revision })
     }
 
     fn end(&self, done: Done, making: &Making<'_>, progress: &mut Progress) {
@@ -183,48 +191,47 @@ impl Blocks<'_> {
             start_wait: None,
         };
         match made {
-            Ok(made) => {
-                let steady = before.filter(|before| self.untouched(&name, before));
-                let (key, settings, inputs, code) = steady.map_or_else(Default::default, |at| {
-                    (Some(at.key), at.settings, at.inputs, at.code)
-                });
-                let grant = self.grant.clone();
-                let record = Record {
-                    key,
-                    settings,
-                    inputs,
-                    code,
-                    made,
-                    grant,
-                    ..Record::default()
-                };
-                self.keep(&name, &record);
-            }
+            Ok(made) => self.good(&name, before, made),
             Err(why) => {
                 let why = why.map(|why| making.redactor.apply(&why));
                 report.why = why.clone();
-                self.fail(
-                    &name,
-                    Failure {
-                        why,
-                        log: ended.log,
-                    },
-                    progress,
-                );
+                let log = ended.log;
+                self.fail(&name, Failure { why, log }, progress);
             }
         }
         progress.reports.push(report);
     }
 
-    /// Whether nothing wrote a file that the block depends on since the look `before`. Otherwise
-    /// nobody can say what its own files were made from, even when the old content is back.
-    fn untouched(&self, name: &str, before: &Evidence) -> bool {
-        let known = Record {
-            inputs: before.inputs.clone(),
+    /// Writes down a good end. Without a steady look at its inputs the block has no key.
+    fn good(&self, name: &str, before: Option<Before>, made: Files) {
+        let mut record = Record {
+            made,
+            grant: self.grant.clone(),
             ..Record::default()
         };
-        let now = self.evidence(name, Some(&known));
-        now.is_ok_and(|now| now.key == before.key && now.read == 0)
+        if let Some(at) = before.filter(|before| self.untouched(name, before)) {
+            let at = at.evidence;
+            record.key = Some(at.key);
+            record.settings = at.settings;
+            record.inputs = at.inputs;
+            record.code = at.code;
+        }
+        self.keep(name, &record);
+    }
+
+    /// Whether nothing wrote a file that the block depends on since the look `before`. Otherwise
+    /// nobody can say what its own files were made from, even when the old content is back.
+    fn untouched(&self, name: &str, before: &Before) -> bool {
+        let known = Record {
+            settings: before.evidence.settings.clone(),
+            inputs: before.evidence.inputs.clone(),
+            code: before.evidence.code.clone(),
+            ..Record::default()
+        };
+        let now = self.evidence(name, Some(&known), &Moment::default());
+        now.is_ok_and(|now| {
+            now.key == before.evidence.key && now.revision(self.root) == before.revision
+        })
     }
 
     fn fail(&self, name: &str, failure: Failure, progress: &mut Progress) {
@@ -238,7 +245,7 @@ impl Blocks<'_> {
     }
 
     /// The files of a block that ended well, or what is wrong with them.
-    fn after(&self, name: &str) -> Result<super::record::Files, Option<String>> {
+    fn after(&self, name: &str) -> Result<Files, Option<String>> {
         let made = self.made(name, None).map_err(Some)?;
         match self.shared(name) {
             Some(why) => Err(Some(why)),

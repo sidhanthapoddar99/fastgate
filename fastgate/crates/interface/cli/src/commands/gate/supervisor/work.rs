@@ -97,13 +97,14 @@ impl Work<'_, '_> {
         &self,
         lease: &Lease,
         tests: Result<Picked, Failure>,
-        ground: Ground,
+        mut ground: Ground,
         report: &mut Report,
     ) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
         let picks = (!self.mode.test_only())
             .then(|| self.inputs.native_pair().ok())
             .flatten();
+        self.plan_ahead(&mut ground, &tests);
         let mut ladder = Ladder {
             lease,
             clippy: picks.as_ref().and_then(|picks| self.shared_clippy(picks)),
@@ -142,6 +143,24 @@ impl Work<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Tells `ground` what runs after the first rung. Only a project with recipes needs to know,
+    /// whose files change while the parts that read them still wait.
+    fn plan_ahead(&self, ground: &mut Ground, tests: &Result<Picked, Failure>) {
+        if self.inputs.loaded.config.recipes.blocks.is_empty() {
+            return;
+        }
+        let rungs = [Step::Lint, Step::Typecheck]
+            .into_iter()
+            .filter(|_| !self.mode.test_only());
+        let commands = rungs.filter_map(|step| {
+            let picked = self.inputs.commands(self.mode, step.units(), None);
+            picked.ok().flatten()
+        });
+        for picked in commands.chain(tests.as_ref().ok().cloned()) {
+            ground.will_run(&picked);
+        }
     }
 
     /// Fails when a file moved since the last look, and the gate's parts do not all stand on the

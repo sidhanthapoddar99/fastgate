@@ -165,6 +165,8 @@ command = ["true"]
             .and_then(|p| p.as_object())
             .expect("properties");
         let mut keys: Vec<_> = props.keys().map(String::as_str).collect();
+        // The schema leaves it out, because no file has it.
+        keys.push("recipe");
         let mut listed = PROJECT_KEYS.to_vec();
         keys.sort_unstable();
         listed.sort_unstable();

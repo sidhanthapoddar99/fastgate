@@ -235,6 +235,7 @@ mod tests {
             skips: Vec::new(),
             database: None,
             resources: Vec::new(),
+            resource_env: Default::default(),
             connections_per_case: None,
             kind: RunKind::Rust(RustTest {
                 build: RustBuild {

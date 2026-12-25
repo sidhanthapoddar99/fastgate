@@ -140,6 +140,8 @@ struct Batch {
     turns: turns::Turns,
     /// Each leaf's place in the run's order, from 1. The shared steps go before them all.
     places: BTreeMap<JobId, u32>,
+    /// The Rust targets that build ahead of their turn. Their tests wait for the targets before them.
+    held: BTreeSet<JobId>,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
@@ -283,6 +285,7 @@ impl Driver<'_, '_> {
             suites: Default::default(),
             turns: Default::default(),
             places: BTreeMap::new(),
+            held: BTreeSet::new(),
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
@@ -653,6 +656,11 @@ impl Driver<'_, '_> {
             reason(begins, waited.get(id).copied(), parallel)
         };
         let initial_wave = batch.spans.is_empty() && batch.steps.is_empty();
+        let early: BTreeSet<_> = ready
+            .keys()
+            .filter(|id| batch.graph.waits(id))
+            .cloned()
+            .collect();
         let result = batch.graph.submit_ready_where(
             |id| ready.contains_key(id),
             |id| {
@@ -723,6 +731,10 @@ impl Driver<'_, '_> {
                 if let Some(build) = &leaf.build {
                     let told = batch.suites.starts(run.as_str(), build.place);
                     told.map_err(fault)?;
+                    if early.contains(id) {
+                        batch.suites.holds(run.as_str(), true).map_err(fault)?;
+                        batch.held.insert(id.clone());
+                    }
                 }
                 let funded = share(TargetShare::Ready, ShareMove::Fund(self.slots(id, threads)))?;
                 batch.shares.insert(id.clone(), funded.clone());
@@ -832,6 +844,7 @@ impl Driver<'_, '_> {
         });
         left.map(|id| {
             let why = match batch.suites.lacks(id) {
+                _ if graph.waits(id) => WaitFor::Serial,
                 _ if !batch.turns.free(id, &taken) => WaitFor::Build,
                 Some(Lack::Memory) => WaitFor::Memory,
                 _ if batch.services.allows(id, &allowed) => WaitFor::Threads,
@@ -920,6 +933,7 @@ impl Driver<'_, '_> {
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
             .filter(|id| !prepare::waits_for_steps(config, batch, id))
+            .filter(|id| !batch.graph.waits(id) || self.starts_early(batch, id))
             .filter(|id| batch.services.allows(id, &allowed))
             .filter(|id| batch.turns.take(id, &mut taken))
             .peekable();
@@ -932,7 +946,9 @@ impl Driver<'_, '_> {
             let first = ready.next().filter(|_| held.is_empty());
             return self.rust_widths(batch, first.into_iter());
         }
-        let (rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
+        let (mut rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
+        // A place of a worker goes first to a target that can run its tests.
+        rust.sort_by_key(|id| batch.graph.waits(id));
         let rust = rust.into_iter().filter(|_| parallel);
         let window = std::cell::OnceCell::new();
         let ends_first = |id: &JobId, beside: Option<&JobId>, times| {
@@ -957,6 +973,19 @@ impl Driver<'_, '_> {
         }
         widths.extend(self.rust_widths(batch, rust));
         widths
+    }
+
+    /// Whether the job starts before those that it comes after have ended. A Rust target builds and
+    /// lists its tests then, and the run's table keeps its cases back. One with a service or a step
+    /// waits, because others would have to give way to what it holds.
+    fn starts_early(&self, batch: &Batch, id: &JobId) -> bool {
+        let run = &self.work.loaded.config.runs[id.run_name()];
+        self.is_rust(id)
+            && self.parallel_for(batch)
+            && run.resources.is_empty()
+            && run.database.is_none()
+            && !prepare::needs_steps(&self.work.loaded.config, id)
+            && batch.graph.may_prepare(id)
     }
 
     fn is_rust(&self, id: &JobId) -> bool {
@@ -1092,6 +1121,7 @@ impl Driver<'_, '_> {
                 if stopped.is_some() {
                     self.trigger(&run);
                 }
+                batch.release_held()?;
                 if let Some(span) = batch.spans.get_mut(&id) {
                     span.end = Some(Instant::now());
                     if let Some(lock) = span.probe.take().and_then(locks::Probe::into_report)
@@ -1121,6 +1151,18 @@ fn share(from: TargetShare, step: ShareMove) -> Result<TargetShare, Failure> {
 }
 
 /// The targets whose leaves are still ready.
+impl Batch {
+    /// Lets the tests of each job start whose earlier jobs have all ended.
+    fn release_held(&mut self) -> Result<(), Failure> {
+        let (graph, active) = (&self.graph, &self.active);
+        let free = self.held.extract_if(.., |id| !graph.waits(id));
+        for run in free.filter_map(|id| active.get(&id)) {
+            self.suites.holds(run.as_str(), false).map_err(fault)?;
+        }
+        Ok(())
+    }
+}
+
 fn ready_targets(batch: &Batch) -> Vec<String> {
     let ready = |id: &&JobId| batch.graph.state(id) == Some(State::Ready);
     let left = batch.graph.nodes().filter(ready);

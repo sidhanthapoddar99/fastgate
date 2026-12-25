@@ -1,0 +1,99 @@
+//! Projects in the form of `.fastgate/`: what their files say, and which checks come out.
+
+mod boundary;
+mod order;
+mod checks;
+mod groups;
+mod passes;
+
+use fastgate_diag::Diagnostic;
+use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Loaded, load};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+const MAIN: &str = ".fastgate/fastgate.yaml";
+
+/// A project folder and a home folder with these files. An empty main file comes by itself.
+struct Project {
+    root: tempfile::TempDir,
+    home: tempfile::TempDir,
+}
+
+impl Project {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let project = Self {
+            root: tempfile::tempdir().expect("a folder"),
+            home: tempfile::tempdir().expect("a folder"),
+        };
+        write(project.root.path(), &[(MAIN, "")]);
+        write(project.root.path(), files);
+        project
+    }
+
+    fn home(self, files: &[(&str, &str)]) -> Self {
+        write(self.home.path(), files);
+        self
+    }
+
+    fn options(&self) -> LoadOptions {
+        LoadOptions {
+            find: Find::Upward(self.root.path().into()),
+            home: Some(self.home.path().into()),
+            env: BTreeMap::new(),
+            flags: Vec::new(),
+            running_version: None,
+        }
+    }
+
+    fn load(&self) -> Result<Loaded, Vec<Diagnostic>> {
+        load(&self.options())
+    }
+
+    fn set(&self, values: &[&str]) -> Result<Loaded, Vec<Diagnostic>> {
+        let flags = values.iter().map(|value| FlagValue::set(*value)).collect();
+        load(&LoadOptions {
+            flags,
+            ..self.options()
+        })
+    }
+
+    /// The loaded project. The faults show when it does not load.
+    fn loaded(&self) -> Loaded {
+        self.load().unwrap_or_else(|faults| panic!("{}", texts(&faults).join("\n")))
+    }
+
+    fn faults(&self) -> Vec<String> {
+        texts(&self.load().map(|_| ()).expect_err("the project loads"))
+    }
+}
+
+fn write(folder: &Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let path = folder.join(name);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    }
+}
+
+/// Each fault as `<file>:<line>: <why>`, so a test sees that it stands at the right place.
+fn texts(faults: &[Diagnostic]) -> Vec<String> {
+    let text = |fault: &Diagnostic| match &fault.location {
+        Some(at) => format!(
+            "{}:{}: {}",
+            at.file.display(),
+            at.line.unwrap_or_default(),
+            fault.cause
+        ),
+        None => fault.cause.clone(),
+    };
+    faults.iter().map(text).collect()
+}
+
+fn names(loaded: &Loaded) -> Vec<&str> {
+    let targets = loaded.config.model.targets.keys();
+    let checks = loaded.config.checks.keys();
+    let mut names: Vec<&str> = targets.chain(checks).map(String::as_str).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}

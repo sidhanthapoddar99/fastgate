@@ -32,10 +32,11 @@ pub(in crate::commands) fn borrowed_rung(
 ) -> Result<RungEnd, Failure> {
     let no_work = pick.no_work(loaded);
     let observed = probe::Observation::take(loaded, repo, pick, !no_work)?;
-    let borrowed = match clippy.as_deref() {
+    let mut borrowed = match clippy.as_deref() {
         Some(clippy) if pick.kind == Kind::Typecheck => clippy.typecheck(loaded, repo, pick),
         _ => worker::Borrowed::default(),
     };
+    borrowed.ahead = pick.kind == Kind::Lint;
     let (mut report, credited, proved) = if no_work {
         let judged = outcome(false, reference, loaded, pick, &[], &[], &borrowed.credit);
         (judged.outcome, judged.credited, None)

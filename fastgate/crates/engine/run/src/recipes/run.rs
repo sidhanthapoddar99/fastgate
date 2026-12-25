@@ -1,11 +1,13 @@
 //! The commands of one block, one after the other, and its cleanup at the end.
 
-use super::make::{Making, environment};
+use super::Blocks;
+use super::make::Making;
 use super::record::Open;
-use super::request;
+use crate::requested;
+use fastgate_base::env::RUN_DIR_ENV;
 use fastgate_base::time::now_ms;
 use fastgate_exec::process::capture::{Failed, ObservedExit, Sink};
-use fastgate_workspace::config::{Block, Config, Filled};
+use fastgate_workspace::config::{Block, Filled};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -29,21 +31,24 @@ pub(super) struct Ended {
 }
 
 pub(super) struct Runner<'a> {
-    root: &'a Path,
-    config: &'a Config,
+    blocks: &'a Blocks<'a>,
     making: &'a Making<'a>,
+}
+
+/// Where one run of a block writes that is no part of the project.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    log: &'a File,
+    /// `$FASTGATE_RUN_DIR` of its commands.
+    folder: &'a Path,
 }
 
 /// One command's end that is not good: the reason, or `None` when its own output says it.
 type Bad = Option<String>;
 
 impl<'a> Runner<'a> {
-    pub(super) fn new(root: &'a Path, config: &'a Config, making: &'a Making<'a>) -> Self {
-        Self {
-            root,
-            config,
-            making,
-        }
+    pub(super) fn new(blocks: &'a Blocks<'a>, making: &'a Making<'a>) -> Self {
+        Self { blocks, making }
     }
 
     pub(super) fn run(&self, name: &str, block: &Block, open: Open) -> Ended {
@@ -52,7 +57,7 @@ impl<'a> Runner<'a> {
         let file = format!("recipe.{name}.log");
         let log = self.making.dir.path().join(&file);
         let why = match self.making.dir.new_file(&file) {
-            Ok(writer) => self.all(block, &open, &writer).err(),
+            Ok(writer) => self.with_folder(name, block, (&open, &writer)).err(),
             Err(why) => Some(Some(format!("its log could not be made: {why}"))),
         };
         Ended {
@@ -63,15 +68,36 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// The run, with a folder for the commands' own files that is gone afterwards.
+    fn with_folder(
+        &self,
+        name: &str,
+        block: &Block,
+        (open, log): (&Open, &File),
+    ) -> Result<(), Bad> {
+        let folder = self.making.dir.claim_child(&format!("recipe.{name}.files"));
+        let folder = folder.map_err(|why| Some(format!("its folder could not be made: {why}")))?;
+        let place = Place {
+            log,
+            folder: folder.path(),
+        };
+        let ended = self.all(block, open, place);
+        let _ = std::fs::remove_dir_all(folder.path());
+        ended
+    }
+
     /// Cleans up what a run before left, runs the commands, and cleans up again.
-    fn all(&self, block: &Block, open: &Open, log: &File) -> Result<(), Bad> {
+    fn all(&self, block: &Block, open: &Open, place: Place<'_>) -> Result<(), Bad> {
         if let Some(left) = &open.left {
-            self.cleanup(block, left, log)?;
+            // The run that made it is gone, and maybe what it made too. This run has other values.
+            if let Err(why) = self.cleanup(block, left, place) {
+                self.note(place.log, &why.unwrap_or_default());
+            }
         }
         let given = open.given.as_ref().map_err(|why| Some(why.clone()))?;
         let until = Instant::now() + block.limit;
-        let ran = self.commands(block, given, log, until);
-        let cleaned = self.cleanup(block, given, log);
+        let ran = self.commands(block, given, place, until);
+        let cleaned = self.cleanup(block, given, place);
         ran.and(cleaned)
     }
 
@@ -79,13 +105,15 @@ impl<'a> Runner<'a> {
         &self,
         block: &Block,
         given: &BTreeMap<String, String>,
-        log: &File,
+        place: Place<'_>,
         until: Instant,
     ) -> Result<(), Bad> {
         let filled = self.filled(block, given)?;
-        let env = self.environment(&filled);
+        let env = self.environment(&filled, place);
+        let stopped = || (self.making.stopped)() || Instant::now() >= until;
         for words in &filled.run {
-            self.one(block, (words, &env), log, until).map_err(|why| {
+            let ended = self.one(block, (words, &env), place, (until, &stopped));
+            ended.map_err(|why| {
                 let over = Instant::now() >= until;
                 let limit = block.limit.as_secs_f64();
                 over.then(|| format!("it ran past its limit of {limit}s"))
@@ -99,27 +127,30 @@ impl<'a> Runner<'a> {
         &self,
         block: &Block,
         given: &BTreeMap<String, String>,
-        log: &File,
+        place: Place<'_>,
     ) -> Result<(), Bad> {
         let filled = self.filled(block, given)?;
-        let env = self.environment(&filled);
+        let env = self.environment(&filled, place);
         let until = Instant::now() + CLEANUP;
+        // A run that somebody stops still cleans up.
+        let over = || Instant::now() >= until;
         let mut first = Ok(());
         // Each one runs, because a later one can still free what the first could not.
         for words in &filled.cleanup {
-            let ended = self.one(block, (words, &env), log, until);
+            let ended = self.one(block, (words, &env), place, (until, &over));
             let told = |why: Bad| {
                 let why = why.unwrap_or_else(|| "its log says why".into());
                 Some(format!("its cleanup `{}` failed: {why}", words[0]))
             };
             first = first.and(ended.map_err(told));
         }
-        request::give_back(given, block);
+        requested::give_back(&block.request, given);
         first
     }
 
     fn filled(&self, block: &Block, given: &BTreeMap<String, String>) -> Result<Filled, Bad> {
         let project = self
+            .blocks
             .root
             .to_str()
             .ok_or_else(|| Some("the project's path is no text".to_owned()))?;
@@ -127,9 +158,11 @@ impl<'a> Runner<'a> {
     }
 
     /// A block's own variables win over what the grant says.
-    fn environment(&self, filled: &Filled) -> BTreeMap<String, String> {
+    fn environment(&self, filled: &Filled, place: Place<'_>) -> BTreeMap<String, String> {
         let mut env: BTreeMap<_, _> = self.making.env.iter().cloned().collect();
-        env.extend(environment(self.config, filled));
+        env.extend(self.blocks.environment(filled));
+        let folder = place.folder.to_string_lossy().into_owned();
+        env.insert(RUN_DIR_ENV.into(), folder);
         env
     }
 
@@ -137,12 +170,12 @@ impl<'a> Runner<'a> {
         &self,
         block: &Block,
         (words, env): (&[String], &BTreeMap<String, String>),
-        log: &File,
-        until: Instant,
+        place: Place<'_>,
+        (until, over): (Instant, &dyn Fn() -> bool),
     ) -> Result<(), Bad> {
         let command = self.command(block, words, env).map_err(Some)?;
-        let (sink, last) = self.lines(log).map_err(Some)?;
-        let mut stop = |_| (self.making.stopped)() || Instant::now() >= until;
+        let (sink, last) = self.lines(place.log).map_err(Some)?;
+        let mut stop = |_| over();
         let left = until.saturating_duration_since(Instant::now());
         let session = self.making.session;
         let ran =
@@ -151,7 +184,10 @@ impl<'a> Runner<'a> {
         match ran.exit {
             Ok(ObservedExit::Exited(Some(0))) => Ok(()),
             Ok(ObservedExit::Exited(Some(code))) => {
-                self.note(log, &format!("`{}` ended with status {code}", words[0]));
+                self.note(
+                    place.log,
+                    &format!("`{}` ended with status {code}", words[0]),
+                );
                 Err(None)
             }
             Ok(ObservedExit::Exited(None)) => Err(Some(format!("a signal ended `{}`", words[0]))),
@@ -166,7 +202,7 @@ impl<'a> Runner<'a> {
         words: &[String],
         env: &BTreeMap<String, String>,
     ) -> Result<Command, String> {
-        let folder = self.root.join(&block.root);
+        let folder = self.blocks.root.join(&block.root);
         if !folder.is_dir() {
             return Err(format!("its folder `{}` is not there", block.root));
         }

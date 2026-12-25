@@ -1,0 +1,64 @@
+//! Lint, format and type check: who shares a run, and what it looks at.
+
+use super::Project;
+use fastgate_workspace::config::Loaded;
+
+const CRATE: &str = "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+
+/// A workspace of three packages, each a boundary but the last.
+fn workspace(files: &[(&str, &str)]) -> Project {
+    let crates = ["api", "core", "tools"].map(|name| (name, CRATE.replace("NAME", name)));
+    let manifests = crates.map(|(name, text)| (format!("{name}/Cargo.toml"), text));
+    let mut all = vec![("Cargo.toml", "[workspace]\nmembers = [\"api\", \"core\", \"tools\"]\n")];
+    all.extend(manifests.iter().map(|(path, text)| (path.as_str(), text.as_str())));
+    for path in ["api/src/lib.rs", "core/src/lib.rs", "tools/src/lib.rs"] {
+        all.push((path, ""));
+    }
+    all.extend_from_slice(files);
+    Project::new(&all)
+}
+
+const API: (&str, &str) = (
+    ".fastgate/boundaries/api.yaml",
+    "language: rust\npaths: [api/**]\nuses: [core]\n",
+);
+const CORE: (&str, &str) = (
+    ".fastgate/boundaries/core.yaml",
+    "language: rust\npaths: [core/**]\n",
+);
+
+fn args(loaded: &Loaded, name: &str) -> Vec<String> {
+    loaded.config.checks[name].unit.args.clone()
+}
+
+#[test]
+fn boundaries_of_one_workspace_share_a_lint_of_their_packages() {
+    let loaded = workspace(&[API, CORE]).loaded();
+    let named = ["--package=api", "--package=core"];
+    assert_eq!(args(&loaded, "lint.rust"), named);
+}
+
+#[test]
+fn an_option_of_a_kind_stays_with_its_first_run_and_one_of_the_language_reaches_all() {
+    let rust = (
+        ".fastgate/languages/rust.yaml",
+        "no-deps: false\ntypecheck: { all-targets: false }\n",
+    );
+    let also = (
+        ".fastgate/boundaries/api.yaml",
+        "language: rust\npaths: [api/**]\ntypecheck:\n  also:\n    arm: { flags: [--no-default-features] }\n",
+    );
+    let loaded = workspace(&[rust, also]).loaded();
+    let checks = &loaded.config.checks;
+    let found: Vec<_> = checks
+        .iter()
+        .filter(|(_, check)| check.unit.tool == fastgate_workspace::check::Tool::Clippy)
+        .map(|(name, check)| (name.as_str(), check.unit.clippy.all_targets, check.unit.clippy.no_deps))
+        .collect();
+    let expected = [
+        ("api.lint", true, false),
+        ("api.typecheck", false, false),
+        ("api.typecheck-arm", true, false),
+    ];
+    assert_eq!(found, expected);
+}

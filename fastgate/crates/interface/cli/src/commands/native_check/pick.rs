@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 mod inventory;
+mod same;
 mod selection;
 use selection::{Selected, selected};
 
@@ -625,9 +626,9 @@ fn config_units<'a>(
 
 fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
     let extra = loaded.file.with_file_name(EXTRA_FILE);
-    [&loaded.file, &extra]
-        .into_iter()
-        .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
+    loaded
+        .config_files()
+        .chain([extra.as_path()])
         .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
         .chain(loaded.project.fastignore.files().map(str::to_owned))
         .collect()

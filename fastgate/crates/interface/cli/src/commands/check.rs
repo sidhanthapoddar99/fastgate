@@ -185,6 +185,8 @@ pub(super) fn findings(
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
     hints.extend(steps::hints(loaded, tracked));
+    let runs = loaded.config.runs.keys().map(String::as_str);
+    hints.extend(super::recipes::always(loaded, runs));
     hints.extend(unnamed::hint(loaded));
     (diagnostics, hints)
 }

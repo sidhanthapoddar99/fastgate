@@ -696,8 +696,10 @@ fn run_targets(
     let builds = run.machine.build_cache();
     let store = (run.home, work.project);
     let blocks = fastgate_run::recipes::Blocks::open(work.loaded, store, languages);
+    let targets = config.graph.in_turn(&picked.targets);
     let req = Request {
         config,
+        targets: &targets,
         file_cases: Some(&file_cases),
         scoped: &keyed.scoped,
         priorities: &priorities,

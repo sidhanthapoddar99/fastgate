@@ -95,6 +95,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
         DEFAULT_TIMEOUT, Run, RunKind, RustBuild, RustGroup, RustTargets, RustTest,
     };
     Run {
+        resource_env: Default::default(),
         skips: Vec::new(),
         database: None,
         resources: Vec::new(),

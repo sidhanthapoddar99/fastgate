@@ -5,23 +5,25 @@
 //! their content and never the run, so a block that made the same again leaves everything behind it
 //! as it was.
 
+mod code;
+mod environment;
 mod evidence;
 mod files;
 mod make;
 mod record;
-mod request;
 mod run;
 #[cfg(all(test, unix))]
 mod tests;
 
 use crate::language::Languages;
+pub(crate) use code::Moment;
 use fastgate_cache::ordinary::{Records, Results};
 use fastgate_store::{CaseKeys, Home, ProjectId};
 use fastgate_workspace::config::{Block, Config, Loaded};
 pub use make::{Blocked, Making, Tells};
 pub(crate) use record::Files;
 use record::Record;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The blocks of one checkout, and what their records say.
@@ -78,13 +80,14 @@ impl<'a> Blocks<'a> {
         fresh: bool,
     ) -> BTreeMap<String, String> {
         let recipes = &self.config.recipes;
+        let moment = Moment::default();
         let names = recipes.needed(targets);
         let mut due: BTreeMap<String, String> = BTreeMap::new();
         for name in recipes.in_order(&names) {
             let mut after = self.block(name).after.iter();
             let why = match after.find(|name| due.contains_key(*name)) {
                 Some(first) => Some(format!("`{first}`, which it waits for, runs first")),
-                None => self.why_due(name, self.record(name).as_ref(), fresh),
+                None => self.why_due(name, self.record(name).as_ref(), (fresh, &moment)),
             };
             due.extend(why.map(|why| (name.to_owned(), why)));
         }
@@ -93,7 +96,12 @@ impl<'a> Blocks<'a> {
 
     /// Why the block must run now, or `None` when what it made still stands. What it waits for is
     /// settled.
-    fn why_due(&self, name: &str, record: Option<&Record>, fresh: bool) -> Option<String> {
+    fn why_due(
+        &self,
+        name: &str,
+        record: Option<&Record>,
+        (fresh, moment): (bool, &Moment),
+    ) -> Option<String> {
         let Some(record) = record.filter(|record| record.failed.is_none()) else {
             return Some("it has no good end in this checkout yet".into());
         };
@@ -106,18 +114,17 @@ impl<'a> Blocks<'a> {
         if let Some(why) = self.block(name).always() {
             return Some(why.to_owned());
         }
-        if let Some(why) = evidence::unfollowed(self.block(name)) {
-            return Some(why.to_owned());
-        }
         if record.key.is_none() {
-            return Some("a file that it depends on was written while it last ran".into());
+            let unknown = self.evidence(name, None, moment).err();
+            let written = || "a file that it depends on was written while it last ran".into();
+            return Some(unknown.unwrap_or_else(written));
         }
         match self.made(name, Some(record)) {
             Ok(made) if made.each == record.made.each => {}
             Ok(_) => return Some("a file that it made is gone or was changed".into()),
             Err(why) => return Some(why),
         }
-        match self.evidence(name, Some(record)) {
+        match self.evidence(name, Some(record), moment) {
             Ok(evidence) if Some(&evidence.key) == record.key.as_ref() => {
                 self.settle(name, record, evidence);
                 None
@@ -128,12 +135,19 @@ impl<'a> Blocks<'a> {
     }
 
     /// The files that the block made, for the key of what reads them.
-    pub(crate) fn files(&self, name: &str) -> Result<Files, String> {
+    pub(crate) fn files(&self, name: &str, moment: &Moment) -> Result<Files, String> {
         let record = self.record(name);
-        let why = self.why_due(name, record.as_ref(), false);
+        let why = self.why_due(name, record.as_ref(), (false, moment));
         if let Some(why) = why {
             return Err(format!("the recipe `{name}` runs first: {why}"));
         }
         self.made(name, record.as_ref())
+    }
+
+    /// The files that the blocks behind `target` made, of each that stands.
+    pub fn made_for(&self, target: &str) -> BTreeSet<String> {
+        let needed = self.config.recipes.needed([target]).into_iter();
+        let made = needed.filter_map(|name| self.made(name, self.record(name).as_ref()).ok());
+        made.flat_map(|files| files.each.into_keys()).collect()
     }
 }

@@ -1,10 +1,13 @@
 //! What a recipe makes before the tests: its blocks run only when a test that must run needs them,
 //! and a test counts the content of the files, never that a block ran.
 
+mod packages;
+
 use super::whole::Project;
 use crate::common::{commit, document, target};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
 const CONFIG: &str = "[gate]\nwithout = ['lint', 'typecheck']\n\
                       [recipe.types]\nrun = [['sh', 'seed/types']]\nreads = ['seed/input.txt']\n\
@@ -27,8 +30,8 @@ fn project() -> Project {
 }
 
 /// How often the block ran since the last question.
-fn made(project: &Project) -> usize {
-    let notes = project.root().join(".git/made");
+fn made(root: &Path) -> usize {
+    let notes = root.join(".git/made");
     let text = fs::read_to_string(&notes).unwrap_or_default();
     let _ = fs::remove_file(notes);
     text.lines().count()
@@ -41,7 +44,7 @@ fn asked(project: &Project, words: &[&str], names: &[&str]) -> ((usize, usize, i
     let (report, exit) = document(&out.expect("the binary runs"));
     let reused = |name: &&&str| !target(&report, name)["reused"].is_null();
     let count = names.iter().filter(reused).count();
-    ((made(project), count, exit), report)
+    ((made(project.root()), count, exit), report)
 }
 
 #[test]
@@ -75,7 +78,7 @@ fn a_block_runs_for_the_tests_that_must_run_and_its_content_decides_the_rest() {
         let report = check((0, 0, 3), "the block fails");
         for name in names {
             let said = report["diagnostics"].to_string();
-            let why = format!("target `{name}` did not run: step `types` failed");
+            let why = format!("target `{name}` did not run: recipe `types` failed");
             assert!(said.contains("FG6025") && said.contains(&why), "{report:#}");
         }
         assert_eq!(report["steps"][0]["passed"], false, "{report:#}");

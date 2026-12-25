@@ -4,9 +4,10 @@
 
 use super::Run;
 use super::around::Beside;
-use crate::recipes::{Blocks, Files};
+use crate::recipes::{Blocks, Files, Moment};
 use fastgate_cache::Unkeyable;
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::select::chosen::taken;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The files of each block at the last look, or why the block must run first.
@@ -27,10 +28,11 @@ impl Run<'_> {
             return;
         };
         let recipes = &self.loaded.config.recipes;
+        let moment = Moment::default();
         let names: BTreeSet<_> = targets.flat_map(|target| recipes.of(target)).collect();
         let seen = names
             .into_iter()
-            .map(|name| (name.clone(), blocks.files(name)));
+            .map(|name| (name.clone(), blocks.files(name, &moment)));
         self.recipes.contents.extend(seen);
     }
 }
@@ -54,7 +56,7 @@ pub(super) fn append(
         facts.push((format!("recipe {name}"), files.content(reads)));
         beside
             .made
-            .extend(recipes.blocks[name].writes.iter().cloned());
+            .extend(taken(&recipes.blocks[name].writes).cloned());
     }
     Ok(())
 }

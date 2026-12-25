@@ -14,7 +14,7 @@ mod render;
 mod rust;
 #[cfg(test)]
 mod tests;
-mod tree;
+pub(crate) mod tree;
 mod unity;
 
 pub use cover::uncovered;

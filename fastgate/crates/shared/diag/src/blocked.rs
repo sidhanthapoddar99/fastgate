@@ -7,7 +7,7 @@ use std::fmt::{self, Display, Formatter};
 /// Between what failed and the path of its log.
 const LOG: &str = "; see ";
 
-/// A step that failed, as one sentence: ``step `gen` failed: <why>; see <log>``.
+/// A step that failed, as one sentence: ``recipe `gen` failed: <why>; see <log>``.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Failed<'a> {
     pub step: &'a str,
@@ -18,7 +18,7 @@ pub struct Failed<'a> {
 
 impl Display for Failed<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "step `{}` failed", self.step)?;
+        write!(f, "recipe `{}` failed", self.step)?;
         self.rest(f)
     }
 }
@@ -33,7 +33,7 @@ impl<'a> Failed<'a> {
 
     /// Reads the sentence back. `None` for any other text.
     fn read(text: &'a str) -> Option<Self> {
-        let (step, rest) = text.strip_prefix("step `")?.split_once("` failed")?;
+        let (step, rest) = text.strip_prefix("recipe `")?.split_once("` failed")?;
         let (why, log) = match rest.rsplit_once(LOG) {
             Some((why, log)) => (why, Some(log)),
             None => (rest, None),
@@ -137,9 +137,9 @@ mod tests {
         }
         for other in [
             "target `api` did not run: its folder is gone",
-            "target `api` did not run: step `gen` failed over there",
+            "target `api` did not run: recipe `gen` failed over there",
             "target `api`: Cargo failed to build the tests",
-            "step `gen` failed; see /h/logs/step.gen.log",
+            "recipe `gen` failed; see /h/logs/step.gen.log",
             "",
         ] {
             assert_eq!(Blocked::read(other), None, "{other}");
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn a_step_is_said_once_with_the_number_of_its_targets() {
         let cause = |target: &str, step: &str, log: &str| {
-            format!("target `{target}` did not run: step `{step}` failed; see {log}")
+            format!("target `{target}` did not run: recipe `{step}` failed; see {log}")
         };
         let causes = [
             cause("api", "gen", "/a.log"),

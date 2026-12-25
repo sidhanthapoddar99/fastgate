@@ -12,7 +12,7 @@ use fastgate_run::recipes::{Blocked, Blocks, Making, Tells};
 use fastgate_run::session::StepReport;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the blocks run, and for which run.
 pub(in crate::commands) struct Kitchen<'a> {
@@ -34,6 +34,8 @@ pub(in crate::commands) struct Made {
     pub(in crate::commands) steps: Vec<StepReport>,
     /// What keeps a target from running, by its name.
     pub(in crate::commands) blocked: BTreeMap<String, Blocked>,
+    /// The files that the blocks behind each target made.
+    pub(in crate::commands) files: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Kitchen<'_> {
@@ -75,6 +77,10 @@ impl Kitchen<'_> {
             });
             Ok(Made {
                 blocked: blocked.collect(),
+                files: targets
+                    .iter()
+                    .map(|target| ((*target).to_owned(), blocks.made_for(target)))
+                    .collect(),
                 steps,
             })
         })
@@ -116,4 +122,16 @@ impl Kitchen<'_> {
         };
         Ok(blocks.make(targets, &making, tells))
     }
+}
+
+/// Each recipe behind `targets` that runs every time, and why nothing of it can be kept.
+pub(super) fn always<'t>(
+    loaded: &Loaded,
+    targets: impl IntoIterator<Item = &'t str>,
+) -> Vec<String> {
+    let recipes = &loaded.config.recipes;
+    let needed = recipes.needed(targets).into_iter();
+    let told = needed.filter_map(|name| Some((name, recipes.blocks[name].always()?)));
+    told.map(|(name, why)| format!("the recipe `{name}` runs each time a check needs it: {why}"))
+        .collect()
 }

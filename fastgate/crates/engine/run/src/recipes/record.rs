@@ -1,8 +1,10 @@
 //! What a checkout writes down of a block at its end: hashes, and never a copy of a file.
 
-use super::evidence::{Code, Evidence};
+use super::code::Code;
+use super::evidence::Evidence;
 use super::{Blocks, files};
 use fastgate_cache::input::InputStamp;
+use fastgate_workspace::select::chosen::taken;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -67,7 +69,7 @@ impl Blocks<'_> {
     pub(super) fn begin(&self, name: &str, record: Option<&Record>, folder: &Path) -> Open {
         let block = self.block(name);
         let left = record.and_then(|record| record.open.clone());
-        let given = super::request::values(block, folder);
+        let given = crate::requested::values(&block.request, folder);
         let open = given.clone().ok().filter(|_| !block.cleanup.is_empty());
         self.keep(
             name,
@@ -110,7 +112,7 @@ impl Blocks<'_> {
     pub(super) fn made(&self, name: &str, record: Option<&Record>) -> Result<Files, String> {
         let writes = &self.block(name).writes;
         let found = files::list(self.root, writes, files::Caches::Count)?;
-        for glob in writes.iter().filter(|glob| !files::is_glob(&glob.glob)) {
+        for glob in taken(writes).filter(|glob| !files::is_glob(&glob.glob)) {
             if !found.iter().any(|path| files::covers(&glob.glob, path)) {
                 return Err(format!("`{}`, which it makes, is not there", glob.glob));
             }

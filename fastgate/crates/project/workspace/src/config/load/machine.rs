@@ -3,7 +3,6 @@
 use super::layers::Found;
 use super::{Layer, LayerKind, path};
 use crate::config::de::{Sink, read};
-use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::keys::options::CONFIG_DIR;
 use crate::config::tree::source::Source;
 use fastgate_diag::{Diagnostic, codes};
@@ -73,7 +72,7 @@ fn verify_choice(mut choice: MachineFolder, found: &mut Found) -> Option<Machine
     if choice.source == Source::Default {
         return Some(choice);
     }
-    let file = choice.path.join(GLOBAL_FILE);
+    let file = super::form::home_file(&choice.path);
     match file.metadata() {
         Ok(meta) if meta.is_file() => {}
         Ok(_) => {

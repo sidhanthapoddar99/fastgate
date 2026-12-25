@@ -151,6 +151,11 @@ fn chain() -> Project {
 
 const NONE: [&str; 0] = [];
 
+mod code;
+mod moments;
+mod parts;
+mod requested;
+
 #[test]
 fn a_block_runs_again_only_when_what_it_builds_on_or_what_it_made_moved() {
     if crate::test_process::reran() {
@@ -189,62 +194,6 @@ fn a_block_runs_again_only_when_what_it_builds_on_or_what_it_made_moved() {
         NONE,
         "once for one grant"
     );
-}
-
-#[test]
-fn only_the_part_of_a_large_copy_that_a_block_names_counts_for_it() {
-    if crate::test_process::reran() {
-        return;
-    }
-    let boundary = format!("paths = ['**']\n{}", target("['part', 'whole']"));
-    let recipes = "[recipe.copy]\nrun = [['sh', '-c', 'echo copy >> RAN; cp -r src/. out']]\n\
-                   reads = ['src/**']\nwrites = ['out/**']\n"
-        .to_owned()
-        + &copies(
-            "part",
-            "out/a",
-            "part.out",
-            "depends-on = ['copy']\nreads = ['out/a']",
-        )
-        + &copies(
-            "whole",
-            "out/a",
-            "whole.out",
-            "depends-on = ['copy']\nreads = ['in']",
-        );
-    let files = [
-        ("in", ""),
-        ("out/.keep", ""),
-        ("src/a", "a\n"),
-        ("src/b", "b\n"),
-        (".fastgate/boundaries/all.toml", boundary.as_str()),
-    ];
-    let project = Project::new(&recipes, &files);
-    assert_eq!(project.make(), ["copy", "part", "whole"]);
-    project.write("src/b", "other\n");
-    assert_eq!(project.make(), ["copy", "whole"]);
-    project.write("src/a", "other\n");
-    assert_eq!(project.make(), ["copy", "part", "whole"]);
-}
-
-#[test]
-fn an_input_that_was_written_while_the_block_ran_has_it_run_again() {
-    if crate::test_process::reran() {
-        return;
-    }
-    let boundary = format!("paths = ['**']\n{}", target("['a']"));
-    let recipe = "[recipe.a]\nrun = [['sh', '-c', 'echo a >> RAN; cp in a.out; echo b > in']]\n\
-                  reads = ['in']\nwrites = ['a.out']\n";
-    let files = [
-        ("in", "one\n"),
-        (".fastgate/boundaries/all.toml", boundary.as_str()),
-    ];
-    let project = Project::new(recipe, &files);
-    assert_eq!(project.make(), ["a"]);
-    // The old content is back, but the block may have read the other one.
-    project.write("in", "one\n");
-    let why = "a file that it depends on was written while it last ran";
-    assert_eq!(project.due(), [("a".into(), why.into())]);
 }
 
 #[test]

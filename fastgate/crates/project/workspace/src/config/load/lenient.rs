@@ -8,17 +8,27 @@ use crate::config::tree::{Node, Value, join_index, join_key};
 use fastgate_diag::{Diagnostic, Severity, codes};
 
 /// `tree` without the keys this version does not know, each reported in `warnings`.
-pub(super) fn drop_unknown(mut tree: Node, warnings: &mut Vec<Diagnostic>) -> Node {
-    for mut d in check::global_layer(&tree) {
-        if d.code.id != codes::config::UNKNOWN_KEY.id {
-            continue;
-        }
+pub(super) fn drop_unknown(tree: Node, warnings: &mut Vec<Diagnostic>) -> Node {
+    let unknown = check::global_layer(&tree).into_iter();
+    let unknown = unknown.filter(|d| d.code.id == codes::config::UNKNOWN_KEY.id);
+    let unknown = unknown.collect();
+    drop_keys(tree, "", unknown, warnings)
+}
+
+/// `tree`, whose own key is `parent`, without the key of each of `unknown`.
+pub(super) fn drop_keys(
+    mut tree: Node,
+    parent: &str,
+    unknown: Vec<Diagnostic>,
+    warnings: &mut Vec<Diagnostic>,
+) -> Node {
+    for mut d in unknown {
         let key = d
             .location
             .as_ref()
             .and_then(|l| l.key.clone())
             .unwrap_or_default();
-        if remove(&mut tree, &key) {
+        if remove_under(&mut tree, parent, &key) {
             d.severity = Severity::Warning;
             d.cause = format!(
                 "{}; this version of fastgate ignores it, because the global config is shared \
@@ -32,12 +42,8 @@ pub(super) fn drop_unknown(mut tree: Node, warnings: &mut Vec<Diagnostic>) -> No
 }
 
 /// Removes the entry whose key path is `key`, as the checker names it; whether it was there.
-/// Each path is built from the parser's own key segments with the checker's own join, and never
+/// `parent` is the key of `node`. Each path is built from the parser's own key segments with the checker's own join, and never
 /// split back apart, so a quoted key such as `"new.key"` is one segment.
-fn remove(tree: &mut Node, key: &str) -> bool {
-    remove_under(tree, "", key)
-}
-
 fn remove_under(node: &mut Node, parent: &str, key: &str) -> bool {
     let inside = |path: &str| {
         key.strip_prefix(path)

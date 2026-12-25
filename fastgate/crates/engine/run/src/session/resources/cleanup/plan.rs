@@ -1,4 +1,5 @@
 //! Only the original command and its verified inputs can retire an instance.
+mod written;
 use super::super::proof;
 use crate::resource_command::{Lookup, command, environment};
 use fastgate_base::fs::{claimed::Claimed, dir::Dir, file::FileId, inspect};
@@ -17,6 +18,7 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
+use written::Written;
 
 const CHANGED: &str = "stop inputs or program changed. Restore the original files before cleanup";
 
@@ -32,6 +34,9 @@ pub(super) struct Plan {
     steps: Vec<Step>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retained: Option<(u64, u64)>,
+    /// Where the variables stand that a service's commands wrote after this plan was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written: Option<Written>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -182,7 +187,12 @@ impl Step {
         })
     }
 
-    fn replay(&self, root: &Path, snapshot: &Path) -> Result<Command, String> {
+    fn replay(
+        &self,
+        root: &Path,
+        snapshot: &Path,
+        written: &BTreeMap<String, String>,
+    ) -> Result<Command, String> {
         let relocate = |path: &Path| match path.strip_prefix(root) {
             Ok(relative) => snapshot.join(relative),
             Err(_) => path.to_owned(),
@@ -195,6 +205,7 @@ impl Step {
             tool = relocate(&tool);
         }
         let mut env = self.env.clone();
+        env.extend(written.clone());
         let search = env.get_mut("PATH").ok_or(CHANGED)?;
         let parts = std::env::split_paths(search).flat_map(|part| {
             let place = root.join(&part);
@@ -285,13 +296,11 @@ impl Plan {
         );
         // Only the copy's own receipt can run its bound stop commands.
         steps.truncate(commands.len());
-        names.push(
-            loaded
-                .resource_path(name)
-                .strip_prefix(root)
-                .unwrap_or(loaded.resource_path(name))
-                .to_owned(),
-        );
+        // The file of a service says more than what its commands need.
+        if spec.service.is_none() {
+            let file = loaded.resource_path(name);
+            names.push(file.strip_prefix(root).unwrap_or(file).to_owned());
+        }
         // An idle service can outlive the checkout edit that invalidated it.
         // Seal the original release inputs before it starts.
         let snapshot = kept.then(|| parent.claim_child("release")).transpose()?;
@@ -309,6 +318,7 @@ impl Plan {
             inputs: String::new(),
             steps,
             retained: snapshot.as_ref().map(Claimed::identity),
+            written: Written::of(spec, kept),
         };
         plan.inputs = plan.digest(root, snapshot.as_ref().map(Claimed::path))?;
         Ok(plan)
@@ -336,7 +346,7 @@ impl Plan {
             return Err(CHANGED.into());
         }
         for step in &self.steps {
-            step.replay(&self.root, source.path())?;
+            step.replay(&self.root, source.path(), &BTreeMap::new())?;
         }
         Ok(())
     }
@@ -346,8 +356,15 @@ impl Plan {
         dir: &Claimed,
         snapshot: &Claimed,
         generation: Option<&Claimed>,
-    ) -> impl Iterator<Item = Result<Command, String>> {
-        self.steps.iter().enumerate().map(move |(index, step)| {
+    ) -> Result<impl Iterator<Item = Result<Command, String>>, String> {
+        let written = match self.written {
+            Some(written) => written.read(&dir.path().join("data"))?,
+            None => vec![BTreeMap::new()],
+        };
+        let all = written
+            .into_iter()
+            .flat_map(|env| self.steps.iter().map(move |step| (step, env.clone())));
+        Ok(all.enumerate().map(move |(index, (step, env))| {
             if generation.is_none()
                 && self.retained.is_none()
                 && checkout(&self.root)? != self.checkout
@@ -379,8 +396,8 @@ impl Plan {
             if digest != self.inputs {
                 return Err(CHANGED.into());
             }
-            step.replay(&self.root, snapshot.path())
-        })
+            step.replay(&self.root, snapshot.path(), &env)
+        }))
     }
 }
 

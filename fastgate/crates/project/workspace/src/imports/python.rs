@@ -42,6 +42,13 @@ fn is_config(path: &str) -> bool {
     ["pyproject.toml", "setup.cfg", "pytest.ini", "tox.ini"].contains(&file_name(path))
 }
 
+/// Whether the code imports a name that it computes. [`scan`] asks that only of code that tests
+/// alone load, because a test tool tells what the rest loaded. Nothing tells it of a script.
+pub fn computes(text: &str) -> bool {
+    let code = |line: &&str| !line.trim_start().starts_with('#');
+    text.lines().filter(code).any(text::computed)
+}
+
 pub fn scan(sources: &Sources<'_>) -> Reach {
     let paths = Paths::new(sources);
     let mut scan = Scan {

@@ -5,7 +5,8 @@ use crate::config::build::names::check_name;
 use crate::config::de::Sourced;
 use crate::config::keys::project::ProjectFile;
 use crate::config::keys::recipe::BlockDef;
-use crate::select::matcher::PatternSet;
+use crate::select::Pattern;
+use crate::select::chosen::{Chosen, taken};
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 
@@ -122,16 +123,13 @@ pub(super) fn written_twice(
     let mut unused = Vec::new();
     let sets: Vec<_> = blocks
         .iter()
-        .filter_map(|(name, block)| {
-            Some((name, PatternSet::new(&block.writes, name, &mut unused)?))
-        })
+        .filter_map(|(name, block)| Some((name, Chosen::new(&block.writes, name, &mut unused)?)))
         .collect();
     for (at, (one, first)) in sets.iter().enumerate() {
         for (other, second) in &sets[at + 1..] {
-            let meets = |set: &PatternSet, block: &str| {
-                let writes = file.recipe[block].value.writes.iter();
-                let mut writes = writes.zip(&blocks[block].writes);
-                writes.find(|(_, glob)| set.first_covering(&glob.glob).is_some())
+            let meets = |set: &Chosen, block: &str| {
+                let writes = placed(&file.recipe[block].value.writes, &blocks[block].writes);
+                writes.into_iter().find(|(_, glob)| set.holds(&glob.glob))
             };
             if let Some((at, glob)) = meets(first, other).or_else(|| meets(second, one)) {
                 let why = format!(
@@ -148,13 +146,23 @@ pub(super) fn written_twice(
 pub(super) fn sources(file: &ProjectFile, recipes: &Recipes, faults: &mut Vec<Diagnostic>) {
     for (name, block) in &recipes.blocks {
         let mut unused = Vec::new();
-        let Some(writes) = PatternSet::new(&block.writes, name, &mut unused) else {
+        let Some(writes) = Chosen::new(&block.writes, name, &mut unused) else {
             continue;
         };
-        let mut reads = file.recipe[name].value.reads.iter().zip(&block.reads);
-        if let Some((at, _)) = reads.find(|(_, glob)| writes.first_covering(&glob.glob).is_some()) {
+        let mut reads = placed(&file.recipe[name].value.reads, &block.reads).into_iter();
+        if let Some((at, _)) = reads.find(|(_, glob)| writes.holds(&glob.glob)) {
             let why = "the block writes this itself, so it is no input of it";
             faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));
         }
     }
+}
+
+/// Each line of a list that takes files in, with its place in the project's files.
+fn placed<'a>(
+    lines: &'a [Sourced<String>],
+    globs: &'a [Pattern],
+) -> Vec<(&'a Sourced<String>, &'a Pattern)> {
+    let taken: Vec<_> = taken(globs).collect();
+    let is_taken = |(_, glob): &(_, &Pattern)| taken.iter().any(|at| std::ptr::eq(*at, *glob));
+    lines.iter().zip(globs).filter(is_taken).collect()
 }

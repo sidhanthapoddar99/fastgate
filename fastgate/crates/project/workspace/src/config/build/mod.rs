@@ -1,6 +1,7 @@
 //! From the merged tree to the [`resolve::Config`]: read the typed file, then resolve it into the
 //! selection model.
 
+mod after;
 pub mod amount;
 pub mod check;
 pub(in crate::config) mod checks;
@@ -19,6 +20,7 @@ pub mod resolve;
 pub(in crate::config) mod resources;
 mod rules;
 pub mod runs;
+mod services;
 pub mod settings;
 pub(in crate::config) mod skips;
 mod values;

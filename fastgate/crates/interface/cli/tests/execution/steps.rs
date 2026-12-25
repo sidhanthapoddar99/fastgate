@@ -195,7 +195,7 @@ fn a_failed_prerequisite_blocks_only_its_dependents() {
     for out in [plain, s.run(&["last", "--config", &config])] {
         let text = common::stdout(&out) + &common::stderr(&out);
         assert!(text.contains(said), "{text}");
-        assert!(!text.contains("did not run: step"), "{text}");
+        assert!(!text.contains("did not run: recipe"), "{text}");
     }
 }
 

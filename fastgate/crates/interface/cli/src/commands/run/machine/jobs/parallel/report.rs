@@ -712,6 +712,7 @@ mod tests {
             suites: Default::default(),
             turns: Default::default(),
             places: BTreeMap::new(),
+            held: Default::default(),
             interrupted: false,
             stopping: Default::default(),
             sampled: Default::default(),

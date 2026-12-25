@@ -87,6 +87,9 @@ pub(crate) enum Ask<'a> {
     /// The coordinator starts the member, as number `place` of the run, and it may build. It is
     /// silent until it asks for anything.
     Starts { place: u32 },
+    /// Whether the member must not run its tests yet, because the config puts another target before
+    /// it. It may build and list them meanwhile.
+    Holds(bool),
     /// The member waits for another member's build, so it asks for none itself now.
     Quiet,
     /// The room for long work. The first ask puts it in line.

@@ -12,6 +12,7 @@ mod node;
 mod shape;
 mod sourced;
 
+pub(in crate::config) use error::closest;
 pub use error::{DeError, Kind};
 pub(in crate::config) use sourced::DATE;
 pub use sourced::Sourced;
@@ -27,9 +28,19 @@ use std::cell::RefCell;
 #[derive(Debug, Default)]
 pub struct Sink {
     errors: RefCell<Vec<DeError>>,
+    /// Whether each value keeps the key that its file has, not the one of the tree it stands in.
+    written: bool,
 }
 
 impl Sink {
+    /// For a tree that was made from files with keys of their own.
+    pub(in crate::config) fn of_files() -> Self {
+        Self {
+            written: true,
+            ..Self::default()
+        }
+    }
+
     pub fn push(&self, e: DeError) {
         self.errors.borrow_mut().push(e);
     }
@@ -42,6 +53,11 @@ impl Sink {
             .collect()
     }
 
+    /// The errors themselves, for a reader with words of its own for some of them.
+    pub(in crate::config) fn into_errors(self) -> Vec<DeError> {
+        self.errors.into_inner()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.errors.borrow().is_empty()
     }
@@ -49,11 +65,7 @@ impl Sink {
 
 /// Reads a `T` from a node. On failure the error goes into the sink and the result is `None`.
 pub fn read<T: DeserializeOwned>(node: &Node, key: &str, sink: &Sink) -> Option<T> {
-    let de = NodeDe {
-        node,
-        key: key.to_owned(),
-        sink,
-    };
+    let de = NodeDe::new(node, key.to_owned(), sink);
     match T::deserialize(de) {
         Ok(v) => Some(v),
         Err(e) => {

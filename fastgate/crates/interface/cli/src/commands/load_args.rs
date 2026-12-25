@@ -27,21 +27,47 @@ pub(crate) const CONFIG_DIR_VAR: EnvVar = EnvVar {
 };
 
 pub(crate) const TIER_VAR: EnvVar = EnvVar {
-    name: OPTIONS[0].env,
+    name: fastgate_base::env::TIER_ENV,
     meaning: "general.tier over every config file, as --tier does",
     default: None,
 };
 
+const CASE_LIMIT_VAR: EnvVar = EnvVar {
+    name: fastgate_base::env::CASE_LIMIT_ENV,
+    meaning: "checks.case-limit over every config file, as --case-limit does",
+    default: None,
+};
+
+const LIMIT_VAR: EnvVar = EnvVar {
+    name: fastgate_base::env::LIMIT_ENV,
+    meaning: "checks.limit over every config file, as --limit does",
+    default: None,
+};
+
 pub(crate) const BUDGET_VAR: EnvVar = EnvVar {
-    name: OPTIONS[1].env,
-    meaning: "test.budget over every config file, as --budget does",
+    name: fastgate_base::env::BUDGET_ENV,
+    meaning: "the older name of FASTGATE_CASE_LIMIT",
+    default: None,
+};
+
+const TIMEOUT_VAR: EnvVar = EnvVar {
+    name: fastgate_base::env::TIMEOUT_ENV,
+    meaning: "the older name of FASTGATE_LIMIT",
     default: None,
 };
 
 /// The variables every command that loads the config reads: the home, `FASTGATE_CONFIG`, and one
 /// per option. A test checks this list against the config crate's own.
-pub(crate) const CONFIG_VARS: &[EnvVar] =
-    &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR, TIER_VAR, BUDGET_VAR];
+pub(crate) const CONFIG_VARS: &[EnvVar] = &[
+    HOME_VAR,
+    CONFIG_VAR,
+    CONFIG_DIR_VAR,
+    TIER_VAR,
+    CASE_LIMIT_VAR,
+    LIMIT_VAR,
+    BUDGET_VAR,
+    TIMEOUT_VAR,
+];
 
 /// The load arguments given on the command line, as they were given, so a command printed for the
 /// user to run next reads the same config.
@@ -86,15 +112,15 @@ pub(crate) fn load_args() -> Vec<Arg> {
     let mut args = vec![config_file_arg()];
     for opt in OPTIONS.iter().filter(|o| o.key != CONFIG_DIR.key) {
         let name = opt.flag.trim_start_matches("--");
-        args.push(
-            Arg::new(opt.key)
-                .long(name)
-                .value_name("VALUE")
-                .help(format!(
-                    "Sets `{}` over every config file [default: from the config files]",
-                    opt.key
-                )),
-        );
+        let arg = Arg::new(opt.key)
+            .long(name)
+            .value_name("VALUE")
+            .help(format!(
+                "Sets `{}` over every config file [default: from the config files]",
+                opt.key
+            ));
+        let old = opt.old_flag.map(|old| old.trim_start_matches("--"));
+        args.push(arg.aliases(old));
     }
     args
 }

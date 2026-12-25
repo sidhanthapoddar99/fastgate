@@ -70,7 +70,8 @@ fn pending_output(parent: &Claimed) -> Result<bool, String> {
     };
     for file in files {
         let name = file.map_err(unread)?.file_name();
-        if name.to_string_lossy().starts_with(super::worker::OUTPUT) {
+        let name = name.to_string_lossy();
+        if name.starts_with(super::worker::OUTPUT) || name == super::service::COPIES {
             return Ok(true);
         }
     }
@@ -85,6 +86,8 @@ pub(super) struct Intent<'a> {
     grant: &'a dyn ResourceGrant,
     journal: &'a dyn Journal,
     pub(super) loaded: &'a Loaded,
+    /// The definition's name, which a service's receipt does not show.
+    name: String,
 }
 
 fn ensure_area(
@@ -109,25 +112,26 @@ impl<'a> Intent<'a> {
     ) -> Result<Self, String> {
         let mut entry = grant
             .owner("command/1")?
-            .intent(name, loaded.resource_memory(name));
+            .intent(loaded.shown(name), loaded.resource_memory(name));
         if let Some(warm) = warm {
             entry.pin = Some(warm.pin.clone());
         }
-        Self::claim(grant, loaded, entry, order, grant, warm)
+        Self::claim(grant, (loaded, name), entry, order, grant, warm)
     }
 
     pub(super) fn service(
         grant: &'a dyn ResourceGrant,
         loaded: &'a Loaded,
+        name: &str,
         entry: Entry,
         journal: &'a dyn Journal,
     ) -> Result<Self, String> {
-        Self::claim(grant, loaded, entry, 0, journal, None)
+        Self::claim(grant, (loaded, name), entry, 0, journal, None)
     }
 
     fn claim(
         grant: &'a dyn ResourceGrant,
-        loaded: &'a Loaded,
+        (loaded, name): (&'a Loaded, &str),
         mut entry: Entry,
         order: usize,
         journal: &'a dyn Journal,
@@ -167,6 +171,7 @@ impl<'a> Intent<'a> {
             entry,
             parent,
             loaded,
+            name: name.to_owned(),
         })
     }
 
@@ -180,7 +185,7 @@ impl<'a> Intent<'a> {
         let plan = Plan::pin(
             self.loaded,
             self.grant.home(),
-            &self.entry.name,
+            &self.name,
             dir,
             env,
             vars,
@@ -409,7 +414,7 @@ fn execute(
     let until = Instant::now() + Duration::from_secs(60);
     let (mut failed, mut said, mut killed) = (false, Vec::new(), None);
     let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;
-    for cmd in plan.commands(parent, &copy, generation) {
+    for cmd in plan.commands(parent, &copy, generation)? {
         let cmd = match cmd {
             Ok(cmd) => cmd,
             Err(why) => {

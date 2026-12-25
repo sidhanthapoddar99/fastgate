@@ -155,9 +155,10 @@ fn block_of(
     faults.extend(at.run.iter().chain(&at.cleanup).filter_map(command_fault));
     super::resolve::check_lease_env(&at.env, faults);
     let words = |list: &[Sourced<Vec<String>>]| list.iter().map(|one| one.value.clone()).collect();
+    let own = |one: &Sourced<String>| one.value.clone();
     let texts = |map: &BTreeMap<String, Sourced<String>>| {
-        let text = |(name, text): (&String, &Sourced<String>)| (name.clone(), text.value.clone());
-        map.iter().map(text).collect::<BTreeMap<_, _>>()
+        let texts = map.iter().map(|(name, text)| (name.clone(), own(text)));
+        texts.collect::<BTreeMap<_, _>>()
     };
     let block = Block {
         run: words(&at.run),
@@ -165,14 +166,10 @@ fn block_of(
         root: root_of(at.root.as_ref(), paths, faults),
         reads: patterns(&at.reads, &format!("the `reads` of {name}"), faults),
         writes: patterns(&at.writes, &format!("the `writes` of {name}"), faults),
-        packages: at.packages.iter().map(|name| name.value.clone()).collect(),
+        packages: at.packages.iter().map(own).collect(),
         language: at.language.as_ref().map(|language| language.value),
         platform: at.platform.as_ref().map(|platform| platform.value.clone()),
-        after: at
-            .depends_on
-            .iter()
-            .map(|name| name.value.clone())
-            .collect(),
+        after: at.depends_on.iter().map(own).collect(),
         args: texts(&at.args),
         env: texts(&at.env),
         limit: timeout_of(at.limit.as_ref(), faults),
@@ -184,8 +181,7 @@ fn block_of(
         wrap: at
             .wrap
             .as_ref()
-            .map(|wrap| wrap.value.clone())
-            .unwrap_or_default(),
+            .map_or_else(Vec::new, |wrap| wrap.value.clone()),
         reuse: at.reuse.as_ref().is_none_or(|reuse| reuse.value),
         sandbox: at.sandbox.as_ref().is_none_or(|sandbox| sandbox.value),
         source: location(def, faults),
@@ -217,9 +213,13 @@ fn root_of(
 fn patterns(globs: &[Sourced<String>], what: &str, faults: &mut Vec<Diagnostic>) -> Vec<Pattern> {
     let mut found = Vec::new();
     for glob in globs {
-        match plain(&glob.value) {
+        let (sign, own) = match glob.value.strip_prefix('!') {
+            Some(own) => ("!", own),
+            None => ("", glob.value.as_str()),
+        };
+        match plain(own) {
             Ok(text) if !text.is_empty() => found.push(Pattern {
-                glob: text,
+                glob: format!("{sign}{text}"),
                 source: location(glob, faults),
             }),
             Ok(_) => faults.push(glob.diagnostic(

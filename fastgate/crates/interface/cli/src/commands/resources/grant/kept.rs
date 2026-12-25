@@ -24,6 +24,7 @@ pub(super) fn claim<'a>(
     let root = grant.home.root().to_str().ok_or("unknown resource home")?;
     let registration = charge.registration();
     let owner = Owner::new(root, "generation/1", &id, registration.seq);
+    let name = grant.loaded.shown(name);
     let initial = charge
         .initial()
         .map(|key| {

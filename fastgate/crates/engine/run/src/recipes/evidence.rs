@@ -1,14 +1,16 @@
 //! Everything that a block's files depend on, and the one key of it.
 
+use super::Blocks;
+use super::code::{self, Code, Moment};
 use super::files::{self, Caches};
 use super::record::Record;
-use super::{Blocks, make};
 use crate::verdict_cache::{ask_managers, inner_tools, resource_calls};
 use fastgate_base::path::project_path;
 use fastgate_cache::declared;
 use fastgate_cache::input::{InputKind, InputStamp, recheck_input};
 use fastgate_workspace::config::{Block, CodeLanguage, Filled};
-use serde::{Deserialize, Serialize};
+use fastgate_workspace::select::chosen::Chosen;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -17,12 +19,6 @@ use std::time::{Duration, Instant};
 
 /// How long the questions of one block may take together.
 const LIMIT: Duration = Duration::from_secs(10);
-
-/// The files that a language found for a block.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Code {
-    pub(super) files: BTreeSet<PathBuf>,
-}
 
 /// What a block depends on at one moment.
 pub(super) struct Evidence {
@@ -35,6 +31,10 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
+    pub(super) fn revision(&self, root: &Path) -> [u8; 32] {
+        files::revision(root, self.inputs.iter().map(|stamp| stamp.key().0))
+    }
+
     /// What moved since `record`, for a person.
     pub(super) fn moved(&self, record: &Record) -> String {
         let of = |stamps: &[InputStamp]| -> BTreeMap<PathBuf, [u8; 32]> {
@@ -63,12 +63,6 @@ impl Evidence {
     }
 }
 
-/// Why the code that a block is built from cannot be found, so nothing says when it changed.
-pub(super) fn unfollowed(block: &Block) -> Option<&'static str> {
-    let code = block.language.is_some() || !block.packages.is_empty();
-    code.then_some("fastgate does not follow the code of its `language` yet")
-}
-
 /// What of a block's key is no file.
 #[derive(Serialize)]
 struct Settings<'a> {
@@ -83,42 +77,46 @@ struct Settings<'a> {
     language: Option<CodeLanguage>,
     packages: &'a [String],
     request: Vec<&'a String>,
-    /// The shell's variables that the project keeps.
-    kept: BTreeMap<&'a str, Option<String>>,
+    /// The shell's variables that reach it, beside those that never count.
+    kept: BTreeMap<String, Option<String>>,
     /// The content of the files that it builds on.
     after: Vec<(&'a str, String)>,
 }
 
 impl Blocks<'_> {
     /// What the block depends on now. A stamp of `prior` spares reading a file that has not moved.
-    pub(super) fn evidence(&self, name: &str, prior: Option<&Record>) -> Result<Evidence, String> {
+    pub(super) fn evidence(
+        &self,
+        name: &str,
+        prior: Option<&Record>,
+        moment: &Moment,
+    ) -> Result<Evidence, String> {
         let block = self.block(name);
         let filled = self.filled(block)?;
         let settings = self.settings(block)?;
+        let mut stamps = Stamps::new(self.root, prior);
+        for program in self.programs(block, &filled)? {
+            stamps.take(program, InputKind::Executable)?;
+        }
+        let same = prior.filter(|prior| prior.settings == settings);
+        let earlier = same.and_then(|prior| Some((prior, prior.code.as_ref()?)));
+        let holds = earlier.filter(|(prior, code)| stamps.hold(code, prior));
+        let code = self.code((block, &filled), holds.map(|(_, code)| code), moment)?;
         let mut paths = files::list(self.root, &block.reads, Caches::Pass)?;
         paths.extend(self.scripts(block, &filled));
         paths.retain(|path| !self.makes(block, path));
-        let mut wanted: BTreeMap<PathBuf, InputKind> = paths
-            .iter()
-            .map(|path| (self.root.join(path), InputKind::Content))
-            .collect();
-        for program in self.programs(block, &filled)? {
-            wanted.insert(program, InputKind::Executable);
+        let paths = paths.iter().map(|path| self.root.join(path));
+        let coded = code.iter().flat_map(|code| code.files.iter().cloned());
+        for path in paths.chain(coded) {
+            stamps.take(path, InputKind::Content)?;
         }
-        let (inputs, read) = self.stamps(wanted, prior)?;
-        let mut hash = Sha256::new_with_prefix(b"fastgate recipe v1\0");
-        hash.update(settings.as_bytes());
-        for stamp in &inputs {
-            let (path, kind) = stamp.key();
-            hash.update(serde_json::to_vec(&(path, kind.name(), stamp.digest())).map_err(told)?);
-        }
-        let key = self.keys.for_result(&hash.finalize().into());
+        let digest = stamps.digest(&settings, code.as_ref())?;
         Ok(Evidence {
-            key: fastgate_base::hex::encode(key),
+            key: fastgate_base::hex::encode(self.keys.for_result(&digest)),
             settings,
-            inputs,
-            code: None,
-            read,
+            read: stamps.read,
+            inputs: stamps.all.into_values().collect(),
+            code,
         })
     }
 
@@ -138,8 +136,6 @@ impl Blocks<'_> {
                 .ok_or_else(|| format!("`{name}` has not run"))?;
             Ok((name.as_str(), record.made.content(&block.reads)))
         });
-        let kept = self.config.pass_env.iter();
-        let kept = kept.map(|name| (name.as_str(), std::env::var(name).ok()));
         let settings = Settings {
             version: 1,
             system: (std::env::consts::OS, std::env::consts::ARCH),
@@ -152,7 +148,7 @@ impl Blocks<'_> {
             language: block.language,
             packages: &block.packages,
             request: block.request.keys().collect(),
-            kept: kept.collect(),
+            kept: self.kept(),
             after: after.collect::<Result<_, String>>()?,
         };
         let digest = Sha256::digest(serde_json::to_vec(&settings).map_err(told)?);
@@ -163,16 +159,12 @@ impl Blocks<'_> {
 
     /// Whether the block writes `path` itself, so it is no input of it.
     pub(super) fn makes(&self, block: &Block, path: &str) -> bool {
-        let set = fastgate_workspace::select::matcher::PatternSet::new(
-            &block.writes,
-            "writes",
-            &mut Vec::new(),
-        );
-        set.is_some_and(|set| set.first_covering(path).is_some())
+        let writes = Chosen::new(&block.writes, "writes", &mut Vec::new());
+        writes.is_some_and(|writes| writes.holds(path))
     }
 
     /// The files of the project that the commands name.
-    fn scripts(&self, block: &Block, filled: &Filled) -> BTreeSet<String> {
+    pub(super) fn scripts(&self, block: &Block, filled: &Filled) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         for words in &filled.run {
             let calls = resource_calls(words).into_iter().flatten();
@@ -187,7 +179,7 @@ impl Blocks<'_> {
     }
 
     /// `word` of a command as a file of the project, when it is one.
-    fn named(&self, block: &Block, word: &str) -> Option<String> {
+    pub(super) fn named(&self, block: &Block, word: &str) -> Option<String> {
         if word.is_empty() || word.contains(['\0', '\n']) {
             return None;
         }
@@ -206,7 +198,7 @@ impl Blocks<'_> {
 
     /// The programs that the commands start, with what leads to each.
     fn programs(&self, block: &Block, filled: &Filled) -> Result<BTreeSet<PathBuf>, String> {
-        let env = make::environment(self.config, filled);
+        let env = self.environment(filled);
         let folder = self.root.join(&block.root);
         let effective: Vec<(OsString, OsString)> = env
             .iter()
@@ -215,7 +207,14 @@ impl Blocks<'_> {
         let search = declared::search(&effective);
         let ask = ask_managers(&folder, &env);
         let until = Instant::now() + LIMIT;
-        let mut names: BTreeSet<String> = BTreeSet::new();
+        // What a block's tool starts itself, for the code of its language.
+        let builders: &[&str] = match block.language.filter(|_| !block.packages.is_empty()) {
+            Some(CodeLanguage::Rust) => &["cargo", "rustc"],
+            Some(CodeLanguage::Go) => &["go"],
+            _ => &[],
+        };
+        let builders = builders.iter().map(|name| (*name).to_owned());
+        let mut names: BTreeSet<String> = builders.collect();
         for words in &filled.run {
             names.extend(words.first().cloned());
             // A shell text that hides which programs it starts still names its own shell.
@@ -230,29 +229,63 @@ impl Blocks<'_> {
         }
         Ok(paths)
     }
+}
 
-    fn stamps(
-        &self,
-        wanted: BTreeMap<PathBuf, InputKind>,
-        prior: Option<&Record>,
-    ) -> Result<(Vec<InputStamp>, usize), String> {
-        let prior: BTreeMap<(&Path, InputKind), &InputStamp> = prior
-            .iter()
-            .flat_map(|record| &record.inputs)
-            .map(|stamp| (stamp.key(), stamp))
-            .collect();
-        let mut read = 0;
-        let mut stamps = Vec::new();
-        for (path, kind) in wanted {
-            let name = path.strip_prefix(self.root).unwrap_or(&path).to_owned();
-            let hint = prior.get(&(name.as_path(), kind)).copied();
-            let stamp = recheck_input(self.root, path, kind, hint)
-                .map_err(|why| format!("`{}` could not be read: {why}", name.display()))?
-                .relative_to(self.root);
-            read += usize::from(hint.is_none_or(|hint| !hint.same_file(&stamp)));
-            stamps.push(stamp);
+/// The inputs of one block at one moment, each looked at once.
+struct Stamps<'a> {
+    root: &'a Path,
+    prior: BTreeMap<(&'a Path, InputKind), &'a InputStamp>,
+    all: BTreeMap<(PathBuf, InputKind), InputStamp>,
+    read: usize,
+}
+
+impl<'a> Stamps<'a> {
+    fn new(root: &'a Path, prior: Option<&'a Record>) -> Self {
+        let prior = prior.into_iter().flat_map(|record| &record.inputs);
+        Self {
+            root,
+            prior: prior.map(|stamp| (stamp.key(), stamp)).collect(),
+            all: BTreeMap::new(),
+            read: 0,
         }
-        Ok((stamps, read))
+    }
+
+    /// The digest of all the files, of `settings`, and of what `code` holds that is no file.
+    fn digest(&self, settings: &str, code: Option<&Code>) -> Result<[u8; 32], String> {
+        let mut hash = Sha256::new_with_prefix(b"fastgate recipe v1\0");
+        hash.update(settings.as_bytes());
+        for ((path, kind), stamp) in &self.all {
+            hash.update(serde_json::to_vec(&(path, kind.name(), stamp.digest())).map_err(told)?);
+        }
+        let facts = code.map(|code| &code.facts);
+        hash.update(serde_json::to_vec(&facts).map_err(told)?);
+        Ok(hash.finalize().into())
+    }
+
+    /// Whether each file that said which ones belong to `code` is as `prior` holds it, and each
+    /// program too.
+    fn hold(&mut self, code: &Code, prior: &Record) -> bool {
+        let programs: Vec<_> = self.all.keys().cloned().collect();
+        let mut from = code.from.iter();
+        let read = from.all(|path| self.take(path.clone(), InputKind::Content).is_ok());
+        let holds = read && code::same(self.all.values(), prior);
+        // The code may be another one now, and then these files are none of it.
+        self.all.retain(|at, _| programs.contains(at));
+        holds
+    }
+
+    fn take(&mut self, path: PathBuf, kind: InputKind) -> Result<(), String> {
+        let name = path.strip_prefix(self.root).unwrap_or(&path).to_owned();
+        if self.all.contains_key(&(name.clone(), kind)) {
+            return Ok(());
+        }
+        let hint = self.prior.get(&(name.as_path(), kind)).copied();
+        let stamp = recheck_input(self.root, path, kind, hint)
+            .map_err(|why| format!("`{}` could not be read: {why}", name.display()))?
+            .relative_to(self.root);
+        self.read += usize::from(hint.is_none_or(|hint| !hint.same_file(&stamp)));
+        self.all.insert((name, kind), stamp);
+        Ok(())
     }
 }
 

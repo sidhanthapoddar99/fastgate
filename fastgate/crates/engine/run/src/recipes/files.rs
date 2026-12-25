@@ -4,7 +4,7 @@ use super::record::Files;
 use fastgate_base::fs::file::quiet_before;
 use fastgate_base::hex;
 use fastgate_workspace::select::Pattern;
-use fastgate_workspace::select::matcher::PatternSet;
+use fastgate_workspace::select::chosen::{Chosen, taken};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -33,14 +33,14 @@ pub(super) fn covers(glob: &str, path: &str) -> bool {
 }
 
 /// Every file that `globs` name, from the project's main folder. A glob that names a folder names
-/// all files in it.
+/// all files in it, and a later one with `!` leaves files out again.
 pub(super) fn list(
     root: &Path,
     globs: &[Pattern],
     caches: Caches,
 ) -> Result<BTreeSet<String>, String> {
     let mut faults = Vec::new();
-    let Some(set) = PatternSet::new(globs, "a recipe's files", &mut faults) else {
+    let Some(set) = Chosen::new(globs, "a recipe's files", &mut faults) else {
         return Err("a glob is not valid".into());
     };
     let mut walk = Walk {
@@ -51,8 +51,7 @@ pub(super) fn list(
         above: Vec::new(),
         found: BTreeSet::new(),
     };
-    for start in globs
-        .iter()
+    for start in taken(globs)
         .map(|glob| start(&glob.glob))
         .collect::<BTreeSet<_>>()
     {
@@ -69,7 +68,7 @@ fn start(glob: &str) -> String {
 
 struct Walk<'a> {
     root: &'a Path,
-    set: PatternSet,
+    set: Chosen,
     caches: Caches,
     visited: usize,
     /// The real folders on the way down, so a link that leads up ends the walk.
@@ -100,29 +99,32 @@ impl Walk<'_> {
             return Ok(());
         }
         self.above.push(real);
-        let entries = std::fs::read_dir(&full).map_err(told)?;
-        for entry in entries {
-            let entry = entry.map_err(told)?;
-            self.visited += 1;
-            if self.visited > MOST {
-                return Err(format!(
-                    "`{path}` and what else it names hold more than {MOST} files"
-                ));
-            }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                return Err(format!("`{path}` holds a name that is no text"));
-            };
-            if !self.passes(&name, &entry.path()) {
-                let below = if path.is_empty() {
-                    name
-                } else {
-                    format!("{path}/{name}")
-                };
-                self.enter(&below)?;
-            }
+        for entry in std::fs::read_dir(&full).map_err(told)? {
+            self.entry(path, &entry.map_err(told)?)?;
         }
         self.above.pop();
         Ok(())
+    }
+
+    /// One entry of the folder `path`.
+    fn entry(&mut self, path: &str, entry: &std::fs::DirEntry) -> Result<(), String> {
+        self.visited += 1;
+        if self.visited > MOST {
+            return Err(format!(
+                "`{path}` and what else it names hold more than {MOST} files"
+            ));
+        }
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .ok_or_else(|| format!("`{path}` holds a name that is no text"))?;
+        if self.passes(name, &entry.path()) {
+            return Ok(());
+        }
+        match path.is_empty() {
+            true => self.enter(name),
+            false => self.enter(&format!("{path}/{name}")),
+        }
     }
 
     fn passes(&self, name: &str, path: &Path) -> bool {
@@ -134,7 +136,7 @@ impl Walk<'_> {
     }
 
     fn add(&mut self, path: &str) {
-        if self.set.first_covering(path).is_some() {
+        if self.set.holds(path) {
             self.found.insert(path.to_owned());
         }
     }
@@ -177,10 +179,10 @@ impl Files {
     /// The content that counts for whoever names the block and reads `reads` itself: the files
     /// that these name, or all of them when they name none.
     pub(crate) fn content(&self, reads: &[Pattern]) -> String {
-        let set = PatternSet::new(reads, "reads", &mut Vec::new());
+        let set = Chosen::new(reads, "reads", &mut Vec::new());
         let named = |path: &&String| {
             let set = set.as_ref();
-            set.is_some_and(|set| set.first_covering(path.as_str()).is_some())
+            set.is_some_and(|set| set.holds(path))
         };
         let part = self.each.keys().any(|path| named(&path));
         let mut hash = Sha256::new();
@@ -240,6 +242,27 @@ fn feed_state(hash: &mut Sha256, path: &str, meta: &std::fs::Metadata) -> (i64, 
 }
 
 #[cfg(not(unix))]
-fn feed_state(_: &mut Sha256, _: &str, _: &std::fs::Metadata) -> (i64, i64) {
+fn feed_state(hash: &mut Sha256, path: &str, meta: &std::fs::Metadata) -> (i64, i64) {
+    feed(hash, path.as_bytes());
+    hash.update(meta.len().to_le_bytes());
+    let written = meta.modified().ok();
+    hash.update(format!("{written:?}").as_bytes());
     (i64::MAX, 0)
+}
+
+/// The times and sizes of `paths` as the file system says them. Between two equal ones nobody
+/// wrote a file, but for a second write within one tick of its clock.
+pub(super) fn revision<'p>(root: &Path, paths: impl Iterator<Item = &'p Path>) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for path in paths {
+        let full = root.join(path);
+        let name = path.to_string_lossy();
+        for meta in [full.symlink_metadata(), full.metadata()] {
+            match meta {
+                Ok(meta) => _ = feed_state(&mut hash, &name, &meta),
+                Err(_) => feed(&mut hash, b"none"),
+            }
+        }
+    }
+    hash.finalize().into()
 }
