@@ -10,7 +10,6 @@ use super::reach::{Reach, ends_as_script};
 use super::snapshot::until;
 use super::words::Named;
 use crate::resource_command::{environment, evidence_words};
-use fastgate_cache::declared::{Hints, Listing, Place};
 use fastgate_cache::files::Files;
 use fastgate_cache::ordinary::Results;
 use fastgate_store::{Home, ProjectId};
@@ -21,7 +20,6 @@ pub use hidden::{check_scripts, hidden_by, trusted_reads};
 pub use look::Look;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// One command, with the folder it starts in.
 pub(crate) type Command = (PathBuf, Vec<String>);
@@ -248,26 +246,11 @@ pub fn look(loaded: &Loaded) -> Result<Look, String> {
 }
 
 /// The files of the checkout, outside a run.
-pub(super) fn checkout(loaded: &Loaded) -> Result<Files, String> {
+pub(crate) fn checkout(loaded: &Loaded) -> Result<Files, String> {
     let repo = Repo::open(&loaded.root).map_err(|why| why.cause)?;
     let exclude = loaded.project.fastignore.prefixed(Path::new(&repo.prefix));
     let files = Files::look(&repo, &index(loaded), &exclude, until());
     files.map_err(|why| why.0)
-}
-
-/// What Git says of the checkout beside its files, for a script that asks it.
-pub(crate) fn git_state(loaded: &Loaded, index: &Path, branch: bool) -> Result<String, String> {
-    let repo = Repo::open(&loaded.root).map_err(|why| why.cause)?;
-    let place = Place {
-        compiled: &loaded.compiled,
-        exclude: loaded.project.fastignore.prefixed(Path::new(&repo.prefix)),
-        repo,
-        folder: index.to_owned(),
-        hints: Hints::new(),
-    };
-    let listing = Listing::look(Arc::new(place), until(), false);
-    let state = listing.and_then(|listing| listing.git_state(branch));
-    state.map(fastgate_base::hex::encode).map_err(|why| why.0)
 }
 
 /// `names` with each service that one of them depends on.

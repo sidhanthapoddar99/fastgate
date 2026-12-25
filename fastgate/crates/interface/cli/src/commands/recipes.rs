@@ -8,7 +8,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_exec::process::capture::Session;
 use fastgate_queue::Lease;
 use fastgate_run::process::redact::Redactor;
-use fastgate_run::recipes::{Blocked, Blocks, Making, Tells};
+use fastgate_run::recipes::{Blocked, Blocks, Making, Moment, Tells};
 use fastgate_run::session::StepReport;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
@@ -67,20 +67,21 @@ impl Kitchen<'_> {
             let store = (self.home, self.project);
             let blocks = Blocks::open(self.loaded, store, languages)
                 .ok_or_else(|| fault("fastgate's home cannot keep what the recipes made"))?;
-            let due = blocks.due(targets.iter().copied(), self.fresh);
+            let mut moment = Moment::default();
+            let due = blocks.due(targets.iter().copied(), (self.fresh, &moment));
             let steps = match due.is_empty() {
                 true => Vec::new(),
-                false => self.run(&blocks, &targets, tells)?,
+                false => self.run(&blocks, &targets, (tells, &mut moment))?,
             };
             let blocked = targets.iter().filter_map(|target| {
-                let blocked = blocks.blocked(target)?;
+                let blocked = blocks.blocked(target, &moment)?;
                 Some(((*target).to_owned(), blocked))
             });
             Ok(Made {
                 blocked: blocked.collect(),
                 files: targets
                     .iter()
-                    .map(|target| ((*target).to_owned(), blocks.made_for(target)))
+                    .map(|target| ((*target).to_owned(), blocks.made_for(target, &moment)))
                     .collect(),
                 steps,
             })
@@ -91,7 +92,7 @@ impl Kitchen<'_> {
         &self,
         blocks: &Blocks<'_>,
         targets: &[&str],
-        tells: Tells<'_>,
+        look: (Tells<'_>, &mut Moment),
     ) -> Result<Vec<StepReport>, Failure> {
         let parent = worker_unit(self.lease)?;
         let register = |path: &std::path::Path| {
@@ -121,7 +122,7 @@ impl Kitchen<'_> {
             fresh: self.fresh,
             stopped: self.stopped,
         };
-        Ok(blocks.make(targets, &making, tells))
+        Ok(blocks.make(targets, &making, look))
     }
 }
 

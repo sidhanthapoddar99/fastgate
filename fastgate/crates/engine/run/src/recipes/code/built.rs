@@ -1,8 +1,9 @@
 //! The packages that a compiler builds, with everything that they use, as its own tool names them.
 
-use super::{Code, Names};
+use super::Code;
 use crate::language::PassInputs;
 use crate::recipes::Blocks;
+use crate::recipes::moment::Names;
 use crate::verdict_cache::ask_tool;
 use fastgate_workspace::config::{
     Block, BuildSettings, CodeLanguage, DEFAULT_TIMEOUT, Filled, GoTest, Run, RunKind, RustBuild,
@@ -61,7 +62,7 @@ impl Blocks<'_> {
             let inside = |name: &&String| Path::new(name).starts_with(below);
             for name in names.all.iter().filter(inside) {
                 if !makes(name) {
-                    found.take(self.root, name);
+                    found.take((self.root, names), name);
                 }
             }
         }

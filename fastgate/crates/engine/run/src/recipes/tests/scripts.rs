@@ -1,6 +1,6 @@
 //! The scripts behind the script that a block names, and the folders that its command names.
 
-use super::{NONE, Project, target};
+use super::{NONE, Project, git, target};
 
 fn project(command: &str, script: &str, more: &[(&str, &str)]) -> Project {
     reading("reads = ['in']", command, script, more)
@@ -125,4 +125,38 @@ fn a_file_that_git_ignores_counts_only_by_its_full_name() {
     let due = Some("`run.log` changed".to_owned());
     let named = moved("reads = ['**', 'run.log']");
     assert_eq!(named, (due, Some("run.log".to_owned())));
+}
+
+/// What Git says is in no file that the block names, so only asking it again tells.
+#[test]
+fn a_script_that_asks_git_for_a_version_runs_again_for_a_new_tag() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let project = project(RUN, "git describe --tags --always > gen.out", &[]);
+    let root = &project.loaded.root;
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "--quiet", "-m", "one"]);
+    assert_eq!(project.make(), ["gen"]);
+    assert_eq!(project.make(), NONE);
+    git(root, &["tag", "v1"]);
+    assert_eq!(project.make(), ["gen"]);
+    assert_eq!(project.make(), NONE);
+}
+
+#[test]
+fn a_link_to_a_folder_counts_by_where_it_leads_when_every_file_counts() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let script = "tool=$(cat in).sh\nsh s/$tool > gen.out";
+    let files = [("s/one.sh", "echo 1\n"), ("a/x", ""), ("b/x", "")];
+    let project = reading("language = 'python'", RUN, script, &files);
+    let link = project.path("link");
+    std::os::unix::fs::symlink("a", &link).unwrap();
+    assert_eq!(project.make(), ["gen"]);
+    assert_eq!(project.make(), NONE);
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("b", &link).unwrap();
+    assert_eq!(project.make(), ["gen"]);
 }

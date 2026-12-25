@@ -1,13 +1,16 @@
 //! What a checkout writes down of a block at its end: hashes, and never a copy of a file.
 
+pub(super) mod texts;
+
 use super::code::Code;
-use super::evidence::Evidence;
+use super::moment::Moment;
 use super::{Blocks, files};
 use fastgate_cache::input::InputStamp;
 use fastgate_workspace::select::chosen::taken;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// One block's last end in this checkout.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -21,11 +24,12 @@ pub(super) struct Record {
     /// The digest of what is no file in that key, such as its commands.
     pub(super) settings: String,
     /// The files in that key. Their times and sizes spare reading them again.
+    #[serde(with = "texts::stamps")]
     pub(super) inputs: Vec<InputStamp>,
     /// The code that its language found, and what says that it is still all of it.
     pub(super) code: Option<Code>,
     pub(super) made: Files,
-    /// The grant under which it ran or was found kept.
+    /// The grant under which it ran.
     pub(super) grant: Option<String>,
     /// How its last run failed. Then nothing of it is kept.
     pub(super) failed: Option<Failure>,
@@ -45,6 +49,7 @@ pub(super) struct Open {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Files {
     /// The digest of each one's content, by its path.
+    #[serde(with = "texts::digests")]
     pub(super) each: BTreeMap<String, String>,
     /// The digest of their names, sizes and times, unless one is too new to rest on them.
     pub(super) seen: Option<String>,
@@ -58,62 +63,64 @@ pub(super) struct Failure {
 }
 
 impl Blocks<'_> {
-    pub(super) fn record(&self, name: &str) -> Option<Record> {
-        self.store.get(&selector(name))
+    pub(super) fn record(&self, name: &str, moment: &Moment) -> Option<Arc<Record>> {
+        moment.record(name, || self.store.get(&selector(name)))
     }
 
     /// A record that cannot be written has the block run again.
-    pub(super) fn keep(&self, name: &str, record: &Record) {
-        let _ = self.store.keep(&selector(name), record);
+    pub(super) fn keep(&self, name: &str, record: Record, moment: &Moment) {
+        let _ = self.store.keep(&selector(name), &record);
+        moment.wrote(name, record);
     }
 
     /// Writes down that the block runs now, so that a run that is gone is cleaned up by the next
     /// one, and gives the values that it runs with.
-    pub(super) fn begin(&self, name: &str, record: Option<&Record>, folder: &Path) -> Open {
+    pub(super) fn begin(&self, name: &str, folder: &Path, moment: &Moment) -> Open {
         let block = self.block(name);
+        let record = self.record(name, moment);
         let left = record.and_then(|record| record.open.clone());
+        self.forget(name);
         let given = crate::requested::values(&block.request, folder);
         let open = given.clone().ok().filter(|_| !block.cleanup.is_empty());
         self.keep(
             name,
-            &Record {
+            Record {
                 open,
                 ..Record::default()
             },
+            moment,
         );
         Open { left, given }
     }
 
-    /// Whether another part of this grant's work already ran or checked the block.
-    pub(super) fn settled(&self, record: &Record) -> bool {
-        self.grant.is_some() && record.grant == self.grant
+    /// The files that the block makes, with their content as it is now.
+    pub(super) fn made(&self, name: &str, moment: &Moment) -> Result<Files, String> {
+        moment.made(name, || {
+            let record = self.record(name, moment);
+            let prior = record.as_ref().map(|record| &record.made);
+            let (names, seen) = (self.written(name, moment)?, self.seen(name, moment)?);
+            files::look(self.root, (&names, seen), prior)
+        })
     }
 
-    /// Writes down that the block was found kept, when that spares a later look something.
-    pub(super) fn settle(&self, name: &str, record: &Record, evidence: Evidence) {
-        let news = self.grant.is_some() || evidence.read > 0 || record.made.seen.is_none();
-        if !news {
-            return;
-        }
-        let made = self.made(name, Some(record));
-        self.keep(
-            name,
-            &Record {
-                key: Some(evidence.key),
-                unknown: None,
-                settings: evidence.settings,
-                inputs: evidence.inputs,
-                code: evidence.code,
-                made: made.unwrap_or_else(|_| record.made.clone()),
-                grant: self.grant.clone(),
-                failed: None,
-                open: None,
-            },
-        );
+    /// The digest of the names, sizes and times of these files, unless one is too new to rest on
+    /// them.
+    pub(super) fn seen(&self, name: &str, moment: &Moment) -> Result<Option<String>, String> {
+        moment.seen(name, || {
+            files::seen(self.root, &*self.written(name, moment)?)
+        })
     }
 
-    /// The files that the block makes, as they are now.
-    pub(super) fn made(&self, name: &str, record: Option<&Record>) -> Result<Files, String> {
+    /// The names of the files that the block makes, when all of them are there.
+    pub(super) fn written(
+        &self,
+        name: &str,
+        moment: &Moment,
+    ) -> Result<Arc<BTreeSet<String>>, String> {
+        moment.written(name, || self.list_written(name))
+    }
+
+    fn list_written(&self, name: &str) -> Result<BTreeSet<String>, String> {
         let writes = &self.block(name).writes;
         let found = files::list(self.root, writes, files::Caches::Count)?;
         for glob in taken(writes).filter(|glob| !files::is_glob(&glob.glob)) {
@@ -124,7 +131,7 @@ impl Blocks<'_> {
         if found.is_empty() && !writes.is_empty() {
             return Err("none of the files that it makes is there".into());
         }
-        files::look(self.root, &found, record.map(|record| &record.made))
+        Ok(found)
     }
 }
 

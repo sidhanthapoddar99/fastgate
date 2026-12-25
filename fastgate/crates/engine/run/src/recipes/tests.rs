@@ -1,6 +1,6 @@
 //! What runs, what is kept, and what is told, with real commands in a small project.
 
-use super::{Blocks, Making};
+use super::{Blocks, Making, Moment};
 use crate::language::Languages;
 use crate::process::redact::Redactor;
 use fastgate_base::fs::claimed::Claimed;
@@ -89,7 +89,9 @@ impl Project {
             stopped: &|| false,
         };
         let reports = self.with(Some(grant), |blocks| {
-            blocks.make(&["t"], &making, &|_, _| {})
+            let mut moment = Moment::default();
+            blocks.due(["t"], (fresh, &moment));
+            blocks.make(&["t"], &making, (&|_, _| {}, &mut moment))
         });
         let failed = reports.iter().filter(|report| !report.passed);
         let log = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
@@ -108,9 +110,11 @@ impl Project {
 
     fn due(&self) -> Vec<(String, String)> {
         // Whatever the clock says, a file of this moment is too new to be vouched for by its times.
-        self.with(None, |blocks| blocks.due(["t"], false))
-            .into_iter()
-            .collect()
+        self.with(None, |blocks| {
+            blocks.due(["t"], (false, &Moment::default()))
+        })
+        .into_iter()
+        .collect()
     }
 }
 
@@ -154,6 +158,7 @@ fn chain() -> Project {
 const NONE: [&str; 0] = [];
 
 mod code;
+mod looked;
 mod moments;
 mod parts;
 mod requested;
@@ -219,7 +224,7 @@ fn a_failed_command_stops_the_later_ones_and_what_waits_for_the_block() {
     let ran = project.make_under("g", false);
     assert_eq!(ran, ["!a: no\n`sh` ended with status 3", "a1", "c"]);
     let blocked = project
-        .with(Some("g"), |blocks| blocks.blocked("t"))
+        .with(Some("g"), |blocks| blocks.blocked("t", &Moment::default()))
         .unwrap();
     assert_eq!(blocked.block, "a");
     assert!(blocked.log.ends_with("recipe.a.log"), "{blocked:?}");

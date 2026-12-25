@@ -1,15 +1,16 @@
 //! Everything that a block's files depend on, and the one key of it.
 
 use super::Blocks;
-use super::code::{self, Code, Moment};
-use super::files;
+use super::code::Code;
+use super::moment::Moment;
 use super::record::Record;
-use fastgate_cache::input::{InputKind, InputStamp, recheck_input};
-use fastgate_workspace::config::{Block, CodeLanguage, Filled};
+use fastgate_cache::input::{InputKind, InputStamp};
+use fastgate_workspace::config::{Block, CodeLanguage, Filled, Loaded};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What a block depends on at one moment.
 pub(super) struct Evidence {
@@ -17,13 +18,18 @@ pub(super) struct Evidence {
     pub(super) settings: String,
     pub(super) inputs: Vec<InputStamp>,
     pub(super) code: Option<Code>,
-    /// How many of the inputs had to be read, because no earlier stamp stands for them.
-    pub(super) read: usize,
+    /// Whether the record before lacks a stamp of these, so that the next look would read a file.
+    pub(super) news: bool,
 }
 
 impl Evidence {
-    pub(super) fn revision(&self, root: &Path) -> [u8; 32] {
-        files::revision(root, self.inputs.iter().map(|stamp| stamp.key().0))
+    /// Whether nobody wrote one of these files between this look and the one of `later`, but for a
+    /// second write within one tick of the file system's clock.
+    pub(super) fn untouched(&self, later: &Self) -> bool {
+        let mut both = self.inputs.iter().zip(&later.inputs);
+        self.key == later.key
+            && self.inputs.len() == later.inputs.len()
+            && both.all(|(now, then)| now.same_observation(then))
     }
 
     /// What moved since `record`, for a person.
@@ -93,46 +99,53 @@ impl Blocks<'_> {
         name: &str,
         prior: Option<&Record>,
         moment: &Moment,
+    ) -> Result<Arc<Evidence>, String> {
+        moment.evidence(name, || self.gather(name, prior, moment))
+    }
+
+    fn gather(
+        &self,
+        name: &str,
+        prior: Option<&Record>,
+        moment: &Moment,
     ) -> Result<Evidence, String> {
         let block = self.block(name);
         let filled = self.filled(block)?;
-        let settings = self.settings(block)?;
+        let settings = self.settings(block, moment)?;
+        let before = prior.map_or(&[][..], |prior| &prior.inputs);
+        let mut stamps = Stamps::new(self.loaded, before, moment);
+        // The code is another one when a command is.
         let same = prior.filter(|prior| prior.settings == settings);
-        let (mut stamps, mut code) = self.found((block, &filled), same, moment)?;
-        for path in self.counted((block, &filled), &code, moment.names(self.root)?)? {
-            stamps.take(path, InputKind::Content)?;
-        }
-        let known = same.and_then(|prior| prior.code.as_ref());
-        self.include(block, (&mut code, known), &mut stamps)?;
-        for program in self.called(block, &filled, &code) {
-            stamps.take(program, InputKind::Executable)?;
-        }
+        let mut code = self.found((block, &filled), (same, moment), &mut stamps)?;
+        let counted = self.counted((block, &filled), &code, moment.names(self.loaded)?)?;
+        stamps.take_all(counted, InputKind::Content)?;
+        let earlier = same.and_then(|prior| prior.code.as_ref());
+        self.include(block, (&mut code, earlier), &mut stamps)?;
+        let called = self.called((block, &filled), &code.calls, moment);
+        stamps.take_all(called, InputKind::Executable)?;
         let digest = stamps.digest(&settings, &code)?;
         Ok(Evidence {
             key: fastgate_base::hex::encode(self.keys.for_result(&digest)),
             settings,
-            read: stamps.read,
-            inputs: stamps.all.into_values().collect(),
+            news: stamps.news,
+            inputs: stamps.into_all(),
             code: Some(code),
         })
     }
 
-    /// The block's programs and its code. The answer of `prior` stands when neither they nor the
-    /// files that it came from have changed.
-    fn found<'p>(
-        &'p self,
+    /// The code of the block, with its programs in `stamps`. The answer of `prior` stands when
+    /// neither they nor the files that it came from have changed.
+    fn found(
+        &self,
         (block, filled): (&Block, &Filled),
-        prior: Option<&'p Record>,
-        moment: &Moment,
-    ) -> Result<(Stamps<'p>, Code), String> {
-        let mut stamps = Stamps::new(self.root, prior);
-        for program in self.programs(block, filled)? {
-            stamps.take(program, InputKind::Executable)?;
-        }
-        let earlier = prior.and_then(|prior| Some((prior, prior.code.as_ref()?)));
-        let holds = earlier.filter(|(prior, code)| stamps.hold(code, prior));
-        let code = self.code((block, filled), holds.map(|(_, code)| code), moment)?;
-        Ok((stamps, code))
+        (prior, moment): (Option<&Record>, &Moment),
+        stamps: &mut Stamps<'_>,
+    ) -> Result<Code, String> {
+        let programs = self.programs((block, filled), moment)?;
+        stamps.take_all(programs, InputKind::Executable)?;
+        let earlier = prior.and_then(|prior| prior.code.as_ref());
+        let holds = earlier.filter(|code| stamps.hold(code));
+        self.code((block, filled), holds, moment)
     }
 
     pub(super) fn filled(&self, block: &Block) -> Result<Filled, String> {
@@ -144,7 +157,7 @@ impl Blocks<'_> {
 
     /// The digest of what is no file. A value of the shell can be a secret, so only this
     /// computer's key gives it back.
-    pub(super) fn settings(&self, block: &Block) -> Result<String, String> {
+    pub(super) fn settings(&self, block: &Block, moment: &Moment) -> Result<String, String> {
         let after = block.after.iter().map(|name| {
             if self.block(name).makes_unknown() {
                 return Err(format!(
@@ -152,10 +165,22 @@ impl Blocks<'_> {
                 ));
             }
             let record = self
-                .record(name)
+                .record(name, moment)
                 .ok_or_else(|| format!("`{name}` has not run"))?;
             Ok((name.as_str(), record.made.content(&block.reads)))
         });
+        self.settings_with(block, after.collect::<Result<_, String>>()?)
+    }
+
+    /// The digest of all that the config and the shell say of the block, but for what the blocks
+    /// that it waits for made.
+    pub(super) fn own_settings(&self, block: &Block) -> Result<String, String> {
+        let globs = [&block.reads, &block.writes];
+        let globs = globs.map(|globs| globs.iter().map(|glob| &glob.glob).collect::<Vec<_>>());
+        self.sealed(&(self.settings_with(block, Vec::new())?, globs, &block.after))
+    }
+
+    fn settings_with(&self, block: &Block, after: Vec<(&str, String)>) -> Result<String, String> {
         let settings = Settings {
             version: 1,
             system: (std::env::consts::OS, std::env::consts::ARCH),
@@ -169,32 +194,41 @@ impl Blocks<'_> {
             packages: &block.packages,
             request: block.request.keys().collect(),
             kept: self.kept(),
-            after: after.collect::<Result<_, String>>()?,
+            after,
         };
-        let digest = Sha256::digest(serde_json::to_vec(&settings).map_err(told)?);
-        Ok(fastgate_base::hex::encode(
-            self.keys.for_result(&digest.into()),
-        ))
+        self.sealed(&settings)
+    }
+
+    fn sealed(&self, value: &impl Serialize) -> Result<String, String> {
+        let digest = Sha256::digest(serde_json::to_vec(value).map_err(told)?);
+        let digest = self.keys.for_result(&digest.into());
+        Ok(fastgate_base::hex::encode(digest))
     }
 }
 
 /// The inputs of one block at one moment, each looked at once.
 pub(super) struct Stamps<'a> {
-    root: &'a Path,
+    loaded: &'a Loaded,
     prior: BTreeMap<(&'a Path, InputKind), &'a InputStamp>,
+    moment: &'a Moment,
     all: BTreeMap<(PathBuf, InputKind), InputStamp>,
-    read: usize,
+    news: bool,
 }
 
 impl<'a> Stamps<'a> {
-    pub(super) fn new(root: &'a Path, prior: Option<&'a Record>) -> Self {
-        let prior = prior.into_iter().flat_map(|record| &record.inputs);
+    pub(super) fn new(loaded: &'a Loaded, prior: &'a [InputStamp], moment: &'a Moment) -> Self {
         Self {
-            root,
-            prior: prior.map(|stamp| (stamp.key(), stamp)).collect(),
+            loaded,
+            prior: prior.iter().map(|stamp| (stamp.key(), stamp)).collect(),
+            moment,
             all: BTreeMap::new(),
-            read: 0,
+            news: false,
         }
+    }
+
+    /// Each of them, by its path.
+    pub(super) fn into_all(self) -> Vec<InputStamp> {
+        self.all.into_values().collect()
     }
 
     /// The digest of all the files, of `settings`, and of what `code` holds that is no file.
@@ -208,13 +242,17 @@ impl<'a> Stamps<'a> {
         Ok(hash.finalize().into())
     }
 
-    /// Whether each file that said which ones belong to `code` is as `prior` holds it, and each
-    /// program too.
-    pub(super) fn hold(&mut self, code: &Code, prior: &Record) -> bool {
+    /// Whether each file that said which ones belong to `code` is as the record before has it, and
+    /// each program too.
+    pub(super) fn hold(&mut self, code: &Code) -> bool {
         let programs: Vec<_> = self.all.keys().cloned().collect();
-        let mut from = code.from.iter();
-        let read = from.all(|path| self.take(path.clone(), InputKind::Content).is_ok());
-        let holds = read && code::same(self.all.values(), prior);
+        let from = code.from.iter().cloned();
+        let read = self.take_all(from, InputKind::Content).is_ok();
+        let same = |stamp: &InputStamp| {
+            let before = self.prior.get(&stamp.key());
+            before.is_some_and(|before| before.digest() == stamp.digest())
+        };
+        let holds = read && self.all.values().all(same);
         // The code may be another one now, and then these files are none of it.
         self.all.retain(|at, _| programs.contains(at));
         holds
@@ -223,7 +261,7 @@ impl<'a> Stamps<'a> {
     /// Whether the file at `path` is as the record before has it.
     pub(super) fn unmoved(&self, path: &Path) -> bool {
         let at = (
-            path.strip_prefix(self.root).unwrap_or(path),
+            path.strip_prefix(&self.loaded.root).unwrap_or(path),
             InputKind::Content,
         );
         let now = self.all.get(&(at.0.to_owned(), at.1));
@@ -233,16 +271,25 @@ impl<'a> Stamps<'a> {
     }
 
     pub(super) fn take(&mut self, path: PathBuf, kind: InputKind) -> Result<(), String> {
-        let name = path.strip_prefix(self.root).unwrap_or(&path).to_owned();
-        if self.all.contains_key(&(name.clone(), kind)) {
-            return Ok(());
+        self.take_all([path], kind)
+    }
+
+    pub(super) fn take_all(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        kind: InputKind,
+    ) -> Result<(), String> {
+        let root = &self.loaded.root;
+        let name = |path: &Path| path.strip_prefix(root).unwrap_or(path).to_owned();
+        let new = |path: &PathBuf| !self.all.contains_key(&(name(path), kind));
+        let paths = paths.into_iter().filter(new).map(|path| (path, kind));
+        let before = |path: &Path, kind| self.prior.get(&(path, kind)).copied();
+        let stamps = (self.moment).stamps(self.loaded, paths.collect(), before)?;
+        for stamp in stamps {
+            let (path, kind) = stamp.key();
+            self.news |= before(path, kind).is_none_or(|before| !before.same_file(&stamp));
+            self.all.insert((path.to_owned(), kind), stamp);
         }
-        let hint = self.prior.get(&(name.as_path(), kind)).copied();
-        let stamp = recheck_input(self.root, path, kind, hint)
-            .map_err(|why| format!("`{}` could not be read: {why}", name.display()))?
-            .relative_to(self.root);
-        self.read += usize::from(hint.is_none_or(|hint| !hint.same_file(&stamp)));
-        self.all.insert((name, kind), stamp);
         Ok(())
     }
 }

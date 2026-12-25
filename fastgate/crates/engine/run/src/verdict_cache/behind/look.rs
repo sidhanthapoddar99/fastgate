@@ -3,9 +3,11 @@
 use super::super::reach::{Checkout, Names, Reach, Sources, followed, followed_to_doubt};
 use super::Command;
 use crate::verdict_cache::words::canonical;
+use fastgate_cache::files::Files;
 use fastgate_workspace::config::Loaded;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The checkout at one moment, with the scripts that somebody read in it, each once.
 pub struct Look {
@@ -38,6 +40,11 @@ impl Look {
             names,
             ..Self::new(loaded, Box::new(known))
         }
+    }
+
+    /// A look with the files that somebody looked at already.
+    pub(crate) fn of_files(loaded: &Loaded, files: Arc<Files>) -> Self {
+        Self::new(loaded, Box::new(files))
     }
 
     pub(in crate::verdict_cache) fn checkout(&self) -> &dyn Checkout {

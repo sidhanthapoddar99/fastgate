@@ -1,12 +1,49 @@
 //! The scripts that a block's commands start, with everything that they import.
 
-use super::{Code, Names};
+use super::Code;
 use crate::recipes::Blocks;
+use crate::recipes::moment::Names;
+use fastgate_base::fs::regular;
 use fastgate_workspace::config::{Block, CodeLanguage, Filled};
-use fastgate_workspace::imports::{Sources, contents, js, python};
+use fastgate_workspace::imports::{Sources, js, python};
 use fastgate_workspace::select::chosen::Chosen;
-use std::collections::BTreeSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+/// The most bytes that one look for imports reads.
+const MOST: usize = 64 << 20;
+
+/// The bytes of the files that one look for imports gets to, each read once.
+struct Reads<'a> {
+    root: &'a Path,
+    /// How many bytes it still takes.
+    left: Cell<usize>,
+    known: RefCell<BTreeMap<String, Option<Vec<u8>>>>,
+}
+
+impl<'a> Reads<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            left: Cell::new(MOST),
+            known: RefCell::default(),
+        }
+    }
+
+    /// `None` for a link, for a file that is not text, and past the most bytes. Then whoever imports
+    /// the file counts as unknown.
+    fn get(&self, path: &str) -> Option<Vec<u8>> {
+        let mut known = self.known.borrow_mut();
+        let read = known.entry(path.to_owned()).or_insert_with(|| {
+            let most = self.left.get().min(4 << 20);
+            let bytes = regular::read(&self.root.join(path), most).ok()??;
+            self.left.set(self.left.get() - bytes.len());
+            Some(bytes)
+        });
+        read.clone()
+    }
+}
 
 impl Blocks<'_> {
     /// The scripts of the block's language, what they import, and what names the released packages
@@ -25,7 +62,7 @@ impl Blocks<'_> {
             scripts.extend(self.modules(block, filled));
         }
         scripts.retain(|path| reads(path));
-        let mut found = match self.imported(is_python, &scripts, names)? {
+        let mut found = match self.imported(is_python, &scripts, names) {
             Some(found) => found,
             None if names_code(block, reads, names) => scripts,
             None => {
@@ -45,13 +82,14 @@ impl Blocks<'_> {
         let makes = self.makes(block);
         found.retain(|path| !makes(path));
         let mut code = Code::default();
-        found.iter().for_each(|name| code.take(self.root, name));
+        let place = (self.root, names);
+        found.iter().for_each(|name| code.take(place, name));
         code.from.clone_from(&code.files);
         // Imports name no data. Without `reads`, all that is not this language's code may be some.
         if !block.has_reads {
             let data = names.all.iter().filter(|path| !reads(path));
             for name in data.filter(|path| !makes(path)) {
-                code.take(self.root, name);
+                code.take(place, name);
             }
         }
         Ok(code)
@@ -63,19 +101,15 @@ impl Blocks<'_> {
         is_python: bool,
         scripts: &BTreeSet<String>,
         names: &Names,
-    ) -> Result<Option<BTreeSet<String>>, String> {
-        let reads = if is_python { python::reads } else { js::reads };
+    ) -> Option<BTreeSet<String>> {
         if scripts.is_empty() {
-            return Ok(None);
+            return None;
         }
-        let Some(bytes) = contents(self.root, &names.all, reads) else {
-            return Ok(None);
-        };
-        let files = names.all.iter();
+        let read = Reads::new(self.root);
+        let content = |path: &str| read.get(path);
         let sources = Sources {
-            files: files
-                .map(|path| (path.clone(), bytes.get(path.as_str()).map(Vec::as_slice)))
-                .collect(),
+            files: names.all.iter().map(|path| (path.clone(), None)).collect(),
+            read: Some(&content),
             tests: scripts.clone(),
             ..Sources::default()
         };
@@ -86,16 +120,16 @@ impl Blocks<'_> {
         let mut found = scripts.clone();
         for script in scripts {
             if reach.wide(script).is_some() {
-                return Ok(None);
+                return None;
             }
             found.extend(reach.files(script).map(str::to_owned));
             found.extend(reach.built(script).iter().cloned());
         }
         let computes = |path: &String| {
-            let bytes = bytes.get(path.as_str());
-            bytes.is_some_and(|bytes| python::computes(&String::from_utf8_lossy(bytes)))
+            let bytes = read.get(path);
+            bytes.is_some_and(|bytes| python::computes(&String::from_utf8_lossy(&bytes)))
         };
-        Ok((!is_python || !found.iter().any(computes)).then_some(found))
+        (!is_python || !found.iter().any(computes)).then_some(found)
     }
 
     /// The files behind each `python -m <module>` of the commands.

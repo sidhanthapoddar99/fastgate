@@ -40,7 +40,7 @@ mod python;
 mod reach;
 mod recipes;
 mod resources;
-pub(crate) use behind::{Behind, git_state, service_files};
+pub(crate) use behind::{Behind, checkout, service_files};
 pub use behind::{Look, check_scripts, hidden_by, look, moved, trusted_reads};
 pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
@@ -85,6 +85,7 @@ pub use settings::{moved as moved_settings, no_settings};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
+pub(crate) use tools::managers::Managers;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
 pub use tools::{SharedMetadata, Told, Waited, ask_managers, limit as ask_limit, run as ask_tool};
 pub(crate) use words::each as each_word;
@@ -428,10 +429,7 @@ impl<'a> Run<'a> {
                 answers
             },
             resources: resources::Batch::new(run.loaded, run.home.root()),
-            recipes: recipes::Batch {
-                blocks,
-                ..recipes::Batch::default()
-            },
+            recipes: recipes::Batch::new(blocks),
             selecting,
             redactor: std::sync::OnceLock::new(),
             step_environments: Default::default(),

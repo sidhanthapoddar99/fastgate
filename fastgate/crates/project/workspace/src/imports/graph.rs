@@ -94,6 +94,11 @@ impl Graph {
         }
     }
 
+    /// Where the edges of `node` lead.
+    pub(super) fn after(&self, node: usize) -> Vec<usize> {
+        self.edges[node].iter().map(|edge| edge.to).collect()
+    }
+
     pub(super) fn widen(&mut self, node: usize, line: usize, why: &'static str) {
         self.wide.entry(node).or_insert((line, why));
     }
@@ -158,6 +163,17 @@ impl Graph {
             }
         }
         steps
+    }
+}
+
+/// Hands `scan` each node that `starts` lead to, once. It adds the edges of the node and gives where
+/// these lead, so nobody looks at a file that no test reaches.
+pub(super) fn follow(starts: Vec<usize>, mut scan: impl FnMut(usize) -> Vec<usize>) {
+    let (mut next, mut seen) = (starts, HashSet::new());
+    while let Some(at) = next.pop() {
+        if seen.insert(at) {
+            next.extend(scan(at));
+        }
     }
 }
 

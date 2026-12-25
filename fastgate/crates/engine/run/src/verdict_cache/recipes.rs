@@ -4,7 +4,7 @@
 
 use super::Run;
 use super::around::Beside;
-use crate::recipes::{Blocks, Files};
+use crate::recipes::{Blocks, Files, Moment};
 use fastgate_cache::Unkeyable;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::chosen::taken;
@@ -18,18 +18,31 @@ pub(super) type Contents = BTreeMap<String, Result<Files, String>>;
 pub(super) struct Batch<'a> {
     pub(super) blocks: Option<Blocks<'a>>,
     pub(super) contents: Contents,
+    /// What the last look found.
+    moment: Moment,
+}
+
+impl<'a> Batch<'a> {
+    pub(super) fn new(blocks: Option<Blocks<'a>>) -> Self {
+        Self {
+            blocks,
+            ..Self::default()
+        }
+    }
 }
 
 impl Run<'_> {
     /// Looks at the files of every block that one of `targets` names. A file can move between two
-    /// looks, so each look asks again.
+    /// looks, so each look asks for every file again.
     pub(super) fn observe_recipes<'t>(&mut self, targets: impl Iterator<Item = &'t str>) {
-        let Some(blocks) = &self.recipes.blocks else {
+        let batch = &mut self.recipes;
+        let Some(blocks) = &batch.blocks else {
             return;
         };
+        batch.moment = std::mem::take(&mut batch.moment).later();
         let recipes = &self.loaded.config.recipes;
-        let seen = blocks.files(targets.flat_map(|target| recipes.of(target)));
-        self.recipes.contents.extend(seen);
+        let named = targets.flat_map(|target| recipes.of(target));
+        batch.contents.extend(blocks.files(named, &batch.moment));
     }
 }
 
