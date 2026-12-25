@@ -12,7 +12,7 @@ mod sharing;
 mod warm;
 
 use super::*;
-use crate::model::{Cap, Class, Kept, LockMode, PRESSURE_STOP, Slot};
+use crate::model::{Cap, Class, Kept, PRESSURE_STOP, Slot};
 use std::path::PathBuf;
 
 const GIB: u64 = 1 << 30;
@@ -263,31 +263,17 @@ fn a_project_cap_bounds_its_runs() {
 }
 
 #[test]
-fn slots_count_and_a_writer_is_not_passed_by_readers() {
+fn a_run_waits_for_what_the_others_leave_of_its_slot() {
     let pg = |count| Slot {
         count,
         capacity: 100,
     };
-    let mut reader = edit("r", "p", 0);
-    reader.ask.locks.insert("tpl".into(), LockMode::Shared);
-    reader.ask.slots.insert("pg".into(), pg(60));
-    let busy = [live(reader, 1)];
-    let mut writer = edit("w", "p", 1);
-    writer.ask.locks.insert("tpl".into(), LockMode::Exclusive);
-    let mut late = edit("late", "p", 2);
-    late.ask.locks.insert("tpl".into(), LockMode::Shared);
-    let mut slots = edit("s", "r", 3);
+    let mut holder = edit("h", "p", 0);
+    holder.ask.slots.insert("pg".into(), pg(60));
+    let busy = [live(holder, 1)];
+    let mut slots = edit("s", "r", 1);
     slots.ask.slots.insert("pg".into(), pg(50));
-    let p = run(&machine(), &busy, vec![writer, late, slots]);
-    assert_eq!(reason(&p, "w"), Reason::Lock { name: "tpl".into() });
-    let run_w = RunId::new("w").expect("id");
-    assert_eq!(
-        reason(&p, "late"),
-        Reason::BehindLock {
-            name: "tpl".into(),
-            run: run_w
-        }
-    );
+    let p = run(&machine(), &busy, vec![slots]);
     assert_eq!(
         reason(&p, "s"),
         Reason::Slot {

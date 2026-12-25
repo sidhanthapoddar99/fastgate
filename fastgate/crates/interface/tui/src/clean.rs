@@ -2,22 +2,23 @@
 //! characters, which would shift the columns or make a line read as another one.
 
 use fastgate_base::plain;
-use fastgate_status::{CommandRun, FailureCause, Part, Status, Vulnerabilities};
+use fastgate_status::{CommandRun, Commands, FailureCause, RunWindow, Vulnerabilities};
 
-/// Cleans the texts of a document that came out of a test, what failed, where and why, and those
-/// of the public lists and the lockfiles. The commands to copy stay as they are, because a changed
-/// command is another command.
-pub(crate) fn document(doc: &mut Status) {
-    if let Some(Part::Read(commands)) = &mut doc.commands {
-        failure_texts(&mut commands.runs).for_each(clean);
-        cause_texts(&mut commands.causes).for_each(clean);
-    }
-    if let Some(Part::Read(window)) = &mut doc.runs_window {
-        failure_texts(&mut window.runs).for_each(clean);
-    }
-    if let Some(Part::Read(found)) = &mut doc.vulnerabilities {
-        found_texts(found).for_each(clean);
-    }
+/// Cleans the texts that came out of a test: what failed, where and why. The commands to copy stay
+/// as they are, because a changed command is another command.
+pub(crate) fn commands(commands: &mut Commands) {
+    failure_texts(&mut commands.runs).for_each(clean);
+    cause_texts(&mut commands.causes).for_each(clean);
+}
+
+/// The same for the runs of a window.
+pub(crate) fn window(window: &mut RunWindow) {
+    failure_texts(&mut window.runs).for_each(clean);
+}
+
+/// Cleans the texts of the public lists and the lockfiles.
+pub(crate) fn vulnerabilities(found: &mut Vulnerabilities) {
+    found_texts(found).for_each(clean);
 }
 
 /// A text that a page shows as it is, such as a name from another machine's export.
@@ -28,7 +29,7 @@ pub(crate) fn text(text: &str) -> String {
 }
 
 fn clean(text: &mut String) {
-    // Nearly every text is clean, and a document comes each second.
+    // Nearly every text is clean.
     if plain::needs_cleaning(text) {
         let mut out = String::with_capacity(text.len());
         plain::line(text, &mut out);
@@ -82,20 +83,17 @@ fn cause_texts(causes: &mut [FailureCause]) -> impl Iterator<Item = &mut String>
 mod tests {
     use super::*;
     use crate::testing::story;
+    use fastgate_status::Part;
 
     #[test]
     fn a_title_from_a_public_list_loses_its_control_characters() {
-        let mut doc = story();
-        let Some(Part::Read(found)) = &mut doc.vulnerabilities else {
+        let Part::Read(mut found) = story().vulnerabilities else {
             panic!("the story has packages");
         };
         let p = (found.projects.iter_mut().find(|p| !p.unknown.is_empty())).expect("an unknown");
         p.findings[0].title = "\u{1b}[31mruns\u{1b}[0m\tcode\r".into();
         p.unknown[0].why = "curl:\u{7} 503".into();
-        document(&mut doc);
-        let Some(Part::Read(found)) = &doc.vulnerabilities else {
-            panic!("the story has packages");
-        };
+        vulnerabilities(&mut found);
         let p = (found.projects.iter().find(|p| !p.unknown.is_empty())).expect("an unknown");
         let texts = [&p.findings[0].title, &p.unknown[0].why];
         for text in texts {
@@ -105,8 +103,7 @@ mod tests {
 
     #[test]
     fn a_cause_loses_its_colours_and_a_command_stays_as_it_is() {
-        let mut doc = story();
-        let Some(Part::Read(c)) = &mut doc.commands else {
+        let Part::Read(mut c) = story().commands else {
             panic!("the story has commands");
         };
         c.causes[0].cause = vec![
@@ -115,10 +112,7 @@ mod tests {
             "plain".into(),
         ];
         c.causes[0].rerun = Some("fastgate run 'a\u{1b}b'".into());
-        document(&mut doc);
-        let Some(Part::Read(c)) = &doc.commands else {
-            panic!("the story has commands");
-        };
+        commands(&mut c);
         let read = ["red words", "E   expected 1    got 2", "plain"];
         assert_eq!(c.causes[0].cause, read);
         assert_eq!(

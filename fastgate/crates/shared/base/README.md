@@ -29,6 +29,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `secret` | `is_secret_name`: whether a variable, flag, label or header name marks its value as a secret (one of the secret words, or a `_KEY` ending, with case ignored and `-` read as `_`) |
 | `questions` | `beside` runs a question to another program, such as Git, in a thread, and `ended` waits until none is left. A capture without a cgroup counts each child of this process as part of its tree, so it waits for them |
 | `threads` | `own`, `own_or_one`: the threads this process may run on, by its CPU affinity and its cgroups' CPU limits. The system is asked once, so a limit that changes meanwhile counts from the next command on. `clippy.toml` refuses the standard library's own question |
+| `toolchain_files` | `NAMES` and `places`: the files that name a folder's Rust toolchain, and every place above a folder where rustup looks for one, in its order |
 | `time` | `now_ms`, `millis`: milliseconds since the Unix epoch, and a duration in whole milliseconds, saturating |
 | `env` | the `FASTGATE_*` variable names and the lease's names: `LEASE_ENV`, `THREADS_ENV`, `TOOL_WIDTH_ENV_NAMES`, `LEASE_ENV_NAMES` and the rest, with `ALL` and `PREFIX`, and `ASK_ONLY`, which keeps rustup and mise from installing a toolchain |
 | `forbidden` | `forbidden(path)`: whether a path names a credential file (`.env`, `.env.*` but `.env.template`, `.cswap`) |

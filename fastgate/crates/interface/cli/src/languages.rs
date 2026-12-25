@@ -7,7 +7,6 @@ use fastgate_lang_go::Go;
 use fastgate_lang_python::Python;
 use fastgate_lang_rust::jobs::Funding;
 use fastgate_lang_rust::language::Rust;
-use fastgate_lang_unity::Unity;
 use fastgate_lang_web::Web;
 use fastgate_queue::Lease;
 use fastgate_run::language::Languages;
@@ -125,7 +124,6 @@ fn run<'a>(
         .with(web)
         .with(cmake)
         .with(&Dotnet)
-        .with(&Unity)
         .with_builds(rust)
 }
 
@@ -140,10 +138,9 @@ mod tests {
     use fastgate_run::contract::Schedule;
     use fastgate_workspace::config::{Find, LoadOptions, SuiteTool, load};
 
-    /// The config loader refuses a test tool until its language crate has a runner for it, so no
-    /// target is accepted that nothing can run.
+    /// A target that nothing can run would start no test and still look green.
     #[test]
-    fn the_loader_takes_a_suite_exactly_when_its_language_can_run_it() {
+    fn every_suite_that_the_loader_takes_has_a_language_that_runs_it() {
         let folder = || unreachable!("no target runs");
         let go = Go::new(&folder, &folder, false);
         let python = Python::new(&folder);
@@ -154,18 +151,12 @@ mod tests {
             let dir = tempfile::tempdir().expect("project folder");
             let file = dir.path().join("fastgate.toml");
             fastgate_workspace::config::migrate::write_test_project(&file, format!("[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"{tool}\"\n")).expect("config");
-            match load(&LoadOptions::files_only(Find::File(file))) {
-                Ok(loaded) => {
-                    let run = &loaded.config.runs["t"];
-                    let language = languages.of(run).expect("a language of its own");
-                    let runner = language.runner(run, Schedule::Full);
-                    assert!(runner.is_some(), "{tool} loads and nothing runs it");
-                }
-                Err(faults) => {
-                    let codes: Vec<_> = faults.iter().map(|fault| fault.code.id).collect();
-                    assert_eq!(codes, ["FG2040"], "{tool}");
-                }
-            }
+            let loaded = load(&LoadOptions::files_only(Find::File(file)))
+                .unwrap_or_else(|faults| panic!("{tool}: {faults:#?}"));
+            let run = &loaded.config.runs["t"];
+            let language = languages.of(run).expect("a language of its own");
+            let runner = language.runner(run, Schedule::Full);
+            assert!(runner.is_some(), "{tool} loads and nothing runs it");
         }
     }
 }

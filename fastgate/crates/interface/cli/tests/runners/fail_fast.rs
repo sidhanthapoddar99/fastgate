@@ -3,7 +3,7 @@
 use crate::common::{Sample, code, fixture, stdout, write};
 use fastgate_analytics::Store;
 use fastgate_analytics::timings::{
-    KEEP_RUNS, case_stats, open_reader, open_reader_at, recent_runs_known, target_stats,
+    KEEP_RUNS, case_stats, open_reader, open_reader_at, recent_runs, target_stats,
 };
 use fastgate_store::{Home, Located, Source};
 use serde_json::Value;
@@ -257,7 +257,7 @@ fn assert_full_history(home: &Home) {
     assert!(cases.iter().any(|case| {
         case.case_id.ends_with(" section::extra_neighbour") && case.last_status == "passed"
     }));
-    let runs = recent_runs_known(&reader, 1, &mut Default::default()).expect("the newest run");
+    let runs = recent_runs(&reader, 1).expect("the newest run");
     let [target] = runs[0].targets.as_slice() else {
         panic!("one target: {runs:?}");
     };

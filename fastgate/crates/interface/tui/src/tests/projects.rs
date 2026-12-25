@@ -129,7 +129,7 @@ fn the_reader_leaves_out_what_is_hidden_and_lists_it_again_once_it_is_shown() {
 #[test]
 fn a_project_the_person_picked_or_works_in_is_never_hidden() {
     let trial = with_trials(story()).temporary;
-    let Some(fastgate_status::Part::Read(trial)) = trial else {
+    let fastgate_status::Part::Read(trial) = trial else {
         panic!("the story has temporary projects");
     };
     let mut s = stage();
@@ -161,7 +161,7 @@ fn a_document_that_does_not_know_them_says_so_and_one_without_any_says_nothing()
         "fastgate knows no project in a temporary folder."
     );
     let why = "the store is locked".to_owned();
-    doc.temporary = Some(fastgate_status::Part::Unknown { why });
+    doc.temporary = fastgate_status::Part::Unknown { why };
     s.document(doc);
     assert!(s.screen(160, 48).contains("temporary unknown"));
 }

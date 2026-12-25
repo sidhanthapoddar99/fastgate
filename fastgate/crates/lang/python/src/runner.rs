@@ -294,24 +294,11 @@ fn missing(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
     ctx.cannot_start(why).next_from_cause().boxed()
 }
 
-/// What the tool printed. A question that a plain child cannot answer is asked under the target's
-/// guard, whose log keeps what the program said.
+/// What the tool printed, or why it gave no answer.
 fn ask(ctx: &RunCtx<'_>, query: &ToolQuery) -> Result<String, String> {
-    if let Some(printed) = ctx.ask_initial(query, Some(ctx.target_cap())) {
-        return Ok(printed);
-    }
-    let argv: Vec<_> = [&query.program]
-        .into_iter()
-        .chain(&query.args)
-        .cloned()
-        .collect();
-    let mut said = String::new();
-    let ended = ctx.launcher.run_tool(&argv, ctx.target_cap(), &mut |line| {
-        said.push_str(line);
-        true
-    });
-    match ended.map_err(|fault| fault.cause)?.exit {
-        Some(0) => Ok(said),
+    let said = ctx.ask(query).map_err(|fault| fault.cause)?;
+    match said.exit {
+        Some(0) => Ok(said.printed),
         _ => Err(format!("{} failed", query.program)),
     }
 }

@@ -10,7 +10,6 @@
 use crate::isolation::systemd::bus::properties;
 use crate::isolation::systemd::client::{self, property};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Instant;
 
 /// The cgroup folder of this user's systemd manager.
@@ -123,8 +122,8 @@ pub fn manager_cgroup_path() -> String {
     format!("/user.slice/user-{uid}.slice/user@{uid}.service")
 }
 
-/// Whether this user has a systemd user manager that can make scopes: `busctl`, which makes a
-/// run's slice, is on the path, and the manager's private socket exists.
+/// Whether this user has a systemd user manager that can make scopes: `busctl`, which comes with
+/// systemd, is on the path, and the manager's private socket exists.
 pub fn available() -> bool {
     state().unwrap_or(false)
 }
@@ -140,18 +139,19 @@ pub fn state() -> Result<bool, String> {
     Ok(present && on_path("busctl"))
 }
 
-/// `program`, a client such as `systemctl` or `busctl` that asks the user manager and starts no
-/// payload. It looks only in the folder [`manager_runtime`] gives, because it loses the variables
+/// `program`, a client such as `systemctl` that asks the user manager for a test. It looks only in the folder [`manager_runtime`] gives, because it loses the variables
 /// that lead it elsewhere: an inherited bus address, and the switch that makes `systemctl` use that
 /// address instead of the manager's own socket. All clients of one proof then ask one manager.
-pub fn user_command(program: &str) -> Command {
-    let mut cmd = Command::new(fastgate_base::executable::program(program));
+#[cfg(any(test, feature = "test-lease"))]
+pub fn user_command(program: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(fastgate_base::executable::program(program));
     cmd.env(RUNTIME, manager_runtime())
         .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .env_remove("SYSTEMCTL_FORCE_BUS");
     cmd
 }
 
+#[cfg(any(test, feature = "test-lease"))]
 const RUNTIME: &str = "XDG_RUNTIME_DIR";
 
 /// The runtime folder of this user's systemd manager. In a test build `FG_TEST_MANAGER` can name

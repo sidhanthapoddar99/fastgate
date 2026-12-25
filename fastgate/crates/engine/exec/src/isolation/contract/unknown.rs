@@ -111,7 +111,7 @@ fn group_read_again(subject: Subject) {
 fn fake_read_again(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
+    let running = made.run(dir.path(), "exec sleep 150", &[]);
     let blind = subject.backend(&[Fault::RetireUnknown]);
     assert_unknown(blind.presence(made.target.handle(), None));
     for _ in 0..2 {
@@ -120,8 +120,7 @@ fn fake_read_again(subject: Subject) {
             Presence::Present
         );
     }
-    made.retire_target();
-    running.child.wait().expect("reap the workload");
+    made.end(running);
     assert_unknown(blind.presence(made.target.handle(), None));
     for _ in 0..2 {
         assert_eq!(

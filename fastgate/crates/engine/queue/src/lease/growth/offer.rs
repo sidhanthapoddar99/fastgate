@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 /// The queue as a live run sees it that may take more.
 pub(super) struct Seen {
     pub(super) machine: Machine,
-    /// Every lease, and what those take that start beside the run as soon as a lock comes free.
+    /// Every lease, and what those take that start beside the run as soon as a slot comes free.
     pub(super) leases: Vec<Live>,
     pub(super) own: Live,
     pub(super) bounds: Vec<Bound>,
@@ -94,11 +94,10 @@ impl CapacityEvents {
     /// The waiters that start as soon as what they wait for comes free, so this run leaves them the
     /// room to start in. `None` while one waits for room that this run would take.
     ///
-    /// The runs that wait for one slot, lock or build start one after another, so only the first of
-    /// them counts. If all did, a queue at one lock would keep every running run narrow for as long
-    /// as it lasts. A run that waits for the full share of another project gets nothing from this
-    /// one. One that waits for a lock of this run starts only once this run has ended, and so it
-    /// finds the room of this run too. A run that holds a slot does not grow.
+    /// The runs that wait for one slot or build start one after another, so only the first of them
+    /// counts. If all did, a queue at one slot would keep every running run narrow for as long as it
+    /// lasts. A run that waits for the full share of another project gets nothing from this one. A
+    /// run that holds a slot does not grow.
     pub(super) fn goes_first(&self, machine: &Machine, scan: &mut Scan) -> Option<Vec<Ticket>> {
         if scan.tickets.is_empty() {
             return Some(Vec::new());
@@ -110,8 +109,7 @@ impl CapacityEvents {
         self.queue.store.sample_child_rooms(scan, &tickets);
         let (limits, disk) = (&self.queue.limits, crate::disk::ProbeSet::default());
         let plan = crate::admit::plan_observed(limits, machine, scan, tickets, &disk).ok()?;
-        let (mut slots, mut locks) = (BTreeSet::new(), BTreeSet::new());
-        let mut builders = BTreeSet::new();
+        let (mut slots, mut builders) = (BTreeSet::new(), BTreeSet::new());
         let mut next = Vec::new();
         for (run, verdict) in &plan.entries {
             let Verdict::Waits { reason, .. } = verdict else {
@@ -122,12 +120,8 @@ impl CapacityEvents {
             let charged = schedule::machine_charge(waiter, &scan.leases);
             let first = match reason {
                 Reason::Slot { name, .. } => charged && slots.insert(name),
-                Reason::Lock { name } => {
-                    charged && !own.ask.locks.contains_key(name) && locks.insert(name)
-                }
                 // Its build ends long before its run does, so that waiter needs room of its own.
                 Reason::Builds { run } => charged && builders.insert(run),
-                Reason::BehindLock { .. } => false,
                 Reason::ShareThreads { .. } | Reason::ShareMemory { .. }
                     if waiter.who.project != own.who.project =>
                 {

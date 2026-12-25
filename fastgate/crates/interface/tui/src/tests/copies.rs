@@ -107,7 +107,7 @@ fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
 #[test]
 fn an_opened_run_of_a_worktree_that_is_gone_is_copied_without_its_folder() {
     let mut doc = story();
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         c.runs.iter_mut().for_each(|r| r.worktree_gone = true);
     }
     let mut s = Stage::new(doc);

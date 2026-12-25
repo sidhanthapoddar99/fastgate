@@ -47,7 +47,7 @@ Do not wait for the time limit. Run that test alone with `--case`, and look for 
 
 ## Suggestions for a faster suite
 
-`fastgate improve` lists what would make the project's runs faster, with the time that it can win at most, the most first (`19_analyze.md` § What is worth doing). `fastgate run --json` and `gate --json` hold the same in `insights`, with a `message`, the numbers in `evidence` and a `next` command. A suggestion never changes a verdict. `show-insights: false` hides them after a run.
+`fastgate improve` lists what would make the project's runs faster, with the time that it can win at most, the most first (`19_analyze.md` § What is worth doing). With `--json`, each one in `tracked` has a `message` and a `next` command. No run or gate works them out for its own report, so ask for them when you want them. A suggestion never changes a verdict. At a terminal a person sees the new ones after the verdict; `show-insights: false` hides them there.
 
 | Code | It says | Do |
 |---|---|---|

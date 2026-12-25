@@ -58,7 +58,7 @@ pub(crate) fn same_list(a: &RunsAsk, b: &RunsAsk) -> bool {
 
 /// The window the document holds, when it is of the list the view last asked for.
 pub(crate) fn current<'a>(cx: &Cx<'a>) -> Option<&'a RunWindow> {
-    let window = cx.doc.runs_window.as_ref()?.read()?;
+    let window: &RunWindow = cx.doc.runs_window.as_ref()?.read()?;
     let asked = cx.runs_asked?;
     same_list(&window.asked, asked).then_some(window)
 }

@@ -10,6 +10,7 @@
 use super::old_builds::{Builds, automatic, cargo_runs, removed, rest};
 use super::{by_days, old_servers};
 use crate::frame::spec::Ctx;
+use fastgate_analytics::insights::Configured;
 use fastgate_base::format;
 use fastgate_base::fs::atomic;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
@@ -117,7 +118,7 @@ pub(super) fn notes(home: &Home) -> Notes {
     Day::read(home).folders
 }
 
-/// What to clean after a run's answer, once the run gave back its share of the machine.
+/// What to do after a run's answer, once the run gave back its share of the machine.
 #[derive(Debug)]
 pub(crate) struct AfterAnswer {
     home: Home,
@@ -127,6 +128,8 @@ pub(crate) struct AfterAnswer {
     runs: Vec<Run>,
     /// What went already, to make room for the run.
     made_room: OnceLock<Vec<String>>,
+    /// What the config says to the suggestions, when a person reads them after the answer.
+    advice: Option<Configured>,
 }
 
 impl AfterAnswer {
@@ -137,6 +140,7 @@ impl AfterAnswer {
         loaded: &Loaded,
         targets: &[String],
         (home, project): (&Home, &ProjectId),
+        advice: Option<Configured>,
     ) {
         let Some(place) = ctx.after_answer else {
             return;
@@ -149,12 +153,18 @@ impl AfterAnswer {
             root: loaded.root.clone(),
             runs: runs.into_iter().cloned().collect(),
             made_room: OnceLock::new(),
+            advice,
         });
     }
 
-    /// Cleans what was not cleaned today, and says on stderr what went, unless `quiet`. Whatever
-    /// goes wrong here is for the next time, because the answer is out.
+    /// Shows a person the new suggestions, then cleans what was not cleaned today and says on stderr
+    /// what went, unless `quiet`. Whatever goes wrong here is for the next time, because the answer
+    /// is out.
     pub(crate) fn clean(mut self, quiet: bool) {
+        if let Some(configured) = self.advice.take() {
+            let advice = crate::commands::insights::after(&self.home, &self.project, configured);
+            let _ = write!(io::stdout().lock(), "{advice}");
+        }
         crate::commands::vulnerabilities::start_refresh(&self.home);
         let _ =
             fastgate_cache::maintenance::trim_passes(&self.home, &self.project, self.pass_limit);

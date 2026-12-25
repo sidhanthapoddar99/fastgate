@@ -455,7 +455,6 @@ fn explicit_exec_cutoff_child() {
             threads_min: 1,
             threads_max: 1,
             memory: 32 << 20,
-            locks: Default::default(),
             slots: Default::default(),
             shared_memory: Default::default(),
             alone: false,

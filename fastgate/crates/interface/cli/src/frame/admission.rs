@@ -280,13 +280,10 @@ impl TicketWait {
 fn same_check(before: &Reason, current: &Reason) -> bool {
     use Reason::*;
     match (before, current) {
-        (BehindLock { run: a, name: x }, BehindLock { run: b, name: y }) => a == b && x == y,
         (BehindStarved { run: a }, BehindStarved { run: b })
         | (BehindAlone { run: a }, BehindAlone { run: b }) => a == b,
         (Lane { run: a, .. }, Lane { run: b, .. }) => a == b,
-        (Lock { name: a }, Lock { name: b }) | (Slot { name: a, .. }, Slot { name: b, .. }) => {
-            a == b
-        }
+        (Slot { name: a, .. }, Slot { name: b, .. }) => a == b,
         (Damaged { run: a }, Damaged { run: b }) => a == b,
         (Threads { outside: a, .. }, Threads { outside: b, .. }) => a.is_some() == b.is_some(),
         _ => std::mem::discriminant(before) == std::mem::discriminant(current),

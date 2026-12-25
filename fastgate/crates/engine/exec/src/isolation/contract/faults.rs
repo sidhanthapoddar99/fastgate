@@ -8,6 +8,7 @@ use crate::isolation::handle::{Presence, Retirement};
 use crate::isolation::stop::StopReason;
 use crate::isolation::types::CpuClass;
 use crate::isolation::{CreateFault, job};
+use crate::producer::Ending;
 use fastgate_base::process::Identity;
 use std::time::Duration;
 
@@ -142,17 +143,18 @@ fn lost_for_everyone(subject: Subject) {
 fn cap(subject: Subject, fault: Fault) {
     let made = made(subject, &[fault]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
-    made.retire_target();
-    let status = running.child.wait().expect("the workload ended");
-    let seen = made.target.seen(made.target.kind().retirement());
+    let running = made.run(dir.path(), "exec sleep 150", &[]);
+    if fault != Fault::CapReached {
+        // It was killed at its limit, and never ends as a pass or as a plain failure.
+        assert_eq!(running.ended(), Ending::Signaled(9));
+    }
+    made.end(running);
+    let seen = made.target.seen();
     match fault {
         Fault::CapKill => {
-            assert!(!status.success(), "a capped workload never passes");
             assert!(matches!(seen.cap, CapEvent::KernelKill { count } if count > 0));
         }
         Fault::PolicedOver => {
-            assert!(!status.success(), "a policed workload never passes");
             assert!(
                 matches!(seen.cap, CapEvent::Policed { .. }),
                 "{:?}",
@@ -174,8 +176,8 @@ fn cap(subject: Subject, fault: Fault) {
 fn retire_unknown(subject: Subject) {
     let made = made(subject, &[Fault::RetireUnknown]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
-    match made.target.retire(StopReason::Cancel, GRACE) {
+    let running = made.run(dir.path(), "exec sleep 150", &[]);
+    match made.target.unit().retire(StopReason::Cancel, GRACE) {
         Retirement::Unknown(why) => assert!(why.contains("census"), "{why}"),
         proved => panic!("an unreadable census proved {proved:?}"),
     }
@@ -183,7 +185,7 @@ fn retire_unknown(subject: Subject) {
         made.backend.presence(made.lease.handle(), None),
         Presence::Unknown(_)
     ));
-    let _ = running.child.wait();
+    running.reaped();
 }
 
 /// A grandchild that starts its own session is still ended, and a backend that tracks members
@@ -191,7 +193,7 @@ fn retire_unknown(subject: Subject) {
 fn escape(subject: Subject, profile: Profile) {
     let made = made(subject, &[Fault::EscapeOne]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
+    let running = made.run(dir.path(), "exec sleep 150", &[]);
     let found = harness::comes(|| {
         matches!(
             made.target.census(),
@@ -199,13 +201,12 @@ fn escape(subject: Subject, profile: Profile) {
         )
     });
     assert!(found, "the escapee is a member");
-    made.retire_target();
-    let seen = made.target.seen(made.target.kind().retirement());
+    made.end(running);
+    let seen = made.target.seen();
     match profile.declared().escape {
         Escape::SetsidPossible => assert!(seen.escaped >= 1, "{seen:?}"),
         Escape::BrokerOnly => assert_eq!(seen.escaped, 0, "a contained tree has no escapes"),
     }
-    let _ = running.child.wait();
 }
 
 /// An owner cut off at release: a backend whose kernel ends a dead owner's tree ends it, and any
@@ -214,7 +215,7 @@ fn crash(subject: Subject, profile: Profile) {
     let made = made(subject, &[Fault::SupervisorCrash]);
     let dir = folder();
     let left = dir.path().join("left");
-    let mut running = made.run(dir.path(), "sleep 150 & echo $! > \"$1\"; wait", &[&left]);
+    let running = made.run(dir.path(), "sleep 150 & echo $! > \"$1\"; wait", &[&left]);
     let pid = pid_in(&left);
     if profile.declared().owner_death == crate::capabilities::OwnerDeath::KernelKill {
         assert!(
@@ -229,8 +230,7 @@ fn crash(subject: Subject, profile: Profile) {
             Presence::Present
         );
     }
-    made.retire_target();
-    let _ = running.child.wait();
+    made.end(running);
 }
 
 /// A prober that cannot see the unit keeps its room while the supervisor lives and after.

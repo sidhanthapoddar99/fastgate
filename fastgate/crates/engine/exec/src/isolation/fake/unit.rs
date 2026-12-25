@@ -9,7 +9,6 @@ use super::scan::{self, Member, TAG};
 use super::state;
 use crate::capabilities::{Applied, CapEvent, Escape, Evidence, OwnerDeath, Proof};
 use crate::isolation::handle::{Census, Handle, Membership, Presence, Swept};
-use crate::isolation::held::{self, Held, Then};
 use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::{StopSent, StopStep};
 use crate::isolation::unit::{Claim, CreateFault};
@@ -18,10 +17,8 @@ use fastgate_base::process::linux::signal_pinned;
 use fastgate_base::sync::lock;
 use rustix::process::Signal;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::process::Command;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 /// What a unit learned while its work ran.
 #[derive(Debug, Default)]
@@ -35,7 +32,7 @@ pub(crate) struct FakeUnit {
     id: u64,
     tag: String,
     asked_memory: Option<u64>,
-    seen: Arc<Mutex<Seen>>,
+    seen: Mutex<Seen>,
     owner: Option<OwnerEnd>,
     keeper: Option<Keeper>,
     /// Whether the unit's maker heard no reply, so its folder outlives it.
@@ -89,7 +86,7 @@ pub(crate) fn create(
             parent.map_or_else(enclosing_tag, |p| p.tag.clone())
         ),
         asked_memory: spec.memory,
-        seen: Arc::default(),
+        seen: Mutex::default(),
         owner: None,
         keeper: None,
         lost: false,
@@ -147,53 +144,6 @@ impl FakeUnit {
         self.driver.profile()
     }
 
-    /// Starts `command` in this unit behind the startup shell.
-    pub(crate) fn spawn(&self, command: &Command, marker: &Path) -> std::io::Result<Held> {
-        log::push(Call::Spawn(self.id));
-        let prefix = crate::isolation::systemd::scope::startup_prefix(
-            None,
-            marker,
-            &[],
-            crate::isolation::systemd::scope::Environment::default(),
-        )
-        .map_err(std::io::Error::other)?;
-        let escaping;
-        let command = if self.driver.shows(Fault::EscapeOne) {
-            escaping = escape_one(command);
-            &escaping
-        } else {
-            command
-        };
-        let child = held::launch(
-            prefix,
-            command,
-            &[(TAG.into(), self.tag.clone())],
-            held::Place::OwnGroup,
-        )?;
-        let held = held::hold(child, Some(self.then()))?;
-        if let fastgate_base::process::Birth::LinuxTicks { ticks, .. } = held.identity().birth {
-            let started = [(held.identity().pid, ticks)];
-            if let Err(e) = state::record(&scan::chain(&self.tag), &started) {
-                held.abandon();
-                return Err(std::io::Error::other(format!(
-                    "fake: the unit's ledger could not be written: {e}"
-                )));
-            }
-        }
-        Ok(held)
-    }
-
-    /// What happens once a workload is let run: the faults that act on running work.
-    fn then(&self) -> Then {
-        let act = self.release_acts();
-        Box::new(move |_| act())
-    }
-
-    /// Runs what a release does for a producer a home started in this unit itself.
-    pub(crate) fn released(&self) {
-        self.release_acts()();
-    }
-
     /// The unit's number, which its call log is kept under.
     pub(crate) fn id(&self) -> u64 {
         self.id
@@ -223,48 +173,41 @@ impl FakeUnit {
         Ok(())
     }
 
-    /// The faults that act on running work, ready to run once it is let run.
-    fn release_acts(&self) -> impl FnOnce() + Send + 'static {
-        let (id, seen, owner) = (self.id, Arc::clone(&self.seen), self.owner.clone());
+    /// Notes that a producer's work was let run, and shows the faults that act on running work.
+    pub(crate) fn released(&self) {
+        log::push(Call::Release(self.id));
         let budget = self.asked_memory.unwrap_or(0);
-        let act = [
-            Fault::CapKill,
-            Fault::PolicedOver,
-            Fault::CapReached,
-            Fault::SupervisorCrash,
-        ]
-        .map(|fault| self.driver.shows(fault));
-        move || {
-            log::push(Call::Release(id));
-            let [cap_kill, policed, reached, crash] = act;
-            if cap_kill || policed {
-                let killed = scan::members(id)
-                    .map(|found| {
-                        let _ = crate::isolation::group::members::signal_descendants(
-                            found.keys().copied(),
-                            Signal::KILL,
-                        );
-                        found.len() as u64
-                    })
-                    .unwrap_or(0);
-                lock(&seen).cap = Some(if cap_kill {
-                    CapEvent::KernelKill {
-                        count: killed.max(1),
-                    }
-                } else {
-                    CapEvent::Policed {
-                        sampled: budget.saturating_add(1),
-                        budget,
-                    }
-                });
-            }
-            if reached {
-                lock(&seen).cap = Some(CapEvent::ReachedDuring { bytes: budget });
-            }
-            if crash && let Some(owner) = &owner {
-                keeper::cut(owner);
-            }
+        if self.driver.shows(Fault::CapKill) {
+            let count = self.kill_members().max(1);
+            self.note_cap(CapEvent::KernelKill { count });
         }
+        if self.driver.shows(Fault::PolicedOver) {
+            self.kill_members();
+            let sampled = budget.saturating_add(1);
+            self.note_cap(CapEvent::Policed { sampled, budget });
+        }
+        if self.driver.shows(Fault::CapReached) {
+            self.note_cap(CapEvent::ReachedDuring { bytes: budget });
+        }
+        if self.driver.shows(Fault::SupervisorCrash)
+            && let Some(owner) = &self.owner
+        {
+            keeper::cut(owner);
+        }
+    }
+
+    fn note_cap(&self, event: CapEvent) {
+        lock(&self.seen).cap = Some(event);
+    }
+
+    /// Kills every process of the unit, and says how many there were.
+    fn kill_members(&self) -> u64 {
+        let found = scan::members(self.id).unwrap_or_default();
+        let _ = crate::isolation::group::members::signal_descendants(
+            found.keys().copied(),
+            Signal::KILL,
+        );
+        found.len() as u64
     }
 
     /// Whether the unit holds a process.
@@ -425,22 +368,3 @@ pub(crate) const ESCAPE_ONE: [&str; 4] = [
     "setsid sleep 30 </dev/null >/dev/null 2>&1 & exec \"$@\"",
     "fastgate-fake-escape",
 ];
-
-/// `command`, with a grandchild that starts a session of its own and lives 30 s first.
-fn escape_one(command: &Command) -> Command {
-    let mut wrapped = Command::new(ESCAPE_ONE[0]);
-    wrapped
-        .args(&ESCAPE_ONE[1..])
-        .arg(command.get_program())
-        .args(command.get_args());
-    for (name, value) in command.get_envs() {
-        match value {
-            Some(value) => wrapped.env(name, value),
-            None => wrapped.env_remove(name),
-        };
-    }
-    if let Some(dir) = command.get_current_dir() {
-        wrapped.current_dir(dir);
-    }
-    wrapped
-}

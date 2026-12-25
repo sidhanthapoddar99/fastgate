@@ -156,7 +156,7 @@ fn native_inputs_and_ignored_reads_survive_scoping() {
     shared.scope_to_boundary(&request, "t", &outputs).unwrap();
     assert_eq!(inputs.stamps(), shared.stamps());
     assert_eq!(inputs.whole().parts(), shared.whole().parts());
-    inputs.verify_verdict_unchanged(&shared, None).unwrap();
+    verified(&inputs, &shared, None).unwrap();
     assert!(inputs.whole().answers_for(&hidden));
     fs::write(hidden, "two").unwrap();
     let mut after = take();
@@ -208,12 +208,12 @@ fn edits_undone_during_a_run_still_veto_a_lane_pass() {
     fs::write(root.join("server/other.go"), "outside").unwrap();
     let at = at.next(deadline()).unwrap();
     let same = take(&at);
-    before.verify_verdict_unchanged(&same, None).unwrap();
+    verified(&before, &same, None).unwrap();
     let file = root.join("front/main.rs");
     fs::write(&file, "changed").unwrap();
     fs::write(&file, "front/main.rs").unwrap();
     let after = take(&at.next(deadline()).unwrap());
-    assert!(same.verify_verdict_unchanged(&after, None).is_err());
+    assert!(verified(&same, &after, None).is_err());
 }
 
 #[test]

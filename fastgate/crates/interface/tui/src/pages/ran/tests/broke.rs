@@ -25,7 +25,7 @@ fn only(change: impl FnOnce(&mut CommandRun)) -> Status {
         queue.running.clear();
         queue.waiting.clear();
     }
-    let Some(Part::Read(commands)) = &mut doc.commands else {
+    let Part::Read(commands) = &mut doc.commands else {
         panic!("the story has its commands");
     };
     let failed = |r: &CommandRun| r.command == "gate" && r.result == outcome::FAILED;
@@ -373,7 +373,7 @@ fn a_box_of_few_rows_says_when_a_run_was_stopped_and_keeps_its_command() {
 
 /// The first target of the only run.
 fn doc_target(doc: &Status) -> &str {
-    let Some(Part::Read(commands)) = &doc.commands else {
+    let Part::Read(commands) = &doc.commands else {
         panic!("the story has its commands");
     };
     &commands.runs[0].targets[0].target

@@ -74,7 +74,7 @@ fn an_empty_page_says_what_was_looked_for_or_could_not_be_read() {
     };
     assert!(empty(&doc).contains("Nothing ran in the last 7 days."));
     let why = "the disk is gone";
-    doc.insights = Some(Part::Unknown { why: why.into() });
+    doc.insights = Part::Unknown { why: why.into() };
     let screen = empty(&doc);
     let says = "so far. Not read: the stored suggestions (the disk is gone).";
     assert!(screen.contains(says), "{screen}");

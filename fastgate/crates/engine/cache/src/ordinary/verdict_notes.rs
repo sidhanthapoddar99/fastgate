@@ -80,7 +80,7 @@ pub enum ChangedEnvironment {
     Unchanged,
     /// The variable names whose keyed hashes differed, sorted.
     Names(Vec<String>),
-    /// The environment part changed, but the previous record had no per-name hashes.
+    /// The environment part changed, but no name with another hash is on record.
     Unknown,
 }
 
@@ -387,22 +387,18 @@ mod tests {
     }
 
     #[test]
-    fn old_note_without_per_name_hashes_reports_unknown_environment_names() {
+    fn a_changed_environment_with_no_changed_name_has_unknown_names() {
         let Fixture { root, store, .. } = &Fixture::new();
         let root = root.path();
-        let first = key(store, root, &[("VAR", "one")]);
-        // Write a legacy retained note with no `environment` field.
-        let legacy = serde_json::json!({
-            "note": { "state": "fresh", "why": "legacy" },
-            "parts": first.parts,
-        });
-        write_ordinary(
-            &store.note_path(root, "t"),
-            &serde_json::to_vec(&legacy).unwrap(),
-        )
-        .unwrap();
+        let of_one = || key(store, root, &[("VAR", "one")]);
+        let note = VerdictNote::default();
+        store
+            .keep_verdict_note(root, "t", Some(of_one()), note)
+            .expect("keep note");
 
-        let second = key(store, root, &[("VAR", "two")]);
+        let first = of_one();
+        let mut second = of_one();
+        second.parts.insert("environment".into(), "another".into());
         let diff = store.verdict_changes(root, "t", &[&second]).unwrap();
         assert_eq!(diff.parts, vec!["environment"]);
         assert_eq!(diff.environment, ChangedEnvironment::Unknown);

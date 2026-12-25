@@ -26,7 +26,7 @@ const FILTERS: [&str; 8] = [
 /// under the mouse is the only one underlined.
 fn stage(keys: &str) -> Stage {
     let mut doc = story();
-    let Some(fastgate_status::Part::Read(c)) = &mut doc.commands else {
+    let fastgate_status::Part::Read(c) = &mut doc.commands else {
         panic!("the document has its commands");
     };
     c.runs.retain(|run| run.result == "passed");

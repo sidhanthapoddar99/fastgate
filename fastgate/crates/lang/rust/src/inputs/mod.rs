@@ -128,9 +128,7 @@ pub(crate) fn shared_configs(unit: &Unit, root: &Path) -> Result<BTreeSet<PathBu
     let cwd = unit.cwd(root);
     let mut watched = BTreeSet::new();
     cargo::watch(&cwd, &mut watched)?;
-    for folder in cwd.ancestors() {
-        watched.extend(["rust-toolchain.toml", "rust-toolchain"].map(|name| folder.join(name)));
-    }
+    watched.extend(fastgate_base::toolchain_files::places(&cwd));
     Ok(watched)
 }
 

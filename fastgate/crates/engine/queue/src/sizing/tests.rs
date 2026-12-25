@@ -45,7 +45,7 @@ fn a_first_run_waits_for_4_gib_and_gets_2_for_each_thread() {
 fn after_stop_at(queue: &Queue, dir: &std::path::Path, cap: u64) -> Request {
     let mut request = sized(queue, dir);
     let history = queue.size_from_history(&mut request, "work").unwrap();
-    history.record_stop(cap).unwrap();
+    history.stopped(cap, false, None).unwrap();
     let mut request = sized(queue, dir);
     queue.size_from_history(&mut request, "work").unwrap();
     request
@@ -290,7 +290,7 @@ fn a_gate_asks_by_earlier_ones_only_once_one_was_stopped() {
     let (first, history) = gate();
     history.record_whole(used(8 * GIB), Some(6)).unwrap();
     assert_eq!(gate().0, first);
-    gate().1.record_stop(12 * GIB).unwrap();
+    gate().1.stopped(12 * GIB, false, None).unwrap();
     assert_eq!(gate().0, 12 * GIB);
     // A whole gate that got through says what is enough, and the later ones keep to that.
     gate().1.record_whole(used(16 * GIB), Some(6)).unwrap();

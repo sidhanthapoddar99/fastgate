@@ -149,8 +149,8 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
         } else {
             Disk::Skip
         },
-        // One document, read once: the case lists' cost is paid once.
-        cases: true,
+        // One document, read once: the cost of every list is paid once.
+        whole: true,
         runs: Runs::Exactly(runs(m)),
     };
     let mut gatherer = Gatherer::new(setup);
@@ -212,11 +212,14 @@ fn text(s: &Status) -> String {
         ),
         (
             "timings",
-            part(&s.timings, |t| format!("{} targets timed", t.targets.len())),
+            part(&s.timings, |t| {
+                let timed = t.targets.as_ref();
+                known(timed.map(|targets| format!("{} targets timed", targets.len())))
+            }),
         ),
         ("builds", builds),
-        ("wrote", optional(s.commands.as_ref(), wrote)),
-        ("disk", optional(s.disks.as_ref(), disks)),
+        ("wrote", part(&s.commands, |c| wrote(c))),
+        ("disk", part(&s.disks, disks)),
         (
             "config",
             part(&s.config, |c| {
@@ -259,11 +262,6 @@ fn text(s: &Status) -> String {
         let _ = writeln!(out, "{:<10}{}", "can use", capability(c));
     }
     out
-}
-
-/// A part an older document does not have.
-fn optional<T>(p: Option<&Part<T>>, read: impl FnOnce(&T) -> String) -> String {
-    p.map_or_else(|| known(None), |p| part(p, read))
 }
 
 /// What fastgate's runs wrote today, with the runs that could not say.

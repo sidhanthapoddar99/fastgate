@@ -14,7 +14,7 @@ mod shown;
 pub(crate) mod trail;
 
 use crate::analysis::Analyses;
-use crate::clean;
+use crate::came::{self, Came};
 use crate::copy::Takes;
 use crate::cx::{Cx, Facts};
 use crate::model::aside::Left;
@@ -58,9 +58,19 @@ pub(crate) struct Start {
 /// The document in view.
 pub(crate) struct Held {
     doc: Box<Status>,
+    /// The large parts of `doc` as they came.
+    came: Came,
     facts: Facts,
     /// By the steady clock, so a wall clock that is set cannot make it look old or fresh.
     came_ms: u64,
+}
+
+impl Held {
+    /// The document with every row in its place, and its large parts as they came.
+    fn whole(&mut self) -> (&Came, &mut Status) {
+        self.facts.bring_back(&mut self.doc);
+        (&self.came, &mut *self.doc)
+    }
 }
 
 /// No new document for this long is late. One normal read can take more than two seconds.
@@ -287,10 +297,12 @@ impl App {
         if first && self.held.is_some() {
             return;
         }
-        clean::document(&mut doc);
+        let mut before = self.held.take();
+        let came = came::settle(&mut doc, before.as_mut().map(Held::whole));
         self.held = Some(Held {
             facts: Facts::of(&doc, self.home.as_deref()),
             doc,
+            came,
             came_ms: self.clock.steady_ms,
         });
         self.need = Need::Document;

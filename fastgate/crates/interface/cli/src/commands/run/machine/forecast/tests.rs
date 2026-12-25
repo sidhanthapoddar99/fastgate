@@ -214,7 +214,7 @@ fn a_run_says_which_earlier_run_set_the_memory_it_waits_for() {
             history.record_whole(used(gib * GIB), None).unwrap();
         }
         if let Some(gib) = stopped {
-            history.record_stop(gib * GIB).unwrap();
+            history.stopped(gib * GIB, false, None).unwrap();
         }
         assert_eq!(sized().0, says, "{stopped:?} {uses:?}");
     }

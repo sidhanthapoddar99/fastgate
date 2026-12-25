@@ -26,6 +26,7 @@ pub(crate) mod progress;
 pub(crate) mod proof;
 pub(crate) mod record;
 pub(crate) mod reused;
+pub(crate) mod settle;
 pub(crate) mod skip_list;
 pub(crate) mod stopped;
 pub(crate) mod untested;

@@ -1,18 +1,34 @@
-//! Present bounded, advisory project analytics in the existing output modes, and copy a launcher's
-//! measured memory into the samples the analytics keep.
+//! What a person at a terminal reads of the project's suggestions after a verdict, and a copy of a
+//! launcher's measured memory for the samples the analytics keep.
 
+use crate::frame::spec::Ctx;
 use fastgate_analytics::insights::{
-    Configured, Insight, MemorySample, Receipt, Snapshot, TargetSettings, TempPeaks, TimeLimit,
-    UnitKind,
+    self, Configured, MemorySample, Receipt, Snapshot, TempPeaks, UnitKind,
 };
+use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::SelectionKind;
 use std::fmt::Write;
-use std::path::Path;
+use std::io::IsTerminal;
 
 const TEXT_LIMIT: usize = 3;
 
-pub(crate) fn text(snapshot: &Snapshot) -> String {
+/// What a look for a person needs from the config. `None` when nobody reads this answer at a
+/// terminal, or when its project wants no advice there.
+pub(crate) fn asked(ctx: &Ctx<'_>, loaded: &Loaded) -> Option<Configured> {
+    let person = match ctx.live {
+        Some(live) => live.draws(),
+        None => !ctx.json && std::io::stdout().is_terminal(),
+    };
+    (person && loaded.show_insights()).then(|| fastgate_status::advice::configured(loaded))
+}
+
+/// What is new since the last look, for a person who has the verdict.
+pub(crate) fn after(home: &Home, project: &ProjectId, configured: Configured) -> String {
+    let found = insights::refresh(home, project, configured);
+    found.as_ref().map(text).unwrap_or_default()
+}
+
+fn text(snapshot: &Snapshot) -> String {
     let mut text = String::new();
     for insight in snapshot.new_or_worse.iter().take(TEXT_LIMIT) {
         let message = crate::runview::verdict::single_line(&insight.message);
@@ -22,35 +38,6 @@ pub(crate) fn text(snapshot: &Snapshot) -> String {
         return text;
     }
     format!("Performance insights\n{text}")
-}
-
-pub(crate) fn suggestions(snapshot: &Snapshot) -> Option<&[Insight]> {
-    (!snapshot.suggestions.is_empty()).then_some(&snapshot.suggestions)
-}
-
-/// What the project's config says of its test targets now.
-pub(crate) fn configured(loaded: &Loaded) -> Configured {
-    let targets = loaded.config.runs.keys().filter_map(|name| {
-        let of = loaded.config.model.targets.get(name)?;
-        let report = loaded.target_settings_report(name)?;
-        let written = |key: &str, ms: u64| {
-            let place = report.sources.get(key)?;
-            let file = Path::new(place.file.as_ref()?);
-            let file = file.strip_prefix(&loaded.root).unwrap_or(file);
-            let place = format!("`{}` line {}", file.display(), place.line?);
-            Some(TimeLimit { ms, place })
-        };
-        let set = &report.settings.run;
-        let settings = TargetSettings {
-            timeout: written("timeout", set.timeout_ms),
-            budget: set.budget_ms.and_then(|ms| written("budget", ms)),
-            opt_in: of.selection == SelectionKind::OptIn,
-        };
-        Some((name.clone(), settings))
-    });
-    Configured {
-        targets: targets.collect(),
-    }
 }
 
 /// One finished unit's memory sample, or `None` when its numbers cannot stand for its need. Only the

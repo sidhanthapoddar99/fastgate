@@ -6,6 +6,7 @@
 mod apart;
 pub use apart::Apart;
 mod ask;
+pub use ask::Said;
 pub mod busy;
 mod charges;
 pub mod clock;
@@ -447,16 +448,6 @@ impl Launcher {
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fastgate_diag::Result<Ended> {
         self.run_observed(argv, extra_env, cap, on_line, &mut |_| {})
-    }
-
-    /// Ask a tool under the same guard without handing it the test's resources.
-    pub fn run_tool(
-        &self,
-        argv: &[String],
-        cap: Duration,
-        on_line: &mut dyn FnMut(&str) -> bool,
-    ) -> fastgate_diag::Result<Ended> {
-        self.run_lines(argv, Binding::Tool, cap, on_line, &mut |_| {})
     }
 
     pub fn run_observed(

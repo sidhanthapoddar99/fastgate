@@ -2,8 +2,8 @@
 //! each target wrote and used, what it reused, and why it failed.
 //!
 //! The run history keeps a target's last runs. This keeps every command of the days that
-//! [`clear`] leaves and adds each one to its day's totals, so a total over a month does not shrink on
-//! a busy day.
+//! [`clear`] leaves and adds each one to the sums of its hour and day, so a total over a month does
+//! not shrink on a busy day.
 
 mod cause;
 mod clear;
@@ -40,7 +40,7 @@ pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};
 pub(crate) use short_id::{SHOWN_COLUMNS, shown, shown_columns};
 pub use sums::spread;
-pub use units::UnitCost;
+pub use units::{UnitCost, unit_times};
 pub use waits::for_what;
 pub use why_ran::WhyRan;
 pub use write::{Ended, record_ended};

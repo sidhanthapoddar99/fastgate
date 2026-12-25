@@ -15,8 +15,8 @@ fn a_later_refusal_cannot_turn_a_verified_red_rung_into_a_replay() {
     assert_eq!(report.exit(), 1);
 }
 
-/// A worker that leaves no timings pending writes no such field, so a report keeps the same bytes on
-/// a host whose runs record their own timings, and a report without the field reads back as none.
+/// A worker without a run leaves no timings, so its report has no such field, and a report without
+/// the field reads back as none.
 #[test]
 fn a_report_with_no_pending_timings_writes_and_reads_no_such_field() {
     let mut report = Report::new(&Mode::All);
@@ -29,12 +29,12 @@ fn a_report_with_no_pending_timings_writes_and_reads_no_such_field() {
     let doc = serde_json::to_value(&report).expect("the worker's report");
     assert!(doc.get("pending_timings").is_none(), "{doc}");
     let read: Report = serde_json::from_value(doc).expect("the report reads back");
-    assert!(read.pending_timings.is_none());
+    assert!(read.pending_timings.is_empty());
     let mut coordinator = Report::new(&Mode::All);
     coordinator
         .complete_worker(read, 0)
         .expect("a consistent worker report");
-    assert!(coordinator.pending_timings.is_none());
+    assert!(coordinator.pending_timings.is_empty());
 }
 
 /// What the verdict does not need goes part by part until the report fits.
@@ -55,6 +55,60 @@ fn a_report_that_is_too_long_drops_its_extras_and_never_its_verdict() {
     while report.drop_extra() {}
     assert!(report.leaf_insight_memory.is_empty());
     assert_eq!(report.exit(), Report::new(&Mode::All).exit());
+}
+
+fn timed(run: &str, target: &str) -> Pending {
+    let took = json!({"secs": 1, "nanos": 0});
+    let run = json!({
+        "id": run,
+        "timing": {
+            "commit": null, "started": {"secs_since_epoch": 1, "nanos_since_epoch": 0}, "width": 1,
+            "load_max": null, "over_full": false, "filter": null,
+        },
+        "targets": [{
+            "target": target, "status": "passed", "completion": "Complete", "wall": took,
+            "waits": {}, "tests": {}, "tool": null, "peak_bytes": null, "peak_scope": null,
+            "log": null,
+        }],
+        "cases": [], "listed": [],
+    });
+    serde_json::from_value(run).expect("the times of a run")
+}
+
+/// Times that no longer fit are named, because the history lacks them then.
+#[test]
+fn times_that_do_not_fit_the_report_go_last_and_are_named() {
+    let mut report = Report::new(&Mode::All);
+    report.trace = Some(Default::default());
+    report.pending_timings = vec![timed("r-1", "unit"), timed("r-2", "web")];
+    assert!(report.drop_extra() && report.trace.is_none());
+    assert!(report.diagnostics.is_empty(), "the stages go first");
+    assert!(report.drop_extra() && report.pending_timings.is_empty());
+    assert!(!report.drop_extra());
+    let said = report.diagnostics.iter().map(|said| said["cause"].as_str());
+    let said: Vec<_> = said.map(Option::unwrap_or_default).collect();
+    let [unit, web] = said.as_slice() else {
+        panic!("{said:?}");
+    };
+    assert!(unit.contains("`unit`") && web.contains("`web`"), "{said:?}");
+}
+
+/// A stopped worker can have a whole report. Its times count only when it is that of this gate.
+#[test]
+fn a_stopped_worker_leaves_the_times_of_its_own_gate() {
+    let worker = |lease: &str| Report {
+        lease: Some(lease.into()),
+        pending_timings: vec![timed("r-1", "unit")],
+        ..Report::new(&Mode::All)
+    };
+    let mut gate = Report {
+        lease: Some("mine".into()),
+        ..Report::new(&Mode::All)
+    };
+    gate.take_times(worker("another"));
+    assert!(gate.pending_timings.is_empty());
+    gate.take_times(worker("mine"));
+    assert_eq!(gate.pending_timings.len(), 1);
 }
 
 fn rows(ended: &[(Step, Status)]) -> Report {

@@ -1,8 +1,8 @@
-//! The suggestions a command held, followed in the store by the write that keeps the command.
+//! The suggestions of a project, followed in the store by the looks after its commands.
 
 use super::*;
 use crate::insights::track::{self, Named, SetBy, Status, Tracked};
-use crate::insights::{Insight, Snapshot, UnitKind};
+use crate::insights::{Insight, UnitKind};
 use std::collections::BTreeMap;
 
 /// The number of steps the build before the holders had.
@@ -21,20 +21,21 @@ fn split(target: &str) -> Insight {
     }
 }
 
-/// Keeps `command`, which looked for suggestions just before it ended and held these.
+/// Keeps `command`, and a look of its version just after it that held these.
 fn end(store: &mut Store, command: &Command, targets: &[&str]) {
-    let ended = command.started_ms + 4_000;
-    let held = Snapshot {
-        read_at_ms: u64::try_from(ended - 20).expect("after 1970"),
-        suggestions: targets.iter().map(|target| split(target)).collect(),
-        new_or_worse: Vec::new(),
+    keep(store, command);
+    let held: Vec<Insight> = targets.iter().map(|target| split(target)).collect();
+    let refresh = track::Refresh {
+        at_ms: u64::try_from(command.started_ms + 4_000).expect("after 1970"),
+        by: ShownBy {
+            command: command.id.clone(),
+            fastgate: command.fastgate.clone(),
+            short_id: None,
+        },
+        runs: 1,
     };
-    let ended = Ended {
-        command: Some(command),
-        held: Some(&held),
-        ..Ended::default()
-    };
-    record_ended(store, ended).expect("record");
+    let look = store.batch(|tx| track::observed(tx, &command.project, &held, &refresh));
+    look.expect("a look");
 }
 
 fn followed(dir: &Path, project: &str) -> Vec<Tracked> {
@@ -81,7 +82,7 @@ fn a_suggestion_names_the_first_and_the_last_run_that_held_it() {
     assert_eq!(
         (t.seen, t.missing),
         (2, 1),
-        "one that did not look counts nothing"
+        "one that nobody looked after counts nothing"
     );
     let u = of("u");
     assert_eq!(shown(u.first.as_ref()), Some((Some(&*ids[1]), "1.0.0")));

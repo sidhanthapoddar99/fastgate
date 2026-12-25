@@ -121,7 +121,7 @@ fn a_runs_row_holds_the_numbers_its_report_printed() {
     assert_eq!(
         rows(
             &sample,
-            "SELECT target || '|' || runs || '|' || failed FROM day_total ORDER BY target"
+            "SELECT target || '|' || runs || '|' || failed FROM target_day ORDER BY target"
         ),
         ["bad|1|1", "good|1|0"]
     );
@@ -356,6 +356,46 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
     );
 }
 
+/// The history only serves later commands, so the answer comes first and one write follows it. That
+/// write brings the times of the tests in the gate too.
+#[test]
+fn a_gate_says_its_verdict_while_another_program_holds_the_history() {
+    use std::io::BufRead as _;
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = crate::analysis::gate::fixture();
+    let (doc, out) = sample.json(&["gate", "--all", "--no-cache", "--json"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let located = fastgate_store::Located {
+        path: sample.home.path().join("fastgate"),
+        source: fastgate_store::Source::Variable,
+    };
+    let home = fastgate_store::Home::open(&located).expect("the home");
+    let mut store = fastgate_analytics::Store::open(&home).expect("the history");
+    let mut command = sample.kept_command();
+    command
+        .args(["gate", "--all", "--no-cache"])
+        .stdout(std::process::Stdio::piped());
+    // The lock is let go when the verdict was read. A gate that writes first gives up on it before,
+    // and its row is missing then.
+    let (mut gate, output) = store
+        .batch(|_| {
+            let mut gate = command.spawn().expect("the gate");
+            let output = gate.stdout.take().expect("its output");
+            let mut lines = std::io::BufReader::new(output).lines();
+            let verdict = lines.find_map(|line| line.ok().filter(|l| l.contains("gate passed")));
+            assert!(verdict.is_some(), "the gate ended without a verdict");
+            Ok((gate, lines))
+        })
+        .expect("the lock");
+    assert!(gate.wait().expect("its end").success());
+    drop(output);
+    let kept = "SELECT (SELECT count(*) FROM command_run) || '|' || count(*) FROM target_run
+        WHERE target = 'app-tests'";
+    assert_eq!(rows(&sample, kept), ["2|2"], "both gates and their tests");
+}
+
 /// Runs the three targets twice and gives the fixture, where the second run reuses every pass, or
 /// runs each again as a sample when `draw` is set.
 fn twice(draw: bool) -> super::stage_timers::Fixture {
@@ -374,7 +414,7 @@ fn twice(draw: bool) -> super::stage_timers::Fixture {
     fixture
 }
 
-const DAY: &str = "SELECT target || '|' || runs || '|' || reused FROM day_total ORDER BY target";
+const DAY: &str = "SELECT target || '|' || runs || '|' || reused FROM target_day ORDER BY target";
 
 #[test]
 fn a_reused_pass_is_kept_apart_with_the_time_of_the_run_that_earned_it() {

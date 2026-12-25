@@ -6,8 +6,9 @@ use crate::isolation::fake::Profile;
 use crate::isolation::handle::{Census, Handle, Presence, Swept};
 use crate::isolation::stop::StopReason;
 use crate::isolation::{group, signal};
+use crate::process::Retire;
+use crate::producer::{Ending, Sharing};
 use fastgate_base::process::Identity;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -28,20 +29,23 @@ fn charged_until_empty(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
     let left = dir.path().join("left");
-    let mut running = made.run(dir.path(), LEAVES_ONE, &[&left]);
-    let status = running.child.wait().expect("the leader exits");
-    assert_eq!(status.code(), Some(3), "the leader's own exit code");
+    let running = made.run(dir.path(), LEAVES_ONE, &[&left]);
+    assert_eq!(running.ended(), Ending::Exited(3), "its own exit code");
     let pid = pid_in(&left);
     assert!(alive(pid));
-    assert!(
-        matches!(made.target.census(), Census::Populated { .. }),
-        "an exited leader does not empty its unit"
-    );
+    for census in [made.target.census(), made.lease.census()] {
+        assert!(
+            matches!(census, Census::Populated { .. }),
+            "an exited leader does not empty its unit: {census:?}"
+        );
+    }
     let presence = made.backend.presence(made.lease.handle(), None);
     assert_eq!(presence, Presence::Present, "the lease keeps its room");
-    made.retire_target();
+    let retired = made.target.retire(vec![running], Sharing::Exclusive);
+    assert_eq!(retired.retire, Retire::Killed, "{:?}", retired.fault);
     assert!(ends(pid), "retirement ends the grandchild");
-    assert!(matches!(made.target.census(), Census::Empty(_)));
+    assert!(made.target.empty());
+    assert!(matches!(made.lease.census(), Census::Empty(_)));
     // A group is the one this process runs in, which still runs.
     if !matches!(subject, Subject::Group | Subject::GroupFollower) {
         assert_eq!(
@@ -66,10 +70,12 @@ fn i4_a_unit_without_a_polite_stop_is_killed_at_the_first_look() {
 fn killed_at_the_first_look(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
-    let _ = made.target.retire(StopReason::Cancel, Duration::ZERO);
-    let status = running.child.wait().expect("the workload ends");
-    assert_eq!(status.signal(), Some(9), "{status:?}");
+    let running = made.run(dir.path(), "exec sleep 150", &[]);
+    let _ = made
+        .target
+        .unit()
+        .retire(StopReason::Cancel, Duration::ZERO);
+    assert_eq!(running.reaped(), Ending::Signaled(9));
 }
 
 #[test]
@@ -281,7 +287,7 @@ pub(super) fn supervise(subject: Subject) {
             shared.join("unused"),
         )
     };
-    let mut running = made.run(&shared, script, &[&shared.join("grandchild.tmp"), &go]);
+    let running = made.run(&shared, script, &[&shared.join("grandchild.tmp"), &go]);
     let _ = pid_in(&shared.join("grandchild.tmp"));
     let ledger = shared.join("ledger");
     std::fs::create_dir(&ledger).expect("the ledger's folder");
@@ -289,11 +295,11 @@ pub(super) fn supervise(subject: Subject) {
     let me = std::process::id();
     let born = fastgate_base::process::linux::start_ticks(me).expect("this process's start");
     crate::isolation::group::ledger::Ledger::new(&ledger, (me, born))
-        .begin(running.child.id())
+        .begin(running.id())
         .expect("the ledger");
     if left {
         std::fs::write(&go, "").expect("let the parent exit");
-        assert!(running.child.wait().expect("the parent exits").success());
+        assert_eq!(running.reaped(), Ending::Exited(0), "the parent exits");
     }
     std::fs::write(shared.join("handle"), write_handle(made.lease.handle())).expect("name it");
     std::fs::rename(shared.join("grandchild.tmp"), shared.join("grandchild")).expect("publish");

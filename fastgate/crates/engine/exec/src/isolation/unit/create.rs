@@ -1,5 +1,4 @@
-//! Making the Linux backends' units: a run's slice, a target's slice inside it, and this process's
-//! own group.
+//! Making the Linux backends' units: a run's slice, and this process's own group.
 
 use super::{Claim, CreateFault, Os, Unit};
 use crate::capabilities::{Applied, Limit};
@@ -81,8 +80,8 @@ pub(in crate::isolation) fn create_slice(
 
 /// The process group this process runs in as a run's unit: this process reaps the run's trees as
 /// their subreaper, and the group holds no limit, so a spec that asks one, swap off included, is
-/// refused. It is the unit of a run whose guard is off. Inside a group, a target's unit is the same
-/// group, because a group cannot hold a tree apart from its siblings.
+/// refused. It is the unit of a run whose guard is off. It takes no `parent`, because a group cannot
+/// hold a tree apart from its siblings.
 ///
 /// The unit is named by the group's leader, read from the kernel, so a process that asks whether
 /// the group still holds work probes the group this process really runs in. When this process
@@ -97,8 +96,10 @@ pub(in crate::isolation) fn create_group(
     spec: &UnitSpec,
     record: &dyn Fn(&Claim<'_>) -> Result<(), String>,
 ) -> Result<Unit, CreateFault> {
-    if let Some(parent) = parent {
-        return group_target(parent, spec, record);
+    if parent.is_some() {
+        return Err(CreateFault::Unsubmitted(
+            "a process group is no unit inside another one".into(),
+        ));
     }
     refuse_beyond_run(spec, "a process group")?;
     if spec.swap_off {
@@ -151,75 +152,6 @@ fn group_leader() -> Result<Identity, CreateFault> {
     }
 }
 
-/// A target's, part's or case's unit inside a group: the group itself.
-fn group_target(
-    parent: &Unit,
-    spec: &UnitSpec,
-    record: &dyn Fn(&Claim<'_>) -> Result<(), String>,
-) -> Result<Unit, CreateFault> {
-    if !matches!(parent.os, Os::Group) {
-        return Err(CreateFault::Unsubmitted(
-            "a process group's targets nest only in a process group".into(),
-        ));
-    }
-    refuse_beyond_nested(spec, "a process group")?;
-    if spec.swap_off {
-        return Err(CreateFault::Unsubmitted(
-            "a process group cannot turn swap off".into(),
-        ));
-    }
-    record(&Claim::Handle(&parent.handle)).map_err(CreateFault::Unsubmitted)?;
-    Ok(Unit {
-        handle: parent.handle.clone(),
-        applied: Applied::not_asked(),
-        os: Os::Group,
-    })
-}
-
-/// A target's or part's slice inside a run's slice this process made. It holds no limit of its
-/// own: swap off holds through the run's slice, whose `memory.swap.max` was read back as 0. The
-/// slice is made by the manager when its first process starts, and stopped with the run's slice.
-pub(in crate::isolation) fn create_target(
-    parent: &Unit,
-    spec: &UnitSpec,
-    record: &dyn Fn(&Claim<'_>) -> Result<(), String>,
-) -> Result<Unit, CreateFault> {
-    refuse_beyond_nested(spec, "a systemd target slice")?;
-    let slice = match spec.name.level {
-        Level::Target(index) => parent.target(index),
-        Level::Part { target, part } => parent.part(target, part),
-        Level::Lease | Level::Case(_) => {
-            return Err(CreateFault::Unsubmitted(
-                "a systemd target slice is made for a target or a part".into(),
-            ));
-        }
-    }
-    .ok_or_else(|| {
-        CreateFault::Unsubmitted(
-            "a target slice nests only in a run slice this process made".into(),
-        )
-    })?;
-    let handle = Handle::Slice {
-        unit: slice.name.clone(),
-        dir: slice.dir().to_path_buf(),
-        ownership: Default::default(),
-    };
-    record(&Claim::Handle(&handle)).map_err(CreateFault::Unsubmitted)?;
-    let swap_off = if spec.swap_off {
-        parent.applied.swap_off.clone()
-    } else {
-        Limit::NotAsked
-    };
-    Ok(Unit {
-        handle,
-        applied: Applied {
-            swap_off,
-            ..Applied::not_asked()
-        },
-        os: Os::Target { slice },
-    })
-}
-
 /// Refuses a spec a systemd run slice cannot hold: anything beyond a run's own unit, whose limits
 /// its parent holds, or swap left on.
 pub(in crate::isolation) fn refuse_slice(spec: &UnitSpec) -> Result<(), CreateFault> {
@@ -230,36 +162,6 @@ pub(in crate::isolation) fn refuse_slice(spec: &UnitSpec) -> Result<(), CreateFa
         ));
     }
     Ok(())
-}
-
-/// Refuses a nested spec for a lease, or one that asks a limit of its own, which a nested unit
-/// here cannot hold.
-pub(in crate::isolation) fn refuse_beyond_nested(
-    spec: &UnitSpec,
-    what: &str,
-) -> Result<(), CreateFault> {
-    if spec.name.level == Level::Lease {
-        return Err(nested_refusal(what));
-    }
-    refuse_limits(spec, what)
-}
-
-/// Refuses a nested spec that asks a limit of its own: every limit of a nested unit is inherited.
-pub(in crate::isolation) fn refuse_limits(spec: &UnitSpec, what: &str) -> Result<(), CreateFault> {
-    let beyond = spec.memory.is_some()
-        || spec.memory_soft.is_some()
-        || spec.cpu.is_some()
-        || spec.io_accounting;
-    if beyond {
-        return Err(nested_refusal(what));
-    }
-    Ok(())
-}
-
-fn nested_refusal(what: &str) -> CreateFault {
-    CreateFault::Unsubmitted(format!(
-        "{what} inside another unit takes only a target, part or case with every limit inherited"
-    ))
 }
 
 /// Refuses a spec beyond a run's own unit, which inherits every limit but swap from its parent.

@@ -285,6 +285,8 @@ pub(crate) struct Printed {
     pub stdout: String,
     pub stderr: String,
     pub exit: u8,
+    /// What the command leaves in the store, which is written once this is out.
+    pub leaves: Option<Box<crate::runview::settle::Leaves>>,
 }
 
 impl Printed {
@@ -295,6 +297,7 @@ impl Printed {
             stdout,
             stderr,
             exit,
+            leaves: None,
         }
     }
 }
@@ -456,6 +459,7 @@ fn render_outcome(
         stdout: stdout.finish()?,
         stderr: stderr.finish()?,
         exit,
+        leaves: None,
     })
 }
 

@@ -24,14 +24,9 @@ const IN_USE: usize = 100;
 const LONG: u64 = 1 << 20;
 
 impl Graph {
-    /// Whether the log has grown so long that reading it at every start costs more than a fold now
-    /// and then.
-    pub fn wants_fold(&self) -> bool {
-        self.log.len() > LONG
-    }
-
-    /// As [`Graph::wants_fold`], for the graph in `folder`, which is not opened for it. The room that
-    /// a log keeps free for a full disk counts too.
+    /// Whether the log of the graph in `folder`, which is not opened for it, has grown so long that
+    /// reading it at every start costs more than a fold now and then. The room that a log keeps free
+    /// for a full disk counts too.
     pub fn is_long(folder: &Path) -> bool {
         let mut members = members(folder).unwrap_or_default().into_iter();
         let newest = members.rfind(|(member, _)| matches!(member, Member::Log(_)));

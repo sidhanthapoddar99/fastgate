@@ -35,7 +35,6 @@ const PARALLEL: &[(Runner, Rung, &[Path])] = &[
     parallel!(Bun, Test, "typescript", "test"),
     (Runner::Cmake, Rung::Test, TEST_ONLY),
     (Runner::Dotnet, Rung::Test, TEST_ONLY),
-    (Runner::Unity, Rung::Test, TEST_ONLY),
     parallel!(Clippy, Lint, "rust", "lint"),
     parallel!(Clippy, Typecheck, "rust", "typecheck"),
     // `[rust.format]` has no keys.

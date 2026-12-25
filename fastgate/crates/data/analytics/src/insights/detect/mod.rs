@@ -64,6 +64,11 @@ pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
     }
 }
 
+/// Whether this code is found only with what the project's config says of its targets.
+pub(super) fn needs_config(code: &str) -> bool {
+    matches!(code, LIMITS | NEVER_RED)
+}
+
 /// What the suggestion of this code asks for, in a few words that stand behind the name of its
 /// target. Every suggestion that was ever stored has them, also one that no analysis finds any more.
 pub fn to_do(code: &str, subject: Option<&str>) -> String {
@@ -300,7 +305,7 @@ impl Insight {
         }
     }
 
-    fn identity(&self) -> (&str, UnitKind, &str, Option<&str>) {
+    pub(super) fn identity(&self) -> (&str, UnitKind, &str, Option<&str>) {
         (&self.code, self.kind, &self.target, self.subject.as_deref())
     }
 }

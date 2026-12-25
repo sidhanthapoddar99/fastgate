@@ -118,8 +118,6 @@ pub(super) fn made_up(dir: &Path) -> Source {
 /// store's write-ahead log as a brief writer leaves it.
 fn keep_a_command(home: &fastgate_store::Home) {
     use fastgate_analytics::commands::{Command, Ended, record_ended};
-    use fastgate_analytics::insights::{Insight, Snapshot, UnitKind};
-    use std::collections::BTreeMap;
     let mut store =
         fastgate_analytics::store::Store::open_brief(home, std::time::Duration::from_secs(5))
             .expect("store");
@@ -158,26 +156,18 @@ fn keep_a_command(home: &fastgate_store::Home) {
         failures: Vec::new(),
         graph: None,
     };
-    let held = Snapshot {
-        read_at_ms: 1_797_076_803_000,
-        suggestions: vec![Insight {
-            code: "FG6910".into(),
-            target: "api-tests".into(),
-            kind: UnitKind::Test,
-            subject: Some("orders --token TEST_ONLY_ARG".into()),
-            evidence: BTreeMap::new(),
-            message: "Split it.".into(),
-            next: Vec::new(),
-            strength: 1,
-        }],
-        new_or_worse: Vec::new(),
-    };
     let ended = Ended {
         command: Some(&command),
-        held: Some(&held),
         ..Ended::default()
     };
     record_ended(&mut store, ended).expect("kept");
+    let suggested =
+        "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status,
+           first_run, first_fastgate, last_run, last_fastgate)
+         VALUES ('OrchidShop-aaaaaaaaaaaa', 'FG6910:test:api-tests:orders --token TEST_ONLY_ARG',
+           1797076803000, 1797076803000, 1, 0, 'not-started', '1-1', '0', '1-1', '0')";
+    let kept = store.batch(|tx| tx.execute(suggested, []));
+    assert_eq!(kept.expect("a suggestion"), 1);
 }
 
 /// Every file of the zip by name, with its text.

@@ -39,7 +39,6 @@ fastgate-lang-python.workspace = true
 fastgate-lang-web.workspace = true
 fastgate-lang-cmake.workspace = true
 fastgate-lang-dotnet.workspace = true
-fastgate-lang-unity.workspace = true
 fastgate-lint.workspace = true
 fastgate-merge.workspace = true
 fastgate-exec.workspace = true

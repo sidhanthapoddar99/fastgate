@@ -1,6 +1,6 @@
 use super::{bundled, check, validator};
 use crate::common::{Sample, code, write};
-use fastgate_store::{Area, ProjectId};
+use fastgate_store::{Area, Home, Located, ProjectId, Source};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -41,7 +41,7 @@ fn machine_status_reports_saved_insights_without_changing_them() {
 }
 
 #[test]
-fn a_fresh_run_reports_current_output_insights() {
+fn suggestions_are_worked_out_when_somebody_asks_and_never_for_a_runs_document() {
     if crate::common::guard_off() {
         return;
     }
@@ -66,19 +66,25 @@ boundary = 'lane-t'
     let (doc, out) = sample.json(&["run", "t"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert!(doc.get("cache").is_none(), "{doc}");
-    assert_eq!(doc["insights"][0]["code"], "FG6916", "{doc}");
-    check(&validator(&bundled("run.json")), &doc, "run with insights");
+    assert!(doc.get("insights").is_none(), "{doc}");
 
-    let (status, out) = sample.json(&["status", "--machine"]);
-    assert_eq!(code(&out), 0);
-    assert_eq!(
-        status["status"]["insights"]["projects"][0]["suggestions"],
-        doc["insights"]
-    );
+    // The view works them out for itself and keeps nothing.
+    let suggested = |sample: &Sample| {
+        let (status, out) = sample.json(&["status", "--machine"]);
+        assert_eq!(code(&out), 0);
+        status["status"]["insights"]["projects"][0].clone()
+    };
+    let viewed = suggested(&sample);
+    assert_eq!(viewed["suggestions"][0]["code"], "FG6916", "{viewed}");
+    assert_eq!(viewed["tracked"][0]["seen"], 1, "{viewed}");
+    let (first, _) = sample.json(&["improve"]);
+    assert_eq!(first["tracked"][0]["seen"], 1, "{first}");
+    assert_eq!(suggested(&sample), viewed, "both looked at the same run");
 
-    // Every reader names the runs that found it, and the version of fastgate they ran.
+    // Every reader names the runs that showed it, and the version of fastgate they ran.
     let (gate, out) = sample.json(&["gate", "--test-all"]);
     assert_eq!(code(&out), 0, "{gate}");
+    assert!(gate.get("insights").is_none(), "{gate}");
     let (improve, _) = sample.json(&["improve"]);
     check(&validator(&bundled("improve.json")), &improve, "followed");
     let (status, _) = sample.json(&["status", "--machine"]);
@@ -91,21 +97,26 @@ boundary = 'lane-t'
     }
 }
 
+fn home_of(sample: &Sample) -> Home {
+    let located = Located {
+        path: sample.home.path().join("fastgate"),
+        source: Source::Variable,
+    };
+    Home::open(&located).unwrap()
+}
+
 /// The id of the one suggestion `tracked_sample` stores, which the `improve set` example names.
 pub(super) const SPLIT_ID: &str = "e9e8e150";
 
-/// A project whose stored snapshot follows one FG6918 suggestion, seen by three refreshes.
+/// A project whose stored snapshot follows one FG6918 suggestion, seen by three looks. The last one
+/// was now, so no run of a test is newer.
 pub(super) fn tracked_sample() -> (Sample, String) {
     let sample = Sample::new();
     let (doc, out) = sample.json(&["improve"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["tracked"], json!([]), "{doc}");
     let project = doc["project"].as_str().expect("the project").to_owned();
-    let home = fastgate_store::Home::open(&fastgate_store::Located {
-        path: sample.home.path().join("fastgate"),
-        source: fastgate_store::Source::Variable,
-    })
-    .unwrap();
+    let home = home_of(&sample);
     let dir = Area::Runs
         .path(&sample.home.path().join("fastgate"))
         .join(ProjectId::explicit(&project).unwrap().folder_name())
@@ -120,12 +131,14 @@ pub(super) fn tracked_sample() -> (Sample, String) {
     let stored = json!({
         "project": project,
         "snapshot": {
-            "read_at_ms": 5, "suggestions": [split], "new_or_worse": []
+            "read_at_ms": fastgate_base::time::now_ms(),
+            "suggestions": [split],
+            "new_or_worse": []
         },
         "observations": {"gates": [], "native_units": [], "memory": []}
     });
     fs::write(dir.join("v2.json"), stored.to_string()).unwrap();
-    // The row three gate refreshes would have left in the store.
+    // The row three looks would have left in the store.
     fastgate_analytics::Store::open(&home)
         .unwrap()
         .batch(|tx| {
@@ -194,11 +207,7 @@ fn a_suggestion_says_what_it_can_win_and_the_most_comes_first() {
     run.targets[0].target = "cli-tests".into();
     sample.keep(&[run]);
     // One about a target that never ran, and seen later.
-    let home = fastgate_store::Home::open(&fastgate_store::Located {
-        path: sample.home.path().join("fastgate"),
-        source: fastgate_store::Source::Variable,
-    })
-    .unwrap();
+    let home = home_of(&sample);
     fastgate_analytics::Store::open(&home)
         .unwrap()
         .batch(|tx| {
@@ -239,7 +248,7 @@ fn a_suggestion_says_what_it_can_win_and_the_most_comes_first() {
     let entry = format!("  {}\n", ran["title"].as_str().expect("a title"));
     assert!(text.contains(&entry), "{text}");
     assert!(text.contains("last 7 days"), "{text}");
-    assert!(!text.contains("docs"), "the last gate missed it: {text}");
+    assert!(!text.contains("docs"), "the last look missed it: {text}");
 }
 
 #[test]
@@ -248,11 +257,7 @@ fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
     let mut run = crate::commands::analyze::run(&project, "/code/shop", "aaaa00000001", 9);
     run.targets[0].target = "cli-tests".into();
     sample.keep(&[run]);
-    let home = fastgate_store::Home::open(&fastgate_store::Located {
-        path: sample.home.path().join("fastgate"),
-        source: fastgate_store::Source::Variable,
-    })
-    .unwrap();
+    let home = home_of(&sample);
     // A lint unit of the same name, a slowdown of long ago, and one that is closed.
     let kept = [
         ("FG6910:lint:cli-tests:", "not-started"),

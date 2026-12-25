@@ -1,5 +1,6 @@
 use super::*;
 use crate::isolation::spec::{Level, UnitSpec};
+use crate::producer::Slice;
 use std::time::Duration;
 
 fn no_evidence(
@@ -68,7 +69,7 @@ fn a_spec_beyond_a_run_unit_is_refused_before_anything_is_submitted() {
 }
 
 #[test]
-fn a_process_group_holds_no_limit_and_nests_only_in_a_group() {
+fn a_process_group_holds_no_limit_and_is_no_unit_inside_another() {
     assert!(matches!(
         create_group(None, &spec(), &|_| Ok(())),
         Err(CreateFault::Unsubmitted(why)) if why.contains("swap")
@@ -81,8 +82,8 @@ fn a_process_group_holds_no_limit_and_nests_only_in_a_group() {
         no_evidence,
     );
     assert!(matches!(
-        create_group(Some(&parent), &no_swap, &|_| Ok(())),
-        Err(CreateFault::Unsubmitted(_))
+        create_group(Some(&parent), &no_swap, &|_| panic!("nothing is recorded")),
+        Err(CreateFault::Unsubmitted(why)) if why.contains("inside another")
     ));
 }
 

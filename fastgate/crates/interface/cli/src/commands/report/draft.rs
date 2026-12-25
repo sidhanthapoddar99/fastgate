@@ -7,7 +7,7 @@ use crate::commands::named_run;
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use crate::runview::retained::{History, Saved};
 use clap::{Arg, ArgMatches, Command};
-use fastgate_diag::{Diagnostic, codes::cli as cli_code};
+use fastgate_diag::{Diagnostic, codes, codes::cli as cli_code};
 use fastgate_store::{Area, ProjectId};
 use fastgate_workspace::config::Loaded;
 use serde_json::Value;
@@ -211,7 +211,7 @@ fn collect_codes(value: &Value, codes: &mut Vec<String>) {
     match value {
         Value::Object(map) => {
             if let Some(code) = map.get("code").and_then(Value::as_str)
-                && fastgate_diag::codes::find(code).is_some()
+                && (codes::find(code).is_some() || codes::is_retired(code))
                 && !codes.iter().any(|c| c == code)
             {
                 codes.push(code.to_owned());

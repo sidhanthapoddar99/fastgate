@@ -5,9 +5,10 @@ use super::Ran;
 use super::command::Options;
 use super::results::Results;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_run::contract::{Executed, Filter, Listing, Report, RunCtx, RunEnd};
-use fastgate_run::{CaseId, Reported};
-use std::collections::BTreeSet;
+use fastgate_run::Reported;
+use fastgate_run::contract::{
+    Executed, Filter, Listing, Report, RunCtx, RunEnd, SkipCounts, judged_cases,
+};
 
 pub(super) fn executed(
     ctx: &RunCtx<'_>,
@@ -42,7 +43,8 @@ fn ended(ctx: &RunCtx<'_>, filter: Option<&Filter>, results: Results, ran: &Ran)
         (None, Some(filter)) if nothing_ran => Listing::Missed(filter.missed(ctx.target)),
         (unbuilt, _) => {
             faults.extend(unbuilt);
-            Listing::Cases(judged(filter, &results))
+            let by_name = SkipCounts::ByName;
+            Listing::Cases(judged_cases(&results.cases, &results.rows, filter, by_name))
         }
     };
     let end = RunEnd {
@@ -53,20 +55,6 @@ fn ended(ctx: &RunCtx<'_>, filter: Option<&Filter>, results: Results, ran: &Ran)
         no_cases: false,
     };
     Executed::new(inventory, Some(end), faults)
-}
-
-/// The cases that must give a result. One that skips itself is counted apart, unless the run asks
-/// for it by name, because then nothing else proves what was asked.
-fn judged(filter: Option<&Filter>, results: &Results) -> Vec<CaseId> {
-    let by_name = matches!(filter, Some(Filter::Case(_)));
-    let skipped: BTreeSet<_> = results
-        .rows
-        .iter()
-        .filter(|row| row.reported == Reported::Skipped && !by_name)
-        .map(|row| &row.id)
-        .collect();
-    let cases = results.cases.iter();
-    cases.filter(|id| !skipped.contains(id)).cloned().collect()
 }
 
 /// What Go said of a build that failed.

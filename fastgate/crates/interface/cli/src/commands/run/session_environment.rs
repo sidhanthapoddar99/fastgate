@@ -1,9 +1,9 @@
 //! Remove inherited session state and normalize the locale before admission or execution.
 
 use crate::frame::spec::Failure;
-use fastgate_base::env::{RETIRED_SEED_ENV, display_term, fixed_locale, fold_name, is_locale_name};
+use fastgate_base::env::{display_term, fixed_locale, fold_name, is_locale_name};
+use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::CANNOT_START;
-use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::load::{Enter, Named};
 use fastgate_workspace::config::{Config, session_environment};
@@ -37,12 +37,6 @@ fn load_with(
 ) -> Result<Loaded, Failure> {
     let early = enter_early;
     let loaded = crate::selection::load_entering(args, Enter { early, whole })?;
-    if std::env::var_os(RETIRED_SEED_ENV).is_some() {
-        return Err(Diagnostic::error(
-            &BAD_VALUE,
-            format!("{RETIRED_SEED_ENV} has been removed with cross-worktree Cargo dependency seeding. Unset it before running fastgate."),
-        ).into());
-    }
     // Latch fastgate's own terminal display hints once after any self-restart.
     let _ = display_term();
     Ok(loaded)
@@ -55,7 +49,10 @@ pub(in crate::commands) fn enter(root: &Path, config: &Config) -> Result<(), Fai
         crate::commands::gate::pinned_rust(|| fastgate_lang_rust::pinned::settle(root, config));
     let mut rust = pinned.map_or_else(Default::default, |pinned| pinned.variables.clone());
     rust.retain(|name, value| std::env::var_os(name) != wanted(value));
-    restart(&Change::of(&config.pass_env, &config.strip_session_env), &rust)
+    restart(
+        &Change::of(&config.pass_env, &config.strip_session_env),
+        &rust,
+    )
 }
 
 /// The same without the pinned Rust, which only the whole config tells. A shell that names a Rust of

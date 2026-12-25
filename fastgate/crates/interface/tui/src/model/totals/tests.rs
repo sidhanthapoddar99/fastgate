@@ -42,7 +42,7 @@ fn a_range_and_the_one_before_it_never_share_a_day() {
 fn days_before_the_first_kept_run_are_not_counted() {
     let doc = crate::testing::story();
     let time = Time::of(&doc);
-    let Some(fastgate_status::Part::Read(c)) = &doc.commands else {
+    let fastgate_status::Part::Read(c) = &doc.commands else {
         panic!("the story has its commands");
     };
     let now = i64::try_from(doc.at_ms).expect("a time");

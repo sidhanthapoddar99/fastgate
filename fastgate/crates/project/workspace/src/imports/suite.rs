@@ -172,10 +172,3 @@ fn possible(path: &str, names: &BTreeSet<String>) -> bool {
 fn contains(text: &str, words: &[&str]) -> bool {
     words.iter().any(|word| text.contains(word))
 }
-
-/// An ignored source or config could load listed files that no scanned source names.
-pub fn unscanned(path: &str) -> bool {
-    [Suite::Web, Suite::Python]
-        .iter()
-        .any(|suite| suite.reads(path) || suite.custom(path))
-}

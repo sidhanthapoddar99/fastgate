@@ -194,8 +194,8 @@ impl CapacityEvents {
         Some(Fit { width, why, saw })
     }
 
-    /// The runs that start beside this one as soon as the lock or the slot they wait for comes free,
-    /// or `None` while one waits for room that this run could take.
+    /// The runs that start beside this one as soon as the slot they wait for comes free, or `None`
+    /// while one waits for room that this run could take.
     fn starting_beside(&self, machine: &Machine, scan: &mut Scan) -> Option<Vec<Ticket>> {
         if scan.returned_tickets().next().is_some() {
             return None;

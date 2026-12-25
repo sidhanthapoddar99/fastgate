@@ -352,7 +352,6 @@ struct Stream<'a> {
 
 fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
     if let Some(live) = ctx.live {
-        live.show_insights(s.loaded.show_insights());
         if ctx.run_worker.is_none() {
             live.packages(super::vulnerabilities::Project::of(
                 s.home,

@@ -128,7 +128,7 @@ fn the_usual_run_has_no_mark_and_tells_too_few_from_none() {
     });
     assert_eq!(tile(two.clone(), ""), "too few counted");
     let mut older = two;
-    if let Some(Part::Read(c)) = &mut older.commands {
+    if let Part::Read(c) = &mut older.commands {
         c.oldest_ms = c.oldest_ms.map(|ms| ms - 3 * 86_400_000);
     }
     assert_eq!(tile(older, ""), "too few before");
@@ -194,7 +194,7 @@ fn tests_that_could_not_be_read_are_unknown() {
 #[test]
 fn hundreds_of_targets_with_their_own_tests_are_drawn() {
     let mut doc = busy();
-    let Some(Part::Read(c)) = &doc.commands else {
+    let Part::Read(c) = &doc.commands else {
         panic!("the busy document has its commands");
     };
     let mut names: Vec<(String, String)> = c

@@ -2,8 +2,9 @@
 //!
 //! The compatibility rule: a record only ever gains fields. A reader ignores fields it does not
 //! know, and a field never changes its meaning, so every fastgate that reads format 1 reads a
-//! record any later one writes. A change that cannot be made by adding goes in a new folder
-//! in a fresh queue generation.
+//! record any later one writes. A field may be left out only when every reader takes its absence for
+//! the one value that was ever written. Any other change goes in a new folder in a fresh queue
+//! generation.
 
 use fastgate_base::RunId;
 use fastgate_base::starter::Starter;
@@ -66,15 +67,7 @@ pub enum Priority {
     Normal,
 }
 
-/// How a run holds a named lock: many readers, or one writer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", from = "String")]
-pub enum LockMode {
-    Shared,
-    Exclusive,
-}
-
-// Future values default to suite order, normal priority, and exclusive locks.
+// Future values default to suite order and normal priority.
 impl From<String> for Class {
     fn from(s: String) -> Self {
         match s.as_str() {
@@ -87,16 +80,6 @@ impl From<String> for Class {
 impl From<String> for Priority {
     fn from(_: String) -> Self {
         Self::Normal
-    }
-}
-
-impl From<String> for LockMode {
-    fn from(s: String) -> Self {
-        if s == "shared" {
-            Self::Shared
-        } else {
-            Self::Exclusive
-        }
     }
 }
 
@@ -116,8 +99,8 @@ impl Ask {
             .fold(0, u64::saturating_add)
     }
 
-    /// Whether this asks for named slots and locks alone: a claim under an enclosing run, which
-    /// adds no load to the machine.
+    /// Whether this asks for named slots alone: a claim under an enclosing run, which adds no load to
+    /// the machine.
     pub fn claims_only(&self) -> bool {
         self.threads_max == 0 && self.memory == 0
     }
@@ -138,8 +121,6 @@ pub struct Ask {
     /// count it again for every borrower, which can only reduce admission.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shared_memory: BTreeMap<String, u64>,
-    #[serde(default)]
-    pub locks: BTreeMap<String, LockMode>,
     /// It starts only when no other run holds a lease, and nothing new starts beside it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub alone: bool,
@@ -473,3 +454,6 @@ impl Lease {
             && self.ticket.ask.shared_memory.get(self.run().as_str()) == Some(&self.grant.memory)
     }
 }
+
+#[cfg(test)]
+mod tests;

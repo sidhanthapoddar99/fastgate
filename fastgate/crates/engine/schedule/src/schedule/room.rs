@@ -9,7 +9,7 @@
 //!   those bytes to available memory.
 
 use super::{Live, Outside, Reason, charges::Charges, child::Children};
-use crate::model::{Budget, Cap, LockMode, Machine, Registration, Ticket};
+use crate::model::{Budget, Cap, Machine, Registration, Ticket};
 use fastgate_base::RunId;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -49,7 +49,6 @@ pub(super) struct Room {
     paid: Charges,
     children: Children,
     slots: BTreeMap<String, (i64, i64)>,
-    locks: BTreeMap<String, (u32, bool)>,
     /// The build folders whose Cargo a run has now, or soon, with the run.
     building: BTreeMap<String, RunId>,
 }
@@ -108,7 +107,6 @@ impl Room {
             paid: Charges::default(),
             children: Children::from_live(leases),
             slots: BTreeMap::new(),
-            locks: BTreeMap::new(),
             building: BTreeMap::new(),
         };
         for l in leases {
@@ -359,7 +357,7 @@ impl Room {
         cap.min(i64::from(slot.capacity)) - used
     }
 
-    /// The named slots and locks `t` claims.
+    /// Whether the named slots and the build folder `t` claims are free.
     fn claims_fit(&self, t: &Ticket) -> Result<(), Reason> {
         for (name, slot) in &t.ask.slots {
             let free = self.slot_free(name, slot);
@@ -369,13 +367,6 @@ impl Room {
                     need: slot.count,
                     free: free.max(0) as u32,
                 });
-            }
-        }
-        for (name, mode) in &t.ask.locks {
-            let (shared, exclusive) = self.locks.get(name).copied().unwrap_or((0, false));
-            let blocked = exclusive || (*mode == LockMode::Exclusive && shared > 0);
-            if blocked {
-                return Err(Reason::Lock { name: name.clone() });
             }
         }
         let builds = t.builds.as_ref();
@@ -429,13 +420,6 @@ impl Room {
         if let Some(builds) = &t.builds {
             let builder = self.building.entry(builds.folder.clone());
             builder.or_insert_with(|| t.run.clone());
-        }
-        for (name, mode) in &t.ask.locks {
-            let l = self.locks.entry(name.clone()).or_default();
-            match mode {
-                LockMode::Shared => l.0 += 1,
-                LockMode::Exclusive => l.1 = true,
-            }
         }
         debit
     }

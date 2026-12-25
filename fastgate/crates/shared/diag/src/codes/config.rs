@@ -278,7 +278,6 @@ pub const ALL: &[&Code] = &[
     &FORBIDDEN_SETTING,
     &BAD_SET,
     &UNKNOWN_PROFILE_CRATE,
-    &RUNNER_NOT_BUILT,
     &SKIP_NOT_EXACT,
     &SKIP_OVER,
     &UNUSED_RESOURCE,
@@ -377,14 +376,6 @@ pub const UNKNOWN_PROFILE_CRATE: Code = Code {
     title: "a profile package override names no crate in this project",
     explain: "A name under `profile.package` in `.fastgate/languages/rust.yaml`, in the same file in `.fastgate/local/`, or in `--set` must match a crate in the Cargo workspace or its dependency graph. Check the crate spelling or remove the entry.",
     next: Some("fastgate config show"),
-};
-
-pub const RUNNER_NOT_BUILT: Code = Code {
-    id: "FG2040",
-    exit: ExitClass::Usage,
-    title: "this version cannot run the tests with this tool yet",
-    explain: "The config names a test tool that fastgate knows but does not run yet in this version. No command loads such a config, because a group of tests that starts no test must never look green. Until a newer version runs it, write the tool's own command under `custom` in the boundary's file, with `type: test`, and `report: junit` when it writes a JUnit report.",
-    next: Some("fastgate --version"),
 };
 
 pub const SKIP_NOT_EXACT: Code = Code {

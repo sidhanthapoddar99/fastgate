@@ -20,7 +20,7 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use crate::selection::older::{self, Older};
 use clap::ArgMatches;
-use fastgate_base::{RunId, started::Mark};
+use fastgate_base::{RunId, started::Mark, sync::lock};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::{Answered, Waited};
 use fastgate_store::{Home, ProjectId};
@@ -441,11 +441,7 @@ impl Work<'_, '_> {
     ) -> Result<Outcome, Failure> {
         let picked = picked?;
         run_selected_tests(&picked, || {
-            let receipts = std::sync::Mutex::new(Vec::new());
-            let ctx = Ctx {
-                insight_receipts: Some(&receipts),
-                ..self.ctx.clone()
-            };
+            let before = self.ctx.gate_times.map_or(0, |times| lock(times).len());
             let tests = self.tests(self.inputs, &picked);
             let looked = Mark::now();
             let again =
@@ -454,10 +450,12 @@ impl Work<'_, '_> {
                 Some(answered) => (answered, looked),
                 None => (self.answered, self.inputs.mark),
             };
-            let outcome = tests.run(&ctx, (self.queue, lease), given)?;
-            *memory = receipts
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let outcome = tests.run(self.ctx, (self.queue, lease), given)?;
+            if let Some(times) = self.ctx.gate_times {
+                let times = lock(times);
+                let own = times[before..].iter();
+                memory.extend(own.filter_map(|run| run.memory.clone()).take(128));
+            }
             Ok(outcome)
         })
     }

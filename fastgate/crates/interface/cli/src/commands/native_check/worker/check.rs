@@ -256,7 +256,7 @@ pub(in crate::commands::native_check) fn check(
     }
     let scheduled = schedule::run(
         &jobs,
-        (home, project),
+        (home, project, pick.kind.name()),
         &mut retained,
         &places,
         |job, lane| {

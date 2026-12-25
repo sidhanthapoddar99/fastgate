@@ -1,6 +1,7 @@
 //! A machine of 16 threads, of which the reserve keeps 4.
 
 use super::*;
+use crate::lease::growth::tests::one_slot;
 use crate::store::{LeaseFile, Store, TicketFile};
 use crate::{Probe, Queue};
 use fastgate_base::amount::Amount;
@@ -393,20 +394,19 @@ fn a_loan_stays_within_the_memory_the_run_has() {
     assert!(lone.store.scan().unwrap().damaged.is_empty());
 }
 
-/// A run that waits for a lock takes no thread meanwhile, so it keeps nobody narrow. The next one at
-/// the lock finds its floor free, a quarter of the budget.
+/// A run that waits for a slot takes no thread meanwhile, so it keeps nobody narrow. The next one at
+/// the slot finds its floor free, a quarter of the budget.
 #[test]
-fn a_waiter_at_a_lock_does_not_keep_a_run_down_that_gave_way() {
+fn a_waiter_at_a_slot_does_not_keep_a_run_down_that_gave_way() {
     let lone = Lone::half();
-    let at_the_lock = |run: &str, seq| {
+    let at_the_slot = |run: &str, seq| {
         let mut ticket = ticket(run, (1, 64), seq);
         ticket.who.project = "other".into();
-        let locks = &mut ticket.ask.locks;
-        locks.insert("db".into(), model::LockMode::Exclusive);
+        ticket.ask.slots.insert("db".into(), one_slot());
         ticket
     };
-    let _holds = lone.runs(at_the_lock("holds", 3), 2);
-    let _waits = lone.waits(&at_the_lock("waits", 4));
+    let _holds = lone.runs(at_the_slot("holds", 3), 2);
+    let _waits = lone.waits(&at_the_slot("waits", 4));
     assert_eq!(lone.adjust(6, 6), 6, "it is down");
     assert!(!lone.events.borrows());
     assert_eq!(lone.adjust(6, 6), 7, "two are held and three kept");

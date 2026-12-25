@@ -5,10 +5,11 @@ use super::DAYS;
 use crate::commands::analyze::live::every_finding;
 use crate::frame::spec::Failure;
 use fastgate_analytics::commands::{self, Command};
-use fastgate_analytics::insights::{self, Insight, track};
+use fastgate_analytics::insights::{self, Current, Insight, View, track};
 use fastgate_analytics::local_time;
 use fastgate_analyze::{Cost, NoTime, Read, TargetCosts};
-use fastgate_status::Tracked;
+use fastgate_diag::{Diagnostic, codes::home::HOME_IO};
+use fastgate_status::{Tracked, advice::configured_at};
 use fastgate_tui::analysis::{Improved, Period, Worth};
 use std::collections::BTreeMap;
 
@@ -34,20 +35,17 @@ pub(super) fn read(project: Option<&str>) -> Result<(Improved, Period), Failure>
         true => every_finding(&words)?,
         false => (without_runs(), Vec::new(), until_now()),
     };
-    let Some(reader) = reader else {
-        return Ok((improved, period));
-    };
-    // Without them only the time of a suggestion about one test is unknown.
-    let found = insights::read_projects(&home).unwrap_or_default();
-    for (of, followed) in track::read_all(&reader)? {
-        if project.is_some_and(|project| project != of) {
-            continue;
-        }
-        let followed: Vec<Tracked> = followed.into_iter().map(Tracked::from).collect();
+    let found = View::default().read(&home, project, &configured_at);
+    let found = found.map_err(|why| Diagnostic::error(&HOME_IO, why))?;
+    for Current {
+        project: of,
+        snapshot,
+        tracked,
+    } in found
+    {
+        let followed: Vec<Tracked> = tracked.into_iter().map(Tracked::from).collect();
         let own: Vec<&Command> = runs.iter().filter(|run| run.project == of).collect();
-        let current = found.iter().find(|(project, _)| *project == of);
-        let current = current.map_or(&[][..], |(_, snapshot)| &snapshot.suggestions);
-        let times = times((&followed, current), own, period.0)?;
+        let times = times((&followed, &snapshot.suggestions), own, period.0)?;
         let keys = followed.into_iter().map(|entry| (of.clone(), entry.key));
         improved.wins.extend(keys.zip(times));
     }
@@ -75,7 +73,7 @@ fn until_now() -> Period {
 
 /// What each of a project's suggestions can win in milliseconds, by the rules of the findings of
 /// `fastgate analyze`, in its `runs`, oldest first: those that started from `since_ms` on.
-/// `current`: what the last gate found in the project.
+/// `current`: what the newest of its runs show.
 fn times(
     (followed, current): (&[Tracked], &[Insight]),
     runs: Vec<&Command>,

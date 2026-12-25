@@ -51,7 +51,7 @@ pub(super) fn run(
     let warnings = home.warnings().to_vec();
     let mut records = Vec::new();
     if ctx.run_worker.is_none() {
-        AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
+        AfterAnswer::leave(ctx, loaded, &[], (&home, &project), None);
         records.extend(crate::commands::cache::record_limit(
             &home, &project, loaded,
         ));

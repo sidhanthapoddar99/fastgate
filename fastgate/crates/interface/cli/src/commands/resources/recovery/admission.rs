@@ -19,7 +19,6 @@ pub(in crate::commands) fn for_admission(
         | Reason::Threads { .. }
         | Reason::Narrow { .. }
         | Reason::ShareThreads { .. }
-        | Reason::Lock { .. }
         | Reason::RunsAlone
         | Reason::BehindAlone { .. } => {}
         _ => return Ok(false),
@@ -42,7 +41,6 @@ pub(in crate::commands) fn for_admission(
                 lease.grant.threads > 0 && other.who.project == ticket.who.project
             }
             Reason::BehindAlone { run } => &other.run == run,
-            Reason::Lock { name } => other.ask.locks.contains_key(name),
             Reason::ShareMemory { checkout, .. } => {
                 other.who.project == ticket.who.project
                     && (!checkout || other.who.worktree == ticket.who.worktree)

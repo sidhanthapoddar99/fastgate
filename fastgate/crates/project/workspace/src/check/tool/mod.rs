@@ -144,12 +144,6 @@ impl Tool {
         }
     }
 
-    /// Whether the tool can keep state between runs in fastgate's home, so a unit has two passes,
-    /// one checked with the state and one without, and a fresh failure clears both.
-    pub const fn keeps_state(self) -> bool {
-        matches!(self, Self::Mypy | Self::BunCheck)
-    }
-
     /// Whether the tool checks TypeScript's whole program from its `tsconfig.json`.
     pub const fn checks_typescript(self) -> bool {
         matches!(self, Self::Tsc | Self::BunCheck)

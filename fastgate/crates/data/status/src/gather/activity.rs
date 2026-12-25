@@ -1,6 +1,6 @@
 //! The kept commands added up, read only while a view asks, on a clock of their own.
 
-use crate::doc::{ACTIVITY_NOT_ASKED, Activity, NOT_READ, Part};
+use crate::doc::{ACTIVITY_NOT_ASKED, Activity, NOT_READ, Part, Shared};
 use crate::read::activity::{Read, read};
 use crate::stored::Stored;
 use fastgate_analytics::store::StoreStamp;
@@ -59,7 +59,7 @@ impl Reader {
     }
 
     /// The activity as last read, or why there is none.
-    pub(super) fn part(&self) -> Part<Activity> {
+    pub(super) fn part(&self) -> Part<Shared<Activity>> {
         match self.stored.as_ref().map(|s| &s.read) {
             Some(Ok(Some(Some(read)))) => Part::Read(read.activity.clone()),
             Some(Ok(Some(None))) => Part::Unknown {

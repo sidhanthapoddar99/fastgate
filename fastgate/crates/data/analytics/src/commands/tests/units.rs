@@ -2,7 +2,7 @@
 //! older build shares.
 
 use super::*;
-use crate::commands::{UnitCost, WhyRan};
+use crate::commands::{UnitCost, WhyRan, unit_times};
 use crate::store::UNITS_SCHEMA;
 
 fn unit(name: &str, status: &str, seconds: Option<u64>) -> UnitCost {
@@ -80,6 +80,34 @@ fn a_unit_that_a_pass_answered_has_the_time_of_its_last_green_run() {
         named("1", first),
     ];
     assert_eq!(kept(dir.path()), all);
+}
+
+#[test]
+fn a_units_time_is_that_of_its_step_in_the_newest_gate_that_ran_it_green() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let typed = UnitCost {
+        step: "typecheck".into(),
+        ..unit("web", "passed", Some(4))
+    };
+    let first = vec![unit("py", "passed", Some(9)), typed];
+    keep(&mut store, &gate("1", NOON, first));
+    keep(
+        &mut store,
+        &gate("2", NOON + 1, vec![unit("py", "passed", Some(7))]),
+    );
+    let later = vec![unit("py", "failed", Some(1)), unit("web", "not_run", None)];
+    keep(&mut store, &gate("3", NOON + 2, later));
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+    for (project, step, seconds) in [
+        ("p", "lint", [None, Some(7)]),
+        ("p", "typecheck", [Some(4), None]),
+        ("another", "lint", [None, None]),
+    ] {
+        let times = unit_times(&reader, (project, step), ["web", "py"]).expect("times");
+        let known = seconds.map(|time| time.map(Duration::from_secs));
+        assert_eq!(times, known, "{project} {step}");
+    }
 }
 
 #[test]

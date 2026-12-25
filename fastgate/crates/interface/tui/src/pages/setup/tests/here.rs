@@ -112,7 +112,7 @@ fn after_the_command_the_row_is_read_again_and_says_what_is_still_to_do() {
 fn every_ability_with_a_command_has_the_same_key() {
     let mut doc = story();
     let command = "sudo systemctl enable --now udisks2";
-    if let Some(Part::Read(disks)) = &mut doc.disks {
+    if let Part::Read(disks) = &mut doc.disks {
         for disk in &mut disks.disks {
             disk.wear = Part::Unknown {
                 why: "the udisks service is not running".into(),

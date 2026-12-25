@@ -1,9 +1,8 @@
 //! A run inside another run's lease. It takes no second share of threads and memory: one process
 //! tree with two shares could wait on itself. It may use no more than the enclosing run holds. The
-//! named slots and locks the enclosing run does not hold, such as the copies of a service,
-//! are claimed for it in the queue: a lease of no threads and no memory, which lives while the
-//! claiming process holds it or the enclosing run's slice holds a process, so it is released with
-//! the run.
+//! named slots the enclosing run does not hold, such as the copies of a service, are claimed for it
+//! in the queue: a lease of no threads and no memory, which lives while the claiming process holds
+//! it or the enclosing run's slice holds a process, so it is released with the run.
 
 use super::{Queue, Request, Wait, WaitFor};
 use crate::lease::Lease;
@@ -76,7 +75,7 @@ impl Queue {
             uncovered(&held, &req.ask).map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
         let own_disk = self.disk_policy(&req.worktree)?;
         let needs_disk = needs_outputs(&outer, own_disk.as_ref());
-        if missing.slots.is_empty() && missing.locks.is_empty() && !needs_disk {
+        if missing.slots.is_empty() && !needs_disk {
             outer.set_covered_claims(seen);
             return Ok(outer);
         }
@@ -254,8 +253,7 @@ fn asks_more(req: &Request, outer: &Lease, what: &str) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_schedule::claim::ClaimError;
-    use fastgate_schedule::model::{LockMode, Slot};
+    use fastgate_schedule::model::Slot;
 
     fn ask() -> Ask {
         Ask::resources(1, 1)
@@ -326,22 +324,13 @@ mod tests {
             ask.slots.insert(name.into(), Slot { count, capacity });
         };
         let (mut outer, mut inner) = (ask(), ask());
-        outer.locks.insert("schema".into(), LockMode::Shared);
         copies(&mut outer, "mail", 8);
         copies(&mut inner, "mail", 4);
         copies(&mut inner, "store", 12);
-        inner.locks.insert("schema".into(), LockMode::Shared);
-        inner.locks.insert("cache".into(), LockMode::Exclusive);
         let claim = uncovered(&[&outer], &inner).expect("a claim");
         let names: Vec<&str> = claim.slots.keys().map(String::as_str).collect();
         assert_eq!(names, ["store"], "mail is covered: 4 of 8");
         assert_eq!(claim.slots["store"].count, 12);
-        assert_eq!(claim.locks.keys().collect::<Vec<_>>(), ["cache"]);
-        inner.locks.insert("schema".into(), LockMode::Exclusive);
-        assert_eq!(
-            uncovered(&[&outer], &inner),
-            Err(ClaimError::Lock("schema".into()))
-        );
     }
 
     #[test]
@@ -368,5 +357,7 @@ mod tests {
         assert_eq!(claim.slots["store"].count, 1);
         let all = uncovered(&[&outer, &fixed(2)], &inner).expect("covered");
         assert!(all.slots.is_empty());
+        let refused = uncovered(&[&outer], &fixed(5)).expect_err("more than the pool holds");
+        assert_eq!(refused.to_string(), "5 slots from `store` with capacity 4");
     }
 }

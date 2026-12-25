@@ -267,9 +267,6 @@ pub enum Reason {
         need: u32,
         free: u32,
     },
-    Lock {
-        name: String,
-    },
     /// Every build lane of its project is busy, so it has not joined the queue yet.
     Lane {
         /// The lane that has been busy longest, the run in it, and how long that run has had it.
@@ -282,12 +279,6 @@ pub enum Reason {
     /// Another run of its checkout has not ended its first build, and both build in one folder, which
     /// Cargo lets one of them use at a time.
     Builds {
-        run: RunId,
-    },
-    /// A run that asked earlier waits for the same lock in a mode that conflicts, and nothing
-    /// passes it on that lock.
-    BehindLock {
-        name: String,
         run: RunId,
     },
     /// An older waiter needs shared room, so younger runs wait while that room frees up.
@@ -413,7 +404,6 @@ pub fn plan_with_child_rooms(
         passing: false,
         starts_first: false,
         spent,
-        claims: walk::claims(waiters).into(),
         child_rooms,
     };
     let mut entries = Vec::new();

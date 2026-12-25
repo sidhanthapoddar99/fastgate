@@ -54,7 +54,7 @@ const fn language(runner: Runner) -> Option<&'static str> {
         | Runner::Oxfmt
         | Runner::Tsc
         | Runner::BunCheck => Some("typescript"),
-        Runner::Cmake | Runner::Dotnet | Runner::Unity | Runner::Command | Runner::Parts => None,
+        Runner::Cmake | Runner::Dotnet | Runner::Command | Runner::Parts => None,
     }
 }
 

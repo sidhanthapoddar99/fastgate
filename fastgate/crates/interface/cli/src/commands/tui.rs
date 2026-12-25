@@ -278,8 +278,9 @@ pub(crate) fn view(json: bool, opens: Opens) -> Result<Vec<Diagnostic>, Failure>
         config: Some(options),
         version: crate::version::shown().to_owned(),
         disk: Disk::Background,
-        // Read while the Speed page shows them; the view asks.
-        cases: false,
+        // No page lists the finished runs, and the view asks for the case lists while Speed shows
+        // them.
+        whole: false,
         runs: fastgate_status::Runs::Setting,
     }));
     let scheme = scheme.unwrap_or(Scheme::Violet);

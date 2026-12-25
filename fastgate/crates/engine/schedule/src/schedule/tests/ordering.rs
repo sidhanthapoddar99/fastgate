@@ -1,5 +1,5 @@
-//! Who goes first across grants, and what a run that waits keeps from the runs after it: a
-//! starved run's slots and locks, and conflicting lock claims by arrival.
+//! Who goes first across grants, and what a run that waits keeps from the runs after it, such as a
+//! starved run's slots.
 
 use super::*;
 
@@ -15,6 +15,11 @@ fn waiter(t: Ticket) -> Waiter {
 
 fn plan_now(m: &Machine, leases: &[Live], waiters: Vec<Waiter>, now: u64) -> Plan {
     plan(&budget(m), m, leases, &waiters, now)
+}
+
+/// `count` of a slot that holds `capacity`.
+fn of(count: u32, capacity: u32) -> Slot {
+    Slot { count, capacity }
 }
 
 fn behind_starved(run: &str) -> Reason {
@@ -41,7 +46,7 @@ fn a_waiters_own_floor_does_not_spend_the_other_waiters_only_thread() {
 }
 
 #[test]
-fn a_run_passing_a_starved_run_takes_none_of_its_slots_or_locks() {
+fn a_run_passing_a_starved_run_takes_none_of_its_slots() {
     let m = machine();
     let busy = [live(suite("x", "q", 0), 12)];
     let pg = |count| Slot {
@@ -50,21 +55,11 @@ fn a_run_passing_a_starved_run_takes_none_of_its_slots_or_locks() {
     };
     let mut big = ticket("big", "p", Class::Suite, (16, 16), 1, 0);
     big.ask.slots.insert("db:pg".into(), pg(2));
-    big.ask.locks.insert("schema".into(), LockMode::Shared);
     let mut slot = ticket("s", "r", Class::Edit, (1, 1), 1, STARVED - 1);
     slot.ask.slots.insert("db:pg".into(), pg(1));
-    let mut lock = ticket("l", "r", Class::Edit, (1, 1), 1, STARVED - 1);
-    lock.ask.locks.insert("schema".into(), LockMode::Shared);
-    let ws = vec![waiter(big), waiter(slot), waiter(lock)];
+    let ws = vec![waiter(big), waiter(slot)];
     let p = plan_now(&m, &busy, ws, STARVED);
     assert_eq!(reason(&p, "s"), behind_starved("big"));
-    assert!(
-        matches!(
-            reason(&p, "l"),
-            Reason::BehindStarved { .. } | Reason::BehindLock { .. }
-        ),
-        "{p:?}"
-    );
 }
 
 #[test]
@@ -84,27 +79,6 @@ fn a_starved_run_waiting_for_a_slot_keeps_what_frees_up() {
         matches!(reason(&p, "late"), Reason::Slot { .. }),
         "the freed connection is kept for the starved run: {p:?}"
     );
-}
-
-#[test]
-fn conflicting_lock_claims_go_in_the_order_they_arrived() {
-    let m = machine();
-    let busy = [live(suite("x", "q", 0), 20)];
-    let mut writer = ticket("w", "p", Class::Suite, (8, 8), 1, 10);
-    writer.seq = 1;
-    writer
-        .ask
-        .locks
-        .insert("schema".into(), LockMode::Exclusive);
-    // The clock jumped back after the writer registered.
-    let mut reader = ticket("r", "q", Class::Edit, (1, 1), 1, 5);
-    reader.seq = 2;
-    reader.ask.locks.insert("schema".into(), LockMode::Shared);
-    let p = plan_now(&m, &busy, vec![waiter(writer), waiter(reader)], 1_000);
-    assert!(matches!(reason(&p, "w"), Reason::Threads { .. }));
-    let run = RunId::new("w").expect("id");
-    let name = "schema".to_owned();
-    assert_eq!(reason(&p, "r"), Reason::BehindLock { name, run });
 }
 
 #[test]
@@ -223,14 +197,11 @@ fn a_sole_run_can_take_its_claim_past_an_outside_waiter() {
     let parent = owner.registration();
     let mut outside = ticket("outside", "q", Class::Suite, (1, 1), 1, 0);
     outside.seq = 2;
-    outside
-        .ask
-        .locks
-        .insert("schema".into(), LockMode::Exclusive);
+    outside.ask.slots.insert("schema".into(), of(1, 1));
     let mut nested = ticket("nested", "p", Class::Suite, (0, 0), 0, 0);
     nested.seq = 3;
     nested.parent = Some(parent);
-    nested.ask.locks.insert("schema".into(), LockMode::Shared);
+    nested.ask.slots.insert("schema".into(), of(1, 1));
     let p = plan_now(
         &m,
         &[live(owner, 1)],
@@ -293,22 +264,16 @@ fn a_cgroup_limited_waiter_cannot_keep_the_sole_runs_nested_slot() {
 }
 
 #[test]
-fn a_waiting_outside_claim_cannot_take_the_lock_its_parent_needs() {
+fn a_waiting_outside_claim_cannot_take_the_slot_that_a_nested_claim_needs() {
     let m = machine();
     let available = budget(&m);
     let n = available.threads;
     let owner = ticket("owner", "p", Class::Suite, (n, n), 1, 0);
     let mut outside = ticket("outside", "q", Class::Suite, (1, 1), 1, 0);
-    outside
-        .ask
-        .locks
-        .insert("schema".into(), LockMode::Exclusive);
+    outside.ask.slots.insert("schema".into(), of(1, 1));
     let mut nested = ticket("nested", "p", Class::Suite, (0, 0), 0, STARVED);
     nested.parent = Some(owner.registration());
-    nested
-        .ask
-        .locks
-        .insert("schema".into(), LockMode::Exclusive);
+    nested.ask.slots.insert("schema".into(), of(1, 1));
     let p = plan_now(
         &m,
         &[live(owner.clone(), n)],
@@ -317,38 +282,34 @@ fn a_waiting_outside_claim_cannot_take_the_lock_its_parent_needs() {
     );
     assert_eq!(granted(&p), vec![("nested".into(), 0)], "{p:?}");
     let mut actual = ticket("actual", "r", Class::Suite, (1, 1), 1, 0);
-    actual
-        .ask
-        .locks
-        .insert("schema".into(), LockMode::Exclusive);
+    actual.ask.slots.insert("schema".into(), of(1, 1));
     let p = plan_now(
         &m,
         &[live(owner, n - 1), live(actual, 1)],
         vec![waiter(nested)],
         STARVED,
     );
-    assert!(matches!(reason(&p, "nested"), Reason::Lock { .. }), "{p:?}");
+    assert!(matches!(reason(&p, "nested"), Reason::Slot { .. }), "{p:?}");
 }
 
 #[test]
 fn a_nested_claim_waits_for_an_actual_holder_even_when_another_child_can_run() {
     let m = machine();
-    let mut a = ticket("a", "p", Class::Suite, (1, 1), 1, 0);
-    a.ask.locks.insert("y".into(), LockMode::Exclusive);
+    let a = ticket("a", "p", Class::Suite, (1, 1), 1, 0);
     let b = ticket("b", "q", Class::Suite, (1, 1), 1, 0);
     let mut holder = ticket("holder", "r", Class::Suite, (1, 1), 1, 0);
-    holder.ask.locks.insert("lane".into(), LockMode::Shared);
+    holder.ask.slots.insert("lane".into(), of(1, 2));
     let mut earlier = ticket("earlier", "p", Class::Suite, (0, 0), 0, 1);
     earlier.parent = Some(a.registration());
-    earlier.ask.locks.insert("lane".into(), LockMode::Exclusive);
+    earlier.ask.slots.insert("lane".into(), of(2, 2));
     let mut later = ticket("later", "q", Class::Suite, (0, 0), 0, 2);
     later.parent = Some(b.registration());
-    later.ask.locks.insert("lane".into(), LockMode::Shared);
+    later.ask.slots.insert("lane".into(), of(1, 2));
     let waiting = [waiter(earlier), waiter(later)];
     let leases = [live(a, 1), live(b, 1), live(holder, 1)];
     let p = plan(&budget(&m), &m, &leases, &waiting, 3);
     assert!(
-        matches!(reason(&p, "earlier"), Reason::Lock { .. }),
+        matches!(reason(&p, "earlier"), Reason::Slot { .. }),
         "{p:?}"
     );
     assert_eq!(granted(&p), vec![("later".into(), 0)], "{p:?}");
@@ -357,21 +318,21 @@ fn a_nested_claim_waits_for_an_actual_holder_even_when_another_child_can_run() {
 }
 
 #[test]
-fn children_of_two_shared_holders_can_pass_an_outside_exclusive_waiter() {
+fn children_of_two_holders_can_pass_an_outside_waiter_that_needs_the_whole_slot() {
     let m = machine();
     let mut first = ticket("first", "p", Class::Suite, (1, 1), 1, 0);
     let mut second = ticket("second", "q", Class::Suite, (1, 1), 1, 0);
     for parent in [&mut first, &mut second] {
-        parent.ask.locks.insert("x".into(), LockMode::Shared);
+        parent.ask.slots.insert("x".into(), of(1, 2));
     }
     let mut outside = ticket("outside", "r", Class::Suite, (1, 1), 1, 1);
-    outside.ask.locks.insert("x".into(), LockMode::Exclusive);
-    outside.ask.locks.insert("y".into(), LockMode::Exclusive);
+    outside.ask.slots.insert("x".into(), of(2, 2));
+    outside.ask.slots.insert("y".into(), of(2, 2));
     let mut left = ticket("left", "p", Class::Suite, (0, 0), 0, 2);
     let mut right = ticket("right", "q", Class::Suite, (0, 0), 0, 3);
     for (child, parent) in [(&mut left, &first), (&mut right, &second)] {
         child.parent = Some(parent.registration());
-        child.ask.locks.insert("y".into(), LockMode::Shared);
+        child.ask.slots.insert("y".into(), of(1, 2));
     }
     let children = [waiter(left), waiter(right)];
     let mut leases = vec![live(first, 1), live(second, 1)];
@@ -386,7 +347,7 @@ fn children_of_two_shared_holders_can_pass_an_outside_exclusive_waiter() {
 
     // An outside waiter that could otherwise take Y also cannot project a grant ahead
     // of children already in granted runs.
-    waiting[0].ticket.ask.locks.remove("x");
+    waiting[0].ticket.ask.slots.remove("x");
     let p = plan(&budget(&m), &m, &leases, &waiting, 4);
     assert_eq!(
         granted(&p),
@@ -394,11 +355,11 @@ fn children_of_two_shared_holders_can_pass_an_outside_exclusive_waiter() {
         "{p:?}"
     );
 
-    // The same outside request, once granted, holds its lock against both children.
+    // The same outside request, once granted, holds its slot against both children.
     leases.push(live(waiting.remove(0).ticket, 1));
     let p = plan(&budget(&m), &m, &leases, &waiting, 4);
     for name in ["left", "right"] {
-        assert!(matches!(reason(&p, name), Reason::Lock { .. }), "{p:?}");
+        assert!(matches!(reason(&p, name), Reason::Slot { .. }), "{p:?}");
     }
 }
 

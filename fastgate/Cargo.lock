@@ -827,7 +827,6 @@ dependencies = [
  "fastgate-lang-go",
  "fastgate-lang-python",
  "fastgate-lang-rust",
- "fastgate-lang-unity",
  "fastgate-lang-web",
  "fastgate-link",
  "fastgate-lint",
@@ -923,14 +922,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastgate-ci"
-version = "0.0.0"
-
-[[package]]
 name = "fastgate-diag"
 version = "0.0.0"
 dependencies = [
- "jsonschema",
  "serde",
  "serde_json",
 ]
@@ -978,10 +972,6 @@ dependencies = [
  "rustix",
  "tempfile",
 ]
-
-[[package]]
-name = "fastgate-hooks"
-version = "0.0.0"
 
 [[package]]
 name = "fastgate-lang-cmake"
@@ -1062,14 +1052,6 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
-]
-
-[[package]]
-name = "fastgate-lang-unity"
-version = "0.0.0"
-dependencies = [
- "fastgate-run",
- "fastgate-workspace",
 ]
 
 [[package]]
@@ -1168,10 +1150,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastgate-remote"
-version = "0.0.0"
-
-[[package]]
 name = "fastgate-resources"
 version = "0.0.0"
 dependencies = [
@@ -1195,10 +1173,6 @@ dependencies = [
  "tempfile",
  "toml",
 ]
-
-[[package]]
-name = "fastgate-review"
-version = "0.0.0"
 
 [[package]]
 name = "fastgate-run"

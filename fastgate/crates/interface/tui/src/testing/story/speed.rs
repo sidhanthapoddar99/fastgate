@@ -4,7 +4,7 @@
 use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, GB, HARBOR, MINUTE, NOW, tree};
 use fastgate_status::{
     Analytics, Builds, CaseLists, CaseTimes, Insight, InsightProject, Part, ProjectInsights,
-    StatusSet, Timings, Tracked, UnitKind, WorktreeBuild,
+    Shared, StatusSet, Timings, Tracked, UnitKind, WorktreeBuild,
 };
 use std::collections::BTreeMap;
 
@@ -28,18 +28,18 @@ pub(super) fn read() -> (Analytics, Timings) {
         folder(DOCS, "main", 1),
     ];
     let analytics = Analytics {
-        projects: Vec::new(),
-        builds: Part::Read(Builds {
+        projects: Some(Vec::new()),
+        builds: Part::Read(Shared::from(Builds {
             bytes: worktrees.iter().filter_map(|w| w.bytes).sum(),
             worktrees,
             unknown: Vec::new(),
             measured_at_ms: NOW as u64 - 3 * MINUTE,
-        }),
+        })),
         read_at_ms: READ,
     };
     let timings = Timings {
-        targets: Vec::new(),
-        cases: Part::Read(cases()),
+        targets: Some(Vec::new()),
+        cases: Part::Read(cases().into()),
         read_at_ms: READ,
     };
     (analytics, timings)

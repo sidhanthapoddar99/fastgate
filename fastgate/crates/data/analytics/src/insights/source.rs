@@ -1,4 +1,4 @@
-//! Assemble comparable samples from the retained timing rows and settled reports.
+//! Assemble comparable samples from the retained timing rows and what the ends of the runs left.
 
 mod output;
 
@@ -13,11 +13,9 @@ pub(super) fn history(
     home: &Path,
     project: &ProjectId,
     observed: &Observations,
-    current: &[records::CurrentRun<'_>],
     deadline: Instant,
-    checkpointed_only: bool,
 ) -> fastgate_diag::Result<Input> {
-    let records = records::read(home, project.as_str(), deadline, checkpointed_only, current)?;
+    let records = records::read(home, project.as_str(), deadline)?;
     let logs = Area::Logs.path(home).join(project.folder_name());
     let mut output = output::Reports::new(&logs, deadline);
     let mut targets: Vec<Target> = records
@@ -30,8 +28,8 @@ pub(super) fn history(
         own: Own::exact(&unit.wall_ms),
         ..empty(unit.name.clone(), unit.kind)
     }));
-    for memory in &observed.memory {
-        assign(&mut targets, &memory.sample);
+    for sample in observed.fresh_memory(fastgate_base::time::now_ms()) {
+        assign(&mut targets, sample);
     }
     let gates = observed
         .gates

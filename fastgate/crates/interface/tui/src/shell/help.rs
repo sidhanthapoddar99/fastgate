@@ -225,10 +225,7 @@ fn missing(cx: &Cx<'_>, page: Page) -> Vec<(String, String)> {
         let gap = gap.filter(|gap| pages.contains(&page) && *gap != Gap::Reading)?;
         Some((name.to_owned(), gap.why().to_owned()))
     });
-    let local = match &cx.doc.local {
-        Some(part) => part.why().map(str::to_owned),
-        None => Some("this document comes from an older fastgate, which did not read it".into()),
-    };
+    let local = cx.doc.local.why().map(str::to_owned);
     let local = local.map(|why| ("The local time".to_owned(), why));
     parts.chain(local).collect()
 }

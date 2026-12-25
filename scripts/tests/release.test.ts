@@ -27,7 +27,7 @@ async function release(from: string, version: string, systems: string[]) {
   await mkdir(dir, { recursive: true });
   await mkdir(pack, { recursive: true });
   await writeFile(join(pack, "fastgate"),
-    `#!/bin/sh\ncase $1 in --version) echo "fastgate ${version}" ;; home) exit 0 ;; *) exit 1 ;; esac\n`, { mode: 0o755 });
+    `#!/bin/sh\ncase $1 in --version) echo "fastgate ${version}" ;; setup) exit 0 ;; *) exit 1 ;; esac\n`, { mode: 0o755 });
   const sums: string[] = [];
   for (const system of systems) {
     const name = `fastgate-${system}.tar.gz`;

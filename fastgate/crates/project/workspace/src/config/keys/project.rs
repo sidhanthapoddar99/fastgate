@@ -725,5 +725,5 @@ pub struct GroupDef {
 }
 
 pub use super::target::{
-    BoundaryDef, RunIgnored, Rung, Runner, Selection, StepDef, TargetDef, Tier, UnityMode,
+    BoundaryDef, RunIgnored, Rung, Runner, Selection, StepDef, TargetDef, Tier,
 };

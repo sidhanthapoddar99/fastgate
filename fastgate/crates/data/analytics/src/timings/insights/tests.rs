@@ -1,8 +1,9 @@
 use super::*;
 use crate::Store;
-use crate::store::TEST_TIMES_SCHEMA;
+use crate::store::{MIGRATIONS, TEST_TIMES_SCHEMA};
 use crate::timings::read::tests::{case, run, target};
-use crate::timings::{Setup, SetupPart, TestTimes};
+use crate::timings::{CaseRow, Setup, SetupPart, TargetRow, TestTimes};
+use fastgate_store::Area;
 
 #[test]
 fn case_growth_and_width_use_only_comparable_complete_runs_of_one_project() {
@@ -31,14 +32,8 @@ fn case_growth_and_width_use_only_comparable_complete_runs_of_one_project() {
         )
         .expect("record");
     }
-    let sampled = read(
-        dir.path(),
-        "p",
-        Instant::now() + Duration::from_secs(1),
-        false,
-        &[],
-    )
-    .expect("history");
+    let until = Instant::now() + Duration::from_secs(1);
+    let sampled = read(dir.path(), "p", until).expect("history");
     let [target] = sampled.targets.as_slice() else {
         panic!("one target")
     };
@@ -55,39 +50,15 @@ fn case_growth_and_width_use_only_comparable_complete_runs_of_one_project() {
 }
 
 #[test]
-fn a_checked_live_sample_is_newest_and_never_writes_or_credits_a_duplicate() {
-    let dir = tempfile::tempdir().unwrap();
-    let targets = [target(6)];
-    let cases = [case("case", 6_000)];
-    let pending = [CurrentRun {
-        id: "fresh",
-        started_ms: 9,
-        width: 4,
-        filtered: false,
-        over_full: false,
-        targets: &targets,
-        cases: &cases,
-    }];
-    let check = || {
-        read(
-            dir.path(),
-            "p",
-            Instant::now() + Duration::from_secs(2),
-            false,
-            &pending,
-        )
-        .unwrap()
-    };
-    let current = check();
-    assert_eq!(current.targets[0].cases[0].millis, [6_000]);
-    assert!(!Area::Store.path(dir.path()).exists());
-
-    let mut store = Store::open_at(&Area::Store.path(dir.path()), MIGRATIONS).unwrap();
-    for run in [run("old", 1), run("fresh", 2)] {
-        crate::timings::record(&mut store, &run, &[target(2)], &[case("case", 2_000)], 20).unwrap();
-    }
-    let with_store = check();
-    assert_eq!(with_store.targets[0].cases[0].millis, [6_000, 2_000]);
+fn a_home_without_a_store_has_no_history_and_an_unreadable_one_says_so() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let until = Instant::now() + Duration::from_secs(1);
+    let none = read(dir.path(), "p", until).expect("no store");
+    assert!(none.targets.is_empty());
+    let path = Area::Store.path(dir.path());
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("a home");
+    std::fs::write(&path, b"this is not a SQLite store").expect("a file");
+    assert!(read(dir.path(), "p", until).is_err());
 }
 
 #[test]
@@ -97,7 +68,7 @@ fn a_run_says_what_its_target_waited_and_an_older_store_says_nothing() {
     let before = MIGRATIONS.split_at(WAITS_SCHEMA as usize - 1).0;
     let waits = || {
         let until = Instant::now() + Duration::from_secs(1);
-        let sampled = read(dir.path(), "p", until, false, &[]).expect("history");
+        let sampled = read(dir.path(), "p", until).expect("history");
         let runs = sampled.targets.first().map(|target| target.runs.clone());
         let runs = runs.unwrap_or_default().into_iter();
         runs.map(|run| (run.id, run.waits)).collect::<Vec<_>>()
@@ -134,7 +105,7 @@ fn a_run_says_where_the_time_of_its_tests_went_and_an_older_store_says_nothing()
     let before = MIGRATIONS.split_at(TEST_TIMES_SCHEMA as usize - 1).0;
     let times = || {
         let until = Instant::now() + Duration::from_secs(1);
-        let sampled = read(dir.path(), "p", until, false, &[]).expect("history");
+        let sampled = read(dir.path(), "p", until).expect("history");
         let runs = sampled.targets.first().map(|target| target.runs.clone());
         let runs = runs.unwrap_or_default().into_iter();
         runs.map(|run| (run.started_ms, run.tests))
@@ -198,25 +169,20 @@ fn with_too_many_cases_each_target_keeps_the_times_of_its_newest_runs() {
         let large = ["a", "b", "c"].map(|name| named("large", name, ms));
         large.into_iter().chain([named("small", "d", ms)])
     };
-    let [new, old, oldest] = [3, 2, 1].map(|ms| cases(ms).collect::<Vec<_>>());
-    let of_run = |id, started_ms, cases| CurrentRun {
-        id,
-        started_ms,
-        width: 0,
-        filtered: false,
-        over_full: false,
-        targets: &targets,
-        cases,
-    };
-    let runs = [
-        of_run("new", 3, &new[..]),
-        of_run("old", 2, &old[..]),
-        of_run("oldest", 1, &oldest[..]),
-    ];
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = Store::open_at(&Area::Store.path(dir.path()), MIGRATIONS).expect("store");
+    // The newest run took 3 ms for each case, and the oldest 1 ms.
+    for (id, at) in [("oldest", 1), ("old", 2), ("new", 3)] {
+        let cases: Vec<CaseRow> = cases(at).collect();
+        let of = run(id, i64::try_from(at).expect("small"));
+        crate::timings::record(&mut store, &of, &targets, &cases, 20).expect("record");
+    }
+    let reader = open_reader_within(dir.path(), Duration::ZERO).expect("read");
+    let reader = reader.expect("a store");
     let times = |room| {
-        let targets = by_target(current_observations(&runs).expect("rows"));
+        let targets = by_target(target_history(&reader, "p").expect("rows"));
         let until = Instant::now() + Duration::from_secs(20);
-        let all = collect_cases(targets, (None, &runs), (room, until)).expect("cases");
+        let all = collect_cases(targets, &reader, (room, until)).expect("cases");
         all.into_iter()
             .map(|t| (t.case_runs, t.cases.into_iter().map(|c| c.millis).collect()))
             .collect::<Vec<(usize, Vec<Vec<u64>>)>>()

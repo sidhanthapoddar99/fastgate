@@ -221,11 +221,6 @@ impl Launcher {
         fastgate_base::env::lookup_on(&self.env, key, fold_case)
     }
 
-    /// Whether this launcher isolates child processes to its configured environment alone.
-    pub fn is_isolated(&self) -> bool {
-        self.isolated_environment
-    }
-
     /// A variable of the environment the child processes get: the configured one, else
     /// fastgate's own unless the launcher isolates them from it. `None` for one that is not UTF-8.
     pub fn variable(&self, name: &str) -> Option<String> {

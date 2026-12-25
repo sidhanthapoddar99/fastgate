@@ -77,9 +77,9 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
     history("pass")
         .record_whole(MeasuredRun::judged(&sample, 0).unwrap(), Some(4))
         .unwrap();
-    history("old").record_stop(10 * PROCESS).unwrap();
-    history("retry").record_stop(4 * PROCESS).unwrap();
-    history("large").record_stop(10 * PROCESS).unwrap();
+    history("old").stopped(10 * PROCESS, false, None).unwrap();
+    history("retry").stopped(4 * PROCESS, false, None).unwrap();
+    history("large").stopped(10 * PROCESS, false, None).unwrap();
     // The two copies take six, and a stop counted them only where they share the run's own cap.
     let copies = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
         0

@@ -3,11 +3,10 @@
 //! packages are pinned by the lockfile, so only local packages need folders. A local package the
 //! answer cannot follow, or one the lockfile holds and no manifest places, is an error.
 
+use crate::cargo_files;
 use crate::metadata::graph::{Metadata, Package, Target};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
 /// The workspace's members, by resolved folder. One look at a target resolves them once.
 pub(super) type Members<'a> = BTreeMap<PathBuf, &'a Package>;
@@ -176,13 +175,7 @@ fn patches(workspace: &Path, outside: &mut BTreeMap<PathBuf, String>) -> Result<
     if doc.get("replace").is_some() {
         return Err("the workspace uses [replace], which the key does not follow".into());
     }
-    let tables = doc.get("patch").and_then(toml::Value::as_table);
-    for (name, entry) in tables
-        .into_iter()
-        .flatten()
-        .filter_map(|(_, t)| t.as_table())
-        .flatten()
-    {
+    for (name, entry) in cargo_files::patches(&doc) {
         let Some(path) = entry.get("path").and_then(toml::Value::as_str) else {
             continue;
         };
@@ -199,13 +192,8 @@ fn leaf(folder: &Path) -> Result<(), String> {
     let manifest = folder.join("Cargo.toml");
     let doc = crate::inputs::document(&manifest)?
         .ok_or_else(|| format!("{} is missing", manifest.display()))?;
-    let platforms = doc.get("target").and_then(toml::Value::as_table);
-    let scopes = std::iter::once(&doc).chain(platforms.into_iter().flat_map(|t| t.values()));
-    let reaches_local = scopes
-        .flat_map(|scope| DEPENDENCY_TABLES.iter().filter_map(|name| scope.get(name)))
-        .filter_map(toml::Value::as_table)
-        .flat_map(|table| table.values())
-        .any(|entry| entry.get("path").is_some() || entry.get("workspace").is_some());
+    let reaches_local = cargo_files::dependencies(&doc)
+        .any(|(_, entry)| entry.get("path").is_some() || entry.get("workspace").is_some());
     if reaches_local {
         return Err(format!(
             "{} is outside the workspace and depends on another local package",

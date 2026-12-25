@@ -268,7 +268,6 @@ pub fn resolve(
                     .map(|check| (name.clone(), check)),
             );
         } else {
-            faults.extend(super::runs::not_built(target));
             let fast_budget = resolver.target_fast_budget(target.value.runner, &mut faults);
             if let Some(mut run) = run_of(target, heavy, fast_budget, &paths, &mut faults) {
                 apply_joined_run(

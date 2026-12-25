@@ -3,7 +3,7 @@
 //! to end this process as an event, the credential-name rule, the secret-name rule, the executable
 //! lookup, the search path a tool gets, the amount and duration parsers, the path glob dialect, one
 //! spelling for a resolved path, process facts from `/proc`, parsers for the kernel's text files
-//! and for rustc's `.d` files, hex, the byte and duration formatters, the threads a process may use, the clock and monotonic
+//! and for rustc's `.d` files, the names and places of the Rust toolchain files, hex, the byte and duration formatters, the threads a process may use, the clock and monotonic
 //! deadlines, bounded waits for filesystem calls that can stall, the environment names, and the run
 //! ID. Nothing here knows a config section or a queue.
 
@@ -57,6 +57,7 @@ pub mod test_git;
 pub mod test_wait;
 pub mod threads;
 pub mod time;
+pub mod toolchain_files;
 pub mod trace;
 pub mod version;
 pub mod wait_for;

@@ -188,7 +188,7 @@ impl Body {
         let (cx, shown) = (app.cx()?, app.shown.as_ref()?);
         let frame = Frame::of(app.size);
         let page = frame.page_of(app.page);
-        let tiled = !shown.model.tiles(&cx).is_empty();
+        let tiled = shown.model.tiled();
         if app.page.is_setup() && !shown.rows.is_empty() {
             return Some(sheet::body(app, shown, tiled, page));
         }

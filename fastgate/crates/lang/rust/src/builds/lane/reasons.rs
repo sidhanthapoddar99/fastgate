@@ -103,9 +103,7 @@ fn undisturbed(
 /// Whether the toolchain file that counts in `cwd` names a folder. Cargo knows a compiler only by
 /// what it says of its version, and two folders can hold two that say the same.
 fn names_a_toolchain_by_path(cwd: &Path) -> bool {
-    let mut files = cwd
-        .ancestors()
-        .flat_map(|dir| crate::pass::TOOLCHAIN_FILES.map(|name| dir.join(name)));
+    let mut files = fastgate_base::toolchain_files::places(cwd);
     let text = files.find_map(|file| std::fs::read_to_string(file).ok());
     // The file's older form is the name alone.
     text.is_some_and(|text| match toml::from_str::<toml::Value>(&text) {

@@ -21,39 +21,15 @@ fn an_edit_that_was_undone_still_counts() {
 
 #[cfg(unix)]
 #[test]
-fn new_content_under_an_old_size_and_time_is_read_and_named() {
+fn new_content_under_an_old_size_and_time_is_read() {
     let fixture = Fixture::new(&["a", "b"]);
     later();
     let files = fixture.look();
-    let ran = SystemTime::now()..SystemTime::now();
     fixture.swap("a", "x");
     assert_eq!(files.again(until()), changed(&["a"]));
     let now = fixture.look();
     assert_eq!(now.hashed(), 1);
     assert_ne!(now.whole(), files.whole());
-    assert!(now.changed_with_old_time(&ran).contains(&"a".into()));
-    // Only the index can tell, when the tool ran long before.
-    let long_ago = SystemTime::UNIX_EPOCH..SystemTime::UNIX_EPOCH;
-    assert_eq!(now.changed_with_old_time(&long_ago), names(&["a"]));
-}
-
-#[test]
-fn a_second_write_in_the_same_second_is_named_and_a_later_one_is_not() {
-    let fixture = Fixture::new(&["a"]);
-    let files = fixture.look();
-    let at = |secs: i64| {
-        let written = fs::metadata(fixture.root.join("a")).and_then(|meta| meta.modified());
-        let written = written.expect("a time");
-        match secs {
-            0.. => written + Duration::from_secs(secs.unsigned_abs()),
-            _ => written - Duration::from_secs(secs.unsigned_abs()),
-        }
-    };
-    assert_eq!(files.changed_with_old_time(&(at(0)..at(0))), names(&["a"]));
-    // The tool ended before the second of the write, so its record has an older time.
-    assert_eq!(files.changed_with_old_time(&(at(-9)..at(-5))), names(&[]));
-    // Nothing was written since the tool began.
-    assert_eq!(files.changed_with_old_time(&(at(9)..at(9))), names(&[]));
 }
 
 #[test]
@@ -133,9 +109,9 @@ fn a_link_counts_by_its_text_and_by_the_file_behind_it() {
     fixture.write("c", "a");
     link("c", same);
     assert_eq!(edited.again(until()), changed(&["c", "inner"]));
-    let minus = BTreeSet::from(["c".into()]);
-    let moved = fixture.look().digest_without(&minus);
-    assert_ne!(moved, edited.digest_without(&minus), "the text counts");
+    let keep = |path: &Path| path != Path::new("c");
+    let moved = fixture.look().digest(&keep);
+    assert_ne!(moved, edited.digest(&keep), "the text counts");
 }
 
 #[cfg(unix)]

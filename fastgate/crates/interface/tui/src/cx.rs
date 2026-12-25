@@ -10,7 +10,7 @@ use crate::theme::Theme;
 use crate::widgets::panel::SIDES;
 use fastgate_status::{
     Builds, CaseLists, CommandRun, Commands, ConfigView, Disks, Machine, Part, ProjectInsights,
-    QueueView, Share, Status, Vulnerabilities,
+    QueueView, Share, Shared, Status, Vulnerabilities,
 };
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
@@ -192,11 +192,16 @@ impl Facts {
         if self.aside.is_for(&left) {
             return false;
         }
-        std::mem::take(&mut self.aside).give(doc);
+        self.bring_back(doc);
         self.aside = Aside::take(doc, left);
         // What was worked out from the rows of before.
         (self.failing, self.by_work) = (RefCell::default(), OnceCell::new());
         true
+    }
+
+    /// Puts every row that was taken out of `doc` back in its place.
+    pub(crate) fn bring_back(&mut self, doc: &mut Status) {
+        std::mem::take(&mut self.aside).give(doc);
     }
 }
 
@@ -219,8 +224,6 @@ impl Gap {
     }
 }
 
-const OLDER: &str = "this document comes from an older fastgate, which did not read it";
-
 fn part<T>(part: &Part<T>) -> Result<&T, Gap> {
     match part {
         Part::Read(value) => Ok(value),
@@ -230,8 +233,8 @@ fn part<T>(part: &Part<T>) -> Result<&T, Gap> {
     }
 }
 
-fn maybe<T>(found: Option<&Part<T>>) -> Result<&T, Gap> {
-    found.map_or_else(|| Err(Gap::Unknown(OLDER.into())), part)
+fn shared<T>(found: &Part<Shared<T>>) -> Result<&T, Gap> {
+    part(found).map(|read| &**read)
 }
 
 /// The names of the disks that one of the document's folders is on.
@@ -256,11 +259,11 @@ impl<'a> Cx<'a> {
 
     /// The sums behind Activity, read only while it shows.
     pub(crate) fn activity(&self) -> Result<&'a fastgate_status::Activity, Gap> {
-        part(&self.doc.activity)
+        shared(&self.doc.activity)
     }
 
     pub(crate) fn commands(&self) -> Result<&'a Commands, Gap> {
-        maybe(self.doc.commands.as_ref())
+        shared(&self.doc.commands)
     }
 
     /// Group causes only when the menu needs their count. Failures still open count in
@@ -305,24 +308,24 @@ impl<'a> Cx<'a> {
     }
 
     pub(crate) fn disks(&self) -> Result<&'a Disks, Gap> {
-        maybe(self.doc.disks.as_ref())
+        part(&self.doc.disks)
     }
 
     pub(crate) fn builds(&self) -> Result<&'a Builds, Gap> {
-        part(&part(&self.doc.analytics)?.builds)
+        shared(&part(&self.doc.analytics)?.builds)
     }
 
     /// Read only while Speed is open, so it is [`Gap::Reading`] for a moment there.
     pub(crate) fn cases(&self) -> Result<&'a CaseLists, Gap> {
-        part(&part(&self.doc.timings)?.cases)
+        shared(&part(&self.doc.timings)?.cases)
     }
 
     pub(crate) fn insights(&self) -> Result<&'a ProjectInsights, Gap> {
-        maybe(self.doc.insights.as_ref())
+        shared(&self.doc.insights)
     }
 
     pub(crate) fn vulnerabilities(&self) -> Result<&'a Vulnerabilities, Gap> {
-        maybe(self.doc.vulnerabilities.as_ref())
+        shared(&self.doc.vulnerabilities)
     }
 
     pub(crate) fn config(&self) -> Result<&'a ConfigView, Gap> {

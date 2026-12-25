@@ -6,7 +6,7 @@ use fastgate_status::{CommandRun, Part, Status};
 
 fn runs(doc: &mut Status) -> &mut Vec<CommandRun> {
     match &mut doc.commands {
-        Some(Part::Read(c)) => &mut c.runs,
+        Part::Read(c) => &mut c.runs,
         _ => panic!("the story has its commands"),
     }
 }

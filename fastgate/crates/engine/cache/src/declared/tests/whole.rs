@@ -93,7 +93,7 @@ impl Checkout {
         let before = collect(&listing);
         change(self);
         let after = collect(&listing.next(deadline()).unwrap());
-        let checked = before.verify_verdict_unchanged(&after, outputs);
+        let checked = verified(&before, &after, outputs);
         checked.err().map(|why| why.0)
     }
 }

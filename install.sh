@@ -75,21 +75,13 @@ system() {
 
 # Hands over to the program, which tells an agent from a person. Its stdin is the terminal when
 # there is one, also under `curl | sh`, whose stdin is the download; its stdout stays this script's,
-# so an agent reads its answer. A release older than `setup --welcome` gets the old two steps.
+# so an agent reads its answer. The program is in place, so a home that cannot be made now is a note:
+# the first run makes it.
 greet() { # <program>
   tty=/dev/null
   if (: </dev/tty) 2>/dev/null; then tty=/dev/tty; fi
-  if "$1" setup --help 2>/dev/null | grep -q -e --welcome; then
-    "$1" setup --welcome ${yes:+--yes} <"$tty" ||
-      say "Run \`fastgate setup\` to pick the theme and settings; the recommended ones are in use."
-    return
-  fi
-  # The program is in place, so a home that cannot be made now is a note: the first run makes it.
-  "$1" home init || say "Run \`fastgate home init\` once the message above is solved."
-  if [ -z "$yes" ] && [ "$tty" = /dev/tty ] && "$1" setup --help >/dev/null 2>&1; then
-    "$1" setup </dev/tty >/dev/tty 2>&1 && return
-  fi
-  say "Run \`fastgate setup\` to pick the theme and settings; the recommended ones are in use."
+  "$1" setup --welcome ${yes:+--yes} <"$tty" ||
+    say "Run \`fastgate setup\` to pick the theme and settings; the recommended ones are in use."
 }
 
 fetch() { # <url> <file>

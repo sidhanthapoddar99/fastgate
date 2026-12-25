@@ -6,6 +6,7 @@ pub(super) use part::{Scoped, Selects};
 
 use super::ChangedPath;
 use super::dependencies::{Dependencies, Reach, member};
+use crate::cargo_files::is_library;
 use crate::metadata::graph::{Metadata, Package};
 use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
 use fastgate_reuse::table::{Section, Selector};
@@ -212,12 +213,9 @@ fn has_program(package: &Package, selector: &Selector) -> bool {
     let Selector::Program { program, .. } = selector else {
         return true;
     };
-    let library = |kind: &String| {
-        ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"].contains(&kind.as_str())
-    };
     let mut targets = package.targets.iter();
     match program.split_once('/') {
-        None => targets.any(|target| target.kind.iter().any(library)),
+        None => targets.any(|target| is_library(&target.kind)),
         Some((kind, name)) => {
             targets.any(|target| target.name == name && target.kind.as_slice() == [kind])
         }

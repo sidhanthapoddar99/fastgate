@@ -14,7 +14,7 @@ use crate::frame::events::worker::Relay;
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
-use fastgate_base::RunId;
+use fastgate_base::{RunId, sync::lock};
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::Guard;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
@@ -25,6 +25,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::sync::Mutex;
 
 mod admission;
 mod begin;
@@ -186,8 +187,13 @@ fn work(
     )?;
     let relay = (ctx.event_address).and_then(|to| Relay::open(to, lease.run().as_str()));
     let waited = RefCell::new(answered.waited.clone());
+    let times = Mutex::new(Vec::new());
+    let ctx = Ctx {
+        gate_times: Some(&times),
+        ..ctx.clone()
+    };
     let work = Work {
-        ctx,
+        ctx: &ctx,
         relay: relay.as_ref(),
         args,
         mode,
@@ -204,8 +210,9 @@ fn work(
         drawn: &worker.drawn(),
         waited: &waited,
     };
-    work.run(&lease, tests, ground, report)?;
-    Ok(machine.warnings)
+    let ran = work.run(&lease, tests, ground, report);
+    report.pending_timings = std::mem::take(&mut *lock(&times));
+    ran.map(|()| machine.warnings)
 }
 
 fn verify_worker(
@@ -316,7 +323,6 @@ fn supervise(
     if let Some(earlier) = again {
         return Ok(Round::Again(Box::new(earlier)));
     }
-    report.refresh_insights(&home, &project, &inputs.loaded);
     Ok(Round::Ended(warnings))
 }
 

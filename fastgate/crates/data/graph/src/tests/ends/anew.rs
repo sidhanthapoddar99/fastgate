@@ -175,7 +175,7 @@ fn only_a_long_log_wants_a_fold_and_tells_it_without_being_opened() {
     assert!(!Graph::is_long(folder.path()), "no graph");
     let mut graph = Graph::open(folder.path()).expect("a graph");
     result(&mut graph, 1);
-    assert!(!graph.wants_fold() && !Graph::is_long(folder.path()));
+    assert!(!Graph::is_long(folder.path()));
     let long = NewName {
         text: vec![b'x'; 1 << 20],
         ..name(1, "long")
@@ -185,9 +185,9 @@ fn only_a_long_log_wants_a_fold_and_tells_it_without_being_opened() {
         ..Piece::default()
     };
     graph.add(&piece).expect("a name");
-    assert!(graph.wants_fold() && Graph::is_long(folder.path()));
+    assert!(Graph::is_long(folder.path()));
     graph.fold(&|| false).expect("a fold");
-    assert!(!graph.wants_fold() && !Graph::is_long(folder.path()));
+    assert!(!Graph::is_long(folder.path()));
 }
 
 /// The writer waits for the lock of a folder that goes away under it. What it writes must not go

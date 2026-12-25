@@ -446,19 +446,8 @@ pub fn after_environment(
     load_found(options, Found::default(), enter)
 }
 
-/// Loads the project config with `text` read as the whole of `file`, whatever the disk holds, so
-/// a writer can check what it would write before it writes it. `file` is absolute, as a layer
-/// names it.
-pub fn load_instead(
-    options: &LoadOptions,
-    file: &Path,
-    text: &str,
-) -> Result<Loaded, Vec<Diagnostic>> {
-    load_given(options, vec![(file.to_owned(), text.to_owned())])
-}
-
-/// Loads the project config with each file's text given in place of the disk's, for a change
-/// that writes more than one file.
+/// Loads the project config with each file's text given in place of the disk's, so a writer can
+/// check what it would write before it writes it. Each path is absolute, as a layer names it.
 pub fn load_given(
     options: &LoadOptions,
     given: Vec<(PathBuf, String)>,

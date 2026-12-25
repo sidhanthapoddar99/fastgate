@@ -1,8 +1,12 @@
 //! A unit keeps every process started in it, whatever that process does to its environment and
 //! whether its parent still runs, and a lease made by a process inside a unit stays inside it.
 
-use super::harness::{self, FAKES, ROLE_ENV, SUBJECTS, Subject, alive, ends, folder, made, pid_in};
+use super::harness::{
+    self, FAKES, Made, ROLE_ENV, SUBJECTS, Subject, Target, alive, ends, folder, made, pid_in,
+    shell,
+};
 use crate::isolation::handle::{Census, Handle, Membership};
+use crate::producer::{Ending, Sharing};
 use std::path::{Path, PathBuf};
 
 /// A workload whose child clears its environment, starts a grandchild, then waits for `$2` before
@@ -36,46 +40,46 @@ fn keeps_cleared(subject: Subject) {
 
 /// A grandchild with a cleared environment, seen once while its parent runs, is kept after that
 /// parent exits.
-fn seen_then_orphaned(made: &harness::Made, dir: &Path) {
+fn seen_then_orphaned(made: &Made, dir: &Path) {
     let (left, go) = (dir.join("left"), dir.join("go"));
-    let mut running = made.run(dir, CLEARED_THEN_ORPHANED, &[&left, &go]);
-    let pid = pid_in(&left);
-    assert_eq!(made.membership(&made.target, pid), Membership::Member);
+    let running = made.run(dir, CLEARED_THEN_ORPHANED, &[&left, &go]);
+    let (pid, leader) = (pid_in(&left), running.id());
+    assert_eq!(
+        made.membership(made.target.handle(), pid),
+        Membership::Member
+    );
     assert!(matches!(made.target.census(), Census::Populated { .. }));
     std::fs::write(&go, "").expect("let its parent exit");
-    assert!(running.child.wait().expect("the leader exits").success());
+    assert_eq!(running.reaped(), Ending::Exited(0));
     assert!(
-        harness::comes(|| parent_of(pid) != Some(running.identity.pid) && !cleared_parent_runs(pid)),
+        harness::comes(|| parent_of(pid) != Some(leader) && !cleared_parent_runs(pid)),
         "the grandchild's parent exited"
     );
     assert!(alive(pid));
-    for unit in [&made.target, &made.lease] {
-        assert_eq!(
-            made.membership(unit, pid),
-            Membership::Member,
-            "{:?}",
-            unit.handle()
-        );
+    for unit in [made.target.handle(), made.lease.handle()] {
+        assert_eq!(made.membership(unit, pid), Membership::Member, "{unit:?}");
     }
     assert!(matches!(made.target.census(), Census::Populated { .. }));
-    made.retire_target();
+    made.target.end(vec![], Sharing::Exclusive);
     assert!(ends(pid), "retirement ends the grandchild");
 }
 
 /// A grandchild with a cleared environment whose parent exited before any census saw it is still
 /// in its unit, because the kernel tracks it.
-fn orphaned_unseen(made: &harness::Made, dir: &Path) {
+fn orphaned_unseen(made: &Made, dir: &Path) {
+    // The first target was stopped, and takes no more work.
+    let target = Target::of(&made.lease, 1);
     let unseen = dir.join("unseen");
-    let mut running = made.run(dir, ORPHANED_UNSEEN, &[&unseen]);
-    assert!(running.child.wait().expect("the leader exits").success());
+    let running = target.start(dir, &shell(ORPHANED_UNSEEN, &[&unseen]), &[], &mut |_| {});
+    assert_eq!(running.reaped(), Ending::Exited(0));
     let pid = pid_in(&unseen);
     assert!(
         harness::comes(|| !cleared_parent_runs(pid)),
         "the grandchild's parent exited"
     );
-    assert_eq!(made.membership(&made.target, pid), Membership::Member);
-    assert!(matches!(made.target.census(), Census::Populated { .. }));
-    made.retire_target();
+    assert_eq!(made.membership(target.handle(), pid), Membership::Member);
+    assert!(matches!(target.census(), Census::Populated { .. }));
+    target.end(vec![], Sharing::Exclusive);
     assert!(ends(pid), "retirement ends the unseen grandchild");
 }
 
@@ -116,18 +120,16 @@ fn nested_across_processes(subject: Subject) {
         module_path!(),
         "a_lease_made_inside_a_unit_by_another_process_stays_inside_it",
     );
-    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .args(["--exact", &test, "--nocapture", "--test-threads", "1"])
-        .env(harness::SUBJECT_ENV, subject.name())
-        .env(ROLE_ENV, "nested")
-        .env(SHARED_ENV, shared.path());
-    let mut running = made
-        .backend
-        .spawn(&made.target, &command, &shared.path().join("marker"))
-        .expect("held")
-        .release()
-        .expect("released");
+    let text = |path: &Path| path.to_str().expect("a text path").to_owned();
+    let binary = text(&std::env::current_exe().expect("test binary"));
+    let args = ["--exact", &test, "--nocapture", "--test-threads", "1"].map(String::from);
+    let words = [&[binary][..], &args].concat();
+    let env = [
+        (harness::SUBJECT_ENV.to_owned(), subject.name()),
+        (ROLE_ENV.to_owned(), "nested".to_owned()),
+        (SHARED_ENV.to_owned(), text(shared.path())),
+    ];
+    let running = made.target.start(shared.path(), &words, &env, &mut |_| {});
     let pid = pid_in(&shared.path().join("pid"));
     let (Handle::Fake { id: target }, Handle::Fake { id: lease }) =
         (made.target.handle(), made.lease.handle())
@@ -141,18 +143,12 @@ fn nested_across_processes(subject: Subject) {
         chain.starts_with(&format!("/{lease}/{target}/")),
         "the inner lease keeps the outer chain: {chain}"
     );
-    for unit in [&made.target, &made.lease] {
-        assert_eq!(
-            made.membership(unit, pid),
-            Membership::Member,
-            "{:?}",
-            unit.handle()
-        );
+    for unit in [made.target.handle(), made.lease.handle()] {
+        assert_eq!(made.membership(unit, pid), Membership::Member, "{unit:?}");
     }
     std::fs::write(shared.path().join("done"), "").expect("let it end");
-    let status = running.child.wait().expect("the nested process ends");
-    assert!(status.success(), "{status}");
-    made.retire_target();
+    assert_eq!(running.ended(), Ending::Exited(0), "the nested process");
+    made.end(running);
 }
 
 /// The process inside the target: names the unit it runs in, makes a lease and a target of its
@@ -164,7 +160,7 @@ fn nest_inside(subject: Subject) {
     let inner = made(subject, &[]);
     let dir = folder();
     let started = dir.path().join("started");
-    let mut running = inner.run(
+    let running = inner.run(
         dir.path(),
         r#"printf %s "$FG_TEST_ISOLATION_UNIT" > "$1.chain"; echo $$ > "$1"; exec sleep 150"#,
         &[&started],
@@ -177,8 +173,7 @@ fn nest_inside(subject: Subject) {
         harness::comes(|| shared.join("done").exists()),
         "told to end"
     );
-    inner.retire_target();
-    running.child.wait().expect("reap the workload");
+    inner.end(running);
 }
 
 /// Writes `value` to `name` in `dir` whole, so a reader never sees half of it.

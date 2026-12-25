@@ -275,13 +275,13 @@
       "additionalProperties": false,
       "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set"],
       "properties": {
-        "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across refreshes."},
+        "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across looks."},
         "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The key's short form, which fastgate improve set takes."},
-        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed", "gone"], "description": "gone: ten refreshes in a row missed it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a gate found the suggestion since."},
-        "seen": {"type": "integer", "minimum": 0, "description": "How many gate refreshes held it."},
+        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed", "gone"], "description": "gone: ten runs or gates in a row ended without it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a later run or gate still shows it."},
+        "seen": {"type": "integer", "minimum": 0, "description": "How many looks for suggestions held it. A look takes in every run and gate since the one before it."},
         "first_ms": {"type": "integer", "minimum": 0},
         "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-        "missing": {"type": "integer", "minimum": 0, "description": "How many refreshes in a row missed it since it was last seen."},
+        "missing": {"type": "integer", "minimum": 0, "description": "How many runs and gates ended without it since it was last seen."},
         "first": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that first found it. null when that is not known, as for one from before fastgate kept it."},
         "last": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that last found it, null in the same way."},
         "set": {
@@ -291,7 +291,7 @@
               "additionalProperties": false,
               "required": ["by", "at_ms", "fastgate"],
               "properties": {
-                "by": {"enum": ["person", "fastgate"], "description": "fastgate sets fixed by itself once ten refreshes in a row miss it."},
+                "by": {"enum": ["person", "fastgate"], "description": "fastgate sets fixed by itself once ten runs and gates in a row ended without it."},
                 "at_ms": {"type": "integer", "minimum": 0},
                 "fastgate": {"type": ["string", "null"], "description": "The version of fastgate that wrote it; null when that is not known."}
               }

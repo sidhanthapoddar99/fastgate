@@ -205,7 +205,7 @@ pub fn wide_budget_paths(runner: Runner) -> &'static [&'static [&'static str]] {
         Runner::Vitest | Runner::Jest | Runner::Bun => {
             &[&["typescript", "test", "budget"], &["test", "budget"]]
         }
-        Runner::Command | Runner::Cmake | Runner::Dotnet | Runner::Unity => &[&["test", "budget"]],
+        Runner::Command | Runner::Cmake | Runner::Dotnet => &[&["test", "budget"]],
         _ => &[],
     }
 }

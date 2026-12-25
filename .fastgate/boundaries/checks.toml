@@ -1,4 +1,4 @@
-# Lint, review and slop.
+# Lint, slop and the lists of known vulnerabilities.
 # Paths count from the repository's root.
 paths = [
     "fastgate/crates/checks/**",
@@ -11,4 +11,4 @@ wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']
 runner = "rust"
 manifest = "fastgate/Cargo.toml"
 cwd = "fastgate"
-packages = ["fastgate-lint", "fastgate-review", "fastgate-slop", "fastgate-vulnerabilities"]
+packages = ["fastgate-lint", "fastgate-slop", "fastgate-vulnerabilities"]

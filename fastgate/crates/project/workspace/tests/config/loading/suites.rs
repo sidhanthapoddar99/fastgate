@@ -7,37 +7,26 @@ use fastgate_workspace::config::{RunKind, SuiteTool};
 
 const SUITES: &str = include_str!("../fixtures/suite-keys.toml");
 
-/// A runner this version cannot run is the one fault of its target. One it can run loads.
 #[test]
-fn a_suite_loads_only_when_this_version_can_run_its_tool() {
+fn a_target_with_nothing_but_its_runner_loads_as_a_suite_of_that_tool() {
     for runner in SuiteTool::NAMES {
         let config = format!(
             "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = '{runner}'\n"
         );
-        match Setup::new(&[("fastgate.toml", &config)], &[]).load(&[], &[]) {
-            Ok(loaded) => {
-                let RunKind::Suite(suite) = &loaded.config.runs["t"].kind else {
-                    panic!("{runner} is no suite");
-                };
-                assert_eq!(suite.tool.name(), runner);
-            }
-            Err(faults) => {
-                assert_eq!(faults.len(), 1, "{faults:#?}");
-                let at = faults[0].location.as_ref().and_then(|at| at.key.as_deref());
-                assert_eq!((faults[0].code.id, at), ("FG2040", Some("target.t.runner")));
-                assert_eq!(
-                    faults[0].cause,
-                    format!("`target.t`: runner `{runner}` is not built yet in this version")
-                );
-            }
-        }
+        let loaded = Setup::new(&[("fastgate.toml", &config)], &[])
+            .load(&[], &[])
+            .unwrap_or_else(|faults| panic!("{runner}: {faults:#?}"));
+        let RunKind::Suite(suite) = &loaded.config.runs["t"].kind else {
+            panic!("{runner} is no suite");
+        };
+        assert_eq!(suite.tool.name(), runner);
     }
 }
 
 #[test]
-fn the_sample_of_every_suite_key_has_no_fault_but_an_unbuilt_runner() {
+fn the_sample_of_every_suite_key_has_no_fault() {
     if let Err(faults) = Setup::new(&[("fastgate.toml", SUITES)], &[]).load(&[], &[]) {
-        assert!(faults.iter().all(|d| d.code.id == "FG2040"), "{faults:#?}");
+        panic!("{faults:#?}");
     }
 }
 

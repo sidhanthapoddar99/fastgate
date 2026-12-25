@@ -1,6 +1,8 @@
 //! Cargo merges configuration from its cwd ancestors and home, including imported files.
 
 use super::{document, regular, relative};
+use crate::cargo_files::{Fault, Look, config_base, walk_configs};
+use fastgate_base::toolchain_files;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -48,56 +50,61 @@ impl Sources {
         &mut self,
         cwd: &Path,
         get: impl Fn(&str) -> Option<std::ffi::OsString>,
-        mut visit: impl FnMut(&Path, &toml::Value) -> Result<(), String>,
+        visit: impl FnMut(&Path, &toml::Value) -> Result<(), String>,
     ) -> Result<Option<PathBuf>, String> {
         let home = config_home(cwd, get)?;
-        let parents: Vec<_> = cwd.ancestors().map(|path| path.join(".cargo")).collect();
-        for folder in home.iter().cloned().chain(parents.into_iter().rev()) {
-            for name in ["config", "config.toml"] {
-                let config = folder.join(name);
-                self.watched.insert(config.clone());
-                if regular(&config)? {
-                    self.includes(&config, &mut BTreeSet::new(), &mut visit)?;
-                    break;
-                }
-            }
-        }
+        let mut verified = Verified {
+            watched: &mut self.watched,
+            visit,
+        };
+        walk_configs(cwd, home.as_deref(), &mut verified)?;
         Ok(home)
     }
+}
 
-    fn includes(
-        &mut self,
-        path: &Path,
-        stack: &mut BTreeSet<PathBuf>,
-        visit: &mut impl FnMut(&Path, &toml::Value) -> Result<(), String>,
-    ) -> Result<(), String> {
-        if stack.len() >= 32 || !stack.insert(path.to_owned()) {
-            return Err(format!(
-                "Cargo config includes a cycle or too many ancestors at {}",
-                path.display()
-            ));
+/// A look that opens a config only when no link its user can change leads there, and that notes each
+/// place it looked at.
+struct Verified<'a, V> {
+    watched: &'a mut BTreeSet<PathBuf>,
+    visit: V,
+}
+
+impl<V> Look for Verified<'_, V>
+where
+    V: FnMut(&Path, &toml::Value) -> Result<(), String>,
+{
+    fn open(&mut self, path: &Path) -> Result<Option<toml::Value>, String> {
+        self.watched.insert(path.to_owned());
+        if regular(path)? {
+            return document(path);
         }
-        let doc =
-            document(path)?.ok_or_else(|| format!("missing Cargo config {}", path.display()))?;
-        if let Some(items) = doc.get("include") {
-            let items = items.as_array().ok_or_else(|| {
-                format!(
-                    "Cargo config include in {} must be an array",
-                    path.display()
-                )
-            })?;
-            for item in items {
-                let (name, optional) =
-                    entry(item).map_err(|why| format!("Cargo config {}: {why}", path.display()))?;
-                let included = relative(path.parent().expect("absolute config file"), name)?;
-                self.watched.insert(included.clone());
-                if regular(&included)? || !optional {
-                    self.includes(&included, stack, visit)?;
-                }
+        Ok(None)
+    }
+
+    fn included(&self, folder: &Path, name: &str) -> Result<PathBuf, String> {
+        relative(folder, name)
+    }
+
+    fn optional(&self, config: &Path, value: &toml::Value) -> Result<bool, String> {
+        value.as_bool().ok_or_else(|| {
+            let config = config.display();
+            format!("Cargo config {config}: Cargo config include optional must be a bool")
+        })
+    }
+
+    fn take(&mut self, config: &Path, doc: &toml::Value) -> Result<(), String> {
+        (self.visit)(config, doc)
+    }
+
+    fn fault(&self, path: &Path, fault: Fault) -> String {
+        let path = path.display();
+        match fault {
+            Fault::List => format!("Cargo config include in {path} must be an array"),
+            Fault::Missing => format!("missing Cargo config {path}"),
+            Fault::Entry | Fault::Path | Fault::Ending => {
+                format!("Cargo config {path}: a Cargo config include must name a TOML file")
             }
         }
-        stack.remove(path);
-        visit(path, &doc)
     }
 }
 
@@ -126,24 +133,6 @@ fn config_home(
     }))
 }
 
-fn entry(item: &toml::Value) -> Result<(&str, bool), String> {
-    let name = item
-        .as_str()
-        .or_else(|| item.get("path").and_then(toml::Value::as_str))
-        .filter(|name| name.ends_with(".toml"))
-        .ok_or("a Cargo config include must name a TOML file")?;
-    let optional = item
-        .get("optional")
-        .map(|value| {
-            value
-                .as_bool()
-                .ok_or("Cargo config include optional must be a bool")
-        })
-        .transpose()?
-        .unwrap_or(false);
-    Ok((name, optional))
-}
-
 /// What the Cargo configs add to the files that Clippy reads.
 #[derive(Default)]
 pub(super) struct Additions {
@@ -164,24 +153,11 @@ pub(super) fn additions(
         let name = value.to_str().ok_or("CLIPPY_CONF_DIR is not UTF-8")?;
         dirs.extend([relative(cwd, name)?, relative(workspace, name)?]);
     }
-    for config in configs.iter().filter(|path| {
-        ![
-            "Cargo.toml",
-            "Cargo.lock",
-            "rust-toolchain.toml",
-            "rust-toolchain",
-        ]
-        .iter()
-        .any(|name| path.ends_with(name))
-    }) {
+    for config in configs.iter().filter(|path| is_config(path)) {
         let Some(doc) = document(config)? else {
             continue;
         };
-        // Cargo takes a path in a config from the folder that holds its `.cargo`.
-        let base = config
-            .parent()
-            .and_then(Path::parent)
-            .ok_or("Cargo config has no parent")?;
+        let base = config_base(config).ok_or("Cargo config has no parent")?;
         found.overrides.extend(overrides(base, &doc)?);
         let Some(env) = doc.get("env").and_then(|env| env.get("CLIPPY_CONF_DIR")) else {
             continue;
@@ -197,6 +173,14 @@ pub(super) fn additions(
         }
     }
     Ok(found)
+}
+
+/// Whether a watched file is a Cargo config, not a manifest, a lockfile or a toolchain file.
+fn is_config(path: &Path) -> bool {
+    let mut others = ["Cargo.toml", "Cargo.lock"]
+        .into_iter()
+        .chain(toolchain_files::NAMES);
+    !others.any(|name| path.ends_with(name))
 }
 
 /// The manifests of the local packages that a config whose paths start at `base` puts in place of
@@ -219,9 +203,11 @@ mod tests {
     fn nested_cargo_includes_watch_absent_optional_candidates() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let start = root.join("config.toml");
-        let nested = root.join("nested.toml");
-        let optional = root.join("optional.toml");
+        let folder = root.join(".cargo");
+        std::fs::create_dir(&folder).unwrap();
+        let start = folder.join("config.toml");
+        let nested = folder.join("nested.toml");
+        let optional = folder.join("optional.toml");
         std::fs::write(&start, "include = ['nested.toml']\n").unwrap();
         std::fs::write(
             &nested,
@@ -231,18 +217,57 @@ mod tests {
         let mut sources = Sources::default();
         let mut order = Vec::new();
         sources
-            .includes(&start, &mut BTreeSet::new(), &mut |path, _| {
-                order.push(path.to_owned());
-                Ok(())
-            })
+            .collect(
+                root,
+                |_| None,
+                |path, _| {
+                    order.push(path.to_owned());
+                    Ok(())
+                },
+            )
             .unwrap();
-        assert_eq!(sources.watched, BTreeSet::from([nested.clone(), optional]));
-        assert_eq!(order, [nested.clone(), start.clone()]);
+        for path in [&start, &nested, &optional] {
+            assert!(sources.watched.contains(path), "{}", path.display());
+        }
+        assert_eq!(order, [nested.clone(), start]);
         std::fs::write(&nested, "include = ['config.toml']\n").unwrap();
-        assert!(
-            sources
-                .includes(&start, &mut BTreeSet::new(), &mut |_, _| Ok(()))
-                .is_err()
-        );
+        let cycle = sources.collect(root, |_| None, |_, _| Ok(()));
+        assert!(cycle.unwrap_err().contains("a cycle"));
+    }
+
+    /// A fault names the config it is in, or the file that is missing.
+    #[test]
+    fn a_config_that_cannot_be_followed_is_named() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join(".cargo");
+        std::fs::create_dir(&folder).unwrap();
+        let start = folder.join("config.toml");
+        let (shown, gone) = (start.display(), folder.join("gone.toml"));
+        for (include, why) in [
+            (
+                "'a.toml'",
+                format!("Cargo config include in {shown} must be an array"),
+            ),
+            (
+                "[1]",
+                format!("Cargo config {shown}: a Cargo config include must name a TOML file"),
+            ),
+            (
+                "['a.json']",
+                format!("Cargo config {shown}: a Cargo config include must name a TOML file"),
+            ),
+            (
+                "[{ path = 'a.toml', optional = 1 }]",
+                format!("Cargo config {shown}: Cargo config include optional must be a bool"),
+            ),
+            (
+                "['gone.toml']",
+                format!("missing Cargo config {}", gone.display()),
+            ),
+        ] {
+            std::fs::write(&start, format!("include = {include}\n")).unwrap();
+            let read = Sources::default().collect(temp.path(), |_| None, |_, _| Ok(()));
+            assert_eq!(read, Err(why), "{include}");
+        }
     }
 }

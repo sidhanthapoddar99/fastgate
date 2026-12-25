@@ -8,7 +8,7 @@
     {
       "type": "object",
       "properties": {
-        "insights": { "type": "array", "items": { "$ref": "envelope.json#/$defs/insight" } },
+        "insights": { "type": "array", "items": { "$ref": "envelope.json#/$defs/insight" }, "description": "Only in a kept report of fastgate 0.9.0 or older, as `fastgate last` shows it. `fastgate improve` works the suggestions out." },
         "vulnerabilities": { "$ref": "envelope.json#/$defs/packages" },
         "verdict": { "$ref": "#/$defs/verdict" },
         "next_action": { "$ref": "#/$defs/next_action" },
