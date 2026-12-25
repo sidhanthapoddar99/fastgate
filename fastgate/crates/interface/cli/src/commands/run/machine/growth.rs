@@ -6,14 +6,14 @@
 //! starts. On a machine that lends its reserve the run borrows threads in the same way, and gives
 //! them back when another run comes.
 
-use super::{Failure, Place, Reserved, Work, fault, is_rust, owns_grant};
+use super::{Failure, Place, Reserved, Work, fault, growth_limits, is_rust, owns_grant};
 use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn;
 use fastgate_queue::Lease;
 use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
 use fastgate_queue::run_table::Turns;
 use fastgate_schedule::run_table::Allowance;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -57,7 +57,8 @@ impl Reserved {
         };
         let (send, receive) = mpsc::channel();
         let wake = send.clone();
-        let events = self.lease.capacity_events(&self.limits, true, move || {
+        let limits = growth_limits(&self.lease, plan, self.limits);
+        let events = self.lease.capacity_events(&limits, true, move || {
             let _ = wake.send(Told::Capacity);
         });
         // The table opens with the threads the run has now. Without it the target makes its own and
@@ -75,6 +76,7 @@ impl Reserved {
             turns,
             allowance,
             width: self.width,
+            peak: &self.peak_width,
             most,
         };
         let ended = &AtomicBool::new(false);
@@ -114,6 +116,8 @@ struct Grows<'a> {
     allowance: Allowance,
     /// The threads up to which the run starts work now.
     width: u32,
+    /// Records the highest width reached for the final report.
+    peak: &'a AtomicU32,
     /// The most it may get.
     most: u32,
 }
@@ -128,6 +132,7 @@ impl Grows<'_> {
         while more && next(told, ended, LOOKS_AGAIN, || self.over()) {
             let before = self.lease.runner_memory();
             self.width = self.adjusted(&runs);
+            self.peak.fetch_max(self.width, Ordering::AcqRel);
             let memory = self.lease.runner_memory().saturating_sub(before);
             let raised = self.allowance.raised(memory, self.width);
             if memory > 0 && self.turns.raise(raised).is_ok() {

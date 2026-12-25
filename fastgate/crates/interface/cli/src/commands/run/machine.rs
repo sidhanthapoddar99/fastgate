@@ -67,6 +67,8 @@ pub(super) struct Reserved {
     claimed: Option<fastgate_queue::builds::Cache>,
     /// The threads this process may use as it starts.
     width: u32,
+    /// The highest thread width this process reached while growing.
+    peak_width: std::sync::atomic::AtomicU32,
     allowance: Option<Allowance>,
     /// What the machine keeps free, for the threads the run takes while it runs.
     limits: fastgate_schedule::Limits,
@@ -84,14 +86,31 @@ fn is_gate(lease: &Lease) -> bool {
     lease.record().ticket.who.target == crate::commands::gate::TARGET
 }
 
-/// Whether the work of `lease` is its own to size: that of the run `run_id`, or of a rung of a gate
-/// that `plan` lets borrow. Another run inside an enclosing grant leaves that grant alone.
+/// Whether the work of `lease` is its own to size: that of the run `run_id`, or of any rung of a
+/// gate. Another run inside an enclosing grant leaves that grant alone.
 fn owns_grant(lease: &Lease, plan: Option<&crate::frame::WorkerPlan>, run_id: &str) -> bool {
     use crate::frame::WorkerPlan;
     match is_gate(lease) {
-        true => matches!(plan, Some(WorkerPlan::Run { borrows: true, .. })),
+        true => matches!(plan, Some(WorkerPlan::Run { .. })),
         false => lease.run().as_str() == run_id,
     }
+}
+
+/// Whether `plan` lets a run borrow from the reserve on a lending machine: every standalone run
+/// follows the machine setting, and a gate rung borrows only when `plan` allows it.
+fn borrows_grant(lease: &Lease, plan: Option<&crate::frame::WorkerPlan>) -> bool {
+    use crate::frame::WorkerPlan;
+    !is_gate(lease) || matches!(plan, Some(WorkerPlan::Run { borrows: true, .. }))
+}
+
+/// The machine limits for live growth under `lease`: a gate rung with `borrows: false` grows
+/// within the usual budget and borrows nothing from the reserve.
+fn growth_limits(
+    lease: &Lease,
+    plan: Option<&crate::frame::WorkerPlan>,
+    limits: fastgate_schedule::Limits,
+) -> fastgate_schedule::Limits {
+    limits.lending(limits.lends && borrows_grant(lease, plan))
 }
 
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can
@@ -151,6 +170,7 @@ impl Reserved {
             builds,
             claimed: None,
             width,
+            peak_width: width.into(),
             allowance,
             limits,
             gate_run_began_ms,
@@ -175,6 +195,11 @@ impl Reserved {
     /// The threads this process may use as it starts.
     pub(super) fn width(&self) -> u32 {
         self.width
+    }
+
+    /// The highest thread width this process held while running.
+    pub(super) fn peak_width(&self) -> u32 {
+        self.peak_width.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The memory its builds and test processes share, for a worker.

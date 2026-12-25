@@ -128,10 +128,19 @@ impl Plan<'_> {
                 targets(&run, most, self.guard, &mut progress, diags)
             })
         };
-        if job.is_some() {
-            return growing();
+        let (mut report, mut timing, verdicts) = if job.is_some() {
+            growing()?
+        } else {
+            machine.looking((&run.work, self.role.plan()), place, growing)?
+        };
+        if report.width > 0 {
+            let peak = report.width.max(machine.peak_width());
+            report.width = peak;
+            if let Some(row) = &mut timing {
+                row.timing.width = row.timing.width.max(peak);
+            }
         }
-        machine.looking((&run.work, self.role.plan()), place, growing)
+        Ok((report, timing, verdicts))
     }
 
     fn append_results(

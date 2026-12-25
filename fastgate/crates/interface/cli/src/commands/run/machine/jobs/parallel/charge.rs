@@ -20,7 +20,8 @@ pub(super) struct Charge {
 impl Charge {
     pub(super) fn new(driver: &Driver<'_, '_>, send: mpsc::Sender<WorkerEvent>) -> Self {
         let events = if follows_queue(driver) && driver.parallel {
-            driver.lease.capacity_events(driver.limits, true, move || {
+            let limits = driver.growth_limits();
+            driver.lease.capacity_events(&limits, true, move || {
                 let _ = send.send(WorkerEvent::Capacity);
             })
         } else {

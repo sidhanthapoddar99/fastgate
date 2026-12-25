@@ -669,3 +669,185 @@ fn a_standalone_typecheck_grows_in_cores_and_memory() {
     assert_eq!(doc["threads"], 4, "{doc}");
     assert_eq!(doc["memory_bytes"], 16 * (1u64 << 30), "{doc}");
 }
+
+fn rung<'a>(doc: &'a Value, name: &str) -> &'a Value {
+    doc["rungs"]
+        .as_array()
+        .expect("rungs")
+        .iter()
+        .find(|rung| rung["name"] == name)
+        .expect("named rung")
+}
+
+#[test]
+fn a_gate_rung_commands_grow_in_cores_and_memory() {
+    if guard_off() {
+        return;
+    }
+    let mut custom = String::new();
+    for name in NAMES {
+        custom.push_str(&format!(
+            "  {name}: {{ type: check, run: [sh, -c, 'touch {name}-started; while [ ! -e go ]; do sleep 0.02; done'], reads: [] }}\n"
+        ));
+    }
+    custom.push_str("  ok: { type: test, run: ['true'], reads: [] }\n");
+    let api =
+        format!("paths: ['**']\nlint: false\nformat: false\ntypecheck: false\ncustom:\n{custom}");
+    let ignored = "/*-started\n/go\n/peer-*\n";
+    let sample = Sample::with_config(&[
+        ("boundaries/api.yaml", api.as_str()),
+        (".fastignore", ignored),
+    ]);
+    sample.machine("cpu=8 memory=8192MiB");
+    sample.write(".gitignore", ignored);
+    commit(sample.dir.path(), "gate rung commands growth fixture");
+    let root = sample.dir.path();
+
+    let mut peer = hold_threads(&sample, "7", "peer");
+    until("peer holds seven threads", || {
+        peer.assert_alive("peer");
+        root.join("peer-up").exists()
+    });
+
+    let mut gate = Running::new(piped(
+        sample
+            .kept_command()
+            .args(["gate", "--all", "--json"])
+            .envs([COLD, PER_THREAD]),
+    ));
+    until("first check command runs on one thread", || {
+        gate.assert_alive("gate");
+        started_count(root) == 1
+    });
+
+    sample.write("peer-done", "");
+    assert!(peer.wait().status.success());
+
+    until(
+        "check rung grows to run all four commands side by side",
+        || {
+            gate.assert_alive("gate");
+            started_count(root) == 4
+        },
+    );
+    sample.write("go", "");
+
+    let (doc, exit) = document(&gate.wait());
+    assert_eq!(exit, 0, "{doc}");
+    let entries = widths(&doc);
+    let (first_threads, first_memory) = started_width(&entries);
+    assert_eq!(first_threads, 1, "{entries:?}: {doc}");
+    assert!(
+        entries
+            .iter()
+            .any(|&(kind, threads, memory)| kind == "changed"
+                && threads >= 4
+                && memory > first_memory),
+        "expected growth during check rung commands: {entries:?}\n{doc}"
+    );
+    let width = rung(&doc, "check")["details"]["commands"]["width"]
+        .as_u64()
+        .expect("check commands width");
+    assert!(
+        width >= 4,
+        "check rung reported narrow width {width}: {doc}"
+    );
+}
+
+#[test]
+fn queue_and_status_show_a_grown_gates_threads_and_memory() {
+    if guard_off() {
+        return;
+    }
+    let sample = parallel_project("cpu=8 memory=8192MiB");
+    let root = sample.dir.path();
+    let mut peer = hold_threads(&sample, "7", "peer");
+    until("peer holds seven threads", || {
+        peer.assert_alive("peer");
+        root.join("peer-up").exists()
+    });
+
+    let mut gate = Running::new(piped(
+        sample
+            .kept_command()
+            .args(["gate", "--all", "--json"])
+            .envs([COLD, PER_THREAD]),
+    ));
+    until("first target runs on one thread", || {
+        gate.assert_alive("gate");
+        started_count(root) == 1
+    });
+
+    let before = queue_doc(&sample);
+    let gate_row = |doc: &Value| {
+        doc["queue"]["running"]
+            .as_array()
+            .expect("running")
+            .iter()
+            .find(|row| row["target"] == "gate")
+            .expect("gate row")
+            .clone()
+    };
+    let narrow = gate_row(&before);
+    let before_threads = narrow["threads"].as_u64().expect("threads");
+    let before_memory = narrow["memory"].as_u64().expect("memory");
+    assert_eq!(before_threads, 1, "{before}");
+
+    sample.write("peer-done", "");
+    assert!(peer.wait().status.success());
+
+    until("gate grows to run all four targets side by side", || {
+        gate.assert_alive("gate");
+        started_count(root) == 4
+    });
+
+    let after = queue_doc(&sample);
+    let grown = gate_row(&after);
+    let grown_threads = grown["threads"].as_u64().expect("grown threads");
+    let grown_memory = grown["memory"].as_u64().expect("grown memory");
+    assert!(
+        grown_threads >= 4 && grown_memory > before_memory,
+        "queue JSON did not show grown gate: before=({before_threads}, {before_memory}) after={grown}"
+    );
+
+    let text_out = sample
+        .kept_command()
+        .args(["queue"])
+        .output()
+        .expect("queue text runs");
+    assert!(text_out.status.success());
+    let text = String::from_utf8_lossy(&text_out.stdout);
+    assert!(
+        text.contains(&format!("{grown_threads} threads,")),
+        "queue text did not show {grown_threads} threads:\n{text}"
+    );
+
+    let status_out = sample
+        .kept_command()
+        .args(["status", "--machine", "--json"])
+        .output()
+        .expect("status runs");
+    let status = assert_json_exit(&status_out, 0);
+    let status_gate = status["status"]["queue"]["running"]
+        .as_array()
+        .expect("status running")
+        .iter()
+        .find(|row| row["target"].as_str().is_some_and(|t| t.contains("gate")))
+        .expect("gate in status");
+    assert_eq!(status_gate["threads"], grown_threads, "{status}");
+    assert_eq!(status_gate["memory"], grown_memory, "{status}");
+    let share = &status["status"]["share"];
+    assert!(
+        share["threads_granted"].as_u64().unwrap_or(0) >= grown_threads
+            && share["memory_granted"].as_u64().unwrap_or(0) >= grown_memory,
+        "status share did not reflect grown gate: {share}"
+    );
+
+    sample.write("go", "");
+    let (doc, exit) = document(&gate.wait());
+    assert_eq!(exit, 0, "{doc}");
+    let width = rung(&doc, "test")["details"]["width"]
+        .as_u64()
+        .expect("test rung width");
+    assert!(width >= 4, "test rung reported narrow width {width}: {doc}");
+}

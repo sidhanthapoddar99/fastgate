@@ -6,7 +6,7 @@
 //! start ([`Turns::look`]). After a look that measured nothing no such case starts. Where the run's
 //! memory is used up, the same look borrows what that case needs, and gives it back afterwards.
 
-use super::{Failure, Place, Reserved, Work, fault, is_rust, owns_grant};
+use super::{Failure, Place, Reserved, Work, fault, growth_limits, is_rust, owns_grant};
 use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn;
 use fastgate_queue::Lease;
@@ -38,7 +38,8 @@ impl Reserved {
     ) -> T {
         let targets = work.picked.targets.iter().map(String::as_str);
         let turns = || turn::open(place, self.allowance?, self.width).ok();
-        let limits = owns_grant(&self.lease, plan, work.run_id).then_some(&self.limits);
+        let growth = growth_limits(&self.lease, plan, self.limits);
+        let limits = owns_grant(&self.lease, plan, work.run_id).then_some(&growth);
         Looks::new((&self.lease, limits), &work.loaded.config, targets, turns).during(does)
     }
 }
