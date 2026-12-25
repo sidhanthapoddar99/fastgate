@@ -216,7 +216,6 @@ pub fn ctest_warning<'t>(
 /// Recipe-made file opens and listed folders captured from the runtime watch
 /// before `conclude_watch` drops recipe outputs from `observed.stable`.
 #[derive(Debug, Default)]
-#[allow(dead_code)]
 pub(super) struct MadeWatch {
     /// Relative paths (from project root) of recipe-made files opened during the run.
     pub(super) opened: BTreeSet<String>,

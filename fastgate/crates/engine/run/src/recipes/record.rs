@@ -108,9 +108,9 @@ pub(super) struct Open {
 pub(crate) struct Files {
     /// The digest of each one's content, by its path.
     #[serde(with = "texts::digests")]
-    pub(super) each: BTreeMap<String, String>,
+    pub(crate) each: BTreeMap<String, String>,
     /// The digest of their names, sizes and times, unless one is too new to rest on them.
-    pub(super) seen: Option<String>,
+    pub(crate) seen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,7 +126,6 @@ impl Blocks<'_> {
     }
 
     /// What changed in the block's outputs on its last good run, if recorded.
-    #[allow(dead_code)]
     pub(crate) fn last_diff(&self, name: &str, moment: &Moment) -> Option<MadeDiff> {
         self.record(name, moment)
             .and_then(|record| record.last_diff.clone())

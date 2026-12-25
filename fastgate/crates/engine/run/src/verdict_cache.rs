@@ -34,6 +34,7 @@ mod proof;
 mod python;
 mod reach;
 mod recipes;
+mod rerun_cause;
 mod resources;
 pub(crate) use behind::{Behind, checkout, counts_every_file, service_files};
 pub use behind::{
@@ -725,6 +726,7 @@ impl<'a> Run<'a> {
                 self.graph_lacks(&target.name, why);
             }
             self.tell_kept(target, said);
+            self.record_rerun_cause(target);
         }
         let reused = ended_targets
             .iter()
