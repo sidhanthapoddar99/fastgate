@@ -83,7 +83,9 @@ pub(in crate::commands::run) fn after(
     look: impl FnOnce() -> Answered,
     again: impl FnOnce(Answered) -> Result<Outcome, Failure>,
 ) -> Result<Outcome, Failure> {
-    let outcome = after_or(ctx, outcome, targets, look, |answered| again(answered).map(Some))?;
+    let outcome = after_or(ctx, outcome, targets, look, |answered| {
+        again(answered).map(Some)
+    })?;
     Ok(outcome.expect("again always returns Some"))
 }
 

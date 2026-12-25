@@ -82,7 +82,10 @@ fn a_test_file_with_a_name_from_vitests_settings_is_not_lost() {
     let link = project.root().join("node_modules");
     std::os::unix::fs::symlink(packages, link).expect("a link");
     let (report, exit) = project.ask(&["gate", "--all"]);
-    assert!(exit == 1 && report.to_string().contains("b.check.mjs"), "{report:#}");
+    assert!(
+        exit == 1 && report.to_string().contains("b.check.mjs"),
+        "{report:#}"
+    );
 }
 
 #[test]

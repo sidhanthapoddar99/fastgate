@@ -34,7 +34,10 @@ impl RunKind {
     /// by now stays.
     pub fn written(&self, def: &TargetDef, root: &Path) -> Cow<'_, Self> {
         let command = def.command.iter().flat_map(|words| &words.value);
-        let per_file = def.per_file.iter().flat_map(|each| &each.value.command.value);
+        let per_file = def
+            .per_file
+            .iter()
+            .flat_map(|each| &each.value.command.value);
         let words = command.chain(per_file);
         let words = words.chain(def.args.iter().map(|word| &word.value));
         let named: Vec<_> = words.filter(|word| word.contains(ROOT_WORD)).collect();
@@ -45,7 +48,9 @@ impl RunKind {
         let Some(root) = root.to_str() else {
             return Cow::Borrowed(self);
         };
-        let texts = named.into_iter().map(|text| (text.replace(ROOT_WORD, root), text));
+        let texts = named
+            .into_iter()
+            .map(|text| (text.replace(ROOT_WORD, root), text));
         let texts: HashMap<String, &String> = texts.collect();
         let mut kind = self.clone();
         for word in kind.words_mut().into_iter().flatten() {

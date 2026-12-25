@@ -212,10 +212,7 @@ impl Scan {
             }
         }
         let relative = text.starts_with('.');
-        if !found
-            && !relative
-            && (has_slash || ctx.side && !self.packages.named(text).is_empty())
-        {
+        if !found && !relative && (has_slash || ctx.side && !self.packages.named(text).is_empty()) {
             let place = self.packages.resolve(&self.paths, ctx.from, text);
             found = link(place, line, Why::Names, out);
         }

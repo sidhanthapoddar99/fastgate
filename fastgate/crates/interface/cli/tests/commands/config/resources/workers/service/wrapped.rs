@@ -151,9 +151,11 @@ fn a_program_that_is_not_there_is_named_by_check_with_its_line() {
 fn a_missing_path_program_of_a_service_warns_without_a_recipe() {
     starters(|p, state, env| {
         let root = p.dir.path();
-        let services = PLACES
-            .replace("ROOT", state.to_str().unwrap())
-            .replacen("[sh, place.sh, start]", "[./bin/missing, start]", 1);
+        let services = PLACES.replace("ROOT", state.to_str().unwrap()).replacen(
+            "[sh, place.sh, start]",
+            "[./bin/missing, start]",
+            1,
+        );
         common::write(root, ".fastgate/resources/places.yaml", &services);
         let (doc, out) = p.json(&["check", "--json"], env);
         assert!(out.status.success(), "{doc:#}");
@@ -164,10 +166,7 @@ fn a_missing_path_program_of_a_service_warns_without_a_recipe() {
             .filter(|d| d["code"] == "FG6024")
             .collect();
         assert_eq!(told.len(), 1, "{doc:#}");
-        assert!(
-            told[0].to_string().contains("./bin/missing"),
-            "{doc:#}"
-        );
+        assert!(told[0].to_string().contains("./bin/missing"), "{doc:#}");
         // When a recipe writes that path, `check` stays quiet.
         common::write(
             root,

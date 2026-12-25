@@ -54,7 +54,9 @@ fn whole_has_tests(
         group: None,
         ..runner.settings.build.clone()
     };
-    let whole = planned.metadata.picked(ctx, &whole_build, planned.deadline)?;
+    let whole = planned
+        .metadata
+        .picked(ctx, &whole_build, planned.deadline)?;
     let own: BTreeSet<&String> = match &planned.own {
         Some(own) => own.iter().collect(),
         None => BTreeSet::new(),
@@ -79,13 +81,8 @@ fn whole_has_tests(
         packages: others.iter().map(|pkg| pkg.name.clone()).collect(),
         ..whole_build
     };
-    let cargo::BuiltTarget { build, .. } = cargo::build(
-        ctx,
-        &other_build,
-        planned,
-        libdir,
-        runner.funding.as_ref(),
-    )?;
+    let cargo::BuiltTarget { build, .. } =
+        cargo::build(ctx, &other_build, planned, libdir, runner.funding.as_ref())?;
     let cargo::Build::Ready(binaries) = build else {
         return Ok(false);
     };
@@ -118,7 +115,9 @@ fn scan_dir(dir: &Path, check_docs: bool) -> bool {
         let path = entry.path();
         if path.is_dir() {
             let name = entry.file_name();
-            if name != "target" && !name.to_string_lossy().starts_with('.') && scan_dir(&path, check_docs)
+            if name != "target"
+                && !name.to_string_lossy().starts_with('.')
+                && scan_dir(&path, check_docs)
             {
                 return true;
             }
@@ -146,9 +145,7 @@ fn source_has_test(path: &Path, check_docs: bool) -> bool {
         if trimmed.starts_with("//") {
             continue;
         }
-        if trimmed.contains("#[test]")
-            || trimmed.contains("::test]")
-            || trimmed.contains("::test(")
+        if trimmed.contains("#[test]") || trimmed.contains("::test]") || trimmed.contains("::test(")
         {
             return true;
         }

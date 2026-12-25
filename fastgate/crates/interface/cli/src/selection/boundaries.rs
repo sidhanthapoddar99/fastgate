@@ -76,7 +76,13 @@ pub(crate) fn warnings_with_look<R: Borrow<Repo>>(
             None => Default::default(),
         };
         let names = (tracked.unwrap_or(&listed), &new[..]);
-        notes.extend(inventory(loaded, names, &owners, (includes, check_unowned), look)?);
+        notes.extend(inventory(
+            loaded,
+            names,
+            &owners,
+            (includes, check_unowned),
+            look,
+        )?);
     }
     Ok(notes)
 }

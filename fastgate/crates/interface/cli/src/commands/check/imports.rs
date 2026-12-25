@@ -55,7 +55,9 @@ pub(super) fn warnings(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
         let routes = Routes::new(&loaded.compiled);
         return by_lang
             .into_iter()
-            .flat_map(|(language, groups)| of(loaded, language, &groups, (tracked, &owners, &routes)))
+            .flat_map(|(language, groups)| {
+                of(loaded, language, &groups, (tracked, &owners, &routes))
+            })
             .collect();
     }
     std::thread::scope(|scope| {

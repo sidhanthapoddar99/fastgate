@@ -8,12 +8,7 @@ use std::sync::{Condvar, Mutex};
 const CHUNK: usize = 8;
 
 /// Scans reachable nodes in level-by-level waves, reusing one worker pool when bytes are preloaded.
-pub(super) fn follow(
-    scan: &Scan,
-    sources: &Sources<'_>,
-    starts: Vec<usize>,
-    graph: &mut Graph,
-) {
+pub(super) fn follow(scan: &Scan, sources: &Sources<'_>, starts: Vec<usize>, graph: &mut Graph) {
     let mut seen = HashSet::new();
     let starts: Vec<usize> = starts.into_iter().filter(|at| seen.insert(*at)).collect();
     let mut outputs = HashMap::new();
@@ -109,7 +104,15 @@ fn run(
                     .map(|&at| scan.look_preloaded(files, tests, at))
                     .collect()
             } else {
-                dispatch(scan, files, tests, frontier.clone(), &shared, &work_cv, &done_cv)
+                dispatch(
+                    scan,
+                    files,
+                    tests,
+                    frontier.clone(),
+                    &shared,
+                    &work_cv,
+                    &done_cv,
+                )
             };
             frontier = apply(frontier, results);
         }

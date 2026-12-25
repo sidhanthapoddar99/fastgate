@@ -33,12 +33,27 @@ pub fn check_scripts_in(loaded: &Loaded, look: &Look) -> Vec<Diagnostic> {
         });
         items.push((who, slot));
     };
-    for (name, block) in loaded.config.recipes.blocks.iter().filter(|(_, b)| !b.has_reads) {
+    for (name, block) in loaded
+        .config
+        .recipes
+        .blocks
+        .iter()
+        .filter(|(_, b)| !b.has_reads)
+    {
         let folder = loaded.root.join(&block.root);
-        let cmds = block.run.iter().map(|words| (folder.clone(), words.clone())).collect();
+        let cmds = block
+            .run
+            .iter()
+            .map(|words| (folder.clone(), words.clone()))
+            .collect();
         push(format!("the recipe `{name}`"), cmds);
     }
-    for (name, _) in loaded.project.resource.iter().filter(|(_, at)| !at.value.says_reads()) {
+    for (name, _) in loaded
+        .project
+        .resource
+        .iter()
+        .filter(|(_, at)| !at.value.says_reads())
+    {
         push(service(loaded, name), of_resource(loaded, name));
     }
     if unique.is_empty() {

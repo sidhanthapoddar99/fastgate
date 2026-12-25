@@ -68,7 +68,11 @@ fn a_changed_value_ends_the_passes_of_the_checks_that_use_it_and_of_no_other() {
     let sample = project();
     assert_eq!(ran(&sample).0, ["front.ui", "side.ui"]);
     assert!(ran(&sample).0.is_empty(), "nothing changed");
-    let (front, side, both) = (&["front.ui"][..], &["side.ui"][..], &["front.ui", "side.ui"][..]);
+    let (front, side, both) = (
+        &["front.ui"][..],
+        &["side.ui"][..],
+        &["front.ui", "side.ui"][..],
+    );
     for (file, old, new, expected) in [
         (MAIN, "checks", "# a word\nchecks", &[][..]),
         (MAIN, "checks", "merge: { into: next }\nchecks", &[]),
@@ -85,13 +89,23 @@ fn a_changed_value_ends_the_passes_of_the_checks_that_use_it_and_of_no_other() {
         (FRONT, "paths", "reuse: false\npaths", front),
         (FRONT, "cat,", "cat, -u,", front),
         (FRONT, "reads: []", "reads: [], env: { B: two }", front),
-        (FRONT, "reads: []", "reads: [], request: { PORT: port }", front),
+        (
+            FRONT,
+            "reads: []",
+            "reads: [], request: { PORT: port }",
+            front,
+        ),
         (FRONT, "reads: []", "reads: [], wrap: [env]", front),
         (FRONT, "reads: []", "reads: [], looks: [web/new]", front),
         (FRONT, "reads: []", "reads: [], writes: [web/made]", front),
         (FRONT, "web/input]", "input], root: web", front),
         // The same words in another way, the order alone, and which passes count.
-        (FRONT, "web/input]", "\"{file}\"], args: { file: web/input }", &[]),
+        (
+            FRONT,
+            "web/input]",
+            "\"{file}\"], args: { file: web/input }",
+            &[],
+        ),
         (FRONT, "reads: []", "reads: [], after: [side.ui]", &[]),
         (FRONT, "reads: []", "reads: [], reuse: whole", &[]),
         (BASE, "base/**", "base/**, more/**", front),
@@ -110,7 +124,10 @@ fn a_changed_value_ends_the_passes_of_the_checks_that_use_it_and_of_no_other() {
 fn an_edit_that_is_not_committed_holds_back_the_passes_of_its_own_boundary_alone() {
     let sample = project();
     ran(&sample);
-    sample.write(SIDE, &edited(SIDE, "paths", "description: The side.\npaths"));
+    sample.write(
+        SIDE,
+        &edited(SIDE, "paths", "description: The side.\npaths"),
+    );
     let (names, doc) = ran(&sample);
     assert_eq!(names, ["side.ui"], "{doc}");
     let said = doc.to_string();
@@ -135,7 +152,10 @@ fn a_config_file_that_git_ignores_is_named_and_one_for_this_checkout_alone_is_no
     let hidden = all.iter().filter(|one| one["code"] == "FG2059");
     let said: Vec<String> = hidden.map(ToString::to_string).collect();
     assert_eq!(said.len(), 2, "{doc}");
-    for file in [".fastgate/scripts/build", ".fastgate/boundaries/hidden.yaml"] {
+    for file in [
+        ".fastgate/scripts/build",
+        ".fastgate/boundaries/hidden.yaml",
+    ] {
         assert!(said.iter().any(|text| text.contains(file)), "{file}: {doc}");
     }
 }

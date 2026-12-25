@@ -49,7 +49,13 @@ fn changed_source_requires_native_coverage() {
         let diagnostics = rung["details"]["diagnostics"].as_array().unwrap();
         let named = |file: &str| {
             let mut faults = diagnostics.iter().filter(|d| d["code"] == "FG9016");
-            faults.any(|d| d["notes"].as_array().unwrap().iter().any(|note| note == file))
+            faults.any(|d| {
+                d["notes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|note| note == file)
+            })
         };
         assert!(files.into_iter().all(named), "{rung}");
     }

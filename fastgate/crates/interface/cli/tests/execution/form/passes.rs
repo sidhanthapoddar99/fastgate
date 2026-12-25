@@ -84,15 +84,26 @@ fn a_changed_line_runs_every_test_that_no_pass_answers() {
         ("{ unit: { wrap: [env] } }", both),
         ("{ unit: { flags: [--test] } }", both),
         ("{ unit: { reads: [data/a] } }", both),
-        ("{ unit: { reads: [data/a], after: [data.look], limit: 9m, reuse: whole } }", &[]),
+        (
+            "{ unit: { reads: [data/a], after: [data.look], limit: 9m, reuse: whole } }",
+            &[],
+        ),
         ("{ unit: { reuse: false } }", both),
         ("{ other: {} }", both),
         ("{ unit: {} }", &[]),
     ] {
         project.write(APP, &boundary(tests));
         project.commit(tests);
-        let name = if tests.contains("other") { "app.other" } else { "app.unit" };
-        assert_eq!(ran(&project, &["run", name], tests), set(expected), "{tests}");
+        let name = if tests.contains("other") {
+            "app.other"
+        } else {
+            "app.unit"
+        };
+        assert_eq!(
+            ran(&project, &["run", name], tests),
+            set(expected),
+            "{tests}"
+        );
     }
     // Without the group nothing is left to run, and with it the passes are still there.
     project.write(APP, &boundary("false"));
@@ -132,12 +143,26 @@ fn the_files_of_the_home_count_by_their_values_alone() {
         ("the same text", main, reserve.to_owned(), &[][..]),
         ("the same text", rust, folder("one"), &[]),
         ("a comment", main, format!("# a word\n{reserve}"), &[]),
-        ("a comment", rust, format!("# a word\n{}", folder("one")), &[]),
-        ("a limit", main, format!("{reserve}checks: {{ limit: 9m }}\n"), &[]),
+        (
+            "a comment",
+            rust,
+            format!("# a word\n{}", folder("one")),
+            &[],
+        ),
+        (
+            "a limit",
+            main,
+            format!("{reserve}checks: {{ limit: 9m }}\n"),
+            &[],
+        ),
         ("a build folder", rust, folder("two"), &["one", "two"]),
     ] {
         write(file, &text);
-        assert_eq!(ran(&project, &words, what), set(expected), "{what} in {file}");
+        assert_eq!(
+            ran(&project, &words, what),
+            set(expected),
+            "{what} in {file}"
+        );
     }
 }
 

@@ -84,7 +84,11 @@ impl Part {
         let own = own.strip_prefix("tsconfig").unwrap_or(own);
         let own = own.trim_matches(['.', '-']);
         let at = folder(file);
-        let below = if within(at, code) { &at[code.len()..] } else { at };
+        let below = if within(at, code) {
+            &at[code.len()..]
+        } else {
+            at
+        };
         Self {
             of_code: word_of(&format!("{below}/{own}"), ""),
             of_root: word_of(own, ""),

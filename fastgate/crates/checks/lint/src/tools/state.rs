@@ -19,7 +19,9 @@ pub(crate) enum State {
     Mypy(mypy_cache::Held),
     Bun(bun_state::State),
     /// tsc's, which goes away with the run.
-    Tsc { _folder: bun_state::Throwaway },
+    Tsc {
+        _folder: bun_state::Throwaway,
+    },
 }
 
 /// Puts the state words in `argv` and holds the state for this run. mypy's is taken only for a

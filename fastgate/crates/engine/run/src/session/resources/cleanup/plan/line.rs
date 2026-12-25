@@ -204,7 +204,13 @@ pub fn check_programs(loaded: &Loaded) -> Vec<Diagnostic> {
     let made = loaded.config.recipes.made_all();
     let (mut told, mut warnings) = (BTreeSet::new(), Vec::new());
     for resource in loaded.project.resource.values() {
-        check_service(loaded, &resource.value, |p| made.holds(p), &mut told, &mut warnings);
+        check_service(
+            loaded,
+            &resource.value,
+            |p| made.holds(p),
+            &mut told,
+            &mut warnings,
+        );
     }
     warnings
 }
@@ -247,7 +253,8 @@ fn check_service(
             .filter(|w| w.contains('/'));
         for raw in std::iter::once(&line.run.value[0]).chain(wrapped) {
             let name = service.filled(&root_text, raw);
-            if let Err(why) = check_one(&loaded.root, search.as_ref(), &name, may_be_built, &is_made)
+            if let Err(why) =
+                check_one(&loaded.root, search.as_ref(), &name, may_be_built, &is_made)
                 && told.insert((service.name.clone(), name))
             {
                 let why = format!("the service `{}` can't start here: {why}", service.name);

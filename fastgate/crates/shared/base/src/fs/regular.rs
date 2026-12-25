@@ -63,7 +63,10 @@ pub fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>, Refused> {
     if len > max as u64 {
         return Err(Refused::TooLong);
     }
-    let cap = usize::try_from(len).unwrap_or(max).min(max).saturating_add(1);
+    let cap = usize::try_from(len)
+        .unwrap_or(max)
+        .min(max)
+        .saturating_add(1);
     read_from_sized(file, max, cap).map(Some)
 }
 

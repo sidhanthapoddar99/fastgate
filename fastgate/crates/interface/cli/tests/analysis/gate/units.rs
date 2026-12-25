@@ -62,10 +62,7 @@ fn a_gate_without_units_cannot_pass_and_names_the_missing_rungs() {
                 .contains("`gate: { without: ["),
             "{said}"
         );
-        assert!(
-            !said["cause"].as_str().unwrap().contains(" unit"),
-            "{said}"
-        );
+        assert!(!said["cause"].as_str().unwrap().contains(" unit"), "{said}");
     }
 
     // The tests still decide when they fail.

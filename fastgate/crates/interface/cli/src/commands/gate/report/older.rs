@@ -37,9 +37,12 @@ impl Row {
             ));
         }
         if let Some(more) = found.len().checked_sub(NAMED).filter(|more| *more > 0) {
-            self.text.push_str(&format!("  and {more} more older failures\n"));
+            self.text
+                .push_str(&format!("  and {more} more older failures\n"));
         }
-        let listed = found.iter().map(|(name, since_ms)| json!({"name": name, "since_ms": since_ms}));
+        let listed = found
+            .iter()
+            .map(|(name, since_ms)| json!({"name": name, "since_ms": since_ms}));
         details["older_failures"] = listed.collect();
         self
     }

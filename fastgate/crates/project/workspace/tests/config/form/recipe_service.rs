@@ -13,7 +13,10 @@ fn recipe_and_service_touching_same_file_is_an_error_at_load() {
     // Recipe writes and service writes overlap.
     let both_write = Project::new(&[
         (API, "paths: [api/**]\n"),
-        (GEN, "run: [[make]]\nreads: [src/**]\nwrites: [out/schema.sql]\n"),
+        (
+            GEN,
+            "run: [[make]]\nreads: [src/**]\nwrites: [out/schema.sql]\n",
+        ),
         (
             DB,
             "services:\n  pg:\n    run: [[serve]]\n    reads: []\n    writes: [out/schema.sql]\n",
@@ -31,7 +34,10 @@ fn recipe_and_service_touching_same_file_is_an_error_at_load() {
     // Recipe reads what a service writes.
     let recipe_reads_service_writes = Project::new(&[
         (API, "paths: [api/**]\n"),
-        (GEN, "run: [[make]]\nreads: [state/port.txt]\nwrites: [out/a.txt]\n"),
+        (
+            GEN,
+            "run: [[make]]\nreads: [state/port.txt]\nwrites: [out/a.txt]\n",
+        ),
         (
             DB,
             "services:\n  pg:\n    run: [[serve]]\n    reads: []\n    writes: [state/**]\n",
@@ -74,9 +80,7 @@ services:
     let faults = direct.faults();
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(
-        faults[0].contains("api.t")
-            && faults[0].contains("db.base")
-            && faults[0].contains("gen"),
+        faults[0].contains("api.t") && faults[0].contains("db.base") && faults[0].contains("gen"),
         "{faults:?}"
     );
 
@@ -92,9 +96,7 @@ services:
     let faults = transitive.faults();
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(
-        faults[0].contains("api.t")
-            && faults[0].contains("db.base")
-            && faults[0].contains("gen"),
+        faults[0].contains("api.t") && faults[0].contains("db.base") && faults[0].contains("gen"),
         "{faults:?}"
     );
 

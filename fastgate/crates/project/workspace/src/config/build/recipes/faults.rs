@@ -84,7 +84,11 @@ pub(super) fn waits(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
 /// Blocks that wait for each other in a circle can never start.
 pub(super) fn circle(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     let names = file.recipe.keys().map(String::as_str);
-    let waits = |name: &str| file.recipe.get(name).map_or(&[][..], |at| &at.value.depends_on);
+    let waits = |name: &str| {
+        file.recipe
+            .get(name)
+            .map_or(&[][..], |at| &at.value.depends_on)
+    };
     if let Some((circle, at)) = find(names, waits) {
         let why = format!("these blocks wait for each other: {circle}");
         faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));
@@ -204,7 +208,11 @@ fn check_service_block(
         faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));
     }
     let br_placed = placed(
-        file.recipe[block_name].value.reads.as_deref().unwrap_or_default(),
+        file.recipe[block_name]
+            .value
+            .reads
+            .as_deref()
+            .unwrap_or_default(),
         &block.reads,
     );
     let reads_written = br_placed

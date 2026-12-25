@@ -243,10 +243,7 @@ fn a_gate_is_silent_where_a_command_of_the_project_does_the_check() {
     let sample = project(&[(WEB, &web(no_fmt))]);
     sample.write("web/src/a.ts", "export const a = 2;\n");
     let text = said(&sample, &["gate"]);
-    assert!(
-        text.contains(&format!("{LINE}format of web\n")),
-        "{text}"
-    );
+    assert!(text.contains(&format!("{LINE}format of web\n")), "{text}");
 }
 
 /// The second boundary only starts the browser tests, and says nothing of a lint.

@@ -29,7 +29,10 @@ pub struct Look {
 impl Look {
     pub(super) fn new(loaded: &Loaded, checkout: Box<dyn Checkout>) -> Self {
         let whole = canonical(&loaded.root);
-        let below = whole.strip_prefix(checkout.root()).unwrap_or(&whole).to_owned();
+        let below = whole
+            .strip_prefix(checkout.root())
+            .unwrap_or(&whole)
+            .to_owned();
         Self {
             project: (loaded.root.clone(), whole, below),
             checkout,

@@ -37,7 +37,11 @@ impl Facts<'_> {
                 Some(project) if !project.own => self.behind(file, project),
                 _ => Vec::new(),
             };
-            let these = if behind.is_empty() { vec![file.clone()] } else { behind };
+            let these = if behind.is_empty() {
+                vec![file.clone()]
+            } else {
+                behind
+            };
             for file in these {
                 if !found.contains(&file) {
                     found.push(file);

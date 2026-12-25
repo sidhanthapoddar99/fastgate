@@ -312,7 +312,9 @@ pub(in crate::commands::native_check) fn check(
         }
     }
     // This comes before the files are known to have held still, because a failure counts all the same.
-    let failed = fresh.iter().filter(|unit| retained.status(unit) != Status::Passed);
+    let failed = fresh
+        .iter()
+        .filter(|unit| retained.status(unit) != Status::Passed);
     ends::keep((loaded, pick), scope, failed.map(|unit| (unit, false)));
     let red = |unit: &&UnitResult| retained.checked(unit).status != TargetStatus::Passed;
     let red: BTreeSet<_> = fresh.iter().filter(red).map(UnitResult::name).collect();

@@ -150,7 +150,10 @@ pub(crate) fn resolve_name(asked: &str, known: &[String]) -> fastgate_diag::Resu
             .boxed());
         }
     }
-    let mut d = Diagnostic::error(&code::UNKNOWN_TARGET, format!("no check is named `{asked}`"));
+    let mut d = Diagnostic::error(
+        &code::UNKNOWN_TARGET,
+        format!("no check is named `{asked}`"),
+    );
     if let Some(close) = crate::frame::suggest::closest(asked, known) {
         d = d.note(format!("closest: {close}"));
     } else if known.len() <= MOST_NAMED {
@@ -180,7 +183,10 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
     // A name given twice runs once: two runs of one target in one run would share its log and
     // its row in the history.
     let mut seen = std::collections::BTreeSet::new();
-    let targets: Vec<String> = resolved.into_iter().filter(|n| seen.insert(n.clone())).collect();
+    let targets: Vec<String> = resolved
+        .into_iter()
+        .filter(|n| seen.insert(n.clone()))
+        .collect();
     Ok(Picked {
         header: match targets.len() {
             1 => "1 named check".to_owned(),

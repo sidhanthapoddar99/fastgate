@@ -292,14 +292,23 @@ pub(in crate::commands) fn covers_targets(
         return Ok(true);
     }
     let grant = super::Grant::new(loaded, home, project, Some((lease, databases)));
-    if !budget.covered_by(loaded, project, lease, fastgate_run::session::ResourceGrant::memory(&grant))? {
+    if !budget.covered_by(
+        loaded,
+        project,
+        lease,
+        fastgate_run::session::ResourceGrant::memory(&grant),
+    )? {
         return Ok(false);
     }
     if let Some(pool) = pool {
         let Some(db) = databases else {
             return Ok(false);
         };
-        if !pool.groups.iter().all(|g| db.copies.contains_key(&g.target)) {
+        if !pool
+            .groups
+            .iter()
+            .all(|g| db.copies.contains_key(&g.target))
+        {
             return Ok(false);
         }
     }

@@ -51,7 +51,11 @@ pub(crate) fn of(facts: &Facts<'_>, at: &At<'_>, runner: Runner) -> Files {
         runner,
         cwd: &at.folder().value,
         globs: Globs::new(written.iter().map(|glob| glob.value.as_str())),
-        tests: Globs::new(own.iter().map(|glob| glob.value.as_str()).filter(|glob| says(glob))),
+        tests: Globs::new(
+            own.iter()
+                .map(|glob| glob.value.as_str())
+                .filter(|glob| says(glob)),
+        ),
         written,
     };
     // A list of folders stays a list of folders, so a new file in one of them changes no command.

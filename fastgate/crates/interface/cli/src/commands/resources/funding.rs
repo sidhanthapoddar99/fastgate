@@ -391,7 +391,10 @@ impl Budget {
                 return Ok(false);
             };
             if let Some(slot) = slot
-                && ask.slots.get(&pool(name, &id)).is_none_or(|g| g.count < slot.count)
+                && ask
+                    .slots
+                    .get(&pool(name, &id))
+                    .is_none_or(|g| g.count < slot.count)
             {
                 return Ok(false);
             }

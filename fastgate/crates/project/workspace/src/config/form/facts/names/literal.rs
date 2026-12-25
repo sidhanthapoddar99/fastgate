@@ -62,18 +62,25 @@ fn words(tokens: &[Token]) -> Option<Vec<String>> {
         [Token::Mark('['), rest @ ..] => {
             let end = rest.iter().position(|token| *token == Token::Mark(']'))?;
             let items = rest[..end].split(|token| *token == Token::Mark(','));
-            let items = items.filter(|item| !item.is_empty()).map(|item| match item {
-                [Token::Text(one)] => Some(Some(one.clone())),
-                // The tool's own list, and the usual names count anyway.
-                [Token::Mark('.'), .., Token::Word(last)] if is_default(item, last) => Some(None),
-                _ => None,
-            });
+            let items = items
+                .filter(|item| !item.is_empty())
+                .map(|item| match item {
+                    [Token::Text(one)] => Some(Some(one.clone())),
+                    // The tool's own list, and the usual names count anyway.
+                    [Token::Mark('.'), .., Token::Word(last)] if is_default(item, last) => {
+                        Some(None)
+                    }
+                    _ => None,
+                });
             let items: Option<Vec<_>> = items.collect();
             (items?.into_iter().flatten().collect(), &rest[end + 1..])
         }
         _ => return None,
     };
-    let done = matches!(rest.first(), None | Some(Token::Mark(',' | '}' | ';' | ')')));
+    let done = matches!(
+        rest.first(),
+        None | Some(Token::Mark(',' | '}' | ';' | ')'))
+    );
     done.then_some(words)
 }
 
@@ -156,7 +163,11 @@ fn quoted(text: &str, end: char) -> (Token, &str) {
         match one {
             '\\' => made.extend(chars.next().map(|(_, one)| one)),
             _ if one == end => {
-                let token = if whole { Token::Text(made) } else { Token::Other };
+                let token = if whole {
+                    Token::Text(made)
+                } else {
+                    Token::Other
+                };
                 return (token, &text[at + end.len_utf8()..]);
             }
             _ => {

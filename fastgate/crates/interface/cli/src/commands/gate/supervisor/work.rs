@@ -251,14 +251,22 @@ impl Work<'_, '_> {
 
     /// The row of the check rung, selected from the tree as this rung finds it, which is the tree
     /// the worker selected from while no process ran since and no file moved.
-    fn check_rung(&self, ladder: &mut Ladder<'_, '_>, start: Instant) -> Result<Option<Row>, Failure> {
+    fn check_rung(
+        &self,
+        ladder: &mut Ladder<'_, '_>,
+        start: Instant,
+    ) -> Result<Option<Row>, Failure> {
         ladder.stage = Some(Stage::Check);
         if self.inputs.mark.quiet() && ladder.ground.still() {
             return self.check_row(ladder, self.inputs, start);
         }
         match self.inputs.current(self.args, self.mode) {
             Ok(current) => self.check_row(ladder, &current, start),
-            Err(failure) => Ok(Some(Row::outcome(Step::Check, Err(failure), start.elapsed()))),
+            Err(failure) => Ok(Some(Row::outcome(
+                Step::Check,
+                Err(failure),
+                start.elapsed(),
+            ))),
         }
     }
 

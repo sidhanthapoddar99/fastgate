@@ -4,9 +4,9 @@
 //! would never be tested.
 
 use fastgate_workspace::config::de::Sourced;
+use fastgate_workspace::config::load::load_given;
 use fastgate_workspace::config::project::BoundaryDef;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, load};
-use fastgate_workspace::config::load::load_given;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -240,8 +240,7 @@ fn the_new_form_asks_for_the_same_checks() {
         met.insert(now);
     }
     assert_eq!(met, new.project.target.keys().cloned().collect());
-    let boundaries = |config: &Loaded| -> BTreeSet<String> {
-        config.project.boundary.keys().cloned().collect()
-    };
+    let boundaries =
+        |config: &Loaded| -> BTreeSet<String> { config.project.boundary.keys().cloned().collect() };
     assert_eq!(boundaries(&old), boundaries(&new));
 }

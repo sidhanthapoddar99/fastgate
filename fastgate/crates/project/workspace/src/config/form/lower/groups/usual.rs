@@ -113,7 +113,9 @@ pub(crate) fn settle(model: &mut Model<'_>, silent: &[Silent<'_>]) {
                 let Some(test) = left.cloned() else {
                     continue;
                 };
-                let root = others.iter().find(|other| Some(other.value.as_str()) == *root);
+                let root = others
+                    .iter()
+                    .find(|other| Some(other.value.as_str()) == *root);
                 match root {
                     // pytest is the only tool of Python. For any other language it would be a guess.
                     Some(root) if one.language.value == Language::Python => known.push(root),
@@ -177,9 +179,17 @@ impl<'a> Silent<'a> {
         if language == Language::Rust && !known.is_empty() {
             return open;
         }
-        for base in lane.globs.bases.iter().filter(|base| !within_known(&base.path)) {
+        for base in lane
+            .globs
+            .bases
+            .iter()
+            .filter(|base| !within_known(&base.path))
+        {
             model.facts.each_file(base, &mut |path| {
-                if model.facts.shows_test(language, path) && !within_known(path) && lane.globs.holds(path) {
+                if model.facts.shows_test(language, path)
+                    && !within_known(path)
+                    && lane.globs.holds(path)
+                {
                     let root = project_of(&lane.roots, path).map(|root| root.value.as_str());
                     open.entry(root).or_default().push(path.to_owned());
                 }
@@ -215,7 +225,11 @@ impl<'a> Silent<'a> {
     }
 
     fn roots(&self) -> String {
-        let roots = self.lane.roots.iter().map(|root| format!("`{}`", root.value));
+        let roots = self
+            .lane
+            .roots
+            .iter()
+            .map(|root| format!("`{}`", root.value));
         roots.collect::<Vec<_>>().join(", ")
     }
 }

@@ -67,7 +67,10 @@ fn follow_all(
     }
     let threads = own_or_one().min(FOLLOWERS).min(unique.len());
     let followed = ordered(unique, threads, |(cmds, env)| look.follow_cached(cmds, env));
-    followed.into_iter().map(Option::unwrap_or_default).collect()
+    followed
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect()
 }
 
 impl Run<'_> {

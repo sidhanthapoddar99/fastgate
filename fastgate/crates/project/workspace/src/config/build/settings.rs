@@ -247,14 +247,21 @@ pub(crate) fn collect_all_sources(
     let mut out = BTreeMap::new();
     for name in runs.keys() {
         if let Some(target) = project.target.get(name) {
-            out.insert(name.clone(), collect_sources(&resolver, name, &target.value));
+            out.insert(
+                name.clone(),
+                collect_sources(&resolver, name, &target.value),
+            );
         }
     }
     out
 }
 
 /// The winning place of each setting a run's report names. The parts runner has none.
-fn collect_sources(resolver: &Resolver<'_>, name: &str, def: &TargetDef) -> BTreeMap<String, Place> {
+fn collect_sources(
+    resolver: &Resolver<'_>,
+    name: &str,
+    def: &TargetDef,
+) -> BTreeMap<String, Place> {
     let mut sources = BTreeMap::new();
     if def.runner == Runner::Parts {
         return sources;

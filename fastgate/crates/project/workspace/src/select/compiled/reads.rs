@@ -69,9 +69,7 @@ impl ReadsIndex {
                 .targets
                 .iter()
                 .zip(&self.fallback)
-                .filter_map(|((name, _), set)| {
-                    set.first_covering(path).map(|p| (name.as_str(), p))
-                })
+                .filter_map(|((name, _), set)| set.first_covering(path).map(|p| (name.as_str(), p)))
                 .collect();
         };
         let mut best: Vec<(usize, usize)> = Vec::new();

@@ -4,8 +4,8 @@
 mod after;
 pub mod amount;
 pub mod check;
-mod circle;
 pub(in crate::config) mod checks;
+mod circle;
 pub mod duration;
 pub mod gate;
 pub mod graph;

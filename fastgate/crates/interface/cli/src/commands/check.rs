@@ -121,7 +121,12 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     Ok(report(&summary(&loaded), &versions(&loaded), told, &hints))
 }
 
-type CheckPasses = (Vec<Diagnostic>, Vec<Diagnostic>, Vec<Diagnostic>, Vec<String>);
+type CheckPasses = (
+    Vec<Diagnostic>,
+    Vec<Diagnostic>,
+    Vec<Diagnostic>,
+    Vec<String>,
+);
 
 /// Runs the independent read-only check passes in parallel once tracked files are listed,
 /// keeping every diagnostic group in its exact order.
@@ -157,8 +162,14 @@ fn check_passes(loaded: &fastgate_workspace::config::Loaded) -> Result<CheckPass
         rest.extend(old_files::warning(loaded));
         let script_notes = scripts.join().unwrap_or_default();
         let tree_notes = tree.join().unwrap_or_default();
-        let (rest_notes, hints) =
-            all_findings(loaded, rest, tree_notes, &tracked, look_ref, Some(script_notes));
+        let (rest_notes, hints) = all_findings(
+            loaded,
+            rest,
+            tree_notes,
+            &tracked,
+            look_ref,
+            Some(script_notes),
+        );
         let import_notes = imports.join().unwrap_or_default();
         Ok((around, import_notes, rest_notes, hints))
     })
@@ -221,8 +232,14 @@ fn check_loaded(
     tracked: &[String],
 ) -> Outcome {
     let shared_look = fastgate_run::verdict_cache::look_names(loaded).ok();
-    let (diagnostics, hints) =
-        all_findings(loaded, diagnostics, tree, tracked, shared_look.as_ref(), None);
+    let (diagnostics, hints) = all_findings(
+        loaded,
+        diagnostics,
+        tree,
+        tracked,
+        shared_look.as_ref(),
+        None,
+    );
     report(&summary(loaded), &versions(loaded), diagnostics, &hints)
 }
 
@@ -237,8 +254,14 @@ fn all_findings(
 ) -> (Vec<Diagnostic>, Vec<String>) {
     let found = fastgate_workspace::init::scan(&loaded.root, tracked);
     let uncovered = fastgate_workspace::init::uncovered(&found, loaded);
-    let (diagnostics, mut hints) =
-        findings_with_look(loaded, diagnostics, tree, tracked, look, precomputed_scripts);
+    let (diagnostics, mut hints) = findings_with_look(
+        loaded,
+        diagnostics,
+        tree,
+        tracked,
+        look,
+        precomputed_scripts,
+    );
     hints.extend(uncovered);
     (diagnostics, hints)
 }
@@ -272,7 +295,14 @@ pub(super) fn findings(
     tracked: &[String],
 ) -> (Vec<Diagnostic>, Vec<String>) {
     let shared_look = fastgate_run::verdict_cache::look_names(loaded).ok();
-    findings_with_look(loaded, diagnostics, tree, tracked, shared_look.as_ref(), None)
+    findings_with_look(
+        loaded,
+        diagnostics,
+        tree,
+        tracked,
+        shared_look.as_ref(),
+        None,
+    )
 }
 
 fn findings_with_look(

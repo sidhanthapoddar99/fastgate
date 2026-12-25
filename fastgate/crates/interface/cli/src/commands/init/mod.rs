@@ -173,7 +173,10 @@ fn missing_cargo_locks(root: &Path, found: &init::Found) -> Vec<String> {
         if dir.is_empty() {
             cmds.push("cargo generate-lockfile".to_owned());
         } else {
-            cmds.push(format!("cargo generate-lockfile --manifest-path {}", part.source));
+            cmds.push(format!(
+                "cargo generate-lockfile --manifest-path {}",
+                part.source
+            ));
         }
     }
     cmds

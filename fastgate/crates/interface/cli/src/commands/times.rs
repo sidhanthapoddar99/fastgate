@@ -68,7 +68,11 @@ fn command() -> Command {
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
     let target = match m.get_one::<String>("target") {
-        Some(t) => Some(runview::named(&loaded, std::slice::from_ref(t))?.targets.remove(0)),
+        Some(t) => Some(
+            runview::named(&loaded, std::slice::from_ref(t))?
+                .targets
+                .remove(0),
+        ),
         None => None,
     };
     let n = m.get_one::<usize>("slowest").copied().unwrap_or(20);

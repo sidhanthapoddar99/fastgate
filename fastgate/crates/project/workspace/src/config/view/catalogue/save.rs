@@ -74,7 +74,10 @@ pub fn unset(options: &LoadOptions, keys: &[String]) -> Result<Vec<PathBuf>, Str
         }
     }
     texts.retain(|(_, old, new)| old != new);
-    let new: Vec<_> = texts.into_iter().map(|(file, _, new)| (file, new)).collect();
+    let new: Vec<_> = texts
+        .into_iter()
+        .map(|(file, _, new)| (file, new))
+        .collect();
     if !new.is_empty() {
         check(options, layer, &new)?;
     }
@@ -93,17 +96,16 @@ struct Spot {
 
 impl Spot {
     /// The place of `key` in the files of `layer`, or why none of them may hold it.
-    fn find(
-        places: &Places,
-        values: &Values<'_>,
-        layer: Layer,
-        key: &str,
-    ) -> Result<Self, String> {
+    fn find(places: &Places, values: &Values<'_>, layer: Layer, key: &str) -> Result<Self, String> {
         let steps = key_path::steps(key)?;
         let readings = address::readings(&steps, values.project);
         let known = |layer: Layer| readings.iter().find(|at| places::kind(layer, at).is_some());
         let Some(at) = known(layer) else {
-            return Err(no_place(layer, key, Layer::ALL.into_iter().any(|l| known(l).is_some())));
+            return Err(no_place(
+                layer,
+                key,
+                Layer::ALL.into_iter().any(|l| known(l).is_some()),
+            ));
         };
         let (kind, file) = places.holder(layer, at).ok_or_else(|| outside(layer))?;
         let shape = shape::find(schema::of(kind), at.inside());
@@ -111,7 +113,10 @@ impl Spot {
         let set = values.set(&names);
         let nested = shape.is_ok_and(|shape| shape.kind == "table");
         if nested || entries::kind(layer, at, &set).is_none_or(|kind| kind == Kind::Other) {
-            return Err(format!("`{key}` is changed in the file, {}", file.display()));
+            return Err(format!(
+                "`{key}` is changed in the file, {}",
+                file.display()
+            ));
         }
         Ok(Self {
             at: at.clone(),
