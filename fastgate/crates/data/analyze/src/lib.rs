@@ -36,7 +36,7 @@ pub use failures::{BothWays, Failures, Met, failures};
 pub use filter::Filter;
 pub use findings::{
     Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings,
-    unopened::{UnopenedCause, UnopenedTarget, causes as unopened_causes},
+    unopened::{TargetAdvice, UnopenedCause, UnopenedTarget, causes as unopened_causes},
 };
 pub use followed::NoTime;
 pub use graph::{Because, Ended, Graph, OfKind, RedCase, Results, Started, graph};

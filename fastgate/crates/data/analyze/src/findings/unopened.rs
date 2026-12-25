@@ -3,11 +3,16 @@
 //! Aggregates across all affected groups of a project by cause (recipe name), never once per
 //! group. Measures critical-path wall time per run so parallel groups are never double-counted.
 
+mod line;
+
+pub use line::TargetAdvice;
+
 use super::{Claim, Found, Next, Part, Rule, Sure, count, id, said};
 use crate::numbers::{millis, own_time, past_wait};
 use crate::story::alone_at_the_end;
 use fastgate_analytics::commands::{Command, TargetCost};
 use fastgate_base::rerun_cause::RecipeCause;
+use line::Obs;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,6 +35,14 @@ pub struct UnopenedCause {
     pub target_ms: u64,
     /// How many of the proven runs had one of these unnecessary targets set the end of the run.
     pub set_end_runs: usize,
+    /// Kept runs where the candidate `reads:` line(s) would have reused at least one pass.
+    pub replay_runs: usize,
+    /// Total kept runs examined for this recipe during dry-run replay.
+    pub replay_kept: usize,
+    /// Critical-path wall time (ms) the candidate `reads:` line(s) would have saved in replay.
+    pub replay_saved_ms: u64,
+    /// Human-readable recommendation (with `reads:` line or trim-recipe advice). Never claims safe.
+    pub recommendation: String,
 }
 
 /// One group affected by an [`UnopenedCause`].
@@ -39,6 +52,7 @@ pub struct UnopenedTarget {
     pub proven_runs: usize,
     pub total_runs: usize,
     pub target_ms: u64,
+    pub advice: TargetAdvice,
 }
 
 /// Per-recipe accumulator across runs of a single project.
@@ -52,7 +66,7 @@ struct Acc<'a> {
     latest_run: Option<(&'a Command, &'a str)>,
 }
 
-impl<'a> Default for Acc<'a> {
+impl Default for Acc<'_> {
     fn default() -> Self {
         Self {
             targets: BTreeMap::new(),
@@ -71,7 +85,7 @@ struct TargetAcc<'a> {
     proven: usize,
     total: usize,
     time: Duration,
-    _marker: std::marker::PhantomData<&'a ()>,
+    obs: Vec<Obs<'a>>,
 }
 
 /// Every proven unnecessary recipe rerun cause in `runs` (one entry per project and recipe),
@@ -81,7 +95,7 @@ pub fn causes(runs: &[&Command]) -> Vec<UnopenedCause> {
     for (project, proj_runs) in crate::summary::groups(runs, |run| run.project.clone()) {
         for (recipe, acc) in collect(&proj_runs) {
             if acc.proven_runs > 0 {
-                out.push(to_cause(&project, recipe, &acc));
+                out.push(to_cause(&project, recipe, &acc, &proj_runs));
             }
         }
     }
@@ -103,7 +117,7 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     collect(runs)
         .into_iter()
         .filter(|(_, acc)| acc.proven_runs > 0)
-        .map(|(recipe, acc)| build_finding(project, recipe, acc))
+        .map(|(recipe, acc)| build_finding(project, recipe, acc, runs))
         .collect()
 }
 
@@ -137,6 +151,7 @@ fn record_run<'a>(
     for &(target, rc) in entries {
         let entry = acc.targets.entry(target.target.as_str()).or_default();
         entry.total += 1;
+        entry.obs.push(Obs { run, cause: rc });
         if rc.unopened_proven {
             entry.proven += 1;
             let own = own_time(target);
@@ -201,7 +216,30 @@ pub(crate) fn critical_path_saved(run: &Command, proven_targets: &BTreeSet<&str>
     past_wait(run).map_or(saved, |past| saved.min(past))
 }
 
-fn to_cause(project: &str, recipe: &str, acc: &Acc<'_>) -> UnopenedCause {
+fn to_cause(project: &str, recipe: &str, acc: &Acc<'_>, runs: &[&Command]) -> UnopenedCause {
+    let proven_names: Vec<&str> = acc
+        .targets
+        .iter()
+        .filter(|(_, t)| t.proven > 0)
+        .map(|(name, _)| *name)
+        .collect();
+    let obs_map: BTreeMap<&str, Vec<Obs<'_>>> = acc
+        .targets
+        .iter()
+        .map(|(&name, t)| {
+            (
+                name,
+                t.obs
+                    .iter()
+                    .map(|o| Obs {
+                        run: o.run,
+                        cause: o.cause,
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    let mut replay = line::evaluate(recipe, &proven_names, &obs_map, runs);
     let mut targets: Vec<UnopenedTarget> = acc
         .targets
         .iter()
@@ -211,6 +249,9 @@ fn to_cause(project: &str, recipe: &str, acc: &Acc<'_>) -> UnopenedCause {
             proven_runs: t.proven,
             total_runs: t.total,
             target_ms: millis(t.time),
+            advice: replay.per_target.remove(*name).unwrap_or(TargetAdvice::NoLine {
+                why: "no suggestion available".to_owned(),
+            }),
         })
         .collect();
     targets.sort_by(|a, b| {
@@ -228,11 +269,20 @@ fn to_cause(project: &str, recipe: &str, acc: &Acc<'_>) -> UnopenedCause {
         wall_ms: millis(wall),
         target_ms: millis(acc.target_time),
         set_end_runs: acc.set_end_runs,
+        replay_runs: replay.replay_runs,
+        replay_kept: replay.replay_kept,
+        replay_saved_ms: replay.replay_saved_ms,
+        recommendation: replay.recommendation,
     }
 }
 
-fn build_finding<'a>(project: &str, recipe: &'a str, acc: Acc<'a>) -> Found<'a> {
-    let summary = to_cause(project, recipe, &acc);
+fn build_finding<'a>(
+    project: &str,
+    recipe: &'a str,
+    acc: Acc<'a>,
+    runs: &[&'a Command],
+) -> Found<'a> {
+    let summary = to_cause(project, recipe, &acc, runs);
     let group_names = format_groups(&summary.targets);
     let groups_label = count(summary.targets.len(), "group");
     let title = format!("recipe {recipe}: {groups_label} ({group_names}) ran again on unopened files");
@@ -240,11 +290,17 @@ fn build_finding<'a>(project: &str, recipe: &'a str, acc: Acc<'a>) -> Found<'a> 
     let proven = summary.proven_runs;
     let total = summary.total_runs;
     let names_for_msg = group_names.clone();
+    let rec_for_msg = summary.recommendation.clone();
     let message = Box::new(move |time: &str| {
-        format!(
+        let base = format!(
             "recipe `{recipe_owned}` made {names_for_msg} run again for {time}; in {proven} of {} none of the changed files was one that they opened",
             count(total, "run")
-        )
+        );
+        if rec_for_msg.is_empty() {
+            base
+        } else {
+            format!("{base}. {rec_for_msg}")
+        }
     });
     let evidence = format_evidence(&summary);
     let next = match acc.latest_run {
@@ -308,159 +364,4 @@ fn format_evidence(summary: &UnopenedCause) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::findings::findings;
-    use fastgate_analytics::commands::{Busy, Cases, Held, Parts, Phases, Waits};
-    use fastgate_analytics::local_time::Day;
-    use fastgate_analytics::outcome;
-    use fastgate_base::rerun_cause::{RecipeCause, RerunCause};
-    use fastgate_base::starter::Starter;
-
-    fn secs(n: u64) -> Duration {
-        Duration::from_secs(n)
-    }
-
-    fn test_cmd(id: &str, started_ms: i64, whole: Duration) -> Command {
-        Command {
-            id: id.into(),
-            short_id: Some(format!("s-{id}")),
-            project: "proj-1".into(),
-            started_ms,
-            saved_ms: None,
-            uncommitted: None,
-            command: "run".into(),
-            args: Some(vec!["--all".into()]),
-            started_by: Starter::Unknown,
-            worktree: "/w".into(),
-            commit: None,
-            filter: None,
-            fastgate: "0.9.2".into(),
-            report: None,
-            exit: 0,
-            whole,
-            parts: Ok(Parts {
-                waited: Duration::ZERO,
-                ready: Duration::ZERO,
-                built: Duration::ZERO,
-                tested: whole,
-                finished: Duration::ZERO,
-            }),
-            wait_reason: None,
-            wait_kind: None,
-            edited: None,
-            grant_bytes: None,
-            grant_threads: Some(4),
-            widths: None,
-            targets: Vec::new(),
-            reused: Vec::new(),
-            units: Vec::new(),
-            failures: Vec::new(),
-            graph: None,
-        }
-    }
-
-    fn test_target(name: &str, start: u64, end: u64) -> TargetCost {
-        let wall = secs(end - start);
-        TargetCost {
-            kind: "test".into(),
-            target: name.into(),
-            status: outcome::PASSED.into(),
-            span: Some((secs(start), secs(end))),
-            wall,
-            cases: Some(Cases::default()),
-            writes: Err("not measured".into()),
-            cpu: Ok(Busy {
-                cpu: wall,
-                waiting: None,
-            }),
-            phases: Ok(Phases::default()),
-            waits: Waits {
-                others: Some(Duration::ZERO),
-            },
-            held: Held::default(),
-            why_ran: None,
-            rerun_cause: None,
-            placement: None,
-            peak_bytes: None,
-            average_bytes: None,
-            log: None,
-        }
-    }
-
-    fn with_cause(mut t: TargetCost, recipe: &str, proven: bool) -> TargetCost {
-        t.rerun_cause = Some(RerunCause {
-            recipes: vec![RecipeCause {
-                recipe: recipe.into(),
-                changed: vec!["copy/other.txt".into()],
-                changed_count: 1,
-                opened_dirs: vec!["copy/used".into()],
-                unopened_proven: proven,
-                build_known: true,
-                only_recipe_changed: true,
-                watch_complete: true,
-                ..Default::default()
-            }],
-        });
-        t
-    }
-
-    #[test]
-    fn groups_two_targets_into_one_finding_per_recipe_with_critical_path_cost() {
-        let mut r1 = test_cmd("r1", 1_000, secs(20));
-        r1.targets = vec![
-            with_cause(test_target("app.a", 0, 20), "stage", true),
-            with_cause(test_target("app.b", 0, 15), "stage", true),
-            test_target("app.needed", 0, 5),
-        ];
-        let mut r2 = test_cmd("r2", 2_000, secs(20));
-        r2.targets = vec![
-            with_cause(test_target("app.a", 0, 20), "stage", true),
-            with_cause(test_target("app.b", 0, 15), "stage", true),
-            test_target("app.needed", 0, 5),
-        ];
-        let runs = [&r1, &r2];
-        let list = causes(&runs);
-        assert_eq!(list.len(), 1, "{list:?}");
-        assert_eq!(list[0].recipe, "stage");
-        assert_eq!(list[0].targets.len(), 2);
-        // Critical path saved per run is 20s - 5s = 15s (not 20s + 15s = 35s).
-        assert_eq!(list[0].wall_ms, 30_000);
-        assert_eq!(list[0].target_ms, 70_000);
-        assert_eq!(list[0].set_end_runs, 2);
-
-        let days: [Day; 0] = [];
-        let found = findings(&runs, &days, 10);
-        let recipe_findings: Vec<_> = found
-            .first
-            .iter()
-            .filter(|f| f.rule == Rule::UnopenedRecipe)
-            .collect();
-        assert_eq!(recipe_findings.len(), 1);
-        assert_eq!(recipe_findings[0].time_ms, 30_000);
-        assert!(recipe_findings[0].message.contains("recipe `stage`"));
-        assert!(recipe_findings[0].message.contains("app.a, app.b"));
-
-        let sets_end = found
-            .first
-            .iter()
-            .find(|f| f.rule == Rule::SetsTheEnd)
-            .expect("app.a sets the end");
-        assert!(
-            sets_end.evidence.contains("repeated on unopened recipe files"),
-            "{}",
-            sets_end.evidence
-        );
-    }
-
-    #[test]
-    fn unproven_recipe_change_produces_no_finding() {
-        let mut r1 = test_cmd("r1", 1_000, secs(20));
-        r1.targets = vec![with_cause(test_target("app.a", 0, 20), "stage", false)];
-        let runs = [&r1];
-        assert!(causes(&runs).is_empty());
-        let days: [Day; 0] = [];
-        let found = findings(&runs, &days, 10);
-        assert!(found.first.iter().all(|f| f.rule != Rule::UnopenedRecipe));
-    }
-}
+mod tests;
