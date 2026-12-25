@@ -274,24 +274,34 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
 }
 
 impl crate::config::keys::project::ProjectFile {
-    /// `names` and every service reached through `service.depends_on`, each once.
-    pub fn service_closure<'a>(
-        &'a self,
-        names: impl IntoIterator<Item = &'a str>,
-    ) -> std::collections::BTreeSet<&'a str> {
-        let mut found = std::collections::BTreeSet::new();
-        let mut open: Vec<&str> = names.into_iter().collect();
-        while let Some(name) = open.pop() {
-            let Some((key, at)) = self.resource.get_key_value(name) else {
-                continue;
+    /// `names` and every service reached through `service.depends_on`, each once, keeping the
+    /// requested order.
+    pub fn service_closure<'a>(&'a self, names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+        fn visit<'a>(
+            project: &'a crate::config::keys::project::ProjectFile,
+            name: &str,
+            seen: &mut std::collections::BTreeSet<&'a str>,
+            out: &mut Vec<&'a str>,
+        ) {
+            let Some((key, at)) = project.resource.get_key_value(name) else {
+                return;
             };
-            if found.insert(key.as_str())
-                && let Some(service) = &at.value.service
-            {
-                open.extend(service.depends_on.iter().map(|dep| dep.value.as_str()));
+            if !seen.insert(key.as_str()) {
+                return;
+            }
+            out.push(key.as_str());
+            if let Some(service) = &at.value.service {
+                for dep in &service.depends_on {
+                    visit(project, &dep.value, seen, out);
+                }
             }
         }
-        found
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for name in names {
+            visit(self, name, &mut seen, &mut out);
+        }
+        out
     }
 }
 

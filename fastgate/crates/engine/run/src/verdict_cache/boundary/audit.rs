@@ -416,17 +416,39 @@ impl Run<'_> {
             &pending.before.outputs,
             std::mem::take(&mut observed.marked),
         );
-        // The steps and recipes make their outputs anew before each run, so nobody has to count
-        // one, and what a recipe declares in its own `reads` already counts for it.
+        // Old-form steps make their outputs anew before each run; for recipes, `counts_made`
+        // returns the exact outputs counted for `name` (respecting narrowed `reads`), while each
+        // recipe's own `reads` and command scripts already count for its key.
         let config = &self.loaded.config;
         let above = self.above.get(name).map_or(&[][..], Vec::as_slice);
-        let prereq_reads: Vec<_> = config
-            .prerequisites_for(name, above)
-            .into_iter()
+        let prereqs = config.prerequisites_for(name, above);
+        let prereq_reads: Vec<_> = prereqs
+            .iter()
             .flat_map(|(_, prereq)| prereq.read_patterns())
             .collect();
         let reads_declared = fastgate_cache::declared::maker(&self.loaded.root, &prereq_reads).ok();
-        let makes = self.step_makes(name);
+        let mut prereq_scripts = BTreeSet::new();
+        for (_, prereq) in &prereqs {
+            if matches!(prereq, fastgate_workspace::config::Prerequisite::Recipe(_)) {
+                let cwd = prereq.cwd(&self.loaded.root);
+                for text in prereq.arg_words().into_iter().chain(prereq.env_values()) {
+                    for word in crate::verdict_cache::each_word(text) {
+                        for rel in crate::verdict_cache::named_paths(&self.loaded.root, &cwd, word)
+                        {
+                            prereq_scripts.insert(self.loaded.root.join(rel));
+                        }
+                    }
+                }
+            }
+        }
+        let step_outputs: Vec<_> = prereqs
+            .iter()
+            .filter(|(_, prereq)| {
+                matches!(prereq, fastgate_workspace::config::Prerequisite::Step(_))
+            })
+            .flat_map(|(_, prereq)| prereq.made_patterns())
+            .collect();
+        let makes = fastgate_cache::declared::maker(&self.loaded.root, &step_outputs).ok();
         let made = self.counts_made(name);
         // A build that says what it read answers for its own programs. Else the key does, as for a
         // command that calls Cargo or a step or recipe that may.
@@ -447,8 +469,9 @@ impl Run<'_> {
                 claims.holds(path)
                     || self.excluded_read(path) && !program(path)
                     || build_state(path)
-                    || makes(path)
+                    || makes.as_ref().is_some_and(|makes| makes(path))
                     || made(path)
+                    || prereq_scripts.contains(path)
                     || reads_declared
                         .as_ref()
                         .is_some_and(|declared| declared(path))
