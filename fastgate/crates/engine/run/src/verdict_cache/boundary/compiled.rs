@@ -7,7 +7,7 @@ use crate::process::redact::Redactor;
 use crate::verdict_cache::{Run, compiled::Extras, settings::Place, snapshot::Snapshot};
 use fastgate_diag::{Diagnostic, codes::config::COMPILED_READ};
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::{Rung, SelectionKind, led_to};
+use fastgate_workspace::select::{Routes, Rung, SelectionKind};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -77,14 +77,10 @@ impl Run<'_> {
 /// Those of `read`, named from the checkout's top, whose edit does not lead to `target` by the
 /// config alone. `prefix` is the project's folder below the top.
 fn beside_config(loaded: &Loaded, target: &str, read: Vec<String>, prefix: &str) -> Vec<String> {
-    let own = |path: &String| path.strip_prefix(prefix).map(str::to_owned);
-    let inside: Vec<String> = read.iter().filter_map(own).collect();
-    if inside.is_empty() {
-        return read;
-    }
-    let names = loaded.config.run_as(target);
-    let led = led_to(&loaded.compiled, names, inside).unwrap_or_default();
-    let is_led = |path: &String| own(path).is_some_and(|path| led.contains(&path));
+    let routes = Routes::new(&loaded.compiled);
+    let names = loaded.config.run_as(target).collect();
+    let leads = |own: &str| routes.lead(own, &names).is_ok_and(|leads| leads);
+    let is_led = |path: &String| path.strip_prefix(prefix).is_some_and(leads);
     read.into_iter().filter(|path| !is_led(path)).collect()
 }
 
