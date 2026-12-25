@@ -131,10 +131,10 @@ The project's config has no such unit for this rung, so no change could select o
 plan would read as a pass. A boundary with a `language` has these checks by itself when the \
 project has the tool. Take `lint: false` or the like out where the config turns one off, name the \
 tool below `tools` in `.fastgate/languages/<language>.yaml`, or write the project's own command \
-under `custom`. When the config has no unit at all for the lint or typecheck rung, `fastgate gate` \
-reports that rung as `could-not-run`, because a gate that passes with it would read as green for \
-code no tool checked. Add a unit, or, when the project has none on purpose, write `gate: { \
-without: [lint] }` or `[typecheck]` in `.fastgate/fastgate.yaml`.",
+under `custom`. `fastgate gate` runs a `custom`, a lone `fastgate lint` or `fastgate typecheck` \
+does not. Where no boundary has such a check, the gate goes on and names the code that no tool \
+looked at. When that is on purpose, write `gate: { without: [lint] }` or `[typecheck]` in \
+`.fastgate/fastgate.yaml`.",
     next: Some("fastgate config show"),
 };
 
@@ -163,8 +163,7 @@ pub const ONE_RUNG: Code = Code {
     explain: "`fastgate gate` needs a passing native unit of a changed file's language on each \
 lint and typecheck rung it runs. A unit checks this language on one of the two, and no unit on the \
 other rung checks the same folder, so the first edit to such a file stops the gate with FG9016. Do \
-what the warning says, or name the rung in `gate.without` in `.fastgate/fastgate.yaml` when the \
-project runs no check of its kind. The warning never changes the exit code.",
+what the warning says. The warning never changes the exit code.",
     next: Some("fastgate check"),
 };
 

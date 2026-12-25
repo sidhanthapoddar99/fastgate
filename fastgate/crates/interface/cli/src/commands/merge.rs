@@ -284,7 +284,12 @@ impl Driver for Terminal {
         if let Some(rungs) = gated.document.as_ref().map(gate::rungs) {
             self.say(&format!("gate: {rungs}"));
         }
-        let lines = [gate::packages, gate::day_old, gate::not_asked];
+        let lines = [
+            gate::no_tool,
+            gate::packages,
+            gate::day_old,
+            gate::not_asked,
+        ];
         let lines = lines.map(|line| gated.document.as_ref().and_then(line));
         for line in lines.into_iter().flatten() {
             self.say(&format!("gate: {line}"));

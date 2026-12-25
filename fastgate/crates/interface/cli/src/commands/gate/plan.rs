@@ -3,6 +3,7 @@
 use crate::commands::{
     native_check::{
         Kind,
+        no_tool::NoTool,
         pick::{self, ChangedConfigs},
     },
     plan,
@@ -428,6 +429,15 @@ impl Inputs {
             (changed, inventory),
             self.sight(),
         )
+    }
+
+    /// The code of this gate that no tool looks at, although nobody wrote so.
+    pub(super) fn no_tool(&self, mode: &Mode<'_>) -> NoTool {
+        match &self.scope {
+            _ if mode.test_only() => NoTool::default(),
+            Scope::All { .. } => NoTool::everywhere(&self.loaded),
+            Scope::Changed(..) => NoTool::among(&self.loaded, self.files()),
+        }
     }
 
     fn commands_on(

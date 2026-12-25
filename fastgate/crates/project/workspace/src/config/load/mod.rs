@@ -294,6 +294,19 @@ impl Loaded {
         sources.flat_map(|at| at.checks(wanted)).collect()
     }
 
+    /// Each boundary's lint, format or type check that it doesn't have although nobody wrote so.
+    pub fn absent(&self) -> &[super::form::lower::Absent] {
+        self.sources.as_ref().map_or(&[], |sources| &sources.absent)
+    }
+
+    /// Whether the boundary has a language. Without one it has no lint and no type check of its own,
+    /// and says nothing about them.
+    pub fn has_language(&self, boundary: &str) -> bool {
+        let key = ["boundaries", boundary, "language"];
+        let sources = self.sources.as_ref();
+        sources.is_none_or(|sources| sources.tree.at(&key).is_some())
+    }
+
     /// Resource definitions are config for trust checks, but inputs only of their own consumers.
     pub fn resource_file(&self, file: &Path) -> bool {
         folder::Part::of(&self.root, file) == Some(folder::Part::Resource)

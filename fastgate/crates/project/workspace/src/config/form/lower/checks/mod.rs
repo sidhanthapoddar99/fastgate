@@ -1,6 +1,7 @@
 //! Lint, format and type check of the boundaries. Boundaries of one project that ask for the same
 //! run of a tool share it, so a tool never reads the same code twice.
 
+mod absent;
 mod paths;
 mod projects;
 mod settings;
@@ -15,6 +16,7 @@ use super::out::{Out, placed};
 use crate::config::form::facts::Globs;
 use crate::config::form::keys::words::{Language, Text};
 use crate::config::keys::target::Runner;
+pub use absent::{Absent, Lack};
 use projects::Part;
 pub(crate) use tools::named as known_tool;
 pub(crate) use wish::Kind;
@@ -50,10 +52,13 @@ fn asked<'a>(model: &mut Model<'_>, lanes: &'a [Lane<'a>]) -> Vec<Run<'a>> {
             continue;
         };
         for kind in Kind::ALL {
-            let wishes = wish::of(model, lane, language.value, kind);
-            if wishes.is_empty() {
+            let wishes = wish::of(model, lane, language.value, kind).unwrap_or_else(|why| {
                 unchecked(model, kind, &lane.boundary().paths);
-            }
+                if let Some(why) = why {
+                    absent::keep(model, lane, kind, why);
+                }
+                Vec::new()
+            });
             for wish in wishes {
                 match runs.iter_mut().find(|run| run.wish.same_run(&wish)) {
                     Some(run) => run.join(lane, wish),
@@ -93,14 +98,12 @@ fn unchecked(model: &mut Model<'_>, kind: Kind, paths: &[Text]) {
     }
 }
 
-/// What the gate does without: the files that no check looks at, and each kind of check that the
-/// whole project has none of.
+/// What the gate does without: the files that no check looks at, and each kind of check that no
+/// boundary has although `gate.without` doesn't say so.
 fn gate(model: &mut Model<'_>, checked: &[Kind]) {
     let project = &model.form.project;
-    let own = project.value.gate.without.iter();
-    let mut without: Vec<Text> = own
-        .map(|at| placed(at, at.value.name().to_owned()))
-        .collect();
+    let without = &project.value.gate.without;
+    let mut empty = Vec::<Text>::new();
     let customs = model.form.boundaries.values();
     let customs = customs.flat_map(|at| at.value.custom.values());
     let customs: Vec<&str> = customs.map(|at| rung(at.value.kind.value)).collect();
@@ -108,15 +111,15 @@ fn gate(model: &mut Model<'_>, checked: &[Kind]) {
         let word = kind.word();
         if !checked.contains(&kind)
             && !customs.contains(&word)
-            && without.iter().all(|at| at.value != word)
+            && without.iter().all(|at| at.value.name() != word)
         {
-            without.push(placed(project, word.to_owned()));
+            empty.push(placed(project, word.to_owned()));
         }
         if let Some(paths) = model.waived.get(word) {
             model.out.list(&["gate", "unchecked", word], paths);
         }
     }
-    model.out.list(&["gate", "without"], &without);
+    model.out.list(&["gate", "empty"], &empty);
 }
 
 /// A folder as a part of a name, or `main` for the main folder.
@@ -291,7 +294,8 @@ impl<'a> Run<'a> {
 /// Whether the language has a check of this kind at all.
 fn built(language: Language, kind: Kind) -> bool {
     match language {
-        Language::Rust | Language::Python | Language::TypeScript => true,
+        Language::Rust | Language::TypeScript => true,
+        Language::Python => kind != Kind::Format,
         Language::JavaScript => kind != Kind::Typecheck,
         Language::Go | Language::C | Language::CSharp => false,
     }

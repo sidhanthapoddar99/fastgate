@@ -2,7 +2,7 @@
 
 use super::Kind;
 use crate::config::de::Sourced;
-use crate::config::form::facts::Brings;
+use crate::config::form::facts::{Brings, package};
 use crate::config::form::keys::language::Tool;
 use crate::config::form::keys::words::{Language, Text, Texts};
 use crate::config::form::lower::Model;
@@ -68,6 +68,14 @@ fn known(language: Language, kind: Kind) -> &'static [(&'static str, Runner)] {
         }
         _ => &[],
     }
+}
+
+/// The packages that bring a tool of the kind.
+pub(super) fn packages(language: Language, kind: Kind) -> Vec<&'static str> {
+    let known = known(language, kind).iter();
+    known
+        .map(|(word, runner)| package(*runner).unwrap_or(word))
+        .collect()
 }
 
 /// The tool of the language's file, else the first one that the project has. `None` when it has

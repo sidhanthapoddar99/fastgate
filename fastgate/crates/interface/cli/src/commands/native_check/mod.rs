@@ -3,6 +3,7 @@
 mod execution;
 mod gate;
 mod history;
+pub(super) mod no_tool;
 pub(super) mod pick;
 mod probe;
 mod worker;
@@ -271,9 +272,10 @@ fn outcome(
         Some(ExitClass::Failed) => Exit::Failed,
         Some(_) => Exit::CouldNotRun,
     };
+    let no_tool = pick.no_tool(loaded);
     let text = match human_text(json, kind, no_work, results, (&credited, &waived)) {
         Ok(text) if json => text,
-        Ok(text) => text + &coverage::stand_in_text(kind, loaded, results),
+        Ok(text) => text + &coverage::stand_in_text(kind, loaded, results) + &no_tool.text(),
         Err(why) => {
             let outcome = comparison(kind, reference, Some(&pick.base), "").diagnostic(*why);
             return Judged {
@@ -319,6 +321,11 @@ fn outcome(
         report
     } else {
         report.field("waived", &waived)
+    };
+    let report = if no_tool.is_empty() {
+        report
+    } else {
+        report.field("without_tool", no_tool.document())
     };
     let report = if summary.failed != 0 {
         report.diagnostic(Diagnostic::error(

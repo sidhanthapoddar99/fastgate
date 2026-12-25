@@ -41,6 +41,7 @@ pub use build::settings::{
 };
 pub use build::skips::{Skip, SkipEntry};
 pub use build::vulnerabilities::{Accepted, Vulnerabilities};
+pub use form::lower::{Absent, Lack};
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
@@ -55,8 +56,8 @@ pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
     ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, LOCAL_FOLDER, Layer, LayerKind,
-    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, OLDEST_TOML, PROJECT_FOLDER, check_updates,
-    find, folder_is_home, in_project_folder, load, load_global, root_of, run_graph,
+    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, OLDEST_TOML, PROJECT_FOLDER,
+    check_updates, find, folder_is_home, in_project_folder, load, load_global, root_of, run_graph,
 };
 pub use tree::source::Source;
 pub use view::show;

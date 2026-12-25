@@ -102,10 +102,10 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2059 | Git ignores a file of the config | Correct `.gitignore`, or `git add -f` the file |
 | FG2061 | no group uses this service | Check the spelling |
 | FG2062 | a service has no `reads`, and nobody can see what its script or program opens | Name in `reads` what it opens, or write `reads: []` when it opens nothing else |
-| FG2063 | the build reads a file that the boundary does not have, such as one that `include_str!` names | Add it to `reads`, or its boundary to `uses`. Until then a new machine tests nothing for an edit to it |
+| FG2063 | the build or the type check reads a file that the boundary does not have, such as one that `include_str!` names or a type of another boundary | Add it to `reads`, or its boundary to `uses`. Until then a new machine checks nothing for an edit to it |
 | FG2068 | a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or of none | Write the line that the message names, `uses` or `reads`. Until then an edit to that file leaves the old pass standing. Only `fastgate check` looks for it, not the gate |
 | FG2064 | a `custom` calls `ctest`, so its pass counts no header | Give the boundary `language: c` |
-| FG2066 | files of the old form are still there, which `config migrate --check` looks for | `22_from-0.8.md` |
+| FG2066 | files of fastgate 0.8 are still there, and nothing reads them | `fastgate config migrate --remove-old` (`22_from-0.8.md`). `fastgate check` warns of them, and `config migrate --check` ends with exit 1 |
 | FG2069 | the boundary has groups of tests, and none takes this test file, so it never runs | Add its folder to `files` of a group. `when: asked` for one that runs only by name |
 | FG2067 | `config migrate` wrote or deleted nothing | Do what the message says: commit the old file, or move your own file away |
 | FG2065 | an ignored file appeared or was opened while CTest ran, so single tests keep no pass | Run again when another program did it. Else name the file in `reads`, or in `.fastignore` when no test reads it |

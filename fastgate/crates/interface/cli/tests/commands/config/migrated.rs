@@ -73,11 +73,17 @@ fn a_project_moves_in_steps() {
     assert!(main.contains("case-limit: 15s"), "{main}");
     assert_eq!(text(root, "fastgate.toml"), MAIN, "the old files stay");
     ends(&project, &["run", "area.files"], 0);
+    let left = ends(&project, &["check"], 0);
+    let named = "warning[FG2066]: nothing reads these files of fastgate 0.8 any more: \
+                 `.fastgate/boundaries/area.toml`, `fastgate.toml`";
+    assert!(left.contains(named), "{left}");
+    assert!(left.contains("config migrate --remove-old"), "{left}");
 
     let gone = report(&project, &["--remove-old"], 0);
     let old = json!([".fastgate/boundaries/area.toml", "fastgate.toml"]);
     assert_eq!(gone["removed"], old, "{gone}");
     ends(&project, &["run", "area.files"], 0);
+    assert!(!ends(&project, &["check"], 0).contains("FG2066"));
 }
 
 /// 0.8 ran only the checks that the config named. The new files switch the others off, and the

@@ -1,6 +1,7 @@
 //! The public ladder verdict and the private report verified by the supervisor.
 
 use super::{plan::Mode, supervisor::fault};
+use crate::commands::native_check::no_tool::NoTool;
 use crate::commands::open_ends::failed::Failed;
 use crate::frame::render;
 use crate::frame::{
@@ -98,6 +99,9 @@ pub(super) struct Report {
     pub(super) again: Option<Again>,
     #[serde(skip)]
     judged: Option<crate::commands::vulnerabilities::Judged>,
+    /// The code that no tool looked at, which a rung without a check can't tell.
+    #[serde(skip)]
+    pub(super) no_tool: NoTool,
     /// What the verdict line says of a Rust other than the pinned one.
     #[serde(skip)]
     pub(super) other_rust: Vec<String>,
@@ -149,6 +153,7 @@ impl Report {
             not_asked: None,
             again: None,
             judged: None,
+            no_tool: NoTool::default(),
             other_rust: Vec::new(),
             show_insights: false,
             measured_insight_work: false,

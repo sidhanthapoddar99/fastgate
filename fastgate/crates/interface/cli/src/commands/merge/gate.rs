@@ -156,6 +156,11 @@ pub(super) fn not_asked(document: &Value) -> Option<&str> {
     document["only_when_asked"]["line"].as_str()
 }
 
+/// The gate's line about the code that no tool looked at.
+pub(super) fn no_tool(document: &Value) -> Option<&str> {
+    document["without_tool"]["line"].as_str()
+}
+
 /// Refuses a receipt unless it is a passing `gate --all` of `commit` in the project at `root`.
 fn receipt(document: Option<&Value>, root: &Path, commit: &str) -> Result<(), String> {
     let doc = document.ok_or("the gate printed no report")?;
@@ -267,6 +272,9 @@ mod tests {
         assert_eq!(not_asked(&doc), None);
         doc["only_when_asked"] = json!({"targets": ["a.slow"], "line": "not run: a.slow"});
         assert_eq!(not_asked(&doc), Some("not run: a.slow"));
+        assert_eq!(no_tool(&doc), None);
+        doc["without_tool"] = json!({"checks": [], "line": "no tool in the project: lint of a"});
+        assert_eq!(no_tool(&doc), Some("no tool in the project: lint of a"));
     }
 
     #[test]

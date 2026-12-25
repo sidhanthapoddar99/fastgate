@@ -25,6 +25,11 @@ pub struct GateSection {
         skip_serializing_if = "WithoutPathsSection::is_empty"
     )]
     pub without_paths: WithoutPathsSection,
+    /// The rungs that no boundary has a check for, although `without` doesn't name them. The files
+    /// of `.fastgate/` say it, so no file has this key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub empty: Vec<Sourced<GateRung>>,
     /// The paths that no check looks at, because their boundary has none of the kind or leaves
     /// them out. The files of `.fastgate/` say it, so no file has this key.
     #[serde(default, skip_serializing_if = "WithoutPathsSection::is_empty")]
@@ -32,7 +37,11 @@ pub struct GateSection {
     pub unchecked: WithoutPathsSection,
     /// Whether a changed file that no boundary has makes the gate red. `strict` of
     /// `.fastgate/fastgate.yaml` says it, so no file has this key.
-    #[serde(default, rename = "unowned-code", skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        rename = "unowned-code",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub unowned_code: bool,
 }

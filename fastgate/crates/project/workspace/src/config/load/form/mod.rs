@@ -57,6 +57,8 @@ pub(crate) struct Sources {
     listings: Listings,
     code: Seen,
     names: lower::Names,
+    /// The checks that a boundary doesn't have although nobody wrote so.
+    pub(super) absent: Vec<lower::Absent>,
 }
 
 impl Sources {
@@ -134,7 +136,9 @@ pub(super) fn gather(
     };
     let facts = Facts::new(root);
     let lowered = lower::lower(&form, &merged, &facts, &mut found.faults);
-    found.warnings.extend(super::with_root(lowered.warnings, root));
+    found
+        .warnings
+        .extend(super::with_root(lowered.warnings, root));
     layers.push(Layer {
         kind: LayerKind::Project,
         file: Some(file.to_owned()),
@@ -155,6 +159,7 @@ pub(super) fn gather(
                 listings: levels.listings,
                 code: facts.into_seen(),
                 names: lowered.names,
+                absent: lowered.absent,
             }),
         },
     })

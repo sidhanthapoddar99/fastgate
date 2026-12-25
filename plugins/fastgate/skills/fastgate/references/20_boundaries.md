@@ -260,7 +260,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 | `share-builds` | `auto`: worktrees take turns on build folders in fastgate's home, so a new one does not compile the outside packages again. `true`, `false` |
 | `profile` | how tests are compiled: `opt-level`, `debug` (normal `0`), `incremental`, `codegen-units`, `split-debuginfo`, and the same under `dependencies` and `package.<name>`. `debug: project` takes the value of `Cargo.toml` |
 
-- Commit `Cargo.lock` (FG6020), and pin one exact release with clippy and rustfmt in `rust-toolchain.toml` (`02_config.md` § Which Rust a run uses).
+- Commit `Cargo.lock` (FG6020). `rust-toolchain.toml` is not needed, but an exact release in it, with clippy and rustfmt, gives every computer the same findings (`02_config.md` § Which Rust a run uses).
 - A warning of clippy is red. One clippy run answers lint and type check, so Rust needs no `typecheck` of its own. Another system does: `lint: { also: { wasm: { platform: wasm32-unknown-unknown } } }`, with its standard library installed (`rustup target add`).
 - A snapshot or fixture is counted for the package that it lies in, and for those built from it. When another package reads it, write `reads` in the group.
 - Groups with the same settings share one build. A group with other `features` builds alone.

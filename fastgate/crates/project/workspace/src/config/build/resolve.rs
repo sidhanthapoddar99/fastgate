@@ -50,6 +50,8 @@ pub struct Config {
     pub log: Log,
     /// `gate.without`: the rungs the project leaves empty on purpose, each once, in order.
     pub gate_without: Vec<crate::config::keys::gate::GateRung>,
+    /// The rungs that no boundary has a check for, although `gate.without` doesn't name them.
+    pub gate_empty: Vec<crate::config::keys::gate::GateRung>,
     /// `gate.without-paths`: the changed sources each rung leaves unchecked on purpose.
     pub gate_without_paths: super::gate::WithoutPaths,
     /// `[merge]`: where `fastgate merge` lands branches and the commands around it.
@@ -108,6 +110,12 @@ pub struct Log {
 }
 
 impl Config {
+    /// Whether the gate goes on with nothing on `rung`, because the project says so or has no such
+    /// check.
+    pub fn leaves_out(&self, rung: crate::config::keys::gate::GateRung) -> bool {
+        self.gate_without.contains(&rung) || self.gate_empty.contains(&rung)
+    }
+
     /// The chosen target and the leaves it executes.
     pub fn execution_names<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
         let parts = match self.runs.get(target).map(|run| &run.kind) {
@@ -313,7 +321,9 @@ pub fn resolve(
     }
     super::recipes::forgotten(&recipes, &model.targets, &mut faults);
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
-    let gate_without_paths = super::gate::without_paths(&file.gate, &gate_without, &mut faults);
+    let gate_empty: Vec<_> = file.gate.empty.iter().map(|rung| rung.value).collect();
+    let none = [&gate_without[..], &gate_empty[..]].concat();
+    let gate_without_paths = super::gate::without_paths(&file.gate, &none, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
@@ -331,6 +341,7 @@ pub fn resolve(
             fail_fast: resolver.fail_fast(),
             log,
             gate_without,
+            gate_empty,
             gate_without_paths,
             merge: Merge::of(&file.merge),
             vulnerabilities,

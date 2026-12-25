@@ -102,6 +102,7 @@ const OPTIONS: &[Case] = &[
     (API, "paths: [api/**]\nlanguage: rust\ntest:\n  unit: { files: [a] }\n", 4, "use `packages`"),
     (API, "paths: [api/**]\nlanguage: javascript\ntypecheck: true\n", 3, "JavaScript has no type check"),
     (API, "paths: [api/**]\nlanguage: go\nlint: true\n", 3, "go has no lint in fastgate yet"),
+    (API, "paths: [api/**]\nlanguage: python\nformat: true\n", 3, "python has no format in fastgate yet"),
     (API, "paths: [api/**]\nlanguage: rust\nlint: { resources: [store] }\n", 3, "lint waits for nothing"),
     (API, "paths: [api/**]\nlanguage: python\ntest: { unit: { resources: [{ store: { refresh: each-test } }] } }\n", 3, "many tests in one program"),
     (RUST, "tools: { lint: clippy }\n", 1, "there is no `tools`"),
