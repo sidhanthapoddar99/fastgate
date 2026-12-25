@@ -360,6 +360,64 @@ fn an_active_run_keeps_its_program() {
     drop(run);
 }
 
+#[test]
+fn a_retiring_entry_that_clears_lets_update_proceed() {
+    use fastgate_queue::{Probe, Queue, Store, store::Liveness, store::Stage};
+    use fastgate_schedule::{Limits, Machine, Request, Wait};
+    let t = Installed::of(crate::queue::sample());
+    let releases = Releases::with(&later(1));
+    std::fs::create_dir_all(t.sample.runtime().join("fastgate")).expect("runtime");
+    let store = Store::at(&t.sample.runtime().join("fastgate/queue")).expect("private queue");
+    let mut q = Queue::new(store.clone(), Limits::fixture(0));
+    q.probe = Probe::Fixed(Machine::fixed(4, 8 << 30, 8 << 30));
+    q.scopes = false;
+    let lease = q
+        .admit(
+            Request::fixture("retiring", 1, 64 << 20),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("grant");
+    let run = lease.run().clone();
+    let seq = lease.record().ticket.seq;
+    let ack = format!("{run}+retire.ack");
+    let mut record = store.launch_record(&run).unwrap().unwrap();
+    record.stage = Stage::Launching;
+    record.ack = Some(ack.clone());
+    std::fs::write(
+        store.lease_path(&run).with_extension("run"),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    let boot = fastgate_queue::store::boot_id().unwrap();
+    let monitor = store.root().join("cleanup").join(format!("{ack}.monitor"));
+    let claim = json!({
+        "registration": { "run": run.as_str(), "seq": seq },
+        "pending": {
+            "slice": "app-qretiring00000.slice",
+            "dir": "/sys/fs/cgroup/user.slice/app-qretiring00000.slice",
+            "boot_id": boot,
+            "ownership": { "kind": "submitting", "claim": format!("fast-gate launch {ack}") }
+        }
+    });
+    std::fs::write(&monitor, claim.to_string()).unwrap();
+    lease.release().expect("unlock retiring lease");
+    assert_eq!(
+        store.lease_liveness(&store.lease_path(&run)),
+        Liveness::Retiring
+    );
+
+    let clear = monitor.clone();
+    let clearer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let _ = std::fs::remove_file(clear);
+    });
+    let (doc, exit) = t.update(&[], Some(&releases));
+    clearer.join().expect("clearer thread");
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(doc["update"]["result"], "installed");
+}
+
 fn is_out(version: &str) -> String {
     let have = product_version();
     format!("fastgate {version} is out; you have {have}. Run `fastgate update`.")

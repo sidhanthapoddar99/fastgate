@@ -194,12 +194,12 @@ fn canonical(path: &Path) -> PathBuf {
     fastgate_base::path::canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// What the queue holds now.
+/// What the queue holds now, waiting out retiring entries up to the grace.
 pub(crate) fn entries(home: &Path) -> fastgate_diag::Result<Entries> {
     let Some(store) = Store::existing(&Area::Queue.path(home))? else {
         return Ok(Entries::default());
     };
-    let scan = store.scan()?;
+    let scan = store.scan_settled()?;
     Ok(Entries {
         runs: scan.runs(),
         kept_services: scan.kept_services(),
