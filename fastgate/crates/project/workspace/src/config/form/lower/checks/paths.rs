@@ -80,7 +80,7 @@ pub(crate) fn of(
     entries
 }
 
-fn excluded(except: &[Text]) -> Globs {
+pub(crate) fn excluded(except: &[Text]) -> Globs {
     let globs: Vec<String> = except
         .iter()
         .flat_map(|at| {

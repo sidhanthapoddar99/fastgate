@@ -25,6 +25,25 @@ impl Facts<'_> {
     /// The names of the workspace's packages that `paths` hold: those whose manifest they take,
     /// and the one around a glob that starts inside it and can hold Rust code.
     pub(crate) fn cargo_packages(&self, workspace: &str, paths: &Globs) -> Vec<String> {
+        let (_, held) = self.held_packages(workspace, paths);
+        held.into_iter().map(|package| package.name).collect()
+    }
+
+    /// As [`Self::cargo_packages`], leaving out any package whose whole code `except` excludes.
+    pub(crate) fn cargo_packages_except(
+        &self,
+        workspace: &str,
+        paths: &Globs,
+        except: &Globs,
+    ) -> Vec<String> {
+        let (all, held) = self.held_packages(workspace, paths);
+        held.into_iter()
+            .filter(|package| !self.package_excluded(package, &all, paths, except))
+            .map(|package| package.name)
+            .collect()
+    }
+
+    fn held_packages(&self, workspace: &str, paths: &Globs) -> (Arc<Vec<Package>>, Vec<Package>) {
         let all = self.members(workspace);
         let around = |path: &str| {
             let mut around = all.iter().filter(|package| within(path, &package.folder));
@@ -40,11 +59,42 @@ impl Facts<'_> {
             .into_iter()
             .filter_map(|path| around(&path))
             .collect();
-        let held = |package: &&Package| {
-            paths.holds(&join(&package.folder, MANIFEST)) || around.contains(&package.folder)
+        let held = all
+            .iter()
+            .filter(|package| {
+                paths.holds(&join(&package.folder, MANIFEST)) || around.contains(&package.folder)
+            })
+            .map(|package| Package {
+                name: package.name.clone(),
+                folder: package.folder.clone(),
+            })
+            .collect();
+        (all, held)
+    }
+
+    fn package_excluded(
+        &self,
+        package: &Package,
+        all: &[Package],
+        paths: &Globs,
+        except: &Globs,
+    ) -> bool {
+        let deeper: Vec<&str> = all
+            .iter()
+            .filter(|other| {
+                other.folder != package.folder && within(&other.folder, &package.folder)
+            })
+            .map(|other| other.folder.as_str())
+            .collect();
+        let own_rs = |path: &str| {
+            path.ends_with(".rs")
+                && !deeper.iter().any(|sub| within(path, sub))
+                && paths.holds(path)
         };
-        let held = all.iter().filter(held);
-        held.map(|package| package.name.clone()).collect()
+        if self.any_file(&package.folder, &|path| own_rs(path) && !except.holds(path)) {
+            return false;
+        }
+        self.any_file(&package.folder, &own_rs) || except.holds(&join(&package.folder, MANIFEST))
     }
 
     /// Every member: the ones that the workspace names, and each package inside it that one of

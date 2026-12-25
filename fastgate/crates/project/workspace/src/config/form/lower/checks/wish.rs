@@ -197,14 +197,16 @@ pub(crate) fn of(
             continue;
         }
         if language == Language::Rust {
-            let found = model
-                .facts
-                .cargo_packages(&root.value, &lane.globs)
-                .into_iter();
-            packages.extend(found.map(|name| placed(&lane.place(), name)));
-            if packages.is_empty() {
+            let mut found = model.facts.cargo_packages(&root.value, &lane.globs);
+            if found.is_empty() {
                 lack = Lack::of_package(model, lane);
+            } else if !settings.except.is_empty() {
+                let left_out = paths::excluded(&settings.except);
+                found = model
+                    .facts
+                    .cargo_packages_except(&root.value, &lane.globs, &left_out);
             }
+            packages.extend(found.into_iter().map(|name| placed(&lane.place(), name)));
         } else if !paths::reads_project(runner) {
             paths = paths::of(model.facts, lane, (&root.value, runner), &settings.except);
         }

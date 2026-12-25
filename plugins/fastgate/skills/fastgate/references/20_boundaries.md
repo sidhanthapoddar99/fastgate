@@ -90,7 +90,7 @@ typecheck:
 | Key | In | Meaning |
 |---|---|---|
 | `false` | all three | this check is off for the boundary |
-| `except` | all three | files that are not checked. An edit to one still runs the tests. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
+| `except` | all three | files that are not checked. An edit to one still runs the tests. In Rust, excluding a whole Cargo package takes that package out of Clippy's call and of the type check. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
 | `flags` | all three | more words for the tool. Only options, no paths, and not those that fastgate sets: edits, report, exit code, threads. See below what each tool takes |
 | `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform` and `features`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
 | `platform`, `features`, `all-targets`, `no-deps` | `lint`, `typecheck` | Rust only |
