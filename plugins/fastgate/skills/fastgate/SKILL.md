@@ -1,6 +1,6 @@
 ---
 name: fastgate
-description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs. Use it whenever a repository has a `.fastgate/` folder or the user mentions fastgate; to add it to a project beyond what `fastgate init` writes: a monorepo, several languages, databases, containers or other services for tests, generated files, the project's own linters in the gate, or a CI to match; to write or fix the YAML in `.fastgate/`; to run or read `fastgate run`, `gate`, `plan`, `why` or `last`; for an FG code such as FG6021 or exit 3; to parse its `--json`; to find out why a check reruns, waits, is slow or is flaky. Use it too to decide a project's testing setup: which kinds of test and where they live, linters, complexity limits, dead-code, security or copy-paste checks and git hooks, or a faster suite; when a stage closes and a review pass is due (adversarial, frozen-build, security, licence, instruction); to find or convert implicit state machines; to run only the tests a change touches; or to keep agents' test runs from overloading one machine.
+description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs. Use it whenever a repository has a `.fastgate/` folder or the user mentions fastgate; to add it to a project beyond what `fastgate init` writes: a monorepo, several languages, databases, containers or other services for tests, generated files, the project's own linters in the gate, or a CI to match; to write or fix the YAML in `.fastgate/`; to run or read `fastgate run`, `gate`, `plan`, `why` or `last`; for an FG code such as FG6021 or exit 3; to parse its `--json`; to find out why a check reruns, waits, is slow or is flaky, or to make a config faster. Use it too to decide a project's testing setup: which kinds of test and where they live, linters, complexity limits, dead-code, security or copy-paste checks and git hooks, or a faster suite; when a stage closes and a review pass is due (adversarial, frozen-build, security, licence, instruction); to find or convert implicit state machines; to run only the tests a change touches; or to keep agents' test runs from overloading one machine.
 ---
 
 # fastgate
@@ -34,6 +34,7 @@ Find your task in the table. Open its file before your first command or edit, be
 | Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
 | Land a branch once its merged tree passes the gate | `references/03_commands.md` § `fastgate merge` |
 | A check runs every time, or a pass looks wrong | `references/04_reuse.md` § A check runs every time? |
+| Make the config fast: you wrote or changed `.fastgate/`, or a small edit runs more than it should | `optimizations/00_index.md`: its check, then the page of the trap that it finds |
 | Read a failed run or an FG code | `references/10_fg-codes.md` |
 | A test is flaky, slow or hangs, or ran over its time limit | `references/07_flaky-and-slow.md` |
 | A run waits, or stops for memory | `references/06_queue-and-status.md` |
@@ -48,6 +49,10 @@ Find your task in the table. Open its file before your first command or edit, be
 | Make tests or the gate faster, or slim a Rust test build | `references/15_test-speed.md`, after `references/07_flaky-and-slow.md` for a slow test |
 | A stage closes, a brief changed, or the user asks for a review | `references/16_review.md` |
 | Code keeps state between calls; a stuck-state or lost-work bug keeps coming back; find or convert state machines | `references/17_state-machines.md` |
+
+## Optimizations
+
+A config can be right, green and slow. `optimizations/` holds the traps that make it so, one page for each: how to see it, the slow config, the fast one, and the proof. `optimizations/00_index.md` lists the pages with their purpose, and has a check of five steps. **Go through that check after each change of `.fastgate/`**, because no message points at such a trap.
 
 ## Templates
 

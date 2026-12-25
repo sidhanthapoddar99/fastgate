@@ -198,7 +198,7 @@ fn template_files(dir: &Path) -> Vec<(String, String)> {
 }
 
 /// Every file below `dir`, as its path from `dir` with `/` between folders, and its text.
-fn files_below(dir: &Path) -> Vec<(String, String)> {
+pub(super) fn files_below(dir: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {

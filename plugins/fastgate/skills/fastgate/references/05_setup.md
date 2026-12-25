@@ -83,6 +83,7 @@ A test that fails for now goes in `.fastgate/skip.yaml`, with the user's yes. Un
 6. Commit, and run the same again: everything answers from its pass. For a check that runs again, `fastgate why <check>` says why (`04_reuse.md`).
 7. Change one file, and `fastgate run --changed HEAD` runs what you expect.
 8. `fastgate gate --all`.
+9. Go through the check in `optimizations/00_index.md`: a config that runs too much is green too.
 
 Report the setup as working only when `fastgate gate --all` exits 0, and name the command.
 

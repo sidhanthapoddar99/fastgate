@@ -8,6 +8,7 @@ Added
 - **`fastgate update` replaces itself on Windows:** the running program is put aside first, rolled back if the swap fails, and cleared on the next start of fastgate.
 - **mise support and guard:** projects can pin fastgate releases in `mise.toml` with `"github:sidhanthapoddar99/fastgate" = "<version>"`. When mise installed fastgate, `fastgate update` refuses to replace it (FG1031) and points to `mise upgrade`.
 - **`run-graph: decide` in the `fastgate.yaml` of fastgate's home, as a trial:** the run graph alone says what runs and what is reused, instead of the kept passes. The normal value stays `beside`, where the graph is only compared. The first run after the change runs everything once.
+- **The skill has a folder `optimizations/`:** one page for each trap that makes a right config slow, with the slow config, the fast one and the proof, and a check of five steps to go through after each change of `.fastgate/`.
 
 Removed
 

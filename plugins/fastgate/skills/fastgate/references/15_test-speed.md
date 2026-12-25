@@ -1,6 +1,6 @@
 # Test speed: rules for fast verification
 
-This page owns the rules that keep a project's checks fast without weakening them, the Rust settings that make a test build write less, and the numbers for sizing database suites. fastgate already does the rest of the work this kind of page usually lists: it reuses passes (`04_reuse.md`), shares the machine through its queue (`06_queue-and-status.md`) and reports slow and flaky cases (`07_flaky-and-slow.md`).
+When a config runs more than an edit needs, start with `optimizations/00_index.md`. This page owns the rules that keep a project's checks fast without weakening them, the Rust settings that make a test build write less, and the numbers for sizing database suites. fastgate already does the rest of the work this kind of page usually lists: it reuses passes (`04_reuse.md`), shares the machine through its queue (`06_queue-and-status.md`) and reports slow and flaky cases (`07_flaky-and-slow.md`).
 
 ## Three habits around the commands
 

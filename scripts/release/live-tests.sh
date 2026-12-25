@@ -5,13 +5,15 @@
 #   bash scripts/release/live-tests.sh [<filter>…]     all of them, or those whose name holds a filter
 #
 # fastgate/live-tools/ pins the tools, and this script installs them: the programs with mise, the
-# packages into Cargo's target folder. The tests also need Docker, and the network for NuGet.
+# packages with npm and pip into `~/.cache/live-tools`. They stay outside the checkout, because fastgate
+# passes over an active Python environment that belongs to another checkout than the sample's. The tests
+# also need Docker, and the network for NuGet.
 # Each of the two test programs runs every ignored test that it has, but for the few that are named
 # here because another test starts them or a person does. So a new one cannot be left out unseen.
 # A tool that could not be installed exits 3, because the tests then could not run.
 set -uo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P) || exit 3
-pins=$root/fastgate/live-tools made=$root/fastgate/target/live-tools
+pins=$root/fastgate/live-tools made=$HOME/.cache/live-tools
 umask 077
 log=$(mktemp) || exit 3
 trap 'rm -f "$log"' EXIT
@@ -27,11 +29,14 @@ programs() {
   eval "$found"
 }
 
-# packages <tool> <lock file> <command> — what the lock file names, in a folder of the tool's own.
+# packages <tool> <lock file> <command> — what the lock file names, in the folder that `at` names.
 # The command gets the lock file. It runs once for each content of that file and of mise.toml,
-# because an environment of Python holds only for the Python that made it.
+# because an environment of Python holds only for the Python that made it. The folder's name holds
+# their checksum, so two checkouts with other pins do not replace each other's packages.
+at() { local sum; sum=$(cat -- "$pins/$1/$2" "$pins/mise.toml" | cksum) && printf '%s' "$made/$1-${sum%% *}"; }
 packages() {
-  local to=$made/$1 lock=$pins/$1/$2
+  local to lock=$pins/$1/$2
+  to=$(at "$1" "$2") || return
   cat -- "$lock" "$pins/mise.toml" | cmp -s - "$to/installed" && return
   rm -rf -- "$to" && mkdir -p -- "$to" && cd -- "$to" || return
   "$3" "$lock" && cat -- "$lock" "$pins/mise.toml" > installed
@@ -52,11 +57,13 @@ suite() {
 programs && packages pytest requirements.txt of_python && packages vitest package-lock.json of_node \
   && packages jest package-lock.json of_node && packages typescript package-lock.json of_node \
   || { echo "✗ a pinned tool of fastgate/live-tools/ could not be installed" >&2; exit 3; }
-export FG_PYTEST_PYTHON=$made/pytest/bin/python FG_EVENTS_PYTHON=$made/pytest/bin/python
-export FG_WEB_VITEST=$made/vitest/node_modules FG_EVENTS_VITEST=$made/vitest/node_modules
-export FG_RETRY_VITEST_MODULES=$made/vitest/node_modules
-export FG_WEB_JEST=$made/jest/node_modules FG_EVENTS_JEST=$made/jest/node_modules
-export FG_WEB_TSC=$made/typescript/node_modules
+pytest=$(at pytest requirements.txt)/bin/python vitest=$(at vitest package-lock.json)/node_modules
+export FG_PYTEST_PYTHON=$pytest FG_EVENTS_PYTHON=$pytest
+export FG_WEB_VITEST=$vitest FG_EVENTS_VITEST=$vitest FG_RETRY_VITEST_MODULES=$vitest
+FG_WEB_JEST=$(at jest package-lock.json)/node_modules
+export FG_WEB_JEST FG_EVENTS_JEST=$FG_WEB_JEST
+FG_WEB_TSC=$(at typescript package-lock.json)/node_modules
+export FG_WEB_TSC
 
 cd -- "$root/fastgate" || exit 3
 suite -p fastgate-run --lib -- --ignored --skip child_between_stage_and_publication "$@"
