@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.2
+
+Fixed
+
+- **A gate that starts narrow on a busy machine now grows in cores and memory as other work ends**, using the same queue rule as `fastgate run`. Lint, typecheck, test and custom rung commands all take free cores and memory within the usual budget, keep service memory split off, let waiting runs start first (including between gate steps), carry usual-budget growth into later rungs, and report the grown width in `queue`, `status` and rung reports.
+- `fastgate queue exec` now goes on with a warning when a boundary has a config fault (such as `FG2013`), keeping the project's identity and folder, while `fastgate run` and `fastgate gate` still stop.
+
 ## 0.9.1
 
 Added
