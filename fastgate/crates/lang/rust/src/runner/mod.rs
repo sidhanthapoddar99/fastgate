@@ -161,7 +161,7 @@ impl Runner for RustRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> Executed {
         match self.run(ctx, filter, phase, sink) {
-            Ok(found) => part::reached(&self.settings.build, ctx.target, found),
+            Ok(found) => found,
             Err(why) => Executed::stopped(*why),
         }
     }
