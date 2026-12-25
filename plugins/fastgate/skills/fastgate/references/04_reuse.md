@@ -102,7 +102,7 @@ A file that changes while a test runs keeps the pass from being stored, also whe
 - A pass with a test that was tried again is never stored. Neither is one in which Linux ended a process for memory.
 - A pass answers for 30 days at most.
 
-In a run over a change (`--changed`, `gate`), a Rust group runs only the packages that the change reaches through Cargo's graph. That holds for a group without `packages`, `features`, `programs`, `only`, `env`, `root` and `recipes` of its own, so keep `unit` of a workspace plain, and put special tests in a second group. Go answers an unchanged package from its own saved result.
+In a run over a change (`--changed`, `gate`), a Rust group runs only those of its packages that the change reaches through Cargo's graph. That holds for a group without `features`, `programs`, `only` and `except`, so keep `unit` of a workspace plain, and put special tests in a second group. The whole group runs when the change holds a file that counts for it and says nothing of packages: a `Cargo.toml`, a data file, an input of its recipe or service, a line of its config, or a source that none of its packages is built from. Go answers an unchanged package from its own saved result.
 
 ## A run with `--filter` or `--case`
 

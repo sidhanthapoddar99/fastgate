@@ -548,9 +548,8 @@ impl<'a> Run<'a> {
             Some(hashed.key(target, &action, &settings(self.loaded, target, run), chosen))
         };
         let part = self.scoped.get(target);
-        let either = part.is_none() && Built::either(run);
         let builds = |run, chosen: &[u8]| {
-            let grouped = either.then(|| keyed(run, Built::Group, chosen));
+            let grouped = Built::either(run).then(|| keyed(run, Built::Group, chosen));
             Some(Builds {
                 alone: keyed(run, Built::Alone, chosen)?,
                 grouped: grouped.flatten(),

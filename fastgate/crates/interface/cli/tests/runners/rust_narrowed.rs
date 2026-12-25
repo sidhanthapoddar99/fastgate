@@ -1,0 +1,216 @@
+//! A boundary of the files in `.fastgate/` names each of its Rust packages, and starts Cargo in the
+//! folder of the workspace with the project's own variables and wrapper. A run over a change still
+//! runs only the packages of that list which the change reaches.
+
+use crate::common::cargo::{generate_lockfile, write_crate};
+use crate::common::{Sample, assert_reused, commit, document, target};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+const QUIET: &str = "lint: false\nformat: false\ntypecheck: false\ncase-limit: 2m\n";
+const CHANGED: [&str; 3] = ["run", "--changed", "HEAD"];
+
+/// A workspace in `rust/` of the packages `low`, `high`, which is built from `low`, and `apart`. Each
+/// test notes its name, and only with the variable and the wrapper of the project.
+struct Project {
+    sample: Sample,
+    notes: PathBuf,
+}
+
+impl Project {
+    /// `manifest` is that of the workspace, and `boundaries` are the files of that folder.
+    fn new(manifest: &str, boundaries: &[(&str, &str)]) -> Self {
+        let sample = Sample::new();
+        let notes = sample.dir.path().join(".git/ran");
+        let project = Self { sample, notes };
+        let root = project.root();
+        // The template's own config has the form of before.
+        std::fs::remove_dir_all(root.join(".fastgate")).expect("removed");
+        let _ = std::fs::remove_file(root.join("fastgate.toml"));
+        let all = "checks: { env: { MODE: fast }, wrap: [env, WRAPPED=yes] }\n";
+        project.sample.write(".fastgate/fastgate.yaml", all);
+        project.sample.write(".gitignore", "target\n");
+        for (name, text) in boundaries {
+            let text = format!("{QUIET}{text}");
+            let file = format!(".fastgate/boundaries/{name}.yaml");
+            project.sample.write(&file, &text);
+        }
+        let on_low = "[dependencies]\nlow = { path = '../low' }\n";
+        for (name, extra) in [("low", ""), ("high", on_low), ("apart", "")] {
+            write_crate(root, &format!("rust/{name}"), extra, "");
+            project.edit(&format!("{name}/src/lib.rs"), "first");
+        }
+        project.edit("high/tests/it.rs", "first");
+        project.sample.write("rust/Cargo.toml", manifest);
+        if manifest.contains("[package]") {
+            project.edit("src/lib.rs", "first");
+        }
+        project.sample.write("docs/text", "first");
+        project.sample.write("docs/more", "first");
+        generate_lockfile(&root.join("rust"));
+        commit(root, "a workspace");
+        project
+    }
+
+    fn root(&self) -> &Path {
+        self.sample.dir.path()
+    }
+
+    /// Gives the source `path` of the workspace the content that `comment` names. Its test notes
+    /// `path` without the ending.
+    fn edit(&self, path: &str, comment: &str) {
+        let name = path.replace("/src/lib.rs", "").replace(".rs", "");
+        let ran = &self.notes;
+        let text = format!(
+            "#[test]\nfn it() {{\n    use std::io::Write;\n    \
+             assert_eq!(std::env::var(\"MODE\").as_deref(), Ok(\"fast\"));\n    \
+             assert_eq!(std::env::var(\"WRAPPED\").as_deref(), Ok(\"yes\"));\n    \
+             let ran = std::fs::OpenOptions::new().create(true).append(true).open({ran:?});\n    \
+             ran.unwrap().write_all(b\"{name}\\n\").unwrap();\n}}\n// {comment}\n"
+        );
+        self.sample.write(&format!("rust/{path}"), &text);
+    }
+
+    /// The report of a green `fastgate` with `words`, after the tests `fresh` ran.
+    #[track_caller]
+    fn ran(&self, words: &[&str], fresh: &[&str]) -> Value {
+        let mut command = self.sample.kept_command();
+        let out = command.args(words).arg("--json").output();
+        let (report, exit) = document(&out.expect("the binary runs"));
+        assert_eq!(exit, 0, "{words:?}: {report:#}");
+        let notes = std::fs::read_to_string(&self.notes).unwrap_or_default();
+        let _ = std::fs::remove_file(&self.notes);
+        let mut names: Vec<_> = notes.lines().collect();
+        names.sort_unstable();
+        assert_eq!(names, fresh, "{words:?}: {report:#}");
+        report
+    }
+}
+
+fn built(report: &Value, name: &str) -> String {
+    let built = target(report, name)["rust_build"].as_str();
+    built.unwrap_or("not").to_owned()
+}
+
+const MEMBERS: &str = "[workspace]\nresolver = '3'\nmembers = ['apart', 'high', 'low']\n";
+const RUST: &str = "language: rust\npaths: [rust/**]\n";
+const DOCS: &str = "paths: [docs/**]\ncustom:\n  look: { type: test, run: [cat, docs/text], \
+                    reads: [docs/more] }\n";
+
+#[test]
+fn an_edit_runs_the_packages_of_the_list_that_it_reaches() {
+    let project = Project::new(MEMBERS, &[("docs", DOCS), ("rust", RUST)]);
+    let all = ["apart", "high", "high/tests/it", "low"];
+    // The build folder holds no whole build yet, so the first part builds alone.
+    project.edit("apart/src/lib.rs", "before the whole");
+    let first = project.ran(&CHANGED, &["apart"]);
+    assert_eq!(built(&first, "rust.unit"), "alone", "{first:#}");
+    project.ran(&["run", "rust.unit"], &all);
+    for (path, fresh) in [
+        ("apart/src/lib.rs", &["apart"][..]),
+        ("low/src/lib.rs", &["high", "high/tests/it", "low"]),
+        ("high/tests/it.rs", &["high/tests/it"]),
+    ] {
+        project.edit(path, "edited");
+        let part = project.ran(&CHANGED, fresh);
+        assert_eq!(built(&part, "rust.unit"), "whole", "{part:#}");
+        // The pass is of that part alone: it answers the same run, and no whole one.
+        assert_reused(&project.ran(&CHANGED, &[]), &["rust.unit"]);
+        project.ran(&["run", "rust.unit"], &all);
+        commit(project.root(), path);
+    }
+    // Both count for another check alone, one by its command, so they keep no package in the run.
+    for text in ["docs/text", "docs/more"] {
+        project.edit("apart/src/lib.rs", text);
+        project.sample.write(text, "edited");
+        let both = project.ran(&CHANGED, &["apart"]);
+        assert_eq!(target(&both, "docs.look")["status"], "passed", "{both:#}");
+        commit(project.root(), text);
+    }
+    project.edit("apart/src/lib.rs", "edited beside `low`");
+    // What reaches each package is a run of the whole list, so its pass is one too.
+    project.edit("low/src/lib.rs", "edited beside `apart`");
+    project.ran(&CHANGED, &all);
+    assert_reused(&project.ran(&["run", "rust.unit"], &[]), &["rust.unit"]);
+}
+
+/// The packages that Cargo takes without a word are not all those of the boundary.
+#[test]
+fn the_list_counts_and_not_what_cargo_takes_by_default() {
+    let defaults = format!("{MEMBERS}default-members = ['apart']\n");
+    let package =
+        format!("[package]\nname = 'top'\nversion = '0.1.0'\nedition = '2024'\n{MEMBERS}");
+    for (manifest, own) in [(defaults, None), (package, Some("src/lib"))] {
+        let project = Project::new(&manifest, &[("rust", RUST)]);
+        project.edit("low/src/lib.rs", "edited");
+        project.ran(&CHANGED, &["high", "high/tests/it", "low"]);
+        commit(project.root(), "low");
+        if let Some(own) = own {
+            project.edit(&format!("{own}.rs"), "edited");
+            project.ran(&CHANGED, &[own]);
+        }
+    }
+}
+
+/// An edit there reaches no test, which is no fault, so the others show that the code is good.
+#[test]
+fn an_edit_of_a_package_without_a_test_runs_the_whole_list() {
+    let project = Project::new(MEMBERS, &[("rust", RUST)]);
+    let bare = |text: &str| project.sample.write("rust/apart/src/lib.rs", text);
+    bare("pub fn first() {}\n");
+    commit(project.root(), "no test in `apart`");
+    bare("pub fn second() {}\n");
+    project.ran(&CHANGED, &["high", "high/tests/it", "low"]);
+    assert_reused(&project.ran(&CHANGED, &[]), &["rust.unit"]);
+}
+
+/// Cargo reads its settings from the folder that it starts in. Here only those in `rust/` say where
+/// `low` is, so asked from the project's folder it knows nothing of the workspace.
+#[test]
+fn cargo_is_asked_in_the_folder_where_the_tests_start() {
+    let project = Project::new(MEMBERS, &[("rust", RUST)]);
+    let root = project.root();
+    write_crate(root, "rust/high", "[dependencies]\nlow = '0.1'\n", "");
+    project.edit("high/src/lib.rs", "first");
+    let place = "[patch.crates-io]\nlow = { path = 'low' }\n";
+    project.sample.write("rust/.cargo/config.toml", place);
+    generate_lockfile(&root.join("rust"));
+    commit(root, "a place for `low`");
+    project.edit("low/src/lib.rs", "edited");
+    project.ran(&CHANGED, &["high", "high/tests/it", "low"]);
+}
+
+/// `front` tests `apart` and `high`, and `back` tests `low`. Both build with one call.
+#[test]
+fn boundaries_with_one_build_each_run_their_own_part_of_it() {
+    let back = "language: rust\npaths: [rust/low/**, rust/Cargo.*]\n";
+    let front = "language: rust\npaths: [rust/apart/**, rust/high/**]\nuses: [back]\n";
+    let project = Project::new(MEMBERS, &[("back", back), ("front", front)]);
+    project.edit("low/src/lib.rs", "edited");
+    let both = project.ran(&CHANGED, &["high", "high/tests/it", "low"]);
+    for name in ["back.unit", "front.unit"] {
+        assert_eq!(built(&both, name), "group", "{both:#}");
+    }
+    assert_reused(&project.ran(&CHANGED, &[]), &["back.unit", "front.unit"]);
+    commit(project.root(), "low");
+    // One of them runs now, and the folder holds the build of both.
+    project.edit("apart/src/lib.rs", "edited");
+    let one = project.ran(&CHANGED, &["apart"]);
+    assert_eq!(built(&one, "front.unit"), "group", "{one:#}");
+    assert_reused(&project.ran(&CHANGED, &[]), &["front.unit"]);
+}
+
+/// Cargo does not know what a test opens. The config says that `front` reads the files of `back`, and
+/// none of its packages is built from them, so an edit there runs each, also beside an edit whose
+/// packages are known.
+#[test]
+fn a_source_that_counts_for_a_reason_unknown_to_cargo_runs_the_whole_list() {
+    let back = "language: rust\npaths: [rust/apart/**, rust/Cargo.*]\n";
+    let front = "language: rust\npaths: [rust/high/**, rust/low/**]\nuses: [back]\n";
+    let project = Project::new(MEMBERS, &[("back", back), ("front", front)]);
+    let front = ["high", "high/tests/it", "low"];
+    project.edit("high/src/lib.rs", "edited");
+    project.ran(&CHANGED, &front[..2]);
+    project.edit("apart/src/lib.rs", "edited");
+    project.ran(&CHANGED, &["apart", "high", "high/tests/it", "low"]);
+}
