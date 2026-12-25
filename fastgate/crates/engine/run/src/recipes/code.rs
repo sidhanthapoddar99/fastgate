@@ -10,27 +10,28 @@ pub(super) use followed::may_be_code;
 
 use super::Blocks;
 use super::evidence::Stamps;
-use super::record::Record;
-use crate::verdict_cache::{Behind, Look, git_state, look};
-use fastgate_cache::input::{InputKind, InputStamp};
-use fastgate_cache::outputs::cache_name;
-use fastgate_workspace::config::{Block, CodeLanguage, Filled, Loaded};
+use super::moment::{Moment, Names};
+use super::record::{Record, texts};
+use crate::verdict_cache::Behind;
+use fastgate_workspace::config::{Block, CodeLanguage, Filled};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// What the scripts of a block and its language found for it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Code {
-    /// The digest of every name that Git listed then. Empty when the answer holds for one look
-    /// alone, because it rests on more than files.
+    /// The digest of every name that Git listed then.
     names: String,
+    /// Whether a script asks Git for more than files, and then whether the branch counts. No file
+    /// says that, so each look asks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    git: Option<bool>,
     /// The files that say which ones belong to it, such as each manifest or each script.
+    #[serde(with = "texts::paths")]
     pub(super) from: BTreeSet<PathBuf>,
     /// All of its files, those of `from` too.
+    #[serde(with = "texts::paths")]
     pub(super) files: BTreeSet<PathBuf>,
     /// The places in its scripts that hide a name, so that every file counts.
     pub(super) hidden: BTreeSet<String>,
@@ -43,71 +44,42 @@ pub(super) struct Code {
     included: included::Included,
 }
 
+/// What the facts call a link to a folder, and what Git says beside the files.
+const LINK: &str = "link ";
+const GIT: &str = "git";
+
+fn led(link: &Path) -> String {
+    let to = std::fs::read_link(link).unwrap_or_default();
+    to.to_string_lossy().into_owned()
+}
+
 impl Code {
     /// Counts one file that Git lists. A link to a folder counts by where it leads, because Git
     /// lists nothing behind it.
-    fn take(&mut self, root: &Path, name: &str) {
+    fn take(&mut self, (root, names): (&Path, &Names), name: &str) {
         let path = root.join(name);
-        if path.is_dir() {
-            let led = std::fs::read_link(&path).unwrap_or_default();
-            let led = led.to_string_lossy().into_owned();
-            self.facts.push((format!("link {name}"), led));
+        if names.leads_to_folder(root, name) {
+            self.facts.push((format!("{LINK}{name}"), led(&path)));
         } else {
             self.files.insert(path);
         }
     }
-}
 
-/// One look at the project. Every block of the look takes the same names from it.
-#[derive(Default)]
-pub(crate) struct Moment {
-    names: OnceCell<Result<Names, String>>,
-    look: OnceCell<Result<Arc<Look>, String>>,
-}
-
-/// Every file that Git tracks or would add, from the project's main folder.
-pub(super) struct Names {
-    pub(super) all: Vec<String>,
-    digest: String,
-}
-
-impl Moment {
-    pub(super) fn names(&self, root: &Path) -> Result<&Names, String> {
-        let ask = || {
-            let known = self.look.get().and_then(|look| look.as_ref().ok()?.names());
-            let mut all = match known {
-                Some(known) => known.to_vec(),
-                None => {
-                    let repo = fastgate_workspace::git::Repo::open(root);
-                    let all = repo.and_then(|repo| repo.files());
-                    all.map_err(|why| why.cause)?
-                }
-            };
-            // A project may not ignore what its tools leave, such as Python's compiled files.
-            all.retain(|name| !name.split('/').any(cache_name));
-            let mut hash = Sha256::new();
-            for name in &all {
-                hash.update(name.as_bytes());
-                hash.update([0]);
-            }
-            let digest = fastgate_base::hex::encode(hash.finalize());
-            Ok(Names { all, digest })
-        };
-        self.names.get_or_init(ask).as_ref().map_err(Clone::clone)
+    /// What Git said beside the files, when that counts, and whether the branch did.
+    pub(super) fn git(&self) -> Option<(bool, &str)> {
+        let mut facts = self.facts.iter();
+        let (_, said) = facts.find(|(name, _)| name == GIT)?;
+        Some((self.git?, said))
     }
 
-    /// The moment at which someone looked at the checkout already, when there is one.
-    pub(super) fn at(look: Option<&Arc<Look>>) -> Self {
-        let known = look.map(|look| OnceCell::from(Ok(Arc::clone(look))));
-        Self {
-            names: OnceCell::new(),
-            look: known.unwrap_or_default(),
-        }
-    }
-
-    fn look(&self, loaded: &Loaded) -> Result<&Look, String> {
-        let look = self.look.get_or_init(|| look(loaded).map(Arc::new));
-        look.as_deref().map_err(Clone::clone)
+    /// Whether Git lists the same names now, and each link to a folder leads where it led.
+    fn stands(&self, root: &Path, names: &Names) -> bool {
+        let mut links = self.facts.iter();
+        self.names == names.digest
+            && links.all(|(fact, to)| {
+                let name = fact.strip_prefix(LINK);
+                name.is_none_or(|name| led(&root.join(name)) == *to)
+            })
     }
 }
 
@@ -120,16 +92,20 @@ impl Blocks<'_> {
         prior: Option<&Code>,
         moment: &Moment,
     ) -> Result<Code, String> {
-        let names = moment.names(self.root)?;
-        if let Some(prior) = prior.filter(|prior| prior.names == names.digest) {
-            return Ok(prior.clone());
-        }
-        let mut found = self.of_language((block, filled), names)?;
-        found.names.clone_from(&names.digest);
-        if let Some(branch) = self.scripted((block, filled), moment, &mut found)? {
-            let state = git_state(self.loaded, &self.index, branch)?;
-            found.facts.push(("git".to_owned(), state));
-            found.names.clear();
+        let names = moment.names(self.loaded)?;
+        let mut found = match prior.filter(|prior| prior.stands(self.root, names)) {
+            Some(prior) => prior.clone(),
+            None => {
+                let mut found = self.of_language((block, filled), names)?;
+                found.names.clone_from(&names.digest);
+                found.git = self.scripted((block, filled), moment, &mut found)?;
+                found
+            }
+        };
+        if let Some(branch) = found.git {
+            let state = moment.git(self.loaded, branch)?;
+            found.facts.retain(|(name, _)| name != GIT);
+            found.facts.push((GIT.to_owned(), state));
         }
         Ok(found)
     }
@@ -177,9 +153,9 @@ impl Blocks<'_> {
             code.files.insert(script.clone());
         }
         if !behind.computed.is_empty() {
-            let all = moment.names(self.root)?.all.iter();
-            all.filter(|name| !makes(name))
-                .for_each(|name| code.take(self.root, name));
+            let names = moment.names(self.loaded)?;
+            let all = names.all.iter().filter(|name| !makes(name));
+            all.for_each(|name| code.take((self.root, names), name));
         }
         let git = behind.git();
         code.calls = behind.programs;
@@ -192,11 +168,13 @@ impl Blocks<'_> {
         &self,
         block: &Block,
         record: &'r Record,
-        names: &Names,
+        moment: &Moment,
     ) -> Option<&'r Code> {
         let code = record.code.as_ref()?;
-        let same = code.names == names.digest && self.settings(block).ok()? == record.settings;
-        (same && Stamps::new(self.root, Some(record)).hold(code, record)).then_some(code)
+        let names = moment.names(self.loaded).ok()?;
+        let settings = self.settings(block, moment).ok()?;
+        let same = code.stands(self.root, names) && settings == record.settings;
+        (same && Stamps::new(self.loaded, &record.inputs, moment).hold(code)).then_some(code)
     }
 
     /// Only the scripts behind the block's commands, with every file where one hides a name.
@@ -209,15 +187,4 @@ impl Blocks<'_> {
         self.scripted(block, moment, &mut found)?;
         Ok(found)
     }
-}
-
-/// Whether each of `stamps` that `counts` is as `record` holds it.
-pub(super) fn same<'s>(stamps: impl IntoIterator<Item = &'s InputStamp>, record: &Record) -> bool {
-    let before: BTreeMap<(&Path, InputKind), &[u8; 32]> = record
-        .inputs
-        .iter()
-        .map(|stamp| (stamp.key(), stamp.digest()))
-        .collect();
-    let mut stamps = stamps.into_iter();
-    stamps.all(|stamp| before.get(&stamp.key()) == Some(&stamp.digest()))
 }

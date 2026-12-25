@@ -10,7 +10,7 @@
 //! - A package whose entry is a build output: all its code, and the output itself.
 //! - Configs of the test tool above a test, and every file in a `__mocks__` folder.
 
-use super::graph::{Graph, Reach, Why};
+use super::graph::{Graph, Reach, Why, follow};
 use super::{Paths, Sources, file_name, folder, upward, within};
 use packages::{ENDINGS, Packages};
 use std::collections::{BTreeSet, HashMap};
@@ -104,41 +104,19 @@ pub fn scan(sources: &Sources<'_>, told: bool) -> Reach {
         strict,
         side,
     };
-    for (at, (path, bytes)) in sources.files.iter().enumerate() {
-        if file_name(path) == "package.json" {
-            scan.jest(at);
-            continue;
-        }
-        match bytes.map(String::from_utf8_lossy) {
-            // A declaration file leaves no code.
-            Some(_) if path.ends_with(".d.ts") => {}
-            Some(text) if is_code(path) || configs.contains(&at) => {
-                scan.file(
-                    at,
-                    &text::without_types(&text),
-                    sources.tests.contains(path),
-                );
-            }
-            None if is_code(path) => scan.graph.widen(at, 0, "the file was not read"),
-            _ => {}
-        }
-    }
-    for test in sources.tests.iter().filter_map(|test| scan.paths.at(test)) {
-        let name = scan.paths.names[test].clone();
-        let near =
-            |at: &&usize| upward(folder(&name)).any(|up| up == folder(&scan.paths.names[**at]));
-        let above: Vec<usize> = configs.iter().filter(near).copied().collect();
-        above
-            .iter()
-            .for_each(|config| scan.graph.edge(test, *config, 0, Why::Setup));
-    }
-    let code = scan.paths.names.iter().map(|path| is_code(path)).collect();
     let mocks = sources
         .files
         .keys()
         .filter(|path| path.contains("__mocks__/"))
         .cloned();
-    let always = sources.always.iter().cloned().chain(mocks).collect();
+    let always: BTreeSet<String> = sources.always.iter().cloned().chain(mocks).collect();
+    let starts = sources.tests.iter().chain(&always);
+    let starts = starts.filter_map(|path| scan.paths.at(path)).collect();
+    follow(starts, |at| {
+        scan.look(sources, &configs, at);
+        scan.graph.after(at)
+    });
+    let code = scan.paths.names.iter().map(|path| is_code(path)).collect();
     Reach::new(&always, &sources.tests, scan.paths, scan.graph, code)
 }
 
@@ -205,6 +183,38 @@ struct Scan {
     side: BTreeSet<String>,
     /// The files where an import that leads nowhere reaches everything.
     strict: BTreeSet<usize>,
+}
+
+impl Scan {
+    /// Adds the edges of one node: what a file names, and the configs above a test.
+    fn look(&mut self, sources: &Sources<'_>, configs: &BTreeSet<usize>, at: usize) {
+        let Some(path) = self.paths.names.get(at).cloned() else {
+            return;
+        };
+        let test = sources.tests.contains(&path);
+        if file_name(&path) == "package.json" {
+            self.jest(at);
+        } else if is_code(&path) || configs.contains(&at) {
+            match sources.bytes(&path) {
+                // A declaration file leaves no code.
+                Some(_) if path.ends_with(".d.ts") => {}
+                Some(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    self.file(at, &text::without_types(&text), test);
+                }
+                None if is_code(&path) => self.graph.widen(at, 0, "the file was not read"),
+                None => {}
+            }
+        }
+        if test {
+            let above: BTreeSet<&str> = upward(folder(&path)).collect();
+            for config in configs {
+                if above.contains(folder(&self.paths.names[*config])) {
+                    self.graph.edge(at, *config, 0, Why::Setup);
+                }
+            }
+        }
+    }
 }
 
 /// The endings of a code file that a test tool runs.

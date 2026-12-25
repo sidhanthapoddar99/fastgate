@@ -17,6 +17,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::Guard;
 use fastgate_run::contract::Filter;
+use fastgate_run::recipes::{Blocks, Moment};
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 pub(super) mod audit;
@@ -694,7 +695,8 @@ fn run_targets(
     let mark = |names: &[&str], mark| keyed.mark(run, names, mark);
     let builds = run.machine.build_cache();
     let store = (run.home, work.project);
-    let blocks = fastgate_run::recipes::Blocks::open(work.loaded, store, languages);
+    let blocks = Blocks::open(work.loaded, store, languages);
+    let looked = Moment::default();
     let targets = config.graph.in_turn(&picked.targets);
     let req = Request {
         config,
@@ -708,7 +710,7 @@ fn run_targets(
         fail_fast: work.fail_fast,
         close_on_failure: leaf.map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
         hears: &hears,
-        recipes: blocks.as_ref(),
+        recipes: blocks.as_ref().map(|blocks| (blocks, &looked)),
         ..run.request(guard, languages, &builds, &mark)
     };
     let mut verdicts = decisions(work.reuse.is_some());

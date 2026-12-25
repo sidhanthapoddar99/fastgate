@@ -51,10 +51,14 @@ impl Packages {
         let mut by_folder = HashMap::new();
         let mut jest = HashMap::new();
         let (mut all, mut aliases, mut remaps) = (Vec::new(), Vec::new(), Vec::new());
-        for (at, (path, bytes)) in sources.files.iter().enumerate() {
-            let Some(text) = bytes.map(String::from_utf8_lossy) else {
+        for (at, path) in sources.files.keys().enumerate() {
+            if !configs.contains(&at) && !(path.ends_with(".json") && super::reads(path)) {
+                continue;
+            }
+            let Some(bytes) = sources.bytes(path) else {
                 continue;
             };
+            let text = String::from_utf8_lossy(&bytes);
             if file_name(path) == "package.json" {
                 let json = relaxed(&text);
                 let mut names = Vec::new();

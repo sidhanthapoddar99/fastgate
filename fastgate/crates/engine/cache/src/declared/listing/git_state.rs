@@ -4,10 +4,44 @@
 use super::Listing;
 use crate::Unkeyable;
 use crate::declared::refusal;
-use crate::files::everything;
+use crate::files::{Files, everything};
 use crate::key::feed;
+use fastgate_workspace::git::Repo;
 use sha2::{Digest, Sha256};
 use std::time::Instant;
+
+/// The commit of HEAD, and the tags.
+pub(super) type Refs = (String, Vec<u8>);
+
+fn refs(repo: &Repo) -> Result<Refs, Unkeyable> {
+    let failed = || refusal("Git could not say which commit HEAD is");
+    let head = repo.head().map_err(|_| failed())?.unwrap_or_default();
+    let tags = [
+        "for-each-ref",
+        "--format=%(objectname) %(refname)",
+        "refs/tags",
+    ];
+    Ok((head, repo.read(&tags).map_err(|_| failed())?))
+}
+
+fn state(files: &Files, (head, tags): &Refs, branch: bool) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    feed(&mut hash, b"head", head.as_bytes());
+    feed(&mut hash, b"tags", tags);
+    feed(&mut hash, b"staged", &files.staged());
+    if branch {
+        let name = std::fs::read(files.repo().git_dir.join("HEAD"));
+        feed(&mut hash, b"branch", &name.unwrap_or_default());
+    }
+    hash.finalize().into()
+}
+
+impl Files {
+    /// [`Listing::git_state`], for a look that no target asked for.
+    pub fn git_state(&self, branch: bool) -> Result<[u8; 32], Unkeyable> {
+        Ok(state(self, &refs(self.repo())?, branch))
+    }
+}
 
 impl Listing<'_> {
     /// What Git says of this checkout beside its files: the commit of HEAD, the tags, what is
@@ -16,27 +50,9 @@ impl Listing<'_> {
     pub fn git_state(&self, branch: bool) -> Result<[u8; 32], Unkeyable> {
         // The target key already includes its own working files. Git
         // history, refs and the index are separate inputs of Git commands.
-        let refs = self.refs.get_or_init(|| {
-            let repo = &self.place.repo;
-            let failed = || refusal("Git could not say which commit HEAD is");
-            let head = repo.head().map_err(|_| failed())?.unwrap_or_default();
-            let tags = [
-                "for-each-ref",
-                "--format=%(objectname) %(refname)",
-                "refs/tags",
-            ];
-            Ok((head, repo.read(&tags).map_err(|_| failed())?))
-        });
-        let (head, tags) = refs.as_ref().map_err(Clone::clone)?;
-        let mut hash = Sha256::new();
-        feed(&mut hash, b"head", head.as_bytes());
-        feed(&mut hash, b"tags", tags);
-        feed(&mut hash, b"staged", &self.files.staged());
-        if branch {
-            let name = std::fs::read(self.place.repo.git_dir.join("HEAD"));
-            feed(&mut hash, b"branch", &name.unwrap_or_default());
-        }
-        Ok(hash.finalize().into())
+        let refs = self.refs.get_or_init(|| refs(&self.place.repo));
+        let refs = refs.as_ref().map_err(Clone::clone)?;
+        Ok(state(&self.files, refs, branch))
     }
 
     /// Everything of this checkout that a command could read, as facts of a key: the listed files

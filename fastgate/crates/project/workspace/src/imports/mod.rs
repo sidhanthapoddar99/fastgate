@@ -1,9 +1,11 @@
 //! Which source files each test file can reach, read from the text of the files.
 //!
-//! The caller gives the files, and a scan opens none; [`contents`] reads them. There is no parser: a
-//! rule may name a file that the test never loads, and what it cannot resolve makes the test reach
-//! everything. Only code files are named. A data file belongs to every test.
+//! The caller gives the files, and a scan opens none; [`contents`] reads them. A scan begins at the
+//! tests and asks for a file only when one of them reaches it. There is no parser: a rule may name a
+//! file that the test never loads, and what it cannot resolve makes the test reach everything. Only
+//! code files are named. A data file belongs to every test.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
@@ -18,17 +20,31 @@ mod tests;
 pub use graph::{Reach, Step, Why};
 pub use read::contents;
 
+/// Gives the bytes of a file by its path, or `None` when nobody can tell what is in it.
+pub type Read<'a> = dyn Fn(&str) -> Option<Vec<u8>> + 'a;
+
 /// One checkout, or the part of it that a target sees. Paths are relative to the root with `/`.
 #[derive(Default)]
 pub struct Sources<'a> {
     /// Every file that Git tracks or would add. It has bytes when [`python::reads`] or
     /// [`js::reads`] asks for them, and a code file without bytes makes its readers reach everything.
     pub files: BTreeMap<String, Option<&'a [u8]>>,
+    /// Reads one of `files` that has no bytes there, for a caller that has not read them all.
+    pub read: Option<&'a Read<'a>>,
     /// Links between places in the checkout: the link's path and the path it leads to.
     pub links: BTreeMap<String, String>,
     pub tests: BTreeSet<String>,
     /// Files that every test loads and no test names, such as a config given on the command line.
     pub always: BTreeSet<String>,
+}
+
+impl Sources<'_> {
+    fn bytes(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        match self.files.get(path)? {
+            Some(bytes) => Some(Cow::Borrowed(bytes)),
+            None => self.read.and_then(|read| read(path)).map(Cow::Owned),
+        }
+    }
 }
 
 /// The files by number, in the order of their paths, so a folder is a range.

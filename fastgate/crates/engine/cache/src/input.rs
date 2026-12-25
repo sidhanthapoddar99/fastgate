@@ -125,7 +125,8 @@ impl InputStamp {
         &self.digest
     }
 
-    pub(crate) fn same_observation(&self, other: &Self) -> bool {
+    /// Whether both looks of one run met the same entry on disk, with the same times and size.
+    pub fn same_observation(&self, other: &Self) -> bool {
         self.observed == other.observed
     }
 
@@ -174,6 +175,11 @@ impl InputStamp {
         }
     }
 
+    /// The stamp of a file's content as someone wrote it down, with nothing that spares a read.
+    pub fn of_content(path: PathBuf, digest: [u8; 32]) -> Self {
+        Self::listed((path, InputKind::Content), digest, Vec::new())
+    }
+
     /// The same stamp under another spelling of its path.
     pub(crate) fn at(self, path: PathBuf) -> Self {
         Self { path, ..self }
@@ -185,7 +191,7 @@ impl InputStamp {
     }
 
     /// Whether the stamp can save reading the same file again.
-    pub(crate) fn vouches(&self) -> bool {
+    pub fn vouches(&self) -> bool {
         self.memo.is_some()
     }
 

@@ -1,6 +1,7 @@
 //! What a block asks for, and that its cleanup sees the same values at every end.
 
 use super::{NONE, Project, target};
+use crate::recipes::Moment;
 use std::path::Path;
 
 /// A block that notes what it was given, and whose cleanup notes it too.
@@ -88,7 +89,11 @@ fn the_next_run_cleans_up_what_a_run_that_is_gone_left() {
     }
     let project = project("true");
     let left = project.with(Some("gone"), |blocks| {
-        blocks.begin("a", None, project.dir.path()).given.unwrap()
+        let moment = Moment::default();
+        blocks
+            .begin("a", project.dir.path(), &moment)
+            .given
+            .unwrap()
     });
     // Its folder went with it, so the first cleanup fails, and the block runs all the same.
     std::fs::remove_dir_all(&left["DIR"]).unwrap();

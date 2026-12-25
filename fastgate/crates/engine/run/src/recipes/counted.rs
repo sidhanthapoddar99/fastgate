@@ -2,8 +2,9 @@
 //! every check behind the block, by the same rule.
 
 use super::Blocks;
-use super::code::{Code, Moment, Names, may_be_code};
+use super::code::{Code, may_be_code};
 use super::files::{self, Caches};
+use super::moment::{Moment, Names};
 use super::record::Record;
 use crate::verdict_cache::{each_word, named_paths};
 use fastgate_base::path::{project_path, slashes};
@@ -15,7 +16,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// What a block says of the files that it opens: its `reads`, and what its commands name.
-struct Said {
+pub(super) struct Said {
     reads: Option<Chosen>,
     /// Files and folders.
     named: BTreeSet<String>,
@@ -30,7 +31,7 @@ impl Said {
 }
 
 impl Blocks<'_> {
-    fn said(&self, block: &Block, filled: &Filled) -> Said {
+    pub(super) fn said(&self, block: &Block, filled: &Filled) -> Said {
         Said {
             reads: chosen(&block.reads),
             named: self.named_by(block, filled),
@@ -46,26 +47,33 @@ impl Blocks<'_> {
         names: &Names,
     ) -> Result<BTreeSet<PathBuf>, String> {
         let said = self.said(block, filled);
-        let mut paths = BTreeSet::new();
-        for name in names.all.iter().filter(|name| said.holds(name)) {
-            // Git lists a link to a folder, and nothing behind it. It still lists what is gone.
-            match self.root.join(name).metadata() {
-                Ok(meta) if meta.is_dir() => {
-                    paths.extend(files::below(self.root, name, Caches::Pass)?);
-                }
-                Err(_) if self.root.join(name).symlink_metadata().is_err() => {}
-                _ => drop(paths.insert(name.clone())),
-            }
-        }
-        for name in plain(block) {
-            if !names.all.iter().any(|listed| files::covers(name, listed)) {
-                paths.extend(files::below(self.root, name, Caches::Pass)?);
-            }
-        }
+        let mut paths = self.unlisted(block, &said, names)?;
+        let is_file = |name: &&String| !names.leads_to_folder(self.root, name);
+        let listed = names.all.iter().filter(|name| said.holds(name));
+        paths.extend(listed.filter(is_file).cloned());
         let makes = self.makes(block);
         paths.retain(|path| !makes(path));
         let paths = paths.iter().map(|path| self.root.join(path));
         Ok(paths.chain(code.files.iter().cloned()).collect())
+    }
+
+    /// The files that the block says and that are in no list of Git: those behind a link to a
+    /// folder, because Git lists the link alone, and those that `reads` name in full.
+    pub(super) fn unlisted(
+        &self,
+        block: &Block,
+        said: &Said,
+        names: &Names,
+    ) -> Result<BTreeSet<String>, String> {
+        let folders = names.folders(self.root).filter(|name| said.holds(name));
+        let ignored = plain(block).filter(|name| !names.has_below(name));
+        let mut found = BTreeSet::new();
+        for name in folders.chain(ignored) {
+            found.extend(files::below(self.root, name, Caches::Pass)?);
+        }
+        let makes = self.makes(block);
+        found.retain(|path| !makes(path));
+        Ok(found)
     }
 
     /// The first of `changed`, paths from the project's main folder, that counts for the block, or
@@ -77,21 +85,21 @@ impl Blocks<'_> {
         moment: &Moment,
     ) -> Option<String> {
         let block = self.block(name);
-        let record = self.record(name);
+        let record = self.record(name, moment);
         let makes = self.makes(block);
         let changed: Vec<&String> = changed.iter().filter(|path| !makes(path)).collect();
         if let Some(first) = changed.first() {
             let moved = match block.reads_unknown() {
                 Some(_) => Some((*first).clone()),
                 // Without an answer of its tools nobody knows its inputs.
-                None => (self.first_of(block, &changed, record.as_ref(), moment))
+                None => (self.first_of(block, &changed, record.as_deref(), moment))
                     .unwrap_or_else(|_| Some((*first).clone())),
             };
             if moved.is_some() {
                 return moved;
             }
         }
-        self.ignored_moved(block, &record?, moment)
+        self.ignored_moved(block, record.as_deref()?, moment)
     }
 
     fn first_of(
@@ -125,8 +133,8 @@ impl Blocks<'_> {
         if path.is_some() || !changed.iter().any(|path| may_be_code(block, path)) {
             return Ok(path);
         }
-        let names = moment.names(self.root)?;
-        let standing = record.and_then(|record| self.standing(block, record, names));
+        let names = moment.names(self.loaded)?;
+        let standing = record.and_then(|record| self.standing(block, record, moment));
         match standing {
             Some(code) => Ok(in_code(code)),
             None => Ok(in_code(&self.of_language((block, &filled), names)?)),
@@ -148,7 +156,7 @@ impl Blocks<'_> {
         });
         moved
             .find(|name| {
-                let names = moment.names(self.root);
+                let names = moment.names(self.loaded);
                 names.is_ok_and(|names| names.all.binary_search(name).is_err())
             })
             .cloned()

@@ -16,6 +16,7 @@ mod opens;
 mod owners;
 mod pool;
 pub(crate) mod preparation;
+mod project;
 mod scan;
 mod seen;
 mod stamp;
@@ -451,12 +452,16 @@ impl Files {
         widened.insert(target.to_owned(), Arc::clone(wide));
     }
 
-    /// Whether Git listed this path only as a candidate to add.
+    pub(crate) fn repo(&self) -> &Repo {
+        &self.repo
+    }
+
     /// The project's folder, relative to the checkout's top.
     pub(crate) fn prefix(&self) -> &Path {
         Path::new(&self.repo.prefix)
     }
 
+    /// Whether Git listed this path only as a candidate to add.
     pub(crate) fn is_untracked(&self, name: &str) -> bool {
         self.trees[0].untracked.contains(name)
     }

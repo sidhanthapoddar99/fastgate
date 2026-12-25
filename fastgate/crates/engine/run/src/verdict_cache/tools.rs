@@ -11,6 +11,7 @@
 mod agreed;
 mod databases;
 mod kept;
+pub(super) mod managers;
 mod mise;
 mod missing;
 mod shared;

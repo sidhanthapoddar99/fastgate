@@ -103,7 +103,7 @@ pub struct Request<'a> {
     /// Hears which tests have run for a while. Nothing the run does depends on it.
     pub hears: &'a crate::running::Hears<'a>,
     /// The blocks of the project's recipes, which run before their targets do.
-    pub recipes: Option<&'a crate::recipes::Blocks<'a>>,
+    pub recipes: Option<(&'a crate::recipes::Blocks<'a>, &'a crate::recipes::Moment)>,
 }
 
 /// One target's result.
@@ -775,7 +775,7 @@ fn run_target(
     stage: &mut Stage<'_>,
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> TargetReport {
-    if let Some(by) = req.recipes.and_then(|blocks| blocks.blocked(t.name)) {
+    if let Some(by) = (req.recipes).and_then(|(blocks, moment)| blocks.blocked(t.name, moment)) {
         return steps::behind_recipe(t.name, by);
     }
     let pass = reuse::look_up(req, [*t], &[], cache.as_deref_mut(), stage.done).remove(t.name);

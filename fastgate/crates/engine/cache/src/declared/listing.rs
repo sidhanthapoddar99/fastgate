@@ -53,7 +53,7 @@ pub struct Listing<'a> {
     root: PathBuf,
     inventory: OnceLock<Vec<String>>,
     /// The commit of HEAD and the tags.
-    refs: OnceLock<Result<(String, Vec<u8>), Unkeyable>>,
+    refs: OnceLock<Result<git_state::Refs, Unkeyable>>,
     /// What a command that may read anything could read beside the listed files.
     everything: OnceLock<Result<Vec<(String, String)>, Unkeyable>>,
     /// This moment's look extended to the whole reach of each target that may read any file there.
