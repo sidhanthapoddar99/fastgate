@@ -289,7 +289,10 @@ pub fn service_memory_in(
     machine_memory: u64,
 ) -> fastgate_diag::Result<Option<u64>> {
     let peaks = crate::store::kept_folder(kept, "peaks");
-    service_memory_at(&service_peaks_path(&peaks, project, service), machine_memory)
+    service_memory_at(
+        &service_peaks_path(&peaks, project, service),
+        machine_memory,
+    )
 }
 
 fn push_sample(peaks: &mut Peaks, sample: Sample) {

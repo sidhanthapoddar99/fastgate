@@ -155,7 +155,10 @@ pub(super) fn killed_with(
     });
     let next_text = match (had, next) {
         (Some(had), Some(next)) if next > had => {
-            format!(" The next start gets {}.", fastgate_base::format::bytes(next))
+            format!(
+                " The next start gets {}.",
+                fastgate_base::format::bytes(next)
+            )
         }
         (Some(had), Some(_)) => format!(
             " The next start stays at {} (at most a quarter of this machine's memory).",

@@ -270,9 +270,15 @@ pub fn recover_resource(
     {
         capture.cap_recovery(stop.recovery_memory(entry.kept.is_some()))?;
     }
-    close(home, entry, journal, None, capture, Some(automatic), |key| {
-        Ok(check(key))
-    })
+    close(
+        home,
+        entry,
+        journal,
+        None,
+        capture,
+        Some(automatic),
+        |key| Ok(check(key)),
+    )
     .map(drop)
 }
 
@@ -303,9 +309,15 @@ pub(super) fn retire(
     entry: &Entry,
     capture: &Session,
 ) -> Result<Option<ResourceFault>, ResourceFault> {
-    close(grant.home(), entry, grant, Some(grant), capture, None, |_| {
-        grant.stop_check()
-    })
+    close(
+        grant.home(),
+        entry,
+        grant,
+        Some(grant),
+        capture,
+        None,
+        |_| grant.stop_check(),
+    )
 }
 
 pub(super) fn close(
