@@ -253,12 +253,7 @@ fn def(
 }
 
 /// What only a service has.
-fn special(
-    file: &str,
-    own: &str,
-    service: Service,
-    around: Around<'_>,
-) -> ServiceDef {
+fn special(file: &str, own: &str, service: Service, around: Around<'_>) -> ServiceDef {
     // The reader of the file refused a limit that is no duration.
     let limit = service.limit.as_ref().and_then(|limit| {
         let time = fastgate_base::duration::parse(&limit.value);

@@ -40,7 +40,10 @@ pub(super) fn save(
 pub(super) fn take_advice(home: &Path, keys: &[String]) -> Result<Vec<String>, String> {
     let keys = crate::commands::setup::recommended(keys).map_err(super::local::said)?;
     let files = work::unset(&options(home)?, &keys)?;
-    Ok(files.iter().map(|file| file.display().to_string()).collect())
+    Ok(files
+        .iter()
+        .map(|file| file.display().to_string())
+        .collect())
 }
 
 #[cfg(not(feature = "schema"))]

@@ -16,10 +16,15 @@ pub(super) fn put(
     (boundary, units): (&Planned<'_>, &[&Unit<'_>]),
 ) {
     let facts = Facts::new(&draft.old.root);
-    let named = units.iter().filter_map(|unit| project(&unit.target.value, &facts));
+    let named = units
+        .iter()
+        .filter_map(|unit| project(&unit.target.value, &facts));
     let named: Vec<String> = named.collect::<BTreeSet<_>>().into_iter().collect();
     let roots = roots(draft.old, plan, boundary);
-    let found: Vec<String> = roots.iter().filter_map(|root| facts.tsconfig(root)).collect();
+    let found: Vec<String> = roots
+        .iter()
+        .filter_map(|root| facts.tsconfig(root))
+        .collect();
     let all = |files: &[String]| BTreeSet::from_iter(facts.projects(files));
     if all(&named) == all(&found) {
         return;

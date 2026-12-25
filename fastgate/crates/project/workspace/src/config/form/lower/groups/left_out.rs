@@ -17,7 +17,10 @@ const NAMED: usize = 3;
 /// A warning for each boundary whose groups leave out a test, when all groups are made: one of
 /// another boundary may run it.
 pub(crate) fn tell(model: &mut Model<'_>, lanes: &[Lane<'_>]) {
-    let told: Vec<Diagnostic> = lanes.iter().filter_map(|lane| told(model, lanes, lane)).collect();
+    let told: Vec<Diagnostic> = lanes
+        .iter()
+        .filter_map(|lane| told(model, lanes, lane))
+        .collect();
     model.warnings.extend(told);
 }
 
@@ -29,7 +32,11 @@ fn told(model: &Model<'_>, lanes: &[Lane<'_>], lane: &Lane<'_>) -> Option<Diagno
     }
     let mut left = left(model, lane);
     left.retain(|path| !lanes.iter().any(|other| answers(other, lane, path)));
-    let names: Vec<_> = left.iter().take(NAMED).map(|path| format!("`{path}`")).collect();
+    let names: Vec<_> = left
+        .iter()
+        .take(NAMED)
+        .map(|path| format!("`{path}`"))
+        .collect();
     let more = match left.len().saturating_sub(NAMED) {
         0 => String::new(),
         more => format!(" and {more} more"),
@@ -83,14 +90,21 @@ fn left(model: &Model<'_>, lane: &Lane<'_>) -> Vec<String> {
     let targets = targets.map(|entry| &entry.node);
     let (own, others): (Vec<&Node>, Vec<&Node>) =
         targets.partition(|target| word(target, "boundary") == lane.name);
-    let used = |tool: &Runner| own.iter().any(|target| word(target, "runner") == tool.name());
+    let used = |tool: &Runner| {
+        own.iter()
+            .any(|target| word(target, "runner") == tool.name())
+    };
     let tools: Vec<Runner> = TOOLS.into_iter().filter(used).collect();
     let mut left = Vec::new();
     for base in lane.globs.bases.iter().filter(|_| !tools.is_empty()) {
         model.facts.each_file(base, &mut |path| {
             let is_test = || tools.iter().any(|tool| model.facts.takes(*tool, path));
             // Its own groups run nearly every one, so they are asked first.
-            let ran = || own.iter().chain(&others).any(|target| runs(model.facts, target, path));
+            let ran = || {
+                own.iter()
+                    .chain(&others)
+                    .any(|target| runs(model.facts, target, path))
+            };
             if is_test() && lane.globs.holds(path) && !ran() {
                 left.push(path.to_owned());
             }

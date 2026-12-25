@@ -143,7 +143,8 @@ fn an_empty_wrap_keeps_the_outer_one_away() {
 /// A boundary with two projects, each with a group that says where it runs.
 #[test]
 fn a_group_with_a_root_is_one_check_of_the_project_there() {
-    let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[workspace]\n");
+    let package =
+        |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[workspace]\n");
     let (lib, user) = (package("lib"), package("user"));
     let text = "language: rust\npaths: [lib/**]\nroot: [lib, lib/tests/user]\nlint: false\n\
                 format: false\ntypecheck: false\ntest:\n  unit: { root: lib }\n  user: { root: lib/tests/user }\n  \
@@ -197,10 +198,17 @@ fn a_group_runs_the_files_of_a_boundary_that_its_own_one_uses() {
             assert_eq!(paths[0].value, "src/a.test.ts", "{uses} {files}");
         }
     }
-    for files in ["web/app/src/a.test.ts", "\"web/app/src/*.test.ts\"", "web/app"] {
+    for files in [
+        "web/app/src/a.test.ts",
+        "\"web/app/src/*.test.ts\"",
+        "web/app",
+    ] {
         let faults = project("", files).faults();
         assert_eq!(faults.len(), 1, "{faults:?}");
-        assert!(faults[0].contains("Add it to `paths`, or its boundary to `uses`"), "{files}: {faults:?}");
+        assert!(
+            faults[0].contains("Add it to `paths`, or its boundary to `uses`"),
+            "{files}: {faults:?}"
+        );
     }
 }
 
@@ -212,11 +220,23 @@ fn the_project_of_a_boundary_can_be_one_that_a_recipe_makes() {
             "language: typescript\npaths: [web/**]\nroot: target/copy/web/app\nrecipes: [copy]\n\
              lint: false\nformat: false\ntypecheck: false\n{test}"
         );
-        let tool = (".fastgate/languages/typescript.yaml", "tools: { test: vitest }\n");
-        let project = Project::new(&[WEB, TEST, COPY, tool, (".fastgate/boundaries/web.yaml", &web)]);
+        let tool = (
+            ".fastgate/languages/typescript.yaml",
+            "tools: { test: vitest }\n",
+        );
+        let project = Project::new(&[
+            WEB,
+            TEST,
+            COPY,
+            tool,
+            (".fastgate/boundaries/web.yaml", &web),
+        ]);
         let loaded = project.loaded();
         let target = &loaded.project.target["web.unit"].value;
         assert!(target.paths.is_empty());
-        assert_eq!(target.cwd.as_ref().map(|at| at.value.as_str()), Some("target/copy/web/app"));
+        assert_eq!(
+            target.cwd.as_ref().map(|at| at.value.as_str()),
+            Some("target/copy/web/app")
+        );
     }
 }

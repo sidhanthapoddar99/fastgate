@@ -82,9 +82,23 @@ fn tools(model: &mut Model<'_>) {
     let (python, web) = (&languages.python.tools, &languages.typescript.tools);
     let script = &languages.javascript.tools;
     let rows: [(Language, [&Option<Sourced<Tool>>; 4]); 3] = [
-        (Language::Python, [&python.lint, &python.format, &python.typecheck, &python.test]),
-        (Language::TypeScript, [&web.lint, &web.format, &web.typecheck, &web.test]),
-        (Language::JavaScript, [&script.lint, &script.format, &None, &script.test]),
+        (
+            Language::Python,
+            [
+                &python.lint,
+                &python.format,
+                &python.typecheck,
+                &python.test,
+            ],
+        ),
+        (
+            Language::TypeScript,
+            [&web.lint, &web.format, &web.typecheck, &web.test],
+        ),
+        (
+            Language::JavaScript,
+            [&script.lint, &script.format, &None, &script.test],
+        ),
     ];
     for (language, [lint, format, types, test]) in rows {
         for (kind, tool) in Kind::ALL.into_iter().zip([lint, format, types]) {

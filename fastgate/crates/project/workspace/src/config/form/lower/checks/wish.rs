@@ -188,7 +188,9 @@ pub(crate) fn of(
         let further = settings.also.iter();
         runs.extend(further.map(|(name, more)| (Some(name), &more.value, Some(place(more)))));
         let calls = calls(model, (root, runner, tool), &settings.projects);
-        let each = runs.iter().flat_map(|run| calls.iter().map(move |call| (run, call)));
+        let each = runs
+            .iter()
+            .flat_map(|run| calls.iter().map(move |call| (run, call)));
         for ((also, more, at), call) in each {
             let wish = Wish {
                 kind,

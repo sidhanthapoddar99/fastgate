@@ -10,15 +10,15 @@ mod scope;
 mod suites;
 mod usual;
 
+pub(super) use left_out::tell;
 pub(super) use levels::{first, reuse, wrap};
 pub(super) use suites::test_tool;
-pub(super) use left_out::tell;
 pub(super) use usual::{Silent, settle, untested};
 
+use super::env;
 use super::lane::{Lane, Usual, trimmed};
 use super::out::{Out, Place, place, placed};
 use super::values::Values;
-use super::env;
 use super::{Model, recipe};
 use crate::config::de::Sourced;
 use crate::config::form::keys::boundary::{Group, Switch};
@@ -33,7 +33,10 @@ pub(crate) fn lower<'a>(model: &mut Model<'_>, lane: &'a Lane<'a>) -> Option<Sil
     let boundary = lane.boundary();
     let Some(language) = lane.language else {
         if let Some((_, group)) = boundary.groups().next() {
-            model.fault(group, "a group of tests needs the `language` of the boundary");
+            model.fault(
+                group,
+                "a group of tests needs the `language` of the boundary",
+            );
         }
         return None;
     };
@@ -69,7 +72,11 @@ fn one(
     model: &mut Model<'_>,
     lane: &Lane<'_>,
     language: Language,
-    &Asked { name, group, written }: &Asked<'_>,
+    &Asked {
+        name,
+        group,
+        written,
+    }: &Asked<'_>,
     roots: &[&Text],
 ) {
     let before = model.faults.len();
@@ -83,7 +90,9 @@ fn one(
     let named = language == Language::Rust && !group.value.packages.is_empty();
     let home = own_root.as_ref().filter(|_| !named);
     let home = home.and_then(|own| project_of(&lane.roots, &own.value));
-    let roots = roots.iter().filter(|root| home.is_none_or(|home| home.value == root.value));
+    let roots = roots
+        .iter()
+        .filter(|root| home.is_none_or(|home| home.value == root.value));
     for &root in roots {
         let mut out = common(model, lane, group);
         let at = At {

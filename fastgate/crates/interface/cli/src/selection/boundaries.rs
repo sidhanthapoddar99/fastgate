@@ -66,7 +66,11 @@ pub(crate) fn warnings<R: Borrow<Repo>>(
 }
 
 /// The files that Git tracks and those that are new, each where it is asked for.
-fn list(repo: &Repo, tracked: bool, new: bool) -> fastgate_diag::Result<(Vec<String>, Vec<String>)> {
+fn list(
+    repo: &Repo,
+    tracked: bool,
+    new: bool,
+) -> fastgate_diag::Result<(Vec<String>, Vec<String>)> {
     let tracked = tracked.then(|| repo.first_tracked()).transpose()?;
     let new = new.then(|| repo.first_new()).transpose()?;
     Ok((tracked.unwrap_or_default(), new.unwrap_or_default()))

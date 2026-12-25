@@ -57,7 +57,11 @@ impl Names {
 fn ending(glob: &str, crosses: bool) -> Option<GlobMatcher> {
     let glob = format!("{{,**/}}{glob}");
     let mut glob = GlobBuilder::new(&glob);
-    let glob = glob.empty_alternates(true).literal_separator(!crosses).build().ok()?;
+    let glob = glob
+        .empty_alternates(true)
+        .literal_separator(!crosses)
+        .build()
+        .ok()?;
     Some(glob.compile_matcher())
 }
 

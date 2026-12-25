@@ -488,9 +488,12 @@ fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<O
     }
     let (times, mut warnings) = times_of(loaded, &plan);
     let names: Vec<_> = plan.run_names().map(str::to_owned).collect();
-    warnings.extend(selection::boundaries::warnings(loaded, &names, None, || {
-        fastgate_workspace::git::Repo::open_kept(&loaded.root)
-    })?);
+    warnings.extend(selection::boundaries::warnings(
+        loaded,
+        &names,
+        None,
+        || fastgate_workspace::git::Repo::open_kept(&loaded.root),
+    )?);
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');
     body.push_str(&text::plan(
