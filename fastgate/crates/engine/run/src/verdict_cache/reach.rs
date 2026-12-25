@@ -579,6 +579,16 @@ impl Reach {
             .collect()
     }
 
+    /// With `said` the project says in `reads` what the commands open. Then a name that nobody can
+    /// follow adds nothing, and Git counts only for a command that asks it by name.
+    pub(super) fn limited(mut self, said: bool) -> Self {
+        if said && !self.computed.is_empty() {
+            self.computed.clear();
+            self.git = self.programs.iter().any(|name| base(name) == "git");
+        }
+        self
+    }
+
     /// The answers may name the branch.
     pub(super) fn asks_branch(&self) -> bool {
         BRANCH.iter().any(|word| self.words.contains(*word))

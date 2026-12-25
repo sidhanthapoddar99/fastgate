@@ -97,7 +97,7 @@ writes: [web/src/api-types.ts]
 ```
 
 - Look in the program for the files that it opens, and for settings files that a tool finds by itself. Then change one of them and run again: the recipe must run.
-- When a script builds the name of a program only at run time, nobody can follow it, and every file of the checkout counts. `fastgate check` names the place (FG4024). Write the name as it is.
+- When a script builds the name of a program only at run time, nobody can follow it, and every file of the checkout counts until the recipe has `reads`. `fastgate check` names the place (FG4024). With `reads`, what you say there holds: a script behind such a name counts only when `reads` holds it. The same goes for a service and a `custom`. `fastgate check --reads <check>` names the files that a check opens.
 - `$FASTGATE_RUN_DIR` is a folder of the run for the command's own files.
 
 ## A server for a moment

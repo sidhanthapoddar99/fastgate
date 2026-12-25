@@ -194,7 +194,7 @@ pub const COMPUTED_PROGRAM: Code = Code {
     id: "FG4024",
     exit: ExitClass::Usage,
     title: "a script chooses a program at run time",
-    explain: "The command may read files outside its target's boundary. Its pass counts all tracked files. Use a literal program name to narrow the inputs. If the program reads external state, write `reuse: false` on the target.",
+    explain: "The command may read files outside its target's boundary. Its pass counts all tracked files. Use a literal program name to narrow the inputs. A recipe, a service or a `custom` can say in `reads` what it opens instead. If the program reads external state, write `reuse: false` on the target.",
     next: Some("fastgate help selection"),
 };
 

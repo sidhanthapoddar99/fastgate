@@ -379,6 +379,11 @@ definitions! {
     /// Globs of paths that select this target whatever their owner, even when a rule ignores them.
     #[serde(default)]
     pub reads: Vec<Sourced<String>>,
+    /// Whether a `custom` says what its command opens, also when that is nothing. Other checks have
+    /// no answer. A pass counts the files that follow from it, and not the answer.
+    #[serde(default, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub says_reads: Option<bool>,
     /// Project-relative files or globs of files that the target writes again during its run,
     /// from its keyed inputs, such as a fixture that a test edits and puts back, or files a test
     /// generates again. Each file is an input, counted by its content at the start also where Git

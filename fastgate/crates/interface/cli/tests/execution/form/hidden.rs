@@ -77,34 +77,85 @@ fn a_name_that_a_script_builds_makes_every_file_count_only_without_reads() {
     assert!(!hidden("api.said").contains("tools/start.sh:"));
 }
 
-/// Such a check counts every file, and only its own script can end that.
+/// What the project says in `reads` holds, for a `custom` too. Only the hidden name is left to it:
+/// each name that stands in a script as it is still counts.
 #[test]
-fn why_names_the_line_of_a_checks_own_script_that_hides_a_name() {
+fn the_reads_of_a_custom_end_that_every_file_counts() {
     let project = Project::new(&[
         (".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n"),
         (
             ".fastgate/boundaries/api.yaml",
             "paths: [api/**]\ncustom:\n  \
-             open: { type: test, run: [sh, tools/run.sh], reads: [] }\n  \
+             said: { type: test, run: [sh, tools/run.sh], reads: [data/**] }\n",
+        ),
+        ("api/word", "one"),
+        ("data/word", "1"),
+        ("other/file", "1"),
+        (
+            "tools/run.sh",
+            "part=$(cat data/word)\nsh tools/plain.sh\n\
+             test $part -gt 5 && sh \"tools/$part.sh\"\ntrue\n",
+        ),
+        ("tools/plain.sh", "echo said >> NOTES/log\n"),
+    ]);
+    let run = || {
+        let (report, exit) = project.ask(&["run"]);
+        assert_eq!(exit, 0, "{report:#}");
+        assert!(!report.to_string().contains("FG4024"), "{report:#}");
+        project.noted().len()
+    };
+    let planned = || {
+        let (plan, _) = project.ask(&["plan", "--changed", "HEAD"]);
+        plan["targets"].as_array().unwrap().len()
+    };
+    assert_eq!((run(), run()), (1, 0));
+    project.write("other/file", "2");
+    assert_eq!((planned(), run()), (0, 0));
+    for counted in ["tools/plain.sh", "data/word"] {
+        let old = std::fs::read_to_string(project.root().join(counted)).unwrap();
+        project.write(counted, &format!("{old}\n"));
+        assert_eq!((planned(), run()), (1, 1), "{counted}");
+        project.commit(counted);
+    }
+}
+
+/// Without `reads` it runs every time, and nobody but the script says why.
+#[test]
+fn why_and_check_name_the_line_of_a_checks_own_script_that_hides_a_name() {
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n"),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\ncustom:\n  \
+             silent: { type: test, run: [sh, tools/run.sh] }\n  \
+             said: { type: test, run: [sh, tools/run.sh], reads: [] }\n  \
              plain: { type: test, run: [sh, tools/one.sh], reads: [] }\n  \
-             always: { type: test, run: [sh, tools/run.sh] }\n",
+             always: { type: test, run: [sh, tools/run.sh], reuse: false }\n",
         ),
         ("api/word", "one"),
         (
             "tools/run.sh",
-            "part=$(cat api/word)\nsh \"tools/$part.sh\"\n",
+            "part=$(cat api/word)\nsh \"tools/$part.sh\"\nsh \"tools/$part.sh\"\n",
         ),
         ("tools/one.sh", "true\n"),
     ]);
     let why = |name: &str| project.ask(&["why", name]).0.to_string();
-    let open = why("api.open");
-    assert!(
-        open.contains("tools/run.sh:2 computes a program name"),
-        "{open}"
-    );
-    assert!(open.contains("Write the program's name as it is"), "{open}");
-    for name in ["api.plain", "api.always"] {
+    let silent = why("api.silent");
+    let words = "tools/run.sh:2 computes a program name, and `api.silent` has no `reads`";
+    assert!(silent.contains(words), "{silent}");
+    let (doc, _) = project.ask(&["why", "api.silent"]);
+    assert_eq!(doc["diagnostics"].as_array().unwrap().len(), 1, "{doc}");
+    for name in ["api.said", "api.plain", "api.always"] {
         let said = why(name);
         assert!(!said.contains("FG4024"), "{said}");
     }
+    let (check, _) = project.ask(&["check"]);
+    let check = check.to_string();
+    let words = "`fastgate check --reads api.said` names the files that it opens";
+    assert_eq!(check.matches(words).count(), 1, "{check}");
+    assert_eq!(
+        check.matches("starts a program by a name").count(),
+        1,
+        "{check}"
+    );
 }

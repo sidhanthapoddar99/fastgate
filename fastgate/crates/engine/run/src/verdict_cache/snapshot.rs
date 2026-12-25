@@ -9,6 +9,7 @@ use super::around::{self, Beside};
 use super::behind::Behind;
 use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, followed, reach};
+use super::settings::Place;
 use super::words::Named;
 use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
@@ -507,6 +508,7 @@ impl Reader<'_> {
             &mut facts,
             &mut beside,
         )?;
+        self.count_settings(target, listing.files(), (&mut files, &mut facts));
         let (behind, hidden) = self.behind_services(&run.resources, listing)?;
         if let Some(branch) = behind.git() {
             let state = fastgate_base::hex::encode(listing.git_state(branch)?);
@@ -717,6 +719,23 @@ impl Reader<'_> {
         Ok(facts)
     }
 
+    /// Counts the settings of a test tool that its boundary leaves out. A lint or a type check has
+    /// none here, because it says itself which settings it reads.
+    fn count_settings(
+        &self,
+        target: &str,
+        listed: &Files,
+        (files, facts): (&mut Vec<PathBuf>, &mut Vec<(String, String)>),
+    ) {
+        let project = (self.loaded, &*self.repo.prefix);
+        let check = self.checked.contains_key(target);
+        let place = Place::of(self.languages, project, target);
+        if let Some(place) = place.filter(|_| !check) {
+            files.extend(place.counted(listed, &Path::is_file));
+            facts.extend(place.unopened(listed).into_iter().map(Into::into));
+        }
+    }
+
     /// The scripts behind the commands of `services` and of those that they depend on, and what a
     /// person hears of the names that these hide.
     fn behind_services(
@@ -753,9 +772,11 @@ impl Reader<'_> {
         {
             let found = followed(self.sources, &**all.files(), commands());
             let whole = |path: &Path| all.files().root().join(path);
-            return Ok(Behind::of(found, whole).limited(said));
+            return Ok(Behind::of(found.limited(said), whole));
         }
-        Ok(Behind::of(found, |path| files.root().join(path)).limited(said))
+        Ok(Behind::of(found.limited(said), |path| {
+            files.root().join(path)
+        }))
     }
 
     /// Find computed launches before deciding how much of the checkout to count.
@@ -768,6 +789,7 @@ impl Reader<'_> {
         mut preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Reach, Unkeyable> {
         let run = &self.loaded.config.runs[target];
+        let said = super::behind::says_reads(self.loaded, target);
         let mut own = super::behind::own_words(run);
         if let RunKind::PerFile(per_file) = &run.kind {
             let matcher = per_file.matcher().map_err(Unkeyable::new)?;
@@ -807,9 +829,9 @@ impl Reader<'_> {
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.
             complete.needs_checkout = true;
-            return Ok(complete);
+            return Ok(complete.limited(said));
         }
-        Ok(found)
+        Ok(found.limited(said))
     }
 
     fn reached(

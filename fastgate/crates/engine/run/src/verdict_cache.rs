@@ -41,7 +41,7 @@ mod reach;
 mod recipes;
 mod resources;
 pub(crate) use behind::{Behind, git_state, service_files};
-pub use behind::{Look, check_scripts, hidden_by, look, moved};
+pub use behind::{Look, check_scripts, hidden_by, look, moved, trusted_reads};
 pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
 pub(crate) use resources::{
@@ -49,6 +49,7 @@ pub(crate) use resources::{
 };
 mod rewrites;
 mod self_selecting;
+mod settings;
 mod shadow;
 mod snapshot;
 mod suites;
@@ -80,6 +81,7 @@ pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
 pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
+pub use settings::{moved as moved_settings, no_settings};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;

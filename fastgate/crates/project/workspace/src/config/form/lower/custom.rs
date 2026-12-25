@@ -5,7 +5,7 @@ use super::groups::{earlier, first, reuse, selection, wrap};
 use super::lane::Lane;
 use super::out::{Out, place, placed};
 use super::values::Values;
-use super::{Model, recipe};
+use super::{Model, recipe, resource};
 use crate::config::de::Sourced;
 use crate::config::form::keys::boundary::{Custom, Kind};
 use crate::config::form::keys::words::Text;
@@ -19,7 +19,12 @@ pub(crate) fn lower(model: &mut Model<'_>, lane: &Lane<'_>) {
     for (name, custom) in &lane.boundary().custom {
         let out = one(model, lane, custom);
         let full = format!("{}.{name}", lane.name);
-        if !custom.value.resources.is_empty() {
+        if let Some(first) = custom.value.resources.first()
+            && custom.value.kind.value != Kind::Test
+        {
+            let why = "a service is for tests, so only a `custom` with `type: test` gets a service";
+            model.fault(first, why);
+        } else if !custom.value.resources.is_empty() {
             let uses = custom.value.resources.clone();
             model.uses.insert(full.clone(), uses);
         }
@@ -89,12 +94,38 @@ fn one(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Custom>) -> Out {
 /// Without `reads` nobody knows what the command opens, so no earlier pass counts.
 fn inputs(out: &mut Out, lane: &Lane<'_>, at: &Sourced<Custom>) {
     let Some(own) = &at.value.reads else {
+        // With `reuse: false` it runs every time anyway, and `reads` would not end that.
+        if !out.has(&["cache-inputs"]) {
+            out.word(&["says-reads"], &place(at), false);
+        }
         out.word(&["cache-inputs"], &place(at), "never");
         return;
     };
+    out.word(&["says-reads"], &place(at), true);
     let wide = lane.boundary().reads.iter().flatten();
     let reads = wide.chain(own).chain(&at.value.looks);
     out.list(&["reads"], &reads.cloned().collect::<Vec<_>>());
+}
+
+/// The fault of a word with a name that a service gives.
+fn of_a_service(word: &str) -> String {
+    format!(
+        "`{word}` names what a service gives, and the program gets that as a variable, so let it \
+         read the variable, such as in `[sh, -c, 'load \"$URL\"']`"
+    )
+}
+
+/// The command with its values in the braces.
+fn filled(model: &mut Model<'_>, custom: &Custom, values: &Values<'_>) -> Vec<String> {
+    let words = custom.run.value.iter().map(|word| values.word(word));
+    words.collect::<Result<_, _>>().unwrap_or_else(|why| {
+        let served = resource::exported(&model.form.resources, &custom.resources);
+        let mut words = custom.run.value.iter();
+        let served = words.find(|word| values.waits(word, &served));
+        model.fault(&custom.run, served.map_or(why, |word| of_a_service(word)));
+        // The words as they stand, so that this is the one fault told.
+        custom.run.value.clone()
+    })
 }
 
 fn command(model: &mut Model<'_>, out: &mut Out, at: &Sourced<Custom>) {
@@ -110,14 +141,15 @@ fn command(model: &mut Model<'_>, out: &mut Out, at: &Sourced<Custom>) {
         args: &custom.args,
         later: &later,
     };
-    let words = custom.run.value.iter().map(|word| values.word(word));
-    let words = words.collect::<Result<_, _>>().unwrap_or_else(|why| {
+    let words = filled(model, custom, &values);
+    let of_file = format!("{{{FILE}}}");
+    let named = words.iter().skip(1).any(|word| *word == of_file);
+    if each && !named {
+        let why = "`each` runs it once for each file, so give it `{file}` as a word of its own";
         model.fault(&custom.run, why);
-        // The words as they stand, so that this is the one fault told.
-        custom.run.value.clone()
-    });
+    }
     let command = placed(&custom.run, words);
-    if let Some(first) = custom.each.first() {
+    if let Some(first) = custom.each.first().filter(|_| named) {
         let globs = custom.each.iter().map(|glob| glob.value.clone());
         let globs: Vec<String> = globs.collect();
         out.set(&["per-file", "files"], Some(&placed(first, globs)));

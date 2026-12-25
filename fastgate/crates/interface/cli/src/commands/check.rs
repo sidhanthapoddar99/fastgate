@@ -106,8 +106,12 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
     };
     let (tree, tracked) = selection::tree(&loaded, &loaded.compiled);
-    let mut around = selection::boundaries::warnings(&loaded, &[], Some(&tracked))?;
+    let repo = || fastgate_workspace::git::Repo::open_kept(&loaded.root);
+    let mut around = selection::boundaries::warnings(&loaded, &[], Some(&tracked), repo)?;
+    let new = repo().and_then(|repo| repo.first_new()).unwrap_or_default();
+    let new = new.iter().map(|path| (path.as_str(), Tracking::Untracked));
     let every = tracked.iter().map(|path| (path.as_str(), Tracking::Tracked));
+    let every = every.chain(new);
     if let Some(fault) = unowned::fault(&loaded, every) {
         around.retain(|note| note.code != fault.code);
         around.push(fault);
@@ -197,6 +201,7 @@ pub(super) fn findings(
     hints.extend(steps::hints(loaded, tracked));
     let runs = loaded.config.runs.keys().map(String::as_str);
     hints.extend(super::recipes::always(loaded, runs));
+    hints.extend(fastgate_run::verdict_cache::trusted_reads(loaded));
     hints.extend(unnamed::hint(loaded));
     (diagnostics, hints)
 }
