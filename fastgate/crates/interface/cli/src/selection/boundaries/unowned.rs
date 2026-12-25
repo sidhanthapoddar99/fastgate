@@ -20,6 +20,15 @@ pub(crate) fn fault<'a>(
     loaded: &Loaded,
     files: impl IntoIterator<Item = (&'a str, Tracking)>,
 ) -> Option<Diagnostic> {
+    fault_with_look(loaded, files, None)
+}
+
+/// As [`fault`], reusing an existing checkout look when the caller already built one.
+pub(crate) fn fault_with_look<'a>(
+    loaded: &Loaded,
+    files: impl IntoIterator<Item = (&'a str, Tracking)>,
+    look: Option<&Look>,
+) -> Option<Diagnostic> {
     if !loaded.project.gate.unowned_code {
         return None;
     }
@@ -32,7 +41,7 @@ pub(crate) fn fault<'a>(
             && counts(loaded, path, *tracking)
             && std::fs::symlink_metadata(loaded.root.join(path)).is_ok()
     });
-    let left = no_settings(loaded, left.map(|(path, _)| path).collect());
+    let left = no_settings_with_look(loaded, left.map(|(path, _)| path).collect(), look);
     let named = left.iter().take(NAMED);
     let mut names: Vec<String> = named.map(|path| format!("`{}`", path.escape_debug())).collect();
     if left.len() > NAMED {
@@ -48,13 +57,24 @@ pub(crate) fn fault<'a>(
 
 /// `paths` without the settings of the project's test tools. An edit of one brings its tests back,
 /// so it has an owner where no boundary holds it.
-pub(super) fn no_settings<'p>(loaded: &Loaded, paths: Vec<&'p str>) -> Vec<&'p str> {
+pub(super) fn no_settings_with_look<'p>(
+    loaded: &Loaded,
+    paths: Vec<&'p str>,
+    look: Option<&Look>,
+) -> Vec<&'p str> {
     if paths.is_empty() {
         return paths;
     }
-    let names = Repo::open_kept(&loaded.root).and_then(|repo| repo.first_candidates());
-    let look = Look::of_names(loaded, names.unwrap_or_default());
-    crate::languages::known(|languages| verdict_cache::no_settings(languages, (loaded, &look), paths))
+    let owned;
+    let look = match look {
+        Some(look) => look,
+        None => {
+            let names = Repo::open_kept(&loaded.root).and_then(|repo| repo.first_candidates());
+            owned = Look::of_names(loaded, names.unwrap_or_default());
+            &owned
+        }
+    };
+    crate::languages::known(|languages| verdict_cache::no_settings(languages, (loaded, look), paths))
 }
 
 /// Whether the file counts, no boundary has it and no rule leaves it out. A document counts nowhere,

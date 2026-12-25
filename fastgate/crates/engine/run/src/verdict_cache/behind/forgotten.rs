@@ -8,9 +8,11 @@
 //! that there is no old one.
 
 use super::super::{Run, named, words::each};
-use super::{Look, commands, look, own_words};
+use super::{Command, FOLLOWERS, Look, commands, look_names, own_words};
 use crate::resource_command::environment;
+use fastgate_base::parallel::ordered;
 use fastgate_base::path::slashes;
+use fastgate_base::threads::own_or_one;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::{config::BAD_VALUE, run::CANNOT_START};
 use fastgate_workspace::config::{Loaded, RunKind};
@@ -19,14 +21,55 @@ use std::path::Path;
 
 /// An error for each `custom` that forgets a recipe.
 pub fn check_recipes(loaded: &Loaded) -> Vec<Diagnostic> {
-    let names = loaded.config.runs.keys();
-    let mut names = names.filter(|name| can_forget(loaded, name)).peekable();
-    let Some(look) = names.peek().and_then(|_| look(loaded).ok()) else {
+    let Ok(look) = look_names(loaded) else {
         return Vec::new();
     };
+    check_recipes_in(loaded, &look)
+}
+
+/// As [`check_recipes`], reusing a shared checkout look and following unique commands in parallel.
+pub fn check_recipes_in(loaded: &Loaded, look: &Look) -> Vec<Diagnostic> {
     let env = environment();
-    let told = names.filter_map(|name| looked(loaded, &look, name, &env));
-    told.map(|why| Diagnostic::error(&BAD_VALUE, why)).collect()
+    let mut items: Vec<(&str, usize)> = Vec::new();
+    let mut unique: Vec<(Vec<Command>, BTreeMap<String, String>)> = Vec::new();
+    let mut index: BTreeMap<(Vec<Command>, BTreeMap<String, String>), usize> = BTreeMap::new();
+    for name in loaded.config.runs.keys().filter(|n| can_forget(loaded, n)) {
+        let Some(key) = commands(loaded, &loaded.config.runs[name], &env) else {
+            continue;
+        };
+        let slot = *index.entry(key.clone()).or_insert_with(|| {
+            let at = unique.len();
+            unique.push(key);
+            at
+        });
+        items.push((name.as_str(), slot));
+    }
+    if unique.is_empty() {
+        return Vec::new();
+    }
+    let words = follow_all(look, &unique);
+    items
+        .into_iter()
+        .filter_map(|(name, slot)| forgotten(loaded, name, &words[slot]))
+        .map(|why| Diagnostic::error(&BAD_VALUE, why))
+        .collect()
+}
+
+fn follow_all(
+    look: &Look,
+    unique: &[(Vec<Command>, BTreeMap<String, String>)],
+) -> Vec<BTreeSet<String>> {
+    if unique.len() <= 1 {
+        return unique
+            .iter()
+            .map(|(cmds, env)| look.follow(cmds.iter().cloned(), env).words)
+            .collect();
+    }
+    let threads = own_or_one().min(FOLLOWERS).min(unique.len());
+    let followed = ordered(unique, threads, |(cmds, env)| {
+        look.follow(cmds.iter().cloned(), env).words
+    });
+    followed.into_iter().map(Option::unwrap_or_default).collect()
 }
 
 impl Run<'_> {
@@ -36,7 +79,7 @@ impl Run<'_> {
             return None;
         }
         // The files of this run can be only those that its own targets count.
-        let look = look(self.loaded).ok()?;
+        let look = look_names(self.loaded).ok()?;
         let why = looked(self.loaded, &look, target, &environment())?;
         Some(Diagnostic::error(&CANNOT_START, why))
     }
@@ -57,9 +100,13 @@ pub(in crate::verdict_cache) fn forgotten(
     let (root, folder) = (&loaded.root, run.cwd.as_ref().unwrap_or(&loaded.root));
     let paths = |word: &str| {
         // A script may go to the main folder first.
-        let own = named::paths(root, folder, word).into_iter();
-        let all = own.chain(named::paths(root, root, word));
-        all.filter_map(|path| slashes(&path)).collect::<Vec<_>>()
+        let mut all = named::paths(root, folder, word);
+        if folder != root {
+            all.extend(named::paths(root, root, word));
+        }
+        all.into_iter()
+            .filter_map(|path| slashes(&path))
+            .collect::<Vec<_>>()
     };
     let file = |path: &String| {
         let recipe = others.maker(path)?;

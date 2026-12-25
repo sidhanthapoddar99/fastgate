@@ -5,6 +5,7 @@ pub(crate) mod unowned;
 
 use crate::frame::spec::Failure;
 use fastgate_diag::{Code, Diagnostic, codes::config as code};
+use fastgate_run::verdict_cache::Look;
 use fastgate_workspace::boundary::{
     Filter, Owners, Tracking, default_ignored, default_ignored_as, is_code, is_document,
 };
@@ -36,6 +37,17 @@ pub(crate) fn warnings<R: Borrow<Repo>>(
     tracked: Option<&[String]>,
     repo: impl FnOnce() -> fastgate_diag::Result<R>,
 ) -> Result<Vec<Diagnostic>, Failure> {
+    warnings_with_look(loaded, targets, tracked, repo, None)
+}
+
+/// As [`warnings`], reusing an existing checkout look when the caller already built one.
+pub(crate) fn warnings_with_look<R: Borrow<Repo>>(
+    loaded: &Loaded,
+    targets: &[String],
+    tracked: Option<&[String]>,
+    repo: impl FnOnce() -> fastgate_diag::Result<R>,
+    look: Option<&Look>,
+) -> Result<Vec<Diagnostic>, Failure> {
     let project = &loaded.project;
     let flags = project.warnings;
     let includes = flags.force_include
@@ -60,7 +72,7 @@ pub(crate) fn warnings<R: Borrow<Repo>>(
             None => Default::default(),
         };
         let names = (tracked.unwrap_or(&listed), &new[..]);
-        notes.extend(inventory(loaded, names, &owners, includes)?);
+        notes.extend(inventory(loaded, names, &owners, includes, look)?);
     }
     Ok(notes)
 }
@@ -129,6 +141,7 @@ fn inventory(
     (tracked, new): (&[String], &[String]),
     owners: &Owners,
     includes: bool,
+    look: Option<&Look>,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let flags = &loaded.project.warnings;
     let (mut ignored, mut forced) = (Examples::default(), Examples::default());
@@ -169,7 +182,7 @@ fn inventory(
     let new = new.iter().filter(|path| alone(path, Tracking::Untracked));
     open.extend(new.map(String::as_str));
     let mut unowned = Examples::default();
-    for path in unowned::no_settings(loaded, open) {
+    for path in unowned::no_settings_with_look(loaded, open, look) {
         unowned.add(path);
     }
     if includes {

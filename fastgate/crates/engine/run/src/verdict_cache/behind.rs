@@ -19,10 +19,10 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
 use fastgate_workspace::config::{Loaded, Run, RunKind, Step};
 use fastgate_workspace::git::Repo;
-pub use forgotten::check_recipes;
+pub use forgotten::{check_recipes, check_recipes_in};
 pub(super) use forgotten::forgotten;
 pub(crate) use hidden::counts_every_file;
-pub use hidden::{check_scripts, hidden_by, trusted_reads};
+pub use hidden::{check_scripts, check_scripts_in, hidden_by, trusted_reads, trusted_reads_in};
 pub use look::Look;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -255,6 +255,16 @@ fn of_service(root: &Path, spec: &ResourceDef, service: &ServiceDef) -> Vec<Vec<
 /// A look at the checkout of a project outside a run.
 pub fn look(loaded: &Loaded) -> Result<Look, String> {
     Ok(Look::new(loaded, Box::new(checkout(loaded)?)))
+}
+
+/// A lightweight look outside a run that lists the checkout from Git and reads only the scripts
+/// that commands lead to, without hashing every file of the repository.
+pub fn look_names(loaded: &Loaded) -> Result<Look, String> {
+    let repo = Repo::open_kept(&loaded.root).map_err(|why| why.cause)?;
+    match repo.first_checkout_candidates() {
+        Ok(Some(names)) => Ok(Look::of_checkout_names(loaded, repo.top.clone(), names)),
+        _ => look(loaded),
+    }
 }
 
 /// The files of the checkout, outside a run.

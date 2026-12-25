@@ -2,62 +2,114 @@
 
 use super::super::always_runs;
 use super::{
-    Behind, Command, Look, commands, hidden, look, of_resource, says_reads, unread, with_depended,
+    Behind, Command, FOLLOWERS, Look, commands, hidden, look_names, of_resource, says_reads,
+    unread, with_depended,
 };
 use crate::resource_command::environment;
+use fastgate_base::parallel::ordered;
+use fastgate_base::threads::own_or_one;
 use fastgate_diag::{Diagnostic, codes::select::COMPUTED_PROGRAM};
 use fastgate_workspace::config::Loaded;
 use std::collections::BTreeMap;
 
 /// A warning for each recipe and each service without `reads` whose scripts hide what they start.
 pub fn check_scripts(loaded: &Loaded) -> Vec<Diagnostic> {
-    let blocks = loaded.config.recipes.blocks.iter();
-    let blocks: Vec<_> = blocks.filter(|(_, block)| !block.has_reads).collect();
-    let services = loaded.project.resource.iter();
-    let services: Vec<_> = services.filter(|(_, at)| !at.value.says_reads()).collect();
-    if blocks.is_empty() && services.is_empty() {
-        return Vec::new();
-    }
-    let Ok(look) = look(loaded) else {
+    let Ok(look) = look_names(loaded) else {
         return Vec::new();
     };
-    let env = environment();
-    let mut told = Vec::new();
-    for (name, block) in blocks {
+    check_scripts_in(loaded, &look)
+}
+
+/// As [`check_scripts`], reusing a shared checkout look and following scripts in parallel.
+pub fn check_scripts_in(loaded: &Loaded, look: &Look) -> Vec<Diagnostic> {
+    let mut work: Vec<(String, Vec<Command>)> = Vec::new();
+    for (name, block) in loaded.config.recipes.blocks.iter().filter(|(_, b)| !b.has_reads) {
         let folder = loaded.root.join(&block.root);
-        let commands = block.run.iter();
-        let commands = commands.map(|words| (folder.clone(), words.clone()));
-        let behind = Behind::look(&look, commands, &env, false);
-        told.extend(behind.told(&format!("the recipe `{name}`")));
+        let cmds = block.run.iter().map(|words| (folder.clone(), words.clone())).collect();
+        work.push((format!("the recipe `{name}`"), cmds));
     }
-    for (name, _) in services {
-        let behind = Behind::look(&look, of_resource(loaded, name), &env, false);
-        told.extend(behind.told(&service(loaded, name)));
+    for (name, _) in loaded.project.resource.iter().filter(|(_, at)| !at.value.says_reads()) {
+        work.push((service(loaded, name), of_resource(loaded, name)));
     }
+    if work.is_empty() {
+        return Vec::new();
+    }
+    let env = environment();
+    let threads = own_or_one().min(FOLLOWERS).min(work.len());
+    let results = if work.len() <= 1 {
+        work.iter()
+            .map(|(who, cmds)| Some(Behind::look(look, cmds.iter().cloned(), &env, false).told(who)))
+            .collect()
+    } else {
+        ordered(&work, threads, |(who, cmds)| {
+            Behind::look(look, cmds.iter().cloned(), &env, false).told(who)
+        })
+    };
+    let told = results.into_iter().flatten().flatten();
     warnings(told)
 }
 
 /// A note for each `custom` whose scripts hide what they start although it has `reads`. Its pass
 /// counts what `reads` says, and nobody can tell whether the hidden script is among it.
 pub fn trusted_reads(loaded: &Loaded) -> Vec<String> {
-    let runs = loaded.config.runs.iter();
-    let mut runs = runs
-        .filter(|(name, _)| says_reads(loaded, name) && !always_runs(loaded, name))
-        .peekable();
-    let Some(look) = runs.peek().and_then(|_| look(loaded).ok()) else {
+    let Ok(look) = look_names(loaded) else {
         return Vec::new();
     };
+    trusted_reads_in(loaded, &look)
+}
+
+/// As [`trusted_reads`], reusing a shared checkout look and following unique commands in parallel.
+pub fn trusted_reads_in(loaded: &Loaded, look: &Look) -> Vec<String> {
     let env = environment();
-    let told = runs.filter_map(|(name, run)| {
-        let (commands, env) = commands(loaded, run, &env)?;
-        let site = first(&look, commands, &env)?;
-        Some(format!(
-            "`{site}` starts a program by a name made while it runs, and fastgate cannot tell \
-             whether `reads` of `{name}` holds it. `fastgate check --reads {name}` names the files \
-             that it opens. Add those to `reads`, or write the name as it is"
-        ))
-    });
-    told.collect()
+    let mut items: Vec<(&str, usize)> = Vec::new();
+    let mut unique: Vec<(Vec<Command>, BTreeMap<String, String>)> = Vec::new();
+    let mut index: BTreeMap<(Vec<Command>, BTreeMap<String, String>), usize> = BTreeMap::new();
+    for (name, run) in loaded
+        .config
+        .runs
+        .iter()
+        .filter(|(name, _)| says_reads(loaded, name) && !always_runs(loaded, name))
+    {
+        let Some(key) = commands(loaded, run, &env) else {
+            continue;
+        };
+        let slot = *index.entry(key.clone()).or_insert_with(|| {
+            let at = unique.len();
+            unique.push(key);
+            at
+        });
+        items.push((name.as_str(), slot));
+    }
+    if unique.is_empty() {
+        return Vec::new();
+    }
+    let sites = first_all(look, &unique);
+    items
+        .into_iter()
+        .filter_map(|(name, slot)| {
+            let site = sites[slot].as_deref()?;
+            Some(format!(
+                "`{site}` starts a program by a name made while it runs, and fastgate cannot tell \
+                 whether `reads` of `{name}` holds it. `fastgate check --reads {name}` names the \
+                 files that it opens. Add those to `reads`, or write the name as it is"
+            ))
+        })
+        .collect()
+}
+
+fn first_all(
+    look: &Look,
+    unique: &[(Vec<Command>, BTreeMap<String, String>)],
+) -> Vec<Option<String>> {
+    if unique.len() <= 1 {
+        return unique
+            .iter()
+            .map(|(cmds, env)| first(look, cmds.clone(), env))
+            .collect();
+    }
+    let threads = own_or_one().min(FOLLOWERS).min(unique.len());
+    let found = ordered(unique, threads, |(cmds, env)| first(look, cmds.clone(), env));
+    found.into_iter().map(Option::flatten).collect()
 }
 
 /// Why each edit brings one check back: its own scripts hide what they start, or those of the
@@ -68,7 +120,7 @@ pub fn hidden_by(loaded: &Loaded, name: &str) -> Vec<Diagnostic> {
     if says != Some(false) && always_runs(loaded, name) {
         return Vec::new();
     }
-    let Ok(look) = look(loaded) else {
+    let Ok(look) = look_names(loaded) else {
         return Vec::new();
     };
     let more = "It is the first such place on the way from the command, and there can be more.";

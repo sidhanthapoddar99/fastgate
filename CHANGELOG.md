@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1
+
+Changed
+
+- `fastgate check` and `fastgate config show` run much faster on large projects: config loading avoids redundant tree clones and computes per-target setting trails on demand, `check` shares one checkout listing without hashing non-script files, follows commands and reads/scans JavaScript and TypeScript imports across threads, and caches tool-settings lookups.
+
 ## 0.9.0
 
 A new config. It is YAML in one folder, `.fastgate/`, and most of what an old one said now comes by itself: a part of your code needs two lines, where it lies and its language, and gets lint, format, type check and tests. Generated files, services and your own commands have a file of their own each.

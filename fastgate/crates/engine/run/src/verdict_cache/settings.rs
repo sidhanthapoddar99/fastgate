@@ -206,19 +206,40 @@ pub fn no_settings<'p>(
 ) -> Vec<&'p str> {
     let files = Searched::of(look.checkout());
     let mut asked = HashSet::new();
-    let places = loaded.config.runs.iter().filter_map(|(target, run)| {
-        let new = asked.insert(alike(loaded, (target, run))?);
-        new.then(|| Place::of(languages, (loaded, ""), target))?
-    });
-    for place in places {
+    let places: Vec<_> = loaded
+        .config
+        .runs
+        .iter()
+        .filter_map(|(target, run)| {
+            let new = asked.insert(alike(loaded, (target, run))?);
+            new.then(|| Place::of(languages, (loaded, ""), target))?
+        })
+        .collect();
+    for place in &places {
         paths.retain(|path| !place.takes(path));
         if paths.is_empty() {
-            break;
+            return paths;
         }
+    }
+    let with_tool: Vec<_> = places.iter().filter(|place| place.has_tool()).collect();
+    let whole: Vec<PathBuf> = paths.iter().map(|path| files.root().join(path)).collect();
+    let mut keep = vec![true; paths.len()];
+    for place in with_tool {
         let counted = place.counted(&files, &BTreeSet::new());
-        paths.retain(|path| !counted.contains(&files.root().join(path)));
+        for (i, path) in whole.iter().enumerate() {
+            if keep[i] && counted.contains(path) {
+                keep[i] = false;
+            }
+        }
+        if !keep.iter().any(|&k| k) {
+            return Vec::new();
+        }
     }
     paths
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(path, kept)| kept.then_some(path))
+        .collect()
 }
 
 #[cfg(test)]

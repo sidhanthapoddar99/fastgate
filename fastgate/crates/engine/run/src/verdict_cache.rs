@@ -41,7 +41,10 @@ mod reach;
 mod recipes;
 mod resources;
 pub(crate) use behind::{Behind, checkout, counts_every_file, service_files, with_depended};
-pub use behind::{Look, check_recipes, check_scripts, hidden_by, look, moved, trusted_reads};
+pub use behind::{
+    Look, check_recipes, check_recipes_in, check_scripts, check_scripts_in, hidden_by, look,
+    look_names, moved, trusted_reads, trusted_reads_in,
+};
 pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
 pub(crate) use resources::{
