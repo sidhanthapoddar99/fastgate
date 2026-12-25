@@ -30,11 +30,14 @@ pub struct FastIgnore {
 #[derive(Debug, Default)]
 struct Rules {
     files: BTreeMap<String, String>,
-    folders: BTreeMap<PathBuf, Gitignore>,
+    folders: BTreeMap<PathBuf, Arc<Gitignore>>,
     exceptions: Vec<Exception>,
+    /// Whether a line leaves something out. The lines may all be exceptions to the built-in rules.
+    leaves_out: bool,
     /// A literal directory followed by a rule excluding all its children.
     children: BTreeSet<PathBuf>,
     digest: [u8; 32],
+    decided: decide::Folders,
 }
 
 #[derive(Debug)]
@@ -101,16 +104,18 @@ impl FastIgnore {
                 hash.update(part.as_bytes());
             }
             let matcher = compile(file, text, base, &mut exceptions, &mut children)?;
-            folders.insert(base.to_owned(), matcher);
+            folders.insert(base.to_owned(), Arc::new(matcher));
         }
         Ok(Self {
             prefix: PathBuf::new(),
             rules: Arc::new(Rules {
+                leaves_out: folders.values().any(|rules| rules.num_ignores() > 0),
                 files,
                 folders,
                 exceptions,
                 children,
                 digest: hash.finalize().into(),
+                decided: decide::Folders::default(),
             }),
         })
     }
@@ -133,7 +138,7 @@ impl FastIgnore {
     }
 
     pub fn skips(&self, path: &Path, dir: bool) -> bool {
-        self.decide(path, dir) == IgnoreDecision::Skipped
+        self.rules.leaves_out && self.decide(path, dir) == IgnoreDecision::Skipped
     }
     pub fn keeps(&self, path: &Path, dir: bool) -> bool {
         self.has_exceptions() && self.decide(path, dir) == IgnoreDecision::Kept
@@ -193,59 +198,6 @@ impl FastIgnore {
                 rule.exact && fixed.parent() == Some(local) && stamped(&self.prefix.join(fixed))
             })
     }
-
-    fn decision(&self, path: &Path, dir: bool) -> Option<bool> {
-        if self.is_empty() {
-            return None;
-        }
-        let local = path.strip_prefix(&self.prefix).ok()?;
-        if !self.has_exceptions()
-            && !local.has_root()
-            && self.rules.folders.len() == 1
-            && let Some(root) = self.rules.folders.get(Path::new(""))
-        {
-            return root
-                .matched_path_or_any_parents(local, dir)
-                .is_ignore()
-                .then_some(false);
-        }
-        // The rule files above the path, deepest first, found once: each folder of the path is
-        // decided by the nearest of them that lies above it.
-        let files: Vec<(&Path, &Gitignore)> = local
-            .ancestors()
-            .skip(1)
-            .filter_map(|parent| {
-                #[cfg(test)]
-                tests::PROBES.set(tests::PROBES.get() + 1);
-                self.rules.folders.get(parent).map(|set| (parent, set))
-            })
-            .collect();
-        let mut keep = None;
-        for part in local.ancestors().take_while(|p| !p.as_os_str().is_empty()) {
-            match direct(&files, part, dir || part != local) {
-                Some(false) => return Some(false),
-                Some(true) => keep = Some(true),
-                None => {}
-            }
-        }
-        keep
-    }
-}
-
-/// What the nearest rule file of `files` above `path` says of it. Every one of `files` lies above
-/// the path being decided, as `path` does, so one lies above `path` when its name is shorter.
-fn direct(files: &[(&Path, &Gitignore)], path: &Path, dir: bool) -> Option<bool> {
-    let length = path.as_os_str().len();
-    for (parent, set) in files
-        .iter()
-        .filter(|(parent, _)| parent.as_os_str().len() < length)
-    {
-        let found = set.matched(path.strip_prefix(parent).ok()?, dir);
-        if !found.is_none() {
-            return Some(found.is_whitelist());
-        }
-    }
-    None
 }
 
 fn compile(
@@ -332,6 +284,7 @@ impl<const N: usize> From<[String; N]> for FastIgnore {
     }
 }
 
+mod decide;
 mod hints;
 mod reopens;
 pub use reopens::Reopens;
