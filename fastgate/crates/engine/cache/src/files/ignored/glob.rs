@@ -37,15 +37,9 @@ impl Globs {
                 .push(pattern.clone());
         }
         naming.remove(&Vec::new());
-        let naming = naming.into_iter().map(|(names, globs)| {
-            let source = &globs[0].source;
-            let names = names.into_iter().map(|glob| Pattern {
-                glob,
-                source: source.clone(),
-            });
-            let names: Vec<_> = names.collect();
-            Ok((GlobScope::new(&names)?, GlobScope::new(&globs)?))
-        });
+        let naming = naming
+            .into_iter()
+            .map(|(names, globs)| Ok((spelled(names, &globs[0])?, GlobScope::new(&globs)?)));
         Ok(Self {
             project: wanted.project.clone(),
             scope,
@@ -84,13 +78,49 @@ impl Globs {
     }
 
     pub(super) fn folder(&self, path: &str) -> bool {
-        let own = self.inside(path).and_then(Path::to_str);
-        self.scope.as_ref().is_none_or(|scope| {
-            self.named(path)
-                || self.below(path)
-                || self.project.starts_with(path)
-                || own.is_some_and(|name| scope.may_contain(name))
-        })
+        self.scope.is_none() || self.named(path) || self.below(path) || self.holds_of_scope(path)
+    }
+
+    /// The folder holds the project, or files of the target's boundaries.
+    fn holds_of_scope(&self, folder: &str) -> bool {
+        let own = self.inside(folder).and_then(Path::to_str);
+        let holds = |scope: &Scope| own.is_some_and(|name| scope.may_contain(name));
+        self.project.starts_with(folder) || self.scope.as_ref().is_some_and(holds)
+    }
+
+    /// Whether the files of `store` count one by one. It is a folder that a tool fills, such as one
+    /// of installed packages or of build output, so what was installed or built there counts for
+    /// all of it, and its links lead out of the checkout. A read opens it when it spells the folder
+    /// out: `app/.venv/**` and `**/target/*.json` do, and `app/**` does not.
+    pub(super) fn opens_store(&self, store: &str) -> bool {
+        let spelled = |own: &Path| self.naming.iter().any(|(names, _)| names.matches(own));
+        self.scoped()
+            && (self.inside(store).is_some_and(spelled)
+                || self.named_besides_reads(store)
+                || self.below_besides_reads(store)
+                || self.holds_of_scope(store))
+    }
+
+    /// The globs for what lies in the open `store`, without the reads that do not spell it out: one
+    /// that names a file there does not open the store to a wide one. `None` when each read does.
+    pub(super) fn within(&self, store: &str, wanted: &Wanted) -> Result<Option<Self>, Unkeyable> {
+        let Some(own) = self.inside(store) else {
+            return Ok(None);
+        };
+        let mut reads = Vec::new();
+        for read in &wanted.reads {
+            if spelled(named(read), read)?.matches(own) {
+                reads.push(read.clone());
+            }
+        }
+        if reads.len() == wanted.reads.len() {
+            return Ok(None);
+        }
+        let wanted = Wanted {
+            reads,
+            ..wanted.clone()
+        };
+        Self::of(&wanted, self.scope.clone()).map(Some)
     }
 
     /// The config names the path or a folder above it, or a link leads there.
@@ -123,9 +153,14 @@ impl Globs {
 
     /// Something below the folder may be named.
     pub(super) fn below(&self, folder: &str) -> bool {
+        self.inside(folder)
+            .is_some_and(|own| self.reads.can_contain(own))
+            || self.below_besides_reads(folder)
+    }
+
+    fn below_besides_reads(&self, folder: &str) -> bool {
         let globs = |path: &Path| {
             self.also.can_contain(path)
-                || self.reads.can_contain(path)
                 || self
                     .scope
                     .as_ref()
@@ -191,4 +226,13 @@ impl Globs {
                 .iter()
                 .any(|folder| at.starts_with(folder) || dir && folder.starts_with(at))
     }
+}
+
+/// The `names` that `pattern` spells out, as globs of their own.
+fn spelled(names: Vec<String>, pattern: &Pattern) -> Result<GlobScope, Unkeyable> {
+    let names = names.into_iter().map(|glob| Pattern {
+        glob,
+        source: pattern.source.clone(),
+    });
+    GlobScope::new(&names.collect::<Vec<_>>())
 }

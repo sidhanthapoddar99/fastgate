@@ -85,7 +85,7 @@ impl Walk<'_> {
         let mut names = Vec::new();
         for path in found {
             self.check_time(path)?;
-            if self.globs.declared(path, false) {
+            if self.globs(path).declared(path, false) {
                 names.push(path.clone());
             }
         }

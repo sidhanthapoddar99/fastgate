@@ -63,8 +63,8 @@ pub struct Wanted {
     /// Ignored files and folders that a rewrite names. They count also where an excluded
     /// name lies on the way.
     pub also: Vec<Pattern>,
-    /// What the target or one of its steps says it reads. A pattern that begins with a wildcard
-    /// reaches into no folder of a known kind, and into nothing that `.fastignore` names.
+    /// What the target or one of its steps says it reads. A pattern reaches into no folder of a
+    /// known kind that it does not spell out, and neither into one that `.fastignore` names.
     pub reads: Vec<Pattern>,
     /// The listed files among them that the config does not name for the target itself, relative to
     /// the checkout's top.

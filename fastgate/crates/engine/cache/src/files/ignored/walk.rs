@@ -6,6 +6,7 @@ mod links;
 mod list;
 mod phases;
 mod reads;
+mod stores;
 #[cfg(test)]
 mod tests;
 pub use kind::runs;
@@ -58,7 +59,9 @@ pub(super) struct Folder {
 pub(super) struct Walk<'a> {
     look: &'a Look,
     wanted: &'a Wanted,
+    /// Asked by [`Walk::globs`], because a store that a read opened has globs of its own.
     globs: &'a Globs,
+    stores: BTreeMap<String, Globs>,
     outputs: &'a Outputs,
     repo: &'a Repo,
     pub(super) folders: Vec<Folder>,
@@ -110,6 +113,7 @@ impl<'a> Walk<'a> {
             look,
             wanted,
             globs,
+            stores: BTreeMap::new(),
             outputs,
             repo,
             folders: Vec::new(),
@@ -251,12 +255,13 @@ impl<'a> Walk<'a> {
     fn take(&self, path: &str, above: Take, dir: bool) -> Option<Take> {
         let decision = self.look.exclude.decide(path.as_ref(), dir);
         let out = decision == IgnoreDecision::Skipped;
+        let globs = self.globs(path);
         Some(match above {
-            _ if decision == IgnoreDecision::Kept || self.globs.named(path) => Take::Whole,
+            _ if decision == IgnoreDecision::Kept || globs.named(path) => Take::Whole,
             Take::Whole | Take::Seen if !out => above,
             _ if self.wanted.seen.takes(path) && !out => Take::Seen,
             _ if self.wanted.seen.below(path)
-                || self.globs.below(path)
+                || globs.below(path)
                 || self.look.exclude.may_keep_below(path.as_ref()) =>
             {
                 Take::Named
@@ -279,21 +284,21 @@ impl<'a> Walk<'a> {
         if self.wanted.opens.is_none()
             && self.folder_links.contains(path)
             && !self.chains.contains_key(path)
-            && self.globs.declared(path, true)
+            && self.globs(path).declared(path, true)
         {
             self.trace_folder(path)?;
         }
         let by_name = known(name(path));
         let restore = self.look.exclude.may_keep_below(path.as_ref());
-        let traverse = restore || self.globs.folder(path);
+        let traverse = restore || self.globs(path).folder(path);
         if take != Take::Whole && !traverse && !self.installed_or_built(path) {
             return self.omit_visited(path);
         }
         // A broad read still uses installation records for dependencies.
         // Only a direct mention of the store asks for individual files.
         let spelled = restore
-            || self.globs.spells(path)
-            || self.globs.scoped() && traverse && by_name != Some(Kind::Node);
+            || self.globs(path).spells(path)
+            || by_name != Some(Kind::Node) && self.globs(path).opens_store(path);
         // Only a link reaches here with a cache's name, because a folder with one is an output.
         if by_name == Some(Kind::Cache) && !spelled {
             return self.omit_visited(path);
@@ -318,11 +323,12 @@ impl<'a> Walk<'a> {
             if !spelled {
                 return Ok(());
             }
+            self.open_store(path)?;
         }
         // A folder of a known kind that the config spells out counts as far as it is named.
         let take = match kind {
             Kind::Files => take,
-            _ if self.globs.named(path) || self.look.exclude.keeps(path.as_ref(), true) => {
+            _ if self.globs(path).named(path) || self.look.exclude.keeps(path.as_ref(), true) => {
                 Take::Whole
             }
             _ => Take::Named,
@@ -390,15 +396,16 @@ impl<'a> Walk<'a> {
     }
 
     fn lifted(&self, path: &str, dir: bool, proof: Proof) -> bool {
+        let globs = self.globs(path);
         match proof {
             Proof::Made => false,
-            Proof::Excluded => self.globs.lifts(path, dir, &self.look.exclude),
+            Proof::Excluded => globs.lifts(path, dir, &self.look.exclude),
             Proof::Cache => {
-                self.globs.opens_cache(path) || self.look.exclude.may_keep_below(path.as_ref())
+                globs.opens_cache(path) || self.look.exclude.may_keep_below(path.as_ref())
             }
             Proof::Tool | Proof::Tagged | Proof::Note => {
-                self.globs.spells(path)
-                    || self.globs.named(path)
+                globs.spells(path)
+                    || globs.named(path)
                     || self.look.exclude.may_keep_below(path.as_ref())
             }
         }
@@ -481,7 +488,7 @@ impl<'a> Walk<'a> {
             self.check_buffer(&at, next.len() + 1)?;
             next.push((at, take, true));
         } else if take == Take::Whole
-            || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
+            || take == Take::Seen && self.globs(&at).file(&at) && !noise(&at, child.link)
         {
             if !child.program {
                 self.add(at, child.size);
