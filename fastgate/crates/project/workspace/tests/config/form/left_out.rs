@@ -1,6 +1,6 @@
 //! A boundary with groups of its own: a test that none of them takes is named.
 
-use super::Project;
+use super::{Project, write};
 
 /// What a load says of the tests that nothing runs, for a boundary `api` with these groups.
 fn told(groups: &str, more: &[(&str, &str)]) -> Vec<String> {
@@ -84,4 +84,26 @@ fn a_group_that_runs_in_a_copy_leaves_nothing_to_say() {
     );
     let told = told("test: { unit: { root: target/copy, recipes: [copy] } }\n", &[copy]);
     assert_eq!(told, Vec::<String>::new());
+}
+
+/// Every folder that a load lists costs each run time, and a new file in one makes the config count
+/// as another.
+#[test]
+fn a_group_that_runs_all_of_a_folder_needs_no_look_at_its_files() {
+    let api = "language: python\npaths: [api/**]\nroot: api\nlint: false\nformat: false\n\
+               typecheck: false\n";
+    for (group, looks) in [("{}", false), ("{ files: [api/unit] }", true)] {
+        let text = format!("{api}test: {{ unit: {group} }}\n");
+        let files = [
+            (".fastgate/boundaries/api.yaml", text.as_str()),
+            ("api/pytest.ini", ""),
+            ("api/unit/test_a.py", ""),
+            ("api/zoo/deep/helper.py", ""),
+        ];
+        let project = Project::new(&files);
+        let loaded = project.loaded();
+        write(project.root.path(), &[("api/zoo/deep/notes.txt", "")]);
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        assert_eq!(loaded.unchanged(later), !looks, "{group}");
+    }
 }

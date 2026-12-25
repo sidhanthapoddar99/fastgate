@@ -20,6 +20,7 @@ use crate::config::keys::recipe::BlockDef;
 use crate::config::keys::resource::ResourceDef;
 use crate::config::tree::Node;
 pub use checks::{Absent, Lack};
+pub(crate) use project::kept_names;
 use fastgate_diag::{Diagnostic, codes};
 use lane::Lane;
 use out::{Out, Place};

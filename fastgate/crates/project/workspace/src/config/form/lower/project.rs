@@ -18,7 +18,7 @@ pub(crate) fn lower(model: &mut Model<'_>, merged: &Node) {
     out.set(&["general", "min-version"], project.min_version.as_ref());
     out.set(&["general", "id"], project.id.as_ref());
     checks(out, &project.checks);
-    kept(out, form);
+    out.list(&["cache", "pass-env"], &kept_names(form));
     for warning in &project.quiet {
         out.word(&["warnings", &word(warning.value)], &place(warning), false);
     }
@@ -61,7 +61,7 @@ fn whole(out: &mut Out, merged: &Node, from: &[&str], to: &[&str]) {
 
 /// The variables that are handed on. One that a boundary asks for reaches every check, and its value
 /// counts for the pass of each of them, so no check can rest on a value that it does not name.
-fn kept(out: &mut Out, form: &Form) {
+pub(crate) fn kept_names(form: &Form) -> Texts {
     let boundaries = form.boundaries.values();
     let more = boundaries.flat_map(|at| &at.value.variables.keep);
     let mut names: Texts = Vec::new();
@@ -70,7 +70,7 @@ fn kept(out: &mut Out, form: &Form) {
             names.push(at.clone());
         }
     }
-    out.list(&["cache", "pass-env"], &names);
+    names
 }
 
 fn checks(out: &mut Out, checks: &Checks) {

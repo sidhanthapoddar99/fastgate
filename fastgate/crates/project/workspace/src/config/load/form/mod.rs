@@ -13,7 +13,7 @@ pub(super) use spots::written;
 
 use super::layers::{Found, read_ignored, shown};
 use super::{
-    ConfigFile, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER,
+    ConfigFile, Enter, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER,
 };
 use crate::config::form::facts::{Facts, Seen};
 use crate::config::form::files::{self, Listings};
@@ -96,7 +96,7 @@ struct Levels {
 /// Every layer of the project, with its files in the model's words. The faults of all files come
 /// back together.
 pub(super) fn gather(
-    options: &LoadOptions,
+    (options, enter): (&LoadOptions, Enter),
     (root, file): (&Path, &Path),
     user_home: Option<&Path>,
     found: &mut Found,
@@ -134,6 +134,7 @@ pub(super) fn gather(
             return Err(faults);
         }
     };
+    enter.early(root, &form)?;
     let facts = Facts::new(root);
     let lowered = lower::lower(&form, &merged, &facts, &mut found.faults);
     found

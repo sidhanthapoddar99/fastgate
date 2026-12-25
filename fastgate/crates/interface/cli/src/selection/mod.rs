@@ -21,19 +21,19 @@ use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_diag::Diagnostic;
+use fastgate_workspace::config::load::Enter;
 use fastgate_workspace::config::{Config, Loaded, Reuse};
 use fastgate_workspace::select::{Compiled, Pattern, check_tree};
-use std::path::Path;
 
 /// Loads the project's config with every warning, the environment's first, or the diagnostics that
 /// stop the command, warnings included.
 pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
-    load_entering(m, |_, _| Ok(()))
+    load_entering(m, Enter::NOTHING)
 }
 
 pub(crate) fn load_entering(
     m: &ArgMatches,
-    enter: fn(&Path, &Config) -> Result<(), Vec<Diagnostic>>,
+    enter: Enter,
 ) -> Result<Loaded, Failure> {
     let (options, mut warnings) = load_options(m)?;
     match fastgate_workspace::config::load::after_environment(&options, enter) {

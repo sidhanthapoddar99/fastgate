@@ -4,6 +4,7 @@ mod boundary;
 mod checkout;
 mod checks;
 mod counts;
+mod enter;
 #[cfg(feature = "schema")]
 mod explain;
 mod groups;

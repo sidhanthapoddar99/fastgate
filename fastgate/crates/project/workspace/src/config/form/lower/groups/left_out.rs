@@ -2,7 +2,7 @@
 //! says so.
 
 use super::made::Made;
-use super::usual::{TOOLS, runs, word};
+use super::usual::{TOOLS, runs, runs_all, word};
 use crate::config::form::keys::boundary::{Kind, Switch};
 use crate::config::form::lower::Model;
 use crate::config::form::lower::lane::Lane;
@@ -83,10 +83,14 @@ fn left(model: &Model<'_>, lane: &Lane<'_>) -> Vec<String> {
     let targets = targets.map(|entry| &entry.node);
     let (own, others): (Vec<&Node>, Vec<&Node>) =
         targets.partition(|target| word(target, "boundary") == lane.name);
-    let used = |tool: &Runner| own.iter().any(|target| word(target, "runner") == tool.name());
-    let tools: Vec<Runner> = TOOLS.into_iter().filter(used).collect();
     let mut left = Vec::new();
-    for base in lane.globs.bases.iter().filter(|_| !tools.is_empty()) {
+    for base in &lane.globs.bases {
+        let mut tools = TOOLS.to_vec();
+        tools.retain(|tool| leaves_some(&own, *tool, &base.path));
+        // Most groups name no files. To list every folder then would cost each run time for nothing.
+        if tools.is_empty() {
+            continue;
+        }
         model.facts.each_file(base, &mut |path| {
             let is_test = || tools.iter().any(|tool| model.facts.takes(*tool, path));
             // Its own groups run nearly every one, so they are asked first.
@@ -99,4 +103,10 @@ fn left(model: &Model<'_>, lane: &Lane<'_>) -> Vec<String> {
     left.sort_unstable();
     left.dedup();
     left
+}
+
+/// Whether the boundary has groups for this tool and none of them runs all that lies in `folder`.
+fn leaves_some(own: &[&Node], tool: Runner, folder: &str) -> bool {
+    let mut groups = own.iter().filter(|target| word(target, "runner") == tool.name()).peekable();
+    groups.peek().is_some() && !groups.any(|target| runs_all(target, folder))
 }
