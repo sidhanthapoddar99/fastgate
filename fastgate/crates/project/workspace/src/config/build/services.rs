@@ -14,14 +14,14 @@ use std::collections::BTreeMap;
 
 pub(super) fn check(
     file: &ProjectFile,
-    def: &ResourceDef,
+    at: &Sourced<ResourceDef>,
     service: &ServiceDef,
     faults: &mut Vec<Diagnostic>,
 ) {
-    let name = &service.name;
+    let (name, def) = (&service.name, &at.value);
     if def.prepare.is_empty() && def.start.value.is_empty() {
         let why = format!("`{name}` has nothing to do: give it `run` or `refresh`");
-        faults.push(def.start.diagnostic(&code::BAD_VALUE, why));
+        faults.push(at.diagnostic(&code::BAD_VALUE, why));
     }
     for input in &def.inputs {
         if let Err(why) = crate::select::matcher::project_glob(&input.value) {
@@ -37,10 +37,6 @@ pub(super) fn check(
         faults.push(line.run.diagnostic(&code::BAD_VALUE, why));
     }
     variables(service, faults);
-    if service.refresh == Refresh::EachTest && def.start.value.is_empty() {
-        let why = format!("`{name}` has no `refresh`, so nothing makes a copy for each test");
-        faults.push(def.start.diagnostic(&code::BAD_VALUE, why));
-    }
     for other in &service.depends_on {
         if !file.resource.contains_key(&other.value) {
             let why = format!("no service of this file is called `{}`", other.value);
@@ -156,8 +152,8 @@ pub(super) fn group(
 ) {
     let mut exported = BTreeMap::<&str, &str>::new();
     for asked in target.resources.as_deref().unwrap_or_default() {
-        let def = file.resource.get(&asked.value);
-        let Some(service) = def.and_then(|def| def.value.service.as_ref()) else {
+        let def = file.resource.get(&asked.value).map(|def| &def.value);
+        let Some((def, service)) = def.and_then(|def| Some((def, def.service.as_ref()?))) else {
             continue;
         };
         for name in &service.export {
@@ -170,7 +166,14 @@ pub(super) fn group(
                 faults.push(asked.diagnostic(&code::BAD_VALUE, why));
             }
         }
-        if service.refresh == Refresh::EachTest && !run.kind.case_resources() {
+        // Without this the group would get what another one left there.
+        if service.refresh != Refresh::Run && def.start.value.is_empty() {
+            let why = format!(
+                "`{}` has no `refresh`, so nothing makes its data fresh for these tests",
+                service.name
+            );
+            faults.push(asked.diagnostic(&code::BAD_VALUE, why));
+        } else if service.refresh == Refresh::EachTest && !run.kind.case_resources() {
             let why = format!(
                 "{} runs many tests in one program, so each test cannot get its own copy of \
                  `{}`. Use `refresh: true`, or let the tests' own fixture make the copies",
@@ -214,8 +217,13 @@ fn tool(kind: &RunKind) -> &'static str {
     }
 }
 
-/// What a service says of itself that will surprise its author, once for each service.
-pub(super) fn surprises(def: &Sourced<ResourceDef>, service: &ServiceDef) -> Vec<Diagnostic> {
+/// What a service says of itself that will surprise its author, once for each service. `copied`
+/// says whether a group asks for a copy for each test.
+pub(super) fn surprises(
+    def: &Sourced<ResourceDef>,
+    service: &ServiceDef,
+    copied: bool,
+) -> Vec<Diagnostic> {
     let (name, spec) = (&service.name, &def.value);
     let mut told = Vec::new();
     let mut say = |why: String| {
@@ -239,7 +247,7 @@ pub(super) fn surprises(def: &Sourced<ResourceDef>, service: &ServiceDef) -> Vec
             "`{name}` has no `export`, so the tests get no variable of it"
         ));
     }
-    if service.refresh == Refresh::EachTest && spec.stop.is_empty() {
+    if copied && spec.stop.is_empty() {
         say(format!(
             "`refresh` of `{name}` has no `cleanup`, so its copies stay until the service ends"
         ));

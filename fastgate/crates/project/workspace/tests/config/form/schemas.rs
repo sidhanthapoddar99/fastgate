@@ -23,7 +23,7 @@ fn project(file: File, held: &Value) -> Project {
     let path = file.path().replace("<name>", "a");
     files.push((&path, &text));
     if file == File::Boundary {
-        let services = "services: { db: { run: [serve] } }\n";
+        let services = "services: { db: { run: [serve], refresh: [fill] } }\n";
         files.push((".fastgate/resources/base.yaml", services));
     }
     Project::new(&files)

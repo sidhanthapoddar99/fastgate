@@ -105,6 +105,9 @@ const OPTIONS: &[Case] = &[
     (API, "paths: [api/**]\nlanguage: python\nformat: true\n", 3, "python has no format in fastgate yet"),
     (API, "paths: [api/**]\nlanguage: rust\nlint: { resources: [store] }\n", 3, "lint waits for nothing"),
     (API, "paths: [api/**]\nlanguage: python\ntest: { unit: { resources: [{ store: { refresh: each-test } }] } }\n", 3, "many tests in one program"),
+    (API, "paths: [api/**]\ncustom:\n  own: { type: test, reads: [], run: [look], resources: [{ plain: { refresh: true } }] }\n", 3, "`plain.server` has no `refresh`"),
+    (API, "paths: [api/**]\ncustom:\n  own: { type: test, reads: [], run: [look], resources: [{ plain: { refresh: each-test } }] }\n", 3, "`plain.server` has no `refresh`"),
+    (DATA, "services:\n  a: { export: [A], env: { A: b } }\n", 2, "`data.a` has nothing to do"),
     (RUST, "tools: { lint: clippy }\n", 1, "there is no `tools`"),
     (PYTHON, "tools: { lint: oxlint }\n", 1, "oxlint can't lint python; it uses ruff"),
     (PYTHON, "tools: { test: nose }\n", 1, "run with `pytest`"),
@@ -122,6 +125,7 @@ fn each_mistake_is_told_once_at_its_place_with_the_way_out() {
                 ".fastgate/resources/store.yaml",
                 "services:\n  server: { run: [x], reads: [], refresh: [y], cleanup: [z], request: { PORT: port }, export: [PORT] }\n",
             ),
+            (".fastgate/resources/plain.yaml", "services:\n  server: { run: [x], reads: [], cleanup: [z], export: [A], env: { A: b } }\n"),
             ("api/Cargo.toml", "[package]\nname = \"api\"\nversion = \"0.1.0\"\n"),
             ("api/tests/test_a.py", ""),
             (file, text),
@@ -145,6 +149,25 @@ fn two_boundaries_whose_names_differ_only_in_case_name_both_files() {
     let faults = Project::new(&[(API, "paths: [a/**]\n"), (".fastgate/boundaries/Api.yaml", "paths: [b/**]\n")]).faults();
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(faults[0].contains("Api.yaml") && faults[0].contains("api.yaml"), "{faults:?}");
+}
+
+/// Only a copy for each test stays behind, so a service that no group asks for one says nothing.
+#[test]
+fn copies_that_nothing_removes_are_told_once() {
+    let warnings = |fresh: &str| {
+        let unit = format!("unit: {{ resources: [{{ store.server: {{ refresh: {fresh} }} }}] }}");
+        let project = Project::new(&[
+            ("api/Cargo.toml", "[package]\nname = \"api\"\nversion = \"0.1.0\"\n"),
+            (API, &format!("paths: [api/**]\nlanguage: rust\ntest:\n  {unit}\n")),
+            (
+                ".fastgate/resources/store.yaml",
+                "services:\n  server: { run: [x], reads: [], refresh: [y], cleanup: [z], request: { PORT: port }, export: [PORT] }\n",
+            ),
+        ]);
+        let told = super::texts(&project.loaded().warnings);
+        told.iter().filter(|text| text.contains("so its copies stay")).count()
+    };
+    assert_eq!((warnings("each-test"), warnings("true")), (1, 0));
 }
 
 /// What can change a result belongs to the project, and a key of a newer fastgate is no reason to

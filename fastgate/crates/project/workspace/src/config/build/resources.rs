@@ -5,6 +5,7 @@ use crate::config::build::runs::{PytestWorkers, RunKind, Suite, SuiteTool};
 use crate::config::de::Sourced;
 use crate::config::keys::project::{ProjectFile, TargetDef};
 use crate::config::keys::resource::{Bindings, Copies, ResourceCommand, ResourceDef, Share};
+use crate::config::keys::service::Refresh;
 use crate::select::{Pattern, model::exact};
 use fastgate_base::path::project_path;
 use fastgate_diag::{Diagnostic, codes::config as code};
@@ -16,7 +17,7 @@ pub(super) fn check(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     let mut seen = BTreeMap::new();
     for (name, def) in &file.resource {
         if let Some(service) = &def.value.service {
-            super::services::check(file, &def.value, service, faults);
+            super::services::check(file, def, service, faults);
             continue;
         }
         names::check_name(name, def, "resource", faults);
@@ -360,12 +361,20 @@ pub(in crate::config) fn unused(file: &ProjectFile) -> Vec<Diagnostic> {
         .flatten()
         .map(|name| &name.value)
         .collect();
+    let services = file.resource.values();
+    let services = services.filter_map(|def| Some((def, def.value.service.as_ref()?)));
+    // Each way that a group asks for a service has a definition, and the plain one comes first.
+    let copied: BTreeSet<_> = services
+        .clone()
+        .filter(|(_, service)| service.refresh == Refresh::EachTest)
+        .map(|(_, service)| &service.name)
+        .collect();
     let mut told = BTreeSet::new();
-    let services = file.resource.values().filter_map(|def| {
-        let service = def.value.service.as_ref()?;
-        told.insert(&service.name)
-            .then(|| super::services::surprises(def, service))
-    });
+    let services = services
+        .filter(|(_, service)| told.insert(&service.name))
+        .map(|(def, service)| {
+            super::services::surprises(def, service, copied.contains(&service.name))
+        });
     let mut found: Vec<_> = services.flatten().collect();
     let unused = file
         .resource
