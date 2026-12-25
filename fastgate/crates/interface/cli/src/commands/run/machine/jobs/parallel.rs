@@ -171,6 +171,8 @@ struct Batch {
     builds: BuildFolder,
     /// The memory that the run's builds and test processes share, once it is known.
     allowance: Option<Allowance>,
+    /// How often the run had met its hard memory cap before its first worker.
+    ooms: Option<u64>,
     /// What the run warns about its RAM build folder.
     warnings: Vec<Diagnostic>,
     /// Median full-run duration by selected target.
@@ -302,6 +304,7 @@ impl Driver<'_, '_> {
             unsettled: Unsettled::new(),
             builds: BuildFolder::Disk("no workload started".into()),
             allowance: None,
+            ooms: super::super::cap_ooms(self.lease),
             warnings: Vec::new(),
             times: BTreeMap::new(),
         };
@@ -1139,9 +1142,26 @@ impl Driver<'_, '_> {
                     }
                 }
                 batch.results.insert(id, result);
+                self.still_counts(batch)?;
             }
         }
         Ok(())
+    }
+
+    /// Ends the run as soon as it ran out of memory under its hard cap, because its launcher then
+    /// gives no result of any target. A run inside another one's grant is not judged by that.
+    fn still_counts(&self, batch: &Batch) -> Result<(), Failure> {
+        let own =
+            self.lease.run().as_str() == self.work.run_id || super::super::is_gate(self.lease);
+        let ooms = batch.ooms.zip(super::super::cap_ooms(self.lease));
+        match ooms.filter(|(before, now)| own && now > before) {
+            Some(_) => Err(Diagnostic::error(
+                &code::FLOOR_BROKEN,
+                "the run ran out of memory under its hard memory cap, so it ended early",
+            )
+            .into()),
+            None => Ok(()),
+        }
     }
 }
 

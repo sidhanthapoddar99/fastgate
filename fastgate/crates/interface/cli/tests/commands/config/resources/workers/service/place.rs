@@ -18,7 +18,7 @@ end) echo "end $(cat "$PLACE/word")" >> "$EVENTS/log" && rm -r "$PLACE" ;;
 esac
 "#;
 
-const PLACES: &str = r#"env: { EVENTS: 'ROOT' }
+pub(super) const PLACES: &str = r#"env: { EVENTS: 'ROOT' }
 services:
   fixed:
     env: { PLACE: '{EVENTS}/fixed' }
@@ -56,7 +56,7 @@ custom:
     resources: [places.own]
 ";
 
-fn places(check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
+pub(super) fn places(check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
     let files = [("place.sh", PLACE_SCRIPT), ("word.txt", "one\n")];
     project(LOOKS, &files, |p, state, env| {
         let services = PLACES.replace("ROOT", state.to_str().unwrap());
@@ -66,13 +66,13 @@ fn places(check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
     });
 }
 
-fn log(state: &Path) -> String {
+pub(super) fn log(state: &Path) -> String {
     let log = fs::read_to_string(state.join("log")).unwrap_or_default();
     log.lines().collect::<Vec<_>>().join(", ")
 }
 
 /// How many services fastgate still keeps.
-fn kept(p: &Project, env: &[(&str, &str)]) -> usize {
+pub(super) fn kept(p: &Project, env: &[(&str, &str)]) -> usize {
     let (left, _) = p.json(&["resources", "status", "--json"], env);
     left["resources"].as_array().unwrap().len()
 }

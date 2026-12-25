@@ -724,6 +724,7 @@ mod tests {
             unsettled: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             allowance: None,
+            ooms: None,
             warnings: Vec::new(),
             times: BTreeMap::new(),
         };
