@@ -246,6 +246,22 @@ impl Results {
         }
     }
 
+    /// What the checkout at `root` wrote down for itself as `name`. A lost record costs work and
+    /// never an answer.
+    pub fn record<T: DeserializeOwned>(&self, root: &Path, name: &str) -> Option<T> {
+        read(&self.memo_path(root, name)).hint()
+    }
+
+    /// Writes down `record` as `name` for the checkout at `root`.
+    pub fn keep_record<T: serde::Serialize>(
+        &self,
+        root: &Path,
+        name: &str,
+        record: &T,
+    ) -> io::Result<()> {
+        write_ordinary(&self.memo_path(root, name), &serde_json::to_vec(record)?)
+    }
+
     /// Where a note that one checkout keeps for itself lives. A note cannot supply a pass.
     fn memo_path(&self, root: &Path, selector: &str) -> PathBuf {
         self.folder

@@ -13,6 +13,7 @@ mod names;
 mod paths;
 pub use paths::{ExternalInput, ROOT_WORD};
 pub mod read;
+pub mod recipes;
 pub mod reserve;
 pub mod resolve;
 pub(in crate::config) mod resources;

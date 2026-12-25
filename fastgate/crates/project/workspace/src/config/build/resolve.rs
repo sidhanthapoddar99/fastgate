@@ -68,6 +68,8 @@ pub struct Config {
     pub checks: BTreeMap<String, super::checks::Check>,
     /// The steps targets share, by name.
     pub steps: BTreeMap<String, Step>,
+    /// The blocks that make files which targets read.
+    pub recipes: super::recipes::Recipes,
     pub external: Vec<ExternalInput>,
     /// `[rust]`: how the Rust test targets of one Cargo workspace build.
     pub rust: RustBuilds,
@@ -296,6 +298,12 @@ pub fn resolve(
         super::vulnerabilities::resolve(&file.vulnerabilities, today, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     made_from((file, root), &runs, &steps, &mut model);
+    let recipes = super::recipes::recipes_of(file, &paths, &mut faults);
+    for (name, target) in &mut model.targets {
+        target
+            .made_from
+            .extend(super::recipes::made_from(&recipes, name));
+    }
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
     let gate_without_paths =
         super::gate::without_paths(&file.gate.without_paths, &gate_without, &mut faults);
@@ -325,6 +333,7 @@ pub fn resolve(
             runs,
             checks,
             steps,
+            recipes,
             external: paths.external,
             rust: RustBuilds {
                 build_once: resolver.rust_build_once(),
@@ -423,7 +432,10 @@ fn log_of(
     }
 }
 
-fn check_lease_env(env: &BTreeMap<String, Sourced<String>>, faults: &mut Vec<Diagnostic>) {
+pub(super) fn check_lease_env(
+    env: &BTreeMap<String, Sourced<String>>,
+    faults: &mut Vec<Diagnostic>,
+) {
     for (name, value) in env
         .iter()
         .filter(|(name, _)| name.starts_with(fastgate_base::env::LEASE_ENV))

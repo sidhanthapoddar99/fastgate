@@ -444,6 +444,10 @@ fn load_found(
         &root,
     ));
     warnings.extend(with_root(
+        crate::config::build::recipes::unnamed(&project),
+        &root,
+    ));
+    warnings.extend(with_root(
         crate::config::build::skips::over(&config.runs),
         &root,
     ));
