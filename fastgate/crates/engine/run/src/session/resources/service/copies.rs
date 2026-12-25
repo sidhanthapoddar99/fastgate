@@ -25,7 +25,7 @@ pub(in crate::session::resources) struct Shelf {
     pub(in crate::session::resources) name: String,
     /// How many of the group's tests can start at once.
     width: u32,
-    until: Instant,
+    until: Mutex<Instant>,
     capture: Arc<Session>,
     state: Mutex<State>,
     changed: Condvar,
@@ -164,12 +164,16 @@ impl Shelf {
         Self {
             name: name.to_owned(),
             width,
-            until,
+            until: until.into(),
             capture,
             state: Mutex::new(state),
             changed: Condvar::new(),
             over: AtomicBool::new(false),
         }
+    }
+
+    fn until(&self) -> Instant {
+        *lock(&self.until)
     }
 
     /// Says how many tests the group had in earlier runs.
@@ -208,7 +212,7 @@ impl Shelf {
                 let again = std::mem::replace(&mut state.told, true);
                 break Err((!again).then_some(why));
             }
-            if batch.grant.cancelled() || Instant::now() >= self.until {
+            if batch.grant.cancelled() || Instant::now() >= self.until() {
                 let why = "the time of the tests was over before a copy was there";
                 break Err(Some(why.into()));
             }
@@ -239,7 +243,7 @@ impl Shelf {
         open: &Open,
     ) -> Result<Taken, ResourceFault> {
         let began = Instant::now();
-        let places = open.places.take(self.until, &|| batch.grant.cancelled());
+        let places = open.places.take(self.until(), &|| batch.grant.cancelled());
         lock(&self.state).waited += began.elapsed();
         let given = places.and_then(|places| {
             let places = places.ok_or("no place at the service was free in time")?;

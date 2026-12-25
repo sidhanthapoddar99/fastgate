@@ -487,7 +487,8 @@ impl Driver<'_, '_> {
                                 .spawn_scoped(scope, move || {
                                     let unretired = std::cell::Cell::new(None);
                                     let serve = |request, reply| {
-                                        scope.spawn(move || self.serve(request, reply));
+                                        let job = job.clone();
+                                        scope.spawn(move || self.serve(&job, request, reply));
                                     };
                                     let watch = launch::Watch {
                                         demand: demand.map(|d| {

@@ -343,6 +343,10 @@ impl Reserved {
     pub(super) fn tells(&self, teller: Arc<Teller>) {
         let _ = self.tells.set(teller);
     }
+
+    pub(super) fn teller(&self) -> Option<Arc<Teller>> {
+        self.tells.get().cloned()
+    }
 }
 
 impl Machine for Reserved {
@@ -380,7 +384,7 @@ impl Share for ShareOf<'_> {
     }
 
     fn work_check(&self, tell: Tell) -> Option<fastgate_run::machine::WorkCheck> {
-        let teller = self.of.tells.get().cloned();
+        let teller = self.of.teller();
         let tell = move |told: Told<'_>| {
             tell(told);
             if let Some(teller) = &teller {

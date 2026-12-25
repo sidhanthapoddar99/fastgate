@@ -67,14 +67,15 @@ pub trait ResourceGrant: Journal + Sync {
         Err("generation owner unavailable".into())
     }
     /// Ends the older versions of a service that would stand where `_name` is to start now, inside
-    /// `_capture`, and says whether a run still uses one of them.
+    /// `_capture`, and says how long it waited for runs that still used one. The wait ends at the
+    /// given time, or when it is stopped.
     fn end_older(
         &self,
         _name: &str,
         _capture: &Arc<Session>,
-        _stopped: &dyn Fn() -> bool,
-    ) -> Result<bool, ResourceFault> {
-        Ok(false)
+        _limits: (Instant, &dyn Fn() -> bool),
+    ) -> Result<std::time::Duration, ResourceFault> {
+        Ok(std::time::Duration::ZERO)
     }
     fn request(&self, _: std::time::Duration) -> Result<(), ResourceFault> {
         Ok(())
@@ -325,14 +326,15 @@ pub(super) fn prepare(
     }
     loaded.resource_shape(t.run)?;
     let count = copies::launch_count(loaded, grant, t, req)?;
-    let until = Instant::now()
-        .checked_add(t.run.timeout)
-        .ok_or("resource deadline overflow")?;
+    let limit = || {
+        let until = Instant::now().checked_add(t.run.timeout);
+        until.ok_or("resource deadline overflow")
+    };
     let capture = Session::under(t.slice, |p| grant.scratch(p))
         .map_err(|_| "cannot supervise resource commands")?;
     // The run already owns its scratch. The lease separately tracks capture
     // scratch for process recovery, without replacing the run's owner.
-    let mut workers = Workers::new(capture, until);
+    let mut workers = Workers::new(capture, limit()?);
     workers.pool = loaded.copy_range(t.run).map(|_| count);
     let stage = if count > 1 {
         let path = workers
@@ -343,8 +345,11 @@ pub(super) fn prepare(
     } else {
         None
     };
-    grant.request(t.run.timeout)?;
+    // Its coordinator may wait as long again for a run that uses another version of a service.
+    grant.request(t.run.timeout.saturating_mul(2))?;
     let tickets = serial.acquire(req, t)?;
+    // The starts of shared services have a limit of their own.
+    workers.until = limit()?;
     let batch = Batch::new(req, t, (loaded, grant), Some(count));
     if let Err(why) = batch.launch(t, &tickets, cache, &mut workers, stage.as_ref()) {
         let why = workers.protect(why);

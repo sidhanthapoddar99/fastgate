@@ -446,15 +446,15 @@ impl Report {
 pub(super) type Record = (Registration, BTreeSet<String>);
 pub(super) type Records = Vec<Record>;
 
-/// Ends the services in `records` from `inside` a run, else as `fastgate resources gc` does. Says whether a run still uses
-/// one, which then stays.
+/// Ends the services in `records` from `inside` a run, else as `fastgate resources gc` does. Gives
+/// those that a run still uses, which then stay.
 pub(super) fn end_versions(
     store: &Store,
     root: &str,
     records: Records,
     inside: Inside,
     stopped: &dyn Fn() -> bool,
-) -> Result<bool, ResourceFault> {
+) -> Result<Vec<String>, ResourceFault> {
     let kept = |(who, keys): &Record| {
         let mut entries = keys
             .iter()
@@ -473,11 +473,11 @@ pub(super) fn end_versions(
     };
     let done = report.process(store, root, records, true, &check);
     done.map_err(|why| why.cause)?;
-    let ended = |id: &String| {
+    let left = |id: &String| {
         let mut rows = report.rows.iter();
-        rows.any(|row| row.run == *id && row.state == "retired")
+        !rows.any(|row| row.run == *id && row.state == "retired")
     };
-    let used = !services.iter().all(ended);
+    let used = services.into_iter().filter(left).collect();
     matching_stops(report.errors)?;
     Ok(used)
 }

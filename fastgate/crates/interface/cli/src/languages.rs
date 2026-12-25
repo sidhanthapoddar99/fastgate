@@ -49,6 +49,8 @@ pub(crate) struct Running<'a> {
     pub(crate) funding: Option<Funding>,
     pub(crate) lease: &'a Lease,
     pub(crate) databases: Option<&'a crate::frame::worker::DatabaseWork>,
+    /// Shows what a service waits for.
+    pub(crate) teller: Option<std::sync::Arc<crate::commands::resources::Teller<'a>>>,
 }
 
 /// Give a lookup or worker the same languages. They borrow the lazy cache folders for the
@@ -62,6 +64,7 @@ pub(crate) fn of_project<T>(
     let only_go_source = running.as_ref().is_some_and(|run| run.only_go_source);
     let lease = running.as_ref().map(|run| (run.lease, run.databases));
     let shared = running.as_ref().and_then(|r| r.shared);
+    let teller = running.as_ref().and_then(|r| r.teller.clone());
     let funding = running.and_then(|run| run.funding);
 
     let folder = |share| home.cache_dir(share, project).map(|(path, _)| path);
@@ -80,8 +83,9 @@ pub(crate) fn of_project<T>(
     let pytest = || folder(CacheShare::Pytest);
     let python = Python::new(&pytest).with_databases(&databases);
     let mut languages = run(&go, &python, &web, &cmake, &rust).with_databases(&databases);
-    let grant =
-        crate::commands::resources::Grant::new(loaded, home, project, lease).with_shared(shared);
+    let grant = crate::commands::resources::Grant::new(loaded, home, project, lease)
+        .with_shared(shared)
+        .telling(teller);
     if !loaded.project.resource.is_empty() {
         languages = languages.with_resources(loaded, &grant);
     }

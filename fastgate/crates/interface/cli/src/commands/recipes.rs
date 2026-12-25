@@ -60,6 +60,7 @@ impl Kitchen<'_> {
             funding: None,
             lease: self.lease,
             databases: None,
+            teller: None,
         };
         let project = (self.loaded, self.home, self.project);
         crate::languages::of_project(project, Some(running), |languages| {
