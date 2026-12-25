@@ -304,6 +304,7 @@ pub const ALL: &[&Code] = &[
     &OLD_FILES,
     &NOT_MIGRATED,
     &COMPILED_READ,
+    &IMPORT_OUTSIDE,
     &CTEST_READS,
     &PROGRAMS_RUN,
 ];
@@ -470,6 +471,14 @@ pub const COMPILED_READ: Code = Code {
     exit: ExitClass::Usage,
     title: "a build reads a file that no boundary counts for its target",
     explain: "A warning. The compiler or a build script read a file, such as one that `include_str!` names, that the target's boundary and its `reads` leave out: a document, a file in no boundary, or one of a boundary that `uses` does not name. The pass checks it by content, and fastgate remembers it for this project, so an edit to it selects the target with --changed and --delta. A machine that never built the target, such as a new CI runner, remembers nothing, so there the edit selects no test. Add the file to `reads` in the boundary's file.",
+    next: Some("fastgate check"),
+};
+
+pub const IMPORT_OUTSIDE: Code = Code {
+    id: "FG2068",
+    exit: ExitClass::Usage,
+    title: "tests import a file that does not count for them",
+    explain: "A warning of `fastgate check` for Python, TypeScript and JavaScript. A test file, or code that it loads, imports a file of a boundary that its own does not name in `uses`, or a file that no boundary has. An edit to that file starts none of these tests, and their old pass answers, although a fresh run could be red. Write the line that the message names. fastgate reads the imports from the text of the files, so it does not see a name that the code computes, or a data file that a test opens: name those in `reads`. The gate does not look for this, because it would have to read all code each time.",
     next: Some("fastgate check"),
 };
 

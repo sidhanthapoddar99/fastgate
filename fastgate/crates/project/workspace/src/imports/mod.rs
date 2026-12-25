@@ -1,8 +1,8 @@
 //! Which source files each test file can reach, read from the text of the files.
 //!
-//! The caller gives the files; nothing here opens one. There is no parser: a rule may name a file
-//! that the test never loads, and what it cannot resolve makes the test reach everything. Only
-//! code files are named. A data file belongs to every test.
+//! The caller gives the files, and a scan opens none; [`contents`] reads them. There is no parser: a
+//! rule may name a file that the test never loads, and what it cannot resolve makes the test reach
+//! everything. Only code files are named. A data file belongs to every test.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -10,11 +10,13 @@ use std::ops::Range;
 pub mod graph;
 pub mod js;
 pub mod python;
+mod read;
 pub mod suite;
 #[cfg(test)]
 mod tests;
 
 pub use graph::{Reach, Step, Why};
+pub use read::contents;
 
 /// One checkout, or the part of it that a target sees. Paths are relative to the root with `/`.
 #[derive(Default)]

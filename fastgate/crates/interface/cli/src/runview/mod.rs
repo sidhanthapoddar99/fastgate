@@ -57,6 +57,8 @@ pub(crate) struct Picked {
     pub selection: Option<fastgate_workspace::select::Outcome>,
     pub base: Option<String>,
     pub reasons: BTreeMap<String, Vec<fastgate_workspace::select::Reason>>,
+    /// Those that the change reaches and that run only when somebody asks for them.
+    pub(crate) asked: Vec<String>,
     pub(crate) rust_scopes: BTreeMap<String, fastgate_workspace::config::RustScope>,
     /// The files the change holds, relative to the project's folder, for runners to order by.
     pub(crate) changed: Vec<String>,
@@ -156,6 +158,7 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
         reasons: BTreeMap::new(),
         rust_scopes: BTreeMap::new(),
         changed: Vec::new(),
+        asked: Vec::new(),
         only_go_source: false,
         warnings: Vec::new(),
         tracked: None,
@@ -197,6 +200,7 @@ pub(crate) fn from_plan(
         base,
         rust_scopes: BTreeMap::new(),
         changed: plan.paths.iter().map(|trace| trace.path.clone()).collect(),
+        asked: asked(loaded, plan),
         only_go_source: false,
         warnings: Vec::new(),
         tracked: None,
@@ -467,6 +471,19 @@ pub(crate) fn log_place(
     })())
 }
 
+/// The targets that `plan` has a reason for and leaves out, because they run by name alone.
+fn asked(loaded: &Loaded, plan: &Plan) -> Vec<String> {
+    let targets = &loaded.config.model.targets;
+    let is_opt_in = |name: &&str| {
+        let target = targets.get(*name);
+        target.is_some_and(|target| target.selection == SelectionKind::OptIn)
+    };
+    plan.left_to_a_name()
+        .filter(is_opt_in)
+        .map(str::to_owned)
+        .collect()
+}
+
 pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -> Picked {
     let mut picked = from_plan(loaded, &made.plan, made.header, made.base);
     picked.rust_scopes = made.rust_scopes;
@@ -630,6 +647,7 @@ mod tests {
             reasons: BTreeMap::new(),
             rust_scopes: BTreeMap::new(),
             changed: Vec::new(),
+            asked: Vec::new(),
             only_go_source: false,
             warnings: Vec::new(),
             tracked: None,

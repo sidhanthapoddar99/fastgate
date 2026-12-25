@@ -24,7 +24,7 @@ This gives `api.lint`, `api.format`, `api.typecheck` and `api.unit`, the group w
 ## Cut the code into boundaries
 
 - **One language for each boundary.** A frontend and a backend are two boundaries. JavaScript files may lie in a TypeScript boundary. Two boundaries of different languages may name the same paths.
-- **`uses` names the boundaries whose files its checks need too.** An edit in `shared` runs the checks of each boundary with `uses: [shared]`, and not the other way round. It follows further: when `shared` uses `schema`, an edit in `schema` runs them as well.
+- **`uses` names the boundaries whose files its checks need too.** An edit in `shared` runs the checks of each boundary with `uses: [shared]`, and not the other way round. It follows further: when `shared` uses `schema`, an edit in `schema` runs them as well. **Python, TypeScript and JavaScript tests need the line for each boundary that they import**, because nobody asks their test tools what they loaded. `fastgate check` names a line that is missing (FG2068): run it after a new import across boundaries.
 - **Leave ignored folders out of `paths`** where you can. `apps/**` also reaches a folder of output that Git ignores, and when something writes there while tests run, they can lose their pass.
 - **A boundary may have no language**, only `paths`: for files that others use, such as a lockfile, a schema or a toolchain file. Without a language it can hold `custom` commands.
 - Leave files out with `!`: `paths: [services/api/**, "!services/api/tmp/**"]`. The last match wins.
@@ -170,7 +170,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 |---|---|
 | `always` | in every run and gate that a change reaches, and in a run of everything |
 | `change` | only when a file that it reads changed |
-| `asked` | only when someone names it: `fastgate run web.browser`. For slow tests, and ones that reach a real service |
+| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. A gate that a change of its files reaches says `not run: web.browser (when: asked)` |
 
 ## Files that a test reads
 

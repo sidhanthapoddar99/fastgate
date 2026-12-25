@@ -2,16 +2,21 @@
 //! run.
 
 mod after;
+mod asked;
 mod hidden;
 mod names;
 mod passes;
 mod request;
-mod unnamed;
 mod reuse;
 mod settings;
+mod unnamed;
 mod wrong_green;
+mod wrong_green_imports;
+#[cfg(target_os = "linux")]
+mod wrong_green_rust;
 #[cfg(target_os = "linux")]
 mod wrong_green_settings;
+mod wrong_green_unrun;
 
 use crate::common::{Sample, commit, document};
 use serde_json::Value;

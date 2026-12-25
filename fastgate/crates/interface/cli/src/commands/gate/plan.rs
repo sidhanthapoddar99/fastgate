@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+mod not_asked;
 #[cfg(test)]
 mod tests;
 
@@ -185,7 +186,11 @@ impl Inputs {
     /// The check rung's own checks of the tree, against the tracked files still on disk.
     pub(super) fn check(&self) -> Result<crate::frame::spec::Outcome, Failure> {
         let tracked = self.repo.tracked_on_disk()?;
-        Ok(crate::commands::check::gate(&self.loaded, &tracked, self.files()))
+        Ok(crate::commands::check::gate(
+            &self.loaded,
+            &tracked,
+            self.files(),
+        ))
     }
 
     /// The files that this gate answers for: those of the change, or every one.

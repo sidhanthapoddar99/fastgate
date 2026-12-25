@@ -28,6 +28,7 @@ Added
 - **A free port, name or folder for each test program:** `request` in a group of tests or in a `custom`, for tests that start a server of their own. `after` names the groups that run first.
 - **A choice of Rust tests by name:** `only` picks modules or parts of names, `except` leaves some out, and both take several. So two groups can share a package.
 - `reuse` says which earlier passes count, `true`, `whole` or `false`, for the project, for a boundary or for one check.
+- **`fastgate check` names a forgotten `uses`** (`FG2068`): a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or a file that no boundary has. An edit to that file starts none of these tests, in 0.8.1 too, so write the line that the message names.
 - **A test file that nothing would run is an error**, such as a Vitest file in a project that shows no test tool. `test: false` says that fastgate should not run it. Names of your own, from `python_files` of pytest, `include` of Vitest or `testMatch` of Jest, count as well.
 - `strict: [unowned-code]` makes the gate red for a changed or new file that belongs to no boundary. Documents and files in `.fastignore` don't count.
 - `fastgate config schema` has a schema for each kind of file: `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--skip` and `--home`.
@@ -39,7 +40,7 @@ Changed
 - `fastgate config show`, `fastgate config explain` and `--set` speak in the words of the files, with dots: `checks.case-limit`, `api.unit.limit`, `reserve.cpu`.
 - **An edit to a boundary, a recipe or a service asks only for the checks that use it.** After a change in `.fastgate/boundaries/web.yaml` the gate leaves `api` alone.
 - **The gate asks for each check whose kept pass counts a changed file,** also a file that only its `reads`, a recipe or a service names.
-- **A slow group has `when: asked`** and runs only by name or with `--all`. It replaces the tiers: `--tier` and `FASTGATE_TIER` stop with an error that says so.
+- **A slow group has `when: asked`** and runs only by name or with `fastgate run --all`. A gate or a merge never starts one, also not with `gate --all`. It names those that the change reaches in one line: `not run: web.browser (when: asked). fastgate run web.browser`. This replaces the tiers: `--tier` and `FASTGATE_TIER` stop with an error that says so.
 - Commands of recipes and services see only `PATH`, `HOME` and a few more variables of your shell, those that you name in `checks.variables.keep`, and their own `env`. So a `DATABASE_URL` of yours never leads a test to a real database.
 - A service gets 3 GiB of memory in the queue's plan, or `resources.container-memory`, and what it was seen to use the next time. Its commands find the number in `$FASTGATE_MEMORY`.
 - `fastgate init` writes the new files, a few lines for each part of the project.

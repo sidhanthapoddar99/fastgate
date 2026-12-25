@@ -92,7 +92,7 @@ Report the setup as working only when `fastgate gate --all` exits 0, and name th
 
 Name in your reply:
 
-- every suite that CI runs on each change and that you gave `when: asked` or `change`;
+- every suite that CI runs on each change and that you gave `when: asked` or `change`, because no gate runs one with `asked`;
 - every CI command that no check runs.
 
 Ask the user before you:

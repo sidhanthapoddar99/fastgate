@@ -30,7 +30,7 @@ The commands do not share one default:
 - `--changed <ref>` and `--delta <ref>` mean the changes since the merge base of `<ref>` and `HEAD`, committed or not.
 - On `gate`, `--changed` takes no ref: `fastgate gate --changed main` is a usage error (FG1001, exit 2). Use `--delta main`. `run` takes both.
 - When nothing changed, `run --changed` exits 3 (FG6026), because it checked nothing. `gate`, `lint` and `typecheck` exit 0 and say so. A ref that does not exist makes `gate --delta` exit 3 and the other commands exit 2.
-- `fastgate gate --all` checks everything, with `when: change`.
+- `fastgate gate --all` checks everything, also `when: change`, but never a check with `when: asked`. It names those that it left out.
 - A new file counts as changed, so you need no `git add` for it.
 - The file that this command's own output goes to is no change, as in `fastgate run --changed HEAD > out.txt`, when Git does not track it and it was empty. Put the file of `| tee out.txt` outside the project, because fastgate can't tell who writes it.
 
@@ -97,6 +97,7 @@ Runs four rungs in order, under one share of the machine:
 - `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than the queue would. Use them on a shared machine in place of `reserve`, which needs the user's yes.
 - `--no-cache` runs everything fresh and saves no pass, so the gate after it runs it all again.
 - `--exact <commit>` gates only while HEAD is that full commit ID and nothing is uncommitted. A script that lands what the gate passed uses it.
+- **`not run: web.browser (when: asked)`** names what the change reaches and the gate did not start, because such a check can be slow or reach a real service. The gate can be green without it. So read its command, run it by name when the change needs it, or tell the user that it did not run. `gate --all` and `merge` name every such check.
 - `--test-target <name>` runs only that group, under the gate's lock. Repeat it for more. `--test-all` runs all tests without the other rungs.
 - A gate prints one line each minute with what runs now. One that stored passes answer prints only its result.
 

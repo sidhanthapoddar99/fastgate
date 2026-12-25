@@ -137,6 +137,9 @@ impl Report {
         if let Some(day_old) = &self.day_old {
             document["always_run_reused"] = day_old.document();
         }
+        if let Some(not_asked) = &self.not_asked {
+            document["only_when_asked"] = not_asked.document();
+        }
         if let Some(again) = self.ran_again() {
             document["always_run_again"] = again.document();
         }
@@ -177,6 +180,9 @@ impl Report {
         }
         if let Some(day_old) = &self.day_old {
             let _ = writeln!(text, "{}", day_old.text());
+        }
+        if let Some(not_asked) = &self.not_asked {
+            let _ = writeln!(text, "{}", not_asked.text());
         }
         if let Some(again) = self.ran_again() {
             let _ = writeln!(text, "{}", again.text());

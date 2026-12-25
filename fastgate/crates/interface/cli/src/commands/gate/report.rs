@@ -18,6 +18,7 @@ mod costs;
 mod day_old;
 mod insights;
 mod ladder;
+mod not_asked;
 mod publish;
 mod row;
 mod timing;
@@ -27,6 +28,7 @@ use ladder::Rungs;
 
 pub(super) use day_old::{Again, DayOld};
 pub(in crate::commands) use ladder::Step;
+pub(super) use not_asked::NotAsked;
 pub(super) use publish::Kept;
 pub(in crate::commands) use row::passing_status;
 pub(super) use row::{Row, Status};
@@ -85,6 +87,9 @@ pub(super) struct Report {
     /// What the gate answered from the passes of targets that always run.
     #[serde(skip)]
     pub(super) day_old: Option<DayOld>,
+    /// Which checks the gate left out because nobody asked for them.
+    #[serde(skip)]
+    pub(super) not_asked: Option<NotAsked>,
     /// Which targets that always run ran although a pass would answer for them.
     #[serde(skip)]
     pub(super) again: Option<Again>,
@@ -137,6 +142,7 @@ impl Report {
             shown: None,
             packages: None,
             day_old: None,
+            not_asked: None,
             again: None,
             judged: None,
             other_rust: Vec::new(),
