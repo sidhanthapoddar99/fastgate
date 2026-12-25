@@ -108,6 +108,7 @@ fn target(compiled: &Compiled, times: &Times, p: &Planned) -> Value {
 fn path(t: &PathTrace) -> Value {
     let (fate, rule_ref, owner) = match &t.fate {
         Fate::Owned { rule, owner } => ("owned", Some(rule), Some(owner.as_str())),
+        Fate::Config => ("config", None, None),
         Fate::Ignored { rule } => ("ignored", Some(rule), None),
         Fate::Unowned => ("unowned", None, None),
         Fate::OutsideRoot => ("outside-root", None, None),

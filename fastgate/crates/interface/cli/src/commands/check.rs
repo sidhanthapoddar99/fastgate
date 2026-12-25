@@ -2,7 +2,9 @@
 //! exit 0. Configuration errors exit 2. A check that could not run exits 3.
 
 mod absent;
+mod bunfig;
 mod compiled;
+mod custom;
 mod declared;
 mod imports;
 mod reads;
@@ -323,6 +325,7 @@ fn findings_with_look(
     diagnostics.extend(fastgate_run::verdict_cache::check_data_names(loaded));
     diagnostics.extend(fastgate_run::verdict_cache::check_resource_inputs(loaded));
     diagnostics.extend(fastgate_run::session::check_programs(loaded));
+    diagnostics.extend(bunfig::errors(loaded));
     if let Some(script_notes) = precomputed_scripts {
         diagnostics.extend(script_notes);
     } else if let Some(look) = look {
@@ -345,6 +348,7 @@ fn findings_with_look(
     hints.extend(steps::hints(loaded, tracked));
     let runs = loaded.config.runs.keys().map(String::as_str);
     hints.extend(super::recipes::always(loaded, runs));
+    hints.extend(custom::hints(loaded));
     if let Some(look) = look {
         hints.extend(fastgate_run::verdict_cache::trusted_reads_in(loaded, look));
     } else {

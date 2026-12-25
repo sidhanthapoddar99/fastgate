@@ -458,6 +458,10 @@
           "type": "boolean",
           "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
         },
+        "alone": {
+          "type": "boolean",
+          "description": "Run this check in a tool call of its own instead of sharing one with other boundaries.\nNormal: false."
+        },
         "also": {
           "type": "object",
           "additionalProperties": {
@@ -502,6 +506,10 @@
             ]
           },
           "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        },
+        "alone": {
+          "type": "boolean",
+          "description": "Run this check in a tool call of its own instead of sharing one with other boundaries.\nNormal: false."
         }
       },
       "description": "One more run of a lint or a type check. It takes nothing from the first run."
@@ -545,6 +553,10 @@
           },
           "description": "More words for the tool. Normal: none.",
           "default": []
+        },
+        "alone": {
+          "type": "boolean",
+          "description": "Run this check in a tool call of its own instead of sharing one with other boundaries.\nNormal: false."
         }
       },
       "description": "The format check of the code. It waits for nothing."
@@ -615,6 +627,10 @@
         "no-deps": {
           "type": "boolean",
           "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
+        },
+        "alone": {
+          "type": "boolean",
+          "description": "Run this check in a tool call of its own instead of sharing one with other boundaries.\nNormal: false."
         },
         "project": {
           "description": "The project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Each is\nchecked. Normal: the `tsconfig.json` at the root of the code or above it.",
@@ -946,7 +962,7 @@
             "number",
             "boolean"
           ],
-          "description": "For Bun: its settings file. Normal: the language's file."
+          "description": "For Bun: its settings file, from the folder where the tests run. Normal: the language's file."
         },
         "isolate": {
           "type": "boolean",

@@ -173,6 +173,7 @@ fn own_checks() -> Vec<Row> {
             (of, "rust", "features", json!(["extra"]), COUNTS),
             (of, "rust", "all-targets", json!(false), COUNTS),
             (of, "rust", "no-deps", json!(false), COUNTS),
+            (of, "rust", "alone", json!(true), NEVER),
             (
                 of,
                 "rust",
@@ -191,6 +192,7 @@ fn own_checks() -> Vec<Row> {
         ("Typecheck", "python", "recipes", json!(["make"]), COUNTS),
         ("Lint", "python", "except", json!(["api/gen/**"]), COUNTS),
         ("Format", "web", "except", json!(["api/gen/**"]), COUNTS),
+        ("Format", "web", "alone", json!(true), NEVER),
         (
             "Format",
             "web",
@@ -207,6 +209,7 @@ fn own_checks() -> Vec<Row> {
         ),
         ("More", "rust", "platform", json!("wasm32-wasip1"), COUNTS),
         ("More", "rust", "features", json!(["extra"]), COUNTS),
+        ("More", "rust", "alone", json!(true), COUNTS),
     ]);
     rows
 }

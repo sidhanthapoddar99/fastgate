@@ -86,3 +86,62 @@ fn a_gate_names_the_checks_that_run_only_when_asked() {
     let line = "\nnot run: web.slow (when: asked). fastgate run web.slow\n";
     assert!(text.contains(line), "{text}");
 }
+
+#[test]
+fn run_boundary_leaves_out_asked_groups_and_errors_when_all_are_asked() {
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", ""),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\ncustom:\n  \
+             unit: { type: test, run: ['true'], reads: [] }\n  \
+             slow: { type: test, run: ['false'], reads: [], when: asked }\n",
+        ),
+        (
+            ".fastgate/boundaries/soak.yaml",
+            "paths: [soak/**]\ncustom:\n  \
+             long: { type: test, run: ['true'], reads: [], when: asked }\n  \
+             real: { type: test, run: ['true'], reads: [], when: asked }\n",
+        ),
+        ("api/code", "1"),
+        ("soak/code", "1"),
+    ]);
+
+    let (report, exit) = project.ask(&["run", "api"]);
+    assert_eq!(exit, 0, "{report:#}");
+    let ran: Vec<_> = report["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(ran, ["api.unit"], "{report:#}");
+    assert_eq!(report["only_when_asked"]["targets"], json!(["api.slow"]));
+    crate::common::conforms(&project.sample, &["run"], &report);
+
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "api"])
+        .output()
+        .expect("run");
+    let text = String::from_utf8(out.stdout).expect("text");
+    assert!(
+        text.contains("not run: api.slow (when: asked). fastgate run api.slow"),
+        "{text}"
+    );
+
+    let (only_asked, exit) = project.ask(&["run", "soak"]);
+    assert_eq!(exit, 2, "{only_asked:#}");
+    let rendered = only_asked["diagnostics"][0]["rendered"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        rendered.contains("soak.long") && rendered.contains("soak.real"),
+        "{rendered}"
+    );
+
+    let (by_name, exit) = project.ask(&["run", "soak.long"]);
+    assert_eq!(exit, 0, "{by_name:#}");
+    assert_eq!(by_name["targets"][0]["name"], "soak.long");
+}

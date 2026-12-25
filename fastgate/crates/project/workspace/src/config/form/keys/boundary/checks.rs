@@ -51,6 +51,9 @@ pub struct Lint {
     pub all_targets: Option<Sourced<bool>>,
     /// Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file.
     pub no_deps: Option<Sourced<bool>>,
+    /// Run this check in a tool call of its own instead of sharing one with other boundaries.
+    /// Normal: false.
+    pub alone: Option<Sourced<bool>>,
     /// More runs of this check, by name, with other flags or for another system. One is called
     /// `<boundary>.lint-<name>`. Normal: none.
     #[serde(default)]
@@ -68,6 +71,9 @@ pub struct Format {
     /// More words for the tool. Normal: none.
     #[serde(default)]
     pub flags: Texts,
+    /// Run this check in a tool call of its own instead of sharing one with other boundaries.
+    /// Normal: false.
+    pub alone: Option<Sourced<bool>>,
 }
 
 /// The type check of the code.
@@ -90,6 +96,9 @@ pub struct Typecheck {
     pub all_targets: Option<Sourced<bool>>,
     /// Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file.
     pub no_deps: Option<Sourced<bool>>,
+    /// Run this check in a tool call of its own instead of sharing one with other boundaries.
+    /// Normal: false.
+    pub alone: Option<Sourced<bool>>,
     /// The project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Each is
     /// checked. Normal: the `tsconfig.json` at the root of the code or above it.
     pub project: Option<Sourced<Places>>,
@@ -116,4 +125,7 @@ pub struct More {
     /// Cargo features. Only for Rust. Normal: the packages' own.
     #[serde(default)]
     pub features: Texts,
+    /// Run this check in a tool call of its own instead of sharing one with other boundaries.
+    /// Normal: false.
+    pub alone: Option<Sourced<bool>>,
 }

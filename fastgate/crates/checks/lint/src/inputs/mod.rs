@@ -224,7 +224,15 @@ fn supply(
     if discovery == Discovery::ProjectFile {
         return Ok(());
     }
-    if matched.is_empty() {
+    let given: Vec<&String> = if explicit && discovery == Discovery::Walks {
+        matched
+            .iter()
+            .filter(|f| crate::tools::walk_source(discovery, Path::new(f.as_str())))
+            .collect()
+    } else {
+        matched.iter().collect()
+    };
+    if given.is_empty() {
         let native = matches!(discovery, Discovery::Lists(_) | Discovery::Walks) && !explicit;
         if !native || !native_path(unit, root, entry.normalized(), discovery)? {
             return Err(format!(
@@ -235,7 +243,12 @@ fn supply(
         }
     }
     if explicit {
-        out.extend(matched.iter().filter_map(|f| unit.from_root(f)).map(word));
+        out.extend(
+            given
+                .into_iter()
+                .filter_map(|f| unit.from_root(f))
+                .map(word),
+        );
     } else {
         let path = if entry.normalized().is_empty() {
             "."
@@ -377,5 +390,39 @@ mod tests {
         let whole = paths(&unit(Tool::Mypy, "w", &[]), dir.path(), &files).expect("whole");
         assert_eq!(whole.given, ["."]);
         assert!(paths(&unit(Tool::Tsc, "w", &["src"]), dir.path(), &files).is_err());
+    }
+
+    #[test]
+    fn walking_typecheck_with_except_passes_only_language_sources() {
+        let (dir, files) = project(&[
+            "README.md",
+            "pyproject.toml",
+            "uv.lock",
+            "app/main.py",
+            "app/types.pyi",
+            "scripts/gen.py",
+        ]);
+        for tool in [Tool::Mypy, Tool::Ty] {
+            let found = paths(&unit(tool, "", &[".", "!scripts"]), dir.path(), &files)
+                .expect("python sources");
+            assert_eq!(found.given, ["app/main.py", "app/types.pyi"], "{tool:?}");
+            let empty = paths(
+                &unit(tool, "", &[".", "!app", "!scripts"]),
+                dir.path(),
+                &files,
+            );
+            assert!(
+                empty.is_err(),
+                "{tool:?} must refuse when only non-Python files remain"
+            );
+        }
+        // Listing tools keep `given` empty when `!` turns an entry into a glob, so they never
+        // hand non-language files directly on argv.
+        for tool in [Tool::Ruff, Tool::Oxlint] {
+            let found = paths(&unit(tool, "", &[".", "!scripts"]), dir.path(), &files)
+                .expect("listing tool");
+            assert!(found.given.is_empty(), "{tool:?}: {:?}", found.given);
+            assert!(found.walks_for_globs(), "{tool:?}");
+        }
     }
 }

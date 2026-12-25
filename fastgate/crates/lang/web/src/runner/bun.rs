@@ -55,10 +55,11 @@ pub(super) fn run(
     }
     let own = start.executable().unwrap_or_else(|| "bun".to_owned());
     let program = [own, "test".to_owned()];
+    let files = super::exact::bun(&start.selected_paths());
     let mut printed = Printed::default();
     let mut header = None;
     let ended = ctx.launcher.run_observed(
-        &start.argv(&program, ours),
+        &start.argv(&program, files, ours),
         &ENVIRONMENT.map(|(name, value)| (name.to_owned(), value.to_owned())),
         ctx.target_cap(),
         &mut |line| {

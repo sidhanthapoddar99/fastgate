@@ -371,3 +371,74 @@ fn a_jest_filter_ends_as_it_does_without_a_pass() {
 fn a_bun_filter_ends_as_it_does_without_a_pass() {
     a_filter_ends_as_it_does_without_a_pass("bun", "", &[]);
 }
+
+/// Naming a file or a folder runs only that file or folder, never a copy in another folder,
+/// a sibling whose name starts with it, or a regex-special sibling.
+fn runs_only_the_chosen_files(runner: &str, modules: &str) {
+    let import = match runner {
+        "jest" => "",
+        "bun" => "import { expect, test } from 'bun:test';\n",
+        _ => "import { expect, test } from 'vitest';\n",
+    };
+    let ok = |name: &str| format!("{import}test('{name}', () => {{ expect(1).toBe(1); }});\n");
+    let bad = |name: &str| format!("{import}test('{name}', () => {{ expect(1).toBe(2); }});\n");
+    let files = [
+        ("a/x.test.js", ok("x")),
+        ("a/x+1.test.js", ok("plus")),
+        ("a/x.test.js.more.test.js", ok("more")),
+        ("copy/a/x.test.js", bad("copy-x")),
+        ("copy/a/x+1.test.js", bad("copy-plus")),
+        ("a-extra/z.test.js", bad("extra")),
+    ];
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, s)| (*p, s.as_str())).collect();
+    let sample = project(runner, modules, &refs);
+
+    // 1. Exact file list (including `+`, a regex metacharacter): runs only those two files.
+    configure(
+        &sample,
+        runner,
+        "parallel: false, files: ['a/x.test.js', 'a/x+1.test.js']",
+    );
+    let (exit, passed, skipped, failures, doc) = run(&sample, &["--no-cache"]);
+    assert_eq!(
+        (exit, passed, skipped, failures.len()),
+        (0, 2, 0, 0),
+        "{doc:#}"
+    );
+
+    // 2. Single case filter on a/x.test.js must not run copy/a/x.test.js or a/x.test.js.more.test.js.
+    let (exit, passed, skipped, failures, doc) =
+        run(&sample, &["--no-cache", "--case", "a/x.test.js x"]);
+    assert_eq!(
+        (exit, passed, skipped, failures.len()),
+        (0, 1, 0, 0),
+        "{doc:#}"
+    );
+
+    // 3. Exact folder: runs only the 3 files inside `a/`, never `copy/a/` or `a-extra/`.
+    configure(&sample, runner, "parallel: false, files: ['a']");
+    let (exit, passed, skipped, failures, doc) = run(&sample, &["--no-cache"]);
+    assert_eq!(
+        (exit, passed, skipped, failures.len()),
+        (0, 3, 0, 0),
+        "{doc:#}"
+    );
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn bun_runs_only_the_chosen_files() {
+    runs_only_the_chosen_files("bun", "");
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_runs_only_the_chosen_files() {
+    runs_only_the_chosen_files("vitest", "FG_WEB_VITEST");
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
+fn jest_runs_only_the_chosen_files() {
+    runs_only_the_chosen_files("jest", "FG_WEB_JEST");
+}

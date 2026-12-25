@@ -90,9 +90,10 @@ typecheck:
 | Key | In | Meaning |
 |---|---|---|
 | `false` | all three | this check is off for the boundary |
-| `except` | all three | files that are not checked. An edit to one still runs the tests. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
+| `except` | all three | files that are not checked. An edit to one still runs the tests. In Rust, excluding a whole Cargo package takes that package out of Clippy's call and of the type check. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
 | `flags` | all three | more words for the tool. Only options, no paths, and not those that fastgate sets: edits, report, exit code, threads. See below what each tool takes |
-| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform` and `features`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
+| `alone` | all three, and `also` | run this check in a tool call of its own instead of sharing one with other boundaries; use it when another crate in the same call would switch on features that this one must not see. Normal `false` |
+| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform`, `features` and `alone`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
 | `platform`, `features`, `all-targets`, `no-deps` | `lint`, `typecheck` | Rust only |
 | `project` | `typecheck` | the project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Normal: the `tsconfig.json` at the root of the code or above it |
 | `recipes` | `typecheck` | its own recipes. The ones at the top are for tests only. When it reads a file that a recipe makes and does not name the recipe, it gives no pass and says which one is missing |
@@ -171,7 +172,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 |---|---|
 | `always` | in every run and gate that a change reaches, and in a run of everything |
 | `change` | only when a file that it reads changed |
-| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. No gate starts it. A gate that its change reaches says `not run: web.browser (when: asked)` |
+| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. Neither `fastgate gate` nor `fastgate run <boundary>` starts it, and both say `not run: web.browser (when: asked)`; a boundary with only `when: asked` groups is an error naming them |
 
 ## Files that a test reads
 
@@ -290,7 +291,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 |---|---|
 | `tools` | `lint`: oxlint. `format`: oxfmt. `typecheck`: `bun` or `tsc`. `test`: `vitest`, `jest` or `bun` |
 | `runtime` | what runs Vitest: `node` (normal) or `bun` |
-| `bunfig`, `isolate` | for `bun test`: its settings file, and globals of its own for each file (normal `true`) |
+| `bunfig`, `isolate` | for `bun test`: its settings file (from the folder where the tests run), and globals of its own for each file (normal `true`) |
 
 A JavaScript boundary takes these too. `javascript.yaml` holds only what differs there. JavaScript has no type check.
 
