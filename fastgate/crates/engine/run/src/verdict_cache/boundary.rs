@@ -351,12 +351,14 @@ impl Run<'_> {
     ) -> Option<&'o Path> {
         let inputs = pending.before.inputs();
         let built = target.compiled_inputs.as_ref();
+        let made = self.counts_made(&target.name);
         let stamped = |path: &Path| {
             let mut stamps = inputs.stamps().iter();
             stamps.any(|stamp| stamp.path_from(&self.loaded.root) == path)
         };
         let beside = paths.find(|path| {
             !(inputs.whole().answers_for(path)
+                || made(path)
                 || self.excluded_read(path)
                 || fastgate_base::ignored::build_state(path)
                 || built.is_some_and(|built| built.files.contains_key(*path))
