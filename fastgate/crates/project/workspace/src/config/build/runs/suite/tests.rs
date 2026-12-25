@@ -68,6 +68,7 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
         SuiteTool::Pytest {
             split: true,
             database: None,
+            workers: super::PytestWorkers::Fixed(0),
             batch: None,
         },
         SuiteTool::Vitest {
@@ -120,6 +121,7 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
         SuiteTool::Pytest {
             split: false,
             database: None,
+            workers: super::PytestWorkers::Fixed(0),
             batch: None,
         }
     );

@@ -914,7 +914,7 @@ impl Driver<'_, '_> {
     fn planned(&self, name: &str, threads: u32) -> Option<u32> {
         let kind = &self.work.loaded.config.runs[name].kind;
         let served = || {
-            kind.suite().filter(|suite| suite.runs_controller())?;
+            kind.suite()?.worker_database()?;
             let most = self.databases()?.served;
             (most > 0).then_some(most + 1)
         };
@@ -928,6 +928,7 @@ impl Driver<'_, '_> {
         let run = &loaded.config.runs[name];
         let suite = run.kind.suite();
         let fixed = Some(loaded.copy_width(run)).filter(|copies| *copies > 1);
+        let fixed = fixed.or_else(|| suite?.fixed_processes());
         super::suites::processes(
             threads,
             self.planned(name, threads).or(fixed),
@@ -940,8 +941,9 @@ impl Driver<'_, '_> {
     }
 
     /// The ready leaves that may start now, and each one's width. The suites and the shared steps
-    /// divide the run's threads. A Rust target takes no part in that: it starts at once, is told how
-    /// many cases it may run at once, and each of them takes a slot of its own.
+    /// divide the run's threads, and leave the Rust targets as many as their work asks for. A Rust
+    /// target itself starts at once, is told how many cases it may run at once, and each of them takes
+    /// a slot of its own.
     fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
         let config = &self.work.loaded.config;
         // While the shared steps run, only the leaves that need none may start.
@@ -959,7 +961,10 @@ impl Driver<'_, '_> {
         if ready.peek().is_none() {
             return BTreeMap::new();
         }
-        let (held, parallel) = (order::held(batch), self.parallel_for(batch));
+        let parallel = self.parallel_for(batch);
+        // The tests of a target that comes after another one need no thread yet.
+        let by_test = |id: &JobId| parallel && self.is_rust(id) && !batch.graph.waits(id);
+        let held = order::held(batch, by_test);
         let is_rust = |id: &&JobId| self.is_rust(id);
         if !parallel && ready.peek().is_some_and(is_rust) {
             let first = ready.next().filter(|_| held.is_empty());

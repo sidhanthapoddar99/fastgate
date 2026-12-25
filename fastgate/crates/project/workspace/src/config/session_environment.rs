@@ -342,6 +342,7 @@ mod tests {
             "RUST_TEST_THREADS",
             "CMAKE_BUILD_PARALLEL_LEVEL",
             "CTEST_PARALLEL_LEVEL",
+            "PYTEST_XDIST_AUTO_NUM_WORKERS",
             "APP_*",
         ] {
             assert!(!can_pass(bad), "{bad}");

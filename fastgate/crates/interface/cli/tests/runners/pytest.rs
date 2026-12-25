@@ -17,6 +17,7 @@ mod reuse;
 mod settings;
 mod skips;
 mod stop;
+mod width;
 
 const NEEDS: &str = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist";
 

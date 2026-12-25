@@ -33,8 +33,8 @@ pub(super) fn command() -> Command {
         .long_about(
             "Wait in the machine queue until the threads and memory asked for fit beside every \
              other fastgate run and the reserve, then run the command with the lease's width in \
-             CARGO_BUILD_JOBS, RUST_TEST_THREADS, CMAKE_BUILD_PARALLEL_LEVEL and \
-             CTEST_PARALLEL_LEVEL. The lease lasts until every process the command started has \
+             CARGO_BUILD_JOBS, RUST_TEST_THREADS, CMAKE_BUILD_PARALLEL_LEVEL, \
+             CTEST_PARALLEL_LEVEL and PYTEST_XDIST_AUTO_NUM_WORKERS. The lease lasts until every process the command started has \
              exited. Admission waits up to one hour. The command runs in the platform supervisor; processes it leaves \
              behind are stopped a few seconds after it exits. A foreground interrupt requests \
              retirement and exits 130. Under --json its output goes to a log file the report names. The project is the one around the current folder.",

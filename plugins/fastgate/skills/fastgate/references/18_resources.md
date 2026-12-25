@@ -177,6 +177,29 @@ When Linux kills a server for memory, a test is red for no fault of its own. A s
 
 - **The login of a copy is a plain one**, `tests`. It owns the copy and everything in it, and it can't make databases or roles. So a test for missing rights means something. The migrations run as a superuser, so they may make extensions.
 - **pytest, Vitest, Jest and Bun:** a fixture makes a database for each test, with the login that may do so. Export `ADMIN_URL`, as `database.yaml` does, and write `env: { DATABASE_URL: "{ADMIN_URL}" }` in the group. The statement is `create database <name> template start_data owner tests`.
+- **pytest with workers** (`split: false` and `--numprocesses`): all workers get the same variables, so a fixture makes a database for each worker, once. Its name holds a part that nobody else has, because other runs use the same server.
+
+  ```yaml
+  # .fastgate/boundaries/api.yaml
+  test:
+    unit:
+      split: false
+      flags: [--numprocesses=auto]
+      resources: [database.postgres]
+      env: { DATABASE_URL: "{ADMIN_URL}" }
+  ```
+
+  ```python
+  # conftest.py
+  @pytest.fixture(scope="session")
+  def database_url():
+      admin = os.environ["DATABASE_URL"]
+      name = f"test_{os.environ.get('PYTEST_XDIST_WORKER', 'main')}_{uuid.uuid4().hex}"
+      with psycopg.connect(admin, autocommit=True) as server:
+          server.execute(f"create database {name} template start_data owner tests")
+          yield f"{admin.rsplit('/', 1)[0]}/{name}"
+          server.execute(f"drop database {name} with (force)")
+  ```
 - **Connections:** `at-once` times the connections of one test must fit `max_connections`, with some to spare, because PostgreSQL keeps three for superusers. `PG_COPY_CONNECTIONS` limits one copy, so a test that opens too many fails by itself.
 - The script is yours once it is copied. Change it where the project needs it.
 

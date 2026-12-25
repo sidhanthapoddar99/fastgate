@@ -39,8 +39,8 @@ fn every_fastgate_name_is_distinct_and_shares_the_prefix() {
 #[test]
 fn the_lease_list_holds_the_lease_names_and_the_tool_widths() {
     assert_eq!(LEASE_ENV_NAMES[..3], [LEASE_ENV, THREADS_ENV, MEMORY_ENV]);
-    assert_eq!(LEASE_ENV_NAMES[3..7], TOOL_WIDTH_ENV_NAMES);
-    assert_eq!(LEASE_ENV_NAMES[7], SLOTS_ENV);
+    assert_eq!(LEASE_ENV_NAMES[3..8], TOOL_WIDTH_ENV_NAMES);
+    assert_eq!(LEASE_ENV_NAMES[8], SLOTS_ENV);
 }
 
 #[test]

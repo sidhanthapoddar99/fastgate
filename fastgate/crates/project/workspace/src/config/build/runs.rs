@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 pub(super) use suite::not_built;
 pub(crate) use suite::suite_owns_flag;
-pub use suite::{Suite, SuiteTool, WorkerDatabase};
+pub use suite::{PytestWorkers, Suite, SuiteTool, WorkerDatabase};
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]

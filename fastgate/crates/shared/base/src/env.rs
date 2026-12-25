@@ -29,12 +29,17 @@ pub const CASE_LEASE_ENV: &str = "FASTGATE_LEASE_CASE";
 /// nearest the run's change first.
 pub const NEAR_ENV: &str = "FASTGATE_NEAR";
 
-/// Build-tool variables supplied with the verified width unless a command config overrides one.
-pub const TOOL_WIDTH_ENV_NAMES: [&str; 4] = [
+/// The workers that pytest-xdist starts for `-n auto` and `-n logical`. Without it, xdist counts the
+/// machine's cores.
+pub const PYTEST_WORKERS_ENV: &str = "PYTEST_XDIST_AUTO_NUM_WORKERS";
+
+/// Variables of tools supplied with the verified width unless a command config overrides one.
+pub const TOOL_WIDTH_ENV_NAMES: [&str; 5] = [
     "CARGO_BUILD_JOBS",
     "RUST_TEST_THREADS",
     "CMAKE_BUILD_PARALLEL_LEVEL",
     "CTEST_PARALLEL_LEVEL",
+    PYTEST_WORKERS_ENV,
 ];
 
 /// Internal control variable active while a queue lease owns `TMPDIR`.
@@ -57,9 +62,9 @@ pub const LAUNCHER_STRIPPED_NAMES: [&str; 4] = ["INVOCATION_ID", "PWD", "OLDPWD"
 /// Exact variable names that `[cache] pass-env` must refuse beside every `FASTGATE_*` name:
 /// the shell, systemd or fastgate itself sets or omits each per start, so the pass key does not
 /// hold an inherited value for them.
-pub const PASS_ENV_RESERVED: [&str; 11] = {
+pub const PASS_ENV_RESERVED: [&str; 12] = {
     let [inv, pwd, oldpwd, shlvl] = LAUNCHER_STRIPPED_NAMES;
-    let [cargo, rust, cmake, ctest] = TOOL_WIDTH_ENV_NAMES;
+    let [cargo, rust, cmake, ctest, pytest] = TOOL_WIDTH_ENV_NAMES;
     [
         "_",
         oldpwd,
@@ -72,12 +77,13 @@ pub const PASS_ENV_RESERVED: [&str; 11] = {
         rust,
         cmake,
         ctest,
+        pytest,
     ]
 };
 
 /// Every variable supplied by a verified lease. The slots binding is optional.
-pub const LEASE_ENV_NAMES: [&str; 8] = {
-    let [cargo, rust, cmake, ctest] = TOOL_WIDTH_ENV_NAMES;
+pub const LEASE_ENV_NAMES: [&str; 9] = {
+    let [cargo, rust, cmake, ctest, pytest] = TOOL_WIDTH_ENV_NAMES;
     [
         LEASE_ENV,
         THREADS_ENV,
@@ -86,6 +92,7 @@ pub const LEASE_ENV_NAMES: [&str; 8] = {
         rust,
         cmake,
         ctest,
+        pytest,
         SLOTS_ENV,
     ]
 };
@@ -479,6 +486,7 @@ pub fn is_strict_tool_name(name: &str) -> bool {
         "PKG_CONFIG_SYSROOT_DIR",
         "CMAKE_BUILD_PARALLEL_LEVEL",
         "CTEST_PARALLEL_LEVEL",
+        PYTEST_WORKERS_ENV,
     ];
     const CARGO_EXCLUDED_PREFIXES: &[&str] = &["CARGO_BIN_EXE_", "CARGO_PKG_", "CARGO_MANIFEST_"];
     const CARGO_EXCLUDED_EXACT: &[&str] = &[

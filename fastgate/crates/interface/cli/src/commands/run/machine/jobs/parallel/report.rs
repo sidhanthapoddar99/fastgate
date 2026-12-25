@@ -744,6 +744,7 @@ mod tests {
         let hint = Dispatch {
             wall: std::time::Duration::from_secs(wall),
             work: std::time::Duration::from_secs(wall),
+            tests: None,
             parts: BTreeMap::new(),
             cases: std::num::NonZeroU32::new(cases),
         };

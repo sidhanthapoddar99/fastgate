@@ -1,6 +1,7 @@
 //! Validate complete service definitions and the names a test will actually receive.
 
 use super::{names, values};
+use crate::config::build::runs::{PytestWorkers, RunKind, Suite, SuiteTool};
 use crate::config::de::Sourced;
 use crate::config::keys::project::{ProjectFile, TargetDef};
 use crate::config::keys::resource::{Bindings, Copies, ResourceCommand, ResourceDef, Share};
@@ -8,6 +9,7 @@ use crate::select::{Pattern, model::exact};
 use fastgate_base::path::project_path;
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 use std::path::Path;
 
 pub(super) fn check(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
@@ -70,12 +72,11 @@ pub(super) fn target(file: &ProjectFile, target: &TargetDef, faults: &mut Vec<Di
 pub(super) fn pytest_batch(
     file: &ProjectFile,
     target: &TargetDef,
-    run: &crate::config::Run,
+    run: &mut crate::config::Run,
     faults: &mut Vec<Diagnostic>,
 ) {
     super::services::group(file, target, run, faults);
     let list = target.resources.as_deref().unwrap_or_default();
-    let width = run.kind.suite().and_then(|s| s.pytest_batch_width());
     let private = || {
         list.iter().filter_map(|binding| {
             let def = &file.resource.get(&binding.value)?.value;
@@ -83,6 +84,26 @@ pub(super) fn pytest_batch(
                 .then_some((binding, def.copies()))
         })
     };
+    // Each process of a whole pytest has its own copy of a private resource, so their number has to
+    // be known before the first one starts. Services give the whole group one set of variables.
+    if let RunKind::Suite(Suite { tool, .. }) = &mut run.kind
+        && let SuiteTool::Pytest {
+            split: false,
+            workers,
+            batch,
+            ..
+        } = tool
+        && let Some((binding, _)) = private().next()
+    {
+        match workers {
+            PytestWorkers::Fixed(count) => *batch = NonZeroU32::new(count.saturating_add(1)),
+            _ => faults.push(binding.diagnostic(
+                &code::BAD_VALUE,
+                "count the pytest controller and use at most one fixed local worker count",
+            )),
+        }
+    }
+    let width = run.kind.suite().and_then(|s| s.pytest_batch_width());
     if let Some((binding, min)) = private().find_map(|(binding, copies)| match copies {
         Copies::Range { min, .. } => Some((binding, min)),
         Copies::Exact(_) => None,
@@ -90,8 +111,8 @@ pub(super) fn pytest_batch(
         if width.is_none()
             || run.database.is_some()
             || private().count() != 1
-            || crate::config::SuiteTool::sets_worker_count(target)
-            || crate::config::SuiteTool::restarts_workers(target)
+            || SuiteTool::sets_worker_count(target)
+            || SuiteTool::restarts_workers(target)
         {
             faults.push(binding.diagnostic(&code::BAD_VALUE,
                 "a copies range needs whole-suite pytest with split = false, one private resource and no explicit worker count, restart or loop"));
@@ -100,6 +121,14 @@ pub(super) fn pytest_batch(
                 &code::BAD_VALUE,
                 format!("`parallel = false` starts one pytest worker, and the smallest number of copies is for {}", min - 1),
             ));
+        }
+        // fastgate starts one worker for each thread of the target, as `auto` does.
+        if let RunKind::Suite(Suite {
+            tool: SuiteTool::Pytest { workers, .. },
+            ..
+        }) = &mut run.kind
+        {
+            *workers = PytestWorkers::Told(u32::MAX);
         }
         return;
     }
