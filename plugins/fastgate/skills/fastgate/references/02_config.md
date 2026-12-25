@@ -48,7 +48,7 @@ That is enough for lint, format, type check and all tests of `services/api`. `20
 
 - **A file is named after the thing.** `boundaries/api.yaml` is the boundary `api`, its group of tests `unit` is `api.unit`. `recipes/engine.yaml` with the block `wasm` is `engine.wasm`. `resources/database.yaml` with the service `postgres` is `database.postgres`.
 - **No other file.** A misspelled folder, `api.yml`, or a file that lies one folder too deep is an error, because it would silently count for nothing. Only `.gitignore` and `README.md` may stand there too.
-- **Paths start at the project's main folder**, in every file, also when a `root` says where the commands start. They are globs: `*` stays in one folder, `**` crosses folders.
+- **Paths start at the project's main folder**, in every file, also when a `root` says where the commands start. They are globs: `*` stays in one folder, `**` crosses folders. In `paths`, `files`, `reads` and `writes` a folder means everything below it: `apps/web`, `apps/web/` and `apps/web/**` say the same, also behind a `!`.
 - **The order of a list of paths counts, and the last match wins**, as in `.gitignore`. A line with `!` leaves files out, and a later line takes some back.
 - **A command is a list of words**, the program first: `[bun, run, build]`. No shell reads it. For a pipe or a variable, call a script, or `[sh, -c, "…"]`.
 - **`run` takes one command, or a list of commands** that run in order. When one fails, the later ones do not run.

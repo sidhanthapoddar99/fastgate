@@ -5,6 +5,7 @@ mod checkout;
 mod checks;
 mod counts;
 mod enter;
+mod folders;
 #[cfg(feature = "schema")]
 mod explain;
 mod groups;

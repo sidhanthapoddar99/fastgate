@@ -233,7 +233,7 @@ fn syntax(text: &str, kind: Kind) -> Result<(), String> {
 }
 
 /// A glob relative to the project root, spelled the way a project-relative path from Git is.
-fn plain_glob(text: &str) -> Result<(), String> {
+pub(in crate::config) fn plain_glob(text: &str) -> Result<(), String> {
     if text.contains(char::is_control)
         || text.contains("//")
         || text.ends_with('/')

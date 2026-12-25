@@ -13,6 +13,7 @@ mod unused;
 mod values;
 
 use super::facts::Facts;
+use super::folders;
 use super::keys::words::{ResourceUse, Texts};
 use super::typed::Form;
 use crate::config::de::Sourced;
@@ -45,15 +46,16 @@ pub(crate) type Names = BTreeMap<String, BTreeSet<String>>;
 /// The model of `form`, whose files merged into `merged`. Every fault goes into `faults`, and then
 /// the model holds what could be made.
 pub(crate) fn lower(
-    form: &Form,
+    mut form: Form,
     merged: &Node,
     facts: &Facts<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Lowered {
-    let mut model = Model::new(form, merged, facts, faults);
+    folders::open(&mut form, facts);
+    let mut model = Model::new(&form, merged, facts, faults);
     project::lower(&mut model, merged);
     unused::check(&mut model);
-    let lanes = lanes(form, facts);
+    let lanes = lanes(&form, facts);
     let mut silent = Vec::new();
     for lane in &lanes {
         lane.lower(&mut model);
@@ -68,9 +70,14 @@ pub(crate) fn lower(
 
 /// Every boundary of `form` that says nothing about its tests and has some that no other group
 /// runs, with the first such file.
-pub(crate) fn untested(form: &Form, merged: &Node, facts: &Facts<'_>) -> BTreeMap<String, String> {
-    let mut model = Model::new(form, merged, facts, &mut Vec::new());
-    let lanes = lanes(form, facts);
+pub(crate) fn untested(
+    mut form: Form,
+    merged: &Node,
+    facts: &Facts<'_>,
+) -> BTreeMap<String, String> {
+    folders::open(&mut form, facts);
+    let mut model = Model::new(&form, merged, facts, &mut Vec::new());
+    let lanes = lanes(&form, facts);
     let silent = lanes
         .iter()
         .filter_map(|lane| groups::lower(&mut model, lane));

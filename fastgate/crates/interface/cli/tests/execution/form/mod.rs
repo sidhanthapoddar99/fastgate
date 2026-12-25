@@ -6,6 +6,7 @@ mod asked;
 mod beside;
 mod checkout;
 mod forgotten;
+mod folders;
 mod hidden;
 mod left_out;
 mod languages;
