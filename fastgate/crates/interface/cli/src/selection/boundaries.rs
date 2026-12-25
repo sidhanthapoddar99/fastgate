@@ -37,16 +37,19 @@ pub(crate) fn warnings<R: Borrow<Repo>>(
     tracked: Option<&[String]>,
     repo: impl FnOnce() -> fastgate_diag::Result<R>,
 ) -> Result<Vec<Diagnostic>, Failure> {
-    warnings_with_look(loaded, targets, tracked, repo, None)
+    warnings_with_look(loaded, targets, tracked, repo, None, false)
 }
 
 /// As [`warnings`], reusing an existing checkout look when the caller already built one.
+/// When `skip_unowned` is true, the caller runs `unowned::fault_with_look` itself and replaces any
+/// `UNOWNED_CODE` warning, so this pass skips the duplicate `no_settings` walk.
 pub(crate) fn warnings_with_look<R: Borrow<Repo>>(
     loaded: &Loaded,
     targets: &[String],
     tracked: Option<&[String]>,
     repo: impl FnOnce() -> fastgate_diag::Result<R>,
     look: Option<&Look>,
+    skip_unowned: bool,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let project = &loaded.project;
     let flags = project.warnings;
@@ -56,7 +59,8 @@ pub(crate) fn warnings_with_look<R: Borrow<Repo>>(
                 .boundary
                 .values()
                 .any(|b| !b.value.include.is_empty()));
-    let files = flags.unowned_code || flags.tracked_ignored || includes;
+    let check_unowned = flags.unowned_code && !skip_unowned;
+    let files = check_unowned || flags.tracked_ignored || includes;
     if !files && !flags.project_dir_check {
         return Ok(Vec::new());
     }
@@ -65,14 +69,14 @@ pub(crate) fn warnings_with_look<R: Borrow<Repo>>(
     if flags.project_dir_check {
         notes.extend(directory(loaded, targets, &owners)?);
     }
-    let ask = tracked.is_none() || flags.unowned_code;
+    let ask = tracked.is_none() || check_unowned;
     if files && (!ask || in_a_checkout(&loaded.root)) {
         let (listed, new) = match ask.then(repo).transpose()? {
-            Some(repo) => list(repo.borrow(), tracked.is_none(), flags.unowned_code)?,
+            Some(repo) => list(repo.borrow(), tracked.is_none(), check_unowned)?,
             None => Default::default(),
         };
         let names = (tracked.unwrap_or(&listed), &new[..]);
-        notes.extend(inventory(loaded, names, &owners, includes, look)?);
+        notes.extend(inventory(loaded, names, &owners, (includes, check_unowned), look)?);
     }
     Ok(notes)
 }
@@ -140,7 +144,7 @@ fn inventory(
     loaded: &Loaded,
     (tracked, new): (&[String], &[String]),
     owners: &Owners,
-    includes: bool,
+    (includes, check_unowned): (bool, bool),
     look: Option<&Look>,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let flags = &loaded.project.warnings;
@@ -175,12 +179,14 @@ fn inventory(
                     }
                 }
             }
-        } else if flags.unowned_code && alone(path, Tracking::Tracked) {
+        } else if check_unowned && alone(path, Tracking::Tracked) {
             open.push(path.as_str());
         }
     }
-    let new = new.iter().filter(|path| alone(path, Tracking::Untracked));
-    open.extend(new.map(String::as_str));
+    if check_unowned {
+        let new = new.iter().filter(|path| alone(path, Tracking::Untracked));
+        open.extend(new.map(String::as_str));
+    }
     let mut unowned = Examples::default();
     for path in unowned::no_settings_with_look(loaded, open, look) {
         unowned.add(path);

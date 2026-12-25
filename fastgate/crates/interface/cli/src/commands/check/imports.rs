@@ -50,11 +50,30 @@ pub(super) fn warnings(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
     let Ok(owners) = Owners::new(&loaded.project) else {
         return Vec::new();
     };
-    let routes = Routes::new(&loaded.compiled);
-    let known = (tracked, &owners, &routes);
-    let groups = groups(loaded).into_iter();
-    let found = groups.flat_map(|(language, groups)| of(loaded, language, &groups, known));
-    found.collect()
+    let by_lang: Vec<_> = groups(loaded).into_iter().collect();
+    if by_lang.len() <= 1 {
+        let routes = Routes::new(&loaded.compiled);
+        return by_lang
+            .into_iter()
+            .flat_map(|(language, groups)| of(loaded, language, &groups, (tracked, &owners, &routes)))
+            .collect();
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = by_lang
+            .iter()
+            .map(|(language, groups)| {
+                let owners = &owners;
+                scope.spawn(move || {
+                    let routes = Routes::new(&loaded.compiled);
+                    of(loaded, *language, groups, (tracked, owners, &routes))
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 fn groups(loaded: &Loaded) -> Groups<'_> {
@@ -98,13 +117,10 @@ fn of(
         Language::Python => python::scan(&sources),
         Language::Web => js::scan(&sources, false),
     };
-    let entries: Vec<(&str, &[&str])> = groups
-        .iter()
-        .map(|(&boundary, names)| (boundary, names.as_slice()))
-        .collect();
-    let find_left = |&(boundary, names): &(&str, &[&str]), routes: &Routes<'_>| {
+    let mut told = Vec::new();
+    for (&boundary, names) in groups {
         let Some(tests) = tests.get(boundary) else {
-            return Vec::new();
+            continue;
         };
         // Code imports data and styles too, so this asks for each file, not only for code.
         let runs: BTreeSet<_> = names
@@ -115,22 +131,6 @@ fn of(
         let skips = |path: &str| loaded.project.fastignore.skips(Path::new(path), false);
         let mut left = reach.outward(tests, counts);
         left.retain(|step| !skips(&step.to));
-        left
-    };
-    let all_left: Vec<Vec<Step>> = if entries.len() <= 2 {
-        entries.iter().map(|e| find_left(e, routes)).collect()
-    } else {
-        let threads = fastgate_base::threads::own_or_one().min(8).min(entries.len());
-        fastgate_base::parallel::ordered(&entries, threads, |entry| {
-            let local_routes = Routes::new(&loaded.compiled);
-            find_left(entry, &local_routes)
-        })
-        .into_iter()
-        .map(Option::unwrap_or_default)
-        .collect()
-    };
-    let mut told = Vec::new();
-    for ((boundary, names), mut left) in entries.into_iter().zip(all_left) {
         if language == Language::Python {
             left.retain(|step| python::is_found(&sources, step));
         }

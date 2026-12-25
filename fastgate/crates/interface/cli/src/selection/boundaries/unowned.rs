@@ -81,11 +81,13 @@ pub(super) fn no_settings_with_look<'p>(
 /// and fastgate's own files are no part of the project's code. One that every target counts, such as
 /// a lock file, belongs to them all.
 pub(super) fn counts(loaded: &Loaded, path: &str, tracking: Tracking) -> bool {
-    let file = Path::new(path);
-    let own = file.starts_with(PROJECT_FOLDER) || file.ends_with(".fastignore");
+    let own = path == PROJECT_FOLDER
+        || path.starts_with(".fastgate/")
+        || path == ".fastignore"
+        || path.ends_with("/.fastignore");
     !own && loaded.compiled.rules().hits(path).is_empty()
         && !default_ignored_as(path, tracking)
         && !is_for_editors(path)
         && !of_every_target(path)
-        && !loaded.project.fastignore.skips(file, false)
+        && !loaded.project.fastignore.skips(Path::new(path), false)
 }
