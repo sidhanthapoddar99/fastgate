@@ -340,13 +340,12 @@ pub(crate) fn resource_names(
 pub(crate) fn service_folders(
     loaded: &fastgate_workspace::config::Loaded,
     spec: &ResourceDef,
-    home: &Path,
 ) -> Result<Vec<PathBuf>, String> {
     let (root, inputs) = (&loaded.root, Inputs::new(&loaded.root, spec));
     if !inputs.has_folders(root) {
         return Ok(Vec::new());
     }
-    let files = super::looked::files(loaded, home)?;
+    let files = super::looked::files(loaded)?;
     let found = inputs.within(root, &files).into_iter();
     Ok(found
         .filter_map(|path| Some(path.strip_prefix(root).ok()?.to_owned()))

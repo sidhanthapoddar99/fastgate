@@ -10,7 +10,7 @@ use crate::config::keys::service::{PROJECT, Refresh, ServiceDef};
 use crate::config::keys::words::expand;
 use fastgate_base::env::resource_output_name;
 use fastgate_diag::{Diagnostic, codes::config as code};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) fn check(
     file: &ProjectFile,
@@ -131,27 +131,19 @@ fn variables(service: &ServiceDef, faults: &mut Vec<Diagnostic>) {
     }
 }
 
+/// A circle is told once, at the first of its services.
 fn circle(file: &ProjectFile, service: &ServiceDef, faults: &mut Vec<Diagnostic>) {
-    fn meets(
-        file: &ProjectFile,
-        from: &ServiceDef,
-        wanted: &str,
-        seen: &mut BTreeSet<String>,
-    ) -> bool {
-        from.depends_on.iter().any(|next| {
-            let def = file.resource.get(&next.value);
-            let next = def.and_then(|def| def.value.service.as_ref());
-            next.is_some_and(|next| {
-                next.name == wanted
-                    || seen.insert(next.name.clone()) && meets(file, next, wanted, seen)
-            })
-        })
-    }
-    if meets(file, service, &service.name, &mut BTreeSet::new())
-        && let Some(first) = service.depends_on.first()
-    {
-        let why = format!("`{}` waits for itself", service.name);
-        faults.push(first.diagnostic(&code::BAD_VALUE, why));
+    let waits = |name: &str| {
+        let def = file.resource.get(name);
+        let service = def.and_then(|def| def.value.service.as_ref());
+        service.map_or(&[][..], |service| &service.depends_on)
+    };
+    let Some((circle, at)) = super::circle::circle([service.name.as_str()], waits) else {
+        return;
+    };
+    if circle.split(" → ").min() == Some(&service.name) {
+        let why = format!("these services wait for each other: {circle}");
+        faults.push(at.diagnostic(&code::BAD_VALUE, why));
     }
 }
 

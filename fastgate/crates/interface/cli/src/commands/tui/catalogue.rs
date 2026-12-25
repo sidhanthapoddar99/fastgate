@@ -34,17 +34,17 @@ pub(super) fn save(
     })
 }
 
-/// Takes the recommended option of each of `keys`, setup's choices among them, in one write of
-/// the machine's file, and gives back the file when it changed.
+/// Takes the recommended option of each of `keys`, setup's choices among them, and gives back the
+/// files of the home that changed.
 #[cfg(feature = "schema")]
-pub(super) fn take_advice(home: &Path, keys: &[String]) -> Result<Option<String>, String> {
+pub(super) fn take_advice(home: &Path, keys: &[String]) -> Result<Vec<String>, String> {
     let keys = crate::commands::setup::recommended(keys).map_err(super::local::said)?;
-    let file = work::unset(&options(home)?, &keys)?;
-    Ok(file.map(|file| file.display().to_string()))
+    let files = work::unset(&options(home)?, &keys)?;
+    Ok(files.iter().map(|file| file.display().to_string()).collect())
 }
 
 #[cfg(not(feature = "schema"))]
-pub(super) fn take_advice(_: &Path, _: &[String]) -> Result<Option<String>, String> {
+pub(super) fn take_advice(_: &Path, _: &[String]) -> Result<Vec<String>, String> {
     Err("this build of fastgate cannot change its settings".into())
 }
 
@@ -126,13 +126,16 @@ fn source(source: &work::Source, shown: impl Fn(&Path) -> String) -> view::Sourc
 #[cfg(feature = "schema")]
 fn entry(entry: work::Entry, offered: &[String]) -> view::Entry {
     let setup = offered.iter().find(|k| **k == entry.key).cloned();
+    let files = entry.files.into_iter();
+    let files = files.map(|(layer, file)| (layer_from(layer), file.display().to_string()));
     view::Entry {
         key: entry.key,
         group: entry.group,
+        name: entry.name,
         about: entry.about,
         kind: kind(entry.kind),
         default: entry.default,
-        layers: entry.layers.into_iter().map(layer_from).collect(),
+        files: files.collect(),
         set: entry.set.into_iter().map(held).collect(),
         note: entry.note,
         setup,

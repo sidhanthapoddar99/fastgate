@@ -51,7 +51,7 @@ Blocks run side by side, unless one depends on another. A boundary names the who
 | `recipes` | at the top: other recipes that run first |
 | `blocks` | the parts. With only one, leave it out and write its options at the top |
 | `run` | one command, or a list |
-| `reads` | files that the commands open, docs too. A script that a command names counts by itself, what the script opens does not |
+| `reads` | files that the commands open and don't name, docs too: § What you have to name in `reads` |
 | `writes` | files that the commands make |
 | `depends-on` | blocks of the same file that run first |
 | `language` | of the code that it builds or runs. fastgate then finds that code itself: a script and its imports, or the `packages` |
@@ -64,13 +64,12 @@ Blocks run side by side, unless one depends on another. A boundary names the who
 | `root` | the folder where the commands start |
 | `request`, `cleanup` | § A server for a moment |
 | `reuse` | `false` runs it every time |
-| `sandbox` | `false` switches the sandbox off |
 
 At the top, `language`, `platform`, `args`, `env`, `limit` and `root` hold for all blocks. Every option once: `templates/complete/recipes/comprehensive.yaml`.
 
 ## When a block runs again
 
-- a file in `reads`, a script that it names, its code, a command line, `env`, `args` or a tool changed;
+- a file in `reads`, a file, folder or script that a command names, its code, a command line, `env`, `args` or a tool changed;
 - a file in `writes` is missing, or somebody changed it;
 - a block or a recipe before it wrote something else. When that one wrote the same content again, this one stays.
 
@@ -84,11 +83,22 @@ When something that a block reads changes while the block runs, the checks go on
 
 Every file that it made, by its content, for each check and block that names it. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count.
 
-## The sandbox on Linux
+## What you have to name in `reads`
 
-A command of a block may open only the project files in its `reads`, its code, and what the blocks before it wrote, and may write only to its `writes`. Everything outside the project stays open, and so do folders that Git ignores, such as a build folder, but for files that another block writes. `$FASTGATE_RUN_DIR` is a folder of the run for the command's own files. So a forgotten file fails at once, and does not leave an old result standing. The command says "Permission denied", and fastgate adds the list of `reads`. Add the file there.
+**These count by themselves,** by their content: the code that `language` or `packages` finds, and each word of a command or of `env` that names a file or a folder of the project. Of a folder every file counts that Git does not ignore, and a script brings the scripts that it sources or starts.
 
-`sandbox: false` is for a command that needs what the sandbox forbids, such as a setuid program. A block with `request` has none. macOS, Windows and an old kernel have none either.
+**What a program opens beyond that, fastgate does not see.** Name it, else an edit to it leaves the old result standing:
+
+```yaml
+language: typescript
+run: [bun, scripts/make-types.ts]   # the script and its imports count
+reads: [schema.json]                # the script opens it: readFileSync("schema.json")
+writes: [web/src/api-types.ts]
+```
+
+- Look in the program for the files that it opens, and for settings files that a tool finds by itself. Then change one of them and run again: the recipe must run.
+- When a script builds the name of a program only at run time, nobody can follow it, and every file of the checkout counts. `fastgate check` names the place (FG4024). Write the name as it is.
+- `$FASTGATE_RUN_DIR` is a folder of the run for the command's own files.
 
 ## A server for a moment
 

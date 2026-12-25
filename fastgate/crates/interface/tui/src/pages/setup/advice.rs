@@ -38,12 +38,12 @@ pub(crate) struct Preview {
 /// that only the machine's file holds is worked out by fastgate while it is unset.
 pub(crate) fn of(entry: &Entry) -> Advice {
     let here = entry.at(Layer::Global);
-    let machine_only = entry.layers == [Layer::Global];
+    let machine_only = matches!(entry.files.as_slice(), [(Layer::Global, _)]);
     let decides = match machine_only {
         true => Advice::Decides("up to you"),
         false => Advice::Decides("up to project"),
     };
-    if matches!(entry.kind, Kind::List | Kind::Other) || !entry.layers.contains(&Layer::Global) {
+    if matches!(entry.kind, Kind::List | Kind::Other) || entry.file(Layer::Global).is_none() {
         return decides;
     }
     let said = |value: &str| readable(&entry.key, value);

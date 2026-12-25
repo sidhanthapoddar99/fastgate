@@ -89,41 +89,6 @@ fn computed_command_keeps_an_addable_read() {
     addable(true);
 }
 
-#[test]
-fn a_migrated_wildcard_read_reaches_through_a_git_ignored_parent() {
-    let p = Project::command(COMMAND);
-    p.write(".gitignore", "logs/\n");
-    p.write(
-        "note",
-        "echo run >> 'GIT/ran'\nread value < app/logs/input.json\ntest \"$value\" = 1\n",
-    );
-    let dir = p.root().join(".fastgate/boundaries");
-    let file = fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
-    let mut boundary = fs::read_to_string(&file).unwrap();
-    boundary.push_str("\ninclude-ignored=['**/logs/input.json']\n");
-    fs::write(&file, boundary).unwrap();
-    fs::write(
-        p.root().join("fastgate.toml"),
-        "[cache]\nexclude=['logs']\n",
-    )
-    .unwrap();
-    let migration = p
-        .sample
-        .kept_command()
-        .args(["config", "migrate", "--json"])
-        .output()
-        .unwrap();
-    let (doc, exit) = document(&migration);
-    assert_eq!(exit, 0, "{doc}");
-    assert!(fs::read_to_string(file).unwrap().contains("reads"));
-    assert_eq!(
-        fs::read_to_string(p.root().join(".fastignore")).unwrap(),
-        "logs\n"
-    );
-    commit(p.root(), "migrate the target's input");
-    check_edit(&p, "app/logs/input.json", "app/logs/other.json", false);
-}
-
 #[cfg(unix)]
 fn linked_input() -> Project {
     linked_read("out/current/input.json")

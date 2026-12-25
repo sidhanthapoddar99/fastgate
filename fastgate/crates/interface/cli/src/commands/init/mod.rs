@@ -8,12 +8,10 @@ use super::check;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::selection;
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use fastgate_base::config_files::PROJECT as CONFIG;
+use fastgate_base::config_files::{OLD_MAIN, PROJECT as CONFIG};
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_workspace::config::{
-    Find, LOCAL_FILE, LoadOptions, PROJECT_FILE as OLD_FILE, PROJECT_FOLDER, folder_is_home,
-};
+use fastgate_workspace::config::{Find, LOCAL_FILE, LoadOptions, PROJECT_FOLDER, folder_is_home};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::init::project_folder::{self, NewFile};
 use fastgate_workspace::init::{self, Found};
@@ -96,7 +94,7 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     if kept && !print {
         return add_folder(&root, &path, &folder);
     }
-    if !kept && let Some(old) = project_folder::older_config(&root, &[OLD_FILE, LOCAL_FILE])? {
+    if !kept && let Some(old) = project_folder::older_config(&root, &[OLD_MAIN, LOCAL_FILE])? {
         return Err(older(&old));
     }
     room(&root)?;

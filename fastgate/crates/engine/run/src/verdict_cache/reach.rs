@@ -4,9 +4,12 @@
 
 mod argv;
 mod built;
+mod checkout;
 pub use built::built_in;
 pub(super) use built::starts;
+pub(super) use checkout::{Checkout, Names};
 mod follow;
+pub(super) use follow::ends_as_script;
 mod javascript;
 mod judge;
 mod proof;
@@ -21,7 +24,6 @@ mod recipes;
 use super::self_selecting::base;
 use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_RUN_FILE_ENV, DB_WORKER_URLS_ENV};
 use fastgate_cache::Unkeyable;
-use fastgate_cache::files::Files;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -63,6 +65,8 @@ pub(super) struct Reach {
     pub(super) needs_checkout: bool,
     /// Every source the scan read must still count after the boundary is applied.
     pub(super) sources: BTreeSet<PathBuf>,
+    /// What the commands and the sources call, by the name they use.
+    pub(super) programs: BTreeSet<String>,
     pub(super) declarations: BTreeSet<(String, String)>,
     pub(super) data_files: BTreeSet<PathBuf>,
     /// The scripts that the words of each command name and that Git does not list, by the place
@@ -147,6 +151,9 @@ struct Line {
     task: Option<String>,
     /// The words run whenever the target does, as a script may hold some that never do.
     certain: bool,
+    /// The file that holds it was started or sourced, and not only named in a text that nobody
+    /// could read as a command.
+    started: bool,
 }
 
 impl Line {
@@ -175,7 +182,7 @@ struct Visit {
 }
 
 struct Reader<'a> {
-    files: &'a Files,
+    files: &'a dyn Checkout,
     sources: &'a Sources,
     /// The environment each command starts with, by its place among the commands. A line reads
     /// the one of the command it came from.
@@ -198,7 +205,7 @@ struct Reader<'a> {
 /// asks a program with a state of its own, unless `allowed` says otherwise.
 pub(super) fn reach<'a, 'e: 'a>(
     sources: &'a Sources,
-    files: &'a Files,
+    files: &'a dyn Checkout,
     allowed: Allowed,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
     preparation: Option<&mut Option<Unkeyable>>,
@@ -216,9 +223,23 @@ pub(super) fn reach<'a, 'e: 'a>(
     Ok(reader.found)
 }
 
+/// As [`reach`] for commands that run before a check. They make or start something, so one of them
+/// may well ask a program that has a state of its own.
+pub(super) fn followed<'a, 'e: 'a>(
+    sources: &'a Sources,
+    files: &'a dyn Checkout,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
+) -> Reach {
+    let allowed = Allowed {
+        containers: true,
+        everything: true,
+    };
+    walk(sources, files, allowed, commands).found
+}
+
 fn walk<'a, 'e: 'a>(
     sources: &'a Sources,
-    files: &'a Files,
+    files: &'a dyn Checkout,
     allowed: Allowed,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reader<'a> {
@@ -258,9 +279,13 @@ fn walk<'a, 'e: 'a>(
             from: None,
             task: None,
             certain: true,
+            started: true,
         });
     }
     while let Some(line) = reader.queue.pop() {
+        if line.origin == Origin::Call && line.started {
+            reader.found.programs.extend(line.words.first().cloned());
+        }
         reader.judge(&line);
         reader.follow(&line);
         reader.found.saw(line.entry, line.words);

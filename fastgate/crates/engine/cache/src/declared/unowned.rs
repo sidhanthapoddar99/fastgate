@@ -4,8 +4,9 @@
 
 use super::{Owned, Scopes, config_named, deciding, whole::unread};
 use crate::Unkeyable;
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_workspace::boundary::Tracking;
-use fastgate_workspace::config::{Loaded, PROJECT_FILE};
+use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Unseen;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +35,7 @@ pub fn unowned<'a>(
     let exclude = loaded.project.fastignore.prefixed(prefix);
     let config = (&loaded.compiled, &exclude);
     // The config answers for itself.
-    let itself = prefix.join(PROJECT_FILE);
+    let itself = prefix.join(OLD_MAIN);
     let rules = |name: &str| {
         let tracking = Tracking::of(untracked(name));
         deciding((&loaded.compiled, prefix), Path::new(name), tracking)

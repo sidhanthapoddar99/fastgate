@@ -6,16 +6,19 @@
 //! as it was.
 
 mod code;
+mod counted;
 mod environment;
 mod evidence;
 mod files;
 mod make;
+mod programs;
 mod record;
 mod run;
 #[cfg(all(test, unix))]
 mod tests;
 
 use crate::language::Languages;
+use crate::verdict_cache::Look;
 pub(crate) use code::Moment;
 use fastgate_cache::ordinary::{Records, Results};
 use fastgate_store::{CaseKeys, Home, ProjectId};
@@ -24,7 +27,8 @@ pub use make::{Blocked, Making, Tells};
 pub(crate) use record::Files;
 use record::Record;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The blocks of one checkout, and what their records say.
 pub struct Blocks<'a> {
@@ -32,6 +36,9 @@ pub struct Blocks<'a> {
     config: &'a Config,
     languages: &'a Languages<'a>,
     store: Records,
+    /// Holds what earlier looks at the checkout read of its files.
+    index: PathBuf,
+    loaded: &'a Loaded,
     keys: CaseKeys,
     /// The grant that this process works under. A block that it made or found kept is settled for
     /// everything else under the same grant, such as the other rungs of a gate.
@@ -62,6 +69,8 @@ impl<'a> Blocks<'a> {
                 config: &loaded.config,
                 languages,
                 store: store.records(&loaded.root),
+                index: store.folder().to_owned(),
+                loaded,
                 keys: home.existing_case_keys().ok()??,
                 grant: languages.grant.clone(),
             })
@@ -115,9 +124,8 @@ impl<'a> Blocks<'a> {
             return Some(why.to_owned());
         }
         if record.key.is_none() {
-            let unknown = self.evidence(name, None, moment).err();
             let written = || "a file that it depends on was written while it last ran".into();
-            return Some(unknown.unwrap_or_else(written));
+            return Some(record.unknown.clone().unwrap_or_else(written));
         }
         match self.made(name, Some(record)) {
             Ok(made) if made.each == record.made.each => {}
@@ -149,5 +157,14 @@ impl<'a> Blocks<'a> {
         let needed = self.config.recipes.needed([target]).into_iter();
         let made = needed.filter_map(|name| self.made(name, self.record(name).as_ref()).ok());
         made.flat_map(|files| files.each.into_keys()).collect()
+    }
+
+    /// Each block that must run again because of one of `changed`, paths from the project's main
+    /// folder, or of a file that Git ignores, with that path.
+    pub fn moved(&self, changed: &[String], look: Option<&Arc<Look>>) -> BTreeMap<String, String> {
+        let moment = Moment::at(look);
+        let names = self.config.recipes.blocks.keys();
+        let moved = |name: &String| Some((name.clone(), self.moved_by(name, changed, &moment)?));
+        names.filter_map(moved).collect()
     }
 }

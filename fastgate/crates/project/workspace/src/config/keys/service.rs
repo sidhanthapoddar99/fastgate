@@ -48,8 +48,8 @@ pub struct ServiceDef {
     /// The definitions of the services that start before it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<Sourced<String>>,
-    /// Whether it says what its scripts open, also when that is nothing. It changes no run, so it
-    /// is in no pass.
+    /// Whether it says what its commands open, also when that is nothing. A pass counts the files
+    /// that follow from it, and not the answer.
     #[serde(skip)]
     pub has_reads: bool,
     /// Files that its commands write into the project, so only this checkout can use it.

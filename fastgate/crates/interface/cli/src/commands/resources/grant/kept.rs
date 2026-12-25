@@ -48,16 +48,21 @@ pub(super) fn claim<'a>(
     })))
 }
 
+/// Whether a copy still uses the service `owner`, other than those that `given_up` names.
 pub(in crate::commands::resources) fn pinned(
     store: &fastgate_queue::Store,
     owner: &Owner,
+    given_up: impl Fn(&fastgate_schedule::model::Registration, &str) -> bool,
 ) -> Result<bool, String> {
     let prefix = Entry::pin_prefix(&owner.home, &owner.run);
     Ok(store
         .registered_services()
         .map_err(|d| d.cause)?
         .iter()
-        .any(|(_, keys)| keys.iter().any(|key| key.starts_with(&prefix))))
+        .any(|(who, keys)| {
+            keys.iter()
+                .any(|key| key.starts_with(&prefix) && !given_up(who, key))
+        }))
 }
 
 impl GenerationGuard for Held<'_> {
@@ -68,7 +73,7 @@ impl GenerationGuard for Held<'_> {
         self.initial.as_ref()
     }
     fn pinned(&self) -> Result<bool, String> {
-        pinned(self.grant.lease()?.store(), &self.owner)
+        pinned(self.grant.lease()?.store(), &self.owner, |_, _| false)
     }
 
     // While copies are live the only permitted transition is to

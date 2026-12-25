@@ -151,7 +151,7 @@ impl Shop {
             write(root, name, text);
         }
         fixture::lock(root, "shop");
-        run(Command::new("git").args(["init", "-q"]).current_dir(root));
+        fastgate_base::test_git::git(root, &["init", "-q"]);
         commit(root, "a shop with a database");
         shop
     }
@@ -225,6 +225,9 @@ fn each_test_has_a_copy_and_a_server_stays_until_a_migration_changes() {
     let limit = docker(&["inspect", "--format", "{{.HostConfig.Memory}}", &server]);
     assert_eq!(limit, (512 << 20).to_string());
 
+    // The script runs what it is given, so nobody can name all that it starts. The service says
+    // what it reads, so an edit elsewhere leaves its passes and its server alone.
+    write(shop.dir.path(), "docs/plan.sh", "echo later\n");
     assert_reused(&shop.green(&[]), &["api.store"]);
     assert_eq!(shop.seen(), 2, "a pass answers for the tests");
     shop.green(&["--no-cache"]);

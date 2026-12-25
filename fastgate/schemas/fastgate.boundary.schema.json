@@ -101,8 +101,7 @@
           "boolean"
         ]
       },
-      "description": "Words that go before every program of its tests and `custom`. Normal: `checks.wrap`.",
-      "minItems": 1
+      "description": "Words that go before every program of its tests and `custom`. `[]` is none. Normal: `checks.wrap`."
     },
     "when": {
       "default": "always",
@@ -154,11 +153,8 @@
       "$ref": "#/$defs/TypecheckOrOff"
     },
     "test": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/Group"
-      },
-      "description": "Groups of tests, by name. `{}` says that there are none. Normal: one group, `unit`, with all\ntests."
+      "description": "Groups of tests, by name. `false` says that fastgate runs none of its tests. Normal: one\ngroup, `unit`, with all tests.",
+      "$ref": "#/$defs/Map_of_GroupOrOff"
     },
     "custom": {
       "type": "object",
@@ -400,7 +396,7 @@
               "boolean"
             ]
           },
-          "description": "More words for the tool, such as `[--, -Dwarnings]`. Normal: none.",
+          "description": "More words for the tool, such as `[--no-default-features]`. Normal: none.",
           "default": []
         },
         "platform": {
@@ -438,7 +434,7 @@
           "description": "More runs of this check, by name, with other flags or for another system. One is called\n`<boundary>.lint-<name>`. Normal: none."
         }
       },
-      "description": "The lint of the code. It waits for nothing."
+      "description": "The lint of the code. It waits for nothing. Only clippy, which checks the types on its way,\nwaits for the recipes of `typecheck`."
     },
     "More": {
       "type": "object",
@@ -618,6 +614,21 @@
       },
       "description": "The type check of the code."
     },
+    "Map_of_GroupOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Group"
+          }
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
     "Group": {
       "type": "object",
       "additionalProperties": false,
@@ -782,7 +793,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/Requested"
           },
-          "description": "What must be different in each run, by the variable that gets it: `port`, `name` or\n`folder`. Each program that fastgate starts gets its own. Normal: none.",
+          "description": "What must be different in each run, by the variable that gets it: `port`, `name` or\n`folder`. Each program that fastgate starts gets its own, so each Rust test does, and all\ntests of one pytest or Vitest process share theirs. The doctests of a group share one set\ntoo, so two of them that take the port would meet. Normal: none.",
           "default": {}
         },
         "env": {
@@ -850,8 +861,7 @@
               "boolean"
             ]
           },
-          "description": "Words that go before the test program. Normal: the boundary's.",
-          "minItems": 1
+          "description": "Words that go before the test program. `[]` is none. Normal: the boundary's."
         },
         "limit": {
           "type": "string",
@@ -1153,8 +1163,7 @@
               "boolean"
             ]
           },
-          "description": "Words that go before the command. Normal: the boundary's.",
-          "minItems": 1
+          "description": "Words that go before the command. `[]` is none. Normal: the boundary's."
         },
         "limit": {
           "type": "string",

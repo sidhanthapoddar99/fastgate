@@ -65,7 +65,12 @@ fn one(draft: &mut Draft<'_>, leaves: &mut [Leaf], languages: &mut Languages, ch
         .iter_mut()
         .filter(|leaf| runner(draft, leaf) == choice.runner)
         .collect();
-    let own = |leaf: &&mut Leaf| leaf.choices.get(choice.key).cloned().or_else(|| choice.normal.clone());
+    let own = |leaf: &&mut Leaf| {
+        leaf.choices
+            .get(choice.key)
+            .cloned()
+            .or_else(|| choice.normal.clone())
+    };
     let values: Vec<Option<Yaml>> = mine.iter().map(own).collect();
     let set: Vec<Yaml> = values.iter().flatten().cloned().collect();
     let Some(first) = set.first().cloned() else {
@@ -80,7 +85,12 @@ fn one(draft: &mut Draft<'_>, leaves: &mut [Leaf], languages: &mut Languages, ch
         // Without a word for "none", a wide value would reach the groups that have none.
         (!choice.group).then(|| most(&set).unwrap_or(first))
     };
-    let is_normal = |value: &Yaml| choice.normal.as_ref().is_some_and(|normal| normal.same(value));
+    let is_normal = |value: &Yaml| {
+        choice
+            .normal
+            .as_ref()
+            .is_some_and(|normal| normal.same(value))
+    };
     if let (Some(wide), Some(language)) = (&wide, language(choice.runner))
         && !is_normal(wide)
     {
@@ -141,7 +151,10 @@ fn tools(draft: &Draft<'_>, plan: &Plan<'_>, leaves: &mut [Leaf], languages: &mu
             _ => None,
         };
         let wide = wide.unwrap_or_default();
-        let name = wide.get("name").or(Some(&wide)).and_then(|name| name.as_str());
+        let name = wide
+            .get("name")
+            .or(Some(&wide))
+            .and_then(|name| name.as_str());
         let name = name.map(|name| name.split('@').next().unwrap_or(name));
         if name != Some(tool(runner, None)) && plan.boundaries[leaf.at].language.is_some() {
             leaf.map.put("tool", tool(runner, None));

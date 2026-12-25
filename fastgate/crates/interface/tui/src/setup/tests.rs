@@ -53,7 +53,7 @@ fn welcome() -> Welcome {
 }
 
 fn shown(form: &Form, width: u16, height: u16) -> String {
-    let plan = vec!["fastgate.toml: general.show-insights = false".to_owned()];
+    let plan = vec!["fastgate.yaml: show-insights: false".to_owned()];
     text(form, &plan, &Theme::exact(Scheme::Violet), width, height)
 }
 
@@ -234,7 +234,7 @@ fn the_review_shows_every_pick_and_what_saving_writes() {
     );
     assert!(shown.contains("The insights   off\n"), "{shown}");
     assert!(
-        shown.contains("  Saving writes\n    fastgate.toml: general.show-insights = false"),
+        shown.contains("  Saving writes\n    fastgate.yaml: show-insights: false"),
         "{shown}"
     );
     assert!(shown.contains("Enter save"), "{shown}");

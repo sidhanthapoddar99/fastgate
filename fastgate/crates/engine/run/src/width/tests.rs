@@ -32,6 +32,8 @@ fn rust(parallel: bool) -> RunKind {
         case_wrap: Vec::new(),
         filter: None,
         case_prefixes: Vec::new(),
+        names: Default::default(),
+        flags: Vec::new(),
         run_ignored: RunIgnored::Default,
         data_readers: None,
         parallel,

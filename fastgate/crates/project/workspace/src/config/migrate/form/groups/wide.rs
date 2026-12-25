@@ -3,9 +3,9 @@
 
 use super::Leaf;
 use super::common::NORMAL;
+use crate::config::form::keys::words::Language;
 use crate::config::form::yaml::{Field, Map, Yaml};
 use crate::config::migrate::form::draft::Draft;
-use crate::config::form::keys::words::Language;
 use crate::config::migrate::form::languages::{Languages, most};
 use crate::config::migrate::form::note::NoteKind;
 use crate::config::migrate::form::plan::Plan;
@@ -66,7 +66,10 @@ fn value(
 ) {
     let mine = by_boundary(leaves, pages.len(), key);
     let values = |places: &[usize]| -> Vec<Yaml> {
-        places.iter().map(|place| leaves[*place].values[key].clone()).collect()
+        places
+            .iter()
+            .map(|place| leaves[*place].values[key].clone())
+            .collect()
     };
     let common = |values: &[Yaml]| match values {
         [one] => Some(one.clone()),
@@ -74,7 +77,17 @@ fn value(
     };
     let tops: Vec<Option<Yaml>> = mine.iter().map(|places| common(&values(places))).collect();
     let known: Vec<Yaml> = tops.iter().flatten().cloned().collect();
-    let mut project = most(&known).filter(|_| key != "when").unwrap_or_else(|| normal(key));
+    if known.is_empty() && key == "case-limit" {
+        // No group takes it yet, but the next one that somebody writes does.
+        if let Some(entry) = draft.entry(&["test", old]) {
+            let value = draft.value(&entry.node);
+            checks.put(key, value);
+        }
+        return;
+    }
+    let mut project = most(&known)
+        .filter(|_| key != "when")
+        .unwrap_or_else(|| normal(key));
     let mut of_language = BTreeMap::new();
     if key == "case-limit" {
         of_language = case_limits(plan, &tops);
@@ -124,7 +137,9 @@ fn case_limits(plan: &Plan<'_>, tops: &[Option<Yaml>]) -> BTreeMap<&'static str,
         [one] => one.clone(),
         values => most(values).unwrap_or_else(|| normal("case-limit")),
     };
-    all.into_iter().map(|(language, values)| (language, common(&values))).collect()
+    all.into_iter()
+        .map(|(language, values)| (language, common(&values)))
+        .collect()
 }
 
 /// `env` of the project, of each boundary and of each leaf. Gives back the project's.
@@ -132,7 +147,9 @@ fn env(draft: &mut Draft<'_>, plan: &Plan<'_>, leaves: &mut [Leaf], pages: &mut 
     let mut project = Map::default();
     let boundaries = pages.len();
     let tops: Vec<Vec<Field>> = (0..boundaries).map(|at| shared(leaves, at)).collect();
-    let busy = (0..boundaries).filter(|at| leaves.iter().any(|leaf| leaf.at == *at)).count();
+    let busy = (0..boundaries)
+        .filter(|at| leaves.iter().any(|leaf| leaf.at == *at))
+        .count();
     for field in tops.iter().flatten() {
         let holds = |top: &&Vec<Field>| top.iter().any(|other| same(other, field));
         let count = tops.iter().filter(holds).count();
@@ -146,14 +163,23 @@ fn env(draft: &mut Draft<'_>, plan: &Plan<'_>, leaves: &mut [Leaf], pages: &mut 
     for (at, page) in pages.iter_mut().enumerate() {
         let mine = leaves.iter().filter(|leaf| leaf.at == at).count();
         let mut top = Map::default();
-        for field in tops[at].iter().filter(|field| !project.fields.iter().any(|p| same(p, field))) {
+        for field in tops[at]
+            .iter()
+            .filter(|field| !project.fields.iter().any(|p| same(p, field)))
+        {
             if mine > 1 {
                 top.put_with(&field.key, field.value.clone(), field.comment.clone());
             }
         }
         for leaf in leaves.iter_mut().filter(|leaf| leaf.at == at) {
             let mut own = Map::default();
-            let wide = |field: &Field| project.fields.iter().chain(&top.fields).any(|w| same(w, field));
+            let wide = |field: &Field| {
+                project
+                    .fields
+                    .iter()
+                    .chain(&top.fields)
+                    .any(|w| same(w, field))
+            };
             for field in leaf.env.iter().filter(|field| !wide(field)) {
                 own.put_with(&field.key, field.value.clone(), field.comment.clone());
             }
@@ -185,13 +211,18 @@ fn same(one: &Field, other: &Field) -> bool {
 /// Whether the value names nothing that only a group with a service has.
 fn own_words(field: &Field) -> bool {
     let text = field.value.plain().to_string();
-    let text = text.replace("{project}", "").replace("{{", "").replace("}}", "");
+    let text = text
+        .replace("{project}", "")
+        .replace("{{", "")
+        .replace("}}", "");
     !text.contains('{')
 }
 
 /// Says where a variable of the whole project was not set before.
 fn also_reaches(draft: &mut Draft<'_>, plan: &Plan<'_>, leaves: &[Leaf], field: &Field) {
-    let without = leaves.iter().filter(|leaf| leaf.env.iter().all(|own| own.key != field.key));
+    let without = leaves
+        .iter()
+        .filter(|leaf| leaf.env.iter().all(|own| own.key != field.key));
     let without: Vec<_> = without
         .map(|leaf| format!("`{}.{}`", plan.boundaries[leaf.at].name, leaf.name))
         .collect();

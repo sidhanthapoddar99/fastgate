@@ -3,21 +3,19 @@
 
 use super::keys::words::Language;
 use crate::config::load::PROJECT_FOLDER;
+use fastgate_base::config_files::MAIN;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-
-/// The project's own file, which marks its main folder.
-pub(crate) const PROJECT_FILE: &str = "fastgate.yaml";
 
 /// The part for this checkout alone, which Git leaves out.
 const LOCAL: &str = "local";
 const SKIPS: &str = "skip.yaml";
 /// The folder of the project's own programs. Nothing in it is a config file.
 const SCRIPTS: &str = "scripts";
-/// Files that a project keeps beside its config.
-const LEFT_ALONE: [&str; 2] = [".gitignore", "README.md"];
+/// A file that a project keeps beside its config.
+const README: &str = "README.md";
 
 /// The folders of named files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -144,7 +142,15 @@ pub(crate) fn is_private(path: &Path) -> bool {
 }
 
 fn left_alone(inside: &Path) -> bool {
-    LEFT_ALONE.iter().any(|name| inside.ends_with(name))
+    let name = inside.file_name().and_then(|name| name.to_str());
+    name.is_some_and(is_left_alone)
+}
+
+/// Whether a file with this name is no config and no mistake either: one that a project keeps
+/// beside its config, or one that a program has there for a while, such as an editor's swap file or
+/// the new text of a file that is being saved.
+fn is_left_alone(name: &str) -> bool {
+    name.starts_with('.') || name.ends_with('~') || name == README
 }
 
 /// Every config file below `folder`, a project's `.fastgate`, and its part for this checkout.
@@ -164,14 +170,14 @@ pub(crate) fn of(folder: &Path, path: &Path) -> Option<Found> {
     let local = inside.starts_with(LOCAL);
     let inside = inside.strip_prefix(LOCAL).unwrap_or(inside).to_str()?;
     let kind = match inside.split_once('/') {
-        None if inside == PROJECT_FILE => Kind::Project,
+        None if inside == MAIN => Kind::Project,
         None if inside == SKIPS => Kind::Skips,
         None => return None,
         Some((shelf, name)) => {
             let shelf = Shelf::ALL.into_iter().find(|one| one.name() == shelf)?;
             let stem = name
                 .strip_suffix(".yaml")
-                .filter(|stem| !stem.contains('/'))?;
+                .filter(|stem| !stem.contains('/') && !is_left_alone(name))?;
             Kind::Named(shelf, stem.to_owned())
         }
     };
@@ -196,9 +202,9 @@ fn level(folder: &Path, local: bool, listed: &mut Listed) -> io::Result<()> {
             continue;
         }
         let kind = match text {
-            PROJECT_FILE => Kind::Project,
+            MAIN => Kind::Project,
             SKIPS => Kind::Skips,
-            _ if LEFT_ALONE.contains(&text) => continue,
+            _ if is_left_alone(text) => continue,
             LOCAL | SCRIPTS if !local => continue,
             _ => {
                 let why = stray(text, path.is_dir());
@@ -214,14 +220,16 @@ fn level(folder: &Path, local: bool, listed: &mut Listed) -> io::Result<()> {
 /// Whether the file or folder belonged to the config of fastgate 0.8. It stays until its project has
 /// moved, and only `fastgate check` names it.
 fn of_the_old_form(path: &Path) -> bool {
-    path.extension().is_some_and(|ending| ending == "toml") || path.ends_with("resources/scripts")
+    let ending = path.extension();
+    ending.is_some_and(|ending| ending == "toml" || ending == "old")
+        || path.ends_with("resources/scripts")
 }
 
 fn shelf_files(folder: &Path, shelf: Shelf, local: bool, listed: &mut Listed) -> io::Result<()> {
     for name in listed.folders.read(folder)? {
         let path = folder.join(&name);
         let text = name.to_str().unwrap_or_default();
-        if LEFT_ALONE.contains(&text) || of_the_old_form(&path) {
+        if is_left_alone(text) || of_the_old_form(&path) {
             continue;
         }
         let stem = text.strip_suffix(".yaml").filter(|stem| !stem.is_empty());
@@ -253,8 +261,38 @@ fn stray(name: &str, folder: bool) -> String {
     if folder {
         format!("a folder here is one of {known}, {LOCAL} and {SCRIPTS}")
     } else if name.ends_with(".yaml") || name.ends_with(".yml") {
-        format!("a file here is {PROJECT_FILE} or {SKIPS}; the others stand in {known}")
+        format!("a file here is {MAIN} or {SKIPS}; the others stand in {known}")
     } else {
-        format!("a file here is {PROJECT_FILE} or {SKIPS}; put a program in {SCRIPTS}/")
+        format!("a file here is {MAIN} or {SKIPS}; put a program in {SCRIPTS}/")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_a_program_has_there_for_a_while_is_no_mistake() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = dir.path().join(Shelf::Boundaries.name());
+        std::fs::create_dir(&shelf).unwrap();
+        for name in [
+            ".tmpAb12",
+            ".api.yaml.swp",
+            ".#api.yaml",
+            "api.yaml~",
+            "api.yml",
+        ] {
+            std::fs::write(shelf.join(name), "").unwrap();
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let listed = list(dir.path()).unwrap();
+        assert_eq!(listed.files, []);
+        let strays = listed.strays.iter().map(|(path, _)| path.clone());
+        let typo = "api.yml";
+        assert_eq!(
+            strays.collect::<Vec<_>>(),
+            [dir.path().join(typo), shelf.join(typo)]
+        );
     }
 }

@@ -1,13 +1,13 @@
 //! The old config, read with the old loader: every value in force with its place, before a name in
 //! it is resolved.
 
-use crate::config::keys::project::ProjectFile;
 use crate::config::Config;
+use crate::config::form::facts::Facts;
+use crate::config::keys::project::ProjectFile;
 use crate::config::keys::resource::SCRIPTS;
-use crate::config::load::{
-    EXTRA_FILE, Find, LOCAL_FILE, LoadOptions, Loaded, load_old, load_old_global,
-};
+use crate::config::load::{Find, LoadOptions, Loaded, load_old, load_old_global};
 use crate::config::migrate::form::comments::Comments;
+use crate::config::migrate::form::own::blank;
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, toml_doc};
 use crate::git::run_git;
@@ -50,20 +50,39 @@ impl Old {
     /// Reads the project whose `fastgate.toml` lies in `root`, without the files that a person keeps
     /// for themselves.
     pub(crate) fn read(root: &Path) -> Result<Self, Vec<Diagnostic>> {
-        let options = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
-        let replaced = replaced(root)?;
-        let mut given = blank(root);
-        given.extend(replaced.iter().map(|(file, text)| (root.join(file), text.clone())));
-        Self::of(load_old(&options, given).map_err(too_old)?, replaced)
+        Self::with(root, blank(root))
     }
 
-    fn of(loaded: Loaded, replaced: BTreeMap<PathBuf, String>) -> Result<Self, Vec<Diagnostic>> {
+    /// The same with those files.
+    pub(crate) fn whole(root: &Path) -> Result<Self, Vec<Diagnostic>> {
+        Self::with(root, Vec::new())
+    }
+
+    fn with(root: &Path, mut given: Vec<(PathBuf, String)>) -> Result<Self, Vec<Diagnostic>> {
+        let options = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
+        let replaced = replaced(root)?;
+        let left_out: Vec<PathBuf> = given.iter().map(|(file, _)| file.clone()).collect();
+        given.extend(
+            replaced
+                .iter()
+                .map(|(file, text)| (root.join(file), text.clone())),
+        );
+        let loaded = load_old(&options, given).map_err(too_old)?;
+        Self::of(loaded, replaced, &left_out)
+    }
+
+    fn of(
+        loaded: Loaded,
+        replaced: BTreeMap<PathBuf, String>,
+        left_out: &[PathBuf],
+    ) -> Result<Self, Vec<Diagnostic>> {
         let root = loaded.root.clone();
         let mut files = BTreeMap::new();
         let mut outside = Vec::new();
         let named = loaded.layers.iter().filter_map(|layer| layer.file.clone());
         let found = loaded.consulted_files.keys().cloned().chain(named);
-        for file in found.chain([root.join(READS)]) {
+        let found = found.chain([root.join(READS)]);
+        for file in found.filter(|file| !left_out.contains(file)) {
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
@@ -100,6 +119,11 @@ impl Old {
         })
     }
 
+    /// The folder of the Cargo workspace that holds the package in `folder`, or the folder itself.
+    pub(crate) fn workspace(&self, folder: &str) -> String {
+        Facts::new(&self.root).cargo_workspace(folder)
+    }
+
     /// The home file in `home`. It has no boundaries, so only its tree counts.
     pub(crate) fn home(home: &Path) -> Result<Self, Vec<Diagnostic>> {
         let loaded = load_old_global(home)?;
@@ -125,7 +149,10 @@ impl Old {
     /// The scripts of the old resources, which move too.
     pub(crate) fn scripts(&self) -> impl Iterator<Item = PathBuf> {
         let from = format!("{SCRIPTS}/");
-        let ours = self.paths.iter().filter(move |path| path.starts_with(&from));
+        let ours = self
+            .paths
+            .iter()
+            .filter(move |path| path.starts_with(&from));
         ours.map(PathBuf::from)
     }
 
@@ -160,7 +187,10 @@ impl Old {
 fn replaced(root: &Path) -> Result<BTreeMap<PathBuf, String>, Vec<Diagnostic>> {
     let mut texts = BTreeMap::new();
     let folder = Path::new(".fastgate/resources");
-    let entries = std::fs::read_dir(root.join(folder)).into_iter().flatten().flatten();
+    let entries = std::fs::read_dir(root.join(folder))
+        .into_iter()
+        .flatten()
+        .flatten();
     for name in entries.map(|entry| folder.join(entry.file_name())) {
         let yaml = name.extension().is_some_and(|ending| ending == "yaml");
         let text = std::fs::read_to_string(root.join(&name)).unwrap_or_default();
@@ -235,29 +265,6 @@ fn masked(line: &str) -> String {
         }
         _ => line.to_owned(),
     }
-}
-
-/// The files that a person keeps for themselves, with nothing in them.
-fn blank(root: &Path) -> Vec<(PathBuf, String)> {
-    own_files(root)
-        .into_iter()
-        .map(|file| {
-            let json = file.extension().is_some_and(|e| e == "json");
-            (file, if json { "{}" } else { "" }.to_owned())
-        })
-        .collect()
-}
-
-/// The files that hold only for this checkout, as far as they are there.
-pub(super) fn own_files(root: &Path) -> Vec<PathBuf> {
-    let mut files = vec![root.join(LOCAL_FILE), root.join(EXTRA_FILE)];
-    if let Ok(folder) = std::fs::read_dir(root.join(".fastgate/local")) {
-        let inside = folder.filter_map(|entry| Some(entry.ok()?.path()));
-        files.extend(inside.filter(|path| path.extension().is_some_and(|e| e == "toml")));
-    }
-    files.retain(|file| file.is_file());
-    files.sort();
-    files
 }
 
 fn paths(root: &Path) -> Vec<String> {

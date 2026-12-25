@@ -387,7 +387,7 @@ whether the files are still there as the recipe left them, and runs it again onl
 changed. Without `writes` the recipe runs each time a check needs it. Name its files in `writes`. A \
 command that makes no files and only tells whether something is right is a check of the type `custom`. \
 The warning never changes the exit code.",
-    next: None,
+    next: Some("fastgate check"),
 };
 
 pub const ALL: &[&Code] = &[

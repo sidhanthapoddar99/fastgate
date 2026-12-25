@@ -30,7 +30,11 @@ pub(super) fn write(draft: &mut Draft<'_>, member: &Member<'_>, leaf: &mut Leaf)
     if def.junit.as_ref().is_some_and(|junit| junit.value) {
         draft.put(&mut leaf.map, "report", "junit", &at("junit"));
     }
-    if let Some(cwd) = def.cwd.as_ref().filter(|cwd| !folder(&cwd.value).is_empty()) {
+    if let Some(cwd) = def
+        .cwd
+        .as_ref()
+        .filter(|cwd| !folder(&cwd.value).is_empty())
+    {
         draft.put(&mut leaf.map, "root", folder(&cwd.value), &at("cwd"));
     }
     // Without `reads` a command runs every time. The old one was kept as long as no file of its

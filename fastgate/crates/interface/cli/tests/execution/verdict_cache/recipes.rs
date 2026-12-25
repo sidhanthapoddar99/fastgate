@@ -2,6 +2,8 @@
 //! and a test counts the content of the files, never that a block ran.
 
 mod packages;
+mod selected;
+mod unnamed;
 
 use super::whole::Project;
 use crate::common::{commit, document, target};

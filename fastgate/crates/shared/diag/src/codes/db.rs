@@ -23,7 +23,7 @@ pub const DOCKER_FAILED: Code = Code {
 own containers. One of those commands exited non-zero; its output is in the notes. The broker \
 removes a container only by the ID it got when it created it, after checking that its labels name \
 this home and its server, never anyone else's.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const SERVER_NOT_READY: Code = Code {
@@ -32,9 +32,9 @@ pub const SERVER_NOT_READY: Code = Code {
     title: "the test server did not accept connections in time",
     explain: "The broker started, or found, its test server, but it did not answer a query over \
 loopback TCP within the wait. The container may have crashed (it is removed when it stops, so its \
-log is gone), or the machine is too loaded to start it. `fastgate db status` shows what the \
-broker knows; `fastgate db gc --stop` removes the server so the next run starts a fresh one.",
-    next: Some("fastgate db status"),
+log is gone), or the machine is too loaded to start it. `fastgate db gc --stop` removes the \
+server, so the next run starts a fresh one.",
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const SQL_FAILED: Code = Code {
@@ -44,7 +44,7 @@ pub const SQL_FAILED: Code = Code {
     explain: "The broker creates, records and drops databases with plain SQL on its own server. The \
 server refused one of those statements, or the connection broke; the cause names the statement's \
 job and the server's own message and SQLSTATE. Nothing was judged about any test.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const NO_RUN_FILE: Code = Code {
@@ -77,7 +77,7 @@ pub const TEMPLATE_FAILED: Code = Code {
 every copy then starts from. The command exited non-zero, or the broker could not seal the result \
 as a template; its output is in the notes. No partly migrated database is ever used: the next run \
 builds the template again from the start.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const COPY_FAILED: Code = Code {
@@ -88,7 +88,7 @@ pub const COPY_FAILED: Code = Code {
 `CREATE DATABASE … TEMPLATE`. The copy failed, so the case did not run. The cause holds the \
 server's message; a template in use by a connection, or a server out of connections or memory, \
 are the usual reasons.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const HOOK_FAILED: Code = Code {
@@ -99,7 +99,7 @@ pub const HOOK_FAILED: Code = Code {
 cleans what `after-copy` made outside the database. One of them exited non-zero, so the case \
 did not run on a copy prepared as the project asks, or what it made outside the database may remain. \
 Its output is in the notes.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const UNKNOWN_DATABASE: Code = Code {
@@ -120,7 +120,7 @@ pub const BAD_STATE: Code = Code {
 them is missing, unreadable or not in the shape this fastgate writes, so the broker does not guess \
 which container or password is its own. `fastgate db gc --stop` removes the server and its \
 record, and the next run starts it afresh.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const NO_PORT: Code = Code {
@@ -129,7 +129,7 @@ pub const NO_PORT: Code = Code {
     title: "no free loopback port for the test server",
     explain: "The broker gives each server a loopback port that it picks at random between 41000 \
 and 49000. Every port it tried was taken. Free some ports, or run again.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const DROP_FAILED: Code = Code {
@@ -160,7 +160,7 @@ pub const CASE_NOT_RUN: Code = Code {
 the wrapper itself failed: the copy, the server, the run file or the `after-copy` hook. The test \
 runner counted the case as a failed test, but its result is unknown, so the run exits 3, could not \
 run. The cause names what failed; the case's record beside the run file holds it too.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const SERVER_FULL: Code = Code {
@@ -171,7 +171,7 @@ pub const SERVER_FULL: Code = Code {
 connection it allows is taken (SQLSTATE 53300). A full server is never taken for a stopped one, so \
 nothing was replaced. Other runs hold the connections; wait for them, or let fewer tests run at \
 once, and stop the server with `fastgate db gc --stop` once no run holds it.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const NAME_TAKEN: Code = Code {
@@ -206,7 +206,7 @@ pub const DOCKER_MEMORY: Code = Code {
 container. Existing broker containers on this Docker engine already reserve too much of the \
 engine's capacity for the requested server. Wait for a server to retire or adjust the engine's \
 memory or the broker's server budget.",
-    next: Some("fastgate db status"),
+    next: Some("fastgate db gc --stop"),
 };
 
 pub const UNSUPPORTED_PLATFORM: Code = Code {

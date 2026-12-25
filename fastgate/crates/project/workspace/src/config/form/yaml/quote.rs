@@ -33,8 +33,10 @@ fn plain(text: &str) -> bool {
         return false;
     };
     let last = text.chars().next_back().unwrap_or(first);
-    !matches!(first, '!' | '&' | '*' | '?' | '|' | '>' | '%' | '@' | '`' | '=')
-        && !first.is_whitespace()
+    !matches!(
+        first,
+        '!' | '&' | '*' | '?' | '|' | '>' | '%' | '@' | '`' | '='
+    ) && !first.is_whitespace()
         && !last.is_whitespace()
         && text != "-"
         && !text.starts_with("- ")
@@ -49,12 +51,18 @@ fn plain(text: &str) -> bool {
 /// Whether some YAML reader takes the word for something else than text.
 fn another_type(text: &str) -> bool {
     let word = text.to_ascii_lowercase();
-    if ["true", "false", "null", "~", "yes", "no", "on", "off", "y", "n"].contains(&word.as_str()) {
+    if [
+        "true", "false", "null", "~", "yes", "no", "on", "off", "y", "n",
+    ]
+    .contains(&word.as_str())
+    {
         return true;
     }
     let number = word.trim_start_matches(['-', '+']);
     let digits = number.replace('_', "");
     digits.parse::<f64>().is_ok()
         || [".inf", ".nan"].contains(&number)
-        || ["0x", "0o", "0b"].iter().any(|base| number.starts_with(base))
+        || ["0x", "0o", "0b"]
+            .iter()
+            .any(|base| number.starts_with(base))
 }

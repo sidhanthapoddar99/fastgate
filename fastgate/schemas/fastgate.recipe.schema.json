@@ -147,11 +147,6 @@
       "type": "boolean",
       "description": "`false`: runs every time. Only without `blocks`. Normal: `true`.",
       "default": true
-    },
-    "sandbox": {
-      "type": "boolean",
-      "description": "`false`: no sandbox on Linux. Only without `blocks`. Normal: `true`.",
-      "default": true
     }
   },
   "title": ".fastgate/recipes/<name>.yaml",
@@ -298,11 +293,6 @@
         "reuse": {
           "type": "boolean",
           "description": "`false`: the block runs every time. Normal: `true`.",
-          "default": true
-        },
-        "sandbox": {
-          "type": "boolean",
-          "description": "On Linux a block runs in a sandbox, where a project file outside its `reads` can't be\nopened. `false` switches that off, for a command that the sandbox stops. A block with\n`request` has none. Normal: `true`.",
           "default": true
         }
       },

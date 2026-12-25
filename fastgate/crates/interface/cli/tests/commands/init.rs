@@ -3,9 +3,8 @@
 
 mod works;
 
-use crate::common::{Sample, code, conforms, git, product_version, stderr, stdout, write};
-use fastgate_base::config_files::PROJECT;
-use fastgate_workspace::config::PROJECT_FILE as OLD;
+use crate::common::{Sample, code, conforms, git, stderr, stdout, write};
+use fastgate_base::config_files::{OLD_MAIN as OLD, PROJECT};
 use rustix::fs::{CWD, Mode, mkfifoat};
 use serde_json::{Value, json};
 use std::fs;
@@ -53,17 +52,6 @@ gate:
   without: [lint, typecheck]  # the project has no tool for it; take a word out once it has one
 ";
 
-/// The text of the project's file. Until the release that brings this form, a build writes its own
-/// version, because it refuses a later one.
-fn written() -> String {
-    let own = fastgate_base::version::parse_semver;
-    let mine = product_version();
-    match own(&mine) < own("0.9.0") {
-        true => WRITTEN.replace("0.9.0", &mine),
-        false => WRITTEN.to_owned(),
-    }
-}
-
 const GO: &str = "paths: [\"*\", Game/**]\nlanguage: go\n";
 const JS: &str = "\
 paths: [web/ui/**]
@@ -88,7 +76,7 @@ fn init_writes_the_smallest_config_and_checks_it_clean() {
     let sample = shop();
     let out = sample.run(&["init"]);
     assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
-    assert_eq!(config(&sample), Some(written()));
+    assert_eq!(config(&sample), Some(WRITTEN.to_owned()));
     assert_eq!(held(&sample, GO_FILE), GO);
     assert_eq!(held(&sample, JS_FILE), JS);
     let said = stdout(&out);
@@ -135,7 +123,7 @@ fn the_document_holds_what_was_left_out() {
     ]);
     assert_eq!(doc["found"], found);
     assert_eq!(doc["left_out"][0]["at"], "Game");
-    assert_eq!(doc["config"], written());
+    assert_eq!(doc["config"], WRITTEN);
     let files = json!([{"path": GO_FILE, "text": GO}, {"path": JS_FILE, "text": JS}]);
     assert_eq!(doc["boundaries"], files);
     assert!(doc["path"].as_str().unwrap().ends_with(PROJECT));
@@ -150,7 +138,7 @@ fn print_shows_the_same_text_and_writes_no_file() {
     let sample = shop();
     let out = sample.run(&["init", "--print"]);
     let files = [(IGNORE, "local/\n"), (GO_FILE, GO), (JS_FILE, JS)];
-    let mut shown = format!("# ===== {PROJECT} =====\n{}", written());
+    let mut shown = format!("# ===== {PROJECT} =====\n{WRITTEN}");
     for (path, text) in files {
         shown.push_str(&format!("\n# ===== {path} =====\n{text}"));
     }
@@ -161,7 +149,7 @@ fn print_shows_the_same_text_and_writes_no_file() {
     conforms(&sample, &["init"], &doc);
     assert_eq!(
         (&doc["path"], &doc["config"]),
-        (&Value::Null, &json!(written()))
+        (&Value::Null, &json!(WRITTEN))
     );
 }
 
@@ -276,7 +264,7 @@ fn two_init_invocations_allow_exactly_one_writer() {
     let mut codes = [one, two].map(|child| code(&child.wait_with_output().unwrap()));
     codes.sort_unstable();
     assert_eq!(codes, [0, 2]);
-    assert_eq!(config(&sample), Some(written()));
+    assert_eq!(config(&sample), Some(WRITTEN.to_owned()));
 }
 
 /// A boundary's file that is there without its `fastgate.yaml` is somebody's work, so init leaves
@@ -306,7 +294,7 @@ fn init_gives_the_project_folder_to_no_boundary_whatever_it_holds() {
         }
         let out = sample.run(&["init"]);
         assert_eq!(code(&out), 0, "{tracked}: {}", stderr(&out));
-        assert_eq!(config(&sample), Some(written()), "{tracked}");
+        assert_eq!(config(&sample), Some(WRITTEN.to_owned()), "{tracked}");
     }
 }
 

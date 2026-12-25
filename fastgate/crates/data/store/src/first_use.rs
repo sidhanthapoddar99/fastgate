@@ -5,6 +5,7 @@
 //! stamp with its own.
 
 use crate::layout::{Area, VERSION_FILE};
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::atomic::TEMP_PREFIX;
 use fastgate_base::fs::io_fault;
 use fastgate_diag::{Diagnostic, Location, Result, codes::home as code};
@@ -13,8 +14,6 @@ use std::path::Path;
 /// The most names a diagnostic lists; the scan stops after one more.
 const SHOWN: usize = 5;
 
-/// The settings file of fastgate 0.8, which a home keeps until it is migrated.
-const OLD_CONFIG: &str = "fastgate.toml";
 /// The folder of the settings of one language.
 const LANGUAGES: &str = "languages";
 
@@ -42,7 +41,7 @@ pub fn scan(root: &Path) -> Result<Scan> {
             .map_err(|e| io_fault(&entry.path(), "read", &e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let may_hold = name == Area::Config.name()
-            || name == OLD_CONFIG
+            || name == OLD_MAIN
             || name == Area::Tui.name()
             || name == VERSION_FILE
             || name.starts_with(TEMP_PREFIX);
@@ -115,7 +114,7 @@ mod tests {
     #[test]
     fn a_new_home_may_hold_settings_that_a_person_wrote() {
         let dir = tempfile::tempdir().expect("temp");
-        for file in [Area::Config.name(), OLD_CONFIG] {
+        for file in [Area::Config.name(), OLD_MAIN] {
             std::fs::write(dir.path().join(file), "").expect("write");
         }
         std::fs::create_dir(dir.path().join(LANGUAGES)).expect("mkdir");

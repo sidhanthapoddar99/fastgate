@@ -116,6 +116,16 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
         #[cfg(not(feature = "schema"))]
         return written::set_values(loaded);
     }
+    let mut rows = typed(loaded);
+    rows.extend(derived(loaded));
+    rows.sort_by(|a, b| a.key.cmp(&b.key));
+    reserve_flags(loaded, &mut rows);
+    mask(&mut rows);
+    rows
+}
+
+/// Every key of the typed project, with what set it.
+fn typed(loaded: &Loaded) -> Vec<Row> {
     let typed = serde_json::to_value(&loaded.project).unwrap_or(Json::Null);
     let mut rows = Vec::new();
     json_leaves(&typed, &mut Vec::new(), &mut |path, value| {
@@ -133,6 +143,12 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
             secret: secret_path(path),
         });
     });
+    rows
+}
+
+/// The values that hold for a key that nobody set, and that the typed project has not.
+fn derived(loaded: &Loaded) -> Vec<Row> {
+    let mut rows = Vec::new();
     if loaded.project.rust.test.profile.debug.is_none() {
         rows.push(Row {
             key: "rust.test.profile.debug".into(),
@@ -156,9 +172,6 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
             });
         }
     }
-    rows.sort_by(|a, b| a.key.cmp(&b.key));
-    reserve_flags(loaded, &mut rows);
-    mask(&mut rows);
     rows
 }
 

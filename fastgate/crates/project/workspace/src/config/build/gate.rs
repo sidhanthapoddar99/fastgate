@@ -5,7 +5,7 @@ use crate::config::de::Sourced;
 use crate::config::keys::gate::{GateRung, GateSection};
 use crate::select::braces::{MAX_ALTERNATIVES, alternatives};
 use crate::select::matcher::PatternSet;
-use crate::select::{Model, Pattern};
+use crate::select::{Model, Pattern, Rung};
 use fastgate_diag::{Diagnostic, codes};
 
 /// The rungs `[gate] without` names, each once. A listed rung that has a unit is a fault, because
@@ -22,13 +22,17 @@ pub(super) fn without(
             .targets
             .iter()
             .find(|(_, target)| rung.units().contains(&target.rung));
-        if let Some((name, _)) = unit {
+        if let Some((name, target)) = unit {
+            let also = match target.rung {
+                Rung::Format => ", and a format check counts as lint",
+                _ => "",
+            };
             faults.push(entry.diagnostic(
                 &codes::config::BAD_VALUE,
                 format!(
-                    "`gate.without` names {}, but the target `{name}` is a {} unit; remove one of the two",
+                    "`gate.without` says that the project has no `{}`, but it has the check \
+                     `{name}`{also}; remove one of the two",
                     rung.name(),
-                    rung.name()
                 ),
             ));
         }

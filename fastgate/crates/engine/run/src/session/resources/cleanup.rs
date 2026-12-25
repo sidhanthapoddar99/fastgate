@@ -1,5 +1,6 @@
 //! A detached service outlives a killed worker. The queue keeps a receipt
 //! until the pinned cleanup commands have proved retirement.
+mod copy;
 mod plan;
 use super::{
     ResourceGrant,
@@ -7,6 +8,7 @@ use super::{
 };
 use crate::machine::WorkCheck;
 use crate::process::quiet;
+pub use copy::{ends_with_its_service, forget_copy};
 use fastgate_base::fs::erase;
 use fastgate_base::fs::{
     atomic,
@@ -396,6 +398,17 @@ pub(super) fn close(
     Ok(killed)
 }
 
+/// The stop plan as it was written when the resource started.
+fn sealed(parent: &Claimed, expected: &str) -> Result<Plan, String> {
+    let bytes = parent
+        .read_bounded(RECORD, MAX)?
+        .ok_or("missing private stop plan")?;
+    if digest(&bytes) != expected {
+        return Err("resource stop plan changed".into());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "invalid stop record".into())
+}
+
 /// Runs the pinned commands of `name`. A service that was killed for memory is given back all the
 /// same, and the fault for those it served is the answer.
 fn execute(
@@ -405,13 +418,7 @@ fn execute(
     capture: &Session,
     check: fastgate_exec::process::capture::WorkCheck<'_>,
 ) -> Result<Option<ResourceFault>, ResourceFault> {
-    let bytes = parent
-        .read_bounded(RECORD, MAX)?
-        .ok_or("missing private stop plan")?;
-    if digest(&bytes) != expected {
-        return Err("resource stop plan changed".into());
-    }
-    let plan: Plan = serde_json::from_slice(&bytes).map_err(|_| "invalid stop record")?;
+    let plan = sealed(parent, expected)?;
     let until = Instant::now() + Duration::from_secs(60);
     let (mut failed, mut said, mut killed) = (false, Vec::new(), None);
     let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;

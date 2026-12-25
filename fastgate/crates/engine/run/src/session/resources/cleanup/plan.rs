@@ -253,6 +253,11 @@ fn checkout(root: &Path) -> Result<FileId, String> {
 }
 
 impl Plan {
+    /// Whether these are the commands of a service that end its fresh copies.
+    pub(super) fn is_for_copies(&self) -> bool {
+        matches!(self.written, Some(Written::Copies))
+    }
+
     pub(super) fn pin(
         loaded: &Loaded,
         home: &Path,

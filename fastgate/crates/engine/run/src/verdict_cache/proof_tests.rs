@@ -129,6 +129,8 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
             case_wrap: Vec::new(),
             filter: None,
             case_prefixes: Vec::new(),
+            names: Default::default(),
+            flags: Vec::new(),
             run_ignored: RunIgnored::Default,
             parallel: true,
             data_readers: None,

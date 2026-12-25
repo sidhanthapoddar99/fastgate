@@ -1,6 +1,6 @@
-//! The flags and variables that had another name before, or no place any more.
+//! The commands, flags and variables that had another name before, or no place any more.
 
-use crate::common::{Sample, code};
+use crate::common::{Sample, code, stderr, stdout};
 
 /// Scripts of projects hold the older names, so they go on setting the same limit.
 #[test]
@@ -45,4 +45,45 @@ fn a_tier_is_an_error_that_says_what_to_do_now() {
         let hint = told[0]["notes"].to_string();
         assert!(hint.contains("name the group of tests"), "{hint}");
     }
+}
+
+/// "No servers" would tell a person that the project's PostgreSQL does not run.
+#[test]
+fn a_command_of_the_old_databases_says_where_they_are_now() {
+    let sample = Sample::of_the_examples();
+    for args in [
+        &["db", "status", "--json"][..],
+        &["db", "copy", "--json"],
+        &["db", "drop", "fgc_one", "--json"],
+        &["db", "session", "shop", "--", "true"],
+        &["wrap-db", "true"],
+    ] {
+        let out = sample.run(args);
+        let said = format!("{}{}", stdout(&out), stderr(&out));
+        assert_eq!(code(&out), 2, "{args:?}: {said}");
+        for part in [
+            "FG1001",
+            ".fastgate/resources/database.yaml",
+            "templates/resources/database.yaml",
+            "fastgate db gc --stop",
+        ] {
+            assert!(said.contains(part), "{args:?} leaves out {part}: {said}");
+        }
+    }
+    // What an older fastgate left can still go.
+    let (doc, out) = sample.json(&["db", "gc"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let help = stdout(&sample.run(&["--help"]));
+    assert!(
+        !help.contains("wrap-db") && !help.contains("\n  db "),
+        "{help}"
+    );
+}
+
+/// In a folder without a project there is nothing to point at, so the servers are listed.
+#[test]
+fn the_old_servers_are_listed_outside_a_project() {
+    let sample = Sample::new();
+    let (doc, out) = sample.json(&["db", "status"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
 }

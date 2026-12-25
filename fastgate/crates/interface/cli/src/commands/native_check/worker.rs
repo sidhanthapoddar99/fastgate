@@ -7,6 +7,7 @@ pub(super) mod report;
 mod retained;
 mod reuse;
 pub(super) mod schedule;
+mod unnamed;
 
 use super::super::queue;
 use super::probe::Observation;

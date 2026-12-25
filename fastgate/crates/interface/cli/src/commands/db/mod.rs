@@ -13,6 +13,7 @@ pub(crate) use served::{Databases, known_databases};
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_diag::{Diagnostic, codes};
 
 const RUN_FILE_VAR: EnvVar = EnvVar {
     name: fastgate_base::env::DB_RUN_FILE_ENV,
@@ -117,6 +118,7 @@ const DOCS: &[Doc] = &[
 
 fn command() -> Command {
     Command::new("db")
+        .hide(true)
         .about("The shared test database server: its runs, templates and copies")
         .subcommand_required(true)
         .subcommand(Command::new("status").about("Show each test server, its templates, copies and runs").long_about(
@@ -145,26 +147,47 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         Some(("copy", sub)) => handout::copy(sub),
         Some(("drop", sub)) => handout::drop(sub),
+        Some((name @ ("status" | "session"), sub)) => {
+            refuse_in_new_form(&format!("db {name}"), sub)?;
+            served::served(ctx, m)
+        }
         _ => served::served(ctx, m),
     }
 }
 
-/// The run file this process's run set, for `copy`, `drop` and `wrap-db`. Where the broker cannot
-/// run, its refusal comes first, so nothing is read.
-pub(crate) fn run_file() -> Result<std::path::PathBuf, Failure> {
+/// Stops a command of the built-in PostgreSQL in a project of the new form, whose config has no
+/// place for it: an answer such as "no servers" would mislead there. `db gc` still runs, because it
+/// takes away what an older fastgate left.
+fn refuse_in_new_form(command: &str, args: &ArgMatches) -> Result<(), Failure> {
+    if !crate::frame::project::is_in_new_form(args) {
+        return Ok(());
+    }
+    let why = format!(
+        "`fastgate {command}` does not know the databases of this project. A database is a service \
+         now, in a file such as `.fastgate/resources/database.yaml`"
+    );
+    let fault = Diagnostic::error(&codes::cli::USAGE, why)
+        .note("the fastgate skill has a PostgreSQL to copy: `templates/resources/database.yaml`")
+        .note("`fastgate db gc --stop` takes away the servers that an older fastgate started")
+        .next("fastgate resources status");
+    Err(fault.into())
+}
+
+/// The run file this process's run set, for `copy`, `drop` and `wrap-db`. Outside a run, a project
+/// of the new form hears first where its databases live. Where the broker cannot run, its refusal
+/// comes next, so nothing is read.
+pub(crate) fn run_file(command: &str, args: &ArgMatches) -> Result<std::path::PathBuf, Failure> {
+    let given = std::env::var_os(fastgate_base::env::DB_RUN_FILE_ENV).filter(|v| !v.is_empty());
+    if given.is_none() {
+        refuse_in_new_form(command, args)?;
+    }
     if let Some(refused) = fastgate_db::cli::refusal() {
         return Err(refused.into());
     }
-    std::env::var_os(fastgate_base::env::DB_RUN_FILE_ENV)
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| {
-            fastgate_diag::Diagnostic::error(
-                &fastgate_diag::codes::db::NO_RUN_FILE,
-                format!("{} is not set", fastgate_base::env::DB_RUN_FILE_ENV),
-            )
-            .into()
-        })
+    given.map(std::path::PathBuf::from).ok_or_else(|| {
+        let why = format!("{} is not set", fastgate_base::env::DB_RUN_FILE_ENV);
+        Diagnostic::error(&codes::db::NO_RUN_FILE, why).into()
+    })
 }
 
 /// How a wrapper passes its child's end on: the same exit code, or death by the same signal.
@@ -210,7 +233,7 @@ pub(in crate::commands) fn with_launch_error<T>(
 
 #[test]
 fn failed_worker_cleanup_preserves_the_primary_launch_error() {
-    use fastgate_diag::{Diagnostic, codes::db::BAD_STATE};
+    use codes::db::BAD_STATE;
     let launched = Err::<(), _>(Diagnostic::error(&BAD_STATE, "launch").boxed());
     let cleanup = Diagnostic::error(&BAD_STATE, "cleanup").into();
     let failure = with_launch_error(&launched, cleanup);
@@ -224,7 +247,7 @@ fn failed_worker_cleanup_preserves_the_primary_launch_error() {
 
 #[test]
 fn failed_worker_cleanup_attempts_both_and_keeps_both_faults() {
-    use fastgate_diag::{Diagnostic, codes::db::BAD_STATE};
+    use codes::db::BAD_STATE;
     let fail = |what| Err(Diagnostic::error(&BAD_STATE, what).into());
     let Err(failure) = retire_both(|| fail("container"), || fail("database")) else {
         panic!("cleanup succeeded")

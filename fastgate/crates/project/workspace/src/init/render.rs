@@ -9,8 +9,6 @@ use crate::config::form::SINCE;
 use crate::config::form::facts::{Facts, Globs};
 use crate::config::form::keys::boundary::TestTool;
 use crate::config::form::yaml::{Comment, Map, Yaml, document};
-use crate::config::keys::target::Runner;
-use fastgate_base::version::{parse_semver, running};
 use std::collections::BTreeSet;
 
 pub(super) fn found(scan: Scan<'_>, lanes: &[Lane]) -> Found {
@@ -40,7 +38,7 @@ fn project(scan: &Scan<'_>) -> String {
         header.extend([String::new(), format!("Not covered: {}.", left.line())]);
     }
     let mut map = Map::open();
-    map.put("min-version", min_version(running()));
+    map.put("min-version", SINCE);
     let none = |kind: Kind| {
         let mut parts = scan.parts.iter();
         !parts.any(|part| kind.comes(&scan.facts, part.language, part.at()))
@@ -57,13 +55,6 @@ fn project(scan: &Scan<'_>) -> String {
     document(&header, &map.into())
 }
 
-/// The oldest fastgate that reads these files. A build from before that release reads them too, and
-/// must not write a config that it refuses.
-fn min_version(running: Option<&str>) -> &str {
-    let early = running.filter(|version| parse_semver(version) < parse_semver(SINCE));
-    early.unwrap_or(SINCE)
-}
-
 fn boundary(facts: &Facts<'_>, part: &Part, lane: &Lane) -> Map {
     let mut map = Map::open();
     map.put("paths", words(&lane.paths));
@@ -74,30 +65,28 @@ fn boundary(facts: &Facts<'_>, part: &Part, lane: &Lane) -> Map {
         let root = if part.at().is_empty() { "." } else { part.at() };
         map.put("root", root);
     }
-    tests(&mut map, facts, part);
+    tests(&mut map, facts, part, lane);
     map
 }
 
 /// What the reader of the config would not do by itself.
-fn tests(map: &mut Map, facts: &Facts<'_>, part: &Part) {
+fn tests(map: &mut Map, facts: &Facts<'_>, part: &Part, lane: &Lane) {
     let usual = usual_tests(facts, part.language, part.at());
     match &part.tests {
         Tests::Suite(suite) => {
             let unit = group(suite, usual == part.runner);
-            if !unit.is_empty() || usual.is_none() {
+            // The usual group looks in the part's own folder only.
+            if !unit.is_empty() || usual.is_none() || !lane.is_alone(part) {
                 map.put("test", one("unit", unit));
             }
         }
-        // A tool that finds its test files by their names finds none here, but Cargo starts anyway.
-        Tests::None if usual == Some(Runner::Rust) => {
-            let why = "it has no test yet; take this line out once it has one";
-            map.put_with("test", Map::default(), beside(why));
-        }
-        Tests::None => {}
+        // A tool that finds its test files by their names finds none here.
+        Tests::Unnamed(_) => {}
+        Tests::Off(why) => map.put_with("test", false, beside(why)),
         Tests::Command(run) => {
             if usual.is_some() {
                 let why = "the project's own command below runs them";
-                map.put_with("test", Map::default(), beside(why));
+                map.put_with("test", false, beside(why));
             }
             map.put("custom", one("test", command(part.at(), run)));
         }
@@ -146,17 +135,4 @@ fn beside(why: &str) -> Comment {
 
 fn words(list: &BTreeSet<String>) -> Vec<String> {
     list.iter().cloned().collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_build_never_writes_a_version_that_it_refuses() {
-        assert_eq!(min_version(Some("0.8.1")), "0.8.1");
-        assert_eq!(min_version(Some(SINCE)), SINCE);
-        assert_eq!(min_version(Some("12.0.0")), SINCE);
-        assert_eq!(min_version(None), SINCE);
-    }
 }

@@ -4,14 +4,13 @@
 //! `languages.rust.build-type`, and for a boundary and its checks `api.limit` and `api.unit.limit`.
 
 pub use super::files::Values;
-pub(in crate::config) use super::files::comment::unwrap;
 pub use super::files::held::{Held, Other};
 pub use super::files::shape::Allowed;
-pub(in crate::config) use super::files::shape::resolve;
 
 use super::files::address::{self, Address};
-use super::files::shape::{self, Shape, Stuck};
+use super::files::comment::unwrap;
 use super::files::held;
+use super::files::shape::{self, Shape, Stuck};
 use super::key_path::{Step, steps};
 use super::schema::{self, File};
 use crate::config::de::closest;
@@ -109,15 +108,21 @@ fn unknown(key: &str, steps: &[Step], readings: &[Address], tree: Option<&Node>)
             .note(format!("name the language: {words}"));
     }
     let Stuck { depth, known } = match names.as_slice() {
-        [first, name, ..] if *first == Shelf::Languages.name() && Language::of_word(name).is_none() => Stuck {
-            depth: 1,
-            known: Language::ALL.map(|language| language.word().to_owned()).to_vec(),
-        },
+        [first, name, ..]
+            if *first == Shelf::Languages.name() && Language::of_word(name).is_none() =>
+        {
+            Stuck {
+                depth: 1,
+                known: Language::ALL
+                    .map(|language| language.word().to_owned())
+                    .to_vec(),
+            }
+        }
         _ => furthest(steps, readings, tree),
     };
     let mut fault = fault(format!("no config key is called `{key}`"));
     let wrong = names.get(depth).copied().unwrap_or_default();
-    if let Some(near) = closest(wrong, &known) {
+    if let Some(near) = closest(wrong, known.iter().map(String::as_str)) {
         let above = names[..depth].iter();
         let above = above.fold(String::new(), |key, name| join_key(&key, name));
         fault = fault.note(format!("did you mean `{}`?", join_key(&above, near)));
@@ -134,7 +139,10 @@ fn furthest(steps: &[Step], readings: &[Address], tree: Option<&Node>) -> Stuck 
         depth: 0,
         known: Vec::new(),
     };
-    for (at, file) in readings.iter().flat_map(|at| at.files.iter().map(move |file| (at, file))) {
+    for (at, file) in readings
+        .iter()
+        .flat_map(|at| at.files.iter().map(move |file| (at, file)))
+    {
         let Err(stuck) = shape::find(schema::of(*file), at.inside()) else {
             continue;
         };
@@ -153,7 +161,9 @@ fn furthest(steps: &[Step], readings: &[Address], tree: Option<&Node>) -> Stuck 
     let of_boundary = readings.iter().any(|at| at.files == [File::Boundary]);
     match best.depth {
         0 => best.known.extend(address::names(tree, None)),
-        1 if of_boundary => best.known.extend(address::names(tree, Some(&steps[0].name))),
+        1 if of_boundary => best
+            .known
+            .extend(address::names(tree, Some(&steps[0].name))),
         _ => {}
     }
     best.known.sort();

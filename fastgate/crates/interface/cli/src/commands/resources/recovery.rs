@@ -2,6 +2,7 @@
 //! a surviving helper from an interrupted collector.
 mod admission;
 mod helper;
+mod stuck;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
 use crate::frame::usage_error::quote;
@@ -104,6 +105,7 @@ pub(super) struct Report {
     rows: Vec<Row>,
     elsewhere: Vec<Elsewhere>,
     errors: Vec<Diagnostic>,
+    stuck: Vec<stuck::Stuck>,
 }
 
 fn root(home: &Home) -> Result<&str, Failure> {
@@ -153,6 +155,20 @@ impl Report {
     }
 
     fn process(
+        &mut self,
+        store: &Store,
+        root: &str,
+        records: Vec<(Registration, BTreeSet<String>)>,
+        gc: bool,
+        check: &dyn Fn() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()> {
+        let done = self.each(store, root, records, gc, check);
+        let stuck = std::mem::take(&mut self.stuck);
+        self.errors.extend(stuck.into_iter().map(|copy| copy.error));
+        done
+    }
+
+    fn each(
         &mut self,
         store: &Store,
         root: &str,
@@ -258,6 +274,9 @@ impl Report {
                 match self.retire(root, &entry, retired) {
                     Ok(()) => {
                         self.returned = true;
+                        if entry.kept.is_some() {
+                            self.ended(root, retired.store, &entry);
+                        }
                         "retired"
                     }
                     Err(why) => {
@@ -269,10 +288,20 @@ impl Report {
                             self.errors.push(fault(why));
                             return Ok(());
                         }
+                        let ends =
+                            || fastgate_run::session::ends_with_its_service(root.as_ref(), &entry);
+                        if self.awaiting.is_none() && ends() {
+                            self.stuck.push(stuck::Stuck {
+                                owner: owner.clone(),
+                                entry: entry.clone(),
+                                row: self.rows.len(),
+                                error,
+                            });
+                        }
                         // The waiter scans its pins again after this batch.
                         // An unrelated failed stop stays visible in status
                         // and charged until gc succeeds.
-                        if !self.awaiting.as_ref().is_some_and(|prefix| {
+                        else if !self.awaiting.as_ref().is_some_and(|prefix| {
                             entry.encode().is_ok_and(|key| !key.starts_with(prefix))
                         }) {
                             self.errors.push(error);
@@ -302,8 +331,9 @@ impl Report {
         let Some(kept) = &entry.kept else {
             return true;
         };
+        let given_up = |who: &_, key: &_| self.is_stuck(root, who, key);
         let check = || {
-            if super::grant::kept::pinned(retired.store, &entry.owner)? {
+            if super::grant::kept::pinned(retired.store, &entry.owner, given_up)? {
                 return Ok(false);
             }
             if self.automatic && !self.pressure && kept.proof.is_some() {

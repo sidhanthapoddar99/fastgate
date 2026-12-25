@@ -33,6 +33,7 @@ copy)
     kill -0 "$FASTGATE_OWNER_PID"
     ;;
 drop)
+    test ! -f "$EVENTS/full" || { echo "no space left for a connection"; exit 1; }
     test ! -f "$EVENTS/slow-drop" || sleep 0.8
     test "$ADMIN_URL" = "fake://root@127.0.0.1:$DB_PORT/app"
     rm -f "$EVENTS/$DB_NAME/${DATABASE_URL##*/}"
@@ -56,7 +57,7 @@ test "${ADMIN_URL%%@*}" = fake://root
 echo spoiled > "$file"
 if test "$#" = 1; then
     folder=${file%/*}
-    busy="$LOG/busy/${folder##*/}"
+    busy="$LOG/busy${MARKS-}/${folder##*/}"
     mkdir -p "$busy"
     touch "$busy/${DATABASE_URL##*/}"
     test "$(ls "$busy" | wc -l)" -le 3

@@ -1,6 +1,6 @@
 //! From the files in `resources/` to the services of the model.
 
-use crate::config::de::Sourced;
+use crate::config::de::{Sourced, closest};
 use crate::config::form::keys::resource::{Resource, Service};
 use crate::config::form::keys::words::{
     CommandLine, Fresh, Launch, ResourceOptions, ResourceUse, Text, Texts,
@@ -122,10 +122,13 @@ fn wanted(
 }
 
 /// The full names of the services that `name` stands for.
-fn behind(files: &Files, name: &str) -> Result<Vec<String>, String> {
+pub(super) fn behind(files: &Files, name: &str) -> Result<Vec<String>, String> {
     let file = name.split('.').next().unwrap_or(name);
     let found = files.get(file).ok_or_else(|| {
-        format!("no service is called `{name}`: there is no .fastgate/resources/{file}.yaml")
+        let near = closest(file, files.keys().map(String::as_str));
+        let near = near.map(|near| format!("; did you mean `{near}`?"));
+        let near = near.unwrap_or_default();
+        format!("no service is called `{name}`: there is no .fastgate/resources/{file}.yaml{near}")
     })?;
     let all = || found.value.services.keys().map(|own| full(file, own));
     if name == file {
@@ -245,7 +248,7 @@ fn def(
         memory: None,
         identity: None,
         inputs: service.reads.clone().unwrap_or_default(),
-        service: Some(special(file, own, service, around, faults)),
+        service: Some(special(file, own, service, around)),
     }
 }
 
@@ -255,11 +258,10 @@ fn special(
     own: &str,
     service: Service,
     around: Around<'_>,
-    faults: &mut Vec<Diagnostic>,
 ) -> ServiceDef {
+    // The reader of the file refused a limit that is no duration.
     let limit = service.limit.as_ref().and_then(|limit| {
         let time = fastgate_base::duration::parse(&limit.value);
-        let time = time.map_err(|why| faults.push(limit.diagnostic(&BAD_VALUE, why)));
         u64::try_from(time.ok()?.as_millis()).ok()
     });
     let beside = |other: Text| {

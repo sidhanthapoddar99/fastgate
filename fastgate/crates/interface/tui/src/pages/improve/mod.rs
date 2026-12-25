@@ -10,7 +10,6 @@ mod tests;
 mod told;
 mod unused;
 
-pub use reuse::suggested_config;
 pub(crate) use rows::LEFT_OUT;
 pub(in crate::pages) use rows::keys;
 pub(in crate::pages) use told::{facts, more};

@@ -131,6 +131,13 @@ pub struct ResourceDef {
 pub const SCRIPTS: &str = ".fastgate/resources/scripts";
 
 impl ResourceDef {
+    /// Whether the project has said which files its commands open beside those that they name. An
+    /// empty `reads` says it too, and an older resource names them nowhere.
+    pub fn says_reads(&self) -> bool {
+        let service = self.service.as_ref();
+        service.is_none_or(|service| service.has_reads)
+    }
+
     pub fn copies(&self) -> Copies {
         self.copies
             .as_ref()

@@ -5,9 +5,9 @@ use super::cover::{Globs, folder, joined};
 use super::role::{CheckKind, Role, language, role};
 use crate::config::de::Sourced;
 use crate::config::form::keys::words::Language;
+use crate::config::form::yaml::{Map, Yaml};
 use crate::config::keys::project::ProjectFile;
 use crate::config::keys::target::TargetDef;
-use crate::config::form::yaml::{Map, Yaml};
 
 pub(in crate::config::migrate::form) struct Unit<'a> {
     pub name: &'a str,
@@ -23,7 +23,9 @@ pub(in crate::config::migrate::form) struct Unit<'a> {
 
 pub(in crate::config::migrate::form) fn units(project: &ProjectFile) -> Vec<Unit<'_>> {
     let targets = project.target.iter();
-    targets.filter_map(|(name, target)| unit(name, target)).collect()
+    targets
+        .filter_map(|(name, target)| unit(name, target))
+        .collect()
 }
 
 fn unit<'a>(name: &'a str, target: &'a Sourced<TargetDef>) -> Option<Unit<'a>> {
@@ -57,10 +59,17 @@ pub(in crate::config::migrate::form) fn settings(unit: &Unit<'_>) -> Map {
     let mut flags = Vec::new();
     let mut platform = None;
     let mut features = Vec::new();
-    let mut words = unit.target.value.args.iter().map(|word| word.value.as_str());
+    let mut words = unit
+        .target
+        .value
+        .args
+        .iter()
+        .map(|word| word.value.as_str());
     let rust = unit.language == Language::Rust;
     while let Some(word) = words.next() {
-        let (name, value) = word.split_once('=').map_or((word, None), |(n, v)| (n, Some(v)));
+        let (name, value) = word
+            .split_once('=')
+            .map_or((word, None), |(n, v)| (n, Some(v)));
         match name {
             "--target" if rust => platform = value.or_else(|| words.next()),
             "--features" | "-F" if rust => {

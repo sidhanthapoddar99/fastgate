@@ -48,7 +48,13 @@ fn the_resource_schema_goes_with_no_other_schema_flag() {
     assert!(out.status.success(), "{}", stderr(&out));
     let schema: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(schema["properties"]["services"].is_object());
-    for flag in ["--boundary", "--recipe", "--skip", "--home", "--language=rust"] {
+    for flag in [
+        "--boundary",
+        "--recipe",
+        "--skip",
+        "--home",
+        "--language=rust",
+    ] {
         assert_eq!(
             p.run(&["config", "schema", "--resource", flag], &[])
                 .status

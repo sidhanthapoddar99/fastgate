@@ -81,12 +81,27 @@ pub struct Boundary {
     pub format: Option<Sourced<Switch<Format>>>,
     /// The type check of its code. `false` turns it off. Normal: on, when the project has the tool.
     pub typecheck: Option<Sourced<Switch<Typecheck>>>,
-    /// Groups of tests, by name. `{}` says that there are none. Normal: one group, `unit`, with all
-    /// tests.
-    pub test: Option<BTreeMap<String, Sourced<Group>>>,
+    /// Groups of tests, by name. `false` says that fastgate runs none of its tests. Normal: one
+    /// group, `unit`, with all tests.
+    pub test: Option<Sourced<Switch<Groups>>>,
     /// Your own commands, by name, for what fastgate does not know. Normal: none.
     #[serde(default)]
     pub custom: BTreeMap<String, Sourced<Custom>>,
+}
+
+/// Groups of tests, by name.
+pub type Groups = BTreeMap<String, Sourced<Group>>;
+
+impl Boundary {
+    /// The groups that the boundary names.
+    pub fn groups(&self) -> impl Iterator<Item = (&String, &Sourced<Group>)> {
+        let test = self.test.as_ref().map(|test| &test.value);
+        let table = test.and_then(|test| match test {
+            Switch::Table(groups) => Some(groups),
+            Switch::Switch(_) => None,
+        });
+        table.into_iter().flatten()
+    }
 }
 
 /// Which variables of the shell a boundary adds.

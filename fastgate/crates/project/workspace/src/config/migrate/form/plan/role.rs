@@ -74,20 +74,32 @@ pub(in crate::config::migrate::form) fn language(runner: Runner) -> Option<Langu
     })
 }
 
+/// Whether the runner's tests are files that it knows by their names. The tests of other languages
+/// stand in the code.
+pub(in crate::config::migrate::form) fn by_name(runner: Runner) -> bool {
+    matches!(
+        language(runner),
+        Some(Language::Python | Language::TypeScript)
+    )
+}
+
 /// The tool's word under `tools:`.
 pub(in crate::config::migrate::form) fn tool(
     runner: Runner,
     checker: Option<TypeScriptChecker>,
 ) -> &'static str {
     match (runner, checker) {
-        (Runner::BunCheck, None) | (Runner::BunCheck | Runner::Tsc, Some(TypeScriptChecker::BunCheck)) => "bun",
+        (Runner::BunCheck, None)
+        | (Runner::BunCheck | Runner::Tsc, Some(TypeScriptChecker::BunCheck)) => "bun",
         (Runner::BunCheck | Runner::Tsc, _) => "tsc",
         (runner, _) => runner.name(),
     }
 }
 
 /// The endings of a language's files.
-pub(in crate::config::migrate::form) const fn endings(language: Language) -> &'static [&'static str] {
+pub(in crate::config::migrate::form) const fn endings(
+    language: Language,
+) -> &'static [&'static str] {
     match language {
         Language::Rust => &["rs"],
         Language::Python => &["py", "pyi"],

@@ -30,7 +30,11 @@ pub enum File {
 
 macro_rules! schema {
     ($name:literal) => {
-        include_str!(concat!("../../../../../../schemas/fastgate.", $name, "schema.json"))
+        include_str!(concat!(
+            "../../../../../../schemas/fastgate.",
+            $name,
+            "schema.json"
+        ))
     };
 }
 
@@ -104,17 +108,6 @@ pub fn of(file: File) -> &'static Value {
         File::ALL.into_iter().map(read).collect()
     });
     &READ[file.path()]
-}
-
-/// The keys of the project's files in the form of fastgate 0.8, all merged. Only the settings pages
-/// read them, until they list the keys of the files in `.fastgate/`.
-pub(in crate::config) fn merged() -> Value {
-    committed(include_str!("schema/old/merged.schema.json"))
-}
-
-/// The keys of the home's file in the form of fastgate 0.8, for the same pages.
-pub(in crate::config) fn global() -> Value {
-    committed(include_str!("schema/old/global.schema.json"))
 }
 
 fn committed(text: &str) -> Value {

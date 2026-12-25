@@ -1,5 +1,5 @@
 //! `tui.toml` in the home: the live view's own settings, today its colour theme. They stay out of
-//! `fastgate.toml` because every fastgate version on the machine reads that file and warns about a
+//! `fastgate.yaml` because every fastgate version on the machine reads that file and warns about a
 //! key it does not know, while only a version with the view reads this one. A key this version does
 //! not know is ignored, so a newer version can add one.
 //!

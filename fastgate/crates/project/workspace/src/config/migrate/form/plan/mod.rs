@@ -75,7 +75,11 @@ pub(super) fn plan(old: &Old) -> Plan<'_> {
 }
 
 pub(super) fn files_of(def: &BoundaryDef) -> Globs {
-    let ignored: Vec<_> = def.ignore.iter().map(|glob| format!("!{}", glob.value)).collect();
+    let ignored: Vec<_> = def
+        .ignore
+        .iter()
+        .map(|glob| format!("!{}", glob.value))
+        .collect();
     let paths = def.paths.iter().map(|glob| glob.value.as_str());
     let back = def.include.iter().map(|glob| glob.value.as_str());
     Globs::new(paths.chain(ignored.iter().map(String::as_str)).chain(back))
@@ -109,7 +113,9 @@ fn languages(
     members: &[Member<'_>],
 ) -> Vec<Language> {
     let suites = members.iter().filter(|member| !member.custom);
-    let tested: Vec<_> = suites.filter_map(|m| language(m.target.value.runner)).collect();
+    let tested: Vec<_> = suites
+        .filter_map(|m| language(m.target.value.runner))
+        .collect();
     let mut found: Vec<(usize, Language)> = Vec::new();
     for language in Language::ALL {
         let tests = tested.iter().filter(|other| **other == language).count();
@@ -130,16 +136,21 @@ fn languages(
 /// config on its own can only say so for the boundary's own tools.
 fn reads(old: &Old, unit: &Unit<'_>, boundary: &str, files: &Globs, empty: bool) -> bool {
     let endings = endings(unit.language);
-    let code = |path: &&String| {
+    let code = |path: &String| {
         let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
         endings.contains(&ending)
     };
-    let mut there = old.paths.iter().filter(code).peekable();
-    if there.peek().is_some() {
-        return there.any(|path| files.holds(path) && unit.files.holds(path));
+    if old.paths.iter().any(code) {
+        let theirs = unit.files.among(&old.paths);
+        let mut mine = files.among(&old.paths).iter();
+        return mine.any(|at| theirs.binary_search(at).is_ok() && code(&old.paths[*at]));
     }
     let elsewhere = || {
-        let others = old.project.boundary.iter().filter(|(name, _)| *name != boundary);
+        let others = old
+            .project
+            .boundary
+            .iter()
+            .filter(|(name, _)| *name != boundary);
         let mut others = others.map(|(_, def)| files_of(&def.value));
         others.any(|other| other.may_meet(&unit.files))
     };
@@ -155,8 +166,8 @@ fn covered(old: &Old, boundary: &str, files: &Globs) -> bool {
         .filter(|(name, _)| *name != boundary)
         .map(|(_, def)| files_of(&def.value))
         .collect();
-    let mut mine = old.paths.iter().filter(|path| files.holds(path));
-    mine.all(|path| others.iter().any(|other| other.holds(path)))
+    let mut mine = files.among(&old.paths).iter();
+    mine.all(|at| others.iter().any(|other| other.holds(&old.paths[*at])))
         && (!old.paths.is_empty() && others.iter().any(|other| other.may_meet(files)))
 }
 

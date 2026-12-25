@@ -79,7 +79,7 @@ pub(super) fn drop_command() -> Command {
 }
 
 pub(super) fn copy(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let run_file = super::run_file()?;
+    let run_file = super::run_file("db copy", m)?;
     let handed =
         fastgate_db::cli::copy(&run_file, m.get_one::<String>("case").map(String::as_str))?;
     let mut text = format!("copy {}\n", handed.name);
@@ -93,7 +93,7 @@ pub(super) fn copy(m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 pub(super) fn drop(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let run_file = super::run_file()?;
+    let run_file = super::run_file("db drop", m)?;
     let name = m.get_one::<String>("name").expect("required");
     fastgate_db::cli::drop(&run_file, name)?;
     Ok(Outcome::new()

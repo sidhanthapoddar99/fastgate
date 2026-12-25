@@ -66,11 +66,11 @@ fn states(doc: &Value) -> Vec<(&str, &str)> {
     .collect()
 }
 
-/// A fresh project on the disk, and the variables that every run here has.
+/// A fresh project, with memory for a build and a case of any language.
 fn new<'a>(sample: Sample, files: &'a [(&'a str, &'a str)], edit: (&'a str, &'a str)) -> Fresh<'a> {
     Fresh {
         sample,
-        env: vec![LIGHT_JOBS],
+        env: vec![(LIGHT_JOBS.0, "6144")],
         files,
         edit,
     }
@@ -95,10 +95,7 @@ fn a_rust_project_works_at_once() {
         "src/lib.rs",
         "// Sums.\n#[test]\nfn it_adds() {\n    assert_eq!(1 + 1, 2);\n}\n",
     );
-    let mut project = new(sample, &files, edit);
-    // One case of a Rust test gets 1.5 GiB, and its build more.
-    project.env.push((LIGHT_JOBS.0, "6144"));
-    project.works("rust.unit");
+    new(sample, &files, edit).works("rust.unit");
 }
 
 #[test]

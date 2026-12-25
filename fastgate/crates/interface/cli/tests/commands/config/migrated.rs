@@ -38,43 +38,83 @@ fn text(root: &Path, file: &str) -> String {
     std::fs::read_to_string(root.join(file)).unwrap_or_default()
 }
 
+/// The call ends as `code` says.
+fn ends(project: &Project, args: &[&str], code: i32) -> String {
+    let out = run(project, args);
+    let said = stderr(&out);
+    assert_eq!(out.status.code(), Some(code), "{args:?}: {said}");
+    said
+}
+
+/// The migration's report, when it ends as `code` says.
+fn report(project: &Project, flags: &[&str], code: i32) -> Value {
+    let (doc, ended) = migrate(project, flags);
+    assert_eq!(ended, Some(code), "{flags:?}: {doc}");
+    doc
+}
+
 #[test]
-fn a_project_moves_in_steps_and_each_step_can_be_done_again() {
+fn a_project_moves_in_steps() {
     let project = old_project();
     let root = project.dir.path();
-    let refused = run(&project, &["check"]);
-    assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
-    assert!(stderr(&refused).contains("fastgate config migrate"), "{}", stderr(&refused));
+    assert!(ends(&project, &["check"], 2).contains("fastgate config migrate"));
 
-    let (shown, code) = migrate(&project, &[]);
-    assert_eq!((code, &shown["written"]), (Some(0), &json!(false)), "{shown}");
+    let shown = report(&project, &[], 0);
+    assert_eq!(shown["written"], json!(false), "{shown}");
     assert!(!root.join(NEW).exists());
-    assert_eq!(shown["checks"][0]["old"], "files", "{shown}");
-    assert_eq!(shown["checks"][0]["new"], json!(["area.files"]), "{shown}");
-    assert_eq!(shown["checks"][0]["outcome"], "same", "{shown}");
-    assert_eq!(migrate(&project, &["--check"]).1, Some(1));
+    let same = json!({ "old": "files", "new": ["area.files"], "outcome": "same", "changes": [] });
+    assert_eq!(shown["checks"], json!([same]));
+    report(&project, &["--check"], 1);
 
-    let (wrote, code) = migrate(&project, &["--write"]);
-    assert_eq!((code, &wrote["written"]), (Some(0), &json!(true)), "{wrote}");
+    let wrote = report(&project, &["--write"], 0);
+    assert_eq!(wrote["written"], json!(true), "{wrote}");
     let main = text(root, ".fastgate/fastgate.yaml");
-    assert!(main.starts_with("# keep me\n") && main.contains("case-limit: 15s"), "{main}");
+    assert!(main.starts_with("# keep me\n"), "{main}");
+    assert!(main.contains("case-limit: 15s"), "{main}");
     assert_eq!(text(root, "fastgate.toml"), MAIN, "the old files stay");
-    let ran = run(&project, &["run", "area.files"]);
-    assert_eq!(ran.status.code(), Some(0), "{}", stderr(&ran));
+    ends(&project, &["run", "area.files"], 0);
 
-    let (again, code) = migrate(&project, &["--write"]);
-    let states = again["files"].as_array().expect("files").iter();
-    let states: Vec<_> = states.map(|file| file["state"].as_str().expect("state")).collect();
-    assert_eq!((code, states), (Some(0), vec!["there", "there"]), "{again}");
-
-    let (gone, code) = migrate(&project, &["--remove-old"]);
+    let gone = report(&project, &["--remove-old"], 0);
     let old = json!([".fastgate/boundaries/area.toml", "fastgate.toml"]);
-    assert_eq!((code, &gone["removed"]), (Some(0), &old), "{gone}");
-    assert_eq!(migrate(&project, &["--check"]).1, Some(0));
-    let (nothing, code) = migrate(&project, &[]);
-    assert_eq!((code, &nothing["files"]), (Some(0), &json!([])), "{nothing}");
-    let ran = run(&project, &["run", "area.files"]);
-    assert_eq!(ran.status.code(), Some(0), "{}", stderr(&ran));
+    assert_eq!(gone["removed"], old, "{gone}");
+    ends(&project, &["run", "area.files"], 0);
+}
+
+#[test]
+fn a_step_can_be_done_again() {
+    let project = old_project();
+    report(&project, &["--write"], 0);
+    let again = report(&project, &["--write"], 0);
+    let states = again["files"].as_array().expect("files").iter();
+    let states: Vec<_> = states.map(|file| &file["state"]).collect();
+    assert_eq!(states, [&json!("there"), &json!("there")], "{again}");
+    report(&project, &["--remove-old"], 0);
+    report(&project, &["--remove-old"], 0);
+    report(&project, &["--check"], 0);
+    assert_eq!(report(&project, &[], 0)["files"], json!([]));
+}
+
+/// Git does not hold a person's own file, so it stays under a name that nothing reads.
+#[test]
+fn a_persons_own_file_moves_to_the_local_folder_and_is_never_deleted() {
+    let project = old_project();
+    let root = project.dir.path();
+    let mine = "[test]\nbudget = \"60s\"\n";
+    write(root, "fastgate.local.toml", mine);
+    report(&project, &["--write"], 0);
+    assert_eq!(
+        text(root, ".fastgate/local/fastgate.yaml"),
+        "checks:\n  case-limit: 60s\n"
+    );
+    assert_eq!(text(root, ".fastgate/.gitignore"), "local/\n");
+    let gone = report(&project, &["--remove-old"], 0);
+    assert!(
+        gone["removed"].to_string().contains("fastgate.local.toml"),
+        "{gone}"
+    );
+    assert!(!root.join("fastgate.local.toml").exists());
+    assert_eq!(text(root, "fastgate.local.toml.old"), mine);
+    ends(&project, &["check"], 0);
 }
 
 #[test]
@@ -83,21 +123,35 @@ fn no_file_of_a_person_is_written_over_or_deleted_for_good() {
     let root = project.dir.path();
     let early = run(&project, &["config", "migrate", "--remove-old"]);
     assert_eq!(early.status.code(), Some(2), "{}", stderr(&early));
-    assert!(stderr(&early).contains("do not load yet"), "{}", stderr(&early));
+    assert!(
+        stderr(&early).contains("do not load yet"),
+        "{}",
+        stderr(&early)
+    );
 
     write(root, NEW, "paths: [mine/**]\n");
     let (doc, code) = migrate(&project, &["--write"]);
     assert_eq!(code, Some(2), "{doc}");
     assert_eq!(text(root, NEW), "paths: [mine/**]\n");
-    assert!(!root.join(".fastgate/fastgate.yaml").exists(), "nothing else is written either");
+    assert!(
+        !root.join(".fastgate/fastgate.yaml").exists(),
+        "nothing else is written either"
+    );
     std::fs::remove_file(root.join(NEW)).expect("delete");
 
     assert_eq!(migrate(&project, &["--write"]).1, Some(0));
     write(root, "fastgate.toml", &format!("{MAIN}fail-fast = false\n"));
     let out = run(&project, &["config", "migrate", "--remove-old"]);
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
-    assert!(stderr(&out).contains("fastgate.toml is not committed"), "{}", stderr(&out));
-    assert!(root.join(".fastgate/boundaries/area.toml").exists(), "none is deleted");
+    assert!(
+        stderr(&out).contains("fastgate.toml is not committed"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(
+        root.join(".fastgate/boundaries/area.toml").exists(),
+        "none is deleted"
+    );
 }
 
 #[test]
@@ -105,7 +159,10 @@ fn a_secret_is_masked_on_the_screen_and_whole_in_the_file() {
     let project = old_project();
     let shown = run(&project, &["config", "migrate"]);
     let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
-    assert!(shown.contains("API_TOKEN") && !shown.contains("not-for-a-log"), "{shown}");
+    assert!(
+        shown.contains("API_TOKEN") && !shown.contains("not-for-a-log"),
+        "{shown}"
+    );
     let (doc, code) = migrate(&project, &["--write"]);
     assert_eq!(code, Some(0), "{doc}");
     assert!(!doc.to_string().contains("not-for-a-log"), "{doc}");
@@ -123,7 +180,10 @@ fn a_config_from_before_the_last_form_names_the_release_that_converts_it() {
         let said = stderr(&out);
         assert_eq!(out.status.code(), Some(2), "{said}");
         assert_eq!(said.matches("error[").count(), 1, "{said}");
-        assert!(said.contains("`fastgate config migrate` of fastgate 0.8.1 first"), "{said}");
+        assert!(
+            said.contains("`fastgate config migrate` of fastgate 0.8.1 first"),
+            "{said}"
+        );
     }
 }
 
@@ -131,7 +191,7 @@ fn a_config_from_before_the_last_form_names_the_release_that_converts_it() {
 fn the_settings_of_the_computer_move_and_the_old_file_stays_under_another_name() {
     let project = old_project();
     let home = tempfile::tempdir().expect("home");
-    let old = "[reserve]\ncpu = 2\n";
+    let old = "[reserve]\ncpu = \"25%\"\n";
     write(home.path(), "fastgate.toml", old);
     let folder = home.path().to_str().expect("path");
     let global = |flags: &[&str]| {
@@ -143,7 +203,10 @@ fn the_settings_of_the_computer_move_and_the_old_file_stays_under_another_name()
     let (doc, code) = global(&["--write"]);
     assert_eq!(code, Some(0), "{doc}");
     let new = text(home.path(), "fastgate.yaml");
-    assert!(new.contains("reserve:") && new.contains("cpu: 2"), "{new}");
+    assert!(
+        new.contains("reserve:") && new.contains("cpu: 25%"),
+        "{new}"
+    );
     assert!(!home.path().join("fastgate.toml").exists());
     assert_eq!(text(home.path(), "fastgate.toml.old"), old);
     assert_eq!(global(&["--check"]).1, Some(0));

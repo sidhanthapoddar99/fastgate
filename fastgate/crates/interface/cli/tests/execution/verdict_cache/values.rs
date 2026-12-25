@@ -73,6 +73,7 @@ fn a_changed_value_ends_the_passes_of_the_checks_that_use_it_and_of_no_other() {
         (MAIN, "checks", "# a word\nchecks", &[][..]),
         (MAIN, "checks", "merge: { into: next }\nchecks", &[]),
         (MAIN, "checks", "quiet: [unowned-code]\nchecks", &[]),
+        (MAIN, "checks", "strict: [unowned-code]\nchecks", &[]),
         (MAIN, "env", "limit: 5m, env", &[]),
         (MAIN, "one", "two", both),
         (FRONT, "paths", "description: The front.\npaths", &[]),

@@ -289,7 +289,7 @@
               "boolean"
             ]
           },
-          "description": "More words for the tool, such as `[--, -Dwarnings]`. Normal: none.",
+          "description": "More words for the tool, such as `[--no-default-features]`. Normal: none.",
           "default": []
         },
         "platform": {
@@ -327,7 +327,7 @@
           "description": "More runs of this check, by name, with other flags or for another system. One is called\n`<boundary>.lint-<name>`. Normal: none."
         }
       },
-      "description": "The lint of the code. It waits for nothing."
+      "description": "The lint of the code. It waits for nothing. Only clippy, which checks the types on its way,\nwaits for the recipes of `typecheck`."
     },
     "More": {
       "type": "object",

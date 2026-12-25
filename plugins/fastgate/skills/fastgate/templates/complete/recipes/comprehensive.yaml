@@ -39,7 +39,6 @@ blocks:                             # side by side, unless one depends on anothe
     run: [wasm-pack, build, "--{mode}", --out-dir, ../../web/src/engine]
     writes: [web/src/engine/**]     # from the main folder, also with `root`
     reuse: false                    # run it every time; normal: true
-    sandbox: false                  # for a command that the sandbox stops; normal: true
 
   schema:                           # needs a server for a moment, so it starts one
     request:                        # fastgate gives a free one of each: port, name, folder
@@ -61,9 +60,7 @@ blocks:                             # side by side, unless one depends on anothe
 # Two ways that write to two places, such as dev and release, are two blocks.
 # "{name}" is a value of `args`, `request` or `env`. Keep the quotes. {{ and }} are braces.
 # `reads` and `writes` start at the project's main folder.
-# A script that a command names counts by itself. What the script opens goes in `reads`.
+# A file, folder or script that a command names counts by itself. What a program opens beyond that
+# goes in `reads`, else an edit to it leaves the old result standing.
 # Without `reads`, `packages` and a language it runs every time, and without `writes` too.
-# On Linux a block runs in a sandbox: opening a project file that is not in its `reads` fails.
-# Folders that Git ignores are open, but for what another block writes.
 # $FASTGATE_RUN_DIR is a folder for its own files.
-# A block with `request` has no sandbox.

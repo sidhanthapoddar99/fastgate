@@ -48,7 +48,7 @@ A check that writes into a shared folder makes every check that reads the folder
 - **What the build read,** for Rust, Go, C and C++: each file that the compiler or a build script opened, also outside the boundary.
 - **Its recipes and services:** what they read, their commands, `env` and `args`, and every file that a recipe made, or only those that the check's `reads` names. The values of `request` never count.
 - **The settings that it uses,** by their value and not by their file. So a new `merge.into` or another boundary runs nothing again. `description`, `limit`, `case-limit`, `parallel`, `fail-fast` and `quiet` never count.
-- **The tools:** the version of the runner, of each program that a command names, and what a version manager such as mise picks. A script that a command names counts by its content.
+- **The tools:** the version of the runner, of each program that a command names, and what a version manager such as mise picks. A file, folder or script that a command names counts by its content.
 - **The packages:** `node_modules`, `vendor` and a Python environment by the record of the package manager.
 - **The variables** that the check sees (`02_config.md` § The variables that a check sees).
 - **Every lockfile, tool pin and Git settings file** of the main folder.

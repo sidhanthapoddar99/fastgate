@@ -37,7 +37,10 @@ fn each_flag_of_config_schema_prints_the_schema_of_its_file() {
         (&["--skip"], ".fastgate/skip.yaml"),
         (&["--language", "csharp"], ".fastgate/languages/csharp.yaml"),
         (&["--home"], "~/.fastgate/fastgate.yaml"),
-        (&["--home", "--language", "rust"], "~/.fastgate/languages/rust.yaml"),
+        (
+            &["--home", "--language", "rust"],
+            "~/.fastgate/languages/rust.yaml",
+        ),
     ] {
         let args = ["schema"].iter().chain(flags);
         let args = schema_command().try_get_matches_from(args);

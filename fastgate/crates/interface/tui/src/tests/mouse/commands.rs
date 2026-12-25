@@ -174,7 +174,8 @@ fn a_command_in_a_pop_up_is_copied_by_a_click_and_the_box_stays() {
         if s.screen(120, 40).contains('⧉') {
             break;
         }
-        if matches!(s.app().mode, crate::app::mode::Mode::Setting(_)) {
+        // A field lets the keys go first, and then its box closes.
+        while matches!(s.app().mode, crate::app::mode::Mode::Setting(_)) {
             s.press("esc");
         }
     }

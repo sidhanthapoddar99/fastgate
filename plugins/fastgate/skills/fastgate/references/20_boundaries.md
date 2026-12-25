@@ -29,7 +29,7 @@ This gives `api.lint`, `api.format`, `api.typecheck` and `api.unit`, the group w
 - **A boundary may have no language**, only `paths`: for files that others use, such as a lockfile, a schema or a toolchain file. Without a language it can hold `custom` commands.
 - Leave files out with `!`: `paths: [services/api/**, "!services/api/tmp/**"]`. The last match wins.
 - Name it after the code, not after a test. Two names may not differ only in case.
-- Every code file belongs to a boundary, else FG2046 warns, because no check would see an edit to it.
+- Every code file belongs to a boundary, else FG2046 warns, because no check would see an edit to it. `strict: [unowned-code]` makes it an error (`02_config.md`).
 
 ```yaml
 # .fastgate/boundaries/schema.yaml: read by both apps
@@ -64,7 +64,7 @@ language: typescript
 | Language | Lint | Format | Type check |
 |---|---|---|---|
 | Rust | clippy | rustfmt | clippy |
-| Python | ruff | ruff | mypy or ty |
+| Python | ruff | none yet, see § Python | mypy or ty |
 | TypeScript | oxlint | oxfmt | bun or tsc |
 | JavaScript | oxlint | oxfmt | none |
 | Go, C, C++, C# | none yet, use `custom` | none yet | none; the test build compiles the code |
@@ -103,7 +103,7 @@ typecheck:
 | ruff, Oxlint, Oxfmt | their options, such as `--extend-select=S` or `--type-aware` |
 | mypy, ty, tsc, bun check | none. Use the tool's own config file |
 
-`lint`, `format` and `typecheck` may stand in the file of the language too, for every boundary of it. `except` there holds for the files of that language.
+`lint`, `format` and `typecheck` may stand in the file of the language too, for every boundary of it. `except` there holds for the files of that language. What that file turns off, one boundary turns on again with `lint: true`, or with options of its own.
 
 ## Tests
 
@@ -123,17 +123,30 @@ test:
     limit: 20m
 ```
 
-`test: {}` says that there are none. A gate still needs one test somewhere in the project, and a `custom` with `type: test` is one. fastgate does not leave a test out of one group because another one has it, so say it: `only` picks, `except` leaves out.
+fastgate does not leave a test out of one group because another one has it, so say it: `packages` or `files`, and for Rust `only`, which picks, and `except`, which leaves out.
+
+**A test file that nothing would run is an error**, because it would look like a test that passed. This holds for a boundary without `test`:
+
+| The boundary has | What happens |
+|---|---|
+| Python: a file `test_*.py` or `*_test.py` | `unit` runs it with pytest, also when the project names pytest nowhere. Without pytest the run fails and says how to install it |
+| TypeScript, JavaScript: a test file (`.test.`, `.spec.`, `_test`, `_spec`, `__tests__/`), and the project shows no test tool | FG2013. Name the tool in the language's file: `tools: { test: vitest }` |
+| Python, TypeScript, JavaScript: a test file outside the folders of its projects | FG2013. Name the folder where it runs in `root`, beside the others |
+| Rust: `.rs` files, and no `Cargo.toml` of a package | FG2013. Add the package's `Cargo.toml` to `paths` |
+
+- `test: false` says that fastgate should not run them, as `lint: false` does for lint. A gate still needs one test somewhere in the project, and a `custom` with `type: test` is one.
+- A `custom` with `type: test` in the boundary is an answer too, and so is a group of another boundary that runs the file.
+- **With groups under `test`, fastgate does not ask:** the groups say what runs. So look yourself that each test file is in one of them.
 
 **Which tests:**
 
 | Key | For | Meaning |
 |---|---|---|
 | `packages` | Rust, Go | normal: every package of the boundary |
-| `files` | Python, TypeScript, JavaScript | test files, or a folder with them, from the project's main folder |
+| `files` | Python, TypeScript, JavaScript | test files, or a folder with them, from the project's main folder. They belong to this boundary or to one that it `uses`, also through others. Any other is an error, because a pass would not count it |
 | `programs` | Rust | `lib`, `bins`, `tests` (all test files), `doc`, or the name of one test file |
 | `features` | Rust | Cargo features |
-| `only`, `except` | all | modules such as `login::`, or parts of names |
+| `only`, `except` | Rust | modules such as `login::`, or parts of names. Elsewhere use `flags` of the tool, such as `flags: [-k, smoke]` for pytest |
 | `ignored` | Rust | tests marked `#[ignore]`: `skip` (normal), `only`, `all` |
 | `project` | C# | the solution or project to test |
 | `tool` | TypeScript, JavaScript | `vitest`, `jest` or `bun`, when this group has another one than the language's file says |
@@ -148,7 +161,7 @@ test:
 | `reads`, `looks`, `writes` | § Files that a test reads |
 | `request` | a free `port`, a `name` that nobody else uses, or an empty `folder`, by the variable that gets it: `request: { API_PORT: port }`. Each program that fastgate starts gets its own. A Rust test is a program; pytest, Vitest and Jest run many tests in one |
 | `env`, `args` | variables, and values for `{name}`. `env: { TEST_DATABASE_URL: "{DATABASE_URL}" }` gives an exported variable another name, and `"{DATABASE_URL}?sslmode=disable"` adds to it. At the top of the boundary it holds for all groups |
-| `flags` | more words for the test program |
+| `flags` | more words for the test program, but none that fastgate sets itself, such as `--nocapture` or `--test-threads` |
 | `container-images` | images that the tests' own code starts, such as `["redis:8"]`. Without it such tests keep no pass (`04_reuse.md` § Containers) |
 
 **Only for an exception:** `description`, `root` (where the tests run; `files` still starts at the main folder), `limit`, `case-limit`, `parallel`, `reuse`, `wrap`, `build-type` (Rust, C, C#), `target-dir` (Rust), `runtime` (Vitest), `bunfig` and `isolate` (Bun), `split` (pytest), and `when`:
@@ -200,7 +213,7 @@ custom:
 | `run` | the command. Must stand there |
 | `each` | globs: one run for each file, whose path is `{file}` |
 | `report` | `junit`: the command writes its list of tests to `{junit}`, which is `$FASTGATE_JUNIT`. Then each test is judged, timed and kept by itself. Without it the exit code decides |
-| `reads` | what counts besides the files of the boundary and of `uses`. **Without `reads` it runs every time**, because nobody knows what it opens. `reads: []` says "nothing else", and then its pass is kept |
+| `reads` | what counts besides the files of the boundary and of `uses`. What the command names counts by itself. **Without `reads` it runs every time**, because nobody knows what else it opens. `reads: []` says "nothing else", and then its pass is kept |
 
 It takes these of a group of tests too, with the same meaning: `description`, `when`, `recipes`, `resources`, `after`, `looks`, `writes`, `request`, `env`, `args`, `container-images`, `root`, `wrap`, `limit`, `case-limit`, `parallel` and `reuse`. `parallel: true` means that it uses the threads in `$FASTGATE_LEASE_THREADS`.
 
@@ -216,6 +229,7 @@ A run over a change, such as `fastgate run --changed main`, takes these:
 2. Every check with the file in its `reads`, and those behind a recipe or a service that counts it.
 3. Everything with `when: always`, when a lockfile or a toolchain file of the main folder changed.
 4. Within a group of Rust or Go tests, only the packages that the change reaches.
+5. For a file of the config: the checks that use the boundary, the recipe or the service in it. For any other file in `.fastgate/`, every check. Those whose settings are still the same answer from their pass.
 
 `fastgate plan --explain <path>` says what one path runs, and `fastgate why api.unit --changed main` says why. A file that belongs to no boundary and no `reads` runs nothing.
 
@@ -257,10 +271,11 @@ Without a version any one runs, and its version counts for the pass. A tool that
 
 | Key in `python.yaml` | Meaning |
 |---|---|
-| `tools` | `lint` and `format`: ruff. `typecheck`: `mypy` or `ty`. `test`: pytest |
+| `tools` | `lint`: ruff. `typecheck`: `mypy` or `ty`. `test`: pytest |
 | `mypy-incremental` | mypy keeps a cache of its own. Normal `false`; leave it off where a tool writes files with old times |
 | `split` | the test files run in several groups side by side. Normal `true`. `false`: one process, for tests that share something |
 
+- **fastgate has no format check for Python yet.** A `custom` runs it: `ruff-format: { type: format, run: [uv, run, --no-sync, ruff, format, --check, src, tests], reads: [] }`.
 - fastgate finds `.venv` from the code's root up. A folder named `.env` is never opened, so do not name a virtual environment so.
 - Each group of files keeps the project's order. A test that fails only beside others is run again with the files it passed with.
 - pytest runs many tests in one program, so `refresh: each-test` is an error here. Write `refresh: true`, or let a fixture make a copy for each test (`18_resources.md` § PostgreSQL).

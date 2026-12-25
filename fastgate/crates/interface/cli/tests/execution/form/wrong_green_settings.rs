@@ -1,0 +1,91 @@
+//! A test tool reads its settings from the folder of the tests up to the main folder, so an edit
+//! there brings its tests back. A file that is new there counts as much as one that is edited.
+
+use super::Project;
+use super::wrong_green::{ALL, each_edit_is_seen};
+use crate::limits::RUN_MEMORY;
+use std::path::Path;
+
+/// The project on a machine that gives a run the memory of one test process.
+fn roomy(files: &[(&str, &str)]) -> Project {
+    let mut project = Project::new(files);
+    project.env.push((RUN_MEMORY.0, "1536"));
+    project
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn an_edit_of_pytests_settings_above_the_tests_brings_them_back() {
+    let python = std::env::var("FG_PYTEST_PYTHON").expect("a Python with pytest");
+    let tests = "import os\nimport warnings\n\n\ndef test_a():\n    \
+                 warnings.warn(\"old\")\n    assert \"BAD\" not in os.environ\n";
+    let project = roomy(&[
+        (".fastgate/fastgate.yaml", ALL),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\nlanguage: python\nlint: false\nformat: false\n",
+        ),
+        (".gitignore", ".venv\n__pycache__\n.pytest_cache\n"),
+        (
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\naddopts = \"-q\"\n",
+        ),
+        ("conftest.py", "\n"),
+        ("api/tests/test_a.py", tests),
+    ]);
+    let programs = Path::new(&python).parent().and_then(Path::parent);
+    let venv = project.root().join(".venv");
+    std::os::unix::fs::symlink(programs.expect("a virtual environment"), venv).expect("a link");
+    let strict = "[tool.pytest.ini_options]\nfilterwarnings = [\"error\"]\n";
+    let bad = "import os\n\nos.environ[\"BAD\"] = \"1\"\n";
+    let new = "[pytest]\nfilterwarnings = error\n";
+    let red: &[&str] = &["api.unit"];
+    each_edit_is_seen(
+        &project,
+        &[
+            ("the settings", "pyproject.toml", strict, red),
+            ("a conftest", "conftest.py", bad, red),
+            ("new settings", "pytest.ini", new, red),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn an_edit_of_vitests_settings_above_the_tests_brings_them_back() {
+    let packages = std::env::var("FG_WEB_VITEST").expect("a node_modules folder with Vitest");
+    let tests = "import { expect, test } from \"vitest\"\n\ntest(\"a\", () => {\n  \
+                 expect(process.env.BAD).toBeUndefined()\n})\n";
+    let config = "export default { test: { setupFiles: [\"./set-up.mjs\"] } }\n";
+    let project = roomy(&[
+        (".fastgate/fastgate.yaml", ALL),
+        (
+            ".fastgate/boundaries/web.yaml",
+            "paths: [web/**]\nlanguage: javascript\nlint: false\nformat: false\n",
+        ),
+        (".gitignore", "node_modules\n"),
+        (
+            "package.json",
+            "{ \"devDependencies\": { \"vitest\": \"*\" } }\n",
+        ),
+        ("vitest.config.mjs", config),
+        ("set-up.mjs", "export {}\n"),
+        ("web/a.test.mjs", tests),
+    ]);
+    let link = project.root().join("node_modules");
+    std::os::unix::fs::symlink(packages, link).expect("a link");
+    let bad = "export default { test: { env: { BAD: \"1\" } } }\n";
+    let red: &[&str] = &["web.unit"];
+    each_edit_is_seen(
+        &project,
+        &[
+            ("the settings", "vitest.config.mjs", bad, red),
+            (
+                "a file that they name",
+                "set-up.mjs",
+                "process.env.BAD = \"1\"\n",
+                red,
+            ),
+        ],
+    );
+}

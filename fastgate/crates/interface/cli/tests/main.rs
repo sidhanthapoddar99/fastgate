@@ -26,6 +26,8 @@ fn the_unsupported_db_broker_refuses_before_opening_the_home() {
     let home = base.path().join("unused-home");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_fastgate"))
         .args(["db", "status", "--json"])
+        // In a project with its config in `.fastgate/`, the command names that project's services.
+        .current_dir(base.path())
         .env("FASTGATE_HOME", &home)
         .output()
         .expect("fastgate starts");

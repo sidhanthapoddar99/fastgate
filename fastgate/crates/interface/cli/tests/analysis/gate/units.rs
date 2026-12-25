@@ -123,7 +123,7 @@ fn a_rung_left_out_must_have_no_unit() {
     assert_eq!(code(&out), 3, "{said}");
     assert!(said.contains("FG2013"), "{said}");
     assert!(
-        said.contains("`gate.without` names lint, but the target `app-lint`"),
+        said.contains("has no `lint`, but it has the check `app-lint`"),
         "{said}"
     );
 }

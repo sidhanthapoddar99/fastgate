@@ -9,7 +9,7 @@ use fastgate_base::env::{
 };
 use fastgate_workspace::config::keys::target::RunIgnored;
 use fastgate_workspace::config::{
-    EffectiveSettings, Loaded, ROOT_WORD, Run, RunKind, RunSettings, RustBuild, RustGroup,
+    EffectiveSettings, Loaded, Names, ROOT_WORD, Run, RunKind, RunSettings, RustBuild, RustGroup,
     RustShare, RustTargets, RustTest,
 };
 use serde::Serialize;
@@ -70,8 +70,12 @@ struct RustAction<'a> {
     filter: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<RustGroupAction<'a>>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    flags: &'a [String],
     manifest: &'a str,
     manifest_declared: &'a Path,
+    #[serde(skip_serializing_if = "Names::is_empty")]
+    names: &'a Names,
     packages: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<&'a str>,
@@ -127,6 +131,8 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         case_wrap,
         filter,
         case_prefixes,
+        names,
+        flags,
         run_ignored,
         // In the key's `settings` part.
         parallel: _,
@@ -152,6 +158,8 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         doc_only: *doc_only,
         features,
         filter: filter.as_deref(),
+        flags,
+        names,
         group: group
             .as_deref()
             .filter(|group| match built {

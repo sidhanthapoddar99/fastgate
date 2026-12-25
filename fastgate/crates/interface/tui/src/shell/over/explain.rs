@@ -106,8 +106,8 @@ fn mark(t: &Theme, wins: bool) -> Span<'static> {
 
 /// The file saving writes, what stands above it, and why the last save was refused.
 fn after(t: &Theme, editor: &Editor, short: &dyn Fn(&str) -> String, width: u16, out: &mut Lines) {
-    if let Some(file) = editor.saves_in() {
-        out.words(t, Role::Dim, &format!("Saves in {}", short(&file)), width);
+    if let Some((_, file)) = &editor.layer {
+        out.words(t, Role::Dim, &format!("Saves in {}", short(file)), width);
     }
     if let Some(above) = editor.above() {
         let words = format!(

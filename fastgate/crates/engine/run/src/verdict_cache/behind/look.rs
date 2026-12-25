@@ -1,0 +1,70 @@
+//! One moment of a checkout, in which many commands are followed.
+
+use super::super::reach::{Checkout, Names, Reach, Sources, followed};
+use super::Command;
+use fastgate_workspace::config::Loaded;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The checkout at one moment, with the scripts that somebody read in it, each once.
+pub struct Look {
+    pub(super) checkout: Box<dyn Checkout>,
+    sources: Sources,
+    /// The project's main folder as the config has it, and below the checkout's top.
+    project: (PathBuf, PathBuf),
+    /// Every name of the project that Git listed, when somebody else asked it.
+    names: Option<Vec<String>>,
+}
+
+impl Look {
+    pub(super) fn new(loaded: &Loaded, checkout: Box<dyn Checkout>) -> Self {
+        let whole = canonical(&loaded.root);
+        let below = whole.strip_prefix(checkout.root()).unwrap_or(&whole);
+        Self {
+            project: (loaded.root.clone(), below.to_owned()),
+            checkout,
+            sources: Sources::new(&loaded.root, &loaded.project.cache),
+            names: None,
+        }
+    }
+
+    /// A look with the names that Git gave already: every file of a project that is the whole
+    /// checkout. It reads only the scripts.
+    pub fn of_names(loaded: &Loaded, names: Vec<String>) -> Self {
+        let known = Names::new(canonical(&loaded.root), names);
+        let names = Some(known.all().to_vec());
+        Self {
+            names,
+            ..Self::new(loaded, Box::new(known))
+        }
+    }
+
+    pub(crate) fn names(&self) -> Option<&[String]> {
+        self.names.as_deref()
+    }
+
+    /// A whole path, or one from the checkout's top, as the config would have it.
+    pub(super) fn whole(&self, path: &Path) -> PathBuf {
+        let (root, below) = &self.project;
+        let path = path.strip_prefix(self.checkout.root()).unwrap_or(path);
+        match path.strip_prefix(below) {
+            Ok(own) => root.join(own),
+            Err(_) => self.checkout.root().join(path),
+        }
+    }
+
+    pub(super) fn follow(
+        &self,
+        commands: impl IntoIterator<Item = Command>,
+        env: &BTreeMap<String, String>,
+    ) -> Reach {
+        let commands = commands.into_iter();
+        let commands = commands.map(|(folder, words)| (canonical(&folder), words, env));
+        followed(&self.sources, &*self.checkout, commands)
+    }
+}
+
+/// `path` without links, or as it is when it leads nowhere yet.
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+}

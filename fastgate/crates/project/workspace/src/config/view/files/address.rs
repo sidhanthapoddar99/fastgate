@@ -1,13 +1,14 @@
 //! Where a dotted key stands in the config: in which kinds of file, and at which place in the
 //! merged files.
 
+use super::shape;
 use super::{CHECKS, UNIT, dotted};
 use crate::config::form::files::Shelf;
 use crate::config::form::keys::words::Language;
 use crate::config::form::tree::SKIP;
 use crate::config::tree::Node;
 use crate::config::view::key_path::Step;
-use crate::config::view::schema::File;
+use crate::config::view::schema::{self, File};
 
 /// One reading of a dotted key.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,16 +47,26 @@ impl Address {
     }
 }
 
+/// The address of a key at the top of the project's own file or of the home's.
+pub(in crate::config::view) fn at_the_top(names: &[&str]) -> Address {
+    let steps: Vec<Step> = names.iter().map(|name| Step::plain(name)).collect();
+    Address::new(vec![File::Project, File::Home], &[], &steps)
+}
+
 /// The address of a key in the merged files.
 pub(in crate::config::view) fn of_path(names: &[&str]) -> Option<Address> {
     let steps: Vec<Step> = names.iter().map(|name| Step::plain(name)).collect();
-    let shelf = Shelf::ALL.into_iter().find(|shelf| shelf.name() == names[0]);
+    let shelf = Shelf::ALL
+        .into_iter()
+        .find(|shelf| shelf.name() == names[0]);
     match (shelf, names) {
-        (Some(shelf), [first, name, ..]) => {
-            Some(Address::new(files(shelf, name)?, &[first, name], &steps[2..]))
-        }
+        (Some(shelf), [first, name, ..]) => Some(Address::new(
+            files(shelf, name)?,
+            &[first, name],
+            &steps[2..],
+        )),
         (Some(_), _) => None,
-        (None, _) => Some(Address::new(vec![File::Project, File::Home], &[], &steps)),
+        (None, _) => Some(at_the_top(names)),
     }
 }
 
@@ -69,7 +80,9 @@ pub(in crate::config::view) fn readings(steps: &[Step], tree: Option<&Node>) -> 
     if first.name == SKIP {
         return vec![Address::new(vec![File::Skip], &[SKIP], rest)];
     }
-    let shelf = Shelf::ALL.into_iter().find(|shelf| shelf.name() == first.name);
+    let shelf = Shelf::ALL
+        .into_iter()
+        .find(|shelf| shelf.name() == first.name);
     match (shelf, rest) {
         (Some(shelf), []) => {
             let whole = files(shelf, "").map(|files| Address::new(files, &[&first.name], &[]));
@@ -80,7 +93,10 @@ pub(in crate::config::view) fn readings(steps: &[Step], tree: Option<&Node>) -> 
             let file = file.map(|files| Address::new(files, &[&first.name, &name.name], inside));
             [plain].into_iter().chain(file).collect()
         }
-        (None, _) => [plain].into_iter().chain(of_boundary(steps, tree)).collect(),
+        (None, _) => [plain]
+            .into_iter()
+            .chain(of_boundary(steps, tree))
+            .collect(),
     }
 }
 
@@ -98,19 +114,34 @@ fn files(shelf: Shelf, name: &str) -> Option<Vec<File>> {
 }
 
 /// `api.limit` is a key of the boundary `api`, and `api.unit.limit` one of its check `unit`.
+/// Without the merged files a name may be a boundary's, unless `fastgate.yaml` has such a key.
 fn of_boundary(steps: &[Step], tree: Option<&Node>) -> Vec<Address> {
     let shelf = Shelf::Boundaries.name();
     let (first, rest) = (&steps[0], &steps[1..]);
     let boundary = tree.and_then(|tree| tree.at(&[shelf, &first.name]));
-    if tree.is_some() && boundary.is_none() && !first.is_any() {
+    let may_be = match tree {
+        Some(_) => boundary.is_some(),
+        None => ![File::Project, File::Home]
+            .iter()
+            .any(|file| shape::find(schema::of(*file), &steps[..1]).is_ok()),
+    };
+    if !may_be && !first.is_any() {
         return Vec::new();
     }
     let outside = [shelf, first.name.as_str()];
     let mut found = vec![Address::new(vec![File::Boundary], &outside, rest)];
     if let Some(check) = rest.first() {
         for table in CHECKS {
-            if check.is_any() || boundary.is_none_or(|at| has(at, table, &check.name)) {
-                let inside: Vec<Step> = [Step::plain(table)].into_iter().chain(rest.iter().cloned()).collect();
+            // Only a key behind it tells that an unknown name is a check's.
+            let known = match boundary {
+                Some(boundary) => has(boundary, table, &check.name),
+                None => rest.len() > 1,
+            };
+            if known || check.is_any() {
+                let inside: Vec<Step> = [Step::plain(table)]
+                    .into_iter()
+                    .chain(rest.iter().cloned())
+                    .collect();
                 found.push(Address::new(vec![File::Boundary], &outside, &inside));
             }
         }
@@ -140,7 +171,10 @@ pub(in crate::config::view) fn names(tree: Option<&Node>, boundary: Option<&str>
         }
         None => {
             let folders = Shelf::ALL.iter().map(|shelf| shelf.name().to_owned());
-            folders.chain([SKIP.to_owned()]).chain(held(&[shelf])).collect()
+            folders
+                .chain([SKIP.to_owned()])
+                .chain(held(&[shelf]))
+                .collect()
         }
     }
 }

@@ -19,7 +19,6 @@ mod texts;
 mod verify;
 
 use crate::config::de::{Sink, read};
-use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::load::folder::{self, Part};
 use crate::config::load::include::Patterns;
 use crate::config::load::migrate::{RENAMES, normalize_standalone, parts, share};
@@ -27,6 +26,7 @@ use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, config_text, find};
 #[cfg(any(test, feature = "test-project"))]
 use crate::config::load::{FASTIGNORE, boundary_file};
 use crate::config::tree::{json_doc, toml_doc};
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_base::fs::file as fs_file;
 use fastgate_base::fs::regular::{self, Refused};
@@ -120,7 +120,7 @@ pub fn migrate_project(
 
 /// Migrates the global `fastgate.toml` inside `dir` (if present).
 pub fn migrate_global(dir: &Path, opts: MigrateOptions) -> Result<MigrateReport, Vec<Diagnostic>> {
-    let file = dir.join(GLOBAL_FILE);
+    let file = dir.join(OLD_MAIN);
     let exists = match fs::symlink_metadata(&file) {
         Ok(_) => true,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,

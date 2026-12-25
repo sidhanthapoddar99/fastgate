@@ -1,8 +1,8 @@
 //! What `fastgate config migrate` prints: the new files, how the checks compare, and last what
 //! could not be carried over, because that is the reader's work.
 
-use fastgate_workspace::config::migrate::form::NoteKind;
 use fastgate_workspace::config::migrate::form::steps::{Compared, Moved, Outcome, State, Step};
+use fastgate_workspace::config::migrate::form::{Note, NoteKind};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -51,8 +51,9 @@ fn last(moved: &Moved, step: Step, global: bool) -> String {
              file(s).\n"
         ),
         (Step::Show, false) => format!(
-            "Nothing is written. The new files do not load yet, for the reasons named here. After \
-             `fastgate config migrate{flags} --write` you can correct them.\n"
+            "Nothing is written. The reasons named here stand against the new files. While it is only \
+             that they do not load, `fastgate config migrate{flags} --write` still writes them, and \
+             you can correct them.\n"
         ),
         (_, false) => "The new files are written and do not load yet, for the reasons named here. \
                        Correct them, and run `fastgate check`.\n"
@@ -71,11 +72,17 @@ fn last(moved: &Moved, step: Step, global: bool) -> String {
 /// The text for a place that has no old config.
 pub(super) fn nothing(moved: &Moved, global: bool) -> String {
     let mut text = match global {
-        true => format!("{} has no old settings; there is nothing to do\n", moved.root.display()),
+        true => format!(
+            "{} has no old settings; there is nothing to do\n",
+            moved.root.display()
+        ),
         false => "the config has today's form; there is nothing to do\n".to_owned(),
     };
     if !moved.old.is_empty() {
-        text.push_str(&list("Nothing reads these old files, so delete them:", &moved.old));
+        text.push_str(&list(
+            "Nothing reads these old files, so delete them:",
+            &moved.old,
+        ));
     }
     text
 }
@@ -90,7 +97,12 @@ fn compared(checks: &[Compared], text: &mut String) {
     if checks.is_empty() {
         return;
     }
-    let count = |outcome| checks.iter().filter(|check| check.outcome == outcome).count();
+    let count = |outcome| {
+        checks
+            .iter()
+            .filter(|check| check.outcome == outcome)
+            .count()
+    };
     let _ = writeln!(
         text,
         "\nChecks: {} same, {} changed, {} only in the old config, {} only in the new one",
@@ -109,43 +121,88 @@ fn compared(checks: &[Compared], text: &mut String) {
             Outcome::OnlyNew => writeln!(text, "  {new}: new"),
         };
         for change in &check.changes {
-            let (old, new) = (short(&change.old), short(&change.new));
+            let (old, new) = (
+                only(&change.old, &change.new),
+                only(&change.new, &change.old),
+            );
             let _ = writeln!(text, "      {}: {old} -> {new}", change.what);
         }
     }
 }
 
+/// The lines of `one` that `other` lacks, which is what a reader looks for.
+fn only(one: &str, other: &str) -> String {
+    let lines = one
+        .split('\n')
+        .filter(|line| !other.split('\n').any(|other| other == *line));
+    short(&lines.collect::<Vec<_>>().join(" "))
+}
+
 /// One line of a value.
 fn short(value: &str) -> String {
-    let line = value.replace('\n', " ");
-    match line.char_indices().nth(VALUE) {
-        _ if line.is_empty() => "none".to_owned(),
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line,
+    match value.char_indices().nth(VALUE) {
+        _ if value.is_empty() => "none".to_owned(),
+        Some((end, _)) => format!("{}…", &value[..end]),
+        None => value.to_owned(),
     }
 }
 
 fn notes(moved: &Moved, text: &mut String) {
     let titles = [
         (NoteKind::ByHand, "Not carried over, and yours to do"),
-        (NoteKind::Changed, "Carried over, and a little different now"),
+        (
+            NoteKind::Changed,
+            "Carried over, and a little different now",
+        ),
         (NoteKind::Dropped, "Gone, and nothing needs it"),
         (NoteKind::Comment, "Comments that found no place"),
     ];
     for (kind, title) in titles {
-        let of_kind: Vec<_> = moved.notes.iter().filter(|note| note.kind == kind).collect();
+        let of_kind: Vec<_> = moved
+            .notes
+            .iter()
+            .filter(|note| note.kind == kind)
+            .collect();
         if of_kind.is_empty() {
             continue;
         }
         let _ = writeln!(text, "\n{title}:");
-        for note in of_kind {
-            let place = match (&note.file, note.line) {
-                (Some(file), Some(line)) => format!("{}:{line}: ", file.display()),
-                (Some(file), None) => format!("{}: ", file.display()),
-                _ => String::new(),
+        for (note, places) in together(&of_kind) {
+            let old = match note.old.as_str() {
+                "" => String::new(),
+                _ if places.len() > 1 && kind != NoteKind::Comment => "\n    ".to_owned(),
+                old => format!("{old}\n    "),
             };
-            let old = if note.old.is_empty() { String::new() } else { format!("{}\n    ", note.old) };
-            let _ = writeln!(text, "  {place}{old}{}", note.text);
+            let _ = writeln!(text, "  {}{old}{}", places.join(", "), note.text);
         }
     }
+}
+
+/// Each text once, with every place that it is about.
+fn together<'a>(notes: &[&'a Note]) -> Vec<(&'a Note, Vec<String>)> {
+    let mut all: Vec<(&Note, Vec<String>)> = Vec::new();
+    for note in notes {
+        let place = match (&note.file, note.line) {
+            (Some(file), Some(line)) => format!("{}:{line}: ", file.display()),
+            (Some(file), None) => format!("{}: ", file.display()),
+            _ => String::new(),
+        };
+        // The words of a comment are what a reader needs, not the place where it stood.
+        let words = |of: &Note| (of.kind == NoteKind::Comment).then(|| of.old.clone());
+        let same = |other: &&mut (&Note, Vec<String>)| {
+            other.0.text == note.text && words(other.0) == words(note)
+        };
+        match all.iter_mut().find(same) {
+            Some((_, places)) => places.push(place),
+            None => all.push((note, vec![place])),
+        }
+    }
+    for (_, places) in &mut all {
+        // Only the last one ends with its colon.
+        let last = places.len() - 1;
+        for place in &mut places[..last] {
+            place.truncate(place.len().saturating_sub(2));
+        }
+    }
+    all
 }

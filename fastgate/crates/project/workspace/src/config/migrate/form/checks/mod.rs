@@ -9,18 +9,18 @@ mod tools;
 use super::draft::Draft;
 use super::languages::{Languages, most};
 use super::note::NoteKind;
-use super::plan::cover::Globs;
 use super::plan::role::CheckKind;
 use super::plan::units::{self, Unit};
 use super::plan::{Plan, Planned, names};
-use crate::config::form::yaml::{Map, Yaml};
 use crate::config::form::keys::words::Language;
+use crate::config::form::yaml::{Map, Yaml};
 use crate::config::keys::target::Selection;
 
 /// The languages that bring checks, with the kinds they bring.
 fn kinds(language: Language) -> &'static [CheckKind] {
     match language {
-        Language::Rust | Language::Python | Language::TypeScript => &CheckKind::ALL,
+        Language::Rust | Language::TypeScript => &CheckKind::ALL,
+        Language::Python => &[CheckKind::Lint, CheckKind::Typecheck],
         Language::JavaScript => &[CheckKind::Lint, CheckKind::Format],
         Language::Go | Language::C | Language::CSharp => &[],
     }
@@ -30,14 +30,14 @@ fn kinds(language: Language) -> &'static [CheckKind] {
 pub(super) fn write(
     draft: &mut Draft<'_>,
     plan: &Plan<'_>,
-    pages: &mut [Map],
-    languages: &mut Languages,
+    (pages, languages): (&mut [Map], &mut Languages),
 ) {
     for language in Language::ALL {
         for kind in kinds(language) {
-            one_kind(draft, plan, pages, languages, (language, *kind));
+            one_kind(draft, plan, (pages, languages), (language, *kind));
         }
     }
+    except::unused(draft, plan);
     tools::write(draft, plan, languages);
     named(draft, plan);
 }
@@ -45,8 +45,7 @@ pub(super) fn write(
 fn one_kind(
     draft: &mut Draft<'_>,
     plan: &Plan<'_>,
-    pages: &mut [Map],
-    languages: &mut Languages,
+    (pages, languages): (&mut [Map], &mut Languages),
     (language, kind): (Language, CheckKind),
 ) {
     let mine = |boundary: &Planned<'_>| boundary.language == Some(language);
@@ -64,7 +63,12 @@ fn one_kind(
     for (at, state) in at.into_iter().zip(states) {
         let boundary = &plan.boundaries[at];
         let own = own(state, normal.as_ref());
-        let own = except::add(draft, plan, boundary, kind, own);
+        // Files to leave out would switch it on where nobody asked for it.
+        let asked = !units_of(draft, plan, boundary, (language, kind)).is_empty();
+        let own = match own {
+            None if !asked => None,
+            own => except::add(draft, plan, boundary, kind, own),
+        };
         if let Some(own) = own {
             pages[at].put(kind.key(), own);
         }
@@ -112,7 +116,11 @@ fn state(
     let units = units_of(draft, plan, boundary, (language, kind));
     let Some((first, rest)) = first(&units) else {
         let comes = present::comes(draft.old, plan, language, kind);
-        return if comes { false.into() } else { Map::lines().into() };
+        return if comes {
+            false.into()
+        } else {
+            Map::lines().into()
+        };
     };
     let mut map = units::settings(first);
     let mut also = Map::lines();
@@ -148,12 +156,9 @@ fn units_of<'a, 'b>(
         .units
         .iter()
         .filter(|unit| unit.kind == kind && present::speaks(language, unit.language));
-    let there = |files: &Globs| draft.old.paths.iter().any(|path| files.holds(path));
-    if there(&boundary.files) {
-        let reads = |unit: &&Unit<'_>| {
-            let both = |path: &String| boundary.files.holds(path) && unit.files.holds(path);
-            draft.old.paths.iter().any(both)
-        };
+    let paths = &draft.old.paths;
+    if !boundary.files.among(paths).is_empty() {
+        let reads = |unit: &&Unit<'_>| boundary.files.meets(&unit.files, paths);
         return wanted.filter(reads).collect();
     }
     let wanted: Vec<_> = wanted.collect();
@@ -200,26 +205,23 @@ fn named(draft: &mut Draft<'_>, plan: &Plan<'_>) {
 
 /// The settings of a unit that `lint`, `format` and `typecheck` have no word for.
 fn lost(draft: &mut Draft<'_>, unit: &Unit<'_>) {
-    let gone = [
-        ("env", "a check of a tool takes no variables of its own; put them in `checks.env`"),
-        ("needs", "`recipes` stands under `typecheck` only; lint and format wait for nothing"),
-        ("selection", "lint, format and type check run whenever one of their files changed; write \
-          the call under `custom` with `when: asked` to keep it apart"),
-        ("tier", "goes, because `limit` is enough"),
-    ];
-    let affected = unit.target.value.selection != Selection::OptIn;
-    for (key, text) in gone {
-        if (key == "needs" && unit.kind == CheckKind::Typecheck) || (key == "selection" && affected) {
-            continue;
-        }
-        let kind = if key == "tier" { NoteKind::Dropped } else { NoteKind::ByHand };
-        draft.note_at(kind, &["target", unit.name, key], text);
+    if unit.target.value.selection == Selection::OptIn {
+        let text = "lint, format and type check run whenever one of their files changed; write the \
+                    call under `custom` with `when: asked` to keep it apart";
+        draft.note_at(NoteKind::ByHand, &["target", unit.name, "selection"], text);
     }
     let dropped = [
-        ("follows", "goes: a check always follows the files of its boundary"),
+        ("tier", "goes, because `limit` is enough"),
+        (
+            "follows",
+            "goes: a check always follows the files of its boundary",
+        ),
         ("covered-by", "goes, because nothing used it"),
         ("reaches", "goes, because nothing used it"),
-        ("timeout", "goes: `checks.limit` holds for lint, format and type check"),
+        (
+            "timeout",
+            "goes: `checks.limit` holds for lint, format and type check",
+        ),
     ];
     for (key, text) in dropped {
         draft.note_at(NoteKind::Dropped, &["target", unit.name, key], text);

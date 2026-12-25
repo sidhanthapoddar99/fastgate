@@ -123,19 +123,35 @@ fn places(said: &str) -> Vec<Wider> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_comment_gives_the_normal_value_or_the_place_that_has_it() {
+    /// A comment, its normal value, and the places that it names.
+    fn comments() -> Vec<(&'static str, Option<serde_json::Value>, Takes)> {
         let first = |places: &[Wider]| Takes::First(places.to_vec());
         let all = |place: Wider| Takes::All(vec![place]);
-        for (text, value, places) in [
-            ("How long. Past it, red. Normal:\n`60m`.", Some("60m".into()), first(&[])),
-            ("Normal: `false`, one call each.", Some(false.into()), first(&[])),
+        vec![
+            (
+                "How long. Past it, red. Normal:\n`60m`.",
+                Some("60m".into()),
+                first(&[]),
+            ),
+            (
+                "Normal: `false`, one call each.",
+                Some(false.into()),
+                first(&[]),
+            ),
             ("Normal: `0`. More about it.", Some(0.into()), first(&[])),
             ("Normal: none.", None, first(&[])),
             ("Normal: `checks.limit`.", None, first(&[Wider::Checks])),
             ("Normal: the boundary's.", None, first(&[Wider::Boundary])),
-            ("Normal: the boundary's, and none for a service.", None, first(&[])),
-            ("Normal: as in\n`typescript.yaml`.", None, first(&[Wider::TypeScript])),
+            (
+                "Normal: the boundary's, and none for a service.",
+                None,
+                first(&[]),
+            ),
+            (
+                "Normal: as in\n`typescript.yaml`.",
+                None,
+                first(&[Wider::TypeScript]),
+            ),
             (
                 "Normal: the language's file, then `checks.limit`. More.",
                 None,
@@ -151,7 +167,12 @@ mod tests {
                 None,
                 all(Wider::Checks),
             ),
-        ] {
+        ]
+    }
+
+    #[test]
+    fn a_comment_gives_the_normal_value_or_the_place_that_has_it() {
+        for (text, value, places) in comments() {
             let held = match normal_value(text) {
                 Some(Normal::Value(value)) => Some(value),
                 _ => None,

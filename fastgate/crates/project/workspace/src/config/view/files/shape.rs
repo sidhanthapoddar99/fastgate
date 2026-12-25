@@ -5,7 +5,7 @@ use crate::config::view::key_path::Step;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-type Defs<'a> = Option<&'a Map<String, Value>>;
+pub(in crate::config::view) type Defs<'a> = Option<&'a Map<String, Value>>;
 
 /// One value of a fixed set.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -73,7 +73,7 @@ fn is(node: &Value, kind: &str) -> bool {
 }
 
 /// Follows a `$ref` to its definition.
-pub(in crate::config) fn resolve<'a>(node: &'a Value, defs: Defs<'a>) -> &'a Value {
+fn resolve<'a>(node: &'a Value, defs: Defs<'a>) -> &'a Value {
     let name = node.get("$ref").and_then(Value::as_str);
     let name = name.and_then(|name| name.strip_prefix("#/$defs/"));
     match name.and_then(|name| defs?.get(name)) {
@@ -82,8 +82,19 @@ pub(in crate::config) fn resolve<'a>(node: &'a Value, defs: Defs<'a>) -> &'a Val
     }
 }
 
+/// Every form in which the value at `steps` may be written, and the definitions that they name.
+pub(in crate::config::view) fn forms_at<'a>(
+    schema: &'a Value,
+    steps: &[Step],
+) -> (Vec<&'a Value>, Defs<'a>) {
+    let defs = schema.get("$defs").and_then(Value::as_object);
+    let mut steps = steps.iter();
+    let node = steps.try_fold(schema, |here, step| below(here, defs, &step.name));
+    (node.map_or_else(Vec::new, |node| forms(node, defs)), defs)
+}
+
 /// Every form in which a value may be written, such as one word or a list of them.
-fn forms<'a>(node: &'a Value, defs: Defs<'a>) -> Vec<&'a Value> {
+pub(in crate::config::view) fn forms<'a>(node: &'a Value, defs: Defs<'a>) -> Vec<&'a Value> {
     let node = resolve(node, defs);
     match node.get("anyOf").and_then(Value::as_array) {
         Some(each) if node.get("type").is_none() => {
@@ -163,7 +174,11 @@ fn allowed(form: &Value) -> Vec<Allowed> {
         Some(Value::Array(values)) => values.clone(),
         _ => Vec::new(),
     };
-    let word = |value: &Value| value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+    let word = |value: &Value| {
+        value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned)
+    };
     let plain = |node: &Value| {
         let words = list(node, "enum").into_iter().map(|value| Allowed {
             value: word(&value),
@@ -172,12 +187,14 @@ fn allowed(form: &Value) -> Vec<Allowed> {
         words.collect::<Vec<_>>()
     };
     // A choice is one value with its description, or a list of the values that have none.
-    let choices = list(form, "oneOf").into_iter().flat_map(|choice| match choice.get("const") {
-        Some(value) => vec![Allowed {
-            value: word(value),
-            description: text(&choice, "description").as_deref().map(unwrap),
-        }],
-        None => plain(&choice),
-    });
+    let choices = list(form, "oneOf")
+        .into_iter()
+        .flat_map(|choice| match choice.get("const") {
+            Some(value) => vec![Allowed {
+                value: word(value),
+                description: text(&choice, "description").as_deref().map(unwrap),
+            }],
+            None => plain(&choice),
+        });
     plain(form).into_iter().chain(choices).collect()
 }

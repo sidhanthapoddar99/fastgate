@@ -1,48 +1,64 @@
 //! The groups of tests of a boundary, each as one check of the model.
 
 mod files;
+mod levels;
+mod made;
 mod options;
 mod rust;
+mod scope;
 mod suites;
+mod usual;
 
-use super::env::{self, Asked};
+pub(super) use levels::{first, reuse, wrap};
+pub(super) use suites::test_tool;
+pub(super) use usual::{Silent, settle, untested};
+
 use super::lane::{Lane, Usual, trimmed};
 use super::out::{Out, Place, place, placed};
 use super::values::Values;
+use super::env;
 use super::{Model, recipe};
 use crate::config::de::Sourced;
-use crate::config::form::facts::Globs;
-use crate::config::form::keys::boundary::Group;
-use crate::config::form::keys::words::{Language, ResourceUse, Reuse, Text, When};
+use crate::config::form::keys::boundary::{Group, Switch};
+use crate::config::form::keys::words::{Language, ResourceUse, Text, When};
 use crate::config::keys::target::Runner;
 use crate::init::tree::within;
-use std::collections::BTreeMap;
+use made::Made;
+use scope::Scope;
 
-/// The group that a boundary has when it names none.
-const USUAL: &str = "unit";
-
-pub(crate) fn lower(model: &mut Model<'_>, lane: &Lane<'_>) {
+/// The groups that a boundary names. One that says nothing about its tests comes back.
+pub(crate) fn lower<'a>(model: &mut Model<'_>, lane: &'a Lane<'a>) -> Option<Silent<'a>> {
     let boundary = lane.boundary();
     let Some(language) = lane.language else {
-        if let Some((_, group)) = boundary.test.iter().flatten().next() {
-            model.fault(
-                group,
-                "a group of tests needs the `language` of the boundary",
-            );
+        if let Some((_, group)) = boundary.groups().next() {
+            model.fault(group, "a group of tests needs the `language` of the boundary");
         }
-        return;
+        return None;
     };
-    match &boundary.test {
-        None => {
-            let group = placed(language, Group::default());
-            one(model, lane, language.value, (USUAL, &group, false));
-        }
-        Some(groups) => {
+    match boundary.test.as_ref().map(|test| &test.value) {
+        Some(Switch::Switch(false)) => None,
+        Some(Switch::Switch(true)) | None => Some(Silent { lane, language }),
+        Some(Switch::Table(groups)) => {
+            let roots: Vec<_> = lane.roots.iter().collect();
             for (name, group) in groups {
-                one(model, lane, language.value, (name, group, true));
+                let asked = Asked {
+                    name,
+                    group,
+                    written: true,
+                };
+                one(model, lane, language.value, &asked, &roots);
             }
+            None
         }
     }
+}
+
+/// A group on its way into the model.
+struct Asked<'a> {
+    name: &'a str,
+    group: &'a Sourced<Group>,
+    /// Whether the config has the group, or it comes by itself.
+    written: bool,
 }
 
 /// One group. In a boundary with several projects it is one check for each of them, under one
@@ -51,25 +67,31 @@ fn one(
     model: &mut Model<'_>,
     lane: &Lane<'_>,
     language: Language,
-    (name, group, written): (&str, &Sourced<Group>, bool),
+    &Asked { name, group, written }: &Asked<'_>,
+    roots: &[&Text],
 ) {
+    let before = model.faults.len();
     options::check(model, group, language);
     let full = format!("{}.{name}", lane.name);
     let own_root = group.value.root.as_ref().map(trimmed);
-    let copies = copies(model, lane, &group.value);
+    let recipes = Made::of(model, lane, &group.value);
+    let scope = Scope::of(model, lane, &group.value);
     let mut made = Vec::new();
-    for root in &lane.roots {
+    // The names of its packages already say in which project a Rust group is.
+    let named = language == Language::Rust && !group.value.packages.is_empty();
+    let home = own_root.as_ref().filter(|_| !named);
+    let home = home.and_then(|own| project_of(&lane.roots, &own.value));
+    let roots = roots.iter().filter(|root| home.is_none_or(|home| home.value == root.value));
+    for &root in roots {
         let mut out = common(model, lane, group);
         let at = At {
             lane,
             group,
             root,
             own_root: own_root.as_ref(),
-            made: own_root
-                .as_ref()
-                .is_some_and(|own| is_made(&copies, &own.value)),
-            copies: &copies,
-            written,
+            made: recipes.holds(&own_root.as_ref().unwrap_or(root).value),
+            recipes: &recipes,
+            scope: &scope,
         };
         let there = match language {
             Language::Rust => rust::fill(model, &at, &mut out),
@@ -85,10 +107,18 @@ fn one(
             made.push((root, out));
         }
     }
-    if made.is_empty() && written {
+    // A group with a fault of its own needs no second one.
+    if made.is_empty() && written && model.faults.len() == before {
         model.fault(group, "the boundary has no test for this group");
     }
     put(model, lane, (&full, group), made);
+}
+
+/// The project that `folder` is in, the innermost one. A folder that is in none of them belongs to
+/// each.
+fn project_of<'a>(roots: &'a [Text], folder: &str) -> Option<&'a Text> {
+    let around = roots.iter().filter(|root| within(folder, &root.value));
+    around.max_by_key(|root| root.value.len())
 }
 
 /// Where one check of a group is made.
@@ -98,36 +128,12 @@ struct At<'a> {
     root: &'a Text,
     /// The folder where the group's tests run, when it has one of its own.
     own_root: Option<&'a Text>,
-    /// Whether a recipe makes that folder.
+    /// Whether a recipe makes the folder where they run.
     made: bool,
     /// What the recipes of the group make.
-    copies: &'a [String],
-    /// Whether the config has the group, or it comes by itself.
-    written: bool,
-}
-
-/// The files and folders that the recipes of a group make, and those that they wait for, each
-/// without its wildcards.
-fn copies(model: &Model<'_>, lane: &Lane<'_>, group: &Group) -> Vec<String> {
-    let named = lane.boundary().recipes.iter().chain(&group.recipes);
-    let named = named.flat_map(|name| recipe::named(&model.form.recipes, name));
-    let mut open: Vec<String> = named.map(|name| name.value).collect();
-    let mut blocks = BTreeMap::new();
-    while let Some(name) = open.pop() {
-        if let Some((name, block)) = model.blocks.get_key_value(&name)
-            && blocks.insert(name, block).is_none()
-        {
-            let waits = block.value.depends_on.iter();
-            open.extend(waits.map(|at| at.value.clone()));
-        }
-    }
-    let writes = blocks.values().flat_map(|block| &block.value.writes);
-    let bases = writes.flat_map(|glob| Globs::new(std::iter::once(glob.value.as_str())).bases);
-    bases.filter(|base| !base.is_empty()).collect()
-}
-
-fn is_made(copies: &[String], path: &str) -> bool {
-    copies.iter().any(|copy| within(path, copy))
+    recipes: &'a Made<'a>,
+    /// The files that it may name.
+    scope: &'a Scope<'a>,
 }
 
 /// One project gives the check itself. Several give a check that runs one for each project.
@@ -236,7 +242,7 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
         .collect();
     out.list(&["recipes"], &recipes);
     let given = recipe::exported(&model.blocks, &recipes, &mut model.faults);
-    let asked = Asked {
+    let asked = env::Asked {
         lane,
         given,
         own: &group.env,
@@ -250,34 +256,6 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
     out
 }
 
-pub(super) fn first<T, const N: usize>(values: [&Option<Sourced<T>>; N]) -> Option<&Sourced<T>> {
-    values.into_iter().find_map(Option::as_ref)
-}
-
-/// The words before a program. An empty list below `checks` stands for none: the project's stay out.
-pub(super) fn wrap<'a>(
-    near: [&'a Option<Sourced<Vec<String>>>; 2],
-    project: &'a Option<Sourced<Vec<String>>>,
-) -> Option<&'a Sourced<Vec<String>>> {
-    match first(near) {
-        Some(near) => Some(near).filter(|near| !near.value.is_empty()),
-        None => project.as_ref(),
-    }
-}
-
-/// `false` is a check that always runs. `whole` for one check alone has no place in the model yet.
-pub(super) fn reuse(model: &mut Model<'_>, out: &mut Out, levels: [&Option<Sourced<Reuse>>; 2]) {
-    let Some(reuse) = first(levels) else {
-        return;
-    };
-    let usual = model.form.project.value.checks.reuse.as_ref();
-    match reuse.value {
-        Reuse::Nothing => out.word(&["cache-inputs"], &place(reuse), "never"),
-        other if usual.map(|at| at.value).unwrap_or_default() == other => {}
-        _ => model.later(reuse, "`reuse` with another value than the project's"),
-    }
-}
-
 impl At<'_> {
     fn place(&self) -> Place {
         place(self.group)
@@ -285,7 +263,7 @@ impl At<'_> {
 
     /// Whether a recipe of the group makes the file or folder at `path`.
     fn is_made(&self, path: &str) -> bool {
-        is_made(self.copies, path)
+        self.recipes.holds(path)
     }
 
     /// The folder where the tests start.

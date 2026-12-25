@@ -17,8 +17,8 @@ const LOOK_THREADS: usize = 8;
 
 pub(super) struct Observation {
     before: CommandBaseline,
-    /// The same after the recipes behind the units ran, and the files that these made.
-    again: OnceCell<(CommandBaseline, BTreeSet<String>)>,
+    /// The same after the recipes behind the units ran, and the files that these made for each.
+    again: OnceCell<(CommandBaseline, BTreeMap<String, BTreeSet<String>>)>,
     pub(super) receipts: FileReceipts,
     pub(super) fresh_work: Cell<bool>,
     pub(super) history: RefCell<Option<super::history::Pending>>,
@@ -46,15 +46,16 @@ impl Observation {
         })
     }
 
-    /// Looks again once the recipes behind the units made the files `made`. Git may not list such
+    /// Looks again once the recipes behind the units `ran` or made the files `made`. Git may not list such
     /// a file, and a unit may read none that nobody looked at before it.
     pub(super) fn with_made(
         &self,
         checked: (&Loaded, &Repo, &Pick),
-        made: BTreeSet<String>,
+        (ran, made): (bool, BTreeMap<String, BTreeSet<String>>),
     ) -> Result<(), Failure> {
-        if !made.is_empty() {
-            let now = look(checked, true, &made)?;
+        let all: BTreeSet<_> = made.values().flatten().cloned().collect();
+        if ran || !all.is_empty() {
+            let now = look(checked, true, &all)?;
             let first = self.again.set((now, made)).is_ok();
             assert!(first, "the recipes of one check run once");
         }
@@ -75,6 +76,12 @@ impl Observation {
         };
         let after = self.again.into_inner().map(|(after, _)| after);
         Ok((after.unwrap_or(self.before), evidence))
+    }
+
+    /// The files that the recipes behind `unit` made.
+    pub(super) fn made_for(&self, unit: &str) -> impl Iterator<Item = &String> {
+        let made = self.again.get().and_then(|(_, made)| made.get(unit));
+        made.into_iter().flatten()
     }
 
     pub(super) fn baseline(&self) -> &CommandBaseline {
@@ -108,15 +115,19 @@ impl Observation {
                     kind.name()
                 ))
             })?;
-        let none = BTreeSet::new();
-        let made = self.again.get().map_or(&none, |(_, made)| made);
-        let after = look((&current_config, &repo, &current), has_jobs, made).map_err(|_| {
+        let made = self
+            .again
+            .get()
+            .into_iter()
+            .flat_map(|(_, made)| made.values());
+        let made: BTreeSet<_> = made.flatten().cloned().collect();
+        let after = look((&current_config, &repo, &current), has_jobs, &made).map_err(|_| {
             drift(format!(
                 "the {} input baseline could not be verified after checking",
                 kind.name()
             ))
         })?;
-        if !current.same(pick, made)
+        if !current.same(pick, &made)
             || current_config.root != loaded.root
             || current_config.project != loaded.project
             || after != *self.baseline()

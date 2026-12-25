@@ -13,7 +13,7 @@ pub(crate) mod folder;
 mod outcome;
 mod panic;
 mod path;
-mod project;
+pub(crate) mod project;
 pub(crate) mod render;
 pub(crate) mod repeated;
 mod shorthand;
@@ -463,7 +463,8 @@ fn bare(root: &clap::Command, json: bool) -> Printed {
     {
         return emit::result(false, "tui", Err(failure));
     }
-    let names: Vec<&str> = crate::commands::ALL.iter().map(|s| s.name).collect();
+    let shown = root.get_subcommands().filter(|sub| !sub.is_hide_set());
+    let names: Vec<&str> = shown.map(clap::Command::get_name).collect();
     let mut d = Diagnostic::error(&code::MISSING_COMMAND, "`fastgate` needs a command")
         .note(format!("commands: {}", names.join(", ")))
         .next("fastgate --help");

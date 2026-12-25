@@ -309,10 +309,17 @@ impl Budget {
         }
         request.ask.add_memory(self.bytes, ceiling);
         if let Some(growth) = &mut request.ask.grow {
-            // The run waits for none of it.
+            // The run waits for no more copies than its first.
             let most = threads.min(request.ask.threads_max);
             let more = self.cases.bytes(most.saturating_sub(1));
-            growth.base = growth.base.saturating_add(more.min(ceiling / 2));
+            // What its threads bring is the runner's, so all that the services take comes on top.
+            // Worker pools counted the least of it already.
+            let counted = if minimum == 0 { 0 } else { self.minimum() };
+            let services = self.bytes.saturating_sub(counted);
+            growth.base = growth
+                .base
+                .saturating_add(services)
+                .saturating_add(more.min(ceiling / 2));
         }
         // Worker pools counted these services in their own numbers already, and an ask with a kept
         // service gets no less than it asks for.

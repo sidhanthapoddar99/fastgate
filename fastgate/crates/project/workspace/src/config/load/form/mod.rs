@@ -6,6 +6,7 @@ mod counted;
 mod home;
 mod over;
 mod spots;
+mod whose;
 
 pub(super) use home::{HomeFiles, file as home_file, read as read_home};
 pub(super) use spots::written;
@@ -15,17 +16,18 @@ use super::{
     ConfigFile, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER,
 };
 use crate::config::form::facts::{Facts, Seen};
-use crate::config::form::files::{self, Listings, PROJECT_FILE};
+use crate::config::form::files::{self, Listings};
 use crate::config::form::{lower, tree, typed};
 use crate::config::tree::merge::{Policy, merge};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, yaml_doc};
+use fastgate_base::config_files::MAIN;
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::path::{Path, PathBuf};
 
 /// Whether `file` is the main file of the new form.
 pub(super) fn is_main(file: &Path) -> bool {
-    file.ends_with(Path::new(PROJECT_FOLDER).join(PROJECT_FILE))
+    file.ends_with(Path::new(PROJECT_FOLDER).join(MAIN))
 }
 
 /// Whether this program still reads the form of fastgate 0.8. Only a debug build does, for the
@@ -125,7 +127,7 @@ pub(super) fn gather(
         Err(more) => {
             let mut faults = std::mem::take(&mut found.faults);
             let fresh = more.into_iter().filter(|d| !super::follows(d, &faults));
-            let fresh = fresh.collect();
+            let fresh = fresh.filter(|d| !misspelt(d, &faults)).collect();
             super::add_new(&mut faults, fresh);
             return Err(faults);
         }
@@ -148,19 +150,24 @@ pub(super) fn gather(
             resources: lowered.resources,
             sources: Some(Sources {
                 tree: merged,
-                levels: vec![
-                    machine.base,
-                    levels.project,
-                    levels.local,
-                    variables,
-                    flags,
-                ],
+                levels: vec![machine.base, levels.project, levels.local, variables, flags],
                 listings: levels.listings,
                 code: facts.into_seen(),
                 names: lowered.names,
             }),
         },
     })
+}
+
+/// Whether `fault` misses a key beside one that nobody knows, which is most likely the same key.
+fn misspelt(fault: &Diagnostic, faults: &[Diagnostic]) -> bool {
+    let table = |fault: &Diagnostic| {
+        let key = fault.location.as_ref()?.key.as_ref()?;
+        Some(key.rsplit_once('.')?.0.to_owned())
+    };
+    let unknown = |other: &&Diagnostic| *other.code == codes::config::UNKNOWN_KEY;
+    *fault.code == codes::config::MISSING_KEY
+        && faults.iter().filter(unknown).any(|other| table(other) == table(fault))
 }
 
 /// The lines of `.fastignore`, as a layer of their own.

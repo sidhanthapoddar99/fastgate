@@ -3,13 +3,13 @@
 
 use crate::config::de::Sourced;
 use crate::config::form::keys::words::Language;
+use crate::config::form::yaml::{Map, Yaml};
 use crate::config::keys::target::{Runner, TargetDef};
 use crate::config::migrate::form::draft::Draft;
 use crate::config::migrate::form::languages::Languages;
 use crate::config::migrate::form::note::NoteKind;
 use crate::config::migrate::form::plan::Plan;
 use crate::config::migrate::form::plan::role::{language, tool};
-use crate::config::form::yaml::{Map, Yaml};
 
 /// One old target that starts a tool with a choice.
 struct Start<'a> {
@@ -25,33 +25,44 @@ pub(super) fn write(draft: &mut Draft<'_>, plan: &Plan<'_>, languages: &mut Lang
             pick(draft, languages, (of, key), &starts);
         }
     }
-    let rust = plan.units.iter().filter(|unit| unit.language == Language::Rust);
+    let rust = plan
+        .units
+        .iter()
+        .filter(|unit| unit.language == Language::Rust);
     for unit in rust {
         let text = "goes: the project's Rust toolchain fixes the version of clippy and rustfmt";
         draft.note_at(NoteKind::Dropped, &["target", unit.name, "version"], text);
         for key in ["launcher", "executable"] {
-            let text = "goes: clippy and rustfmt start through Cargo; `checks.wrap` stands before it";
+            let text =
+                "goes: clippy and rustfmt start through Cargo; `checks.wrap` stands before it";
             draft.note_at(NoteKind::ByHand, &["target", unit.name, key], text);
         }
     }
 }
 
-fn starts<'a>(
-    draft: &Draft<'a>,
-    plan: &Plan<'a>,
-    of: Language,
-    key: &str,
-) -> Vec<Start<'a>> {
-    let checker = draft.old.project.typescript.typecheck.checker.as_ref().map(|c| c.value);
+fn starts<'a>(draft: &Draft<'a>, plan: &Plan<'a>, of: Language, key: &str) -> Vec<Start<'a>> {
+    let checker = draft
+        .old
+        .project
+        .typescript
+        .typecheck
+        .checker
+        .as_ref()
+        .map(|c| c.value);
     let start = |name: &'a str, target: &'a Sourced<TargetDef>| Start {
         name,
         target,
         value: value(tool(target.value.runner, checker), &target.value),
     };
     if key == "test" {
-        let members = plan.boundaries.iter().flat_map(|boundary| &boundary.members);
+        let members = plan
+            .boundaries
+            .iter()
+            .flat_map(|boundary| &boundary.members);
         let suites = members.filter(|m| !m.custom && language(m.target.value.runner) == Some(of));
-        return suites.map(|member| start(member.old, member.target)).collect();
+        return suites
+            .map(|member| start(member.old, member.target))
+            .collect();
     }
     let units = plan.units.iter();
     let units = units.filter(|unit| unit.language == of && unit.kind.key() == key);
@@ -66,7 +77,11 @@ fn value(tool: &str, def: &TargetDef) -> Yaml {
         let python = def.executable.iter().map(|python| python.value.clone());
         let own = python.filter(|python| !python.contains(".venv/bin/python"));
         run.extend(own.flat_map(|python| [python, "-m".to_owned(), "pytest".to_owned()]));
-    } else if let Some(executable) = def.executable.as_ref().filter(|own| !found(&own.value, tool)) {
+    } else if let Some(executable) = def
+        .executable
+        .as_ref()
+        .filter(|own| !found(&own.value, tool))
+    {
         run.push(executable.value.clone());
     } else if !run.is_empty() && !run.iter().any(|word| word == "{args}") {
         run.push(tool.to_owned());
@@ -90,9 +105,8 @@ fn value(tool: &str, def: &TargetDef) -> Yaml {
 /// Whether fastgate finds the program without being told.
 fn found(executable: &str, tool: &str) -> bool {
     let (folder, name) = executable.rsplit_once('/').unwrap_or(("", executable));
-    let own = folder.is_empty()
-        || folder.ends_with("node_modules/.bin")
-        || folder.ends_with(".venv/bin");
+    let own =
+        folder.is_empty() || folder.ends_with("node_modules/.bin") || folder.ends_with(".venv/bin");
     own && name == tool
 }
 
@@ -103,7 +117,12 @@ fn pick(
     (of, key): (Language, &str),
     starts: &[Start<'_>],
 ) {
-    let count = |value: &Yaml| starts.iter().filter(|start| start.value.same(value)).count();
+    let count = |value: &Yaml| {
+        starts
+            .iter()
+            .filter(|start| start.value.same(value))
+            .count()
+    };
     let Some(best) = starts.iter().rev().max_by_key(|start| count(&start.value)) else {
         return;
     };

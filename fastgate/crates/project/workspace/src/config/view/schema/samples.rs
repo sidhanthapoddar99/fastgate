@@ -38,9 +38,8 @@ fn faults(file: File, node: &Node) -> Vec<String> {
     let validator = jsonschema::validator_for(super::of(file)).expect("a schema");
     let json = node.to_json();
     let faults = validator.iter_errors(&json);
-    let place = |fault: jsonschema::ValidationError<'_>| {
-        format!("{}: {fault}", fault.instance_path())
-    };
+    let place =
+        |fault: jsonschema::ValidationError<'_>| format!("{}: {fault}", fault.instance_path());
     faults.map(place).collect()
 }
 

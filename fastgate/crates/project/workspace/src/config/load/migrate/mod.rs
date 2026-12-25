@@ -10,7 +10,7 @@ pub(in crate::config) mod share;
 
 use renames::Rename;
 pub(crate) use renames::canonical_key;
-pub(in crate::config) use renames::{OLD_BUILDS_SWITCH, OLD_TABLES, RENAMES, older_names, parts};
+pub(in crate::config) use renames::{OLD_BUILDS_SWITCH, OLD_TABLES, RENAMES, parts};
 
 use super::{Found, LayerKind};
 use crate::config::tree::source::Source;

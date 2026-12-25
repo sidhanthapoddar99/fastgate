@@ -25,14 +25,15 @@ const NEVER: [&str; 8] = [
     "recipe",
 ];
 
-/// Settings that can stop a check, slow it down or put it behind another one, and never make it
-/// pass.
-const LIMITS: [&str; 6] = [
+/// Settings that can stop a check, slow it down, put it behind another one or make it run again,
+/// and never make it pass.
+const LIMITS: [&str; 7] = [
     "budget",
     "timeout",
     "parallel",
     "fail-fast",
     "after",
+    "reuse",
     "description",
 ];
 
@@ -60,11 +61,11 @@ const LANGUAGES: [&str; 4] = ["rust", "go", "python", "typescript"];
 
 /// What of the config one check uses: itself and each part that it runs.
 #[derive(Default)]
-struct Used<'a> {
-    targets: BTreeMap<&'a str, &'a Sourced<TargetDef>>,
-    boundaries: BTreeSet<String>,
-    blocks: BTreeSet<String>,
-    services: BTreeSet<String>,
+pub(super) struct Used<'a> {
+    pub(super) targets: BTreeMap<&'a str, &'a Sourced<TargetDef>>,
+    pub(super) boundaries: BTreeSet<String>,
+    pub(super) blocks: BTreeSet<String>,
+    pub(super) services: BTreeSet<String>,
 }
 
 impl Loaded {
@@ -99,6 +100,16 @@ impl Loaded {
                 of.is_none_or(is_target)
             });
         }
+        if self.config.checks.contains_key(target) {
+            // A check that reads what one of these makes has no result, so no pass of it may stand.
+            let recipes = self.project.recipe.iter();
+            let beside = recipes.filter(|(name, _)| !used.blocks.contains(*name));
+            let writes = beside.map(|(name, at)| {
+                let writes = at.value.writes.iter().map(|glob| glob.value.as_str());
+                (name.clone(), writes.collect())
+            });
+            all.insert("recipes-beside".to_owned(), Value::Object(writes.collect()));
+        }
         Some(serde_json::to_string(&all).expect("a map of values is a text"))
     }
 
@@ -115,9 +126,13 @@ impl Loaded {
             let texts = def.boundary.iter().chain(&def.reads).chain(&def.rewrites);
             found.extend(texts.map(|at| &at.source));
         }
-        for at in used.blocks.iter().filter_map(|name| project.recipe.get(name)) {
+        for at in used
+            .blocks
+            .iter()
+            .filter_map(|name| project.recipe.get(name))
+        {
             found.push(&at.source);
-            let texts = at.value.reads.iter().chain(&at.value.writes);
+            let texts = at.value.reads.iter().flatten().chain(&at.value.writes);
             found.extend(texts.map(|at| &at.source));
         }
         let boundaries = used.boundaries.iter();
@@ -136,7 +151,7 @@ impl Loaded {
     }
 
     /// Everything of the config that `target` uses, or `None` when there is no such check.
-    fn used(&self, target: &str) -> Option<Used<'_>> {
+    pub(super) fn used(&self, target: &str) -> Option<Used<'_>> {
         let project = &self.project;
         let mut used = Used::default();
         let mut open: Vec<&str> = vec![project.target.get_key_value(target)?.0];

@@ -43,7 +43,8 @@ impl<'p, 'c> Doctests<'p, 'c> {
     ) -> Option<Self> {
         // A call that cannot be stopped alone would take the cases with it.
         let apart = ctx.launcher.holds_apart();
-        if !apart || !planned.automatic_docs || filter.is_some() || settings.filter.is_some() {
+        let picks = settings.filter.is_some() || !settings.names.parts.is_empty();
+        if !apart || !planned.automatic_docs || filter.is_some() || picks {
             return None;
         }
         let packages = planned.doc_packages;

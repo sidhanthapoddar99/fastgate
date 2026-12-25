@@ -9,8 +9,6 @@
 // costs nothing that matters.
 
 pub mod build;
-#[cfg(feature = "schema")]
-pub mod catalogue;
 pub mod de;
 pub mod edit;
 pub mod form;
@@ -33,9 +31,9 @@ pub use build::recipes::{Block, Filled, Recipes, follows_scripts};
 pub use build::resolve::{Config, Log, RustBuilds};
 pub(crate) use build::runs::suite_owns_flag;
 pub use build::runs::{
-    DEFAULT_TIMEOUT, DataReaders, GoTest, PerFile, Reader, Requests, Run, RunKind, RustBuild,
-    RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite, SuiteTool,
-    WorkerDatabase,
+    DEFAULT_TIMEOUT, DataReaders, GoTest, Names, PerFile, Reader, Requests, Run, RunKind,
+    RustBuild, RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite,
+    SuiteTool, WorkerDatabase,
 };
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,
@@ -57,13 +55,13 @@ pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
     ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, LOCAL_FOLDER, Layer, LayerKind,
-    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, PROJECT_FILE, PROJECT_FOLDER,
-    check_updates, find, folder_is_home, in_project_folder, load, load_global, root_of, run_graph,
+    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, PROJECT_FOLDER, check_updates,
+    find, folder_is_home, in_project_folder, load, load_global, root_of, run_graph,
 };
 pub use tree::source::Source;
 pub use view::show;
 #[cfg(feature = "schema")]
-pub use view::{explain, schema};
+pub use view::{catalogue, explain, schema};
 
 mod fast_ignore;
 pub use fast_ignore::{FastIgnore, IgnoreDecision, Reopens};

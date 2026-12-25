@@ -5,10 +5,10 @@
 use super::spec::{Failure, Project, Spec};
 use crate::selection::missing;
 use clap::ArgMatches;
-use fastgate_base::config_files::PROJECT;
+use fastgate_base::config_files::{OLD_MAIN, PROJECT};
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_diag::{Diagnostic, codes::config::PROJECT_REQUIRED};
-use fastgate_workspace::config::{Find, PROJECT_FILE, PROJECT_FOLDER, find};
+use fastgate_workspace::config::{Find, PROJECT_FOLDER, find};
 use std::path::{Path, PathBuf};
 
 pub(super) fn require(spec: &Spec, sub: &ArgMatches) -> Result<(), Failure> {
@@ -18,14 +18,7 @@ pub(super) fn require(spec: &Spec, sub: &ArgMatches) -> Result<(), Failure> {
         Project::After(enter) => enter(sub)?,
         Project::Required | Project::When(_) => {}
     }
-    let args = super::leaf(sub);
-    let named = args
-        .try_get_one::<PathBuf>("config")
-        .ok()
-        .flatten()
-        .cloned()
-        .or_else(|| std::env::var_os(CONFIG_ENV).map(PathBuf::from));
-    let file = if let Some(path) = named {
+    let file = if let Some(path) = named(super::leaf(sub)) {
         beside(&std::path::absolute(path).map_err(missing)?)
     } else {
         let start = std::env::current_dir().map_err(missing)?;
@@ -47,12 +40,33 @@ pub(super) fn require(spec: &Spec, sub: &ArgMatches) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The config file that a flag or the environment names.
+fn named(args: &ArgMatches) -> Option<PathBuf> {
+    let flag = args.try_get_one::<PathBuf>("config").ok().flatten();
+    flag.cloned()
+        .or_else(|| std::env::var_os(CONFIG_ENV).map(PathBuf::from))
+}
+
+/// Whether `args`, the environment or this folder name a project with its config in `.fastgate/`.
+/// A folder without a project is none.
+pub(crate) fn is_in_new_form(args: &ArgMatches) -> bool {
+    let file = match named(args) {
+        Some(path) => std::path::absolute(path).ok().map(|path| beside(&path)),
+        None => {
+            let start = std::env::current_dir().ok();
+            let found = start.and_then(|start| find(&Find::Upward(start)).ok());
+            found.map(|(_, file)| file)
+        }
+    };
+    file.is_some_and(|file| file.ends_with(PROJECT) && file.is_file())
+}
+
 /// The main file of the project that the file `named` belongs to.
 fn beside(named: &Path) -> PathBuf {
     let folder = named.parent().unwrap_or(named);
     match folder.ends_with(PROJECT_FOLDER) {
         true => folder.with_file_name(PROJECT),
-        false => folder.join(PROJECT_FILE),
+        false => folder.join(OLD_MAIN),
     }
 }
 

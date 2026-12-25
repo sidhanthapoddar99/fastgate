@@ -7,7 +7,11 @@ fn examples() -> Vec<(String, String)> {
     let pages = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../plugins/fastgate/skills/fastgate/references");
     let mut pages = fs::read_dir(pages).unwrap().map(|page| page.unwrap());
-    let page = pages.find(|page| page.file_name().to_string_lossy().ends_with("_resources.md"));
+    let page = pages.find(|page| {
+        page.file_name()
+            .to_string_lossy()
+            .ends_with("_resources.md")
+    });
     let page = fs::read_to_string(page.expect("the page on resources").path()).unwrap();
     let blocks = page.split("```").skip(1).step_by(2);
     blocks

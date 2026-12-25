@@ -2,7 +2,14 @@
 //! run.
 
 mod after;
+mod hidden;
+mod names;
 mod request;
+mod unnamed;
+mod reuse;
+mod wrong_green;
+#[cfg(target_os = "linux")]
+mod wrong_green_settings;
 
 use crate::common::{Sample, commit, document};
 use serde_json::Value;
@@ -21,6 +28,8 @@ fn lock(name: &str) -> String {
 struct Project {
     sample: Sample,
     notes: PathBuf,
+    /// More variables for fastgate itself.
+    env: Vec<(&'static str, &'static str)>,
 }
 
 impl Project {
@@ -32,7 +41,11 @@ impl Project {
         let _ = std::fs::remove_file(root.join("fastgate.toml"));
         let notes = root.join(".git/notes");
         std::fs::create_dir(&notes).expect("a folder");
-        let project = Self { sample, notes };
+        let project = Self {
+            sample,
+            notes,
+            env: Vec::new(),
+        };
         project.write(".gitignore", "target\n");
         for (path, text) in files {
             project.write(path, text);
@@ -65,7 +78,11 @@ impl Project {
     /// The report of `words`, and the exit.
     fn ask(&self, words: &[&str]) -> (Value, i32) {
         let mut command = self.sample.kept_command();
-        let out = command.args(words).arg("--json").output();
+        let out = command
+            .envs(self.env.iter().copied())
+            .args(words)
+            .arg("--json")
+            .output();
         document(&out.expect("the binary runs"))
     }
 }

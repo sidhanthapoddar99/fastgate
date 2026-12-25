@@ -9,7 +9,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_lint::Job;
 use fastgate_run::session::{StepReport, run_redactor};
 use fastgate_workspace::config::{Loaded, Reuse};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the recipes behind some units did.
 #[derive(Default)]
@@ -17,8 +17,8 @@ pub(super) struct Made {
     pub(super) steps: Vec<StepReport>,
     /// The units that cannot run, because a recipe that they need failed.
     pub(super) blocked: Vec<UnitResult>,
-    /// What the recipes behind the others make.
-    pub(super) files: BTreeSet<String>,
+    /// What the recipes behind each of the others make.
+    pub(super) files: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Runs what the recipes behind `jobs` must make, and with `ahead` also those behind every other
@@ -68,9 +68,8 @@ pub(super) fn make(
         steps: made.steps,
         files: jobs
             .iter()
-            .filter_map(|job| made.files.get(&job.unit.name))
-            .flatten()
-            .cloned()
+            .filter_map(|job| made.files.get_key_value(&job.unit.name))
+            .map(|(name, files)| (name.clone(), files.iter().cloned().collect()))
             .collect(),
     })
 }

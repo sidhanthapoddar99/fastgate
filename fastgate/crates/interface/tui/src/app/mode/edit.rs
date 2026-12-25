@@ -46,7 +46,8 @@ pub(crate) enum Row {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Editor {
     pub(crate) entry: Entry,
-    /// The layer it writes, and that layer's file. `None`: it changes nothing, and `why` says why.
+    /// The layer it writes, and that layer's file for the setting. `None`: it changes nothing, and
+    /// `why` says why.
     pub(crate) layer: Option<(Layer, String)>,
     pub(crate) why: Option<String>,
     pub(crate) draft: Draft,
@@ -62,19 +63,10 @@ pub(crate) struct Editor {
 
 impl Editor {
     /// On a copy of `entry`, for `layer`'s file, or shown only with `why`.
-    /// The file a save writes: the one this layer's value is in, such as a boundary's settings
-    /// file that `fastgate.toml` points at, else the layer's own file.
-    pub(crate) fn saves_in(&self) -> Option<String> {
-        let (layer, own) = self.layer.as_ref()?;
-        let held = self.entry.at(*layer).filter(|h| !h.file.is_empty());
-        let file = held.map(|h| crate::catalogue::without_line(&h.file).to_owned());
-        Some(file.unwrap_or_else(|| own.clone()))
-    }
-
     pub(crate) fn new(entry: Entry, layer: Option<(Layer, String)>, why: Option<String>) -> Self {
         let draft = match (&layer, &entry.kind) {
             (None, _) | (_, Kind::Other) => Draft::Nothing,
-            (Some((at, _)), kind) => draft(kind, start(&entry, *at)),
+            (Some((at, _)), kind) => draft(kind, start(&entry, *at).as_ref()),
         };
         let typing = matches!(draft, Draft::Text { .. });
         let mut editor = Self {

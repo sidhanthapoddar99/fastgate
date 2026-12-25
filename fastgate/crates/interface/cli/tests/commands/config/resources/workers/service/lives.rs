@@ -46,11 +46,13 @@ fn a_killed_run_leaves_a_service_that_works_and_copies_that_the_next_run_ends() 
         let mut run = common::fixture::command_in(p.dir.path(), p.home.path(), runtime);
         // Its home is the one of the other runs, below `HOME`.
         run.env_remove("FASTGATE_HOME");
-        run.envs(env.iter().copied()).args(["run", "api.a"]);
+        // Its tests outlive it for a moment, so their marks lie apart from those of the next run.
+        run.envs(env.iter().copied()).env("MARKS", "-killed");
+        run.args(["run", "api.a"]);
         run.stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         let mut run = run.spawn().unwrap();
-        let busy = state.join("busy");
+        let busy = state.join("busy-killed");
         let until = Instant::now() + Duration::from_secs(60);
         while fs::read_dir(&busy).map_or(0, |files| files.count()) == 0 {
             assert!(
@@ -64,8 +66,6 @@ fn a_killed_run_leaves_a_service_that_works_and_copies_that_the_next_run_ends() 
         run.wait().unwrap();
         assert!(!copies(state).is_empty(), "the killed run left copies");
 
-        // The marks of its tests stay too, and they are not the service's.
-        fs::remove_dir_all(&busy).unwrap();
         fs::remove_file(&hold).unwrap();
         let (doc, out) = p.json(&["run", "api.b", "--json"], env);
         assert!(out.status.success(), "{doc:#} {}", stderr(&out));
@@ -73,6 +73,25 @@ fn a_killed_run_leaves_a_service_that_works_and_copies_that_the_next_run_ends() 
         assert_eq!(said(state, "start").len(), 1, "the same service");
         p.run(&["resources", "gc"], env);
         assert_eq!(said(state, "remove").len(), 1);
+    });
+}
+
+/// On a server that is full, no copy can be ended by itself. The server still can.
+#[test]
+fn a_service_ends_though_no_copy_of_it_can() {
+    fixture(|p, state, env| {
+        fs::write(state.join("full"), "").unwrap();
+        let (doc, out) = p.json(&["run", "api.a", "--json"], env);
+        assert_eq!(out.status.code(), Some(3), "{doc:#}");
+        assert!(!copies(state).is_empty());
+        let (gc, out) = p.json(&["resources", "gc", "--json"], env);
+        assert!(out.status.success(), "{gc:#}");
+        assert_eq!(said(state, "remove").len(), 1);
+        let (left, _) = p.json(&["resources", "status", "--json"], env);
+        assert_eq!(left["resources"], serde_json::json!([]), "{left:#}");
+        fs::remove_file(state.join("full")).unwrap();
+        let (doc, out) = p.json(&["run", "api.a", "--json"], env);
+        assert!(out.status.success(), "{doc:#}");
     });
 }
 

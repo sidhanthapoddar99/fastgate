@@ -61,7 +61,8 @@ pub struct Checks {
     pub parallel: Option<Sourced<bool>>,
     /// Stop after the first red test. Normal: `true`.
     pub fail_fast: Option<Sourced<bool>>,
-    /// Which earlier passes count: `true`, `whole` for whole checks only, or `false` for none.
+    /// Which earlier passes count: `true`, `whole` for whole checks only, or `false` for none. A
+    /// boundary or a check can have another value, but none reuses a pass after `false` here.
     /// Normal: `true`.
     pub reuse: Option<Sourced<Reuse>>,
     /// Words that go before every program of a check, a recipe and a service, such as
@@ -119,8 +120,9 @@ pub struct Gate {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Strict {
-    /// A changed file that no boundary has.
-    OutsideBoundaries,
+    /// A changed file that belongs to no boundary, of any kind but a document. It goes into a
+    /// boundary or into `.fastignore`.
+    UnownedCode,
 }
 
 /// A warning that `quiet` switches off.

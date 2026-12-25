@@ -9,7 +9,7 @@ services:
   top:
     depends-on: [lower]
     env: { SEED: '{project}/seed' }
-    run: [sh, -c, 'echo top one >> "$EVENTS/log"', start, '{project}/mig:/data:ro', --file=conf/a.conf]
+    run: [sh, -c, 'echo top one >> "$EVENTS/log"', start, '{project}/mig:/data:ro', --file=conf/a.conf, '{project}/tools/init.sh:/init.sh']
     cleanup: [sh, -c, 'true', late.txt]
     export: [SEED]
 "#;
@@ -25,22 +25,24 @@ custom:
     resources: [named.top]
 ";
 
-const FILES: [&str; 9] = [
-    "api/code",
-    "image/deep/word",
-    "tools/end.sh",
-    "seed/rows",
-    "mig/1.sql",
-    "mig.sql",
-    "conf/a.conf",
-    "conf/b.conf",
-    "late.txt",
+const FILES: [(&str, &str); 12] = [
+    ("api/code", ""),
+    ("image/deep/word", ""),
+    ("tools/end.sh", ". tools/end_part.sh\n"),
+    ("tools/end_part.sh", "true\n"),
+    ("tools/init.sh", "sh tools/init_part.sh\n"),
+    ("tools/init_part.sh", "true\n"),
+    ("seed/rows", ""),
+    ("mig/1.sql", ""),
+    ("mig.sql", ""),
+    ("conf/a.conf", ""),
+    ("conf/b.conf", ""),
+    ("late.txt", ""),
 ];
 
 #[test]
 fn what_a_line_of_a_service_names_brings_its_groups_back_and_starts_it_anew() {
-    let files = FILES.map(|file| (file, "true\n"));
-    project(CHECKS, &files, |p, state, env| {
+    project(CHECKS, &FILES, |p, state, env| {
         let root = p.dir.path();
         common::write(root, ".gitignore", "*.log\n");
         let services = SERVICES.replace("ROOT", state.to_str().unwrap());
@@ -58,7 +60,10 @@ fn what_a_line_of_a_service_names_brings_its_groups_back_and_starts_it_anew() {
             // A folder with all that Git does not ignore, also in the service below.
             ("image/deep/word", [1, 1, 1]),
             ("image/new", [1, 1, 1]),
+            // A script behind a script counts too, also of one that a container gets.
+            ("tools/end_part.sh", [1, 1, 1]),
             ("tools/end.sh", [1, 1, 1]),
+            ("tools/init_part.sh", [0, 1, 1]),
             // In `env`, before a colon, behind an equals sign, and in the line that ends it.
             ("seed/rows", [0, 1, 1]),
             ("mig/1.sql", [0, 1, 1]),
@@ -119,4 +124,35 @@ fn a_service_without_reads_is_told_whatever_its_commands_are() {
             assert!(named, "{lines}: {told:?}");
         }
     });
+}
+
+/// Then every file may be the one, unless the author said what the service opens.
+#[test]
+fn a_name_built_at_run_time_counts_every_file_only_without_reads() {
+    let script = "name=$(cat which).sh\nsh tools/$name\n";
+    for (reads, more) in [("", 1), ("    reads: []\n", 0)] {
+        let files = [
+            ("tools/start.sh", script),
+            ("tools/part.sh", ""),
+            ("which", "part\n"),
+            ("far", ""),
+        ];
+        project(CHECKS, &files, |p, state, env| {
+            let root = p.dir.path();
+            let service = "    env: { SEED: a }\n    run: [sh, tools/start.sh]\n    \
+                 cleanup: ['true']\n    export: [SEED]\n";
+            let services = format!("services:\n  top:\n{service}{reads}");
+            common::write(root, ".fastgate/resources/named.yaml", &services);
+            common::commit(root, "a script that builds a name");
+            let ask = || {
+                let (doc, out) = p.json(&["gate", "--json"], env);
+                assert!(out.status.success(), "{doc:#} {}", stderr(&out));
+                said(state, "test").len()
+            };
+            let all = p.json(&["gate", "--all", "--json"], env).0;
+            assert_eq!(said(state, "test").len(), 1, "{all:#}");
+            common::write(root, "far", "other\n");
+            assert_eq!(ask(), 1 + more, "`{reads}`");
+        });
+    }
 }

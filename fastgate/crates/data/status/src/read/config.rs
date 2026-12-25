@@ -65,27 +65,27 @@ fn config_view(
         )),
     }
     found.sort_by(|a, b| a.key.cmp(&b.key));
-    let rows = found
-        .into_iter()
-        .map(|row| ConfigRow {
-            value: match &row.value {
-                serde_json::Value::String(text) => text.clone(),
-                other => other.to_string(),
-            },
-            source: row.source.to_string(),
-            overrides: u32::try_from(row.overrides.len()).unwrap_or(u32::MAX),
-            key: row.key,
-        })
-        .collect();
     Read {
         view: Part::Read(ConfigView {
             root: loaded.root.clone(),
             file: loaded.file.clone(),
-            rows,
+            rows: found.into_iter().map(row_view).collect(),
             warnings,
             read_at_ms: now_ms,
         }),
         explicit_project: loaded.config.project_id.clone(),
+    }
+}
+
+fn row_view(row: show::Row) -> ConfigRow {
+    ConfigRow {
+        value: match &row.value {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        },
+        source: row.source.to_string(),
+        overrides: u32::try_from(row.overrides.len()).unwrap_or(u32::MAX),
+        key: row.key,
     }
 }
 
@@ -142,7 +142,7 @@ mod tests {
         write(root.path().join(".fastgate/fastgate.yaml"), "id: p\n");
         write(
             root.path().join(".fastgate/boundaries/all.yaml"),
-            "paths: [\"**\"]\ncustom: { t: { type: test, run: [\"true\"] } }\n",
+            "paths: [\"**\"]\nreuse: false\ncustom: { t: { type: test, run: [\"true\"] } }\n",
         );
         write(
             home.path().join("fastgate.yaml"),
@@ -161,6 +161,12 @@ mod tests {
             assert_eq!(named(key), 1, "{key}: {:?}", view.rows);
         }
         assert_eq!(named("general.check-updates"), 0);
+        // A check has the boundary's value as its own, with the place that says so.
+        let reuse = view.rows.iter().find(|row| row.key == "all.t.reuse");
+        let reuse = reuse.expect("the check's own row");
+        assert_eq!(reuse.value, "false");
+        let place = ".fastgate/boundaries/all.yaml:2:8";
+        assert!(reuse.source.ends_with(place), "{}", reuse.source);
     }
 
     #[test]

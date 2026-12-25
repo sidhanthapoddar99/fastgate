@@ -455,6 +455,14 @@ fn settings_that_do_not_load_show_their_keys_and_no_value() {
         "[boundary.api]\nenv = { API_TOKEN = 'TEST_ONLY_LOCAL' }\n\n[tyop]\nx = 1\n\n\
          [database.test.build-env]\nAPI_TOKEN = 'TEST_ONLY_BUILD'\n",
     );
+    put(
+        &source.home.join("fastgate.toml"),
+        "[reserve]\nmemory = '8GiB'\n",
+    );
+    put(
+        &source.home.join("languages/rust.yaml"),
+        "share-builds: false\n",
+    );
     put(&source.home.join("tui.toml"), "TEST_ONLY_BROKEN = = \n");
     let exported = export(
         &source,
@@ -475,6 +483,11 @@ fn settings_that_do_not_load_show_their_keys_and_no_value() {
         "{local}"
     );
     let manifest = manifest_of(&files);
+    // What an older fastgate read is in it too, because nothing loads until it is turned into YAML.
+    for file in ["fastgate.toml", "languages/rust.yaml"] {
+        let name = format!("settings/home/{file}.txt");
+        assert!(files.iter().any(|(n, _)| *n == name), "{name}: {manifest}");
+    }
     let left = manifest["left_out"].to_string();
     assert!(left.contains("settings/home/tui.toml"), "{manifest}");
 }

@@ -2,13 +2,13 @@
 //! variables and the files that fastgate can't see itself.
 
 use super::Leaf;
+use crate::config::form::yaml::{Field, Yaml};
 use crate::config::keys::reuse::Reuse;
 use crate::config::keys::target::{CacheInputs, Runner, Selection, TargetDef};
 use crate::config::migrate::form::braces;
 use crate::config::migrate::form::draft::Draft;
 use crate::config::migrate::form::note::NoteKind;
 use crate::config::migrate::form::plan::{Member, Planned};
-use crate::config::form::yaml::{Field, Yaml};
 use std::time::Duration;
 
 /// The values that hold when nobody writes them.
@@ -30,7 +30,11 @@ pub(super) fn write(
     for (key, old, list) in [
         ("reads", "reads", &def.reads),
         ("writes", "rewrites", &def.rewrites),
-        ("container-images", "container-images", &def.container_images),
+        (
+            "container-images",
+            "container-images",
+            &def.container_images,
+        ),
     ] {
         let list = draft.list(list);
         draft.put(&mut leaf.map, key, list, &at(old));
@@ -65,7 +69,8 @@ fn values(draft: &mut Draft<'_>, member: &Member<'_>, leaf: &mut Leaf) {
     leaf.values.insert("when", when.into());
     let limit = def.timeout.as_ref().map(|limit| limit.value.as_str());
     let budget = def.budget.as_ref().map(|budget| budget.value.clone());
-    let reports = !member.custom || def.per_file.is_some() || def.junit.as_ref().is_some_and(|j| j.value);
+    let reports =
+        !member.custom || def.per_file.is_some() || def.junit.as_ref().is_some_and(|j| j.value);
     // A command without a list of tests is one case, so the shorter of its two limits ends it.
     let limit = match budget.as_deref().filter(|_| !reports) {
         Some(budget) if time(budget) < time(limit.unwrap_or("60m")) => Some(budget),
@@ -74,26 +79,40 @@ fn values(draft: &mut Draft<'_>, member: &Member<'_>, leaf: &mut Leaf) {
     leaf.values.insert("limit", same(limit, "60m").into());
     if reports {
         let budget = budget.or_else(|| wide(draft, def.runner, "budget"));
-        leaf.values.insert("case-limit", same(budget.as_deref(), "30s").into());
+        leaf.values
+            .insert("case-limit", same(budget.as_deref(), "30s").into());
     }
     let parallel = def.parallel.as_ref().map(|on| on.value);
     if member.custom {
         if parallel.is_some_and(|on| on || names_threads(def)) {
-            draft.copy(&mut leaf.map, "parallel", &["target", member.old, "parallel"]);
+            draft.copy(
+                &mut leaf.map,
+                "parallel",
+                &["target", member.old, "parallel"],
+            );
         }
     } else {
         let wide = || wide(draft, def.runner, "parallel").map(|on| on != "false");
-        leaf.values.insert("parallel", parallel.or_else(wide).unwrap_or(true).into());
+        leaf.values
+            .insert("parallel", parallel.or_else(wide).unwrap_or(true).into());
     }
     leaf.values.insert("reuse", reuse(draft, member));
-    let wrap = def.wrap.as_ref().map(|wrap| wrap.value.clone()).unwrap_or_default();
+    let wrap = def
+        .wrap
+        .as_ref()
+        .map(|wrap| wrap.value.clone())
+        .unwrap_or_default();
     leaf.values.insert("wrap", Yaml::Words(wrap));
 }
 
 /// Whether the command says itself that it uses the threads that fastgate gives it. Then `true` is
 /// the normal value, else `false`.
 fn names_threads(def: &TargetDef) -> bool {
-    let words = def.command.iter().chain(&def.wrap).flat_map(|words| &words.value);
+    let words = def
+        .command
+        .iter()
+        .chain(&def.wrap)
+        .flat_map(|words| &words.value);
     let mut words = words.chain(def.env.values().map(|value| &value.value));
     words.any(|word| word.contains("FASTGATE_LEASE_THREADS"))
 }
@@ -104,7 +123,9 @@ fn when(draft: &Draft<'_>, member: &Member<'_>) -> Selection {
         let parts = target.value.parts.iter().flat_map(|parts| &parts.value);
         parts.into_iter().any(|part| part.value == member.old)
     });
-    parent.map_or(member.target.value.selection, |parent| parent.value.selection)
+    parent.map_or(member.target.value.selection, |parent| {
+        parent.value.selection
+    })
 }
 
 fn reuse(draft: &mut Draft<'_>, member: &Member<'_>) -> Yaml {
@@ -113,11 +134,18 @@ fn reuse(draft: &mut Draft<'_>, member: &Member<'_>) -> Yaml {
     let outside = external
         .flat_map(|external| &external.value.targets)
         .any(|target| target.value == member.old);
-    let bound = def.path_independent.as_ref().is_some_and(|free| !free.value);
+    let bound = def
+        .path_independent
+        .as_ref()
+        .is_some_and(|free| !free.value);
     if bound {
         let text = "goes: without it a pass of another folder would count, so this runs every time \
                     now (`reuse: false`). Delete that line when the folder changes nothing";
-        draft.note_at(NoteKind::Changed, &["target", member.old, "path-independent"], text);
+        draft.note_at(
+            NoteKind::Changed,
+            &["target", member.old, "path-independent"],
+            text,
+        );
     }
     if def.cache_inputs == CacheInputs::Never || outside || bound {
         return false.into();
@@ -170,12 +198,21 @@ fn gone(draft: &mut Draft<'_>, member: &Member<'_>) {
         ("tier", "goes, because `limit` is enough"),
         ("covered-by", used_nowhere),
         ("git-ignore", "goes: it did nothing since 0.8.0"),
-        ("follows", "goes: a check always follows the files of its boundary"),
+        (
+            "follows",
+            "goes: a check always follows the files of its boundary",
+        ),
         ("version", used_nowhere),
     ] {
         draft.note_at(NoteKind::Dropped, &["target", member.old, key], text);
     }
-    let reaches: Vec<_> = member.target.value.reaches.iter().map(|to| to.value.clone()).collect();
+    let reaches: Vec<_> = member
+        .target
+        .value
+        .reaches
+        .iter()
+        .map(|to| to.value.clone())
+        .collect();
     if !reaches.is_empty() {
         let text = format!(
             "goes: to run `{}` after a change here, name this boundary in its `uses`",

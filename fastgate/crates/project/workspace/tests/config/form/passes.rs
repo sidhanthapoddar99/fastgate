@@ -51,7 +51,7 @@ fn a_pass_counts_the_values_that_its_check_uses() {
         ),
         (
             api,
-            own("test:\n  unit: { after: [more] }\n  more: {}\n"),
+            own("test:\n  unit: { after: [more], reuse: whole }\n  more: {}\n"),
             false,
         ),
         (
@@ -59,6 +59,7 @@ fn a_pass_counts_the_values_that_its_check_uses() {
             own("test:\n  unit: { request: { PORT: port } }\n"),
             true,
         ),
+        (api, own("test:\n  unit: { except: [slow] }\n"), true),
         (api, own("env: { A: b }\n"), true),
         (api, own("reads: [notes.md]\n"), true),
         (

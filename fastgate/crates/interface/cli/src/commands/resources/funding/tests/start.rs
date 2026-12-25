@@ -3,12 +3,14 @@ use super::Budget;
 use crate::commands::db::workers::require_room;
 use fastgate_base::RunId;
 use fastgate_queue::history::{Measured, MeasuredRun, WorkloadHistory};
-use fastgate_queue::{Ended, Finished, Probe, Queue, Store};
+use fastgate_queue::launch::Interrupt;
+use fastgate_queue::{Ended, Finished, Lease, Probe, Queue, Store};
 use fastgate_schedule::schedule::{Reason, Verdict};
 use fastgate_schedule::{Ask, Class, Limits, Machine, Request, Wait};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded};
 use std::fs;
-use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 const GIB: u64 = 1 << 30;
 const FLOOR: u64 = 3 * GIB / 2;
@@ -48,7 +50,6 @@ impl Fixture {
         let loaded = fastgate_workspace::config::load(&options).unwrap();
         let store = Store::at(&root.join("queue")).unwrap();
         let mut queue = Queue::new(store, Limits::test_defaults());
-        queue.limits.starve_after = Duration::from_millis(50);
         queue.scopes = false;
         queue.cgroups.clear();
         queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
@@ -93,27 +94,51 @@ impl Fixture {
     }
 
     /// With `free` bytes above the floor of a machine with `total`: the memory the run waits for at
-    /// first, if it waits, and the memory it then starts with, or `None` when its time ends first.
+    /// first, if it waits, and the memory it starts with once it waits no more, or `None` when it
+    /// never starts on so little.
     fn offered(&mut self, total: u64, free: u64) -> (Option<u64>, Option<u64>) {
         self.queue.probe = Probe::Fixed(Machine::fixed(16, total, free + FLOOR));
-        let mut first = None;
-        let limit = Wait::Until(Instant::now() + Duration::from_millis(700));
-        let lease = self
-            .queue
-            .admit(self.sized().0, limit, &mut |verdict| match verdict {
-                Verdict::Waits {
-                    reason: Reason::Floor { need, .. },
-                    ..
-                } => first = first.or(Some(*need)),
-                other => panic!("{other:?}"),
-            });
-        let memory = lease.ok().map(|lease| {
-            let memory = lease.memory();
-            lease.release().unwrap();
-            memory
-        });
-        (first, memory)
+        match self.first_wait() {
+            Err(starts) => (None, Some(starts)),
+            // A run that may not wait is where one that waited stands at the end of its patience.
+            Ok(need) => {
+                let lease = self.queue.admit(self.sized().0, Wait::No, &mut |_| {}).ok();
+                (Some(need), lease.map(released))
+            }
+        }
     }
+
+    /// The memory that a run with time to spare waits for, or the memory that it starts with at
+    /// once. Its first wait ends it, so no answer depends on how fast this machine is.
+    fn first_wait(&self) -> Result<u64, u64> {
+        let (stop, mut need) = (Interrupt::manual(), None);
+        let spare = Wait::Until(Instant::now() + self.queue.limits.starve_after * 4);
+        let mut waits = |verdict: &Verdict| match verdict {
+            Verdict::Waits {
+                reason: Reason::Floor { need: floor, .. },
+                ..
+            } => {
+                need = need.or(Some(*floor));
+                stop.flag().store(true, Ordering::Relaxed);
+            }
+            other => panic!("{other:?}"),
+        };
+        let request = self.sized().0;
+        match self.queue.admit_observed(request, spare, &stop, &mut waits) {
+            Ok(lease) => {
+                assert_eq!(need, None, "it waited and started all the same");
+                Err(released(lease))
+            }
+            Err(end) => need.ok_or_else(|| panic!("{end}")),
+        }
+    }
+}
+
+/// Ends `lease`, and says how much memory it had.
+fn released(lease: Lease) -> u64 {
+    let memory = lease.memory();
+    lease.release().unwrap();
+    memory
 }
 
 /// A run that ended well and used `peak` bytes.
@@ -235,9 +260,9 @@ fn a_run_starts_with_one_case_and_funds_more_from_what_it_gets() {
     let all = (256 * GIB, 256 * GIB);
     let files = "runner='command'\nper-file={files=['*'],command=['true','{file}']}";
     // The machine keeps a quarter of its 16 threads free.
-    assert_eq!(cases(RUST, OWN, 1, all), (12, 23), "one for each thread");
-    assert_eq!(cases(files, OWN, 1, all), (12, 23));
-    assert_eq!(cases(files, OWN, 8, all), (7, 56), "half of the grant");
+    assert_eq!(cases(RUST, OWN, 1, all), (12, 24), "one for each thread");
+    assert_eq!(cases(files, OWN, 1, all), (12, 24));
+    assert_eq!(cases(files, OWN, 8, all), (7, 64), "half of the grant");
     let busy = |free| (64 * GIB, free * GIB);
     assert_eq!(
         cases(RUST, OWN, 1, busy(16)),

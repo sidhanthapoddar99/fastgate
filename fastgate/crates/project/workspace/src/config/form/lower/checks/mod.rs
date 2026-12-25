@@ -2,6 +2,7 @@
 //! run of a tool share it, so a tool never reads the same code twice.
 
 mod paths;
+mod settings;
 mod tools;
 mod wish;
 
@@ -9,11 +10,13 @@ use super::Model;
 use super::custom::rung;
 use super::groups::first;
 use super::lane::Lane;
-use super::out::{Out, place, placed};
+use super::out::{Out, placed};
 use crate::config::form::facts::Globs;
 use crate::config::form::keys::words::{Language, Text};
 use crate::config::keys::target::Runner;
-use wish::{Kind, Wish};
+pub(crate) use tools::named as known_tool;
+pub(crate) use wish::Kind;
+use wish::Wish;
 
 pub(crate) fn lower(model: &mut Model<'_>, lanes: &[Lane<'_>]) {
     let runs = asked(model, lanes);
@@ -67,9 +70,7 @@ fn asked<'a>(model: &mut Model<'_>, lanes: &'a [Lane<'a>]) -> Vec<Run<'a>> {
 /// so a type check of its own would do that twice.
 fn lint_of(run: &Run<'_>, runs: &[Run<'_>]) -> Option<usize> {
     let holds = |other: &Run<'_>| {
-        other.wish.kind == Kind::Lint
-            && run.wish.is_in_lint(&other.wish)
-            && run.is_part_of(other)
+        other.wish.kind == Kind::Lint && run.wish.is_in_lint(&other.wish) && run.is_part_of(other)
     };
     let types = run.wish.kind == Kind::Typecheck;
     types.then(|| runs.iter().position(holds)).flatten()
@@ -144,6 +145,12 @@ impl<'a> Run<'a> {
         self.wish.paths.extend(wish.paths);
         self.wish.packages.extend(wish.packages);
         self.wish.except.extend(wish.except);
+        let held = &mut self.wish.recipes;
+        for recipe in wish.recipes {
+            if held.iter().all(|known| known.value != recipe.value) {
+                held.push(recipe);
+            }
+        }
     }
 
     /// Whether `other` checks at least the same packages.
@@ -262,18 +269,3 @@ fn built(language: Language, kind: Kind) -> bool {
     }
 }
 
-/// A fault at an option that only Rust has.
-fn only_rust(model: &mut Model<'_>, wish: &Wish) {
-    if wish.language == Language::Rust {
-        return;
-    }
-    let first = wish.features.first();
-    let at = first.or(wish.platform.as_ref()).map(place);
-    let switch = wish.all_targets.as_ref().or(wish.no_deps.as_ref());
-    if let Some(at) = at.or(switch.map(place)) {
-        model.fault(
-            &at,
-            "only Rust has `platform`, `features`, `all-targets` and `no-deps`",
-        );
-    }
-}

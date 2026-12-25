@@ -3,10 +3,10 @@
 use super::super::NewForm;
 use super::super::paths::IGNORE;
 use super::old_files::committed;
-use super::{NewFile, State};
-use crate::config::load::MAIN_FILE;
-use crate::config::migrate::project::{existing, folder_for, refused};
+use super::{NewFile, State, refused};
+use crate::config::migrate::project::{existing, folder_for};
 use crate::config::migrate::{atomic_write, not_durable};
+use fastgate_base::config_files::PROJECT;
 use fastgate_base::fs::atomic::Written;
 use fastgate_diag::Diagnostic;
 use std::path::Path;
@@ -29,11 +29,11 @@ pub(super) fn states(root: &Path, form: &NewForm) -> Result<Vec<NewFile>, Vec<Di
             }
             Some(_) => {
                 let why = format!(
-                    "{} is there already and holds something else. Move it away, or delete it when \
-                     an earlier `fastgate config migrate --write` made it",
+                    "nothing was written: {} is there already and holds something else. Move it \
+                     away, or delete it when an earlier `fastgate config migrate --write` made it",
                     path.display()
                 );
-                faults.extend(refused(root, why));
+                faults.push(refused(path, why));
                 State::There
             }
         };
@@ -45,10 +45,11 @@ pub(super) fn states(root: &Path, form: &NewForm) -> Result<Vec<NewFile>, Vec<Di
     }
     for path in committed(root, &open).err().into_iter().flatten() {
         let why = format!(
-            "{} gets a new text, and Git does not hold the one it has. Commit it first",
+            "nothing was written: {} gets a new text, and Git does not hold the one it has. \
+             Commit it first",
             path.display()
         );
-        faults.extend(refused(root, why));
+        faults.push(refused(&path, why));
     }
     match faults.is_empty() {
         true => Ok(files),
@@ -59,9 +60,12 @@ pub(super) fn states(root: &Path, form: &NewForm) -> Result<Vec<NewFile>, Vec<Di
 /// Writes every file that is not there yet. The main file comes last, because it is what makes the
 /// new form count, and just before it the ones that take an old file's place.
 pub(super) fn write(root: &Path, files: &[NewFile]) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    let mut wanted: Vec<&NewFile> = files.iter().filter(|file| file.state != State::There).collect();
+    let mut wanted: Vec<&NewFile> = files
+        .iter()
+        .filter(|file| file.state != State::There)
+        .collect();
     wanted.sort_by_key(|file| {
-        let main = file.path == Path::new(MAIN_FILE);
+        let main = file.path == Path::new(PROJECT);
         (main, file.state == State::Replaces, &file.path)
     });
     let mut warnings = Vec::new();

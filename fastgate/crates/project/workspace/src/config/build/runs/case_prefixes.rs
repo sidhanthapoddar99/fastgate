@@ -26,7 +26,7 @@ pub(super) fn read(
     Vec::new()
 }
 
-fn module(path: &str) -> bool {
+pub(super) fn module(path: &str) -> bool {
     path.strip_suffix("::").is_some_and(|path| {
         path.split("::").all(|part| {
             let mut chars = part.chars();

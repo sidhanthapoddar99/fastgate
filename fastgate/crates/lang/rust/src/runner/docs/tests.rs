@@ -267,9 +267,16 @@ fn cargo_arguments_keep_the_exact_package_and_pass_literal_case_arguments() {
         targets: Default::default(),
         group: None,
     };
-    let several = command(&build, RunIgnored::Default, 1, &["a b".into(), "c".into()]);
+    let several = [&[][..], &["a b".into(), "c".into()]];
+    let several = command(&build, RunIgnored::Default, 1, several.into());
     assert_eq!(several[several.len() - 3..], ["--", "a b", "c"]);
-    let words = command(&build, RunIgnored::All, 4, &["--literal-case".into()]);
+    let more = ["--skip", "slow"].map(str::to_owned);
+    let words = command(
+        &build,
+        RunIgnored::All,
+        4,
+        (&more, &["--literal-case".into()]),
+    );
     assert_eq!(
         words,
         [
@@ -296,6 +303,8 @@ fn cargo_arguments_keep_the_exact_package_and_pass_literal_case_arguments() {
             "--format=pretty",
             "--test-threads=4",
             "--include-ignored",
+            "--skip",
+            "slow",
             "--",
             "--literal-case",
         ]

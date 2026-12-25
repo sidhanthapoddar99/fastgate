@@ -6,19 +6,20 @@ use super::super::layers::{Found, MachineRole, global_layer};
 use super::super::{Layer, LayerKind, lenient};
 use crate::config::de::{Sink, check_fields};
 use crate::config::form::files::Shelf;
-use crate::config::form::home::{FILE, wants_migration};
+use crate::config::form::home::wants_migration;
 use crate::config::form::keys::home::{Home, HomeRust};
 use crate::config::form::keys::words::Language;
-use crate::config::keys::global::GLOBAL_FILE;
+use crate::config::form::typed;
 use crate::config::tree::{Entry, Node, yaml_doc};
+use fastgate_base::config_files::{MAIN, OLD_MAIN};
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::path::{Path, PathBuf};
 
 /// The file of the settings in the home `folder`.
 pub(in crate::config::load) fn file(folder: &Path) -> PathBuf {
-    let new = folder.join(FILE);
+    let new = folder.join(MAIN);
     match super::reads_old() && !new.is_file() {
-        true => folder.join(GLOBAL_FILE),
+        true => folder.join(OLD_MAIN),
         false => new,
     }
 }
@@ -72,7 +73,7 @@ pub(in crate::config::load) fn read(
     found: &mut Found,
 ) -> HomeFiles {
     let mut home = HomeFiles::none();
-    let (file, old) = (folder.join(FILE), folder.join(GLOBAL_FILE));
+    let (file, old) = (folder.join(MAIN), folder.join(OLD_MAIN));
     let reserve_only = matches!(role, MachineRole::Reserve);
     // The file of a language counts in a home without a `fastgate.yaml` too.
     if !reserve_only && let Some(rust) = languages(folder, found) {
@@ -88,9 +89,12 @@ pub(in crate::config::load) fn read(
     let Some(mut tree) = file_tree(&file, found) else {
         return home;
     };
-    refuse(&mut tree, "", OF_A_PROJECT, FILE, found);
+    refuse(&mut tree, "", OF_A_PROJECT, MAIN, found);
     let mut tree = known::<Home>(tree, "", found);
     if let Some(checks) = tree.take(&["checks"]).filter(|_| !reserve_only) {
+        found
+            .faults
+            .extend(typed::bad_limits(&checks.node, "checks"));
         home.base.put(&["checks"], checks);
     }
     if reserve_only && let Some(table) = tree.table_mut() {
@@ -129,7 +133,7 @@ fn old_file(file: &Path, role: MachineRole, found: &mut Found) -> Vec<Layer> {
 
 fn leftover(file: &Path) -> Diagnostic {
     let why = format!(
-        "{} is not read any more, because `{FILE}` stands beside it. Delete it",
+        "{} is not read any more, because `{MAIN}` stands beside it. Delete it",
         file.display()
     );
     Diagnostic::warning(&codes::config::OLD_LAYOUT, why)
@@ -160,19 +164,38 @@ fn languages(folder: &Path, found: &mut Found) -> Option<Entry> {
                 .flat_map(|table| table.entries.keys().cloned())
                 .collect()
         };
+        let newer = newer_keys(language, &tree);
         let own = |key: &String| {
-            language == Language::Rust && matches!(key.as_str(), "target-dir" | "share-builds")
+            let here = language == Language::Rust;
+            (here && matches!(key.as_str(), "target-dir" | "share-builds")) || newer.contains(key)
         };
         let others: Vec<String> = keys(&tree).into_iter().filter(|key| !own(key)).collect();
         let others: Vec<&str> = others.iter().map(String::as_str).collect();
         refuse(&mut tree, "", &others, &name, found);
+        let key = format!("{}.{}", Shelf::Languages.name(), language.word());
+        let node = known::<HomeRust>(tree, &key, found);
         if language == Language::Rust {
-            let node = known::<HomeRust>(tree, "languages.rust", found);
             let key_source = node.source.clone();
             rust = Some(Entry { key_source, node });
         }
     }
     rust
+}
+
+/// The keys that no file of the language has in this version.
+fn newer_keys(language: Language, tree: &Node) -> Vec<String> {
+    let mut whole = Node::empty_table();
+    let entry = Entry {
+        key_source: tree.source.clone(),
+        node: tree.clone(),
+    };
+    whole.put(&[Shelf::Languages.name(), language.word()], entry);
+    let faults = typed::faults(&whole).into_iter();
+    let unknown = faults.filter(|fault| fault.code.id == codes::config::UNKNOWN_KEY.id);
+    let keys = unknown.filter_map(|fault| fault.location?.key);
+    let above = format!("{}.{}.", Shelf::Languages.name(), language.word());
+    let own = keys.filter_map(|key| key.strip_prefix(&above).map(str::to_owned));
+    own.filter(|key| !key.contains('.')).collect()
 }
 
 /// Takes out each key that belongs to a project, with a fault.

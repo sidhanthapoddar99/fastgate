@@ -14,7 +14,7 @@ mod review_cases;
 
 use super::rust_group::{calls, logged, recording};
 use crate::common::cargo::{generate_lockfile, write_workspace};
-use crate::common::{Sample, code, commit, document, stderr, stdout, target, write};
+use crate::common::{Sample, code, commit, document, machine_of, stderr, stdout, target, write};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -91,7 +91,9 @@ impl Checkout {
 
     fn command(&self, words: &[&str]) -> std::process::Command {
         let mut cmd = self.sample.kept_command();
+        // The config may lie below the sample's folder, and with it the machine that it names.
         cmd.current_dir(&self.dir)
+            .envs(machine_of(&self.dir))
             .env("PATH", &self.path)
             .arg("run")
             .args(words)

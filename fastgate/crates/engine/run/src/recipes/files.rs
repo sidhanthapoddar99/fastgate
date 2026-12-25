@@ -1,7 +1,7 @@
 //! The files that globs name below the project, and what is in them.
 
 use super::record::Files;
-use fastgate_base::fs::file::quiet_before;
+use fastgate_base::fs::file;
 use fastgate_base::hex;
 use fastgate_workspace::select::Pattern;
 use fastgate_workspace::select::chosen::{Chosen, taken};
@@ -43,20 +43,20 @@ pub(super) fn list(
     let Some(set) = Chosen::new(globs, "a recipe's files", &mut faults) else {
         return Err("a glob is not valid".into());
     };
-    let mut walk = Walk {
-        root,
-        set,
-        caches,
-        visited: 0,
-        above: Vec::new(),
-        found: BTreeSet::new(),
-    };
+    let mut walk = Walk::new(root, Some(set), caches);
     for start in taken(globs)
         .map(|glob| start(&glob.glob))
         .collect::<BTreeSet<_>>()
     {
         walk.enter(&start)?;
     }
+    Ok(walk.found)
+}
+
+/// The file `path`, or every file below that folder.
+pub(super) fn below(root: &Path, path: &str, caches: Caches) -> Result<BTreeSet<String>, String> {
+    let mut walk = Walk::new(root, None, caches);
+    walk.enter(path)?;
     Ok(walk.found)
 }
 
@@ -68,7 +68,8 @@ fn start(glob: &str) -> String {
 
 struct Walk<'a> {
     root: &'a Path,
-    set: Chosen,
+    /// The files that it takes, or every one.
+    set: Option<Chosen>,
     caches: Caches,
     visited: usize,
     /// The real folders on the way down, so a link that leads up ends the walk.
@@ -76,7 +77,18 @@ struct Walk<'a> {
     found: BTreeSet<String>,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    fn new(root: &'a Path, set: Option<Chosen>, caches: Caches) -> Self {
+        Self {
+            root,
+            set,
+            caches,
+            visited: 0,
+            above: Vec::new(),
+            found: BTreeSet::new(),
+        }
+    }
+
     fn enter(&mut self, path: &str) -> Result<(), String> {
         let full = self.root.join(path);
         let told = |why: std::io::Error| format!("`{path}` could not be read: {why}");
@@ -136,7 +148,7 @@ impl Walk<'_> {
     }
 
     fn add(&mut self, path: &str) {
-        if self.set.holds(path) {
+        if self.set.as_ref().is_none_or(|set| set.holds(path)) {
             self.found.insert(path.to_owned());
         }
     }
@@ -149,9 +161,9 @@ pub(super) fn look(
     prior: Option<&Files>,
 ) -> Result<Files, String> {
     let told = |path: &str, why: std::io::Error| format!("`{path}` could not be read: {why}");
-    let quiet = quiet_before(SystemTime::now());
+    let quiet = file::quiet_before(SystemTime::now());
     let mut hash = Sha256::new();
-    let mut steady = !cfg!(windows);
+    let mut steady = true;
     for path in files {
         let full = root.join(path);
         let meta = full.symlink_metadata().map_err(|why| told(path, why))?;
@@ -222,32 +234,18 @@ fn feed_content(hash: &mut Sha256, path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Adds what the file system says of a file, and gives the time of its last change of any kind.
-#[cfg(unix)]
+/// Adds what the file system says of a file, and gives the time of its last change of any kind. A
+/// system that keeps no such time says that the file changed just now.
 fn feed_state(hash: &mut Sha256, path: &str, meta: &std::fs::Metadata) -> (i64, i64) {
-    use std::os::unix::fs::MetadataExt;
-    feed(hash, path.as_bytes());
-    for number in [meta.ino(), meta.size(), u64::from(meta.mode())] {
-        hash.update(number.to_le_bytes());
-    }
-    for number in [
-        meta.mtime(),
-        meta.mtime_nsec(),
-        meta.ctime(),
-        meta.ctime_nsec(),
-    ] {
-        hash.update(number.to_le_bytes());
-    }
-    (meta.ctime(), meta.ctime_nsec()).max((meta.mtime(), meta.mtime_nsec()))
-}
-
-#[cfg(not(unix))]
-fn feed_state(hash: &mut Sha256, path: &str, meta: &std::fs::Metadata) -> (i64, i64) {
+    let (written, changed) = (file::modified(meta), file::changed(meta));
     feed(hash, path.as_bytes());
     hash.update(meta.len().to_le_bytes());
-    let written = meta.modified().ok();
-    hash.update(format!("{written:?}").as_bytes());
-    (i64::MAX, 0)
+    hash.update(file::attributes(meta).to_le_bytes());
+    for (seconds, rest) in [Some(written), changed].into_iter().flatten() {
+        hash.update(seconds.to_le_bytes());
+        hash.update(rest.to_le_bytes());
+    }
+    changed.map_or((i64::MAX, 0), |changed| changed.max(written))
 }
 
 /// The times and sizes of `paths` as the file system says them. Between two equal ones nobody

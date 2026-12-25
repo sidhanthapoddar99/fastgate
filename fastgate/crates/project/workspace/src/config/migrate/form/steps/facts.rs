@@ -1,22 +1,30 @@
 //! What one check does, said the same way for both forms, so that only a real difference shows.
 
 use super::compare::Change;
-use crate::config::Config;
-use crate::config::RunKind;
+use super::files::Tests;
+use super::packages;
 use crate::config::build::runs::Run;
 use crate::config::de::Sourced;
+use crate::config::form::facts::Facts as Tree;
 use crate::config::keys::project::ProjectFile;
 use crate::config::keys::target::TargetDef;
 use crate::config::load::Loaded;
 use crate::config::migrate::form::old::Before;
-use crate::config::migrate::form::plan::cover::{Globs, folder, inside, joined};
+use crate::config::migrate::form::plan::cover::folder;
+use crate::config::migrate::form::plan::role::{Role, role};
+use crate::config::{Config, RunKind};
 use fastgate_base::secret::{MASK, is_secret_name};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The settings in which the old check and the new one differ.
-pub(super) fn changes(before: &Before, old: &str, new: &Loaded, name: &str) -> Vec<Change> {
-    let one = Facts::of(&before.project, &before.config, old);
-    let other = Facts::of(&new.project, &new.config, name);
+pub(super) fn changes(
+    (before, tree): (&Before, &Tree<'_>),
+    old: &str,
+    new: &Loaded,
+    name: &str,
+) -> Vec<Change> {
+    let one = Facts::of((&before.project, &before.config), old, (before, tree));
+    let other = Facts::of((&new.project, &new.config), name, (before, tree));
     let (Some(mut one), Some(mut other)) = (one, other) else {
         return Vec::new();
     };
@@ -31,25 +39,73 @@ pub(super) fn changes(before: &Before, old: &str, new: &Loaded, name: &str) -> V
     out
 }
 
-struct Facts<'a> {
-    def: &'a TargetDef,
-    said: BTreeMap<&'static str, String>,
+/// The words for the tool without the packages, which one run may name for several checks.
+pub(super) fn flags(def: &TargetDef) -> BTreeSet<String> {
+    let words = def.args.iter().map(|word| word.value.clone());
+    words
+        .filter(|word| packages::named(word).is_none())
+        .collect()
 }
 
-impl<'a> Facts<'a> {
-    fn of(project: &'a ProjectFile, config: &Config, name: &str) -> Option<Self> {
+#[derive(Default)]
+struct Facts {
+    said: BTreeMap<&'static str, String>,
+    env: BTreeMap<String, String>,
+    /// Variables that come from the service of the tests, which only a run knows.
+    served: BTreeSet<String>,
+    tests: Tests,
+    packages: BTreeSet<String>,
+    /// Whether one run may do the work of several, as a tool does for several folders.
+    shared: bool,
+}
+
+impl Facts {
+    fn of(
+        side: (&ProjectFile, &Config),
+        name: &str,
+        (before, tree): (&Before, &Tree<'_>),
+    ) -> Option<Self> {
+        let (project, config) = side;
         let def = &project.target.get(name)?.value;
+        if let Some(parts) = &def.parts {
+            // One check for each folder: together they do what the old one did.
+            let parts = parts.value.iter();
+            let parts = parts.filter_map(|part| Self::of(side, &part.value, (before, tree)));
+            return parts.reduce(Self::and);
+        }
         let mut facts = Self {
-            def,
-            said: BTreeMap::new(),
+            packages: packages::of(def, tree),
+            shared: matches!(role(def), Role::Check(_)),
+            ..Self::default()
         };
         facts.put("tool", format!("{:?}", def.runner).to_lowercase());
-        facts.put("flags", words(&def.args));
-        facts.put("root", folder(def.root.as_ref().map_or("", |root| &root.value)));
+        facts.put(
+            "flags",
+            flags(def).into_iter().collect::<Vec<_>>().join(" "),
+        );
+        // The packages say it for Cargo, wherever it starts.
+        let root = def.root.as_ref().map_or("", |root| &root.value);
+        let root = if facts.packages.is_empty() {
+            folder(root)
+        } else {
+            String::new()
+        };
+        facts.put("root", root);
         if let Some(run) = config.runs.get(name) {
-            facts.tests();
+            facts.tests(def, before);
             facts.run(run);
+            facts.recipes(config, (name, run));
         }
+        let tables = def.database.iter();
+        let tables = tables.filter_map(|name| project.database.get(&name.value));
+        let tables = tables.flat_map(|table| table.value.env.keys().cloned());
+        let services = def.resources.iter().flatten();
+        let services = services.filter_map(|name| project.resource.get(&name.value));
+        let exports = services.flat_map(|found| &found.value.service);
+        let exports = exports.flat_map(|service| &service.export);
+        facts.served = tables
+            .chain(exports.map(|name| name.value.clone()))
+            .collect();
         Some(facts)
     }
 
@@ -57,85 +113,98 @@ impl<'a> Facts<'a> {
         self.said.insert(what, value);
     }
 
+    /// Both together, where each says what only it does.
+    fn and(mut self, other: Self) -> Self {
+        for (what, value) in other.said {
+            let own = self.said.entry(what).or_default();
+            if !own.split(" | ").any(|part| part == value) {
+                *own = format!("{own} | {value}");
+            }
+        }
+        self.env.extend(other.env);
+        self.tests.extend(other.tests);
+        self.packages.extend(other.packages);
+        self
+    }
+
+    /// The commands that run before it, under whatever names.
+    fn recipes(&mut self, config: &Config, (name, run): (&str, &Run)) {
+        let steps = run.needs.iter().filter_map(|name| config.steps.get(name));
+        let steps = steps.map(|step| step.argv.join(" "));
+        let blocks = config.recipes.needed([name]).into_iter();
+        let blocks = blocks.filter_map(|name| config.recipes.blocks.get(name));
+        // A brace of the text stands twice there, because one alone names a value.
+        let plain = |words: &Vec<String>| words.join(" ").replace("{{", "{").replace("}}", "}");
+        let blocks = blocks.flat_map(|block| block.run.iter().map(plain));
+        let commands: BTreeSet<String> = steps.chain(blocks).collect();
+        let commands: Vec<String> = commands.into_iter().collect();
+        self.put("recipes", commands.join("\n"));
+    }
+
     /// Which tests there are.
-    fn tests(&mut self) {
-        let def = self.def;
-        self.put("packages", words(&def.packages));
+    fn tests(&mut self, def: &TargetDef, before: &Before) {
+        self.tests = Tests::of(def, &before.paths);
         self.put("features", words(&def.features));
-        let names = def.case_prefixes.iter().flat_map(|names| names.value.clone());
-        let filter = def.filter.iter().map(|filter| filter.value.clone());
+        let names = def.case_prefixes.iter();
+        let names = names.flat_map(|names| names.value.clone());
+        let filter = def.filter.iter().chain(&def.only);
+        let filter = filter.map(|filter| filter.value.clone());
         self.put("only", names.chain(filter).collect::<Vec<_>>().join(" "));
         let ignored = def.run_ignored.map(|ignored| format!("{ignored:?}"));
         self.put("ignored", ignored.unwrap_or_default());
-        self.put("files", files(def).join(" "));
-        let each = def.per_file.iter().map(|each| &each.value.command);
-        let command = each.chain(&def.command).flat_map(|words| words.value.clone());
+        let command = def.command.iter().flat_map(|command| &command.value);
+        let command = command.cloned();
         self.put("run", command.collect::<Vec<_>>().join(" "));
     }
 
-    /// How they run.
     fn run(&mut self, run: &Run) {
         self.put("wrap", run.wrap.join(" "));
         // A command without a list of tests is one case, so the shorter of its two limits ends it.
         let whole = matches!(run.kind, RunKind::Command { junit: false, .. });
-        let limit = run.budget.filter(|case| whole && *case < run.timeout).unwrap_or(run.timeout);
-        self.put("limit", format!("{limit:?}"));
+        let limit = run.budget.filter(|case| whole && *case < run.timeout);
+        self.put("limit", format!("{:?}", limit.unwrap_or(run.timeout)));
         let case = run.budget.filter(|_| !whole);
-        self.put("case-limit", case.map(|limit| format!("{limit:?}")).unwrap_or_default());
+        let case = case.map(|limit| format!("{limit:?}"));
+        self.put("case-limit", case.unwrap_or_default());
         self.put("parallel", run.kind.parallel().to_string());
         // A value may hold a secret, so one with such a name is only compared by its presence.
-        let env = run.env.iter().chain(&run.resource_env).map(|(name, value)| {
-            let value = if is_secret_name(name) { MASK } else { value };
-            format!("{name}={value}")
-        });
-        self.put("env", env.collect::<Vec<_>>().join("\n"));
-    }
-
-    /// Takes out what only looks different: a list of files written another way, and the package of
-    /// a `Cargo.toml` that the old form named by its folder.
-    fn settle(&mut self, new: &mut Self, before: &Before) {
-        if self.said.get("files") != new.said.get("files") {
-            let tests = |def| tests_of(&files(def), &before.paths);
-            let (old, own) = (tests(self.def), tests(new.def));
-            self.put("files", old);
-            new.put("files", own);
-        }
-        // The old form named no package when it meant all of them, and the new one always names them.
-        let none = self.said.get("packages").is_some_and(String::is_empty);
-        if none && !new.def.packages.is_empty() {
-            let has = |name: &String| new.def.packages.iter().any(|package| package.value == *name);
-            let mut all = self.packages(before);
-            all.retain(|name| !has(name));
-            self.put("packages", "all".to_owned());
-            let rest = if all.is_empty() { "all".to_owned() } else { format!("all but {}", all.join(" ")) };
-            new.put("packages", rest);
-        }
-    }
-
-    /// The packages of the target's Cargo workspace, as the `Cargo.toml` files of the project say.
-    fn packages(&self, before: &Before) -> Vec<String> {
-        let manifest = self.def.manifest.as_ref().map_or("Cargo.toml", |manifest| &manifest.value);
-        let start = folder(manifest.rsplit_once('/').map_or("", |(folder, _)| folder));
-        let read = |path: &str| -> Option<toml::Table> {
-            std::fs::read_to_string(before.root.join(path)).ok()?.parse().ok()
-        };
-        let main = read(manifest).unwrap_or_default();
-        let workspace = main.get("workspace");
-        let files = before.paths.iter().filter(|path| {
-            let own = *path == manifest;
-            own || (workspace.is_some() && path.ends_with("/Cargo.toml") && inside(path, &start))
-        });
-        let mut names: Vec<String> = files
-            .filter_map(|path| {
-                let table = read(path)?;
-                // A folder with a workspace of its own is no part of this one.
-                let part = path == manifest || !table.contains_key("workspace");
-                let name = table.get("package")?.get("name")?.as_str()?.to_owned();
-                part.then_some(name)
+        let env = run.env.iter().chain(&run.resource_env);
+        self.env = env
+            .map(|(name, value)| {
+                let value = if is_secret_name(name) { MASK } else { value };
+                (name.clone(), value.to_owned())
             })
             .collect();
-        names.sort();
-        names
+    }
+
+    /// Takes out what only looks different, and says the rest.
+    fn settle(&mut self, new: &mut Self, before: &Before) {
+        for name in std::mem::take(&mut self.served) {
+            // The old table and the new service each fill it in when the tests run.
+            let value = match new.env.get(&name) {
+                Some(value) => value.clone(),
+                None if new.served.contains(&name) => continue,
+                None => "(from its database)".to_owned(),
+            };
+            self.env.insert(name, value);
+        }
+        for facts in [&mut *self, &mut *new] {
+            let env = facts
+                .env
+                .iter()
+                .map(|(name, value)| format!("{name}={value}"));
+            let env = env.collect::<Vec<_>>().join("\n");
+            facts.put("env", env);
+        }
+        let (old, own) = self.tests.said(&new.tests, &before.paths);
+        self.put("files", old);
+        new.put("files", own);
+        if !(self.shared && self.packages.is_subset(&new.packages)) {
+            for facts in [self, new] {
+                let names: Vec<_> = facts.packages.iter().cloned().collect();
+                facts.put("packages", names.join(" "));
+            }
+        }
     }
 }
 
@@ -143,36 +212,4 @@ fn words(list: &[Sourced<String>]) -> String {
     let mut words: Vec<_> = list.iter().map(|word| word.value.clone()).collect();
     words.sort();
     words.join(" ")
-}
-
-/// The test files of `globs` that the project has. The old form listed other files too, which the
-/// test tool then left out by their names. The list itself when the project has none of them,
-/// because a recipe makes them.
-fn tests_of(globs: &[String], paths: &[String]) -> String {
-    let chosen = Globs::new(globs.iter().map(String::as_str));
-    let is_test = |path: &&String| {
-        let name = path.rsplit('/').next().unwrap_or_default();
-        ["test", "spec"].iter().any(|word| name.contains(word))
-    };
-    let mut files: Vec<&str> =
-        paths.iter().filter(|path| chosen.holds(path)).filter(is_test).map(String::as_str).collect();
-    if files.is_empty() {
-        return globs.join(" ");
-    }
-    files.sort_unstable();
-    files.join(" ")
-}
-
-/// The test files from the main folder, wherever the tests start, those left out last.
-fn files(def: &TargetDef) -> Vec<String> {
-    let start = folder(def.cwd.as_ref().map_or("", |cwd| &cwd.value));
-    let mut files: Vec<String> = match &def.test_files {
-        Some(files) => {
-            let root = files.value.root.as_ref().map_or(start, |root| folder(root));
-            files.value.patterns.iter().map(|glob| joined(&root, glob)).collect()
-        }
-        None => def.paths.iter().map(|path| joined(&start, &path.value)).collect(),
-    };
-    files.sort_by_key(|glob| (glob.starts_with('!'), glob.clone()));
-    files
 }

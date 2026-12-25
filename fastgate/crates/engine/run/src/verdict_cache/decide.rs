@@ -732,11 +732,8 @@ impl<'a> Run<'a> {
         if self.always_runs(target) {
             return;
         }
-        for site in computed {
-            let cause = format!(
-                "{site} computes a program name, so inputs across the checkout count. Write the program's name as it is, or `reuse: false` if the program reads something outside the project."
-            );
-            self.warn_once(&fastgate_diag::codes::select::COMPUTED_PROGRAM, &cause);
+        for cause in computed {
+            self.warn_once(&fastgate_diag::codes::select::COMPUTED_PROGRAM, cause);
         }
     }
 

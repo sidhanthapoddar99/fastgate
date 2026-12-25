@@ -11,8 +11,6 @@ const AREA: &str = "paths = [\"area/**\"]\n\n\
     cache-inputs = \"declared\"\nthreads = 8\n\n\
     [target.lone]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"test $FASTGATE_LEASE_THREADS = 1\"]\n\
     cache-inputs = \"declared\"\nthreads = 1\n";
-/// Its service may have room for eight workers only.
-const SUITE: &str = "paths = [\"suite/**\"]\n\n[target.suite]\nrunner = \"pytest\"\nthreads = 8\n";
 
 fn project() -> Project {
     let area = ".fastgate/boundaries/area.toml";

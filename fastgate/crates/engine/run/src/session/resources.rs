@@ -11,7 +11,7 @@ mod prepare;
 mod proof;
 mod service;
 mod shared;
-pub use cleanup::recover_resource;
+pub use cleanup::{ends_with_its_service, forget_copy, recover_resource};
 pub use copies::copies_on;
 pub use fault::ResourceFault;
 pub(super) use fault::blocked;

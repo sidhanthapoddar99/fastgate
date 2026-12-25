@@ -138,8 +138,12 @@ fn gcc(cwd: &Path, words: &[&str]) {
     assert!(done.expect("gcc").success(), "gcc {words:?}");
 }
 
+/// What the linked program prints. The store writes the program in this process, and a child that
+/// another test starts during the write holds it open, so starting it could fail with "text file
+/// busy". `cp` writes the copy that runs here, and no other test's child can hold that one.
 fn printed(cwd: &Path) -> String {
-    let out = Command::new("./prog")
+    let out = Command::new("sh")
+        .args(["-c", "cp prog prog.run && exec ./prog.run"])
         .current_dir(cwd)
         .output()
         .expect("the program");

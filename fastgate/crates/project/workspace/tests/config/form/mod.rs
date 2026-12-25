@@ -1,17 +1,22 @@
 //! Projects in the form of `.fastgate/`: what their files say, and which checks come out.
 
 mod boundary;
+mod checks;
 #[cfg(feature = "schema")]
 mod explain;
-mod order;
-mod checks;
 mod groups;
+mod limits;
+mod order;
 mod passes;
+mod names;
+mod refusals;
 mod request;
 #[cfg(feature = "schema")]
 mod schemas;
 #[cfg(feature = "schema")]
 mod show;
+mod untold;
+mod whose;
 
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Loaded, load};
@@ -66,7 +71,8 @@ impl Project {
 
     /// The loaded project. The faults show when it does not load.
     fn loaded(&self) -> Loaded {
-        self.load().unwrap_or_else(|faults| panic!("{}", texts(&faults).join("\n")))
+        self.load()
+            .unwrap_or_else(|faults| panic!("{}", texts(&faults).join("\n")))
     }
 
     fn faults(&self) -> Vec<String> {
@@ -82,16 +88,18 @@ fn write(folder: &Path, files: &[(&str, &str)]) {
     }
 }
 
-/// Each fault as `<file>:<line>: <why>`, so a test sees that it stands at the right place.
+/// Each fault as `<file>:<line>: <why>` with its notes, so a test sees that it stands at the right
+/// place and what it says to do.
 fn texts(faults: &[Diagnostic]) -> Vec<String> {
-    let text = |fault: &Diagnostic| match &fault.location {
-        Some(at) => format!(
-            "{}:{}: {}",
-            at.file.display(),
-            at.line.unwrap_or_default(),
-            fault.cause
-        ),
-        None => fault.cause.clone(),
+    let text = |fault: &Diagnostic| {
+        let at = fault.location.as_ref().map_or(String::new(), |at| {
+            let line = at.line.unwrap_or_default();
+            format!("{}:{line}: ", at.file.display())
+        });
+        // The first fault also names the root, which says nothing about the fault.
+        let notes = fault.notes.iter().filter(|note| !note.starts_with("paths are relative"));
+        let notes: String = notes.map(|note| format!("; {note}")).collect();
+        format!("{at}{}{notes}", fault.cause)
     };
     faults.iter().map(text).collect()
 }

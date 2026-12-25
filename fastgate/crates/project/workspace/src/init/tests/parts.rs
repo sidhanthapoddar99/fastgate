@@ -73,7 +73,8 @@ fn each_tool_of_the_project_gives_its_check() {
                 ("Cargo.toml", "[package]\nname = 'x'\n"),
                 ("src/lib.rs", RUST_TEST),
             ][..],
-            &["rust.format", "rust.lint", "rust.typecheck", "rust.unit"][..],
+            // Clippy checks the types too, so a type check of its own would do that twice.
+            &["rust.format", "rust.lint", "rust.unit"][..],
         ),
         (
             &[

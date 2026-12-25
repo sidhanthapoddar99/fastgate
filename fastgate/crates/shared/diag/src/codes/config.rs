@@ -301,6 +301,8 @@ pub const ALL: &[&Code] = &[
     &OLD_LAYOUT,
     &LOCAL_CHANGES_GATE,
     &OLD_CONFIG,
+    &OLD_FILES,
+    &NOT_MIGRATED,
     &COMPILED_READ,
     &CTEST_READS,
     &PROGRAMS_RUN,
@@ -443,7 +445,7 @@ pub const UNOWNED_CODE: Code = Code {
     id: "FG2046",
     exit: ExitClass::Usage,
     title: "tracked code lies outside every boundary",
-    explain: "A warning. Git tracks a source file that no boundary's paths hold, so no boundary owns it. Add the missing path to `paths` of the boundary that owns this code. Add `unowned-code` to `quiet` in `.fastgate/fastgate.yaml` if this project leaves code outside its boundaries on purpose.",
+    explain: "A warning. Git tracks a source file that no boundary's paths hold, so no boundary owns it. Add the missing path to `paths` of the boundary that owns this code. Add `unowned-code` to `quiet` in `.fastgate/fastgate.yaml` if this project leaves code outside its boundaries on purpose. With `strict: [unowned-code]` it is an error: `fastgate gate` is red when a change has a file that no boundary has, of any kind but a document. Then put the file in a boundary or in `.fastignore`.",
     next: Some("fastgate config show"),
 };
 
@@ -576,6 +578,22 @@ pub const READS_PARTIAL: Code = Code {
     title: "the read audit is incomplete",
     explain: "`fastgate check --reads` could not watch every folder or verify every input key. A watch gap can hide reads. Files opened without a verified key appear separately because they may already count.",
     next: Some("fastgate check"),
+};
+
+pub const OLD_FILES: Code = Code {
+    id: "FG2066",
+    exit: ExitClass::Failed,
+    title: "config files of fastgate 0.8 are still there",
+    explain: "`fastgate config migrate --check` ends with exit 1 while a project still has files of the old form, `fastgate.toml` and the other `.toml` files in `.fastgate/`. Without the new files nothing else runs. Beside them the old ones do nothing, and `fastgate config migrate --remove-old` deletes them.",
+    next: Some("fastgate config migrate"),
+};
+
+pub const NOT_MIGRATED: Code = Code {
+    id: "FG2067",
+    exit: ExitClass::Usage,
+    title: "fastgate config migrate changed nothing",
+    explain: "The new config files are not written, or the old ones are not deleted, for the reason that the message names. A file that a person made is never written over. An old file goes only when Git holds it as it is, so commit it first. The old files also stay while the new ones do not load.",
+    next: Some("fastgate config migrate"),
 };
 
 pub const LOCAL_CHANGES_GATE: Code = Code {
