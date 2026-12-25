@@ -209,7 +209,6 @@ Every error code, its exit code and its title:
   FG4015  2  a `data-readers` entry names a file, a package or a test that is not there
   FG4016  2  a file or a program that `reads` names is not there
   FG4020  3  the plan must run every default target, and there is none
-  FG4021  3  an owner exception kept a check unit out of the plan
   FG4022  3  some test inputs could not be determined
   FG4023  2  two test targets run the same tests
   FG4024  2  a script chooses a program at run time

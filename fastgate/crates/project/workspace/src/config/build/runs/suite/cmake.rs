@@ -68,6 +68,8 @@ pub(super) fn tool(
         preset: (def.preset.as_ref()).map(|key| word(key, "a preset", faults)),
         build_type: (def.profile.as_ref()).map(|key| word(key, "a build type", faults)),
         configure: strings(&def.configure),
+        reads: strings(&def.configure_reads),
+        looks: strings(&def.configure_looks),
         share_compiles: def.share_compiles.as_ref().is_none_or(|share| share.value),
     })
 }

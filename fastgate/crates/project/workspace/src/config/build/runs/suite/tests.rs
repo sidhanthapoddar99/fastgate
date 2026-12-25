@@ -55,6 +55,8 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
         preset: None,
         build_type: None,
         configure: Vec::new(),
+        reads: Vec::new(),
+        looks: Vec::new(),
         share_compiles: true,
     };
     let dotnet = SuiteTool::Dotnet {
@@ -149,6 +151,8 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
             preset: Some("ci".into()),
             build_type: Some("Release".into()),
             configure: words(&["-DTOKEN=x"]),
+            reads: Vec::new(),
+            looks: Vec::new(),
             share_compiles: false,
         }
     );

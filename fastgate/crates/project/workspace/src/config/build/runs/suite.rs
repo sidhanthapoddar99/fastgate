@@ -239,6 +239,12 @@ pub enum SuiteTool {
         build_type: Option<String>,
         /// Words added to the configure call.
         configure: Vec<String>,
+        /// Globs of the files that a program reads while the project is configured.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        reads: Vec<String>,
+        /// The paths where such a program only looks whether something is there.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        looks: Vec<String>,
         /// Whether the project's worktrees share compiled files through fastgate's store.
         share_compiles: bool,
     },

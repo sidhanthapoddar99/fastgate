@@ -7,6 +7,7 @@ mod beside;
 mod checkout;
 mod forgotten;
 mod hidden;
+mod left_out;
 mod languages;
 mod made;
 mod moved;
