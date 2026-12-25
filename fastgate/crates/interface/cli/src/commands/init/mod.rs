@@ -141,17 +141,58 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     let (diagnostics, mut hints) = check::findings(&loaded, unflushed, tree, &files);
     let tests = default_targets(loaded.compiled.model()).next().is_some();
     hints.extend((!tests).then(|| NO_TESTS.to_owned()));
-    Ok(with_folder(outcome, kept, &folder)
+    let mut out = with_folder(outcome, kept, &folder)
         .text(summary(&found, (shown, &folder), &diagnostics, &hints))
         .field("path", shown)
         .field("hints", hints)
         .diagnostics(diagnostics)
-        .next(format!("git add {PROJECT_FOLDER}"))
-        .next(if tests {
-            "fastgate run"
+        .next(format!("git add {PROJECT_FOLDER}"));
+    for cmd in missing_cargo_locks(&root, &found) {
+        out = out.next(cmd);
+    }
+    Ok(out.next(if tests {
+        "fastgate run"
+    } else {
+        "fastgate gate --all"
+    }))
+}
+
+/// Returns `cargo generate-lockfile` commands for Rust workspaces discovered by `init` that lack a
+/// `Cargo.lock` in their folder or any ancestor up to `root`.
+fn missing_cargo_locks(root: &Path, found: &init::Found) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut cmds = Vec::new();
+    for part in &found.parts {
+        if part.language != fastgate_workspace::config::CodeLanguage::Rust {
+            continue;
+        }
+        let dir = part.at();
+        if has_cargo_lock(root, dir) || !seen.insert(part.source.as_str()) {
+            continue;
+        }
+        if dir.is_empty() {
+            cmds.push("cargo generate-lockfile".to_owned());
         } else {
-            "fastgate gate --all"
-        }))
+            cmds.push(format!("cargo generate-lockfile --manifest-path {}", part.source));
+        }
+    }
+    cmds
+}
+
+fn has_cargo_lock(root: &Path, rel_dir: &str) -> bool {
+    let mut cur = if rel_dir.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(rel_dir)
+    };
+    loop {
+        if cur.join("Cargo.lock").is_file() {
+            return true;
+        }
+        if cur == root || !cur.pop() {
+            return false;
+        }
+    }
 }
 
 /// Refuses a folder whose `.fastgate/` is fastgate's own home, where no boundary can have a file.

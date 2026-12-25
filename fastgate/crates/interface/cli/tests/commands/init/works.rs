@@ -133,6 +133,41 @@ fn a_project_without_a_test_is_told_what_to_run_first() {
     );
 }
 
+/// A fresh Rust project without `Cargo.lock` is told to generate it before running fastgate.
+#[test]
+fn a_rust_project_without_cargo_lock_is_told_to_generate_it() {
+    let sample = fresh();
+    let root = sample.dir.path();
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    write(root, "Cargo.toml", manifest);
+    write(
+        root,
+        "src/lib.rs",
+        "#[test]\nfn it_works() { assert_eq!(2 + 2, 4); }\n",
+    );
+    commit(root, "a new rust project without Cargo.lock");
+    let (doc, out) = sample.json(&["init"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let next: Vec<&str> = doc["next"]
+        .as_array()
+        .expect("next")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let lock_step = next
+        .iter()
+        .position(|step| *step == "cargo generate-lockfile")
+        .unwrap_or_else(|| panic!("expected cargo generate-lockfile in next: {next:?}"));
+    let run = next
+        .iter()
+        .position(|step| *step == "fastgate run")
+        .unwrap_or_else(|| panic!("expected fastgate run in next: {next:?}"));
+    assert!(
+        lock_step < run,
+        "generate-lockfile must come before run: {next:?}"
+    );
+}
+
 #[test]
 fn a_go_project_works_at_once() {
     let sample = go_seed::sample();
