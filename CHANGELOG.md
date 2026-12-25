@@ -27,7 +27,6 @@ Changed
 
 Fixed
 
-- **Recipes and services start on systems that export a shell function,** such as Fedora and Red Hat, whose shells export `which` for everybody. Every recipe ended there with "a tool environment key cannot be carried into the launcher".
 - **A line with `!` in the `paths` of a boundary could stop the gate with exit 3** (`FG4021`), when the file that it takes out belongs to another boundary. Now the checks of that other boundary run, and no error comes.
 - `fastgate why` says when a check has no `reads` instead of claiming `reuse: false`.
 - `fastgate check` warns (`FG6024`) for a missing path-based service program when no earlier `run` step or recipe builds it.
