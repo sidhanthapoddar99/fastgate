@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-impl Resolver {
+impl Resolver<'_> {
     /// The value that wins one setting, by the rule `config explain` shows.
     fn winner(&self, named_path: Option<&[&str]>, wide_paths: &[&[&str]]) -> Option<&Node> {
         self.resolve(&Spec {
@@ -138,11 +138,13 @@ impl Resolver {
 
     /// Every entry under `[rust.test.profile.package]`, lowest layer first.
     fn profile_packages(&self) -> impl Iterator<Item = (&LayerKind, &String, &Entry)> {
-        self.layers.iter().flat_map(|(kind, tree)| {
-            tree.at(&["rust", "test", "profile", "package"])
-                .and_then(Node::table)
-                .into_iter()
-                .flat_map(move |table| table.entries.iter().map(move |(n, e)| (kind, n, e)))
+        self.layers.iter().flat_map(|(kind, trees)| {
+            trees.iter().flat_map(move |tree| {
+                tree.at(&["rust", "test", "profile", "package"])
+                    .and_then(Node::table)
+                    .into_iter()
+                    .flat_map(move |table| table.entries.iter().map(move |(n, e)| (kind, n, e)))
+            })
         })
     }
 

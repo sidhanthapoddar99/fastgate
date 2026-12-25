@@ -219,19 +219,14 @@ fn usual_parallel(def: &TargetDef) -> bool {
     def.runner != Runner::Command || def.per_file.is_some() || def.names_its_threads()
 }
 
-/// Builds a target's [`EffectiveSettings`] and the winning [`Place`] of each applicable setting.
-pub(super) fn resolve_target(
-    resolver: &Resolver,
-    name: &str,
-    def: &TargetDef,
-    run: &Run,
-) -> (EffectiveSettings, BTreeMap<String, Place>) {
+/// Builds a target's [`EffectiveSettings`].
+pub(super) fn resolve_target(def: &TargetDef, run: &Run) -> EffectiveSettings {
     let build = match &run.kind {
         RunKind::Rust(rust) => rust.build.settings.clone(),
         _ => BuildSettings::default(),
     };
     let parallel = Some(run.kind.parallel()).filter(|parallel| *parallel != usual_parallel(def));
-    let settings = EffectiveSettings {
+    EffectiveSettings {
         schema: SETTINGS_SCHEMA,
         build,
         run: RunSettings {
@@ -239,13 +234,27 @@ pub(super) fn resolve_target(
             parallel,
             timeout_ms: duration_ms(run.timeout),
         },
-    };
-    let sources = collect_sources(resolver, name, def);
-    (settings, sources)
+    }
+}
+
+/// Builds winning setting places for every run target, computed on demand for run reports.
+pub(crate) fn collect_all_sources(
+    layers: &[crate::config::load::Layer],
+    project: &crate::config::keys::project::ProjectFile,
+    runs: &BTreeMap<String, Run>,
+) -> BTreeMap<String, BTreeMap<String, Place>> {
+    let resolver = Resolver::new(layers);
+    let mut out = BTreeMap::new();
+    for name in runs.keys() {
+        if let Some(target) = project.target.get(name) {
+            out.insert(name.clone(), collect_sources(&resolver, name, &target.value));
+        }
+    }
+    out
 }
 
 /// The winning place of each setting a run's report names. The parts runner has none.
-fn collect_sources(resolver: &Resolver, name: &str, def: &TargetDef) -> BTreeMap<String, Place> {
+fn collect_sources(resolver: &Resolver<'_>, name: &str, def: &TargetDef) -> BTreeMap<String, Place> {
     let mut sources = BTreeMap::new();
     if def.runner == Runner::Parts {
         return sources;
@@ -328,7 +337,7 @@ pub(in crate::config) fn reports_cases(def: &TargetDef) -> bool {
 /// How `setting`, spelled `key`, resolves for one target. `config explain` and a run's report both
 /// ask here, so they never differ. Whether the target reads the setting is the caller's question.
 pub(in crate::config) fn trail(
-    resolver: &Resolver,
+    resolver: &Resolver<'_>,
     target: &str,
     def: &TargetDef,
     setting: TargetSetting,

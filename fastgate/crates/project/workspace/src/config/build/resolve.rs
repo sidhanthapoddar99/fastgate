@@ -187,13 +187,13 @@ fn share_manifests(runs: &mut BTreeMap<String, Run>) {
 /// Per-target winning setting places, kept on `Loaded` beside `Config` for `run --json`.
 pub type SettingSources = BTreeMap<String, BTreeMap<String, Place>>;
 
-/// Builds the config and its per-target winning setting places, or every fault found on the way.
+/// Builds the config, or every fault found on the way.
 pub fn resolve(
     file: &ProjectFile,
     layers: &[Layer],
     root: &Path,
     home: Option<&Path>,
-) -> Result<(Config, SettingSources), Vec<Diagnostic>> {
+) -> Result<Config, Vec<Diagnostic>> {
     let mut faults = Vec::new();
     let paths = Paths::new(root, home, file, &mut faults);
     let resolver = Resolver::new(layers);
@@ -218,7 +218,6 @@ pub fn resolve(
     }
     boundaries(file, &mut model, &mut faults);
     let mut runs = BTreeMap::new();
-    let mut setting_sources = BTreeMap::new();
     let mut checks = BTreeMap::new();
     let strip_session_env: Vec<_> = file
         .cache
@@ -278,9 +277,7 @@ pub fn resolve(
                     (target.value.runner, &mut run),
                 );
                 super::resources::pytest_batch(file, &target.value, &mut run, &mut faults);
-                let (effective, sources) = resolve_target(&resolver, name, &target.value, &run);
-                run.settings = effective;
-                setting_sources.insert(name.clone(), sources);
+                run.settings = resolve_target(&target.value, &run);
                 runs.insert(name.clone(), run);
             }
         }
@@ -311,41 +308,38 @@ pub fn resolve(
     if !faults.is_empty() {
         return Err(faults);
     }
-    Ok((
-        Config {
-            project_id: file.general.id.as_ref().map(|s| s.value.clone()),
-            show_insights: resolver.show_insights(),
-            strip_session_env,
-            reuse: file.cache.reuse.value,
-            keeps_tsc: resolver.typescript_keeps_tsc(),
-            strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
-            pass_env,
-            tier: default_tier,
-            budget,
-            fail_fast: resolver.fail_fast(),
-            log,
-            gate_without,
-            gate_empty,
-            gate_without_paths,
-            merge: Merge::of(&file.merge),
-            vulnerabilities,
-            model: model.into(),
-            fresh_results,
-            graph: RunGraph::compile(&runs, &after),
-            runs,
-            checks,
-            steps,
-            open_secrets: super::resources::open_secrets(file),
-            recipes,
-            external: paths.external,
-            rust: RustBuilds {
-                build_once: resolver.rust_build_once(),
-                one_target: resolver.rust_one_target(),
-                share_builds: resolver.rust_share_builds(),
-            },
+    Ok(Config {
+        project_id: file.general.id.as_ref().map(|s| s.value.clone()),
+        show_insights: resolver.show_insights(),
+        strip_session_env,
+        reuse: file.cache.reuse.value,
+        keeps_tsc: resolver.typescript_keeps_tsc(),
+        strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
+        pass_env,
+        tier: default_tier,
+        budget,
+        fail_fast: resolver.fail_fast(),
+        log,
+        gate_without,
+        gate_empty,
+        gate_without_paths,
+        merge: Merge::of(&file.merge),
+        vulnerabilities,
+        model: model.into(),
+        fresh_results,
+        graph: RunGraph::compile(&runs, &after),
+        runs,
+        checks,
+        steps,
+        open_secrets: super::resources::open_secrets(file),
+        recipes,
+        external: paths.external,
+        rust: RustBuilds {
+            build_once: resolver.rust_build_once(),
+            one_target: resolver.rust_one_target(),
+            share_builds: resolver.rust_share_builds(),
         },
-        setting_sources,
-    ))
+    })
 }
 
 /// Says for each target what its steps and resources are made from, inside the checkout.
@@ -378,7 +372,7 @@ fn parts_of(runs: &BTreeMap<String, Run>) -> BTreeMap<String, Vec<String>> {
 
 fn apply_joined_run(
     name: &str,
-    resolver: &Resolver,
+    resolver: &Resolver<'_>,
     test_profile: &crate::config::TestProfile,
     strict_profile_packages: &BTreeMap<String, crate::config::Source>,
     (runner, run): (Runner, &mut Run),

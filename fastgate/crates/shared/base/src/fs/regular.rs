@@ -20,6 +20,10 @@ pub enum Refused {
 
 /// Opens `path` when it is a regular file. `None` means nothing is there.
 pub fn open(path: &Path) -> Result<Option<File>, Refused> {
+    Ok(open_with_len(path)?.map(|(file, _)| file))
+}
+
+fn open_with_len(path: &Path) -> Result<Option<(File, u64)>, Refused> {
     let file = match open_no_follow(path) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -30,7 +34,7 @@ pub fn open(path: &Path) -> Result<Option<File>, Refused> {
     if meta.is_symlink() {
         Err(Refused::NotRegular("a symbolic link"))
     } else if meta.is_file() {
-        Ok(Some(file))
+        Ok(Some((file, meta.len())))
     } else if meta.is_dir() {
         Err(Refused::NotRegular("a folder"))
     } else {
@@ -53,15 +57,23 @@ pub fn open_unfollowed(path: &Path) -> Result<Option<File>, Refused> {
 /// The bytes of the regular file at `path`, at most `max` of them; a longer file is
 /// [`Refused::TooLong`]. `None` means nothing is there.
 pub fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>, Refused> {
-    let Some(file) = open(path)? else {
+    let Some((file, len)) = open_with_len(path)? else {
         return Ok(None);
     };
-    read_from(file, max).map(Some)
+    if len > max as u64 {
+        return Err(Refused::TooLong);
+    }
+    let cap = usize::try_from(len).unwrap_or(max).min(max).saturating_add(1);
+    read_from_sized(file, max, cap).map(Some)
 }
 
 /// At most `max` bytes from `file`; a longer file is [`Refused::TooLong`].
 pub fn read_from(file: impl Read, max: usize) -> Result<Vec<u8>, Refused> {
-    let mut bytes = Vec::new();
+    read_from_sized(file, max, 0)
+}
+
+fn read_from_sized(file: impl Read, max: usize, capacity: usize) -> Result<Vec<u8>, Refused> {
+    let mut bytes = Vec::with_capacity(capacity);
     file.take((max as u64).saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(Refused::Failed)?;

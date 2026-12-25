@@ -100,8 +100,10 @@ impl Over {
 
     /// Puts every value over the merged files.
     pub(crate) fn put(&mut self, tree: &mut Node) {
-        for level in &mut self.named {
-            let level = std::mem::replace(level, Node::empty_table());
+        for level in &self.named {
+            if level.is_empty_table() {
+                continue;
+            }
             let mut own = level.clone();
             own.source = tree.source.clone();
             self.faults.extend(typed::faults(&own));

@@ -170,7 +170,7 @@ impl Plan<'_> {
             shadow: &verdicts.shadow,
             explain_cache: work.explain_cache,
             runs: &loaded.config.runs,
-            setting_sources: &loaded.setting_sources,
+            setting_sources: loaded.setting_sources(),
             lease,
             reserve: &loaded.reserve.effective,
             set_overrides: &set_overrides,

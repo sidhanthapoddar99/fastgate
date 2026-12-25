@@ -180,6 +180,15 @@ impl Repo {
         }
     }
 
+    /// As [`Self::first_candidates`], for the whole checkout, with paths relative to `self.top`.
+    pub fn first_checkout_candidates(&self) -> fastgate_diag::Result<Option<Vec<String>>> {
+        let Some(names) = self.listing()?.names() else {
+            return Ok(None);
+        };
+        let own = |path: &String| !own_output::is_at(&self.top, path);
+        Ok(Some(names.into_iter().filter(own).collect()))
+    }
+
     /// The files under the project root that Git tracks, relative to it and sorted, from the same
     /// one listing as [`Repo::first_candidates`]. A reader beside another reader of the checkout
     /// takes this, so Git is asked once whichever of them comes first. [`Repo::tracked`] reads the

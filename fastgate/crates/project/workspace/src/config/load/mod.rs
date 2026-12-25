@@ -188,8 +188,9 @@ pub struct Loaded {
     /// Machine defaults plus any reserve supplied by this invocation.
     pub reserve: crate::config::build::reserve::AdmissionReserve,
     pub config: Config,
-    /// Winning setting places per target, beside `Run.settings`, for `run --json`. Never hashed.
-    pub setting_sources: BTreeMap<String, BTreeMap<String, Place>>,
+    /// Winning setting places per target, beside `Run.settings`, for `run --json`. Computed on
+    /// demand and never hashed.
+    setting_sources: OnceLock<BTreeMap<String, BTreeMap<String, Place>>>,
     /// `config.model` validated and compiled, once: every glob built and every name checked.
     pub compiled: crate::select::Compiled,
     pub warnings: Vec<Diagnostic>,
@@ -246,13 +247,24 @@ impl Loaded {
         self.config.show_insights
     }
 
+    /// Winning setting places per target, beside `Run.settings`, for `run --json`.
+    pub fn setting_sources(&self) -> &BTreeMap<String, BTreeMap<String, Place>> {
+        self.setting_sources.get_or_init(|| {
+            crate::config::build::settings::collect_all_sources(
+                &self.layers,
+                &self.project,
+                &self.config.runs,
+            )
+        })
+    }
+
     /// Effective settings and winning places for `target`, for `run --json`.
     pub fn target_settings_report(&self, target: &str) -> Option<TargetSettingsReport> {
         let run = self.config.runs.get(target)?;
         Some(TargetSettingsReport {
             settings: run.settings.clone(),
             sources: self
-                .setting_sources
+                .setting_sources()
                 .get(target)
                 .cloned()
                 .unwrap_or_default(),
@@ -512,10 +524,11 @@ fn load_found(
     }
     // Only the move to the new form still reads these words, so no check may refuse them.
     let set_aside = found.old_form.then(|| databases::take(&mut layers));
-    let sources = made.sources.clone();
+    let mut made = made;
+    let sources = made.sources.take();
     let in_folder = !folder_globs.is_empty() || sources.is_some();
-    let (mut tree, mut project, mut config, setting_sources) = check_and_resolve(
-        (&layers, in_folder, made),
+    let (mut tree, mut project, mut config) = check_and_resolve(
+        (&layers, in_folder, sources.is_some(), made),
         &root,
         user_home.as_deref(),
         std::mem::take(&mut found.faults),
@@ -583,7 +596,7 @@ fn load_found(
         tree,
         project,
         config,
-        setting_sources,
+        setting_sources: OnceLock::new(),
         compiled,
         warnings,
     })
@@ -814,13 +827,8 @@ fn machine_layers(
     chosen
 }
 
-/// The merged tree, the typed file, the run's config, and where each target's settings come from.
-type Resolved = (
-    Node,
-    ProjectFile,
-    Config,
-    BTreeMap<String, BTreeMap<String, Place>>,
-);
+/// The merged tree, the typed file, and the run's config.
+type Resolved = (Node, ProjectFile, Config);
 
 /// Checks each layer on its own, so an override never hides a bad value below it, then reads
 /// the merged tree and resolves it for what only the whole shows: required keys, rule actions,
@@ -828,12 +836,11 @@ type Resolved = (
 /// another; a fault the whole shows about a key that already has a fault is left out, because
 /// it follows from that fault. Every fault comes back once.
 fn check_and_resolve(
-    (layers, in_folder, made): (&[Layer], bool, Made),
+    (layers, in_folder, new, made): (&[Layer], bool, bool, Made),
     root: &Path,
     user_home: Option<&Path>,
     mut faults: Vec<Diagnostic>,
 ) -> Result<Resolved, Vec<Diagnostic>> {
-    let new = made.sources.is_some();
     for layer in layers {
         let found = check_layer(layer);
         let project = new && layer.kind == LayerKind::Project;
@@ -883,9 +890,7 @@ fn check_and_resolve(
         });
     }
     match resolve(&project, layers, root, user_home) {
-        Ok((config, setting_sources)) if faults.is_empty() => {
-            Ok((tree, project, config, setting_sources))
-        }
+        Ok(config) if faults.is_empty() => Ok((tree, project, config)),
         Ok(_) => Err(faults),
         Err(more) => {
             let fresh = more.into_iter().filter(|d| !follows(d, &faults)).collect();
@@ -962,15 +967,25 @@ fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
             LayerKind::Local => &mut local,
             _ => continue,
         };
-        merge(part, layer.tree.clone(), Policy::Disjoint, faults);
+        if part.is_empty_table() {
+            *part = layer.tree.clone();
+        } else {
+            merge(part, layer.tree.clone(), Policy::Disjoint, faults);
+        }
     }
     let mut tree = Node::empty_table();
-    let mut over = |top: Node| merge(&mut tree, top, Policy::Over, &mut Vec::new());
+    let mut over = |top: Node| {
+        if tree.is_empty_table() {
+            tree = top;
+        } else if !top.is_empty_table() {
+            merge(&mut tree, top, Policy::Over, &mut Vec::new());
+        }
+    };
     for layer in layers {
         match layer.kind {
             LayerKind::Global => over(shared(&layer.tree)),
             LayerKind::Reserve => {}
-            LayerKind::Project => over(project.clone()),
+            LayerKind::Project => over(std::mem::replace(&mut project, Node::empty_table())),
             LayerKind::Include => {}
             LayerKind::Local => over(std::mem::replace(&mut local, Node::empty_table())),
             LayerKind::Extra | LayerKind::Env | LayerKind::Flags => over(layer.tree.clone()),

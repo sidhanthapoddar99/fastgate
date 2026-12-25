@@ -113,13 +113,20 @@ pub(super) fn gather(
     let mut merged = machine.base.clone();
     let mut layers = machine.layers;
     for level in [&levels.project, &levels.local] {
+        if level.is_empty_table() {
+            continue;
+        }
         found.faults.extend(typed::faults(level));
-        merge(&mut merged, level.clone(), Policy::Over, &mut Vec::new());
+        if merged.is_empty_table() {
+            merged = level.clone();
+        } else {
+            merge(&mut merged, level.clone(), Policy::Over, &mut Vec::new());
+        }
     }
-    let [variables, flags] = over.named.clone();
     over.put(&mut merged);
     layers.extend(over.reserve());
     found.faults.append(&mut over.faults);
+    let [variables, flags] = over.named;
     if merged.source == Source::Default {
         merged.source = levels.project.source.clone();
     }
@@ -219,19 +226,16 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
         paths: Vec::new(),
         listings: listed.folders,
     };
-    for file in &listed.files {
-        found.files.insert(file.path.clone(), ConfigFile::Required);
-        let Some(text) = found.read_file(&file.path) else {
-            continue;
-        };
-        let level = match file.local {
-            true => &mut levels.local,
-            false => &mut levels.project,
-        };
-        let placed = yaml_doc::parse_file(&text, &shown(root, &file.path))
-            .and_then(|held| tree::place(level, file, held));
-        if let Err(fault) = placed {
-            found.faults.push(*fault);
+    let parsed = read_and_parse(root, &listed.files, found);
+    for (file, held) in listed.files.iter().zip(parsed) {
+        if let Some(held) = held {
+            let level = match file.local {
+                true => &mut levels.local,
+                false => &mut levels.project,
+            };
+            if let Err(fault) = held.and_then(|node| tree::place(level, file, node)) {
+                found.faults.push(*fault);
+            }
         }
         if file.local || file.kind != files::Kind::Project {
             levels.paths.push(file.path.clone());
@@ -239,6 +243,34 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
     }
     twice(&levels, found);
     Ok(levels)
+}
+
+/// Reads and parses every YAML config file, in parallel only when total input is large enough to
+/// pay for worker threads.
+fn read_and_parse(
+    root: &Path,
+    files: &[files::Found],
+    found: &mut Found,
+) -> Vec<Option<fastgate_diag::Result<Node>>> {
+    let mut texts = Vec::with_capacity(files.len());
+    let mut total_bytes = 0usize;
+    for file in files {
+        found.files.insert(file.path.clone(), ConfigFile::Required);
+        let text = found.read_file(&file.path);
+        total_bytes += text.as_ref().map_or(0, String::len);
+        texts.push(text);
+    }
+    let parse_one = |(file, text): (&files::Found, &Option<String>)| {
+        text.as_deref()
+            .map(|text| yaml_doc::parse_file(text, &shown(root, &file.path)))
+    };
+    let pairs: Vec<_> = files.iter().zip(&texts).collect();
+    if pairs.len() < 16 || total_bytes < 64 * 1024 {
+        return pairs.into_iter().map(parse_one).collect();
+    }
+    let threads = fastgate_base::threads::own_or_one().min(8);
+    let results = fastgate_base::parallel::ordered(&pairs, threads, |pair| parse_one(*pair));
+    results.into_iter().map(Option::unwrap_or_default).collect()
 }
 
 /// Two boundaries whose names differ only in case are one file on some computers.

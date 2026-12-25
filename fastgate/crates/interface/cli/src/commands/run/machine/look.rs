@@ -108,7 +108,7 @@ impl Work<'_> {
             shadow: &BTreeMap::new(),
             explain_cache: self.explain_cache,
             runs: &self.loaded.config.runs,
-            setting_sources: &self.loaded.setting_sources,
+            setting_sources: self.loaded.setting_sources(),
             lease: None,
             reserve: &self.loaded.reserve.effective,
             set_overrides: &set_overrides,

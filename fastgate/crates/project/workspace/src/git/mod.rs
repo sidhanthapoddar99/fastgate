@@ -536,23 +536,27 @@ impl Repo {
     /// a file it deleted: the name is changed, but no content is left to read.
     pub fn on_disk(&self, paths: Vec<String>) -> fastgate_diag::Result<Vec<String>> {
         let root = self.top.join(&self.prefix);
-        let mut present = Vec::new();
-        for path in paths {
-            match std::fs::symlink_metadata(root.join(&path)) {
-                Ok(_) => present.push(path),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    confirm_missing(&root, &path).map_err(|e| {
-                        fail(
-                            &codes::git::GIT_FAILED,
-                            format!("`{path}` could not be inspected: {e}"),
-                        )
-                    })?;
-                }
-                Err(e) => {
-                    return Err(fail(
-                        &codes::git::GIT_FAILED,
-                        format!("`{path}` could not be inspected: {e}"),
-                    ));
+        if paths.len() < 256 {
+            return check_on_disk(&root, paths);
+        }
+        let threads = fastgate_base::threads::own_or_one().min(8);
+        let chunks: Vec<&[String]> = paths.chunks(paths.len().div_ceil(threads).max(1)).collect();
+        let kept = fastgate_base::parallel::ordered(&chunks, threads, |chunk| {
+            let mut flags = Vec::with_capacity(chunk.len());
+            for path in *chunk {
+                flags.push(inspect_on_disk(&root, path)?);
+            }
+            Ok::<_, Box<fastgate_diag::Diagnostic>>(flags)
+        });
+        let mut present = Vec::with_capacity(paths.len());
+        let mut iter = paths.into_iter();
+        for batch in kept {
+            let flags = batch.unwrap_or_else(|| Ok(Vec::new()))?;
+            for keep in flags {
+                if let Some(path) = iter.next()
+                    && keep
+                {
+                    present.push(path);
                 }
             }
         }
@@ -612,6 +616,37 @@ impl Repo {
     /// A top-level path relative to the project root, or `None` when it is outside it.
     fn relative<'a>(&self, path: &'a str) -> Option<&'a str> {
         path.strip_prefix(self.prefix.as_str())
+    }
+}
+
+/// Checks whether each path exists on disk sequentially, confirming missing paths have no non-dir
+/// ancestor.
+fn check_on_disk(root: &std::path::Path, paths: Vec<String>) -> fastgate_diag::Result<Vec<String>> {
+    let mut present = Vec::with_capacity(paths.len());
+    for path in paths {
+        if inspect_on_disk(root, &path)? {
+            present.push(path);
+        }
+    }
+    Ok(present)
+}
+
+fn inspect_on_disk(root: &std::path::Path, path: &str) -> fastgate_diag::Result<bool> {
+    match std::fs::symlink_metadata(root.join(path)) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            confirm_missing(root, path).map_err(|e| {
+                fail(
+                    &codes::git::GIT_FAILED,
+                    format!("`{path}` could not be inspected: {e}"),
+                )
+            })?;
+            Ok(false)
+        }
+        Err(e) => Err(fail(
+            &codes::git::GIT_FAILED,
+            format!("`{path}` could not be inspected: {e}"),
+        )),
     }
 }
 

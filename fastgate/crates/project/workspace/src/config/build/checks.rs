@@ -20,7 +20,7 @@ pub(super) fn resolve(
     name: &str,
     at: &Sourced<TargetDef>,
     tool: Tool,
-    resolver: &Resolver,
+    resolver: &Resolver<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Check> {
     let before = faults.len();
