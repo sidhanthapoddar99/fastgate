@@ -1,9 +1,0 @@
-paths = [
-    "prompb/io/prometheus/client/*",
-    "prompb/io/prometheus/client/testdata/**",
-]
-uses = ["pkg-model-labels", "pkg-util-pool"]
-
-[target.go-prompb-io-prometheus-client]
-runner = "go"
-packages = ["./prompb/io/prometheus/client"]

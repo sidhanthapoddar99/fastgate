@@ -1,6 +1,6 @@
 //! Project commands must find the project's own file before they access the home or the queue. A
-//! config that a flag names is that file, or in the older form lies beside it, so it can't stand in
-//! for a project that is not there.
+//! config that a flag names lies in the project's folder, so it can't stand in for a project that is
+//! not there.
 
 use super::spec::{Failure, Project, Spec};
 use crate::selection::missing;
@@ -47,9 +47,8 @@ fn named(args: &ArgMatches) -> Option<PathBuf> {
         .or_else(|| std::env::var_os(CONFIG_ENV).map(PathBuf::from))
 }
 
-/// Whether `args`, the environment or this folder name a project with its config in `.fastgate/`.
-/// A folder without a project is none.
-pub(crate) fn is_in_new_form(args: &ArgMatches) -> bool {
+/// Whether `args`, the environment or this folder name a project.
+pub(crate) fn is_named(args: &ArgMatches) -> bool {
     let file = match named(args) {
         Some(path) => std::path::absolute(path).ok().map(|path| beside(&path)),
         None => {

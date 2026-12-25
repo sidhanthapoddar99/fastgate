@@ -176,6 +176,8 @@ Cargo decides by file times whether a crate is fresh. fastgate compares the cont
 - a file that a proc macro reads without telling the compiler;
 - a vendored package that a person edited by hand. Use a `[patch]` path instead.
 
+`reads` alone does not repair the first two: an edit to a named file starts the tests again, but on what Cargo built before.
+
 After an edit to a C header outside a Go package's folder, run with `--no-cache`.
 
 ## What the worktrees of one repository share

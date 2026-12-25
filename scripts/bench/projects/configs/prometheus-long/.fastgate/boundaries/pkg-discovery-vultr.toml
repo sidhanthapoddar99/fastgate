@@ -1,9 +1,0 @@
-paths = [
-    "discovery/vultr/*",
-    "discovery/vultr/testdata/**",
-]
-uses = ["pkg-discovery-refresh"]
-
-[target.go-discovery-vultr]
-runner = "go"
-packages = ["./discovery/vultr"]

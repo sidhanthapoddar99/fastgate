@@ -1,8 +1,8 @@
 //! `config show` speaks in the words of the project's files.
 
 use super::Project;
-use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::show::{Row, effective, secret_values, set_values};
+use fastgate_workspace::config::{FlagValue, Loaded, load};
 
 fn text(row: &Row) -> String {
     let from = row.from_key.as_ref();
@@ -106,6 +106,19 @@ fn a_flag_is_the_source_and_shows_what_it_beat() {
     );
 }
 
+#[test]
+fn a_flag_beats_a_variable_and_a_variable_beats_the_files() {
+    let project = project();
+    let mut options = project.options();
+    let variable = ("FASTGATE_CASE_LIMIT".to_owned(), "4s".to_owned());
+    options.env.insert(variable.0, variable.1);
+    options.flags = vec![FlagValue::option("checks.case-limit", "5s")];
+    let shown = rows(set_values(&load(&options).expect("loads")));
+    let row = "checks.case-limit = \"5s\" flag --case-limit over \"4s\" env FASTGATE_CASE_LIMIT over \
+               \"90s\" .fastgate/local/fastgate.yaml:1:23 over \"45s\" .fastgate/fastgate.yaml:3:15";
+    assert!(shown.contains(&row.to_owned()), "{shown:#?}");
+}
+
 /// The normal values come in the same words, and no key of the older form is among them.
 #[test]
 fn effective_adds_the_normal_values_and_the_ones_from_wider_keys() {
@@ -147,12 +160,9 @@ fn known(loaded: &Loaded) {
 }
 
 #[test]
-fn an_export_hides_the_secrets_of_every_file() {
-    let secrets = secret_values(&project().loaded());
-    for planted in ["planted", "planted-too"] {
-        assert!(
-            secrets.iter().any(|secret| secret == planted),
-            "{secrets:?}"
-        );
-    }
+fn an_export_hides_the_secrets_of_every_file_and_nothing_else() {
+    let mut secrets = secret_values(&project().loaded());
+    secrets.sort();
+    secrets.dedup();
+    assert_eq!(secrets, ["planted", "planted-too"]);
 }

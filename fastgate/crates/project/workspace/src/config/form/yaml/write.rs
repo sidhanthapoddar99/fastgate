@@ -2,47 +2,34 @@
 //! own for each setting else, and an empty line around the larger parts.
 
 use super::quote::quoted;
-use super::{Comment, Field, Item, Map, Shape, Yaml};
+use super::{Field, Map, Shape, Yaml};
 use std::fmt::Write as _;
 
 /// The longest line that a list or a map may fill. A command stays on one line at any length.
 const WIDTH: usize = 100;
 
-/// The text of a file: `header` as comment lines, an empty line, the settings or the list.
-pub fn document(header: &[String], body: &Yaml) -> String {
+/// The text of a file: `header` as comment lines, an empty line, the settings.
+pub fn document(header: &[String], body: &Map) -> String {
     let mut out = String::new();
-    comments(&mut out, header, 0);
+    for line in header {
+        out.push_str(format!("# {line}").trim_end());
+        out.push('\n');
+    }
     if !header.is_empty() && !body.is_empty() {
         out.push('\n');
     }
-    match body {
-        Yaml::Map(map) => fields(&mut out, map, 0, true),
-        Yaml::List(items) => list(&mut out, items, 0),
-        _ => {}
-    }
+    fields(&mut out, body, 0);
     out
 }
 
-fn comments(out: &mut String, lines: &[String], indent: usize) {
-    for line in lines {
-        let line = format!("{:indent$}# {line}", "");
-        out.push_str(line.trim_end());
-        out.push('\n');
-    }
-}
-
-/// `first`: the first setting starts on a new line; it does not follow the `- ` of a list.
-fn fields(out: &mut String, map: &Map, indent: usize, first: bool) {
+fn fields(out: &mut String, map: &Map, indent: usize) {
     let mut before = None;
-    for (at, field) in map.fields.iter().enumerate() {
+    for field in &map.fields {
         if before.is_some_and(|before| roomy(before) || roomy(&field.value)) {
             out.push('\n');
         }
         before = Some(&field.value);
-        if at > 0 || first {
-            comments(out, &field.comment.above, indent);
-            let _ = write!(out, "{:indent$}", "");
-        }
+        let _ = write!(out, "{:indent$}", "");
         setting(out, field, indent);
     }
 }
@@ -55,45 +42,24 @@ fn setting(out: &mut String, field: &Field, indent: usize) {
     let key = quoted(&field.key);
     let _ = write!(out, "{key}:");
     let room = WIDTH.saturating_sub(indent + key.len() + 2);
-    if let Some(text) = one_line(&field.value, room) {
+    let short = one_line(&field.value, room);
+    if let Some(text) = &short {
         let _ = write!(out, " {text}");
-        return beside(out, &field.comment);
     }
-    beside(out, &field.comment);
+    if let Some(text) = &field.comment {
+        let _ = write!(out, "  # {text}");
+    }
+    out.push('\n');
     match &field.value {
-        Yaml::Map(map) => fields(out, map, indent + 2, true),
-        Yaml::List(items) => list(out, items, indent + 2),
+        Yaml::Map(map) if short.is_none() => fields(out, map, indent + 2),
+        Yaml::List(items) if short.is_none() => list(out, items, indent + 2),
         _ => {}
     }
 }
 
-/// Ends the line, with the comment that stands beside the setting.
-fn beside(out: &mut String, comment: &Comment) {
-    if let Some(text) = &comment.beside {
-        let _ = write!(out, "  # {text}");
-    }
-    out.push('\n');
-}
-
-fn list(out: &mut String, items: &[Item], indent: usize) {
+fn list(out: &mut String, items: &[String], indent: usize) {
     for item in items {
-        comments(out, &item.comment.above, indent);
-        let _ = write!(out, "{:indent$}- ", "");
-        match &item.value {
-            Yaml::Map(map) if !map.is_empty() => {
-                if let [field] = map.fields.as_slice() {
-                    let mut field = field.clone();
-                    field.comment.join(item.comment.beside.clone().into());
-                    setting(out, &field, indent + 2);
-                } else {
-                    fields(out, map, indent + 2, false);
-                }
-            }
-            value => {
-                out.push_str(&one_line(value, usize::MAX).unwrap_or_default());
-                beside(out, &item.comment);
-            }
-        }
+        let _ = writeln!(out, "{:indent$}- {}", "", quoted(item));
     }
 }
 
@@ -103,28 +69,16 @@ fn one_line(value: &Yaml, room: usize) -> Option<String> {
         Yaml::Bool(on) => return Some(on.to_string()),
         Yaml::Number(number) => return Some(number.to_string()),
         Yaml::Text(text) => return Some(quoted(text)),
-        Yaml::Words(words) => {
-            let words: Vec<_> = words.iter().map(|word| quoted(word)).collect();
-            return Some(format!("[{}]", words.join(", ")));
-        }
-        Yaml::List(items) => {
-            let short = |item: &Item| {
-                let nested = matches!(item.value, Yaml::Words(_) | Yaml::List(_) | Yaml::Map(_));
-                (item.comment.is_empty() && !nested).then(|| one_line(&item.value, room))?
-            };
-            let items: Vec<_> = items.iter().map(short).collect::<Option<_>>()?;
-            format!("[{}]", items.join(", "))
-        }
+        Yaml::Words(words) => return Some(in_brackets(words)),
+        Yaml::List(items) => in_brackets(items),
         Yaml::Map(map) if map.is_empty() => return Some("{}".to_owned()),
         Yaml::Map(map) => {
             if map.shape != Shape::Short {
                 return None;
             }
             let short = |field: &Field| {
-                let text = field
-                    .comment
-                    .is_empty()
-                    .then(|| one_line(&field.value, room))??;
+                let plain = field.comment.is_none();
+                let text = plain.then(|| one_line(&field.value, room))??;
                 Some(format!("{}: {text}", quoted(&field.key)))
             };
             let fields: Vec<_> = map.fields.iter().map(short).collect::<Option<_>>()?;
@@ -132,4 +86,9 @@ fn one_line(value: &Yaml, room: usize) -> Option<String> {
         }
     };
     (text.len() <= room).then_some(text)
+}
+
+fn in_brackets(items: &[String]) -> String {
+    let items: Vec<_> = items.iter().map(|item| quoted(item)).collect();
+    format!("[{}]", items.join(", "))
 }

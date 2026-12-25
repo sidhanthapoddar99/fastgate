@@ -23,6 +23,7 @@ impl Case {
             preset,
             build_type: None,
             words: &words,
+            promise: None,
             share,
         };
         let env = |name: &str| self.env.get(name).cloned();

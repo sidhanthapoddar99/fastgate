@@ -164,7 +164,7 @@ pub fn on_copy<T>(
 #[test]
 fn a_session_gets_the_time_that_is_left_when_it_opens() {
     use fastgate_base::sync::lock;
-    use fastgate_workspace::config::{Find, LoadOptions, load, migrate};
+    use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
     struct Asked(Mutex<Vec<Instant>>);
     impl Databases for Asked {
         fn state(&self, _: &str) -> Result<String, String> {
@@ -181,17 +181,16 @@ fn a_session_gets_the_time_that_is_left_when_it_opens() {
         }
     }
     let dir = tempfile::tempdir().expect("a project");
-    let file = dir.path().join("fastgate.toml");
-    let text = "[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\n\
-                runner = 'command'\ncommand = ['true']\n";
-    migrate::write_test_project(&file, text).expect("config");
-    let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
-    let mut run = loaded.config.runs["t"].clone();
+    let suite = "paths: ['**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n";
+    test_project::write(dir.path(), &[("boundaries/suite.yaml", suite)]);
+    let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
+    let loaded = load(&options).expect("loads");
+    let mut run = loaded.config.runs["suite.t"].clone();
     run.database = Some("main".into());
     let asked = Asked(Mutex::default());
     let started = Instant::now();
     let clock = Mutex::new(started);
-    let target = ("t", &run, LaunchEnv::default());
+    let target = ("suite.t", &run, LaunchEnv::default());
     let database = TargetDatabase::named(target, Some(&asked), || *lock(&clock)).expect("one");
     let later = started + std::time::Duration::from_secs(60);
     *lock(&clock) = later;

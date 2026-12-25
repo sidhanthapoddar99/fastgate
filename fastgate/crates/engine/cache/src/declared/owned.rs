@@ -6,13 +6,12 @@ use crate::Unkeyable;
 use crate::globs::GlobScope;
 use fastgate_workspace::boundary::{Tracking, lanes};
 use fastgate_workspace::config::project::ProjectFile;
-use fastgate_workspace::select::{Compiled, Model, Pattern, RuleOrigin, Suite, deciding_rules};
+use fastgate_workspace::select::{Compiled, Model, Pattern, Suite, deciding_rules};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// What leads to some targets from outside their boundaries: a `[[rule]]`, the boundary of a
-/// target whose `reaches` names them, that they follow or that they cover, and the word of a
-/// `parts` target that runs them.
+/// What leads to some targets from outside their boundaries: a boundary that they follow, and the
+/// word of a `parts` target that runs them.
 pub(crate) struct Owned {
     compiled: Compiled,
     /// The project's folder, relative to the checkout's top, where the globs begin.
@@ -25,10 +24,8 @@ pub(crate) struct Owned {
 /// Some rules, and some globs that hold whatever the rules say.
 struct Leading {
     rules: BTreeSet<usize>,
-    /// The globs of the boundaries among the rules.
+    /// The globs of the rules.
     boundaries: GlobScope,
-    /// The globs of the others, which hold only where no boundary counts a path.
-    explicit: GlobScope,
     globs: GlobScope,
 }
 
@@ -51,10 +48,7 @@ impl Owned {
                 continue;
             };
             let lanes = lanes(project, target);
-            let held = |rule: usize| match &model.rules[rule].origin {
-                RuleOrigin::Boundary { name, .. } => lanes.contains(name),
-                _ => false,
-            };
+            let held = |rule: usize| lanes.contains(&model.rules[rule].boundary);
             rules.extend(led.rules.iter().copied().filter(|rule| !held(*rule)));
             listed.extend(led.listed.iter().cloned());
         }
@@ -132,10 +126,7 @@ impl Owned {
             return false;
         };
         let rules = self.deciding(path, Tracking::Tracked);
-        let boundary = rules
-            .iter()
-            .any(|rule| of_boundary(self.compiled.model(), *rule));
-        let reaches = |leading: &Leading| leading.reaches(own, (&rules, boundary));
+        let reaches = |leading: &Leading| leading.reaches(own, &rules);
         let mut suites = self.suites.iter().map(|(_, shared)| shared);
         reaches(&self.own) || suites.any(|by| reaches(&by.suite) && !by.parts.takes(own, &rules))
     }
@@ -153,10 +144,6 @@ pub(crate) fn deciding(
     own.map_or_else(Vec::new, |own| deciding_rules(compiled, &own, tracking))
 }
 
-fn of_boundary(model: &Model, rule: usize) -> bool {
-    matches!(model.rules[rule].origin, RuleOrigin::Boundary { .. })
-}
-
 impl Shared {
     fn new(model: &Model, suite: &Suite) -> Result<Self, Unkeyable> {
         let globs = [&suite.reads[..], &suite.listed].concat();
@@ -169,16 +156,10 @@ impl Shared {
 
 impl Leading {
     fn new(model: &Model, rules: BTreeSet<usize>, globs: &[Pattern]) -> Result<Self, Unkeyable> {
-        let of = |boundary: bool| {
-            let rules = rules
-                .iter()
-                .filter(|rule| of_boundary(model, **rule) == boundary);
-            let paths = rules.flat_map(|rule| model.rules[*rule].paths.clone());
-            GlobScope::new(&paths.collect::<Vec<_>>())
-        };
+        let paths = rules.iter().flat_map(|rule| &model.rules[*rule].paths);
+        let paths: Vec<_> = paths.cloned().collect();
         Ok(Self {
-            boundaries: of(true)?,
-            explicit: of(false)?,
+            boundaries: GlobScope::new(&paths)?,
             globs: GlobScope::new(globs)?,
             rules,
         })
@@ -193,15 +174,12 @@ impl Leading {
     }
 
     fn may_hold(&self, own: &Path) -> bool {
-        let mut all = [&self.boundaries, &self.explicit, &self.globs].into_iter();
+        let mut all = [&self.boundaries, &self.globs].into_iter();
         all.any(|globs| globs.can_contain(own) || globs.includes(own))
     }
 
-    /// `rules` decide whose `own` is, and `boundary` says that one of them is a boundary.
-    fn reaches(&self, own: &Path, (rules, boundary): (&[usize], bool)) -> bool {
-        self.takes(own, rules)
-            || self.globs.can_contain(own)
-            || self.boundaries.can_contain(own)
-            || !boundary && self.explicit.can_contain(own)
+    /// `rules` decide whose `own` is.
+    fn reaches(&self, own: &Path, rules: &[usize]) -> bool {
+        self.takes(own, rules) || self.globs.can_contain(own) || self.boundaries.can_contain(own)
     }
 }

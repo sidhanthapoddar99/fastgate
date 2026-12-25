@@ -1,7 +1,6 @@
 //! The inputs of a target: the files of the checkout that it can see, and the tools it is run with.
 
 mod boundary;
-mod excludes;
 mod explicit;
 mod handoff;
 mod listing;
@@ -65,7 +64,6 @@ pub fn may_read_paths<'a>(
 
 pub use crate::files::Opens;
 pub use crate::files::preparation::{Preparation, Unindexed};
-pub use excludes::ignored_hints;
 pub use explicit::explicit_inputs;
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
@@ -403,10 +401,10 @@ pub fn collect_shared_verdict(
     })
 }
 
-/// The files, relative to the checkout's top, that the globs of a step or the reads table name
-/// beyond what the config says of the target. Each is stamped on its own, because a look for the
-/// target alone leaves out its bytes. A look that has them for a target beside it says the same,
-/// so no key depends on what else a run asks for.
+/// The files, relative to the checkout's top, that the globs of a step name beyond what the config
+/// says of the target. Each is stamped on its own, because a look for the target alone leaves out
+/// its bytes. A look that has them for a target beside it says the same, so no key depends on what
+/// else a run asks for.
 fn additional_reads(
     request: &Request<'_>,
     listing: &Listing<'_>,

@@ -1,7 +1,7 @@
 //! What selects a unit that a run does not take selects the targets whose keys count that unit's
-//! files too, or an edit would move their keys and start none of them: what runs the unit's work,
-//! by `covered-by` or as a `parts` target, and the parts of a `parts` target that has the reason
-//! for itself. A unit that is taken runs itself, so it hands nothing on.
+//! files too, or an edit would move their keys and start none of them: the `parts` target that runs
+//! the unit's work, and the parts of a `parts` target that has the reason for itself. A unit that is
+//! taken runs itself, so it hands nothing on.
 
 use crate::select::model::{Model, Rung, SelectionKind};
 use crate::select::plan::{Plan, Reason, Why};
@@ -48,7 +48,7 @@ pub(in crate::select) fn taken(
     }
     let (picked, left) = all.into_iter().partition(|(name, _)| takes(name));
     plan.by_name = left;
-    with_picks(model, plan, picked)
+    with_picks(plan, picked)
 }
 
 /// Hands the reasons of `all` on, and says who got one, and its path. `sole` says whether a
@@ -67,21 +67,18 @@ pub(in crate::select) fn hand_on(
     let mut handed = Vec::new();
     while let Some((unit, reason, sole)) = next.pop_front() {
         let taken = takes(&unit);
-        let target = model.targets.get(&unit).filter(|_| !taken);
-        let covers = target.into_iter().flat_map(|target| &target.covered_by);
-        let covers = covers.map(|by| (by.name.as_str(), true));
         let wholes = model.run_as(&unit).skip(1).filter(|_| !taken);
         let wholes = wholes.map(|whole| (whole, false));
         let parts = model.parts.get(&unit).filter(|_| sole);
         let parts = parts.into_iter().flatten();
         let parts = parts.map(|part| (part.as_str(), true));
-        for (name, sole) in covers.chain(wholes).chain(parts) {
+        for (name, sole) in wholes.chain(parts) {
             let known = all.entry(name.to_owned()).or_default();
             if holds(known, &reason) {
                 continue;
             }
             let mut reason = reason.clone();
-            if let Why::Owner { via, .. } | Why::Selects { via, .. } = &mut reason.why {
+            if let Why::Owner { via, .. } = &mut reason.why {
                 via.push(name.to_owned());
             }
             known.push(reason.clone());

@@ -160,7 +160,7 @@ fn a_new_entry_the_pass_does_not_count_moves_its_folder_only_across_the_steps() 
 #[test]
 fn an_intermediate_hop_is_checked_even_when_the_content_matches() {
     use std::os::unix::fs::symlink;
-    let c = Checkout::new("reads = ['dist/alias/seed']\n");
+    let c = Checkout::new("dist/alias/seed");
     c.write("app/dist/actual/seed", "good");
     let root = c.dir.path().join("app/dist");
     symlink("actual", root.join("middle")).unwrap();

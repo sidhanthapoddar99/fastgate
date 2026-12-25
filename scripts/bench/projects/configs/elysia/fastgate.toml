@@ -1,5 +1,0 @@
-# fastgate.toml for elysia 1.4.32: the folder that the project's test script names.
-# What differs from what `fastgate init` writes (its `docs = "exclude"` is the default, so it is left out):
-# - One target, so one boundary with every file. init adds one for test/cloudflare.
-# - init writes `bun run test`, which also checks types and tests Node.
-#   The own command is `bun test ./test`, so the target is the bun runner on that folder.

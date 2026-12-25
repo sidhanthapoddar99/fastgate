@@ -2,34 +2,31 @@
 //! whenever. A file that no part reads may move at any time.
 
 use super::command_selection::{WAITS, paused};
-use super::command_units::{commands, unit_at};
+use super::command_units::{command_at, commands, unit_at};
 use super::worker::{edit_at, git_calls, recording_git};
-use super::{fixture, gate, gate_with_env, guard_off, statuses, with_test_command};
+use super::{APP, PASSES, app_with, fixture, gate, gate_with_env, guard_off, statuses};
 use crate::common::{LIGHT_JOBS, Sample, commit};
 use serde_json::Value;
 use std::fs;
 
-/// What the test target of the fixture runs.
-const PASSES: &str = r#"test \"$(cat verdict.txt)\" = pass"#;
-
-/// The gate fixture whose test target runs `tests`, with a command unit on the lint rung that reads
-/// `notes/style.txt`, a check command `layout` that judges `layout/rules.txt` after `before`, and
+/// The gate fixture whose test runs `tests`, with a command unit on the lint rung that reads
+/// `notes/style.txt`, a check command `layout.ok` that judges `layout/rules.txt` after `before`, and
 /// `notes/log.txt`, which nothing reads.
 fn sample(tests: &str, before: &str) -> Sample {
     let sample = fixture();
-    let root = sample.dir.path();
-    let layout = unit_at("layout", "check", "layout/rules.txt");
-    let layout = layout.replace("\"test ", &format!("\"{before} test "));
-    let style = unit_at("style", "lint", "notes/style.txt");
-    for folder in ["layout", "notes"] {
-        fs::create_dir(root.join(folder)).unwrap();
+    for (file, text) in [
+        ("layout/rules.txt", "ok\n"),
+        ("notes/style.txt", "ok\n"),
+        ("notes/log.txt", "a line\n"),
+    ] {
+        sample.write(file, text);
     }
-    fs::write(root.join("layout/rules.txt"), "ok\n").unwrap();
-    fs::write(root.join("notes/style.txt"), "ok\n").unwrap();
-    fs::write(root.join("notes/log.txt"), "a line\n").unwrap();
-    let config = with_test_command(tests) + &style + &layout;
-    crate::common::write(root, "fastgate.toml", &config);
-    commit(root, "a part of the gate on each rung");
+    sample.write(APP, &app_with(tests));
+    unit_at(&sample, "style", "lint", "notes/style.txt");
+    let judges = format!(r#"{before} test "$(cat layout/rules.txt)" = ok"#);
+    let layout = ("layout", "check", "layout/rules.txt");
+    command_at(&sample, layout, judges.trim_start());
+    commit(sample.dir.path(), "a part of the gate on each rung");
     sample
 }
 
@@ -73,7 +70,7 @@ fn an_edit_at_any_moment_of_a_gate_is_never_green() {
     assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
     let tests = &doc["rungs"][2]["details"]["targets"][0];
     assert!(tests["reused"].is_object(), "{tests:#}");
-    assert_eq!(commands(&doc, 3), ["layout"], "{doc:#}");
+    assert_eq!(commands(&doc, 3), ["layout.ok"], "{doc:#}");
     // The gate lists the files here to look at each of them, and an edit after it is a later one.
     let lists = |call: &String| call.contains(" --stage --cached --others ");
     let last = asked.iter().rposition(lists).expect("Git lists the files") + 1;
@@ -113,9 +110,9 @@ fn an_edit_during_the_tests_matters_when_a_part_reads_the_file() {
     // Code that Git does not track yet is code all the same.
     fs::write(root.join("app/new.go"), "package app\n").unwrap();
     for (file, text, reader) in [
-        ("notes/style.txt", "ok \n", "style"),
-        ("app/a.ts", "export const value = 2;\n", "app-types"),
-        ("app/new.go", "package app //\n", "app-tests"),
+        ("notes/style.txt", "ok \n", "style.ok"),
+        ("app/a.ts", "export const value = 2;\n", "app.typecheck"),
+        ("app/new.go", "package app //\n", "app.tests"),
     ] {
         let was = fs::read_to_string(root.join(file)).unwrap();
         // The test runs each time.
@@ -152,7 +149,7 @@ fn an_edit_during_the_last_rung_matters_when_a_part_read_the_file() {
         fs::write(root.join("verdict.txt"), "fail\n").unwrap();
     });
     let want =
-        "`verdict.txt`, which `app-tests` reads, changed while the checks after the tests ran";
+        "`verdict.txt`, which `app.tests` reads, changed while the checks after the tests ran";
     assert!(cause(&doc).starts_with(want), "{doc:#}");
     assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
     assert_eq!(doc["ok"], false, "{doc:#}");
@@ -198,18 +195,16 @@ fn a_file_that_the_test_rewrites_is_named_in_its_config() {
     if guard_off() {
         return;
     }
-    let sample = sample(&format!("date +%s%N > app/seen.txt; {PASSES}"), "");
+    let writes = format!("date +%s%N > app/seen.txt; {PASSES}");
+    let sample = sample(&writes, "");
     let root = sample.dir.path();
     fs::write(root.join("app/seen.txt"), "0\n").unwrap();
     commit(root, "what the test writes");
     let doc = gate(&sample, &["--all"], 3);
-    let want = "`app/seen.txt`, which `app-tests` reads, changed while the tests ran";
+    let want = "`app/seen.txt`, which `app.tests` reads, changed while the tests ran";
     assert!(cause(&doc).starts_with(want), "{doc:#}");
-    let config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
-    let test = "[target.app-tests]\n";
-    assert!(config.contains(test), "{config}");
-    let config = config.replace(test, &format!("{test}rewrites = [\"app/seen.txt\"]\n"));
-    crate::common::write(root, "fastgate.toml", &config);
+    let says_so = app_with(&writes) + "    writes: [app/seen.txt]\n";
+    sample.write(APP, &says_so);
     commit(root, "the config names it");
     gate(&sample, &["--all"], 0);
     gate(&sample, &["--all"], 0);

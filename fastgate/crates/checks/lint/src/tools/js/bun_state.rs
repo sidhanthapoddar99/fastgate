@@ -191,7 +191,7 @@ impl State {
 }
 
 /// Deletes the unit's kept state and its mark, waiting for a run that holds them.
-pub(crate) fn forget(unit: &Unit, ctx: &Ctx<'_>) {
+fn forget(unit: &Unit, ctx: &Ctx<'_>) {
     let Some((dir, _own)) = folder(unit, ctx) else {
         return;
     };

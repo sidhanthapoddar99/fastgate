@@ -1,27 +1,19 @@
-//! The queue takes complete batches across runs. Within a lease the
-//! coordinator may hand out only the batches that actually fit.
+//! What the runs of a repository are charged for a service that is kept between them, and when it is
+//! free for the next.
+use super::files::{COMMAND, KEPT, WATCHED, in_its_own_home, project, read};
 use super::*;
 use fastgate_base::RunId;
 use fastgate_queue::{Probe, Store};
 use fastgate_run::session::RunServices;
 use fastgate_schedule::{Ask, Class, Limits, Machine, Wait};
-use fastgate_workspace::config::{Find, LoadOptions};
-use std::fs;
+use std::path::Path;
 
-fn fixture(share: &str, copies: u32, limit: u32) -> (tempfile::TempDir, Loaded, Queue) {
+/// The checks `api.a` to `api.c`, which use the same service on a machine that gives it 1 GiB.
+fn fixture(service: &str) -> (tempfile::TempDir, Loaded, Queue) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("fastgate.toml"), "").unwrap();
-    fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
-    fs::create_dir_all(root.join(".fastgate/resources")).unwrap();
-    fs::write(root.join(".fastgate/boundaries/api.toml"),
-        "paths=['**']\nresources=['store']\n[target.a]\nrunner='command'\nparallel=true\ncommand=['true']\n[target.b]\nrunner='command'\nparallel=true\ncommand=['true']\n[target.c]\nrunner='command'\nparallel=true\ncommand=['true']").unwrap();
-    fs::write(root.join(".fastgate/resources/store.yaml"),
-        format!("inputs: []\nshare: {share}\ncopies: {copies}\nmax-copies: {limit}\nprepare: [{{run: ['true']}}]\nrelease: [{{run: ['true']}}]\nstart: [{{run: ['true']}}]\nready: [{{run: ['true']}}]\nstop: []")).unwrap();
-    let loaded = fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(
-        root.join("fastgate.toml"),
-    )))
-    .unwrap();
+    let checks = ["a", "b", "c"].map(|name| (name, &["db"][..]));
+    let loaded = project(root, "1GiB", &[("db", service)], (COMMAND, &checks));
     let mut queue = Queue::new(
         Store::at(&root.join("queue")).unwrap(),
         Limits::test_defaults(),
@@ -54,73 +46,42 @@ fn request(loaded: &Loaded, queue: &Queue, id: &str, names: &[&str]) -> Request 
     req
 }
 
+/// A check that wants a service fresh has it alone, and the next one gets it only once the processes
+/// of the first are known to be gone.
 #[test]
-fn warm_copy_places_are_atomic_across_runs() {
-    let (_dir, loaded, queue) = fixture("per-worker", 2, 3);
-    let ask = |name| {
-        queue.admit(
-            request(&loaded, &queue, name, &["a"]),
-            Wait::No,
-            &mut |_| {},
+fn a_place_on_a_service_waits_for_the_confirmed_end_of_its_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let check = |name| {
+        format!(
+            "  {name}: {{ type: test, reads: [], run: ['true'], \
+             resources: [store.db: {{ refresh: true }}] }}\n"
         )
     };
-    let lease = ask("one").unwrap();
-    let Err(why) = ask("two") else {
-        panic!("second run acquired a partial batch")
-    };
-    assert!(
-        why.cause.contains("resource:store:") && why.cause.contains("1 is free"),
-        "{why:?}"
+    let checks = ["a", "b"].map(check).concat();
+    let service = format!("services:\n  db: {{ refresh: {{ run: ['true'] }}, {KEPT} }}\n");
+    fastgate_workspace::config::test_project::write(
+        root,
+        &[
+            ("resources/store.yaml", &service),
+            (
+                "boundaries/api.yaml",
+                &format!("paths: ['**']\ncustom:\n{checks}"),
+            ),
+        ],
     );
-    lease.release().unwrap();
-    ask("three").unwrap().release().unwrap();
-}
-
-#[test]
-fn warm_copy_capacity_is_whole_batches_within_one_run() {
-    let (_dir, loaded, queue) = fixture("per-worker", 2, 5);
-    let jobs = ["a", "b", "c"].map(job);
-    let mut session =
-        RunServices::new(&loaded, jobs.clone().into_iter(), 6 << 30, false, None, 1).unwrap();
-    assert_eq!(session.ready().len(), 2);
-    session.claim(&loaded, &jobs[0]).unwrap();
-    session.claim(&loaded, &jobs[1]).unwrap();
-    assert!(session.ready().is_empty());
-    assert!(session.claim(&loaded, &jobs[2]).is_err());
-    let ask = request(&loaded, &queue, "batch", &["a", "b", "c"]);
-    let slot = ask.ask.slots.values().next().unwrap();
-    assert_eq!((slot.count, slot.capacity, slot.per_thread), (4, 5, false));
-}
-
-#[test]
-fn warm_run_sharing_claims_only_one_copy_for_all_consumers() {
-    let (_dir, loaded, queue) = fixture("run", 1, 3);
-    let ask = request(&loaded, &queue, "all", &["a", "b", "c"]);
-    let slot = ask.ask.slots.values().next().expect("shared run copy");
-    assert_eq!((slot.count, slot.capacity, slot.per_thread), (1, 3, false));
-}
-
-#[test]
-fn warm_copy_places_require_confirmed_worker_retirement() {
-    let (dir, loaded, _queue) = fixture("per-worker", 2, 2);
+    let loaded = read(root);
     let home = fastgate_store::Home::open(&fastgate_store::Located {
-        path: dir.path().join("home"),
+        path: root.join("home"),
         source: fastgate_store::Source::Variable,
     })
     .unwrap();
     let project = fastgate_store::ProjectId::explicit("p").unwrap();
     let grant = crate::commands::resources::Grant::new(&loaded, &home, &project, None);
     for gone in [true, false] {
-        let [a, b] = ["a", "b"].map(job);
-        let mut session = RunServices::new(
-            &loaded,
-            [a.clone(), b.clone()].into_iter(),
-            4 << 30,
-            false,
-            None,
-            1,
-        )
-        .unwrap();
+        let [a, b] = ["api.a", "api.b"].map(job);
+        let jobs = [a.clone(), b.clone()].into_iter();
+        let mut session = RunServices::new(&loaded, jobs, 8 << 30, false, None).unwrap();
         session.claim(&loaded, &a).unwrap();
         assert!(!session.ready().contains(&b));
         let released = session.release(&grant, &a, gone);
@@ -132,102 +93,75 @@ fn warm_copy_places_require_confirmed_worker_retirement() {
 }
 
 #[test]
-fn warm_copy_waves_need_one_generation_allowance_even_on_a_tight_host() {
-    for share in ["per-worker", "run"] {
-        let count = if share == "run" { 1 } else { 2 };
-        let (_dir, loaded, mut queue) = fixture(share, count, 5);
-        queue.probe = Probe::Fixed(Machine::fixed(8, 5 << 30, 5 << 30));
-        let req = request(&loaded, &queue, "tight", &["a", "b", "c"]);
-        assert_eq!(req.ask.memory, 2 << 30);
-        let budget =
-            Budget::selected(&loaded, &["a".into(), "b".into(), "c".into()], None).unwrap();
-        assert_eq!(budget.bytes, 1 << 30);
-        assert_eq!(budget.runner(2 << 30).unwrap(), 1 << 30);
-        let mut session = RunServices::new(
-            &loaded,
-            ["a", "b", "c"].map(job).into_iter(),
-            1 << 30,
-            false,
-            None,
-            1,
-        )
-        .unwrap();
-        session.claim(&loaded, &job("a")).unwrap();
-        assert!(session.claim(&loaded, &job("b")).is_ok());
+fn a_kept_service_is_charged_once_even_on_a_tight_host() {
+    if !in_its_own_home("warm::a_kept_service_is_charged_once_even_on_a_tight_host") {
+        return;
     }
+    let (_dir, loaded, mut queue) = fixture(KEPT);
+    let all = ["api.a", "api.b", "api.c"];
+    queue.probe = Probe::Fixed(Machine::fixed(8, 5 << 30, 5 << 30));
+    let req = request(&loaded, &queue, "tight", &all);
+    assert_eq!(req.ask.memory, 2 << 30);
+    let budget = Budget::selected(&loaded, &all.map(str::to_owned), None).unwrap();
+    assert_eq!(budget.bytes, 1 << 30);
+    assert_eq!(budget.runner(2 << 30).unwrap(), 1 << 30);
+    let jobs = all.map(job).into_iter();
+    let mut session = RunServices::new(&loaded, jobs, 1 << 30, false, None).unwrap();
+    session.claim(&loaded, &job("api.a")).unwrap();
+    assert!(session.claim(&loaded, &job("api.b")).is_ok());
 }
 
 #[test]
-fn warm_accounts_share_only_a_repository_prefix_project_and_home() {
+fn a_kept_service_is_one_only_for_a_repository_folder_project_and_queue() {
     use fastgate_base::test_git::git;
-    let (dir, loaded, queue) = fixture("per-worker", 2, 3);
+    let test = "warm::a_kept_service_is_one_only_for_a_repository_folder_project_and_queue";
+    if !in_its_own_home(test) {
+        return;
+    }
+    let (dir, loaded, queue) = fixture(KEPT);
     let root = dir.path();
-    git(root, &["init", "-q"]);
-    git(root, &["add", "--", "fastgate.toml", ".fastgate"]);
-    git(
-        root,
-        &[
-            "-c",
-            "user.email=test@example.org",
-            "-c",
-            "user.name=Fixture",
-            "commit",
-            "-qm",
-            "config",
-        ],
-    );
+    git(root, &["add", "--", ".fastgate"]);
+    let author = ["-c", "user.email=test@example.org", "-c", "user.name=Fixture"];
+    git(root, &[&author[..], &["commit", "-qm", "config"]].concat());
     let tmp = tempfile::tempdir().unwrap();
     let peer = tmp.path().join("peer");
     git(
         root,
         &["worktree", "add", "-q", "--detach", peer.to_str().unwrap()],
     );
-    let funds = |settings: &Loaded, q: &Queue| request(settings, q, "asked", &["a"]).ask;
-    let original = funds(&loaded, &queue);
-    assert_eq!(original.shared_memory.len(), 1);
-    let mut changed_project = request(&loaded, &queue, "peer", &["a"]);
-    changed_project.project = "another".into();
-    changed_project.ask = Ask::resources(2, 1 << 30);
-    Budget::selected(&loaded, &["a".into()], None)
-        .unwrap()
-        .require(&loaded, &mut changed_project, &queue, 0)
-        .unwrap();
-    assert_ne!(original.shared_memory, changed_project.ask.shared_memory);
-    let read = |path: &std::path::Path| {
-        fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(
-            path.join("fastgate.toml"),
-        )))
-        .unwrap()
+    let funds = |loaded: &Loaded, queue: &Queue, project: &str| {
+        let mut request = request(loaded, queue, "asked", &[]);
+        request.project = project.into();
+        let budget = Budget::selected(loaded, &["api.a".to_owned()], None).unwrap();
+        budget.require(loaded, &mut request, queue, 0).unwrap();
+        request.ask.shared_memory
     };
-    let other = funds(&read(&peer), &queue);
-    assert_eq!(other.shared_memory, original.shared_memory);
-    assert_eq!(other.slots, original.slots);
-    let (_d, separate, _) = fixture("per-worker", 2, 3);
-    let mut other_home = queue.clone();
-    other_home.store = Store::split(&root.join("queue"), &root.join("other")).unwrap();
-    assert_eq!(other_home.store.root(), queue.store.root());
-    let other = funds(&loaded, &other_home);
-    assert_ne!(other.shared_memory, original.shared_memory);
-    assert_ne!(other.slots, original.slots);
-    assert_ne!(
-        funds(&separate, &queue).shared_memory,
-        original.shared_memory
-    );
+    // Where a project lies counts, not what the machine's settings say.
+    let there = |path: &Path| {
+        let home = path.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::copy(root.join("home/fastgate.yaml"), home.join("fastgate.yaml")).unwrap();
+        read(path)
+    };
+    let original = funds(&loaded, &queue, "p");
+    assert_eq!(original.len(), 1);
+    assert_eq!(funds(&there(&peer), &queue, "p"), original);
+    assert_ne!(funds(&loaded, &queue, "another"), original);
+    let mut elsewhere = queue.clone();
+    elsewhere.store = Store::split(&root.join("queue"), &root.join("other")).unwrap();
+    assert_eq!(elsewhere.store.root(), queue.store.root());
+    assert_ne!(funds(&loaded, &elsewhere, "p"), original);
+    let (_separate, separate, _) = fixture(KEPT);
+    assert_ne!(funds(&separate, &queue, "p"), original);
     let nested = root.join("app");
-    for path in [
-        "fastgate.toml",
-        ".fastgate/resources/store.yaml",
-        ".fastgate/boundaries/api.toml",
-    ] {
-        fs::create_dir_all(nested.join(path).parent().unwrap()).unwrap();
-        fs::copy(root.join(path), nested.join(path)).unwrap();
+    for path in ["resources/store.yaml", "boundaries/api.yaml", "fastgate.yaml"] {
+        let path = Path::new(".fastgate").join(path);
+        std::fs::create_dir_all(nested.join(&path).parent().unwrap()).unwrap();
+        std::fs::copy(root.join(&path), nested.join(&path)).unwrap();
     }
-    let inner = funds(&read(&nested), &queue);
-    assert_ne!(inner.shared_memory, original.shared_memory);
-    assert_ne!(inner.slots, original.slots);
+    assert_ne!(funds(&there(&nested), &queue, "p"), original);
 }
 
-#[cfg(all(test, target_os = "linux"))]
 mod pins;
 
 /// fastgate sized the ask itself, so it may start on less, but never on less than its container and
@@ -235,7 +169,7 @@ mod pins;
 #[test]
 fn a_run_with_a_container_waits_until_the_container_fits() {
     const MIB: u64 = 1 << 20;
-    let (_dir, loaded, mut queue) = fixture("run", 1, 1);
+    let (_dir, loaded, mut queue) = fixture(WATCHED);
     let container = || {
         let claims = vec![(JobId::Target("a".into()), sized(&["x"], 0, 4096 * MIB))];
         let order = Order::plan(claims, false).unwrap();

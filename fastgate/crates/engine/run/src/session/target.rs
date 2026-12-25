@@ -224,18 +224,10 @@ pub(super) fn run(
     req: &Request<'_>,
     t: &In<'_>,
     workers: Option<&mut super::resources::Workers>,
-    (watch, programs, replay): (
-        &LoadWatch,
-        Option<&crate::contract::Programs>,
-        crate::contract::ToolReplay,
-    ),
+    (watch, replay): (&LoadWatch, ToolReplay),
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-    (probes, test_files, leads_back): (
-        Option<crate::verdict_cache::Probes<'_>>,
-        Option<&[String]>,
-        Option<bool>,
-    ),
+    (probes, leads_back): (Option<crate::verdict_cache::Probes<'_>>, Option<bool>),
 ) -> Leaf {
     let scoped_target = In {
         run: req.scoped.get(t.name).unwrap_or(t.run),
@@ -277,7 +269,6 @@ pub(super) fn run(
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
-    let pool_copies = workers.as_deref().and_then(|w| w.pool);
     let leads_back = leads_back.map_or_else(
         || LeadsBack::unknown(&t.run.env, (req.invocation_folder, req.case_key)),
         LeadsBack::known,
@@ -298,7 +289,6 @@ pub(super) fn run(
         scratch: req.scratch,
         left_out: &left_out,
         width,
-        pool_copies,
         case_order: part_order.as_deref().unwrap_or(priorities),
         changed: req.changed,
         launcher: &launcher,
@@ -307,9 +297,7 @@ pub(super) fn run(
         placement: Some(&placement),
         builder_compiler: t.compiler,
         probes,
-        test_files,
         leads_back,
-        programs,
         replay,
         part_of: t.part.map(|part| part.parent),
         hears: req.hears,

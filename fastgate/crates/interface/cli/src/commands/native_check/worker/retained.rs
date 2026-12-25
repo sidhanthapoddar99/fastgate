@@ -4,13 +4,13 @@
 //! copies of some, until it writes its report. So each result is charged here before the run keeps
 //! it, by its findings and by the bytes they take where the report is written. A result that does
 //! not fit is shown without its findings, as not run with FG9019, so memory never grows past what
-//! one report can hold. FG9019 is for display only: the cache still settles the unit, and every
-//! copy of it, by what its check proved. A clean unit charges nothing, so it always fits.
+//! one report can hold. FG9019 is for display only: the cache still settles the unit by what its
+//! check proved. A clean unit charges nothing, so it always fits.
 
 use crate::frame::emit::JOB_REPORT_LIMIT;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::lint as code;
-use fastgate_diag::findings::{Finding, Status, UnitResult};
+use fastgate_diag::findings::{Finding, UnitResult};
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::Checked;
 use serde::Serialize;
@@ -35,16 +35,8 @@ pub(super) struct Retained {
     limits: (usize, usize),
     bytes: usize,
     findings: usize,
-    /// What each unit shown without its findings had before, by the name it is shown under.
-    dropped: BTreeMap<String, Dropped>,
-}
-
-/// What a unit shown without its findings had been.
-#[derive(Clone, Copy)]
-struct Dropped {
-    status: Status,
-    /// What its check proved, as the cache settles it.
-    verdict: TargetStatus,
+    /// What the check of each unit shown without its findings proved, as the cache settles it.
+    dropped: BTreeMap<String, TargetStatus>,
 }
 
 impl Retained {
@@ -65,36 +57,24 @@ impl Retained {
     pub(super) fn keep(&mut self, unit: UnitResult) -> UnitResult {
         match self.charge(&unit) {
             Ok(()) => unit,
-            Err(why) => self.full(&unit, unit.name(), &why),
+            Err(why) => self.full(&unit, &why),
         }
     }
 
-    /// A copy of `unit` under `name`, charged as a result of its own before it is made. The copy of
-    /// a unit shown without its findings carries what that unit had been.
-    pub(super) fn copy(&mut self, unit: &UnitResult, name: &str) -> UnitResult {
-        if let Some(dropped) = self.dropped.get(unit.name()).copied() {
-            self.dropped.insert(name.to_owned(), dropped);
-            return unit.clone().reported_as(name);
-        }
+    /// A copy of `unit`, charged as a result of its own before it is made.
+    pub(super) fn copy(&mut self, unit: &UnitResult) -> UnitResult {
         match self.charge(unit) {
-            Ok(()) => unit.clone().reported_as(name),
-            Err(why) => self.full(unit, name, &why),
+            Ok(()) => unit.clone(),
+            Err(why) => self.full(unit, &why),
         }
-    }
-
-    /// The status `unit` had before it was shown without its findings, else its own.
-    pub(super) fn status(&self, unit: &UnitResult) -> Status {
-        self.dropped
-            .get(unit.name())
-            .map_or(unit.status(), |dropped| dropped.status)
     }
 
     /// What the fresh check of `unit` proved, as the cache settles it, also when it is shown
     /// without its findings.
     pub(super) fn checked(&self, unit: &UnitResult) -> Checked {
         match self.dropped.get(unit.name()) {
-            Some(dropped) => Checked {
-                status: dropped.verdict,
+            Some(verdict) => Checked {
+                status: *verdict,
                 coverage: None,
             },
             None => super::reuse::checked(unit),
@@ -124,12 +104,10 @@ impl Retained {
         Ok(())
     }
 
-    fn full(&mut self, unit: &UnitResult, name: &str, why: &str) -> UnitResult {
-        let dropped = Dropped {
-            status: unit.status(),
-            verdict: super::reuse::checked(unit).status,
-        };
-        self.dropped.insert(name.to_owned(), dropped);
+    fn full(&mut self, unit: &UnitResult, why: &str) -> UnitResult {
+        let name = unit.name();
+        let verdict = super::reuse::checked(unit).status;
+        self.dropped.insert(name.to_owned(), verdict);
         UnitResult::new(name, unit.tool()).not_run(Diagnostic::error(
             &code::REPORT_FULL,
             format!("{name}: {why}"),
@@ -188,8 +166,8 @@ impl io::Write for Counter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_diag::findings::Level;
     use fastgate_diag::findings::result::Evidence;
+    use fastgate_diag::findings::{Level, Status};
 
     fn failed(name: &str, count: usize) -> UnitResult {
         let found = (0..count).map(|_| Finding::new(Level::Error, "unused"));
@@ -205,13 +183,9 @@ mod tests {
         assert_eq!(first.findings().len(), 2);
         let clean = retained.keep(UnitResult::new("b", "ruff"));
         assert!(clean.problems().is_empty());
-        let copy = retained.copy(&first, "twin");
+        let copy = retained.copy(&first);
         assert_eq!(copy.status(), Status::NotRun);
-        assert_eq!(copy.name(), "twin");
         assert!(copy.findings().is_empty());
-        assert_eq!(retained.status(&copy), Status::Failed);
-        assert_eq!(retained.checked(&copy).status, TargetStatus::Failed);
-        assert_eq!(retained.status(&first), Status::Failed);
         assert_eq!(retained.checked(&first).status, TargetStatus::Failed);
         assert_eq!(retained.keep(failed("c", 1)).findings().len(), 1);
     }
@@ -227,18 +201,6 @@ mod tests {
         let checked = retained.checked(&late);
         assert_eq!(checked.status, TargetStatus::Failed);
         assert!(checked.coverage.is_none());
-    }
-
-    #[test]
-    fn the_twin_of_a_failure_kept_without_its_findings_settles_as_failed_too() {
-        // The twin's pass is kept under its own name, so the source's verdict goes with the copy.
-        let mut retained = Retained::with_limits(1 << 20, 1);
-        retained.keep(failed("earlier", 1));
-        let source = retained.keep(failed("source", 1));
-        let twin = retained.copy(&source, "twin");
-        assert_eq!(twin.name(), "twin");
-        assert_eq!(retained.checked(&twin).status, TargetStatus::Failed);
-        assert_eq!(retained.status(&twin), Status::Failed);
     }
 
     #[test]

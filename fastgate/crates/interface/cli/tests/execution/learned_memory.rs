@@ -1,6 +1,6 @@
 //! What a run gets before anything measured it, and what a stopped or a red run teaches the next.
 
-use super::grant_pressure::{grants, sample};
+use super::grant_pressure::{checks, grants, sample};
 use crate::common::fixture::lock;
 use crate::common::{Sample, code, document, guard_off};
 use serde_json::Value;
@@ -19,33 +19,22 @@ fn stop_notes(doc: &Value) -> String {
         .unwrap_or_else(|| panic!("no memory stop: {doc}"))
 }
 
-fn allow(sample: &Sample, memory: &str) {
-    change(sample, "384MiB", memory);
-}
-
-fn change(sample: &Sample, from: &str, to: &str) {
-    let path = sample.dir.path().join("fastgate.toml");
-    let config = crate::common::project_text(&path).unwrap();
-    assert!(config.contains(from), "{config}");
-    crate::common::write_test_project(path, config.replace(from, to)).unwrap();
-}
-
 #[test]
 fn a_run_stopped_at_its_first_cap_gets_twice_as_much_the_next_time() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
     let sample = sample();
-    allow(&sample, "2048MiB");
+    sample.machine("memory=2048MiB");
     sample.write("asked", "600");
-    let (stopped, out) = sample.json(&["run", "work"]);
+    let (stopped, out) = sample.json(&["run", "api.work"]);
     assert_eq!(code(&out), 3, "{stopped}");
     let notes = stop_notes(&stopped);
     assert!(
         notes.contains(" for 512.0 MiB, and gets 1.0 GiB when that much is free"),
         "{notes}"
     );
-    let (passed, out) = sample.json(&["run", "work"]);
+    let (passed, out) = sample.json(&["run", "api.work"]);
     assert_eq!(code(&out), 0, "{passed}");
     let limits: Vec<u64> = grants(&sample).iter().map(|(hard, _)| *hard).collect();
     assert_eq!(limits, [512 * MIB, 1024 * MIB]);
@@ -58,7 +47,7 @@ fn a_run_stopped_with_all_it_may_have_names_the_ways_out() {
     }
     let sample = sample();
     sample.write("asked", "420");
-    let (stopped, out) = sample.json(&["run", "work"]);
+    let (stopped, out) = sample.json(&["run", "api.work"]);
     assert_eq!(code(&out), 3, "{stopped}");
     let notes = stop_notes(&stopped);
     for part in ["already had 384.0 MiB", "smaller `reserve.memory`"] {
@@ -74,10 +63,10 @@ fn a_run_stopped_with_all_it_may_have_gets_half_the_threads_the_next_time() {
         return;
     }
     let sample = sample();
-    change(&sample, "[machine]", "[machine]\ncpu = \"4\"");
-    change(&sample, "timeout", "parallel = true\ntimeout");
+    sample.config(&[("boundaries/api.yaml", &checks(true, "true"))]);
+    sample.machine("cpu=4 memory=384MiB");
     sample.write("asked", "420");
-    let (stopped, out) = sample.json(&["run", "work"]);
+    let (stopped, out) = sample.json(&["run", "api.work"]);
     assert_eq!(code(&out), 3, "{stopped}");
     let notes = stop_notes(&stopped);
     let says = "the run already had 384.0 MiB, about the most its limits allow, so the next run gets \
@@ -85,7 +74,7 @@ fn a_run_stopped_with_all_it_may_have_gets_half_the_threads_the_next_time() {
     assert!(notes.contains(says), "{notes}");
     sample.write("asked", "100");
     for ends in ["at most 2 of 4 threads", ""] {
-        let (passed, out) = sample.json(&["run", "work"]);
+        let (passed, out) = sample.json(&["run", "api.work"]);
         assert_eq!(code(&out), 0, "{passed}");
         let found = passed["diagnostics"].as_array().into_iter().flatten();
         let fewer = found.filter(|item| item["code"] == "FG8039");
@@ -98,22 +87,21 @@ fn a_run_stopped_with_all_it_may_have_gets_half_the_threads_the_next_time() {
 
 /// Holds 480 MiB under a first cap of 512 MiB, long enough to be sampled.
 fn holding(exit: u8) -> Sample {
-    let sample = Sample::new();
+    let api = format!(
+        r#"paths: ['**']
+custom:
+  work:
+    type: test
+    run: [sh, -c, 'echo "$FASTGATE_LEASE_MEMORY" >> granted; exec python3 hold.py {exit}']
+    reads: []
+    limit: 30s
+"#
+    );
+    let sample = Sample::with_config(&[("boundaries/api.yaml", &api)]);
     sample.write(
         "hold.py",
         "import sys, time\nheld = bytearray(480 << 20)\nheld[::4096] = b'x' * (len(held) // 4096)\n\
          time.sleep(1)\nsys.exit(int(sys.argv[1]))\n",
-    );
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            r#"
-[target.work]
-runner = "command"
-timeout = "30s"
-command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" >> granted; exec python3 hold.py {exit}']
-"#
-        )),
     );
     sample
 }
@@ -126,7 +114,7 @@ fn a_red_run_teaches_its_peak_as_a_green_one_does() {
     for exit in [0, 1] {
         let sample = holding(exit);
         for _ in 0..2 {
-            let (doc, out) = sample.json(&["run", "work"]);
+            let (doc, out) = sample.json(&["run", "api.work"]);
             assert_eq!(code(&out), i32::from(exit), "{doc}");
         }
         let granted: Vec<u64> = fs::read_to_string(sample.dir.path().join("granted"))
@@ -147,34 +135,32 @@ fn two_first_runs_at_once_both_start_on_a_small_share() {
     if guard_off() {
         return;
     }
-    let sample = Sample::new();
     let target = |own: &str, other: &str| {
         format!(
-            r#"
-[target.{own}]
-runner = "command"
-timeout = "20s"
-command = ["sh", "-c", 'echo > {own}.started; n=0; until test -s {other}.started; do n=$((n+1)); test $n -lt 100 || exit 1; sleep 0.1; done']
-
-[target.{own}-too]
-runner = "command"
-command = ["true"]
-"#
+            "
+  {own}: {{ type: test, run: [sh, waits.sh, {own}, {other}], reads: [], limit: 20s }}
+  {own}-too: {{ type: test, run: ['true'], reads: [] }}"
         )
     };
+    let targets = target("left", "right") + &target("right", "left");
+    let api = format!("paths: ['**']\ncustom:{targets}\n");
+    let sample = Sample::with_config(&[("boundaries/api.yaml", &api)]);
+    sample.machine("cpu=4 memory=1200MiB");
     sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            "[machine]\ncpu = \"4\"\nmemory = \"1200MiB\"\n{}{}",
-            target("left", "right"),
-            target("right", "left")
-        )),
+        "waits.sh",
+        "echo > $1.started; n=0; until test -s $2.started; do n=$((n+1)); \
+         test $n -lt 100 || exit 1; sleep 0.1; done\n",
     );
     let runs = ["left", "right"].map(|name| {
         sample
             .command()
             .envs([THREAD_MEMORY, crate::common::FIXED_QUEUE])
-            .args(["run", name, &format!("{name}-too"), "--json"])
+            .args([
+                "run",
+                &format!("api.{name}"),
+                &format!("api.{name}-too"),
+                "--json",
+            ])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -211,12 +197,10 @@ fn rust_sample(in_build: bool) -> Sample {
         "src/lib.rs",
         &format!("#[test]\nfn works() {{\n{test}\n}}\n"),
     );
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[machine]\nmemory = \"2048MiB\"\n[target.heavy]\nrunner = \"rust\"\n",
-        ),
-    );
+    let api = "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+               test: { heavy: {} }\n";
+    sample.config(&[("boundaries/api.yaml", api)]);
+    sample.machine("memory=2048MiB");
     sample.write("asked", "600");
     sample
 }
@@ -225,7 +209,7 @@ fn rust_sample(in_build: bool) -> Sample {
 fn run_rust(sample: &Sample) -> (Value, i32, usize) {
     let out = sample
         .kept_command()
-        .args(["run", "heavy", "--no-cache", "--json"])
+        .args(["run", "api.heavy", "--no-cache", "--json"])
         .output()
         .unwrap();
     let (doc, exit) = document(&out);

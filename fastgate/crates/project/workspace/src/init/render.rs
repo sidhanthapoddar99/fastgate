@@ -8,13 +8,13 @@ use super::{Found, Part, Scan, Suite, Tests};
 use crate::config::form::SINCE;
 use crate::config::form::facts::{Facts, Globs};
 use crate::config::form::keys::boundary::TestTool;
-use crate::config::form::yaml::{Comment, Map, Yaml, document};
+use crate::config::form::yaml::{Map, Yaml, document};
 use std::collections::BTreeSet;
 
 pub(super) fn found(scan: Scan<'_>, lanes: &[Lane]) -> Found {
     let parts = scan.parts.iter().zip(lanes);
     let boundaries = parts.map(|(part, lane)| {
-        let text = document(&[], &boundary(&scan.facts, part, lane).into());
+        let text = document(&[], &boundary(&scan.facts, part, lane));
         NewFile::boundary(&part.name, text)
     });
     let boundaries = boundaries.collect();
@@ -49,10 +49,10 @@ fn project(scan: &Scan<'_>) -> String {
     if !without.is_empty() {
         let mut gate = Map::lines();
         let why = "the project has no tool for it; take a word out once it has one";
-        gate.put_with("without", without, beside(why));
+        gate.put_with("without", without, why);
         map.put("gate", gate);
     }
-    document(&header, &map.into())
+    document(&header, &map)
 }
 
 fn boundary(facts: &Facts<'_>, part: &Part, lane: &Lane) -> Map {
@@ -82,11 +82,11 @@ fn tests(map: &mut Map, facts: &Facts<'_>, part: &Part, lane: &Lane) {
         }
         // A tool that finds its test files by their names finds none here.
         Tests::Unnamed(_) => {}
-        Tests::Off(why) => map.put_with("test", false, beside(why)),
+        Tests::Off(why) => map.put_with("test", false, why),
         Tests::Command(run) => {
             if usual.is_some() {
                 let why = "the project's own command below runs them";
-                map.put_with("test", false, beside(why));
+                map.put_with("test", false, why);
             }
             map.put("custom", one("test", command(part.at(), run)));
         }
@@ -119,7 +119,7 @@ fn command(at: &str, run: &[String]) -> Map {
     }
     test.put("run", Yaml::Words(run.to_vec()));
     let why = "more files that the tests read, outside of paths";
-    test.put_with("reads", Vec::<String>::new(), beside(why));
+    test.put_with("reads", Vec::<String>::new(), why);
     test
 }
 
@@ -127,10 +127,6 @@ fn one(name: &str, value: Map) -> Map {
     let mut map = Map::open();
     map.put(name, value);
     map
-}
-
-fn beside(why: &str) -> Comment {
-    Some(why.to_owned()).into()
 }
 
 fn words(list: &BTreeSet<String>) -> Vec<String> {

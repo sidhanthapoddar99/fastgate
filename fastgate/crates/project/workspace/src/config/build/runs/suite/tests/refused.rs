@@ -2,16 +2,6 @@
 
 use super::{suite, target};
 
-#[test]
-fn a_project_driver_keeps_launcher_words_before_args() {
-    let root = tempfile::tempdir().unwrap();
-    for runner in ["bun", "vitest"] {
-        let text = format!("runner = '{runner}'\nlauncher = ['bun','run','check','{{args}}']");
-        let driver = suite(root.path(), &text);
-        assert_eq!(driver.driver().unwrap(), ["bun", "run", "check"]);
-    }
-}
-
 /// The one fault of a target with these keys, as its code, its key and its cause.
 fn fault(body: &str) -> (&'static str, String, String) {
     let root = tempfile::tempdir().expect("temp");
@@ -32,7 +22,6 @@ const KEYS: &[(&str, &str)] = &[
     ("manifest", "'Cargo.toml'"),
     ("packages", "['a']"),
     ("features", "['a']"),
-    ("filter", "'a'"),
     ("worker-urls-env", "'TEST_WORKERS'"),
     ("case-prefixes", "['api::']"),
     ("target-dir", "'a'"),
@@ -48,12 +37,10 @@ const KEYS: &[(&str, &str)] = &[
     ("trimpath", "true"),
     ("lib", "true"),
     ("doc", "true"),
-    ("case-wrap", "['a']"),
     ("profile", "'a'"),
     ("split", "true"),
     ("isolate", "true"),
     ("runtime", "'bun'"),
-    ("test-files", "{ patterns=['*.test.ts'] }"),
     ("source", "'.'"),
     ("preset", "'a'"),
     ("configure", "['a']"),
@@ -78,7 +65,7 @@ fn a_key_another_runner_reads_is_refused_by_name() {
         ),
         ("vitest", &[&web[..], &["runtime"]].concat()),
         ("jest", &web),
-        ("bun", &[&web[..], &["isolate", "test-files"]].concat()),
+        ("bun", &[&web[..], &["isolate"]].concat()),
         (
             "cmake",
             &[
@@ -99,13 +86,11 @@ fn a_key_another_runner_reads_is_refused_by_name() {
                 "manifest",
                 "packages",
                 "features",
-                "filter",
                 "case-prefixes",
                 "target-dir",
                 "cwd",
                 "lib",
                 "doc",
-                "case-wrap",
                 "profile",
                 "args",
             ],
@@ -114,12 +99,12 @@ fn a_key_another_runner_reads_is_refused_by_name() {
     let root = tempfile::tempdir().expect("temp");
     for (runner, reads) in reads {
         for (key, value) in KEYS {
-            let mut body = format!("runner = '{runner}'\n{key} = {value}");
+            let mut body = format!("runner: '{runner}'\n{key}: {value}");
             if runner == "pytest" && *key == "worker-urls-env" {
-                body.push_str("\nsplit=false\ndatabase='d'\ncache-inputs='never'");
+                body.push_str("\nsplit: false\ndatabase: 'd'\ncache-inputs: 'never'");
             }
             if runner == "rust" && *key == "case-prefixes" {
-                body.push_str("\nlib = true");
+                body.push_str("\nlib: true");
             }
             if reads.contains(key) {
                 if let Err(faults) = target(root.path(), &body) {
@@ -224,7 +209,7 @@ fn an_argument_fastgate_gives_the_tool_itself_is_refused() {
             "a failure",
         ),
     ] {
-        let (code, at, cause) = fault(&format!("runner = '{runner}'\nargs = ['a', '{arg}']"));
+        let (code, at, cause) = fault(&format!("runner: '{runner}'\nargs: ['a', '{arg}']"));
         assert_eq!((code, &*at), ("FG2013", "target.t.args[1]"), "{arg}");
         let named = cause.split('`').nth(3).unwrap_or_default();
         let short = !arg.starts_with("--");
@@ -240,11 +225,11 @@ fn an_argument_fastgate_gives_the_tool_itself_is_refused() {
     }
     let root = tempfile::tempdir().expect("temp");
     for body in [
-        "runner = 'vitest'\nargs = ['--config', 'vitest.unit.ts', '--no-watch', 'update']",
-        "runner = 'jest'\nargs = ['--watchman=false']",
-        "runner = 'cmake'\nargs = ['--rerun-failure', '-j', '2']",
-        "runner = 'pytest'\nargs = ['-m', 'not slow', '-n', '4']",
-        "runner = 'dotnet'\nargs = ['-p:X=1', '--coverage', '--framework', 'net8.0', '--', 'a:b']",
+        "runner: 'vitest'\nargs: ['--config', 'vitest.unit.ts', '--no-watch', 'update']",
+        "runner: 'jest'\nargs: ['--watchman=false']",
+        "runner: 'cmake'\nargs: ['--rerun-failure', '-j', '2']",
+        "runner: 'pytest'\nargs: ['-m', 'not slow', '-n', '4']",
+        "runner: 'dotnet'\nargs: ['-p:X=1', '--coverage', '--framework', 'net8.0', '--', 'a:b']",
     ] {
         suite(root.path(), body);
     }
@@ -253,20 +238,20 @@ fn an_argument_fastgate_gives_the_tool_itself_is_refused() {
 #[test]
 fn a_value_that_cannot_be_one_word_of_the_command_is_refused() {
     for (body, at) in [
-        ("runner = 'pytest'\npaths = ['-x']", "target.t.paths[0]"),
-        ("runner = 'bun'\nlauncher = ['']", "target.t.launcher[0]"),
-        ("runner = 'cmake'\npreset = ''", "target.t.preset"),
-        ("runner = 'cmake'\nprofile = '-G'", "target.t.profile"),
-        ("runner = 'cmake'\nsource = '/'", "target.t.source"),
+        ("runner: 'pytest'\npaths: ['-x']", "target.t.paths[0]"),
+        ("runner: 'bun'\nlauncher: ['']", "target.t.launcher[0]"),
+        ("runner: 'cmake'\npreset: ''", "target.t.preset"),
+        ("runner: 'cmake'\nprofile: '-G'", "target.t.profile"),
+        ("runner: 'cmake'\nsource: '/'", "target.t.source"),
         (
-            "runner = 'cmake'\nconfigure = ['-GNinja', '-Bbuild']",
+            "runner: 'cmake'\nconfigure: ['-GNinja', '-Bbuild']",
             "target.t.configure[1]",
         ),
         (
-            "runner = 'cmake'\nconfigure = ['-S', 'x']",
+            "runner: 'cmake'\nconfigure: ['-S', 'x']",
             "target.t.configure[0]",
         ),
-        ("runner = 'dotnet'\nprofile = ' '", "target.t.profile"),
+        ("runner: 'dotnet'\nprofile: ' '", "target.t.profile"),
     ] {
         let (code, key, _) = fault(body);
         assert_eq!((code, &*key), ("FG2013", at), "{body}");
@@ -274,40 +259,16 @@ fn a_value_that_cannot_be_one_word_of_the_command_is_refused() {
 }
 
 #[test]
-fn a_project_launcher_replaces_the_program_only_with_a_final_argument_list() {
-    for launch in [
-        "['{args}']",
-        "['bun','{args}', 'word']",
-        "['bun','{args}','{args}']",
-    ] {
-        let body = format!("runner = 'bun'\ncache-inputs = 'never'\nlauncher = {launch}");
-        assert_eq!(fault(&body).0, "FG2013");
-    }
-    for extra in [
-        "cache-inputs='declared'",
-        "cache-inputs='never'\nexecutable='other'",
-    ] {
-        let body = format!("runner = 'bun'\nlauncher = ['bun','run','check','{{args}}']\n{extra}");
-        assert_eq!(fault(&body).0, "FG2013");
-    }
-}
-
-#[test]
-fn a_runner_owns_the_file_list_and_runtime_it_keys() {
+fn a_runner_owns_the_config_and_runtime_it_keys() {
     for body in [
-        "runner='bun'\nbunfig='../outside'",
-        "runner='bun'\nbunfig='config.toml'\nargs=['--config=other.toml']",
-        "runner='bun'\ntest-files={patterns=['!only']}",
-        "runner='bun'\ntest-files={root='../out',patterns=['*.ts']}",
-        "runner='bun'\ntest-files={patterns=['../*.ts']}",
-        "runner='bun'\npaths=['src']\ntest-files={patterns=['*.ts']}",
-        "runner='bun'\nlauncher=['bun','test','{args}']\ntest-files={patterns=['*.ts']}",
-        "runner='vitest'\nlauncher=['bun']\nruntime='bun'",
-        "runner='vitest'\nexecutable='tool'\nruntime='node'",
+        "runner: 'bun'\nbunfig: '../outside'",
+        "runner: 'bun'\nbunfig: 'config.toml'\nargs: ['--config=other.toml']",
+        "runner: 'vitest'\nlauncher: ['bun']\nruntime: 'bun'",
+        "runner: 'vitest'\nexecutable: 'tool'\nruntime: 'node'",
     ] {
         let (_, key, why) = fault(body);
         assert!(
-            key.contains("bunfig") || key.contains("test-files") || key.contains("runtime"),
+            key.contains("bunfig") || key.contains("runtime"),
             "{body}: {key} {why}"
         );
     }

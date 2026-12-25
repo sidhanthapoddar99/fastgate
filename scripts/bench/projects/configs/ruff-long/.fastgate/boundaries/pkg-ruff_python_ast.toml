@@ -1,8 +1,0 @@
-paths = ["crates/ruff_python_ast/**"]
-uses = ["pkg-ruff_cache"]
-
-[target.ruff_python_ast]
-runner = "rust"
-packages = ["ruff_python_ast"]
-features = ["cache", "get-size", "salsa", "schemars", "serde"]
-lib = true

@@ -1,8 +1,8 @@
 //! What a checkout keeps of the ignored files that its passes count. Git names no such file, so a
 //! record that is lost must have its target looked up, and never leave it out.
 
-use super::super::whole::Project;
-use super::{changed, planned};
+use super::super::whole::{CHECK, Project};
+use super::{changed, command_of, library_of, planned};
 use crate::common::{commit, document, git, target};
 use crate::execution::run::after_a_wait;
 use serde_json::Value;
@@ -12,12 +12,9 @@ use std::path::{Path, PathBuf};
 /// The ignored file that the test opens and that nothing in the config names.
 const OPENED: &str = "data/dist/fixture.json";
 
-const LANE: &str = "[boundary.lane]\npaths = ['note', 'data/**']\n\
-                    [target.t]\nboundary = 'lane'\nrunner = 'command'\ncommand = ['sh', 'note']\n";
-
 /// A lane whose test opens [`OPENED`].
 fn lane() -> Project {
-    let project = Project::command(LANE);
+    let project = Project::custom(&command_of("note, data/**"));
     project.write(".gitignore", "/data/dist/\n");
     project.write(OPENED, "A");
     project.write("note", &format!("echo run >> 'GIT/ran'\ncat {OPENED}\n"));
@@ -81,7 +78,7 @@ fn a_damaged_record_costs_one_look_and_no_run() {
     let before = project.ran();
     let (report, exit) = changed(&project);
     assert_eq!((exit, project.ran()), (0, before), "{report}");
-    assert!(!target(&report, "t")["reused"].is_null(), "{report}");
+    assert!(!target(&report, CHECK)["reused"].is_null(), "{report}");
     let (report, exit) = changed(&project);
     assert_eq!(exit, 3, "the look left a whole record: {report}");
     finds_the_edit(&project, "B");
@@ -103,7 +100,7 @@ fn a_pass_with_no_record_is_looked_up_once() {
     let before = project.ran();
     let (report, exit) = changed(&project);
     assert_eq!((exit, project.ran()), (0, before), "{report}");
-    assert!(!target(&report, "t")["reused"].is_null(), "{report}");
+    assert!(!target(&report, CHECK)["reused"].is_null(), "{report}");
     let (report, exit) = changed(&project);
     assert_eq!(exit, 3, "the look left a record: {report}");
     older();
@@ -206,10 +203,7 @@ fn a_reused_pass_replaces_the_record_of_another_pass() {
 /// test names it.
 #[test]
 fn an_edit_to_an_ignored_file_that_only_a_wildcard_reaches_selects_the_target() {
-    let project = Project::command(
-        "[boundary.lane]\npaths = ['note', 'notes/**']\n\
-         [target.t]\nboundary = 'lane'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
-    );
+    let project = Project::custom(&command_of("note, notes/**"));
     project.write(".gitignore", "/notes/made/\n");
     project.write("notes/made/a.txt", "A");
     project.write("note", "echo run >> 'GIT/ran'\n");
@@ -307,8 +301,7 @@ fn a_package_that_is_new_gone_or_updated_selects_its_targets() {
 /// those that it names itself. Another one in the same environment is not.
 #[test]
 fn a_package_used_where_it_lies_counts_for_who_names_it() {
-    let config = LANE.replace("'data/**'", "'data/**', 'api/**'");
-    let project = Project::command(&config);
+    let project = Project::custom(&command_of("note, data/**, api/**"));
     project.write(".gitignore", "/.venv/\n");
     project.write("note", "echo run >> 'GIT/ran'\n");
     project.write(".venv/pyvenv.cfg", "home = /usr/bin\n");
@@ -362,8 +355,8 @@ fn a_prune_leaves_no_edit_unseen() {
     project.fresh_once("the first run");
     let home = project.sample.home.path().join("fastgate");
     fs::create_dir_all(&home).expect("the home");
-    let limits = "[retention]\nmax-trace-bytes = 0\n";
-    fs::write(home.join("fastgate.toml"), limits).expect("the machine's limits");
+    let limits = "retention: { max-trace-bytes: 0 }\n";
+    fs::write(home.join("fastgate.yaml"), limits).expect("the machine's limits");
     let (report, output) = project.sample.json(&["cache", "prune", "--apply"]);
     assert!(output.status.success(), "{report}");
     finds_the_edit(&project, "B");
@@ -373,10 +366,8 @@ fn a_prune_leaves_no_edit_unseen() {
 /// list of what builds read is only compared with what Git names.
 #[test]
 fn an_edit_to_an_ignored_file_the_build_compiled_in_selects_the_target() {
-    let project = Project::rust(
-        "[boundary.lane]\npaths = ['Cargo.toml', 'Cargo.lock', 'src/**']\n\
-         [target.t]\nboundary = 'lane'\nrunner = 'rust'\nlib = true\nbudget = '60s'\n",
-    );
+    let lane = library_of("Cargo.toml, Cargo.lock, src/**") + "    case-limit: 60s\n";
+    let project = Project::cargo(&lane);
     project.write(".gitignore", "/target\n/made/\n");
     project.write("made/data.txt", "one\n");
     project.write(
@@ -396,20 +387,26 @@ fn an_edit_to_an_ignored_file_the_build_compiled_in_selects_the_target() {
     assert_eq!(project.ran(), before + 1, "{report}");
 }
 
-/// The settings of a project with one thread, where each target starts after the one before it
-/// passed.
-const IN_TURN: &str = "[machine]\ncpu = '1'\n";
+/// A machine with one thread, where each check starts after the one before it passed.
+const ONE_THREAD: &str = "cpu=1 memory=16GiB";
 
-/// Three lanes whose tests open one ignored file that no config names. All passed once.
-fn sharing(settings: &str) -> Project {
+/// Three lanes whose tests open one ignored file that no config names. All passed once on
+/// `machine`, or on this computer.
+fn sharing(settings: &str, machine: Option<&str>) -> Project {
     let lane = |name: &str| {
-        format!(
-            "[boundary.lane-{name}]\npaths = ['{name}.sh', 'data/**']\n[target.{name}]\n\
-             boundary = 'lane-{name}'\nrunner = 'command'\ncommand = ['sh', '{name}.sh']\n"
-        )
+        let own = command_of(&format!("{name}.sh, data/**"));
+        own.replace("[sh, note]", &format!("[sh, {name}.sh]"))
     };
-    let lanes = ["a", "b", "c"].map(lane).concat();
-    let project = Project::command(&format!("{settings}{lanes}"));
+    let [a, b, c] = ["a", "b", "c"].map(lane);
+    let project = Project::custom_with(&[
+        ("fastgate.yaml", settings),
+        ("boundaries/a.yaml", &a),
+        ("boundaries/b.yaml", &b),
+        ("boundaries/c.yaml", &c),
+    ]);
+    if let Some(machine) = machine {
+        project.sample.machine(machine);
+    }
     project.write(".gitignore", "/data/dist/\n");
     project.write(OPENED, "A");
     for name in ["a", "b", "c"] {
@@ -431,7 +428,7 @@ fn sharing(settings: &str) -> Project {
 /// later belong to the same run all the same.
 #[test]
 fn a_run_keeps_its_selection_while_its_targets_pass() {
-    let project = sharing(IN_TURN);
+    let project = sharing("", Some(ONE_THREAD));
     project.write(OPENED, "B");
     let before = project.ran();
     let (report, exit) = changed(&project);
@@ -443,7 +440,7 @@ fn a_run_keeps_its_selection_while_its_targets_pass() {
 /// The starter answers `a` from its pass and leaves a whole record, before a worker runs `b`.
 #[test]
 fn a_run_keeps_its_selection_when_a_look_repairs_a_record() {
-    let project = sharing(IN_TURN);
+    let project = sharing("", Some(ONE_THREAD));
     for record in records_of(&project, OPENED) {
         fs::write(record, b"").expect("damaged");
     }
@@ -452,14 +449,14 @@ fn a_run_keeps_its_selection_when_a_look_repairs_a_record() {
     let before = project.ran();
     let (report, exit) = changed(&project);
     assert_eq!((exit, project.ran()), (0, before + 1), "{report}");
-    assert!(!target(&report, "a")["reused"].is_null(), "{report}");
+    assert!(!target(&report, "a.unit")["reused"].is_null(), "{report}");
 }
 
 /// The gate answers every target from its pass, which leaves whole records, and then selects again
 /// to see that nothing moved during its look.
 #[test]
 fn a_gate_keeps_its_selection_when_its_look_repairs_a_record() {
-    let project = sharing("[gate]\nwithout = ['lint', 'typecheck']\n");
+    let project = sharing("gate: { without: [lint, typecheck] }\n", None);
     for record in records_of(&project, OPENED) {
         fs::write(record, b"").expect("damaged");
     }
@@ -480,7 +477,7 @@ fn a_gate_keeps_its_selection_when_its_look_repairs_a_record() {
 #[test]
 fn an_edit_to_an_ignored_file_while_the_run_waits_ends_it() {
     for (edits, exit) in [(false, 0), (true, 3)] {
-        let project = sharing("");
+        let project = sharing("", None);
         let edited = format!("echo b >> 'GIT/ran'\ntrue\ncat {OPENED}\n");
         project.write("b.sh", &edited);
         let mut command = project.sample.kept_command();

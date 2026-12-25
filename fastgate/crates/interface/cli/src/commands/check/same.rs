@@ -4,7 +4,7 @@ use fastgate_diag::{Diagnostic, codes::select::SAME_TESTS};
 use fastgate_workspace::config::{Loaded, Run, RunKind};
 use fastgate_workspace::select::SelectionKind;
 
-/// One warning for each group of such targets that no `covered-by` settles.
+/// One warning for each group of such targets.
 pub(super) fn warnings(loaded: &Loaded) -> Vec<Diagnostic> {
     let mut groups: Vec<(&Run, Vec<&str>)> = Vec::new();
     for (name, run) in &loaded.config.runs {
@@ -19,8 +19,6 @@ pub(super) fn warnings(loaded: &Loaded) -> Vec<Diagnostic> {
     groups
         .into_iter()
         .filter_map(|(_, mut names)| {
-            let all = names.clone();
-            names.retain(|name| !settled(loaded, name, &all));
             // The one that most runs take stays, so it can stand for the others.
             names.sort_by_key(|name| match loaded.config.model.targets[*name].selection {
                 _ if parent(loaded, name).is_some() => 0,
@@ -44,17 +42,6 @@ fn same(loaded: &Loaded, one: &Run, other: &Run) -> bool {
         && one.needs == other.needs
         && one.settings == other.settings
         && one.skips == other.skips
-}
-
-/// Whether the target gives way to another one of the group, or to the target that other one is a
-/// part of.
-fn settled(loaded: &Loaded, name: &str, group: &[&str]) -> bool {
-    let covered_by = &loaded.config.model.targets[name].covered_by;
-    let mut others = group.iter().filter(|other| **other != name);
-    others.any(|other| {
-        let holds = [Some(*other), parent(loaded, other)];
-        covered_by.iter().any(|by| holds.contains(&Some(&by.name)))
-    })
 }
 
 /// The target that runs this one as a part.

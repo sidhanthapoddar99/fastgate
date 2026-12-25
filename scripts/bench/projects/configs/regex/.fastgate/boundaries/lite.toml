@@ -1,9 +1,0 @@
-paths = ["regex-lite/**"]
-uses = ["harness"]
-
-[target.regex-lite]
-runner = "command"
-command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex-lite"]
-env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
-parallel = true
-description = "regex-lite's tests on wasm32-wasip1"

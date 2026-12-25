@@ -11,7 +11,7 @@ pub(crate) mod python;
 mod remarks_tests;
 #[cfg(test)]
 mod report_tests;
-pub mod state;
+pub(crate) mod state;
 #[cfg(test)]
 mod table_tests;
 

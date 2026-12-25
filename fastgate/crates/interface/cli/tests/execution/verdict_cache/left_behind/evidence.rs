@@ -1,11 +1,20 @@
 //! A checkout's private comparison evidence never affects reuse.
 
 use super::super::check_reads;
-use super::{COMMAND, Project, commit, target};
+use super::super::whole::{CARGO, CHECK, CUSTOM, NOTE, Project, why};
+use crate::common::{commit, target};
+
+/// The home file of a computer that keeps no trace.
+const NO_TRACES: &str = "reserve: { disk-floor: 0KiB }\nretention: { max-trace-bytes: 0 }\n";
+
+/// [`CUSTOM`] with a second check `name` of the same command.
+fn and_beside(name: &str) -> String {
+    format!("{CUSTOM}  {name}: {{ type: test, run: [sh, note], reads: [] }}\n")
+}
 
 #[test]
 fn losing_the_indexes_costs_detail_only_and_a_repeat_hit_writes_no_trace() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/target\n/gen/\n");
     project.write("gen/a.txt", "old");
     commit(project.root(), "ignored data");
@@ -29,7 +38,7 @@ fn losing_the_indexes_costs_detail_only_and_a_repeat_hit_writes_no_trace() {
     );
     project.write("gen/a.txt", "changed");
     let report = project.fresh_once("eviction cannot hide an edit");
-    let detail = &target(&report, "t")["cache"]["changed_ignored"];
+    let detail = &target(&report, CHECK)["cache"]["changed_ignored"];
     assert_eq!(
         detail,
         &serde_json::json!({
@@ -41,16 +50,16 @@ fn losing_the_indexes_costs_detail_only_and_a_repeat_hit_writes_no_trace() {
 #[test]
 fn ignored_names_remain_private_after_rotating_a_secret() {
     const TOKEN: &str = "old-token-1638abcdef";
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/target\n/gen/\n");
     project.write("gen/public", "ordinary");
     commit(project.root(), "count ignored data");
-    invoke(&project, "t", TOKEN, 0);
+    invoke(&project, CHECK, TOKEN, 0);
     let name = format!("gen/{TOKEN}.txt");
     project.write(&name, "first");
-    let added = invoke(&project, "t", TOKEN, 0);
+    let added = invoke(&project, CHECK, TOKEN, 0);
     project.write(&name, "edit");
-    let changed = invoke(&project, "t", TOKEN, 0);
+    let changed = invoke(&project, CHECK, TOKEN, 0);
     let cache = project.sample.home.path().join("fastgate/cache");
     let private = check_reads::files(&cache);
     let leaks = private
@@ -63,9 +72,9 @@ fn ignored_names_remain_private_after_rotating_a_secret() {
         .count();
     assert_eq!(leaks, 0, "an ignored trace stored the literal name");
     std::fs::remove_file(project.root().join(name)).unwrap();
-    let removed = invoke(&project, "t", "replacement-token-5781002", 0);
+    let removed = invoke(&project, CHECK, "replacement-token-5781002", 0);
     for report in [&added, &changed] {
-        let diff = &target(report, "t")["cache"]["changed_ignored"];
+        let diff = &target(report, CHECK)["cache"]["changed_ignored"];
         assert_eq!(diff["paths"], serde_json::json!([]), "{diff}");
         assert_eq!(diff["protected"], 1, "{diff}");
     }
@@ -81,17 +90,13 @@ fn ignored_names_remain_private_after_rotating_a_secret() {
 
 #[test]
 fn a_hit_after_pruning_notes_and_indexes_leaves_the_slot_empty() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/target\n/gen/\n");
     project.write("gen/test.txt", "data");
     commit(project.root(), "ignored data");
     let home = project.sample.home.path().join("fastgate");
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(
-        home.join("fastgate.toml"),
-        "[retention]\nmax-trace-bytes = 0\n",
-    )
-    .unwrap();
+    std::fs::write(home.join("fastgate.yaml"), NO_TRACES).unwrap();
     project.fresh("initial pass");
     let files = || check_reads::files(&home.join("cache"));
     let traces = || {
@@ -116,15 +121,12 @@ fn a_hit_after_pruning_notes_and_indexes_leaves_the_slot_empty() {
 fn only_the_worker_that_keeps_the_miss_reads_each_trace() {
     use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
     use std::mem::MaybeUninit;
-    let project = Project::command(&format!(
-        "{COMMAND}{}",
-        COMMAND.replace("target.t", "target.second")
-    ));
+    let project = Project::custom(&and_beside("second"));
     project.write(".gitignore", "/target\n/gen/\n");
     project.write("gen/test.txt", "data");
     commit(project.root(), "two targets sharing ignored inputs");
     let run = || {
-        let (report, output) = project.sample.json(&["run", "t", "second"]);
+        let (report, output) = project.sample.json(&["run", CHECK, "app.second"]);
         assert!(output.status.success(), "{report}");
         report
     };
@@ -164,34 +166,33 @@ fn only_the_worker_that_keeps_the_miss_reads_each_trace() {
 fn declared_creation_after_rotation_cannot_name_a_later_removal() {
     const TOKEN: &str = "first-test-token-7272";
     for evict in ["none", "index", "all"] {
-        let project = Project::command(&format!(
-            "include = ['gen/**']\n{COMMAND}rewrites = ['gen/made.txt']\n"
-        ));
+        let reads = CUSTOM.replace("reads: []", "reads: ['gen/**']");
+        let project = Project::custom(&format!("{reads}    writes: [gen/made.txt]\n"));
         project.write(".gitignore", "/target\n/gen/\n");
         let name = format!("gen/{TOKEN}.txt");
         project.write(&name, "unchanged");
         commit(project.root(), "protected ignored name");
-        let invoke = |token: &str| {
+        let green = |token: &str| {
             let out = project
                 .sample
                 .kept_command()
                 .env("GITHUB_TOKEN", token)
-                .args(["run", "--json", "t"])
+                .args(["run", "--json", CHECK])
                 .output()
                 .unwrap();
             let (report, code) = crate::common::document(&out);
             assert_eq!(code, 0);
             assert!(!report.to_string().contains(TOKEN));
-            assert!(super::why(&report).contains("was stored"));
+            report
+        };
+        let invoke = |token: &str| {
+            let report = green(token);
+            assert!(why(&report).contains("was stored"), "{evict}: {report}");
             report
         };
         let home = project.sample.home.path().join("fastgate");
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(
-            home.join("fastgate.toml"),
-            "[retention]\nmax-trace-bytes = 0\n",
-        )
-        .unwrap();
+        std::fs::write(home.join("fastgate.yaml"), NO_TRACES).unwrap();
         invoke(TOKEN);
         let cache = project.sample.home.path().join("fastgate/cache");
         let traces = || {
@@ -225,14 +226,13 @@ fn declared_creation_after_rotation_cannot_name_a_later_removal() {
         }
         project.write(
             "note",
-            &format!(
-                "{}[ -e gen/made.txt ] || printf made > gen/made.txt\n",
-                super::NOTE
-            ),
+            &format!("{NOTE}[ -e gen/made.txt ] || printf made > gen/made.txt\n"),
         );
         commit(project.root(), "a declared creation");
-        invoke("next-test-token-3838");
+        // The run that makes a file which the check reads keeps no pass, and the next one does.
+        green("next-test-token-3838");
         assert!(project.root().join("gen/made.txt").exists());
+        invoke("next-test-token-3838");
         std::fs::remove_file(project.root().join(&name)).unwrap();
         let removed = invoke("next-test-token-3838");
         assert_removal(&project, &removed, TOKEN);
@@ -255,15 +255,15 @@ fn invoke(project: &Project, name: &str, token: &str, expected: i32) -> serde_js
 
 fn assert_removal(project: &Project, report: &serde_json::Value, old: &str) {
     assert!(!report.to_string().contains(old));
-    let detail = &target(report, "t")["cache"]["changed_ignored"];
+    let detail = &target(report, CHECK)["cache"]["changed_ignored"];
     assert_eq!(detail["removed"], 1, "{detail}");
     assert_eq!(detail["paths"], serde_json::json!([]));
     let id = report["run_id"].as_str().unwrap();
     for args in [
-        vec!["why", "t"],
-        vec!["why", "t", "--json"],
-        vec!["why", "t", "--run", id],
-        vec!["why", "t", "--run", id, "--json"],
+        vec!["why", CHECK],
+        vec!["why", CHECK, "--json"],
+        vec!["why", CHECK, "--run", id],
+        vec!["why", CHECK, "--run", id, "--json"],
     ] {
         let out = project.sample.kept_command().args(args).output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
@@ -273,10 +273,7 @@ fn assert_removal(project: &Project, report: &serde_json::Value, old: &str) {
 
 #[test]
 fn an_existing_note_in_a_second_target_cannot_name_a_later_removal() {
-    let project = Project::command(&format!(
-        "{COMMAND}{}",
-        COMMAND.replace("target.t", "target.a")
-    ));
+    let project = Project::custom(&and_beside("a"));
     project.write(".gitignore", "/target\n/gen/\n");
     project.write("gen/public", "ordinary");
     commit(project.root(), "shared inputs");
@@ -284,25 +281,25 @@ fn an_existing_note_in_a_second_target_cannot_name_a_later_removal() {
     let token = "old-private-file-430";
     let name = format!("gen/{token}.txt");
     project.write(&name, "first");
-    invoke(&project, "a", token, 0);
-    let live = invoke(&project, "t", "next-secret-430", 0);
+    invoke(&project, "app.a", token, 0);
+    let live = invoke(&project, CHECK, "next-secret-430", 0);
     assert_eq!(
-        target(&live, "t")["cache"]["changed_ignored"]["paths"][0]["path"],
+        target(&live, CHECK)["cache"]["changed_ignored"]["paths"][0]["path"],
         name
     );
     std::fs::remove_file(project.root().join(name)).unwrap();
     assert_removal(
         &project,
-        &invoke(&project, "t", "next-secret-430", 0),
+        &invoke(&project, CHECK, "next-secret-430", 0),
         token,
     );
 }
 
 #[test]
 fn a_failed_attempt_then_rotation_cannot_name_a_later_removal() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/target\n/gen/\n");
-    project.write("note", &format!("{}test ! -f 'GIT/stop'\n", super::NOTE));
+    project.write("note", &format!("{NOTE}test ! -f 'GIT/stop'\n"));
     project.write("gen/public", "ordinary");
     commit(project.root(), "ignored inputs");
     project.fresh("baseline");
@@ -311,35 +308,35 @@ fn a_failed_attempt_then_rotation_cannot_name_a_later_removal() {
     project.write(&name, "first");
     let stop = project.git.join("stop");
     std::fs::write(&stop, "").unwrap();
-    let failed = invoke(&project, "t", token, 1);
+    let failed = invoke(&project, CHECK, token, 1);
     assert_eq!(
-        target(&failed, "t")["cache"]["changed_ignored"]["protected"],
+        target(&failed, CHECK)["cache"]["changed_ignored"]["protected"],
         1
     );
     std::fs::remove_file(stop).unwrap();
-    let retry = invoke(&project, "t", "next-secret-518", 0);
+    let retry = invoke(&project, CHECK, "next-secret-518", 0);
     assert_eq!(
-        target(&retry, "t")["cache"]["changed_ignored"]["paths"][0]["path"],
+        target(&retry, CHECK)["cache"]["changed_ignored"]["paths"][0]["path"],
         name
     );
     std::fs::remove_file(project.root().join(name)).unwrap();
     assert_removal(
         &project,
-        &invoke(&project, "t", "next-secret-518", 0),
+        &invoke(&project, CHECK, "next-secret-518", 0),
         token,
     );
 }
 
 #[test]
 fn protected_unwatched_names_are_counted_on_a_miss_and_a_hit() {
-    let project = Project::rust_in_app(super::super::whole::RUST);
+    let project = Project::cargo(CARGO).in_app();
     let token = "private-test-4821";
     project.write(".gitignore", "target/\n/*.json\n");
     project.write(&format!("{token}.json"), "private");
     project.write("visible.json", "ordinary");
     for state in ["fresh", "reused"] {
-        let report = invoke(&project, "t", token, 0);
-        let note = &target(&report, "t")["cache"];
+        let report = invoke(&project, CHECK, token, 0);
+        let note = &target(&report, CHECK)["cache"];
         assert_eq!(note["state"], state, "{note}");
         assert_eq!(note["protected_unwatched"], 1);
         assert!(
@@ -362,10 +359,10 @@ fn protected_unwatched_names_are_counted_on_a_miss_and_a_hit() {
         assert!(saved.all(|text| !text.contains(token)));
         let id = report["run_id"].as_str().unwrap();
         for args in [
-            vec!["why", "t"],
-            vec!["why", "t", "--json"],
-            vec!["why", "t", "--run", id],
-            vec!["why", "t", "--run", id, "--json"],
+            vec!["why", CHECK],
+            vec!["why", CHECK, "--json"],
+            vec!["why", CHECK, "--run", id],
+            vec!["why", CHECK, "--run", id, "--json"],
         ] {
             let out = project.sample.kept_command().args(args).output().unwrap();
             let text = String::from_utf8(out.stdout).unwrap();

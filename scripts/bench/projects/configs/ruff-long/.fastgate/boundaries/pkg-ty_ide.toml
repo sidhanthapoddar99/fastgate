@@ -1,7 +1,0 @@
-paths = ["crates/ty_ide/**"]
-uses = ["pkg-ty_project"]
-
-[target.ty_ide]
-runner = "rust"
-packages = ["ty_ide"]
-lib = true

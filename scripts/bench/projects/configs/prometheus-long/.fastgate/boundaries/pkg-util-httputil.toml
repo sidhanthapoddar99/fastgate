@@ -1,9 +1,0 @@
-paths = [
-    "util/httputil/*",
-    "util/httputil/testdata/**",
-]
-uses = ["storage-and-query"]
-
-[target.go-util-httputil]
-runner = "go"
-packages = ["./util/httputil"]

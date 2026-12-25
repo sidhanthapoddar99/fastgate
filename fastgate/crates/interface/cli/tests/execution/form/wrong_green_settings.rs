@@ -3,20 +3,33 @@
 
 use super::Project;
 use super::wrong_green::{ALL, each_edit_is_seen};
+use crate::common::Sample;
 use crate::limits::RUN_MEMORY;
 use std::path::Path;
 
 /// The project on a machine that gives a run the memory of one test process.
 fn roomy(files: &[(&str, &str)]) -> Project {
-    let mut project = Project::new(files);
+    roomy_in(Sample::new(), files)
+}
+
+/// [`roomy`] with the folders of `sample`.
+pub(super) fn roomy_in(sample: Sample, files: &[(&str, &str)]) -> Project {
+    let mut project = Project::of(sample, files);
     project.env.push((RUN_MEMORY.0, "1536"));
     project
+}
+
+/// Gives the project the environment with pytest that the machine names.
+pub(super) fn link_python(project: &Project) {
+    let python = std::env::var("FG_PYTEST_PYTHON").expect("a Python with pytest");
+    let programs = Path::new(&python).parent().and_then(Path::parent);
+    let venv = project.root().join(".venv");
+    std::os::unix::fs::symlink(programs.expect("a virtual environment"), venv).expect("a link");
 }
 
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn an_edit_of_pytests_settings_above_the_tests_brings_them_back() {
-    let python = std::env::var("FG_PYTEST_PYTHON").expect("a Python with pytest");
     let tests = "import os\nimport warnings\n\n\ndef test_a():\n    \
                  warnings.warn(\"old\")\n    assert \"BAD\" not in os.environ\n";
     let project = roomy(&[
@@ -33,9 +46,7 @@ fn an_edit_of_pytests_settings_above_the_tests_brings_them_back() {
         ("conftest.py", "\n"),
         ("api/tests/test_a.py", tests),
     ]);
-    let programs = Path::new(&python).parent().and_then(Path::parent);
-    let venv = project.root().join(".venv");
-    std::os::unix::fs::symlink(programs.expect("a virtual environment"), venv).expect("a link");
+    link_python(&project);
     let strict = "[tool.pytest.ini_options]\nfilterwarnings = [\"error\"]\n";
     let bad = "import os\n\nos.environ[\"BAD\"] = \"1\"\n";
     let new = "[pytest]\nfilterwarnings = error\n";
@@ -82,7 +93,10 @@ fn a_test_file_with_a_name_from_vitests_settings_is_not_lost() {
     let link = project.root().join("node_modules");
     std::os::unix::fs::symlink(packages, link).expect("a link");
     let (report, exit) = project.ask(&["gate", "--all"]);
-    assert!(exit == 1 && report.to_string().contains("b.check.mjs"), "{report:#}");
+    assert!(
+        exit == 1 && report.to_string().contains("b.check.mjs"),
+        "{report:#}"
+    );
 }
 
 #[test]
@@ -130,7 +144,6 @@ fn an_edit_of_vitests_settings_above_the_tests_brings_them_back() {
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_test_file_with_a_name_of_the_projects_own_is_not_lost() {
-    let python = std::env::var("FG_PYTEST_PYTHON").expect("a Python with pytest");
     let project = roomy(&[
         (".fastgate/fastgate.yaml", ALL),
         (
@@ -149,9 +162,7 @@ fn a_test_file_with_a_name_of_the_projects_own_is_not_lost() {
             "def test_b():\n    raise AssertionError\n",
         ),
     ]);
-    let programs = Path::new(&python).parent().and_then(Path::parent);
-    let venv = project.root().join(".venv");
-    std::os::unix::fs::symlink(programs.expect("a virtual environment"), venv).expect("a link");
+    link_python(&project);
     let (report, exit) = project.ask(&["gate", "--all"]);
     assert_ne!(exit, 0, "nobody ran `api/check_b.py`: {report:#}");
 }

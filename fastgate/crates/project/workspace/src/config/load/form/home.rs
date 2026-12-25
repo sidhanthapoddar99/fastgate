@@ -2,11 +2,11 @@
 //! where it builds. Every version on the computer reads them, so a key that this version does not
 //! know is a warning. A key that can change a result is a fault, because it belongs to the project.
 
-use super::super::layers::{Found, MachineRole, global_layer};
+use super::super::found::Found;
 use super::super::{Layer, LayerKind, lenient};
 use crate::config::de::{Sink, check_fields};
 use crate::config::form::files::Shelf;
-use crate::config::form::home::{old_sets, wants_migration};
+use crate::config::form::home::{not_read, old_sets};
 use crate::config::form::keys::home::{Home, HomeRust};
 use crate::config::form::keys::words::Language;
 use crate::config::form::typed;
@@ -17,11 +17,15 @@ use std::path::{Path, PathBuf};
 
 /// The file of the settings in the home `folder`.
 pub(in crate::config::load) fn file(folder: &Path) -> PathBuf {
-    let new = folder.join(MAIN);
-    match super::reads_old() && !new.is_file() {
-        true => folder.join(OLD_MAIN),
-        false => new,
-    }
+    folder.join(MAIN)
+}
+
+/// Which part of a home counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::config::load) enum Wanted {
+    All,
+    /// The reserve alone, because another folder has the settings.
+    Reserve,
 }
 
 /// The keys of a project's file that the home does not take.
@@ -43,15 +47,8 @@ const OF_A_PROJECT: &[&str] = &[
     "vulnerabilities.accept",
 ];
 
-/// Where each key stands in the model, when that is another place.
-const MOVED: &[(&str, &[&str])] = &[
-    ("check-updates", &["general", "check-updates"]),
-    ("show-insights", &["general", "show-insights"]),
-    ("run-graph", &["cache", "run-graph"]),
-];
-
-/// The home's files: the machine's own part in the model's words, and the lowest values of every
-/// project in the words of its files.
+/// The home's files: this computer's own settings, and the lowest values of every project, both in
+/// the words of the files.
 pub(in crate::config::load) struct HomeFiles {
     pub(crate) layers: Vec<Layer>,
     pub(crate) base: Node,
@@ -66,49 +63,38 @@ impl HomeFiles {
     }
 }
 
-/// Reads the home in `folder` for `role`.
-pub(in crate::config::load) fn read(
-    folder: &Path,
-    role: MachineRole,
-    found: &mut Found,
-) -> HomeFiles {
+/// Reads what is wanted of the home in `folder`.
+pub(in crate::config::load) fn read(folder: &Path, wanted: Wanted, found: &mut Found) -> HomeFiles {
     let mut home = HomeFiles::none();
-    let (file, old) = (folder.join(MAIN), folder.join(OLD_MAIN));
-    let reserve_only = matches!(role, MachineRole::Reserve);
     // The file of a language counts in a home without a `fastgate.yaml` too.
-    if !reserve_only && let Some(rust) = languages(folder, found) {
+    if wanted == Wanted::All
+        && let Some(rust) = languages(folder, found)
+    {
         home.base.put(&[Shelf::Languages.name(), "rust"], rust);
     }
-    let Some(true) = found.optional_present(&file) else {
-        home.layers = old_file(&old, role, found);
-        return home;
-    };
-    if old_sets(&old) {
-        found.warnings.push(leftover(&old));
-    }
-    let Some(mut tree) = file_tree(&file, found) else {
+    let file = file(folder);
+    let is_there = found.optional_present(&file) == Some(true);
+    old_file(&folder.join(OLD_MAIN), is_there, found);
+    let Some(mut tree) = is_there.then(|| file_tree(&file, found)).flatten() else {
         return home;
     };
     refuse(&mut tree, "", OF_A_PROJECT, MAIN, found);
     let mut tree = known::<Home>(tree, "", found);
-    if let Some(checks) = tree.take(&["checks"]).filter(|_| !reserve_only) {
-        found
-            .faults
-            .extend(typed::bad_limits(&checks.node, "checks"));
-        home.base.put(&["checks"], checks);
-    }
-    if reserve_only && let Some(table) = tree.table_mut() {
-        table.entries.retain(|key, _| key == "reserve");
-    }
-    for (key, path) in MOVED {
-        if let Some(mut entry) = tree.take(&[key]) {
-            entry.node.original_key = Some((*key).to_owned());
-            tree.put(path, entry);
+    let kind = match wanted {
+        Wanted::All => {
+            if let Some(checks) = tree.take(&["checks"]) {
+                let faults = typed::bad_limits(&checks.node, "checks");
+                found.faults.extend(faults);
+                home.base.put(&["checks"], checks);
+            }
+            LayerKind::Global
         }
-    }
-    let kind = match reserve_only {
-        true => LayerKind::Reserve,
-        false => LayerKind::Global,
+        Wanted::Reserve => {
+            if let Some(table) = tree.table_mut() {
+                table.entries.retain(|key, _| key == "reserve");
+            }
+            LayerKind::Reserve
+        }
     };
     home.layers.push(Layer {
         kind,
@@ -118,17 +104,19 @@ pub(in crate::config::load) fn read(
     home
 }
 
-/// The home file of fastgate 0.8, which only a build that reads the old form takes.
-fn old_file(file: &Path, role: MachineRole, found: &mut Found) -> Vec<Layer> {
-    if super::reads_old() {
-        return global_layer(file, role, found).into_iter().collect();
+/// The settings that an older fastgate kept in the home. Alone they stop every command, because
+/// running as if nothing were set would hide them. Beside a new file they are only left over.
+fn old_file(file: &Path, has_new: bool, found: &mut Found) {
+    if !old_sets(file) {
+        return;
     }
-    if old_sets(file) {
-        let mut fault = wants_migration(file);
-        fault.severity = Severity::Error;
-        found.faults.push(fault);
+    if has_new {
+        found.warnings.push(leftover(file));
+        return;
     }
-    Vec::new()
+    let mut fault = not_read(file);
+    fault.severity = Severity::Error;
+    found.faults.push(fault);
 }
 
 fn leftover(file: &Path) -> Diagnostic {

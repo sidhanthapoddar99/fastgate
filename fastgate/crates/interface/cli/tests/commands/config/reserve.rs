@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn run_reserve_flag_is_attributed_and_recorded_for_one_run() {
-    let project = fast_and_slow_target();
+    let project = fast_and_slow();
     let home = project.home.path().join("fastgate");
     let env = [
         common::FIXED_QUEUE,
@@ -13,7 +13,7 @@ fn run_reserve_flag_is_attributed_and_recorded_for_one_run() {
     let (doc, out) = project.json(
         &[
             "run",
-            "a",
+            "api.fast",
             "--no-cache",
             "--json",
             "--log",
@@ -35,7 +35,7 @@ fn run_reserve_flag_is_attributed_and_recorded_for_one_run() {
         serde_json::from_slice(&std::fs::read(log.with_file_name("run.report.json")).unwrap())
             .unwrap();
     assert_eq!(recorded["reserve"], expected);
-    let (next, out) = project.json(&["run", "a", "--json", "--no-cache"], &env);
+    let (next, out) = project.json(&["run", "api.fast", "--json", "--no-cache"], &env);
     assert!(out.status.success(), "{next}");
     assert_eq!(next["reserve"]["cpu"], "25%");
     assert_eq!(next["width"], 12);
@@ -43,7 +43,7 @@ fn run_reserve_flag_is_attributed_and_recorded_for_one_run() {
 
 #[test]
 fn run_reserve_allows_a_whole_machine_only_by_request() {
-    let project = fast_and_slow_target();
+    let project = fast_and_slow();
     for (extra, expected) in [(&["--set", "reserve.cpu=0"][..], 16), (&[][..], 12)] {
         let args = [
             &[

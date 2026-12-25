@@ -10,32 +10,50 @@ use std::collections::BTreeSet;
 
 fn model() -> M {
     M::new()
-        .ignore(&["**/*.md"], &[])
-        .owner(&["Cargo.toml"], "rust-workspace")
-        .owner(&["apps/web/**"], "web")
-        .owner(&["apps/api/**"], "api")
-        .owner(&["scripts/typecheck/**"], "ctl-typecheck")
-        .reaches("rust-workspace", &["service"])
-        .reaches("ctl-typecheck", &["api"])
+        .boundary("rust-files", &["Cargo.toml"], &["service-files"])
+        .boundary("web-files", &["apps/web/**"], &["web"])
+        .boundary("api-files", &["apps/api/**"], &["api"])
+        .boundary("service-files", &["apps/service/**"], &["service"])
+        .boundary("type-files", &["scripts/typecheck/**"], &["api-files"])
         .target("web")
         .target("api")
         .target("service")
-        .unit("web-oxlint", Rung::Lint, SelectionKind::Default, &["web"])
-        .unit("web-tsc", Rung::Typecheck, SelectionKind::Default, &["web"])
-        .unit("api-ruff", Rung::Lint, SelectionKind::Default, &["api"])
+        .unit(
+            "web-oxlint",
+            Rung::Lint,
+            SelectionKind::Default,
+            &["web-files"],
+        )
+        .unit(
+            "web-tsc",
+            Rung::Typecheck,
+            SelectionKind::Default,
+            &["web-files"],
+        )
+        .unit(
+            "api-ruff",
+            Rung::Lint,
+            SelectionKind::Default,
+            &["api-files"],
+        )
         .unit(
             "service-clippy",
             Rung::Lint,
             SelectionKind::Default,
-            &["service"],
+            &["service-files"],
         )
         .unit(
             "ctl-tsc",
             Rung::Typecheck,
             SelectionKind::Default,
-            &["ctl-typecheck"],
+            &["type-files"],
         )
-        .unit("deep-lint", Rung::Lint, SelectionKind::OptIn, &["web"])
+        .unit(
+            "deep-lint",
+            Rung::Lint,
+            SelectionKind::OptIn,
+            &["web-files"],
+        )
 }
 
 fn names(p: &fastgate_workspace::select::Plan) -> Vec<&str> {
@@ -60,26 +78,27 @@ fn a_check_rung_runs_the_units_following_what_the_changes_select() {
         ["web-oxlint"],
         "the opt-in unit runs only by name"
     );
-    assert_eq!(p.run[0].reasons[0].why, Why::Follows { name: "web".into() });
+    let name = "web-files".into();
+    assert_eq!(p.run[0].reasons[0].why, Why::Follows { name });
     let t = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Typecheck).expect("rung plan");
     assert_eq!(names(&t), ["web-tsc"]);
 }
 
 #[test]
-fn a_unit_follows_a_reached_target_and_a_reached_group() {
+fn a_unit_follows_a_boundary_that_holds_the_path_or_uses_one_that_does() {
     let c = model().compile();
     let p = for_rung(&c, plan(&c, &["Cargo.toml"]), Rung::Lint).expect("rung plan");
     assert_eq!(
         names(&p),
         ["service-clippy"],
-        "through rust-workspace's reaches"
+        "through the boundary that uses `rust-files`"
     );
     let ctl =
         for_rung(&c, plan(&c, &["scripts/typecheck/x.ts"]), Rung::Typecheck).expect("rung plan");
     assert_eq!(
         names(&ctl),
         ["ctl-tsc"],
-        "the group itself is reached, not only its targets"
+        "the boundary itself is reached, not only its targets"
     );
 }
 
@@ -91,6 +110,7 @@ fn the_rules_that_lead_to_a_unit_are_the_ones_that_select_it() {
     for path in [
         "Cargo.toml",
         "apps/api/main.py",
+        "apps/service/a.rs",
         "apps/web/a.ts",
         "nowhere/x",
         "scripts/typecheck/x.ts",
@@ -122,22 +142,6 @@ fn a_change_no_unit_follows_and_a_path_outside_every_boundary_select_nothing() {
     assert!(names(&unowned).is_empty());
     let all = for_rung(&c, full(&c).expect("full"), Rung::Typecheck).expect("rung plan");
     assert_eq!(names(&all), ["ctl-tsc", "web-tsc"]);
-}
-
-#[test]
-fn a_check_unit_owns_no_path_and_a_test_target_follows_nothing() {
-    let owned = model()
-        .owner(&["apps/web/.oxlintrc.json"], "web-oxlint")
-        .faults();
-    assert_eq!(owned[0].code.id, "FG9009");
-    let follows = model()
-        .unit("odd", Rung::Test, SelectionKind::Default, &["web"])
-        .faults();
-    assert_eq!(follows[0].code.id, "FG9009");
-    let unknown = model()
-        .unit("x", Rung::Lint, SelectionKind::Default, &["nope"])
-        .faults();
-    assert_eq!(unknown[0].code.id, "FG4002");
 }
 
 /// A pass that counts a file Git never lists adds its target to a plan, beside what the changes

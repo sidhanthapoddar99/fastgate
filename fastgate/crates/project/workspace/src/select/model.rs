@@ -1,7 +1,6 @@
-//! The selection model: ordered ownership rules, groups and targets, each with the place it was written.
+//! The selection model: boundaries and targets, each with the place it was written.
 //!
-//! The config loader builds a [`Model`] and this crate validates it. A name in `owner`, `reaches`,
-//! `selects` or `covered_by` must name a target or a group, or be [`DEFAULT_SET`]. Globs are
+//! The config loader builds a [`Model`], and each name in it is one that the loader found. Globs are
 //! compiled with `/` as a literal separator: `*` stays inside one folder and `**` is a whole path
 //! component.
 
@@ -9,18 +8,15 @@ use fastgate_diag::Location;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The name that stands for every target whose selection is [`SelectionKind::Default`].
-pub const DEFAULT_SET: &str = "@default";
-
 /// Everything selection needs from a project's config.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Model {
     pub fastignore: crate::config::FastIgnore,
-    /// Ordered explicit rules followed by the independently matched boundaries.
+    /// The paths of the boundaries, each matched independently of the others.
     pub rules: Vec<Rule>,
-    /// Owners that are not targets, by name.
-    pub groups: BTreeMap<String, Group>,
-    /// Targets, by name. A name is either a target or a group, never both.
+    /// What a change in each boundary reaches, by the boundary's name.
+    pub boundaries: BTreeMap<String, Boundary>,
+    /// Targets, by name. A name is either a target or a boundary, never both.
     pub targets: BTreeMap<String, Target>,
     /// Each target that runs others in its place, with those, its parts.
     pub parts: BTreeMap<String, Vec<String>>,
@@ -89,61 +85,31 @@ impl Pattern {
     }
 }
 
-/// A name in `reaches`, `selects`, `covered_by` or `follows`, and where it was written. Layers merge, so
-/// the place of the list's owner may be in another file than the name.
+/// A name in `uses`, `boundary` or `follows`, and where it was written. Layers merge, so the place of
+/// the list's owner may be in another file than the name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Name {
     pub name: String,
     pub source: Location,
 }
 
+/// Paths of one boundary. A path matches when one of `paths` matches it and none of `except` does.
 /// Every matching boundary contributes, even if another one also matched.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RuleOrigin {
-    Explicit,
-    Boundary {
-        name: String,
-        ignore: Vec<String>,
-        include: Vec<String>,
-        /// Whether documentation counts in this boundary.
-        docs: crate::config::keys::boundaries::Docs,
-    },
-}
-
-/// What a matched path does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RuleAction {
-    /// The path belongs to this target or group.
-    Owner(String),
-    /// The path is read by no check, such as documentation. A target's `reads` still select it.
-    Ignore,
-}
-
-/// One ownership rule. A path matches when one of `paths` matches it and none of `except` does.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
+    pub boundary: String,
     pub paths: Vec<Pattern>,
     pub except: Vec<Pattern>,
-    pub action: RuleAction,
-    pub origin: RuleOrigin,
-    /// Where the rule itself was written.
+    /// Where the boundary was written.
     pub source: Location,
 }
 
-/// An owner that is not a target.
+/// What a change in a boundary reaches, followed until nothing new is added: its own test targets
+/// and the boundaries that use it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Group {
-    pub edges: GroupEdges,
-    pub description: Option<String>,
+pub struct Boundary {
+    pub reaches: Vec<Name>,
     pub source: Location,
-}
-
-/// A group either reaches names, which are followed until nothing new is added, or selects
-/// targets directly, which are not followed further. Never both.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GroupEdges {
-    Reaches(Vec<Name>),
-    Selects(Vec<Name>),
 }
 
 /// The gate rung a target belongs to.
@@ -202,37 +168,20 @@ pub enum SelectionKind {
     OptIn,
 }
 
-/// The tier a target runs in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum Tier {
-    #[default]
-    Fast,
-    Heavy,
-}
-
 /// A target: one check fastgate can run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub rung: Rung,
     pub selection: SelectionKind,
-    pub tier: Tier,
-    /// Names this target's own changes reach, followed until nothing new is added.
-    pub reaches: Vec<Name>,
-    /// Paths that select this target directly, whatever their owner, even when a rule ignores them.
+    /// Paths that select this target directly, whatever their owner, even when they count nowhere.
     pub reads: Vec<Pattern>,
     /// Files or globs of files the target writes again during its run. Each is an input that
     /// selects it, as one of its `reads` does.
     pub rewrites: Vec<Pattern>,
     /// The test database the target's cases run on, a key of [`Model::databases`].
     pub database: Option<String>,
-    /// Targets that run this one's work too. When one of them is selected, this one is not run,
-    /// and the plan keeps it as covered, with its own reasons.
-    pub covered_by: Vec<Name>,
-    /// For a lint, format or typecheck target: the targets and groups whose selection selects it,
-    /// such as the test target of the folder it lints. A check unit of another rung follows what
-    /// the changes select, so the test plan stays as it is. Empty for a test target.
+    /// For a check unit, a target of another rung than the test rung: the boundaries whose changes
+    /// select it, so the test plan stays as it is. Empty for a test target.
     pub follows: Vec<Name>,
     /// What the steps it needs and the resources it uses are made from, inside the checkout. A
     /// changed one selects it.

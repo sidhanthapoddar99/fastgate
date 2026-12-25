@@ -80,21 +80,20 @@ fn files(loaded: &Loaded) -> Vec<FileRow<'_>> {
         })
     });
     let local = loaded.root.join(LOCAL_FOLDER);
-    let beside = loaded
-        .includes
-        .iter()
-        .filter(|_| loaded.written().is_some());
-    let beside = beside.map(|file| FileRow {
-        layer: layer_name(match file.starts_with(&local) {
-            true => &LayerKind::Local,
-            false => &LayerKind::Project,
-        }),
+    let beside = loaded.includes.iter().map(|file| FileRow {
+        layer: match file.starts_with(&local) {
+            true => LOCAL,
+            false => layer_name(&LayerKind::Project),
+        },
         file,
     });
     let mut files: Vec<_> = layers.chain(beside).collect();
-    files.sort_by_key(|row| row.layer == "local");
+    files.sort_by_key(|row| row.layer == LOCAL);
     files
 }
+
+/// The files of this checkout alone.
+const LOCAL: &str = "local";
 
 #[derive(Serialize)]
 struct FileRow<'a> {
@@ -120,9 +119,5 @@ fn layer_name(kind: &LayerKind) -> &'static str {
         LayerKind::Reserve => "reserve",
         LayerKind::Project => "project",
         LayerKind::Include => "include",
-        LayerKind::Extra => "extra",
-        LayerKind::Local => "local",
-        LayerKind::Env => "env",
-        LayerKind::Flags => "flags",
     }
 }

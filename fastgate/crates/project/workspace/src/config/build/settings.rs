@@ -3,15 +3,15 @@
 //!
 //! `EffectiveSettings` holds only values that affect how a target builds, runs or is judged,
 //! normalized so equivalent spellings and `"project"` vs unset produce identical bytes.
-//! Resolution trails (where each value came from) live beside it for reports and `config explain`,
-//! never inside the hashed record.
+//! Resolution trails (where each value came from) live beside it for reports, never inside the
+//! hashed record.
 
 use super::join::{
     Place, Resolver, Spec, Trail, wide_budget_paths, wide_clippy_all_targets_paths,
     wide_clippy_no_deps_paths, wide_parallel_paths,
 };
 use super::runs::{DEFAULT_TIMEOUT, Run, RunKind};
-use crate::config::keys::project::{Runner, Tier};
+use crate::config::keys::project::Runner;
 use crate::config::keys::target::TargetDef;
 use crate::config::keys::test_profile::{PACKAGE_PROFILE_FIELDS, TestProfile};
 use serde::Serialize;
@@ -21,18 +21,14 @@ use std::collections::BTreeMap;
 /// Raised whenever a field changes meaning or the rule turning fields into tool arguments changes.
 pub const SETTINGS_SCHEMA: u32 = 2;
 
-/// Every target-level setting that enters either `EffectiveSettings`, build grouping, or
-/// `config explain <target> <key>`.
+/// Every target-level setting that enters `EffectiveSettings` or the build grouping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetSetting {
     Parallel,
     Budget,
     Timeout,
-    Tier,
     FailFast,
     ShowInsights,
-    RustBuildOnce,
-    RustOneTarget,
     RustProfileOptLevel,
     RustProfileDebug,
     RustProfileIncremental,
@@ -62,11 +58,8 @@ impl TargetSetting {
             Self::Parallel,
             Self::Budget,
             Self::Timeout,
-            Self::Tier,
             Self::FailFast,
             Self::ShowInsights,
-            Self::RustBuildOnce,
-            Self::RustOneTarget,
             Self::RustProfileOptLevel,
             Self::RustProfileDebug,
             Self::RustProfileIncremental,
@@ -84,7 +77,6 @@ impl TargetSetting {
     }
 
     /// Single source of truth for whether `self` enters the pass key or build group key of `def`.
-    /// Read by both `config explain <target> <key>` and `EffectiveSettings`.
     pub fn participation(self, def: &TargetDef) -> KeyParticipation {
         let stores_pass = stores_verdict_pass(def);
         match self {
@@ -108,20 +100,14 @@ impl TargetSetting {
                     in_group_key: active,
                 }
             }
-            Self::RustBuildOnce | Self::RustOneTarget => KeyParticipation {
-                in_pass_key: false,
-                in_group_key: def.runner == Runner::Rust,
-            },
             Self::RustClippyAllTargets | Self::RustClippyNoDeps => KeyParticipation {
                 in_pass_key: def.runner == Runner::Clippy,
                 in_group_key: false,
             },
-            Self::Tier | Self::FailFast | Self::ShowInsights | Self::MypyIncremental => {
-                KeyParticipation {
-                    in_pass_key: false,
-                    in_group_key: false,
-                }
-            }
+            Self::FailFast | Self::ShowInsights | Self::MypyIncremental => KeyParticipation {
+                in_pass_key: false,
+                in_group_key: false,
+            },
         }
     }
 }
@@ -325,8 +311,8 @@ pub(in crate::config) fn reports_cases(def: &TargetDef) -> bool {
     }
 }
 
-/// How `setting`, spelled `key`, resolves for one target. `config explain` and a run's report both
-/// ask here, so they never differ. Whether the target reads the setting is the caller's question.
+/// How `setting`, spelled `key`, resolves for one target. Whether the target reads the setting is
+/// the caller's question.
 pub(in crate::config) fn trail(
     resolver: &Resolver,
     target: &str,
@@ -349,21 +335,13 @@ pub(in crate::config) fn trail(
             (Some(&own[..]), wide, Some(json!(usual_parallel(def))))
         }
         S::Budget if reports_cases(def) => {
-            let fast = def.tier.unwrap_or_else(|| resolver.tier()) == Tier::Fast;
-            let built_in = fast.then(|| json!("30s"));
-            (Some(&own[..]), wide_budget_paths(def.runner), built_in)
+            let wide = wide_budget_paths(def.runner);
+            (Some(&own[..]), wide, Some(json!("30s")))
         }
         S::Budget => (Some(&own[..]), &[], None),
         S::Timeout => (Some(&own[..]), &[], Some(json!("60m"))),
-        S::Tier => (Some(&own[..]), &[&["general", "tier"]], Some(json!("fast"))),
         S::FailFast => (None, &[&["test", "fail-fast"]], Some(json!(true))),
         S::ShowInsights => (None, &[&["general", "show-insights"]], Some(json!(true))),
-        S::RustBuildOnce => (None, &[&["rust", "test", "build-once"]], Some(json!(true))),
-        S::RustOneTarget => (
-            None,
-            &[&["rust", "test", "one-target"]],
-            Some(json!("auto")),
-        ),
         S::RustProfileOptLevel
         | S::RustProfileDebug
         | S::RustProfileIncremental

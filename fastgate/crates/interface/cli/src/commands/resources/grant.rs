@@ -19,10 +19,8 @@ pub(crate) struct Grant<'a> {
     project: &'a fastgate_store::ProjectId,
     lease: Option<&'a Lease>,
     cancel: Option<CancelProbe>,
-    /// The bytes for every service and copy, and the part of them outside the pools.
+    /// The bytes for every service and copy.
     funded: u64,
-    ordinary: u64,
-    pools: Option<&'a DatabaseWork>,
     root: &'a std::path::Path,
     loaded: &'a Loaded,
     repository: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
@@ -48,8 +46,6 @@ impl<'a> Grant<'a> {
                 lease: None,
                 cancel: None,
                 funded: 0,
-                ordinary: 0,
-                pools: None,
                 root: &loaded.root,
                 loaded,
                 repository: Default::default(),
@@ -77,10 +73,6 @@ impl<'a> Grant<'a> {
             Some(_) => 0,
             None => total,
         };
-        let ordinary = match db {
-            Some(work) => work.ordinary_memory(loaded, bytes),
-            None => Some(bytes),
-        };
         Self {
             shared: None,
             tickets: Default::default(),
@@ -92,9 +84,7 @@ impl<'a> Grant<'a> {
             teller: None,
             root: &loaded.root,
             loaded,
-            pools: db,
-            funded: ordinary.map_or(0, |_| bytes),
-            ordinary: ordinary.unwrap_or(0),
+            funded: bytes,
         }
     }
     pub(crate) fn with_shared(
@@ -182,13 +172,8 @@ impl Grant<'_> {
             {
                 return Err("unfunded prepared service".into());
             }
-            let slot = super::funding::pool(&entry.name, &pin.service);
-            let limit = ask
-                .slots
-                .get(&slot)
-                .map_or(usize::MAX, |slot| slot.count as usize);
             let prefix = Entry::pin_prefix(&entry.owner.home, &pin.service);
-            lease.change_service(&prefix, limit, old, new)
+            lease.change_service(&prefix, usize::MAX, old, new)
         } else {
             let mut prefix = Entry::home_prefix(root);
             prefix.push('{');
@@ -270,19 +255,7 @@ impl ResourceGrant for Grant<'_> {
         self.shared.is_some()
     }
     fn memory(&self) -> u64 {
-        // Pool copies are already funded for the whole lease. Only the ordinary
-        // part can be used again as another target returns its share.
-        self.ordinary
-    }
-    fn pool_copies(&self, name: &str) -> Option<u32> {
-        let count = *self.pools?.copies.get(name)?;
-        // The pools' charge covers every count they name, or nothing is funded.
-        (self.funded > 0).then_some(count)
-    }
-    fn case_copies(&self) -> u32 {
-        // As for the pools: the charge covers the copies it names, or nothing is funded.
-        let work = self.pools.filter(|_| self.funded > 0);
-        work.map_or(1, |work| work.case_copies.get())
+        self.funded
     }
     fn borrowed(&self, name: &str) -> Option<&fastgate_run::session::SharedTicket> {
         self.tickets.get()?.get(name)

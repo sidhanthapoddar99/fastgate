@@ -1,6 +1,6 @@
 use super::{ConfigInputs, Job, Kind, Scope, Tool, UnitScope, named, selected, short_capture_jobs};
 use fastgate_workspace::check::Unit;
-use fastgate_workspace::config::{Find, LoadOptions, Loaded};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, test_project};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Changes;
 use std::collections::BTreeSet;
@@ -48,7 +48,7 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
     let (_dir, loaded, repo) = fallback_fixture();
     let configs = ConfigInputs::default();
     let assert_scope = |changes: &Changes| {
-        let named = named(Kind::Lint, &loaded, "python", changes, false, &[], &configs).unwrap();
+        let named = named(Kind::Lint, &loaded, LINT, changes, false, &[], &configs).unwrap();
         let selected = selected(
             Kind::Lint,
             &loaded,
@@ -69,7 +69,7 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
         let owned = changes.paths.iter().any(|path| path == "app/a.py");
         assert_eq!(selected.len(), usize::from(owned));
         for pick in named.iter().chain(&selected) {
-            assert_eq!(pick.name, "python");
+            assert_eq!(pick.name, LINT);
             assert!(matches!(pick.scope, UnitScope::Changed), "{changes:?}");
         }
     };
@@ -87,36 +87,30 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
     }
 }
 
+const LINT: &str = "fixture.lint";
+
+/// A project below the checkout's top, with a lint of two files and a test that reads a third.
 fn fallback_fixture() -> (tempfile::TempDir, Loaded, Repo) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let package = root.join("package");
     fs::create_dir_all(package.join("app")).unwrap();
-    let path = package.join("fastgate.toml");
-    fastgate_workspace::config::migrate::write_test_project(
-        &path,
-        r#"[boundary.fixture]
-paths = ['app/*.py']
-[target.app-tests]
-boundary = 'fixture'
-runner = "command"
-command = ["true"]
-[[rule]]
-paths = ["app/*.py"]
-owner = "app-tests"
-[target.python]
-boundary = 'fixture'
-runner = "ruff"
-rung = "lint"
-version = "0.17.6"
-root = "app"
-paths = ["a.py", "b.py"]
-reads = ["app/*.py"]
-"#,
-    )
-    .unwrap();
-    let loaded =
-        fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(path))).unwrap();
+    for file in ["app/a.py", "app/b.py"] {
+        fs::write(package.join(file), "").unwrap();
+    }
+    test_project::write(
+        &package,
+        &[
+            ("languages/python.yaml", "tools: { lint: ruff@0.17.6 }\n"),
+            (
+                "boundaries/fixture.yaml",
+                "language: python\nroot: app\npaths: [app/a.py, app/b.py]\ntest: false\n\
+                 custom:\n  tests: { type: test, run: ['true'], reads: [app/table.txt] }\n",
+            ),
+        ],
+    );
+    let options = LoadOptions::files_only(Find::Upward(package));
+    let loaded = fastgate_workspace::config::load(&options).unwrap();
     let repo = Repo {
         top: root.to_owned(),
         prefix: "package/".into(),
@@ -133,18 +127,28 @@ fn fastignore_prunes_incidental_inventory_but_keeps_readers_and_config() {
     let files = [
         "app/a.py",
         "app/data.txt",
-        "fastgate.toml",
+        "app/table.txt",
+        ".fastgate/fastgate.yaml",
         "app/.fastignore",
     ]
     .map(str::to_owned);
     let project_rules = [
         ("app/.fastignore".to_owned(), "*".to_owned()),
-        (".fastignore".to_owned(), "/fastgate.toml".to_owned()),
+        (
+            ".fastignore".to_owned(),
+            "/.fastgate/fastgate.yaml".to_owned(),
+        ),
     ];
     loaded.project.fastignore =
         fastgate_workspace::config::FastIgnore::parse(project_rules.into()).unwrap();
     let pick = super::full(Kind::Lint, &loaded, &files, &files);
-    assert_eq!(pick.files, ["app/a.py", "fastgate.toml", "app/.fastignore"]);
+    let kept = [
+        "app/a.py",
+        "app/table.txt",
+        ".fastgate/fastgate.yaml",
+        "app/.fastignore",
+    ];
+    assert_eq!(pick.files, kept);
     assert_eq!(pick.tracked, pick.files);
     assert!(pick.configuration.contains("app/.fastignore"));
 }

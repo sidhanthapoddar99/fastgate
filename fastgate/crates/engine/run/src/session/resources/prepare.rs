@@ -1,5 +1,5 @@
 //! Build file seeds privately. Only a fully copied generation with current
-//! inputs and identity can be published for the next worker.
+//! inputs can be published for the next worker.
 mod cache;
 use super::{ResourceFault, proof, worker::Worker};
 use crate::{
@@ -20,16 +20,14 @@ impl Worker<'_> {
         &self,
         spec: &ResourceDef,
         env: &Env,
-        identity: Option<&str>,
         check: &WorkCheck,
-        evidence: &std::cell::OnceCell<Option<String>>,
-    ) -> Result<Option<String>, ResourceFault> {
+    ) -> Result<(), ResourceFault> {
         if spec.prepare.is_empty() {
-            return Ok(None);
+            return Ok(());
         }
         let mut seed = self.dir.claim_child("prepared")?;
         // A builder without reproducible evidence can still build for this worker.
-        let key = evidence.get_or_init(|| self.seed_key(spec, env, identity).unwrap_or(None));
+        let key = self.seed_key(spec, env).unwrap_or(None);
         let cache = key
             .as_deref()
             .map(|k| {
@@ -43,23 +41,20 @@ impl Worker<'_> {
             Some(slot) => slot.restore(&mut seed, || self.proceed().map(drop))?,
             None => false,
         };
-        let path = seed.path().to_str().ok_or("invalid prepared path")?;
         if !hit {
-            self.build_seed(spec, env, identity, &seed, check)?;
+            self.build_seed(spec, env, &seed, check)?;
         }
         if let Some(slot) = cache {
             if hit && !slot.waited {
-                return Ok(Some(path.to_owned()));
+                return Ok(());
             }
             let pending = if hit {
                 None
             } else {
                 slot.stage(&seed, || self.proceed().map(drop))?
             };
-            if identity != self.answer(spec, None, env, check)?.as_deref()
-                || &self.seed_key(spec, env, identity)? != key
-            {
-                return Err("resource inputs or identity changed during preparation".into());
+            if self.seed_key(spec, env)? != key {
+                return Err("resource inputs changed during preparation".into());
             }
             self.remaining()?;
             if let Some(seal) = pending {
@@ -68,14 +63,13 @@ impl Worker<'_> {
         } else {
             cache::files::transfer("", &seed, None, || self.proceed().map(drop))?;
         }
-        Ok(Some(path.to_owned()))
+        Ok(())
     }
 
     fn build_seed(
         &self,
         spec: &ResourceDef,
         env: &Env,
-        identity: Option<&str>,
         seed: &Claimed,
         check: &WorkCheck,
     ) -> Result<(), ResourceFault> {
@@ -86,11 +80,7 @@ impl Worker<'_> {
             .metadata()
             .map_err(|_| "cannot inspect preparation root")?
             .permissions();
-        let vars = Bindings {
-            prepared: seed.path().to_str(),
-            identity,
-            ..spec.bindings()
-        };
+        let vars = spec.bindings();
         for cmd in &spec.prepare {
             let tool = program(self.root, cmd, env, &vars)?;
             let child = command(self.root, cmd, &tool, env, &vars)?;
@@ -117,20 +107,16 @@ impl Worker<'_> {
         &self,
         spec: &ResourceDef,
         env: &Env,
-        identity: Option<&str>,
     ) -> Result<Option<String>, String> {
-        if spec.cache.is_some() || (spec.identity.is_some() && identity.is_none()) {
+        if spec.cache.is_some() {
             return Ok(None);
         }
         let Some(scope) = self.grant.repository(self.root) else {
             return Ok(None);
         };
-        let vars = Bindings {
-            identity,
-            ..spec.bindings()
-        };
+        let vars = spec.bindings();
         let (mut names, moving) = crate::verdict_cache::preparation_inputs(self.root, spec, &vars);
-        if moving && identity.is_none() {
+        if moving {
             return Ok(None);
         }
         let mut tools = BTreeMap::new();
@@ -159,7 +145,6 @@ impl Worker<'_> {
             std::env::consts::ARCH,
             stable,
             spec,
-            identity,
             tools,
             inputs,
         ))

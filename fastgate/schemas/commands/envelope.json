@@ -475,7 +475,6 @@
         "run_graph": { "$ref": "#/$defs/run_graph" },
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
-        "shared_units": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each unit that asked for the same check as another one, with the unit whose run answered for it." },
         "checkers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each TypeScript type-check unit's checker: bun check with its version, the Bun's path and where it came from (the pin file, or PATH), or tsc and why." },
         "lint_credit": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "In a gate's typecheck rung: each lint unit whose verified pass, such as Clippy's, covered changed source files that no unit of the rung covered, with those files. A whole run lists the unit with no files when the rung has no unit of its own." },
         "waived": { "type": "array", "items": { "type": "object", "required": ["path", "rule"], "additionalProperties": false, "properties": { "path": { "type": "string" }, "rule": { "type": "string" } } }, "description": "In a gate's lint or typecheck rung: each changed source that no unit checked and that a person left out, with `except` or by turning the check off, with the glob. Absent when the rung left nothing out." },
@@ -574,11 +573,6 @@
             },
             "unverified_count": { "type": "integer", "minimum": 1, "description": "How many consumers lack a revision on either side of the steps, the ones `unverified` names included." }
           }
-        },
-        "programs": {
-          "type": "array",
-          "items": { "type": "string" },
-          "description": "For a CMake target whose tests keep passes of their own: how many kept theirs, which parts of the keys of the others changed since the last run, and which files of their working folders. One line each."
         },
         "changed_ignored": {
           "type": "object",

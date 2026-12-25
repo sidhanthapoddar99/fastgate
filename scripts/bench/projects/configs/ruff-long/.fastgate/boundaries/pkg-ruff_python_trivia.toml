@@ -1,7 +1,0 @@
-paths = ["crates/ruff_python_trivia/**"]
-uses = ["pkg-ruff_source_file"]
-
-[target.ruff_python_trivia]
-runner = "rust"
-packages = ["ruff_python_trivia"]
-lib = true

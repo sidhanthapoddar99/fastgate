@@ -24,7 +24,6 @@ const SHOWN: &[&str] = &[
     "theme",
     // The words of the older form.
     "runner",
-    "tier",
     "selection",
     "cache-inputs",
     "timeout",

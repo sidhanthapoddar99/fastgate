@@ -1,8 +1,8 @@
 //! Reads project and global config into the typed model, with precedence and the source of every value.
 //!
-//! [`load`] finds `fastgate.toml`, reads it into a tree where every value keeps its source,
-//! reads the typed [`project::ProjectFile`] from the tree, and resolves it into a [`Config`] that
-//! holds the selection [`crate::select::Model`]. Every fault is a
+//! [`load`] finds `.fastgate/fastgate.yaml`, reads it and the files beside it into a tree where
+//! every value keeps its source, reads the typed [`project::ProjectFile`] from the tree, and
+//! resolves it into a [`Config`] that holds the selection [`crate::select::Model`]. Every fault is a
 //! [`fastgate_diag::Diagnostic`] with the file, line, column and key.
 
 // A diagnostic is large, and it travels only on the cold path of a failed load, where its size
@@ -14,11 +14,12 @@ pub mod edit;
 pub mod form;
 pub mod keys;
 pub mod load;
-pub mod migrate;
 pub mod plain;
 pub mod secret;
 pub mod session_environment;
 pub mod spot;
+#[cfg(any(test, feature = "test-project"))]
+pub mod test_project;
 pub mod tree;
 pub mod view;
 
@@ -31,9 +32,9 @@ pub use build::recipes::{Block, Filled, Recipes, follows_scripts};
 pub use build::resolve::{Config, Log, RustBuilds};
 pub(crate) use build::runs::suite_owns_flag;
 pub use build::runs::{
-    DEFAULT_TIMEOUT, DataReaders, GoTest, Names, PerFile, PytestWorkers, Reader, Requests, Run,
-    RunKind, RustBuild, RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath,
-    Suite, SuiteTool, WorkerDatabase,
+    DEFAULT_TIMEOUT, GoTest, Names, PerFile, PytestWorkers, Requests, Run, RunKind, RustBuild,
+    RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite, SuiteTool,
+    WorkerDatabase,
 };
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,
@@ -55,9 +56,9 @@ pub use keys::test_profile::{
 pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
-    ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, LOCAL_FOLDER, Layer, LayerKind,
-    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, OLDEST_TOML, PROJECT_FOLDER,
-    check_updates, find, folder_is_home, in_project_folder, load, load_global, root_of, run_graph,
+    ConfigFile, Find, LOCAL_FOLDER, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal,
+    MachineFolder, OLDEST_CONFIG, PROJECT_FOLDER, check_updates, find, folder_is_home,
+    in_project_folder, is_config_file, is_private_file, load, load_global, root_of, run_graph,
 };
 pub use tree::source::Source;
 pub use view::show;

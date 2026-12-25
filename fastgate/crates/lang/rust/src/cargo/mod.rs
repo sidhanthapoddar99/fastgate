@@ -6,7 +6,6 @@ mod dependencies;
 mod graph;
 pub mod hints;
 pub(crate) mod known;
-pub mod readers;
 mod scope;
 
 pub use known::{answers, keep_on_disk, receive};

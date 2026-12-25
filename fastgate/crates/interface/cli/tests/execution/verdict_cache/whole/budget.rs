@@ -1,8 +1,8 @@
-use super::{COMMAND, Project, commit, fs, why};
+use super::{CARGO, CHECK, CUSTOM, Project, commit, fs, why};
 
 #[test]
 fn the_run_and_why_name_the_folder_that_crossed_the_ignored_limit() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/first/\n/last/\n");
     commit(project.root(), "two ignored roots");
     // Git gives these roots in path order. The largest is not the one
@@ -26,7 +26,7 @@ fn the_run_and_why_name_the_folder_that_crossed_the_ignored_limit() {
     let out = project
         .sample
         .kept_command()
-        .args(["why", "t"])
+        .args(["why", CHECK])
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
@@ -35,7 +35,7 @@ fn the_run_and_why_name_the_folder_that_crossed_the_ignored_limit() {
 
 #[test]
 fn a_negation_silences_the_hint_but_preserves_the_limit() {
-    let p = Project::command(COMMAND);
+    let p = Project::custom(CUSTOM);
     p.write(".gitignore", "/build-data/\n");
     let folder = p.root().join("build-data/logs");
     fs::create_dir_all(&folder).unwrap();
@@ -79,9 +79,14 @@ fn a_negation_silences_the_hint_but_preserves_the_limit() {
 
 #[test]
 fn a_computed_launch_respects_root_and_nested_fastignore_rules() {
-    let p = Project::command(COMMAND);
-    p.write(".gitignore", "/logs/\n/data/logs/\n/data/other/\n");
-    p.write("note", "tool=true\n\"$tool\"\necho done >> 'GIT/ran'\n");
+    // The wrapper chooses a program at run time, so every file counts.
+    let p = Project::cargo(&format!("{CARGO}    wrap: [./tool]\n"));
+    let tool = "#!/bin/sh\ntool=true\n\"$tool\"\n\"$@\"\n";
+    crate::common::write_script(&p.root().join("tool"), tool);
+    p.write(
+        ".gitignore",
+        "/target\n/logs/\n/data/logs/\n/data/other/\n",
+    );
     p.write(".fastignore", "/logs\n");
     p.write("data/.fastignore", "/other/\n");
     p.write("logs/a", "one");

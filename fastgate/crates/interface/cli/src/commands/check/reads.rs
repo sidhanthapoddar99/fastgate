@@ -303,9 +303,6 @@ fn kind(file: &Found) -> &'static str {
         _ if file.program => "a program in Cargo's build folder",
         (Some(_), "ignored", true) => "ignored by Git, eligible for automatic tracking on Linux",
         (Some(_), "ignored", false) => "ignored by Git, and no run watches it",
-        (Some(place), ..) if place.key == "include" => {
-            "listed by Git, in a boundary that leaves it out"
-        }
         (Some(_), ..) => "listed by Git, outside the boundaries of the check",
     }
 }

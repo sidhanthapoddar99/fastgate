@@ -156,13 +156,9 @@ impl Report {
 }
 
 pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    let flags = m
-        .get_many::<String>("set")
-        .into_iter()
-        .flatten()
-        .map(|raw| fastgate_workspace::config::FlagValue::set(raw.clone()))
-        .collect::<Vec<_>>();
-    let (home, mut queue, mut warnings) = open(&flags)?;
+    let sets = m.get_many::<String>("set").into_iter().flatten();
+    let sets: Vec<String> = sets.cloned().collect();
+    let (home, mut queue, mut warnings) = open(&sets)?;
     let logs = home.path(Area::Logs);
     let _activity = ctx
         .json

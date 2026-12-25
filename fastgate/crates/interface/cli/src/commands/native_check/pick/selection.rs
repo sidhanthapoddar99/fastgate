@@ -1,6 +1,6 @@
 //! Select the changed units and widen the selection when the Cargo graph can add work.
 
-use super::{ConfigInputs, Kind, UnitPick, UnitScope, failure};
+use super::{ConfigInputs, Kind, UnitPick, failure};
 use crate::frame::spec::Failure;
 use fastgate_lang_rust::cargo::Widen;
 use fastgate_workspace::config::Loaded;
@@ -146,27 +146,6 @@ fn runnable(
             commands.push(unit.name);
         }
     }
-    for covered in lane.covered {
-        if !native(&covered.target.name) {
-            // A cover is native evidence for native units only: a command unit stays selected,
-            // so a rung that cannot run it says so rather than passing it unseen.
-            commands.push(covered.target.name);
-            continue;
-        }
-        let pick = planned(kind, loaded, covered.target, global);
-        // A declared cover can only replace full native evidence when its own invocation
-        // can establish the same check across the full set.
-        if matches!(pick.scope, UnitScope::Full)
-            && !run.get(&covered.by).is_some_and(|by: &UnitPick| {
-                matches!(by.scope, UnitScope::Full)
-                    && loaded.config.checks[&by.name]
-                        .unit
-                        .same_invocation(&loaded.config.checks[&pick.name].unit)
-            })
-        {
-            run.insert(pick.name.clone(), pick);
-        }
-    }
     (run.into_values().collect(), commands)
 }
 
@@ -192,10 +171,8 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
             }),
             Why::Owner { .. }
             | Why::Database { .. }
-            | Why::Selects { .. }
             | Why::Follows { .. }
             | Why::CargoGraph { .. }
-            | Why::CargoReader { .. }
             | Why::CargoEvery { .. } => false,
         });
     UnitPick::new(unit.name, full)

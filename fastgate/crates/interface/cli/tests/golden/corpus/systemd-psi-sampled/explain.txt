@@ -111,31 +111,17 @@ Every error code, its exit code and its title:
   FG1999  3  fastgate hit an internal error
   FG2001  2  no .fastgate/fastgate.yaml was found
   FG2002  2  a config file could not be read
-  FG2003  2  a config file is not valid TOML
-  FG2004  2  fastgate.extra.json is not valid JSON
   FG2010  2  a config key is unknown
   FG2011  2  a config value has the wrong type
   FG2012  2  a required config key is missing
   FG2013  2  a config value is not allowed
   FG2014  2  a duration is not valid
-  FG2015  2  a rule needs exactly one of `owner` and `ignore`
-  FG2016  2  a group needs exactly one of `reaches` and `selects`
-  FG2017  2  an include is not valid
   FG2018  2  this key is not allowed in this config file
-  FG2019  2  a key is set in two project files
   FG2020  2  a name in the config is not valid
-  FG2021  2  an include glob matches no file
   FG2023  2  a FASTGATE_ variable fastgate does not read
-  FG2025  2  an include glob did not enter a linked folder
   FG2026  2  Git tracks or does not ignore a checkout-local config file
   FG2027  2  the machine settings directory is invalid
-  FG2028  2  a project file chooses the machine settings folder
-  FG2029  2  the moved machine settings contain a reserve
   FG2030  2  no config key has this name
-  FG2031  2  one config file was used in more than one layer
-  FG2032  2  this config key does nothing any more
-  FG2033  1  this config key is an old one
-  FG2034  2  a config key is set under both its old and new names in one file
   FG2035  2  this project requires a newer version of fastgate
   FG2037  2  this setting is never overridden by fastgate
   FG2038  2  invalid --set override or disallowed key
@@ -150,10 +136,8 @@ Every error code, its exit code and its title:
   FG2047  2  the project boundaries are invalid
   FG2048  2  a test opened an ignored file that the config does not name
   FG2049  2  Git tracks files that fastgate ignores by default
-  FG2050  2  the config brings back files that fastgate ignores by default
   FG2051  2  some ignored files could not be watched
   FG2052  2  this platform cannot watch reads outside a boundary
-  FG2053  2  a boundary's file does not fit
   FG2054  2  a .fastignore file cannot be read
   FG2055  3  the files a target reads could not be watched
   FG2056  3  the read audit is incomplete
@@ -161,13 +145,9 @@ Every error code, its exit code and its title:
   FG2058  2  a local file changes what a commit's gate runs
   FG2059  2  Git ignores a project configuration file
   FG2060  2  this config was written for a fastgate older than the oldest this one reads
-  FG2061  2  no test uses this resource
   FG2062  2  a resource command needs clearer file inputs
   FG2063  2  a build reads a file that no boundary counts for its target
   FG2064  2  a command of the project runs CTest, and its pass counts no header that the config leaves out
-  FG2065  2  ignored files keep the tests of CMake from keeping passes of their own
-  FG2066  1  config files of fastgate 0.8 are still there
-  FG2067  2  fastgate config migrate changed nothing
   FG2068  2  tests import a file that does not count for them
   FG2069  2  no group runs a test file
   FG3001  2  the project is not inside a git work tree
@@ -197,19 +177,9 @@ Every error code, its exit code and its title:
   FG3031  2  the repository reads its history through replacements
   FG3032  3  `fastgate merge` cannot land on this system yet
   FG4001  2  a glob is not valid
-  FG4002  2  a name refers to no target or group
-  FG4003  2  a name is both a target and a group, or is reserved
-  FG4004  2  a `covered-by` entry is not a target that can cover this one
-  FG4006  2  a `selects` list names a group with work in it
   FG4010  2  a rule matches no tracked file
-  FG4011  2  a rule matches tracked files but never wins
-  FG4012  2  a tracked file matches no rule
-  FG4013  2  an owner reaches no target a change can select
   FG4014  2  a `reads` glob matches no tracked file
-  FG4015  2  a `data-readers` entry names a file, a package or a test that is not there
-  FG4016  2  a file or a program that `reads` names is not there
   FG4020  3  the plan must run every default target, and there is none
-  FG4021  3  an owner exception kept a check unit out of the plan
   FG4022  3  some test inputs could not be determined
   FG4023  2  two test targets run the same tests
   FG4024  2  a script chooses a program at run time
@@ -240,7 +210,6 @@ Every error code, its exit code and its title:
   FG5022  1  a package has a vulnerability the project calls red
   FG6001  2  a target needs a recipe that is not there
   FG6002  2  a key is set that this target's runner does not read
-  FG6003  2  a heavy-tier target sets no budget
   FG6010  1  a test case failed
   FG6011  1  a test case took longer than its `case-limit`
   FG6012  1  a target's command failed
@@ -267,8 +236,6 @@ Every error code, its exit code and its title:
   FG6038  3  a run writes a file that its pass depends on
   FG6039  2  an entry of the skip list matches no case
   FG6042  2  a run left ignored files that its next run counts
-  FG6043  2  the project driver selects its own test inputs
-  FG6044  2  extra Bun arguments can change the selected test files
   FG6045  2  The shell chooses another Rust than the project pins
   FG6046  1  a file changed between a run's recipes and its targets
   FG6047  3  a failure could not end an older pass
@@ -333,7 +300,6 @@ Every error code, its exit code and its title:
   FG9005  3  a tool ran past its time limit and was stopped
   FG9007  3  a unit's paths hold no file its tool checks
   FG9008  2  a unit's settings are not valid
-  FG9009  2  a check unit is shaped so selection could take it for a test, or a test target follows one
   FG9013  3  a file the check read changed while it ran
   FG9014  3  a check rung has no unit that a change can select
   FG9015  3  a unit's lint reports passed its limit
@@ -342,7 +308,6 @@ Every error code, its exit code and its title:
   FG9018  3  the TypeScript checker of a tsc target
   FG9019  3  a lint run's report is full
   FG9020  3  a gate.without-paths glob matches no tracked file
-  FG9021  2  a check unit did not run for a file of its own boundary
 next: fastgate explain FG1001
 --- stderr
 

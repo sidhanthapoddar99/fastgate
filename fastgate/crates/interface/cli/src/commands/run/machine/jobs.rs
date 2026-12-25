@@ -16,7 +16,7 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::capture::{Failed, ObservedExit, ObservedRun, Retired, Session};
 use fastgate_queue::launch::Interrupt;
 use fastgate_run::session::graph::{Graph, steps};
-use fastgate_workspace::config::{JobId, RunKind};
+use fastgate_workspace::config::RunKind;
 use std::sync::{Mutex, OnceLock};
 use std::{fs::File, process::Command};
 
@@ -29,19 +29,6 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
         work.fail_fast,
     )
     .map_err(|target| format!("the selected target `{target}` has no graph"))?;
-    if work
-        .picked
-        .targets
-        .iter()
-        .map(String::as_str)
-        .chain(graph.nodes().map(JobId::run_name))
-        .any(|name| {
-            (config.external.iter())
-                .any(|external| external.targets.iter().any(|target| target == name))
-        })
-    {
-        return Err("serial execution preserves the shared external resources".into());
-    }
     if !fastgate_link::Link::host().checks_peer()
         && graph.nodes().any(|id| {
             config.runs[id.run_name()].resources.iter().any(|name| {
@@ -76,7 +63,7 @@ pub(super) fn max_width(work: &Work<'_>, graph: &Graph<RunId>) -> u32 {
         .nodes()
         .map(|id| {
             let run = &work.loaded.config.runs[id.run_name()];
-            fastgate_run::width::width_beside(&run.kind, work.loaded.copy_width(run))
+            fastgate_run::width::leaf_width(&run.kind)
         })
         .fold(0, u32::saturating_add)
 }

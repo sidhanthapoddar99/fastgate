@@ -1,9 +1,0 @@
-paths = [
-    "schema/*",
-    "schema/testdata/**",
-]
-uses = ["pkg-model-labels", "pkg-util-testutil"]
-
-[target.go-schema]
-runner = "go"
-packages = ["./schema"]

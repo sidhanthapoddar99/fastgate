@@ -182,20 +182,14 @@ pub(crate) fn from_plan(
         if targets.contains(name) {
             continue;
         }
-        let why = if let Some(c) = plan.covered.iter().find(|c| &c.target.name == name) {
-            format!("covered by {}", c.by)
-        } else {
-            match t.selection {
-                SelectionKind::OptIn => {
-                    "`when: asked`: runs only by name or with `fastgate run --all`".to_owned()
-                }
-                SelectionKind::Affected if base.is_none() => {
-                    "`when: change`: runs only when changes reach it".to_owned()
-                }
-                _ => "the changes do not reach it".to_owned(),
+        let why = match t.selection {
+            SelectionKind::OptIn => "`when: asked`: runs only by name or with `fastgate run --all`",
+            SelectionKind::Affected if base.is_none() => {
+                "`when: change`: runs only when changes reach it"
             }
+            _ => "the changes do not reach it",
         };
-        left_out.push((name.clone(), why));
+        left_out.push((name.clone(), why.to_owned()));
     }
     Picked {
         targets,
@@ -213,7 +207,6 @@ pub(crate) fn from_plan(
         reasons: plan
             .run
             .iter()
-            .chain(plan.covered.iter().map(|covered| &covered.target))
             .map(|target| {
                 (
                     target.name.clone(),
@@ -530,7 +523,7 @@ pub(crate) fn pick(
         let mut picked = named(loaded, &all)?;
         picked.header = "every test in every boundary".into();
         if !one_case {
-            covered::leave_out(loaded, &mut picked, &[]);
+            covered::leave_out(loaded, &mut picked);
         }
         return Ok(picked);
     }
@@ -539,7 +532,7 @@ pub(crate) fn pick(
         let _span = fastgate_base::trace::span("selection");
         let mut picked = boundaries::explicit(loaded, opened, &names, (changed, sight))?;
         if !one_case {
-            covered::leave_out(loaded, &mut picked, &names);
+            covered::leave_out(loaded, &mut picked);
         }
         return Ok(picked);
     }

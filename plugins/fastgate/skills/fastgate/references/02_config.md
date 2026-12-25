@@ -28,7 +28,7 @@ paths: [services/api/**]
 language: rust
 ```
 
-That is enough for lint, format, type check and all tests of `services/api`. `20_boundaries.md` says which of these each language has. Add a line only where the project differs from the normal value. Every option with its normal value stands in `templates/complete/`; look there, and do not copy those files. A config of fastgate 0.8 or older, with a `fastgate.toml`: `22_from-0.8.md`.
+That is enough for lint, format, type check and all tests of `services/api`. `20_boundaries.md` says which of these each language has. Add a line only where the project differs from the normal value. Every option with its normal value stands in `templates/complete/`; look there, and do not copy those files. A config of fastgate 0.8 or older, with a `fastgate.toml`: `01_install.md` § Move an older project.
 
 ## Contents
 
@@ -136,7 +136,7 @@ A `wrap` starts around each program, so it must be quick, stay in its folder and
 | `project-dir-check` | both of these |
 | `unowned-code` | FG2046: a code file belongs to no boundary. Mostly a path is missing |
 | `tracked-ignored` | FG2049: Git tracks a file below a folder `docs`, such as `docs/api.json`, and fastgate leaves it out. If a test reads it, name it in `reads` |
-| `force-include` | FG2050: a line in `.fastignore` brings back what fastgate leaves out by itself |
+| `force-include` | nothing. The word is allowed, and no warning belongs to it |
 | `ignored-read` | FG2048: a test opened a file that Git ignores and that nothing names |
 | `unwatched-folder` | FG2051: some ignored files could not be watched while a test ran |
 | `runtime-watch` | FG2052: this computer can't show which ignored files a test opens. Only Linux can |
@@ -280,10 +280,9 @@ It checks every file, key, name and glob, and compares them with the files that 
 | Code | Means | Do |
 |---|---|---|
 | FG4014 | a glob in `reads` matches no file | correct it |
-| FG4015, FG4016 | the packages could not be listed, or a name is not there | the message names it |
 | FG9018 | a type check stays on `tsc`, and why | `20_boundaries.md` § TypeScript and JavaScript |
 
-It also names each boundary that has no lint, format or type check, with the tool that is missing, and the old files of fastgate 0.8 that are still there (FG2066).
+It also names each boundary that has no lint, format or type check, with the tool that is missing.
 
 ### Find the files that a test reads
 

@@ -2,17 +2,15 @@
 //! check unit can never change which tests run; each check rung is then built beside it.
 //!
 //! - The test rung is the test plan.
-//! - A check rung (lint, format or typecheck) runs each of its units that `follows` a name a changed
-//!   path reached, opt-in names and groups that lost the explanation to another included, and each
-//!   unit whose own `reads` matched a path. An opt-in unit runs only by name.
+//! - A check rung (lint, format or typecheck) runs each of its units that `follows` a boundary a
+//!   changed path reached, and each unit whose own `reads` matched a path. An opt-in unit runs only
+//!   by name.
 //! - When the test plan is the full run, the rung also runs every default unit, for that reason.
-//! - `covered-by` applies between the units of the rung, as between tests.
 
 use crate::select::compiled::Compiled;
 use crate::select::hand::{Reasons, hand_on, taken, takes};
-use crate::select::model::{RuleAction, Rung, SelectionKind};
-use crate::select::plan::{Changes, Fate, Outcome, Plan, Reason, UnverifiedInput, Why};
-use crate::select::select::split_covered;
+use crate::select::model::{Rung, SelectionKind};
+use crate::select::plan::{Changes, Outcome, Plan, Planned, Reason, UnverifiedInput, Why};
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -80,7 +78,6 @@ pub fn for_rung_with_inputs_and_configs(
             picked.insert(name.clone(), reasons);
         }
     }
-    require_no_excluded_trigger(compiled, &plan, rung, &picked)?;
     Ok(taken(model, plan, picked, (rung, None)))
 }
 
@@ -145,7 +142,7 @@ pub fn with_unseen(
     for (name, reasons) in all {
         picked.entry(name).or_default().extend(reasons);
     }
-    with_picks(model, plan, picked)
+    with_picks(plan, picked)
 }
 
 /// Whether the record of a target's last pass gave this reason, or the lack of a file in it.
@@ -154,23 +151,24 @@ fn recorded(why: &Why) -> bool {
     matches!(why, Why::Unseen { by, .. } if matches!(by, Declared | Moved | Linked | Reach))
 }
 
-pub(in crate::select) fn with_picks(
-    model: &crate::select::Model,
-    plan: Plan,
-    picked: BTreeMap<String, Vec<Reason>>,
-) -> Plan {
-    let (run, covered) = split_covered(model, picked);
+/// The targets of a plan, in name order.
+pub(in crate::select) fn planned(picked: Reasons) -> Vec<Planned> {
+    let target = |(name, reasons)| Planned { name, reasons };
+    picked.into_iter().map(target).collect()
+}
+
+/// `plan` with exactly these targets.
+pub(in crate::select) fn with_picks(plan: Plan, picked: Reasons) -> Plan {
     let outcome = match plan.outcome {
         // Paths changed, but no unit of this rung follows what they reached: nothing to check, and
         // that passes.
-        Outcome::Selected if run.is_empty() && covered.is_empty() => Outcome::AllIgnored,
-        Outcome::AllIgnored | Outcome::NothingChanged if !run.is_empty() => Outcome::Selected,
+        Outcome::Selected if picked.is_empty() => Outcome::AllIgnored,
+        Outcome::AllIgnored | Outcome::NothingChanged if !picked.is_empty() => Outcome::Selected,
         o => o,
     };
     Plan {
         outcome,
-        run,
-        covered,
+        run: planned(picked),
         ..plan
     }
 }
@@ -202,48 +200,6 @@ fn unverified_reasons(triggers: &BTreeMap<String, BTreeSet<String>>, target: &st
             why: Why::UnverifiedInput,
         })
         .collect()
-}
-
-// Check the concrete paths. An exception can match just part of an owner rule's glob, and a
-// later rule can still give an excluded path a test owner. Neither proves the check rung ran.
-fn require_no_excluded_trigger(
-    compiled: &Compiled,
-    plan: &Plan,
-    rung: Rung,
-    picked: &BTreeMap<String, Vec<Reason>>,
-) -> fastgate_diag::Result<()> {
-    let model = compiled.model();
-    let mut triggers = BTreeMap::<String, BTreeSet<String>>::new();
-    for trace in &plan.paths {
-        let Fate::Owned { rule, .. } = &trace.fate else {
-            continue;
-        };
-        for excluded in compiled.rules().excluded_before(&trace.path, rule.index) {
-            if let RuleAction::Owner(owner) = &model.rules[excluded].action {
-                for name in crate::select::reach::reach(model, owner).names() {
-                    triggers.entry(name).or_default().insert(trace.path.clone());
-                }
-            }
-        }
-    }
-    if triggers.is_empty() {
-        return Ok(());
-    }
-    propagate(model, &mut triggers);
-    for (name, unit) in &model.targets {
-        if unit.rung == rung
-            && unit.selection != SelectionKind::OptIn
-            && !picked.contains_key(name)
-            && let Some(path) = triggers.get(name).and_then(|paths| paths.first())
-        {
-            return Err(Diagnostic::error(
-                &codes::select::EXCLUDED_CHECK_TRIGGER,
-                format!("`{path}` matched an excluded owner rule that would select `{name}`"),
-            )
-            .boxed());
-        }
-    }
-    Ok(())
 }
 
 // Rebuild the check readers from the compiled model when the input is already a test

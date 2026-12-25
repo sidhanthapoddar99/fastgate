@@ -1,17 +1,17 @@
-//! A run tells the build that several of its targets share: what it cost, who waited for it, and
+//! A run tells the build that several of its checks share: what it cost, who waited for it, and
 //! that it set the end of the run.
 
-use super::shared_build_pass::{DECLARED, targets};
+use super::rust_pool::boundary;
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{
     FIXED_QUEUE, RUN_MEMORY, Sample, code, commit, conforms, document, fixture, stdout, target,
-    write,
 };
 use serde_json::{Value, json};
 
-const TARGETS: [&str; 2] = ["alpha", "beta"];
+const CRATES: [&str; 2] = ["alpha", "beta"];
+const CHECKS: [&str; 2] = ["rust.alpha", "rust.beta"];
 
-/// Two targets that wait for one script, and a Cargo whose build of their tests takes 5 seconds.
+/// Two checks that wait for one script, and a Cargo whose build of their tests takes 5 seconds.
 struct Checkout {
     sample: Sample,
     _tools: tempfile::TempDir,
@@ -20,19 +20,20 @@ struct Checkout {
 
 impl Checkout {
     fn new() -> Self {
-        let sample = Sample::new();
+        let groups = CRATES.map(|name| {
+            format!("{name}: {{ packages: [{name}], programs: [lib], recipes: [generate] }}\n")
+        });
+        let generate = "run: [sh, -c, 'sleep 1; touch made']\nreads: [Cargo.lock]\n\
+                        writes: [made]\nlimit: 30s\n";
+        let sample = Sample::with_config(&[
+            ("boundaries/rust.yaml", &boundary(&groups.concat())),
+            ("recipes/generate.yaml", generate),
+        ]);
         let root = sample.dir.path();
-        let needs = targets(&TARGETS, &format!("needs = ['generate']\n{DECLARED}"));
-        let step =
-            "[step.generate]\ncommand = ['sleep', '1']\ninputs = ['Cargo.lock']\ntimeout = '30s'\n";
-        write(
-            root,
-            "fastgate.toml",
-            &crate::common::bounded(format!("{step}{needs}")),
-        );
         let test = "#[test]\nfn passes() {}\n";
-        write_workspace(root, &TARGETS.map(|name| (name, "", test)));
+        write_workspace(root, &CRATES.map(|name| (name, "", test)));
         generate_lockfile(root);
+        sample.write(".gitignore", "/target\n/made\n");
         commit(root, "crates");
         let tools = tempfile::tempdir().expect("tools");
         let slow = "case \"$*\" in *--no-run*) sleep 5 ;; esac\n";
@@ -56,7 +57,7 @@ impl Checkout {
     }
 
     fn run(&self) -> Value {
-        let (doc, _) = document(&self.ran(&["run", "alpha", "beta", "--json"]));
+        let (doc, _) = document(&self.ran(&["run", CHECKS[0], CHECKS[1], "--json"]));
         conforms(&self.sample, &["run"], &doc);
         doc
     }
@@ -76,9 +77,9 @@ fn ms(value: &Value) -> u64 {
 /// The one of the two that made the build, and the one that waited for it.
 fn maker_and_user(doc: &Value) -> [&'static str; 2] {
     let made = |name: &str| target(doc, name)["shared_builds"].is_null();
-    match TARGETS.map(made) {
-        [true, false] => TARGETS,
-        [false, true] => [TARGETS[1], TARGETS[0]],
+    match CHECKS.map(made) {
+        [true, false] => CHECKS,
+        [false, true] => [CHECKS[1], CHECKS[0]],
         both => panic!("one makes it and the other uses it, {both:?}: {doc}"),
     }
 }
@@ -89,15 +90,15 @@ fn assert_told(doc: &Value, [maker, user]: [&str; 2]) {
     assert_eq!(uses.as_array().map(Vec::len), Some(1), "{doc}");
     let build = &uses[0];
     let said = [&build["made_by"], &build["packages"], &build["passed"]];
-    assert_eq!(said, [&json!(maker), &json!(TARGETS), &json!(true)]);
+    assert_eq!(said, [&json!(maker), &json!(CRATES), &json!(true)]);
     let least = [("wall_ms", 5_000), ("waited_ms", 3_000), ("cpu_ms", 1)];
     let short = least.iter().find(|(key, least)| ms(&build[*key]) < *least);
     assert_eq!(short, None, "{build}");
-    let queued = TARGETS.map(|name| target(doc, name)["in_run_queue_reason"].clone());
+    let queued = CHECKS.map(|name| target(doc, name)["in_run_queue_reason"].clone());
     assert_eq!(queued, ["step", "step"], "{doc}");
 }
 
-/// The script, then the build, then only the tests of the target that ended last.
+/// The script, then the build, then only the tests of the check that ended last.
 fn assert_end(doc: &Value, maker: &str) {
     let works = doc["end_set_by"]["works"].as_array().expect("the works");
     let kinds: Vec<_> = works.iter().map(|work| &work["kind"]).collect();
@@ -122,7 +123,7 @@ fn assert_kept(kept: &Value, doc: &Value, [maker, user]: [&str; 2]) {
 }
 
 #[test]
-fn a_run_keeps_the_build_that_its_targets_share_and_an_unchanged_one_keeps_nothing() {
+fn a_run_keeps_the_build_that_its_checks_share_and_an_unchanged_one_keeps_nothing() {
     let checkout = Checkout::new();
     let doc = checkout.run();
     let both = maker_and_user(&doc);
@@ -150,8 +151,10 @@ fn a_run_and_a_gate_name_what_set_their_end() {
             "{line}"
         );
     };
-    said(&stdout(&checkout.ran(&["run", "alpha", "beta", "--agent"])));
-    for name in TARGETS {
+    said(&stdout(
+        &checkout.ran(&["run", CHECKS[0], CHECKS[1], "--agent"]),
+    ));
+    for name in CRATES {
         let file = format!("{name}/src/lib.rs");
         checkout.sample.write(&file, "#[test]\nfn edited() {}\n");
     }

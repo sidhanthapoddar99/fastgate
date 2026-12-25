@@ -298,17 +298,17 @@ mod tests {
     #[test]
     fn the_project_keeps_its_place_in_the_repository_and_drops_its_config_flag() {
         let dir = tempfile::tempdir().unwrap();
-        let nested = dir.path().join("tools/app");
+        let nested = dir.path().join("tools/app/.fastgate");
         std::fs::create_dir_all(&nested).unwrap();
-        std::fs::write(nested.join("fastgate.toml"), "").unwrap();
-        let given = ["--config", "x.toml", "--tier", "fast"]
+        std::fs::write(nested.join("fastgate.yaml"), "").unwrap();
+        let given = ["--config", "x.yaml", "--limit", "5m"]
             .map(OsString::from)
             .to_vec();
-        let project = Project::new(dir.path(), &nested.join("fastgate.toml"), given).unwrap();
-        assert_eq!(project.file, Path::new("tools/app/fastgate.toml"));
+        let project = Project::new(dir.path(), &nested.join("fastgate.yaml"), given).unwrap();
+        assert_eq!(project.file, Path::new("tools/app/.fastgate/fastgate.yaml"));
         assert_eq!(
             project.given,
-            ["--tier", "fast"].map(OsString::from).to_vec()
+            ["--limit", "5m"].map(OsString::from).to_vec()
         );
     }
 }

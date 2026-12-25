@@ -242,7 +242,7 @@ impl Run<'_> {
         let root = &self.loaded.root;
         let facts = self.graph_facts(pending);
         let inputs = pending.before.inputs().stamps();
-        let held = Things::held(root, key, (inputs, &self.configs), &facts);
+        let held = Things::held(root, key, (inputs, &[]), &facts);
         let found = found.and_programs(target.binaries.iter().map(|program| &program.id));
         let told = self.decisions.get(name).map(|(_, note)| &note.told);
         let numbers = told.map(|told| (told.work, told.evidence));
@@ -288,7 +288,6 @@ impl Run<'_> {
             let known = match of {
                 Some(of) => RunFact::Resource {
                     key: value,
-                    identity: of.identity,
                     settings: &of.settings,
                     shared: of.shared,
                 },

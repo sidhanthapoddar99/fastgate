@@ -3,7 +3,7 @@
 use super::Times;
 use fastgate_workspace::select::{
     Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Rung,
-    SelectionKind, Tier, Unseen, Why,
+    SelectionKind, Unseen, Why,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -14,13 +14,6 @@ pub(crate) fn outcome(o: Outcome) -> &'static str {
         Outcome::Selected => "selected",
         Outcome::AllIgnored => "all-ignored",
         Outcome::NothingChanged => "nothing-changed",
-    }
-}
-
-pub(crate) fn tier(t: Tier) -> &'static str {
-    match t {
-        Tier::Fast => "fast",
-        Tier::Heavy => "heavy",
     }
 }
 
@@ -79,9 +72,6 @@ pub(crate) fn reason(r: &Reason) -> Value {
             Why::Owner { rule, owner, via } => {
                 ("owner", Some(rule), Some(owner), via.as_slice(), None)
             }
-            Why::Selects { rule, owner, via } => {
-                ("selects", Some(rule), Some(owner), via.as_slice(), None)
-            }
             Why::ToolConfig => ("tool-config", None, None, &[], None),
             Why::UnverifiedInput => ("unverified-input", None, None, &[], None),
             Why::Unseen { by, kept_by } => {
@@ -95,17 +85,6 @@ pub(crate) fn reason(r: &Reason) -> Value {
                 from.as_deref(),
                 std::slice::from_ref(package),
                 None,
-            ),
-            Why::CargoReader {
-                from,
-                package,
-                pattern: p,
-            } => (
-                "cargo-graph",
-                None,
-                from.as_deref(),
-                std::slice::from_ref(package),
-                Some(pattern(p)),
             ),
             Why::CargoEvery { .. } => ("cargo-graph", None, None, &[], None),
             Why::CargoGraphUnavailable => ("cargo-graph-unavailable", None, None, &[], None),
@@ -129,7 +108,6 @@ fn target(compiled: &Compiled, times: &Times, p: &Planned) -> Value {
         "name": p.name,
         "rung": rung(t.rung),
         "selection": selection(t.selection),
-        "tier": tier(t.tier),
         "last_time": times.get(&p.name),
         "paths": paths,
         "reasons": p.reasons.iter().map(reason).collect::<Vec<_>>(),
@@ -153,7 +131,8 @@ fn path(t: &PathTrace) -> Value {
         "also_owned": t.also_owned.iter().map(also).collect::<Vec<_>>(),
         "readers": t.readers.iter().map(|(name, p)| json!({ "target": name, "pattern": pattern(p) })).collect::<Vec<_>>(),
         "databases": t.databases.iter().map(|(name, database, p)| json!({ "target": name, "database": database, "pattern": pattern(p) })).collect::<Vec<_>>(),
-        "shadowed": t.shadowed.iter().map(rule).collect::<Vec<_>>(),
+        // No line hides one of another boundary, so the list that a reader may ask for is empty.
+        "shadowed": [],
     })
 }
 
@@ -163,22 +142,12 @@ pub(crate) fn nothing() -> Vec<(&'static str, Value)> {
         ("outcome", json!(outcome(Outcome::FullRun))),
         ("run_exit", json!(0)),
         ("targets", json!([])),
-        ("covered", json!([])),
         ("paths", json!([])),
     ]
 }
 
 /// The plan's own fields of the document.
 pub(crate) fn plan(compiled: &Compiled, times: &Times, plan: &Plan) -> Vec<(&'static str, Value)> {
-    let covered: Vec<Value> = plan
-        .covered
-        .iter()
-        .map(|c| {
-            let mut v = target(compiled, times, &c.target);
-            v["covered_by"] = json!(c.by);
-            v
-        })
-        .collect();
     vec![
         ("outcome", json!(outcome(plan.outcome))),
         ("run_exit", json!(plan.outcome.run_exit())),
@@ -189,7 +158,6 @@ pub(crate) fn plan(compiled: &Compiled, times: &Times, plan: &Plan) -> Vec<(&'st
                 .map(|p| target(compiled, times, p))
                 .collect(),
         ),
-        ("covered", Value::Array(covered)),
         ("paths", plan.paths.iter().map(path).collect()),
     ]
 }

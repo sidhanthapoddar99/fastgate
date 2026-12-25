@@ -5,7 +5,7 @@ use super::{
 };
 use crate::machine::WorkCheck;
 use crate::process::redact::Redactor;
-use crate::resource_command::{command, environment, identity, program};
+use crate::resource_command::{command, environment, program};
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_exec::process::capture::{ObservedExit, Retired, Session};
 use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand, ResourceDef};
@@ -36,51 +36,29 @@ impl Worker<'_> {
         &mut self,
         intent: Option<super::cleanup::Intent<'_>>,
         spec: &ResourceDef,
-        verified: Option<&str>,
         copies: &mut Copies<'_>,
         check: WorkCheck,
     ) -> Result<Option<String>> {
         self.remaining()?;
         let mut env = environment();
-        let value = copies
-            .answer
-            .get_or_init(|| self.answer(spec, verified, &env, &check))
-            .clone()?;
-        let answer = value.as_deref();
-        let generation = if copies.warm.is_some() {
+        let generation = if copies.warm {
             copies.shared.take()
         } else {
             (spec.share == fastgate_workspace::config::keys::resource::Share::Run)
-                .then(|| self.generation(spec, answer))
+                .then(|| self.generation(spec))
                 .transpose()?
         };
-        let (service, prepared) = match copies.warm.clone() {
-            Some((id, dir)) => (Some(id), Some(dir)),
-            None => (
-                None,
-                self.prepare(spec, &env, answer, &check, &copies.seed)?,
-            ),
-        };
-        let id = intent
-            .as_ref()
-            .map(|i| i.entry.token.clone())
-            .unwrap_or_else(fastgate_base::RunId::generate);
-        let port = port()?;
+        if !copies.warm {
+            self.prepare(spec, &env, &check)?;
+        }
         let path = self
             .dir
             .path()
             .to_str()
             .ok_or("non UTF-8 resource directory")?;
         let vars = Bindings {
-            id: Some(id.as_str()),
-            generation: service.as_deref(),
             dir: Some(path),
-            prepared: prepared.as_deref(),
-            port: Some(&port),
-            output: None,
-            identity: answer,
-            memory: spec.memory(),
-            values: None,
+            ..Bindings::default()
         };
         copies.begin(&mut env);
         let mut entry = None;
@@ -92,40 +70,6 @@ impl Worker<'_> {
         }
         self.steps(spec, (&env, &check), vars, copies, entry.as_ref())?;
         Ok(generation)
-    }
-
-    pub(super) fn answer(
-        &self,
-        spec: &ResourceDef,
-        verified: Option<&str>,
-        env: &BTreeMap<String, String>,
-        check: &WorkCheck,
-    ) -> Result<Option<String>> {
-        let probe = match (verified, &spec.identity) {
-            (Some(value), _) => return Ok(Some(value.to_owned())),
-            (None, None) => return Ok(None),
-            (None, Some(probe)) => probe,
-        };
-        let vars = spec.bindings();
-        let said = match program(self.root, probe, env, &vars) {
-            Ok(tool) => {
-                let cmd = command(self.root, probe, &tool, env, &vars)?;
-                match identity(&cmd, self.capture, self.remaining()?, &**check)? {
-                    Ok(answer) => return Ok(Some(answer)),
-                    Err(said) => fault::last(said.as_bytes(), false, &fault::secrets(&cmd)),
-                }
-            }
-            Err(why) => vec![why],
-        };
-        // A probe can be optional evidence. A command that binds its answer cannot run without it.
-        if spec.commands().any(ResourceCommand::binds_identity) {
-            let why = format!(
-                "the identity command at {} gave no single line, and a command needs {{identity}}",
-                probe.run.source
-            );
-            return Err(ResourceFault::new(why, said));
-        }
-        Ok(None)
     }
 
     fn steps(
@@ -166,9 +110,8 @@ impl Worker<'_> {
             };
             let tool = program(self.root, cmd, &step_env, &vars)?;
             let child = command(self.root, cmd, &tool, &step_env, &vars)?;
-            let last = i + 1 == spec.start.value.len() + spec.ready.len();
             let mut wrote = None;
-            let bound = copies.run(child, last, |child| {
+            let bound = copies.run(&child, |child| {
                 let result = self.execute(cmd, child, &**check);
                 wrote = self.dir.read_bounded(&file, 64 * 1024)?;
                 // A command can fail after it wrote a secret, and print it too.

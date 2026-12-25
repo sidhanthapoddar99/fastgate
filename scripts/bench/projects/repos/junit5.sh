@@ -33,7 +33,7 @@ tool_env() {            # $1 = tool, $2 = cache home
     [[ -n $bench_jdk ]] || return 1
   fi
   export JAVA_HOME="$bench_jdk"
-  if is_fastgate "$1"; then fastgate_env "$2" "$1" || return 1; fi
+  if is_fastgate "$1"; then fastgate_env "$2" || return 1; fi
   export HOME="${2:?}/home" GRADLE_USER_HOME="$2/gradle-home"
   mkdir -p "$HOME" "$GRADLE_USER_HOME"
 }

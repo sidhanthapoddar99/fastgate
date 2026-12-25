@@ -12,8 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How the work of one unit hangs on the next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Route {
-    /// It covers the next.
-    Covers,
     /// It follows the next, as only a check unit can.
     Follows,
     /// The next runs it as a part.
@@ -21,14 +19,14 @@ enum Route {
     /// It runs the next as a part.
     Runs,
 }
-use Route::{Covers, Follows, PartOf, Runs};
+use Route::{Follows, PartOf, Runs};
 
 /// The kinds of path that can select a unit, each with a file of its own.
-const KINDS: [&str; 5] = ["rule", "reads", "rewrites", "step", "database"];
+const KINDS: [&str; 5] = ["boundary", "reads", "rewrites", "step", "database"];
 
 /// Every chain that the config allows: a part runs no parts itself.
 fn chains() -> Vec<Vec<Route>> {
-    let every = [Covers, Follows, PartOf, Runs];
+    let every = [Follows, PartOf, Runs];
     let mut chains: Vec<Vec<Route>> = vec![Vec::new()];
     chains.extend(every.map(|route| vec![route]));
     let pairs = every.into_iter().flat_map(|a| every.map(|b| vec![a, b]));
@@ -61,9 +59,9 @@ fn chain(mut model: M, chain: &[Route]) -> M {
         };
         let path = |kind: &str| format!("{own}/{kind}");
         if !check {
-            model = model.owner(&[&path("rule")], &own);
+            model = model.boundary(&path("files"), &[&path("boundary")], &[&own]);
         }
-        model = model.target_with(&own, selection, &[], &[&path("reads")], &[]);
+        model = model.target_with(&own, selection, &[&path("reads")]);
         let database = DatabasePaths {
             globs: vec![pat(&path("database"))],
             files: Vec::new(),
@@ -81,9 +79,6 @@ fn chain(mut model: M, chain: &[Route]) -> M {
         if let Some(Follows) = next {
             target.follows = names("follows", &[&name(at + 1)]);
         }
-        if let Some(Covers) = before {
-            target.covered_by = names("covered-by", &[&name(at - 1)]);
-        }
         let runs = (next == Some(&Runs)).then(|| name(at + 1));
         let runs = runs.or_else(|| (before == Some(PartOf)).then(|| name(at - 1)));
         if let Some(part) = runs {
@@ -97,8 +92,7 @@ fn parts<'a>(model: &'a Model, name: &str) -> &'a [String] {
     model.parts.get(name).map_or(&[], Vec::as_slice)
 }
 
-/// The targets that a change of `path` selects, and those that do their work in a wider run. A run
-/// of every target leaves out a covered `bearer` of the path too, also an opt-in one.
+/// The targets that a change of `path` selects, and those that do their work in a wider run.
 fn needed(compiled: &Compiled, bearer: &str, path: &str) -> BTreeSet<String> {
     let model = compiled.model();
     let stepped = |name: &String| {
@@ -122,17 +116,12 @@ fn needed(compiled: &Compiled, bearer: &str, path: &str) -> BTreeSet<String> {
         let configs = BTreeMap::new();
         let plan = for_rung_with_inputs_and_configs(compiled, plan, rung, inputs, &configs);
         let plan = plan.unwrap();
-        let covered = plan.covered.iter().map(|covered| &covered.target.name);
-        found.extend(plan.run.iter().map(|run| &run.name).chain(covered).cloned());
+        found.extend(plan.run_names().map(str::to_owned));
     }
     loop {
-        let covering = found
-            .iter()
-            .flat_map(|name| &model.targets[name].covered_by);
-        let mut wider: Vec<String> = covering.map(|by| by.name.clone()).collect();
         let runs = |parts: &Vec<String>| parts.iter().any(|part| found.contains(part));
         let suites = model.parts.iter().filter(|(_, parts)| runs(parts));
-        wider.extend(suites.map(|(suite, _)| suite.clone()));
+        let wider: Vec<String> = suites.map(|(suite, _)| suite.clone()).collect();
         let before = found.len();
         found.extend(wider);
         if found.len() == before {
@@ -174,7 +163,7 @@ fn every_kind_on_every_route_counts_where_it_selects() {
     for (bearer, of) in targets {
         for kind in KINDS {
             // A check unit owns no path, and only a test that runs by itself names a database.
-            if kind == "rule" && of.rung != Rung::Test
+            if kind == "boundary" && of.rung != Rung::Test
                 || kind == "database" && of.database.is_none()
             {
                 continue;
@@ -205,20 +194,22 @@ fn every_kind_on_every_route_counts_where_it_selects() {
             }
         }
     }
-    assert!(checked > 200, "{checked}");
+    assert!(checked > 100, "{checked}");
 }
 
 /// A `parts` target over three parts, which reads what its parts read and one file more.
 fn suite(reads: &[&str]) -> Compiled {
-    let part = |model: M, name: &str, reads: &[&str]| {
-        model.target_with(name, SelectionKind::OptIn, &[], reads, &[])
-    };
+    let part =
+        |model: M, name: &str, reads: &[&str]| model.target_with(name, SelectionKind::OptIn, reads);
     let mut model = M::new()
-        .owner(&["area/**"], "area")
-        .owner(&["one/**"], "one")
-        .owner(&["free/**"], "suite")
-        .reaches("area", &["suite", "one", "two", "three"])
-        .target_with("suite", SelectionKind::Default, &[], reads, &[]);
+        .boundary(
+            "area-files",
+            &["area/**"],
+            &["suite", "one", "two", "three"],
+        )
+        .boundary("one-files", &["one/**"], &["one"])
+        .boundary("free-files", &["free/**"], &["suite"])
+        .target_with("suite", SelectionKind::Default, reads);
     model = part(model, "one", &["shared/a", "both"]);
     model = part(model, "two", &["both"]);
     model = part(model, "three", &[]);
@@ -249,7 +240,7 @@ fn a_file_of_a_suite_counts_for_the_parts_that_name_it_or_else_for_all() {
 fn a_suite_whose_parts_name_everything_leaves_them_nothing() {
     let compiled = suite(&["shared/a", "both"]);
     let [own] = compiled.leads().suites() else {
-        panic!("one suite has a rule of its own")
+        panic!("one suite has a boundary of its own")
     };
     assert_eq!(
         (own.reads.len(), own.listed.len(), own.rules.len()),

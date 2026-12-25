@@ -334,7 +334,6 @@ mod tests {
             waits: Vec::new(),
             deferred: Default::default(),
             retirement: Default::default(),
-            pool: None,
             uncertain: Default::default(),
             loss: Vec::new(),
             held: Vec::new(),

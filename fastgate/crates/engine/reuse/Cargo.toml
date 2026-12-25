@@ -8,12 +8,10 @@ publish.workspace = true
 
 [dependencies]
 fastgate-base.workspace = true
-fastgate-diag.workspace = true
 globset.workspace = true
 pulldown-cmark.workspace = true
 serde.workspace = true
 sha2.workspace = true
-toml.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix.workspace = true

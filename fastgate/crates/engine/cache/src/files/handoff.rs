@@ -401,14 +401,19 @@ mod tests {
             std::fs::write(root.join(format!("a/f{i:02}.txt")), format!("a-{i}\n")).unwrap();
             std::fs::write(root.join(format!("b/g{i:02}.txt")), format!("b-{i}\n")).unwrap();
         }
-        fastgate_workspace::config::migrate::write_test_project(
-            root.join("fastgate.toml"),
-            "[boundary.ba]\npaths = ['a/**']\n\
-             [boundary.bb]\npaths = ['b/**']\n\
-             [target.ta]\nboundary = 'ba'\nrunner = 'command'\ncommand = ['true']\n\
-             [target.tb]\nboundary = 'bb'\nrunner = 'command'\ncommand = ['true']\n",
-        )
-        .unwrap();
+        fastgate_workspace::config::test_project::write(
+            &root,
+            &[
+                (
+                    "boundaries/a.yaml",
+                    "paths: ['a/**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n",
+                ),
+                (
+                    "boundaries/b.yaml",
+                    "paths: ['b/**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n",
+                ),
+            ],
+        );
         let git = |args: &[&str]| {
             assert!(
                 fastgate_base::test_git::command(&root)
@@ -422,10 +427,7 @@ mod tests {
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "init"]);
 
-        let loaded = load(&LoadOptions::files_only(Find::File(
-            root.join("fastgate.toml"),
-        )))
-        .unwrap();
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
         let repo = Repo::open(&loaded.root).unwrap();
         let place = Arc::new(Place {
             repo,
@@ -436,7 +438,7 @@ mod tests {
         });
         let deadline = Instant::now() + Duration::from_secs(10);
         let listing =
-            crate::declared::Listing::look_scoped(place, deadline, &loaded.project, ["ta"], false)
+            crate::declared::Listing::look_scoped(place, deadline, &loaded.project, ["a.t"], false)
                 .unwrap();
         let base = listing.files();
         let total_rows = base.table.paths.len();

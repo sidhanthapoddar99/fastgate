@@ -148,18 +148,18 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(("copy", sub)) => handout::copy(sub),
         Some(("drop", sub)) => handout::drop(sub),
         Some((name @ ("status" | "session"), sub)) => {
-            refuse_in_new_form(&format!("db {name}"), sub)?;
+            refuse_in_project(&format!("db {name}"), sub)?;
             served::served(ctx, m)
         }
         _ => served::served(ctx, m),
     }
 }
 
-/// Stops a command of the built-in PostgreSQL in a project of the new form, whose config has no
-/// place for it: an answer such as "no servers" would mislead there. `db gc` still runs, because it
-/// takes away what an older fastgate left.
-fn refuse_in_new_form(command: &str, args: &ArgMatches) -> Result<(), Failure> {
-    if !crate::frame::project::is_in_new_form(args) {
+/// Stops a command of the built-in PostgreSQL in a project, whose config has no place for it: an
+/// answer such as "no servers" would mislead there. `db gc` still runs, because it takes away what
+/// an older fastgate left.
+fn refuse_in_project(command: &str, args: &ArgMatches) -> Result<(), Failure> {
+    if !crate::frame::project::is_named(args) {
         return Ok(());
     }
     let why = format!(
@@ -174,12 +174,12 @@ fn refuse_in_new_form(command: &str, args: &ArgMatches) -> Result<(), Failure> {
 }
 
 /// The run file this process's run set, for `copy`, `drop` and `wrap-db`. Outside a run, a project
-/// of the new form hears first where its databases live. Where the broker cannot run, its refusal
+/// hears first where its databases live. Where the broker cannot run, its refusal
 /// comes next, so nothing is read.
 pub(crate) fn run_file(command: &str, args: &ArgMatches) -> Result<std::path::PathBuf, Failure> {
     let given = std::env::var_os(fastgate_base::env::DB_RUN_FILE_ENV).filter(|v| !v.is_empty());
     if given.is_none() {
-        refuse_in_new_form(command, args)?;
+        refuse_in_project(command, args)?;
     }
     if let Some(refused) = fastgate_db::cli::refusal() {
         return Err(refused.into());

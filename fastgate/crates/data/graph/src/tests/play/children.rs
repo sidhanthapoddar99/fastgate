@@ -42,13 +42,21 @@ impl Drop for Told {
     }
 }
 
-/// Plays every seed in processes side by side. `SQLite` has one lock for the memory of a whole
-/// process, so threads would wait for each other. Says whether this process is one of those that
-/// played.
-pub(in crate::tests) fn each_seed(test: &str, usual: u64, mut play: impl FnMut(u64)) -> bool {
+/// How many seeds a test has, and how it deals them out to its processes.
+pub(in crate::tests) struct Plays {
+    pub(in crate::tests) all: u64,
+    /// The fewest that one process plays, for a test that judges what its process saw in all of
+    /// them.
+    pub(in crate::tests) together: usize,
+}
+
+/// Plays the seeds that are asked for in processes side by side. `SQLite` has one lock for the
+/// memory of a whole process, so threads would wait for each other. Says whether this process is one
+/// of those that played.
+pub(in crate::tests) fn each_seed(test: &str, plays: &Plays, mut play: impl FnMut(u64)) -> bool {
     if let Some(role) = role() {
         let share: Vec<usize> = role.split('/').map(|n| n.parse().expect("n")).collect();
-        for seed in seeds(usual).skip(share[0]).step_by(share[1]) {
+        for seed in seeds(plays.all).skip(share[0]).step_by(share[1]) {
             let told = Told(seed);
             play(seed);
             std::mem::forget(told);
@@ -57,7 +65,8 @@ pub(in crate::tests) fn each_seed(test: &str, usual: u64, mut play: impl FnMut(u
     }
     // Three tests do this side by side, and others may be at work on the machine too.
     let cores = fastgate_base::threads::own().map_or(4, |n| n.get());
-    let shares = cores.min(10).min(seeds(usual).count());
+    let deals = (seeds(plays.all).count() / plays.together).max(1);
+    let shares = cores.min(10).min(deals);
     let share = |i| start(test, &format!("{i}/{shares}"));
     let children: Vec<Kept> = (0..shares).map(share).collect();
     for mut child in children {

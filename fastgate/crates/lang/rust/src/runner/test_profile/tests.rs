@@ -213,7 +213,7 @@ fn strict_package_validation_reports_fg2039_with_suggestion() {
     let strict = BTreeMap::from([(
         "depp".to_owned(),
         Source::File {
-            file: "fastgate.toml".into(),
+            file: ".fastgate/languages/rust.yaml".into(),
             line: 5,
             column: 1,
         },

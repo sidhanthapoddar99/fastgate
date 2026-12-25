@@ -66,18 +66,6 @@ pub(crate) fn lower(
     model.finish(faults)
 }
 
-/// Every boundary of `form` that says nothing about its tests and has some that no other group
-/// runs, with the first such file.
-pub(crate) fn untested(form: &Form, merged: &Node, facts: &Facts<'_>) -> BTreeMap<String, String> {
-    let mut model = Model::new(form, merged, facts, &mut Vec::new());
-    let lanes = lanes(form, facts);
-    let silent = lanes
-        .iter()
-        .filter_map(|lane| groups::lower(&mut model, lane));
-    let silent: Vec<_> = silent.collect();
-    groups::untested(&model, &silent)
-}
-
 fn lanes<'a>(form: &'a Form, facts: &Facts<'_>) -> Vec<Lane<'a>> {
     let boundaries = form.boundaries.iter();
     let lanes = boundaries.map(|(name, at)| Lane::new(name, at, facts));

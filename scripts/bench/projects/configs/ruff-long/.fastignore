@@ -1,3 +1,0 @@
-# Four targets start Cargo themselves. For such a target every program in Cargo's build folder counts, because a test
-# may start it, so each new build of `ruff` or `ty` ran all four again. No test of theirs starts a program from there.
-/target/

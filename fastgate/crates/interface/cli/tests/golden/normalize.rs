@@ -5,7 +5,7 @@
 //! and stable value, stays as the command printed it.
 
 use crate::common::Sample;
-use fastgate_workspace::config::{OLDEST_CONFIG, OLDEST_TOML};
+use fastgate_workspace::config::OLDEST_CONFIG;
 use regex::{Captures, Regex};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -312,13 +312,10 @@ impl Masks {
 /// The oldest config a build reads is a constant of its code, not its version, so it stays as
 /// printed even when it equals the running version, which `mask` hides.
 fn with_oldest_kept(text: &str, mask: impl FnOnce(&str) -> String) -> String {
-    let kept = [OLDEST_CONFIG, OLDEST_TOML].map(|oldest| {
-        [
-            format!("\"reads_from\": \"{oldest}\""),
-            format!("reads configs from {oldest} on"),
-        ]
-    });
-    let kept = kept.concat();
+    let kept = [
+        format!("\"reads_from\": \"{OLDEST_CONFIG}\""),
+        format!("reads configs from {OLDEST_CONFIG} on"),
+    ];
     let held = |at: usize| format!("\u{0}kept-{at}\u{0}");
     let mut out = text.to_owned();
     for (at, printed) in kept.iter().enumerate() {

@@ -8,7 +8,7 @@ use fastgate_lint::{Job, Scope};
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::keys::target::CacheInputs;
-use fastgate_workspace::config::{EXTRA_FILE, Loaded};
+use fastgate_workspace::config::{Loaded, is_config_file};
 use fastgate_workspace::git::{Changed, Hidden, Inventory, Repo};
 use fastgate_workspace::select::{Changes, SelectionKind, UnverifiedInput};
 use serde::Serialize;
@@ -147,7 +147,6 @@ fn picks<const N: usize>(
         Some(&inventory.tracked),
         &changes,
         &candidates,
-        None,
     );
     let look = || crate::selection::unseen::unseen(loaded, &candidates, &changes, sight);
     let seen = target.is_none().then(look);
@@ -547,11 +546,7 @@ fn changed_configs<const N: usize>(
     let mut watched = watched_configs(loaded);
     let mut global: BTreeSet<_> = watched.intersection(&paths).cloned().collect();
     for path in &paths {
-        let file = Path::new(path);
-        let rule = file.is_relative()
-            && file.ends_with(".fastignore")
-            && !changed.untracked.contains(path);
-        if rule || loaded.declares_include(file)? {
+        if is_config_file(Path::new(path)) {
             global.insert(path.clone());
             watched.insert(path.clone());
         }
@@ -638,10 +633,8 @@ fn config_units<'a>(
 }
 
 fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
-    let extra = loaded.file.with_file_name(EXTRA_FILE);
     loaded
         .config_files()
-        .chain([extra.as_path()])
         .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
         .chain(loaded.project.fastignore.files().map(str::to_owned))
         .collect()

@@ -11,9 +11,8 @@ mod web;
 use super::{resolved, strings};
 use crate::config::build::paths::Paths;
 use crate::config::de::Sourced;
-use crate::config::keys::target::{Runner, TargetDef, TestFiles, UnityMode, WebRuntime};
+use crate::config::keys::target::{Runner, TargetDef, UnityMode, WebRuntime};
 use fastgate_diag::{Diagnostic, codes::config as code};
-use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 pub use pytest::PytestWorkers;
@@ -69,14 +68,6 @@ pub struct Suite {
 }
 
 impl Suite {
-    /// The controller and local workers of a fixed pytest resource batch.
-    pub fn pytest_batch_width(&self) -> Option<u32> {
-        match self.tool {
-            SuiteTool::Pytest { batch, .. } => batch.map(NonZeroU32::get),
-            _ => None,
-        }
-    }
-
     /// Whether the tool starts as many tests at once as the threads it got when it started. Unity
     /// takes no such number, and a pytest suite that is not split runs one test after another unless
     /// its arguments ask for workers.
@@ -139,61 +130,13 @@ impl Suite {
         let workers = |tool: &SuiteTool| matches!(tool, SuiteTool::Pytest { workers, .. } if *workers != PytestWorkers::Fixed(0));
         self.worker_database().is_some() || workers(&self.tool)
     }
-
-    /// Extra Bun operands can change the set of files the runner selected.
-    pub fn selection_refusal(&self) -> Option<&'static fastgate_diag::Code> {
-        use fastgate_diag::codes::run::{BUN_EXTRA_ARGS, PROJECT_DRIVER};
-        match self.tool {
-            SuiteTool::Bun { files: Some(_), .. } if !self.args.is_empty() => Some(&BUN_EXTRA_ARGS),
-            SuiteTool::Bun { .. } | SuiteTool::Vitest { .. } | SuiteTool::Jest
-                if self.driver().is_some() =>
-            {
-                Some(&PROJECT_DRIVER)
-            }
-            _ => None,
-        }
-    }
-
-    /// A project driver chooses the program and accepts the runner's own flags.
-    pub fn driver(&self) -> Option<&[String]> {
-        let (last, program) = self.launcher.split_last()?;
-        (last == "{args}").then_some(program)
-    }
 }
 
 impl SuiteTool {
-    pub(in crate::config::build) fn restarts_workers(
-        def: &crate::config::keys::target::TargetDef,
-    ) -> bool {
-        let mut args = def.args.iter().map(|a| a.value.as_str());
-        while let Some(word) = args.next() {
-            if word == "--" {
-                break;
-            }
-            if word == "-f" || is_flag(word, "--looponfail") {
-                return true;
-            }
-            if is_flag(word, "--max-worker-restart") {
-                let value = word.split_once('=').map(|(_, n)| n).or_else(|| args.next());
-                if value != Some("0") {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     pub(in crate::config::build) fn sets_worker_count(
         def: &crate::config::keys::target::TargetDef,
     ) -> bool {
         pytest::sets_workers(def)
-    }
-
-    /// The workers that a pytest target's own arguments ask for.
-    pub(in crate::config::build) fn workers_of_args(
-        def: &crate::config::keys::target::TargetDef,
-    ) -> PytestWorkers {
-        pytest::workers_of_args(def)
     }
 }
 
@@ -216,9 +159,6 @@ pub enum SuiteTool {
         /// What the arguments and pytest's own settings say, so it adds nothing to them.
         #[serde(skip)]
         workers: PytestWorkers,
-        /// The controller and its workers, when each has a copy of its own of a resource.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        batch: Option<NonZeroU32>,
     },
     Vitest {
         runtime: WebRuntime,
@@ -227,8 +167,6 @@ pub enum SuiteTool {
     Bun {
         /// Whether each test file gets its own globals.
         isolate: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        files: Option<TestFiles>,
         #[serde(skip_serializing_if = "Option::is_none")]
         bunfig: Option<String>,
     },
@@ -239,6 +177,13 @@ pub enum SuiteTool {
         build_type: Option<String>,
         /// Words added to the configure call.
         configure: Vec<String>,
+        /// Globs of the files that programs read while the project is configured. The target's
+        /// `reads` hold them too, so these say nothing new of what it depends on.
+        #[serde(skip)]
+        configure_reads: Vec<String>,
+        /// The paths where such a program looks whether something is there, in `reads` as well.
+        #[serde(skip)]
+        configure_looks: Vec<String>,
         /// Whether the project's worktrees share compiled files through fastgate's store.
         share_compiles: bool,
     },
@@ -359,15 +304,6 @@ pub(super) fn kind(
     }
     if let Some(program) = def.launcher.first() {
         word(program, "the launcher's program", faults);
-        if let Some(i) = def.launcher.iter().position(|w| w.value == "{args}")
-            && (i == 0
-                || i + 1 != def.launcher.len()
-                || def.executable.is_some()
-                || def.cache_inputs == crate::config::keys::target::CacheInputs::Declared)
-        {
-            faults.push(def.launcher[i].diagnostic(&code::BAD_VALUE,
-                "use one final `{args}` after a launcher command, no executable and automatic or never cache inputs"));
-        }
     }
     faults.extend(def.args.iter().filter_map(|arg| owned(arg, rules.owned)));
     let executable = def

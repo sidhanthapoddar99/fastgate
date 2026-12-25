@@ -23,9 +23,7 @@ BREAK_CASE[child-template]='vue starter'
 repo_setup() {          # $1 = checkout, $2 = tool
   cd "$1" || return
   pnpm install --frozen-lockfile && pnpm run build
-  # fastgate's own Vitest runner needs nothing in the checkout. The long config names fastgate's reporter.
-  if is_long "$2"; then install_config "$1" "$(config_name vite "$2")" vitest-retries.mjs
-  else install_config "$1" "$(config_name vite "$2")"; fi
+  install_config "$1" "$(config_name vite "$2")"
 }
 
 tool_env() {            # $1 = tool, $2 = cache home

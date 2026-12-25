@@ -1172,47 +1172,37 @@ mod run_dir_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod disk_paths_tests {
     use super::*;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
 
     #[test]
-    fn a_required_step_adds_its_own_output_destination() {
+    fn a_recipe_behind_a_check_adds_what_it_writes() {
         let checkout = tempfile::tempdir().expect("project");
-        let volume = tempfile::tempdir_in("/dev/shm").expect("step output");
-        let declared = volume.path().join("declared-output");
-        let path = checkout.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(
-            &path,
-            format!(
-                r#"
-[step.prep]
-command = ["true"]
-env = {{ CARGO_BUILD_BUILD_DIR = {:?} }}
-outputs = [{:?}]
-
-[external.output]
-root = {:?}
-targets = ["main"]
-
-[boundary.fixture]
-paths = ['**']
-[target.main]
-boundary = 'fixture'
-runner = "command"
-command = ["true"]
-needs = ["prep"]
-"#,
-                volume.path(),
-                declared,
-                volume.path()
+        let config = checkout.path().join(".fastgate");
+        for (path, text) in [
+            ("fastgate.yaml", ""),
+            (
+                "recipes/seed.yaml",
+                "run: ['true']\nreads: []\nwrites: [seeds/first]\n",
             ),
-        )
-        .expect("project input");
-        let opts = fastgate_workspace::config::LoadOptions::files_only(
-            fastgate_workspace::config::Find::File(path),
-        );
-        let project = fastgate_workspace::config::load(&opts).expect("project loaded");
-        let output = disks::selection(&project, &["main".into()]).expect("disk paths");
-        assert!(output.contains(&volume.path().to_path_buf()));
-        assert!(output.contains(&declared));
-        assert!(output.contains(&project.root));
+            (
+                "recipes/prep.yaml",
+                "run: ['true']\nreads: []\nwrites: [made/output]\nrecipes: [seed]\n",
+            ),
+            (
+                "boundaries/app.yaml",
+                "paths: ['**']\ncustom:\n  main: { type: test, reads: [], run: ['true'], \
+                 recipes: [prep] }\n",
+            ),
+        ] {
+            let path = config.join(path);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+            std::fs::write(path, text).expect("project input");
+        }
+        let file = Find::File(config.join("fastgate.yaml"));
+        let project = load(&LoadOptions::files_only(file)).expect("project loaded");
+        let output = disks::selection(&project, &["app.main".into()]).expect("disk paths");
+        for path in ["seeds/first", "made/output", ""] {
+            assert!(output.contains(&project.root.join(path)), "{path}");
+        }
     }
 }

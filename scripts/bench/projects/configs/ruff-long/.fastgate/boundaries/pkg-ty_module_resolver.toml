@@ -1,7 +1,0 @@
-paths = ["crates/ty_module_resolver/**"]
-uses = ["pkg-ruff_python_stdlib", "pkg-ty_vendored"]
-
-[target.ty_module_resolver]
-runner = "rust"
-packages = ["ty_module_resolver"]
-lib = true

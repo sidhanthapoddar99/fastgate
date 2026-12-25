@@ -1,33 +1,13 @@
 //! The part of a target that a change reaches: those of its packages that Cargo builds with a
-//! changed source, or whose tests read a changed data file.
+//! changed source.
 
 use super::super::ChangedPath;
 use super::super::dependencies::{Dependencies, Integration};
-use super::super::scope::every;
-use super::{Graph, matches_spec, reaches, reason};
+use super::{Graph, matches_spec};
 use crate::metadata::graph::{Metadata, Package};
-use fastgate_workspace::config::{DataReaders, RustScope};
-use fastgate_workspace::select::Reason;
+use fastgate_workspace::config::RustScope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-/// What a target runs for a change, and why it runs more than Cargo's own graph asks for.
-#[derive(Default)]
-pub(in crate::cargo) struct Scoped {
-    /// `None` for the whole target.
-    pub(in crate::cargo) scope: Option<RustScope>,
-    pub(in crate::cargo) reasons: Vec<Reason>,
-}
-
-impl Scoped {
-    /// Every package, because of `path`.
-    pub(in crate::cargo) fn every(path: &str, because: &'static str) -> Self {
-        Self {
-            scope: None,
-            reasons: vec![every(path, because)],
-        }
-    }
-}
 
 /// What a target selects, and which changed files count for it.
 #[derive(Clone, Copy)]
@@ -118,37 +98,6 @@ impl Graph {
         part(target, &members, |member| reached.contains(member.folder))
     }
 
-    /// The same for a change that also holds `data` files, whose readers `readers` names.
-    pub(in crate::cargo) fn scope_with_data(
-        &self,
-        target: Selects<'_>,
-        data: &[&ChangedPath<'_>],
-        readers: &DataReaders,
-    ) -> Scoped {
-        let found = self.members(target).and_then(|members| {
-            let (_, reached) = self.changed(target, &members)?;
-            Some((members, reached, Dependencies::new(&self.inventory)?))
-        });
-        let Some((members, reached, dependencies)) = found else {
-            return Scoped::default();
-        };
-        let data = match dependencies.readers(&self.inventory, data, readers) {
-            Ok(data) => data,
-            Err(stray) => {
-                return Scoped::every(stray, "no Cargo package holds it, so it can reach them all");
-            }
-        };
-        let reasons = members
-            .iter()
-            .filter(|member| !reached.contains(member.folder))
-            .filter_map(|member| Some(reason(member.package, reaches(&data, member.package)?)))
-            .collect();
-        let scope = part(target, &members, |member| {
-            reached.contains(member.folder) || data.contains_key(member.folder)
-        });
-        Scoped { scope, reasons }
-    }
-
     /// Each package that the target selects. `None` when only Cargo can say which they are.
     fn members<'g>(&'g self, target: Selects<'g>) -> Option<Vec<Member<'g>>> {
         let member = |package: &'g Package, spec: &'g str| {
@@ -221,7 +170,6 @@ fn part(
     let packages = || chosen.iter().map(|spec| (*spec).to_owned()).collect();
     (!chosen.is_empty() && !whole).then(|| RustScope::Packages(packages()))
 }
-
 
 #[cfg(test)]
 mod tests;

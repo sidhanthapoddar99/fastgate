@@ -1,9 +1,0 @@
-paths = [
-    "discovery/azure/*",
-    "discovery/azure/testdata/**",
-]
-uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
-
-[target.go-discovery-azure]
-runner = "go"
-packages = ["./discovery/azure"]

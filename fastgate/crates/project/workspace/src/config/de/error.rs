@@ -1,6 +1,5 @@
 //! [`DeError`]: one fault in one value, with its place, its key and the diagnostic it becomes.
 
-use crate::config::load::migrate::canonical_key;
 use crate::config::tree::join_key;
 use crate::config::tree::source::Source;
 use fastgate_diag::{Diagnostic, codes};
@@ -80,9 +79,6 @@ impl DeError {
             diag = diag.next(next);
         }
         if let Kind::UnknownKey { allowed } = &self.kind {
-            if let Some(new) = canonical_key(&self.key) {
-                diag = diag.note(format!("`{}` is now `{new}`", self.key));
-            }
             let field = self.key.rsplit('.').next().unwrap_or(&self.key);
             if let Some(near) = closest(field, allowed.iter().map(String::as_str)) {
                 diag = diag.note(format!("did you mean `{near}`?"));
@@ -111,8 +107,8 @@ pub(in crate::config) fn explain_hint(key: &str) -> Option<String> {
     (!key.is_empty()).then(|| format!("fastgate config explain {key}"))
 }
 
-/// What was found, in TOML's words. The user's own value is quoted as written, never passed
-/// through [`toml_words`], so a value such as `"a map"` is not rewritten.
+/// What was found, in a config's words. The user's own value is quoted as written, never passed
+/// through [`plain_words`], so a value such as `"a map"` is not rewritten.
 fn found(unexp: Unexpected<'_>) -> String {
     match unexp {
         Unexpected::Seq => "an array".into(),
@@ -122,8 +118,8 @@ fn found(unexp: Unexpected<'_>) -> String {
     }
 }
 
-/// serde's words for TOML's: a sequence is an array, a map or a struct is a table.
-fn toml_words(text: String) -> String {
+/// serde's words as a person says them: a sequence is an array, a map or a struct is a table.
+fn plain_words(text: String) -> String {
     let mut text = text
         .replace("a sequence", "an array")
         .replace("sequence", "an array")
@@ -149,7 +145,7 @@ impl de::Error for DeError {
             Kind::WrongType,
             format!(
                 "expected {}, found {}",
-                toml_words(exp.to_string()),
+                plain_words(exp.to_string()),
                 found(unexp)
             ),
         )
@@ -160,7 +156,7 @@ impl de::Error for DeError {
             Kind::BadValue,
             format!(
                 "expected {}, found {}",
-                toml_words(exp.to_string()),
+                plain_words(exp.to_string()),
                 found(unexp)
             ),
         )
@@ -171,7 +167,7 @@ impl de::Error for DeError {
             Kind::BadValue,
             format!(
                 "expected {}, found {len} entries",
-                toml_words(exp.to_string())
+                plain_words(exp.to_string())
             ),
         )
     }
@@ -253,9 +249,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn serde_words_become_toml_words() {
+    fn serde_words_become_plain_words() {
         assert_eq!(
-            toml_words("expected struct RuleDef, found a sequence".into()),
+            plain_words("expected struct TargetDef, found a sequence".into()),
             "expected a table, found an array"
         );
         let e = <DeError as de::Error>::invalid_type(

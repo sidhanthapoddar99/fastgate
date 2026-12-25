@@ -32,7 +32,7 @@ The CLI may depend on any workspace crate. It takes these:
 - `fastgate-schedule`, for queue requests, limits, caps and the wait reasons the commands print.
 - `fastgate-queue`, for leases, the launcher, the machine seam and the `queue` commands.
 - `fastgate-run`, for the run session, case results and verdicts.
-- `fastgate-cache`, for cache maintenance, pass records and the declared inventory's default excludes.
+- `fastgate-cache`, for cache maintenance, pass records and the inventory of what a check reads.
 - `fastgate-lint`, for the `lint` and `typecheck` engine.
 - `fastgate-lang-rust` and `fastgate-lang-go`, registered in `languages` so the run and lint reach each language through its hooks.
 - `fastgate-db`, for the hidden `db` and `wrap-db` commands and the built-in PostgreSQL behind them.

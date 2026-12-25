@@ -16,7 +16,7 @@ struct Checkout {
 
 impl Checkout {
     fn new() -> Self {
-        let fixture = Fixture::new("", "default", None);
+        let fixture = Fixture::new("", "always", None);
         fixture.write("private/list.txt", "one\n");
         commit_rules(&fixture.project.root, ".gitignore", "target/\nprivate/\n");
         Self { fixture }

@@ -1,280 +1,168 @@
-//! Only a successful, owned stop can release the worker's registration.
+//! What ends a service: the commands that stood there when it started, on the files as they were
+//! then. Until they worked, nothing gives its memory back.
+use super::workers::{Env, GC, edit, failed, folder, passed, with_files};
 use super::*;
 use std::fs;
 use std::path::Path;
 
-fn fixture(check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
-    let storage = tempfile::tempdir().unwrap();
-    let path = storage.path();
-    let service = format!(
-        r#"inputs: [start.sh, stop.sh]
-start:
-  - run: [sh, start.sh]
-    env:
-      STORE: '{}'
-stop:
-  - run: [sh, stop.sh]
-    env:
-      STORE: '{}'
-"#,
-        path.display(),
-        path.display()
-    );
-    let p = Project::new(&[
-        ("fastgate.toml", ""),
-        (
-            "start.sh",
-            r#"set -eu
-echo "$FASTGATE_ID" > "$STORE/owner"
-printf "OWNER=%s\n" "$FASTGATE_ID" > "$FASTGATE_ENV"
-echo start >> "$STORE/events"
-test ! -f "$STORE/partial"
-"#,
-        ),
-        (
-            "stop.sh",
-            r#"set -eu
-test -f "$STORE/owner" || exit 0
-test "$(cat "$STORE/owner")" = "$FASTGATE_ID"
-test ! -f "$STORE/blocked"
-rm "$STORE/owner"
-echo stop >> "$STORE/events"
-"#,
-        ),
-        (
-            "client.sh",
-            &format!(
-                "set -eu\ntest \"$OWNER\" = \"$(cat '{}/owner')\"\necho test >> '{}/events'\n",
-                path.display(),
-                path.display()
-            ),
-        ),
-        (".fastgate/resources/store.yaml", &service),
-        (
-            ".fastgate/boundaries/api.toml",
-            "paths=['client.sh']\nresources=['store']\n[target.leaf]\nrunner='command'\ncommand=['sh','client.sh']\ncache-inputs='declared'\nreads=['client.sh']",
-        ),
-    ]);
-    common::commit(p.dir.path(), "owned store");
-    container_memory(&p, LIGHT_SERVICE);
-    let runtime = common::fixture::runtime();
-    let scratch = common::scratch_runtime(runtime.path());
-    let env = [
-        ("MISE_OFFLINE", "1"),
-        ("FASTGATE_PRIVATE_QUEUE", runtime.path().to_str().unwrap()),
-        ("FG_TEST_RUNTIME", scratch.to_str().unwrap()),
-    ];
-    check(&p, path, &env);
-}
-
-const RUN: &[&str] = &["run", "leaf", "--json"];
-const GC: &[&str] = &["resources", "gc", "--json"];
-
-#[test]
-fn a_partial_start_also_gets_its_stop() {
-    fixture(|p, path, env| {
-        fs::write(path.join("partial"), "").unwrap();
-        assert!(!p.run(RUN, env).status.success());
-        assert_eq!(
-            fs::read_to_string(path.join("events")).unwrap(),
-            "start\nstop\n"
-        );
-    });
-}
-
-/// Each of the changes stands alone, and the stop works once all is as its plan recorded it.
-#[test]
-fn failed_stop_keeps_the_charge_and_recovery_rejects_whatever_changed_and_foreign_owners() {
-    fixture(|p, path, env| {
-        let root = p.dir.path();
-        let helper = root.join(".fastgate/resources/scripts/private/release.sh");
-        fs::create_dir_all(helper.parent().unwrap()).unwrap();
-        fs::write(&helper, "exit 0").unwrap();
-        let script = root.join("stop.sh");
-        let text = fs::read_to_string(&script).unwrap();
-        let calls = "sh .fastgate/resources/scripts/private/release.sh || exit 1";
-        fs::write(&script, format!("{calls}\n{text}")).unwrap();
-        // `inputs` leave this one out, so only the step names it.
-        common::write_script(&root.join("also.sh"), "#!/bin/sh\nexit 0\n");
-        change(p, |s| {
-            s.replace("inputs: [", "inputs: ['*.sql', ")
-                .replace("stop:\n", "stop:\n  - run: [./also.sh]\n")
-        });
-        fs::write(path.join("blocked"), "").unwrap();
-        assert!(!p.run(RUN, env).status.success());
-        let (status, out) = p.json(&["resources", "status", "--json"], env);
-        assert!(
-            out.status.success() && status["resources"].as_array().unwrap().len() == 1,
-            "{status}"
-        );
-        fs::remove_file(path.join("blocked")).unwrap();
-        let owner = path.join("owner");
-        let id = fs::read_to_string(&owner).unwrap();
-        let kept = p.home.path().join(".fastgate/resources").join(id.trim());
-        // One byte more, and still the same plan to a reader.
-        let forged = fs::read_to_string(kept.join("stop.json")).unwrap() + " ";
-        for (file, other) in [
-            (&script, "touch unauthorized"),
-            (&helper, "exit 0\n# different code"),
-            (&root.join("also.sh"), "#!/bin/sh\nexit 0\n# different"),
-            (&root.join("change.sql"), "a new member of the glob"),
-            (&kept.join("stop.json"), &forged),
-            (&owner, "other"),
-        ] {
-            let original = fs::read(file).ok();
-            fs::write(file, other).unwrap();
-            let (doc, out) = p.json(GC, env);
-            assert!(!out.status.success(), "{}: {doc}", file.display());
-            assert!(owner.exists(), "{}: {doc}", file.display());
-            assert_eq!(fs::read_to_string(file).unwrap(), other);
-            match original {
-                Some(text) => fs::write(file, text).unwrap(),
-                None => fs::remove_file(file).unwrap(),
-            }
-        }
-        assert!(!root.join("unauthorized").exists());
-        let (gc, out) = p.json(GC, env);
-        assert!(out.status.success(), "{gc:#}");
-        assert!(!owner.exists());
-        let (after, out) = p.json(RUN, env);
-        assert!(out.status.success(), "{after:#}");
-        let events = fs::read_to_string(path.join("events")).unwrap();
-        assert_eq!(events.matches("test").count(), 2);
-    });
-}
-
-fn change(p: &Project, f: impl FnOnce(String) -> String) {
-    let path = p.dir.path().join(".fastgate/resources/store.yaml");
-    fs::write(&path, f(fs::read_to_string(&path).unwrap())).unwrap();
-    common::commit(p.dir.path(), "change recipe");
-}
-
-#[test]
-fn invalid_stop_leaves_no_state_or_started_instance() {
-    fixture(|p, path, env| {
-        change(p, |s| {
-            s.replace("[sh, stop.sh]", "[missing-stop-test, stop.sh]")
-        });
-        assert!(!p.run(RUN, env).status.success());
-        assert!(!path.join("owner").exists());
-        let area = p.home.path().join(".fastgate/resources");
-        assert_eq!(fs::read_dir(area).unwrap().count(), 0);
-    });
-}
-
-#[test]
-fn a_first_stop_step_cannot_replace_the_next_script() {
-    fixture(|p, path, env| {
-        change(p, |s| {
-            s.replace(
-                "stop:\n",
-                "stop:\n  - run: [sh, -c, 'echo touch unauthorized > stop.sh']\n",
-            )
-        });
-        assert!(!p.run(RUN, env).status.success());
-        assert!(!p.dir.path().join("unauthorized").exists());
-        assert!(path.join("owner").exists());
-    });
-}
-
-#[test]
-fn failed_second_launch_unwinds_both_resources_in_reverse_order() {
-    fixture(|p, path, env| {
-        let second = format!(
-            r#"inputs: []
-start:
-  - run: [sh, -c, 'echo second >> "$EVENTS" && exit 1']
-    env:
-      EVENTS: '{0}/events'
-stop:
-  - run: [sh, -c, 'echo rollback >> "$EVENTS"']
-    env:
-      EVENTS: '{0}/events'
-"#,
-            path.display()
-        );
-        fs::write(p.dir.path().join(".fastgate/resources/second.yaml"), second).unwrap();
-        let api = p.dir.path().join(".fastgate/boundaries/api.toml");
-        fs::write(
-            &api,
-            fs::read_to_string(&api)
-                .unwrap()
-                .replace("['store']", "['store','second']"),
-        )
-        .unwrap();
-        common::commit(p.dir.path(), "start two private services");
-        let (doc, out) = p.json(RUN, env);
-        assert!(!out.status.success(), "{doc}");
-        assert_eq!(
-            fs::read_to_string(path.join("events")).unwrap(),
-            "start\nsecond\nrollback\nstop\n",
-            "{doc}"
-        );
-    });
-}
-
-#[test]
-fn replaced_private_data_is_never_recursively_removed() {
-    fixture(|p, path, env| {
-        change(p, |s| {
-            s.replace("[sh, stop.sh]",r#"[sh, -c, 'mv "$FASTGATE_DIR" "$FASTGATE_DIR.old" && mkdir "$FASTGATE_DIR" && touch "$FASTGATE_DIR/sentinel"']"#)
-        });
-        let out = p.run(RUN, env);
-        let id = fs::read_to_string(path.join("owner")).unwrap();
-        let root = p.home.path().join(".fastgate/resources").join(id.trim());
-        assert!(root.join("data/sentinel").exists() && !out.status.success());
-        assert!(!p.run(GC, env).status.success() && root.join("data/sentinel").exists());
-        // A later collection finishes only the deletion. Repeating stop
-        // would replace the directory a second time.
-        fs::rename(root.join("data"), path.join("replacement")).unwrap();
-        fs::rename(root.join("data.old"), root.join("data")).unwrap();
-        let (gc, out) = p.json(GC, env);
-        assert!(
-            out.status.success() && !root.exists() && path.join("replacement/sentinel").exists(),
-            "{gc}"
-        );
-    });
-}
-
-#[test]
-fn cleanup_recovers_in_reverse_order_after_the_worker_loses_both_stops() {
-    fixture(|p, path, env| {
-        fs::write(path.join("blocked"), "").unwrap();
-        let second = format!(
-            r#"inputs: []
-start:
-  - run: [sh, -c, 'echo second >> "$STORE/events"']
-    env:
-      STORE: '{0}'
-stop:
-  - run: [sh, -c, 'test ! -f "$STORE/blocked" && echo rollback >> "$STORE/events"']
-    env:
-      STORE: '{0}'
-"#,
-            path.display()
-        );
-        fs::write(p.dir.path().join(".fastgate/resources/second.yaml"), second).unwrap();
-        let api = p.dir.path().join(".fastgate/boundaries/api.toml");
-        fs::write(
-            &api,
-            fs::read_to_string(&api)
-                .unwrap()
-                .replace("['store']", "['store','second']"),
-        )
-        .unwrap();
-        common::commit(p.dir.path(), "lose stops");
-        assert!(!p.run(RUN, env).status.success());
-        fs::remove_file(path.join("blocked")).unwrap();
-        let (doc, out) = p.json(GC, env);
-        assert!(out.status.success(), "{doc}");
-        assert_eq!(
-            fs::read_to_string(path.join("events")).unwrap(),
-            "start\nsecond\ntest\nrollback\nstop\n"
-        );
-    });
-}
-
 mod programs;
+mod recovery;
 mod scripts;
 
-pub(super) mod recovery;
+const RUN: &[&str] = &["run", "api.leaf", "--json"];
+const FILE: &str = ".fastgate/resources/store.yaml";
+
+const SERVICE: &str = "\
+services:
+  store:
+    request: { OWNER: name }
+    args: { kind: blue }
+    env: { STORE: 'ROOT' }
+    run: [sh, start.sh]
+    cleanup: [sh, 'stop-{kind}.sh']
+    export: [OWNER]
+";
+/// The line of [`SERVICE`] that the tests replace.
+const CLEANUP: &str = "[sh, 'stop-{kind}.sh']";
+const START: &str = r#"set -eu
+echo "$OWNER" > "$STORE/owner"
+echo start >> "$STORE/events"
+"#;
+/// It ends only what it can show to be its own.
+const STOP: &str = r#"set -eu
+echo attempt >> "$STORE/attempts"
+sh stop-part.sh
+test "$(cat "$STORE/owner")" = "$OWNER"
+rm "$STORE/owner"
+echo stop >> "$STORE/events"
+"#;
+const CHECK: &str = "\
+paths: [client.sh]
+custom:
+  leaf:
+    type: test
+    run: [sh, client.sh]
+    env: { LOG: 'ROOT' }
+    reads: [client.sh]
+    resources: [store]
+";
+const CLIENT: &str = r#"set -eu
+test "$OWNER" = "$(cat "$LOG/owner")"
+echo test >> "$LOG/events"
+"#;
+/// What stands where a script stood. It must never run.
+const OTHER: &str = "touch \"$STORE/unauthorized\"\n";
+
+fn fixture(check: impl FnOnce(&Project, &Path, Env)) {
+    let files = [
+        (FILE, SERVICE),
+        (".fastgate/boundaries/api.yaml", CHECK),
+        ("start.sh", START),
+        ("stop-blue.sh", STOP),
+        ("stop-part.sh", "true\n"),
+        ("client.sh", CLIENT),
+    ];
+    with_files(&files, check);
+}
+
+fn events(state: &Path) -> String {
+    fs::read_to_string(state.join("events")).unwrap_or_default()
+}
+
+/// The run was refused before a command of the service began, and it left nothing.
+#[track_caller]
+fn refused(p: &Project, state: &Path, env: Env) -> String {
+    let before = events(state);
+    let doc = failed(p, RUN, env);
+    assert_eq!(events(state), before, "{doc:#}");
+    assert_eq!(workers::kept(p, env), 0, "{doc:#}");
+    doc["diagnostics"].to_string()
+}
+
+/// Each of the changes stands alone, and the service stays charged after each.
+#[test]
+fn a_cleanup_refuses_a_forged_plan_another_script_behind_its_own_and_a_foreign_owner() {
+    fixture(|p, state, env| {
+        passed(p, RUN, env);
+        // The checkout has no say in it any more.
+        fs::write(p.dir.path().join("stop-part.sh"), OTHER).unwrap();
+        let (owner, own) = (state.join("owner"), folder(p));
+        // One byte more, and still the same plan to a reader.
+        let forged = fs::read_to_string(own.join("stop.json")).unwrap() + " ";
+        for (file, other, why) in [
+            (own.join("stop.json"), forged.as_str(), "stop plan changed"),
+            (own.join("release/stop-part.sh"), OTHER, "inputs or program"),
+            (owner.clone(), "somebody else", "resource stop failed"),
+        ] {
+            let original = fs::read(&file).unwrap();
+            fs::write(&file, other).unwrap();
+            let told = failed(p, GC, env)["diagnostics"].to_string();
+            assert!(told.contains(why), "{}: {told}", file.display());
+            assert!(owner.exists() && workers::kept(p, env) == 1, "{told}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), other);
+            fs::write(&file, original).unwrap();
+        }
+        passed(p, GC, env);
+        assert!(!owner.exists() && !state.join("unauthorized").exists());
+        assert_eq!(events(state), "start\ntest\nstop\n");
+        assert_eq!(workers::kept(p, env), 0);
+    });
+}
+
+#[test]
+fn a_service_whose_cleanup_cannot_be_promised_never_starts() {
+    fixture(|p, state, env| {
+        fs::write(state.join("outside.sh"), OTHER).unwrap();
+        let outside = format!("[sh, '{}/outside.sh']", state.display());
+        let mut line = CLEANUP;
+        for (cleanup, why) in [
+            (
+                "[missing-cleanup-tool, stop-blue.sh]",
+                "missing-cleanup-tool",
+            ),
+            (outside.as_str(), "inside the project"),
+        ] {
+            edit(p, FILE, line, cleanup);
+            line = cleanup;
+            let told = refused(p, state, env);
+            assert!(told.contains(why), "{cleanup}: {told}");
+            let area = p.home.path().join(".fastgate/resources");
+            assert_eq!(fs::read_dir(area).unwrap().count(), 0, "{cleanup}");
+        }
+    });
+}
+
+#[test]
+fn a_first_line_cannot_replace_the_script_of_the_next() {
+    fixture(|p, state, env| {
+        let replaces = "[[sh, -c, 'echo touch unauthorized > stop-blue.sh'], [sh, stop-blue.sh]]";
+        edit(p, FILE, CLEANUP, replaces);
+        passed(p, RUN, env);
+        let told = failed(p, GC, env)["diagnostics"].to_string();
+        assert!(told.contains("inputs or program changed"), "{told}");
+        assert!(state.join("owner").exists());
+        assert!(!p.dir.path().join("unauthorized").exists());
+    });
+}
+
+/// Nobody but fastgate made the folder that it deletes. The commands ended the service already, so
+/// what is left of the end does not run them again.
+#[test]
+fn a_folder_that_took_the_place_of_the_services_own_is_never_deleted() {
+    fixture(|p, state, env| {
+        let swaps = r#"[sh, -c, 'sh stop-blue.sh && mv "$FASTGATE_DIR" "$FASTGATE_DIR.old" && mkdir "$FASTGATE_DIR" && touch "$FASTGATE_DIR/sentinel"']"#;
+        edit(p, FILE, CLEANUP, swaps);
+        passed(p, RUN, env);
+        let own = folder(p);
+        for _ in 0..2 {
+            failed(p, GC, env);
+            assert!(own.join("data/sentinel").exists());
+        }
+        fs::rename(own.join("data"), state.join("other")).unwrap();
+        fs::rename(own.join("data.old"), own.join("data")).unwrap();
+        passed(p, GC, env);
+        assert!(!own.exists() && state.join("other/sentinel").exists());
+        let attempts = fs::read_to_string(state.join("attempts")).unwrap();
+        assert_eq!(attempts, "attempt\n");
+    });
+}

@@ -1,10 +1,12 @@
 //! Two files that Cargo reads and that no list of the checkout's own files holds:
-//! - ignored `Cargo.lock` beside `manifest = 'rust/Cargo.toml'`
-//! - Cargo workspace manifest above the fastgate root (`manifest = '../Cargo.toml'`)
+//! - ignored `Cargo.lock` beside the manifest of a workspace in a folder of the checkout
+//! - Cargo workspace manifest above the fastgate root
 
-use super::{Checkout, DECLARED, two_targets};
+use super::super::rust_pool::boundary;
+use super::{Checkout, LEAVES, two_groups};
 use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::{Sample, commit, write};
+use fastgate_workspace::config::test_project;
 use std::fs;
 
 #[test]
@@ -60,19 +62,18 @@ fn witness() {
     generate_lockfile(&rust);
     fs::rename(&stash, rust.join("vendor/dep-1.0.1")).expect("restore 1.0.1");
 
-    let config = two_targets(&format!("manifest = 'rust/Cargo.toml'\n{DECLARED}"));
-    write(root, "fastgate.toml", &crate::common::bounded(config));
+    let rust_folder = boundary(&two_groups("")).replace("'**'", "rust/**");
+    sample.config(&[("boundaries/rust.yaml", &rust_folder)]);
     write(root, ".gitignore", "Cargo.lock\ntarget\n");
     commit(root, "ignored lockfile fixture");
 
-    let names = ["leaf", "leaf2"];
     let root = root.to_owned();
-    let checkout = Checkout::at(sample, root);
-    checkout.assert_not_stored(&names, &checkout.run(&names));
+    let checkout = Checkout::at(sample, root).one_thread();
+    checkout.assert_not_stored(&LEAVES, &checkout.run(&LEAVES));
 }
 
-/// Cargo reads `[profile.dev]` from the workspace manifest above fastgate's root, whether the
-/// targets name that manifest or a member's own.
+/// Cargo reads `[profile.dev]` from the workspace manifest above fastgate's root, though fastgate
+/// starts it in a member's folder.
 #[test]
 fn workspace_manifest_above_fastgate_root_warns_and_stores_no_false_pass() {
     let leaf_rs = r#"#[test]
@@ -98,23 +99,18 @@ fn witness() {
     assert!(std::panic::catch_unwind(|| x + 1).is_err());
 }
 "#;
-    let names = ["leaf", "leaf2"];
-    // A project of its own for each, because a target with a history may start in another order,
-    // and `leaf` must edit the manifest before `leaf2` starts.
-    for manifest in ["../Cargo.toml", "leaf2/Cargo.toml"] {
-        let sample = Sample::new();
-        let repo = sample.dir.path().to_owned();
-        let app = repo.join("app");
-        let workspace = "[workspace]\nresolver = '3'\nmembers = ['app/leaf', 'app/leaf2']\n";
-        write(&repo, "Cargo.toml", workspace);
-        write_crate(&app, "leaf", "", leaf_rs);
-        write_crate(&app, "leaf2", "", leaf2_rs);
-        let config = two_targets(&format!("manifest = '{manifest}'\n{DECLARED}"));
-        write(&app, "fastgate.toml", &crate::common::bounded(config));
-        write(&repo, ".gitignore", "/target\n");
-        generate_lockfile(&repo);
-        commit(&repo, "outer workspace fixture");
-        let checkout = Checkout::at(sample, app);
-        checkout.assert_not_stored(&names, &checkout.run(&names));
-    }
+    let sample = Sample::new();
+    let repo = sample.dir.path().to_owned();
+    let app = repo.join("app");
+    let workspace = "[workspace]\nresolver = '3'\nmembers = ['app/leaf', 'app/leaf2']\n";
+    write(&repo, "Cargo.toml", workspace);
+    write_crate(&app, "leaf", "", leaf_rs);
+    write_crate(&app, "leaf2", "", leaf2_rs);
+    let member = format!("root: leaf2\n{}", boundary(&two_groups("")));
+    test_project::write(&app, &[("boundaries/rust.yaml", &member)]);
+    write(&repo, ".gitignore", "/target\n");
+    generate_lockfile(&repo);
+    commit(&repo, "outer workspace fixture");
+    let checkout = Checkout::at(sample, app).one_thread();
+    checkout.assert_not_stored(&LEAVES, &checkout.run(&LEAVES));
 }

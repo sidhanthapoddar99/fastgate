@@ -417,24 +417,14 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Coded notes, shared preparation changes and passes that matched in vain need a line on every run.
+/// Shared preparation changes and passes that matched in vain need a line on every run.
 pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '_ {
     rows(doc, "targets")
         .flat_map(|target| std::iter::once(target).chain(rows(target, "parts")))
-        .flat_map(|target| {
-            let cache = &target["cache"];
-            let why = cache["code"].as_str().and_then(|_| cache["why"].as_str());
-            let preparation = crate::runview::cache::preparation(cache);
-            why.into_iter()
-                .map(str::to_owned)
-                .chain(preparation)
-                .filter_map(|reason| {
-                    Some(format!(
-                        "{}: {}",
-                        target["name"].as_str()?,
-                        single_line(&reason)
-                    ))
-                })
+        .filter_map(|target| {
+            let reason = crate::runview::cache::preparation(&target["cache"])?;
+            let name = target["name"].as_str()?;
+            Some(format!("{name}: {}", single_line(&reason)))
         })
         .chain(crate::runview::cache::unused_passes(doc))
 }

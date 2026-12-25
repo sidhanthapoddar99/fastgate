@@ -12,7 +12,7 @@ use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, Severity, codes::config as code};
 use fastgate_store::{Home, Located};
 use fastgate_workspace::config::edit::{self, ByHand, Edit, Setting};
-use fastgate_workspace::config::form::home::{checked, old_alone, wants_migration};
+use fastgate_workspace::config::form::home::{checked, not_read, old_alone};
 use std::path::{Path, PathBuf};
 
 /// The longest settings file read; one that a person writes is far shorter.
@@ -33,7 +33,7 @@ impl Now {
     /// never made over a file that it would refuse, nor beside one of an older fastgate.
     pub(super) fn read(root: &Path) -> Result<Self, Failure> {
         if let Some(old) = old_alone(root) {
-            let mut why = wants_migration(&old);
+            let mut why = not_read(&old);
             why.severity = Severity::Error;
             return Err(why.into());
         }

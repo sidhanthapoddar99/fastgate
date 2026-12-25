@@ -7,7 +7,7 @@
 use fastgate_cache::files::ignored::{Counted, Recheck};
 use fastgate_cache::ordinary::Results;
 use fastgate_cache::ordinary::counted::Record;
-use fastgate_workspace::boundary::{Scope, includes};
+use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Changes, Pattern, Unseen};
@@ -208,19 +208,14 @@ fn unowned(
 
 /// The targets whose config spells a path into ignored files, for themselves or for the whole
 /// project. A file that appears where Git ignores it, with no change Git sees, is no ordinary
-/// edit: a target is looked up for one only where a read or a boundary `include` names a path
-/// into an ignored folder. A wildcard that only reaches one, such as `web/**` over an install,
-/// looks nothing up, and the target's key still catches the file on its next run. A `.fastignore`
-/// `!` line spells the ignored files it keeps, so it looks up the targets that may read them.
+/// edit: a target is looked up for one only where a read names a path into an ignored folder. A
+/// wildcard that only reaches one, such as `web/**` over an install, looks nothing up, and the
+/// target's key still catches the file on its next run. A `.fastignore` `!` line spells the ignored
+/// files it keeps, so it looks up the targets that may read them.
 fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>) -> Vec<Found> {
     let kept = Kept::new(loaded, candidates);
     let spells = |name: &str| {
-        let mut globs: Vec<_> = own(loaded, name).cloned().collect();
-        if scope(loaded, name).is_some() {
-            let file = Path::new(fastgate_base::config_files::OLD_MAIN);
-            let includes = includes(&loaded.project, &loaded.compiled, name).into_iter();
-            globs.extend(includes.map(|glob| Pattern::in_file(glob, file)));
-        }
+        let globs = own(loaded, name).cloned().collect();
         spells(candidates, records.get(name), globs)
     };
     let declares = |name: &str| match kept.line(name) {
@@ -349,8 +344,8 @@ fn own<'a>(loaded: &'a Loaded, target: &str) -> impl Iterator<Item = &'a Pattern
     loaded.config.model.targets[target].inputs()
 }
 
-/// What the key of `target` counts by the reads and rewrites of other units: those it covers or
-/// follows, and the `parts` targets that run it.
+/// What the key of `target` counts by the reads and rewrites of other units: the parts it runs,
+/// and the `parts` targets that run it.
 fn of_others(loaded: &Loaded, target: &str) -> Vec<Pattern> {
     let leads = loaded.compiled.leads();
     let suites = leads.suites().iter().filter(|suite| suite.runs(target));

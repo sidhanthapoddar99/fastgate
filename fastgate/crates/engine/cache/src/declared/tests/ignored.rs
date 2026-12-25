@@ -1,29 +1,20 @@
-//! What counts inside a target's boundary where Git ignores it, and which line or read of the
+//! What counts inside a check's boundary where Git ignores it, and which line or read of the
 //! config takes a file in or out there.
 
 use super::*;
 
-/// A project whose target `t` has the boundary table `boundary` and the lines `target`, in a
-/// checkout that ignores `ignored`. The target `unit` has another boundary and covers nothing.
-fn project(boundary: &str, target: &str, ignored: &str) -> Fixture {
-    with_unit(boundary, target, "command = ['/bin/true']", ignored)
-}
-
-fn with_unit(boundary: &str, target: &str, unit: &str, ignored: &str) -> Fixture {
-    let mut fixture = Fixture::new("", "default", None);
-    let config = format!(
-        "[boundary.cases]\n{boundary}\n[boundary.libraries]\npaths = ['packages/**']\n\
-         [target.t]\nboundary = 'cases'\nrunner = 'command'\ncommand = ['/bin/sh', 'test.sh']\n{target}\n\
-         [target.unit]\nboundary = 'libraries'\nrunner = 'command'\n{unit}\n"
-    );
-    fastgate_workspace::config::migrate::write_test_project(&fixture.project.file, config).unwrap();
+/// A project whose check `t` has these paths and reads, in a checkout that ignores `ignored`.
+fn project(paths: &str, reads: &str, ignored: &str) -> Fixture {
+    let mut fixture = Fixture::new("", "always", None);
+    let cases = boundary(paths, reads);
+    test_project::write(&fixture.project.root, &[("boundaries/cases.yaml", &cases)]);
     fixture.write(".git/info/exclude", ignored);
     let root = fixture.project.root.clone();
     fixture.project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
     fixture
 }
 
-const APP: &str = "paths = ['app/**']";
+const APP: &str = "'app/**'";
 
 /// Asserts whether an edit of the file at `path` changes the key.
 #[track_caller]
@@ -82,18 +73,11 @@ fn a_fastignore_line_that_keeps_a_folder_keeps_all_but_what_a_later_line_takes_o
 fn a_package_that_is_a_link_out_of_the_checkout_gives_no_key() {
     let external = tempfile::tempdir().unwrap();
     fs::write(external.path().join("version.json"), "1").unwrap();
-    for (store, target) in [
+    for (store, reads) in [
         ("app/node_modules", ""),
-        (
-            "runtime/node_modules",
-            "reads = ['runtime/node_modules/pkg/*.json']",
-        ),
+        ("runtime/node_modules", "'runtime/node_modules/pkg/*.json'"),
     ] {
-        let fixture = project(
-            "paths = ['app/*.js']",
-            target,
-            "/app/node_modules/\n/runtime/\n",
-        );
+        let fixture = project("'app/*.js'", reads, "/app/node_modules/\n/runtime/\n");
         fixture.keyed().unwrap();
         let store = fixture.project.root.join(store);
         fs::create_dir_all(&store).unwrap();
@@ -104,19 +88,10 @@ fn a_package_that_is_a_link_out_of_the_checkout_gives_no_key() {
     }
 }
 
-/// The suite of a target that covers another counts what either of the two reads.
 #[test]
-fn an_ignored_file_that_a_suite_or_its_covered_target_names_counts() {
-    let include = "paths = ['app/**']\ninclude = ['app/build/**']";
-    let read = "reads = ['app/build/**']";
-    let covered = |lines: &str| format!("command = ['/bin/true']\ncovered-by = ['t']\n{lines}");
-    for (boundary, target, unit, counts) in [
-        (include, "", covered("cwd = 'app/build/suite'"), true),
-        (APP, read, covered("git-ignore = false"), true),
-        (APP, "", covered(read), true),
-        (APP, "", covered(""), false),
-    ] {
-        let fixture = with_unit(boundary, target, &unit, "/app/build/\n");
+fn an_ignored_build_folder_of_the_boundary_counts_when_the_check_reads_it() {
+    for (reads, counts) in [("'app/build/**'", true), ("", false)] {
+        let fixture = project(APP, reads, "/app/build/\n");
         assert_counts(&fixture, "app/build/suite/test.sh", counts);
     }
 }
@@ -149,9 +124,8 @@ fn a_wide_read_opens_no_folder_that_a_tool_fills() {
         ("'app/**', 'app/env/share/tool.json'", rows(true, false)),
         ("'app/**', '**/built/*/*.json'", rows(false, true)),
     ] {
-        let target = format!("reads = [{reads}]");
         let ignored = "/app/local.txt\n/app/made/\n/app/env/\n/app/built/\n";
-        let fixture = project("paths = ['suite/**']", &target, ignored);
+        let fixture = project("'suite/**'", reads, ignored);
         fixture.write("app/env/pyvenv.cfg", "version = 3.14.0\n");
         fixture.write("app/built/.rustc_info.json", "{}");
         let programs = fixture.project.root.join("app/env/bin");

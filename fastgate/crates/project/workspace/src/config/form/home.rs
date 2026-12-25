@@ -1,15 +1,13 @@
 //! The settings file of this computer in fastgate's home: its name, the one of an older fastgate
 //! that may stand there alone, and whether a text can be it.
 
+use super::SINCE;
 use super::keys::home::Home;
 use crate::config::de::{Sink, read};
 use crate::config::tree::yaml_doc;
 use fastgate_base::config_files::{MAIN, OLD_MAIN};
 use fastgate_diag::{Diagnostic, Location, codes::config as code};
 use std::path::{Path, PathBuf};
-
-/// What turns the old file into the new one.
-const MIGRATE: &str = "fastgate config migrate --global";
 
 /// The settings file that an older fastgate read in `home`, when no new one stands beside it.
 pub fn old_alone(home: &Path) -> Option<PathBuf> {
@@ -29,16 +27,17 @@ fn is_blank(text: &str) -> bool {
     text.lines().all(blank)
 }
 
-/// Says that `old` waits to be turned into the new form, and with what.
-pub fn wants_migration(old: &Path) -> Diagnostic {
+/// Says that nothing reads `old`, and which version can still turn it into the new form.
+pub fn not_read(old: &Path) -> Diagnostic {
     let cause = format!(
-        "this file holds the settings of this computer in the form of fastgate 0.8; `{MIGRATE}` \
-         shows them as {MAIN}, and with `--write` it writes them"
+        "this file holds the settings of this computer in the form of fastgate 0.8, which nothing \
+         reads any more. Write them into {MAIN}, or let fastgate {SINCE} do it, the last version \
+         that can: `fastgate config migrate --global --write`"
     );
     let at = Location::file(old.to_owned());
     Diagnostic::warning(&code::OLD_CONFIG, cause)
         .at(at)
-        .next(MIGRATE)
+        .next("fastgate help home-folder")
 }
 
 /// Whether fastgate can read `text` as the settings of `file`. A key it does not know is no

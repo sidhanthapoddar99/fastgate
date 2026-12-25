@@ -1,30 +1,24 @@
-//! Which config line makes a target's pass count a file it read. The rule is the one a person
-//! is given: a file in the target's own boundary or one it uses goes in that boundary's
-//! `include`, which wins over every filter there and counts a file Git ignores too; any other file
-//! goes in the target's `reads`, which counts it for that one target wherever it lies. So does a
-//! program in Cargo's build folder, because `include` would count it for the whole boundary. A line
-//! goes in the boundary's own file: `include` at its top, and `reads` under the target's table.
-//!
-//! That holds for a config in TOML. In YAML a boundary has no `include`, so every line is the
-//! `reads` of the target, which counts a file wherever it lies.
+//! Which config line makes a target's pass count a file it read: the `reads` of the target, which
+//! counts a file for that one target wherever it lies, also one that Git ignores. The line goes in
+//! the boundary's own file, under the target's keys.
 
 use fastgate_run::verdict_cache::Unclaimed;
-use fastgate_workspace::boundary::{Owners, lanes};
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::config::load::boundary_file::path_of;
 use fastgate_workspace::config::spot::nested;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-/// A key in one table of the project's config.
+/// The key that counts a file.
+const READS: &str = "reads";
+
+/// The `reads` of one target in the project's config.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) struct Place {
-    /// The keys that lead there, such as `test.unit`, or in TOML the table's name as its header
-    /// writes it, such as `boundary.front`.
+    /// The keys that lead to the target, such as `test.unit`.
     pub(super) table: String,
     pub(super) key: &'static str,
-    /// The table's own name, the boundary's or the target's, to find where the config keeps it.
+    /// The target's name, to find where the config keeps it.
     #[serde(skip)]
     pub(super) name: String,
 }
@@ -53,60 +47,26 @@ pub(super) struct Line {
     pub(super) place: Place,
     /// The file to add the line to, from the project's folder.
     pub(super) file: PathBuf,
-    /// The header the line goes under, without its brackets; `None` for the top of a boundary's
-    /// file, above its first header.
-    pub(super) section: Option<String>,
+    /// The keys that the line goes under.
+    pub(super) section: String,
     pub(super) paths: Vec<String>,
-    /// The key to add there, in the form of the file.
+    /// The key to add there, with its value.
     pub(super) line: String,
 }
 
 impl Line {
-    /// The line with what stands above it in the file.
+    /// The line with the keys that stand above it in the file.
     pub(super) fn lines(&self) -> String {
-        match &self.section {
-            Some(section) if self.file.extension().is_some_and(|end| end == "yaml") => {
-                nested(section, &self.line)
-            }
-            Some(section) => format!("[{section}]\n{}", self.line),
-            None => format!(
-                "# at the top of the file, above its first [table]\n{}",
-                self.line
-            ),
-        }
+        nested(&self.section, &self.line)
     }
 }
 
 /// Where the line that counts each of `files`, which `target` opened, goes.
 pub(super) fn found(loaded: &Loaded, target: &str, files: &[Unclaimed]) -> Vec<Found> {
-    let project = &loaded.project;
-    let spot = loaded.in_yaml().then(|| loaded.spot(target).path);
-    let lanes = lanes(project, target);
-    let owners = Owners::new(project).ok();
-    let place = |own: &str, program: bool| {
-        if let Some(keys) = &spot {
-            return Place {
-                table: keys.clone(),
-                key: "reads",
-                name: target.to_owned(),
-            };
-        }
-        let owned = owners
-            .as_ref()
-            .map(|owners| owners.owners(own))
-            .unwrap_or_default();
-        match lanes.iter().find(|lane| owned.contains(*lane)) {
-            Some(lane) if !program => Place {
-                table: format!("boundary.{}", key(lane)),
-                key: "include",
-                name: lane.clone(),
-            },
-            _ => Place {
-                table: format!("target.{}", key(target)),
-                key: "reads",
-                name: target.to_owned(),
-            },
-        }
+    let place = Place {
+        table: loaded.spot(target).path,
+        key: READS,
+        name: target.to_owned(),
     };
     let found = files.iter().map(|file| Found {
         path: file.path.clone(),
@@ -114,35 +74,27 @@ pub(super) fn found(loaded: &Loaded, target: &str, files: &[Unclaimed]) -> Vec<F
         git: if file.listed { "listed" } else { "ignored" },
         counted_on_linux: file.watched,
         program: file.program,
-        place: file.own.as_deref().map(|own| place(own, file.program)),
+        place: file.own.as_ref().map(|_| place.clone()),
     });
     found.collect()
 }
 
 /// One line per place, each with every path that goes there, in a fixed order.
 pub(super) fn lines(loaded: &Loaded, found: &[Found]) -> Vec<Line> {
-    let mut grouped: BTreeMap<&Place, BTreeSet<String>> = BTreeMap::new();
+    let mut grouped: BTreeMap<&Place, BTreeSet<&str>> = BTreeMap::new();
     for file in found {
         if let (Some(place), Some(own)) = (&file.place, &file.own) {
-            grouped.entry(place).or_default().insert(own.clone());
+            grouped.entry(place).or_default().insert(own);
         }
     }
-    let line = |(place, paths): (&Place, BTreeSet<String>)| {
-        let paths: Vec<String> = paths.into_iter().collect();
+    let line = |(place, paths): (&Place, BTreeSet<&str>)| {
         let quoted: Vec<String> = paths.iter().map(|path| quote(path)).collect();
-        let (file, section) = match place.key {
-            "include" => (path_of(&place.name), None),
-            _ => (loaded.spot(&place.name).file, Some(place.table.clone())),
-        };
         Line {
-            file,
-            section,
-            line: match loaded.in_yaml() {
-                true => format!("{}: [{}]", place.key, quoted.join(", ")),
-                false => format!("{} = [{}]", place.key, quoted.join(", ")),
-            },
+            file: loaded.spot(&place.name).file,
+            section: place.table.clone(),
+            line: format!("{READS}: [{}]", quoted.join(", ")),
             place: place.clone(),
-            paths,
+            paths: paths.into_iter().map(str::to_owned).collect(),
         }
     };
     let mut lines: Vec<Line> = grouped.into_iter().map(line).collect();
@@ -150,16 +102,7 @@ pub(super) fn lines(loaded: &Loaded, found: &[Found]) -> Vec<Line> {
     lines
 }
 
-/// `name` as a part of a table header: bare when TOML allows it, quoted otherwise.
-fn key(name: &str) -> String {
-    let bare = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    match !name.is_empty() && name.chars().all(bare) {
-        true => name.to_owned(),
-        false => quote(name),
-    }
-}
-
-/// A string in TOML and in YAML, which JSON's form always is.
+/// A string in YAML, which JSON's form always is.
 fn quote(text: &str) -> String {
     serde_json::Value::from(text).to_string()
 }

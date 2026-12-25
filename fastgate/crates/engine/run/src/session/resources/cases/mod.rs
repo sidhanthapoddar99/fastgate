@@ -61,7 +61,7 @@ pub(crate) struct Cases<'a> {
     batch: Batch<'a>,
     // Borrow the handoff only. The owner keeps the process handles.
     capture: &'a Arc<super::Session>,
-    deferred: &'a [(String, Option<String>)],
+    deferred: &'a [String],
     shelves: &'a [Arc<Shelf>],
     retirement: &'a Mutex<Retirement>,
     exports: &'a BTreeMap<String, String>,
@@ -84,10 +84,10 @@ impl<'a> Cases<'a> {
             retirement: &parent.retirement,
             exports: &parent.exports,
             loss: &parent.loss,
-            batch: Batch::new(req, t, (loaded, grant), None),
+            batch: Batch::new(req, t, (loaded, grant)),
             target: t.name,
             run: t.run,
-            width: loaded.case_limit(t.run, grant.case_copies()),
+            width: loaded.case_limit(t.run),
         }
     }
     /// Says how many tests will run, so that no more copies are made for them than they take.
@@ -162,9 +162,8 @@ impl<'a> Cases<'a> {
     ) -> Result<(), ResourceFault> {
         let workers = instance.workers.as_mut().expect("open case");
         self.batch.check_ready(workers)?;
-        for (name, proof) in self.deferred {
-            self.batch
-                .start_private(name, label, proof.as_deref(), workers, None)?;
+        for name in self.deferred {
+            self.batch.start_private(name, label, workers)?;
         }
         if !workers.folders.is_empty() && matches!(self.run.kind, super::RunKind::Rust(_)) {
             self.batch.scratch.native_borrower()?;

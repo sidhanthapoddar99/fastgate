@@ -3,8 +3,8 @@
 //! unit's memo refresh wrote over. Also the target names and the doctest-only targets it must know.
 
 use super::{
-    FAILING_LIB, PASSING_LIB, commit_workspace, log_compile_count, records, workspace,
-    write_with_restored_mtime,
+    FAILING_LIB, LEAF, LEAF_TESTS, PASSING_LIB, commit_workspace, configure, log_compile_count,
+    records, workspace, write_with_restored_mtime,
 };
 use crate::common::cargo::{write_crate, write_workspace};
 use crate::common::{Sample, target, write_script};
@@ -43,7 +43,7 @@ fn compiled_dependency_with_fresh_dependent_rebuilds_dependent_and_never_stores_
     let project = workspace();
     let root = project.dir.path();
 
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     // Simulate an interrupted run that already emptied `mathlib`'s hash file after an old-time
@@ -57,21 +57,21 @@ fn compiled_dependency_with_fresh_dependent_rebuilds_dependent_and_never_stores_
         .set_len(0)
         .unwrap();
 
-    let (rc2, r2) = run_targets(&project, &["--why"], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--why"], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "fresh dependent of compiled dependency must rebuild and fail: {r2}"
     );
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
 
     // Repeat run must also fail cleanly with zero guard retries (no false pass stored).
-    let (rc3, r3) = run_targets(&project, &["--why"], &["leaf"], &[]);
+    let (rc3, r3) = run_targets(&project, &["--why"], &[LEAF], &[]);
     assert_eq!(rc3, 1, "{r3}");
-    assert!(target(&r3, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r3, LEAF).get("stale_build_guard").is_none());
 }
 
 /// A Cargo that is killed while it records a unit leaves some of its files out and still calls the
@@ -81,7 +81,7 @@ fn unit_that_a_killed_cargo_left_half_written_is_built_again() {
     let project = workspace();
     let root = project.dir.path();
     let target = root.join("target");
-    let (code, report) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (code, report) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(code, 0, "{report}");
 
     let fingerprint = |pkg, prefix| find_hash_file(&target, pkg, prefix);
@@ -101,16 +101,16 @@ fn unit_that_a_killed_cargo_left_half_written_is_built_again() {
         for record in records(&target.join(".fastgate-build-guard")) {
             fs::remove_file(record).unwrap();
         }
-        let (code, report) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+        let (code, report) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
         assert_eq!(code, 0, "without {}: {report}", file.display());
         assert!(file.is_file(), "{} was not made again", file.display());
-        let (code, report) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+        let (code, report) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
         assert_eq!(code, 0, "{report}");
-        assert_eq!(log_compile_count(&report, "leaf"), 0, "{report}");
+        assert_eq!(log_compile_count(&report, LEAF), 0, "{report}");
     }
 
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), FAILING_LIB);
-    let (code, report) = run_targets(&project, &[], &["leaf"], &[]);
+    let (code, report) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(code, 1, "the guard still sees an old-time edit: {report}");
 }
 
@@ -209,20 +209,16 @@ fn bins_exist() {
     )
     .unwrap();
     fs::write(app.join("benches/my-bench.rs"), "fn main() {}\n").unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.app]\nrunner = 'rust'\npackages = ['my-app']\nbudget = '60s'\n",
-    )
-    .unwrap();
+    configure(&project, "app", "packages: [my-app], case-limit: 60s");
     commit_workspace(root);
 
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["app"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["app.unit"], &[]);
     assert_eq!(rc1, 0, "cold run of hyphenated targets failed: {r1}");
 
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["app"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["app.unit"], &[]);
     assert_eq!(rc2, 0, "warm run of hyphenated targets must not fail: {r2}");
-    assert!(target(&r2, "app").get("stale_build_guard").is_none());
-    assert_eq!(log_compile_count(&r2, "app"), 0, "{r2}");
+    assert!(target(&r2, "app.unit").get("stale_build_guard").is_none());
+    assert_eq!(log_compile_count(&r2, "app.unit"), 0, "{r2}");
 }
 
 #[test]
@@ -277,19 +273,15 @@ fn outside_include_folder_swapped_during_build_is_not_recorded() {
         ),
     )
     .unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\n",
-    )
-    .unwrap();
+    configure(&project, "leaf", LEAF_TESTS);
     commit_workspace(root);
 
     // Run 1 compiles mathlib with 3, then leaf/build.rs swaps in shared2 (4) before it is recorded.
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     // Run 2 must NOT trust mathlib as recorded with 4; it must rebuild and fail.
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "swapped outside include during build must fail on run 2: {r2}"
@@ -311,11 +303,7 @@ fn package_src_folder_swapped_away_and_back_during_build_is_not_recorded() {
         ),
     ];
     write_workspace(root, &crates);
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\n",
-    )
-    .unwrap();
+    configure(&project, "leaf", LEAF_TESTS);
     commit_workspace(root);
 
     let k3 = aux.path().join("k3");
@@ -361,12 +349,12 @@ fn package_src_folder_swapped_away_and_back_during_build_is_not_recorded() {
 
     // Run 1: wrapper swaps `mathlib/src` to `k4` (failing) while rustc runs, then swaps `k3`
     // (passing) back so `mathlib/src/lib.rs` has its exact original file identity!
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &env);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &env);
     assert_eq!(rc1, 1, "run 1 compiled against swapped k4: {r1}");
 
     // Run 2: mathlib's directory identity changed in Run 1, so mathlib was NOT recorded; Run 2
     // rebuilds against the real `mathlib/src/lib.rs` (passing) and succeeds!
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &env);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &[LEAF], &env);
     assert_eq!(
         rc2, 0,
         "run 2 must rebuild after src folder swap-and-back and pass: {r2}"
@@ -399,18 +387,14 @@ fn symlinked_crate_including_parent_path_resolves_through_os_not_lexical_clean()
     )
     .unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\n",
-    )
-    .unwrap();
+    configure(&project, "leaf", LEAF_TESTS);
     commit_workspace(root);
 
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     write_with_restored_mtime(&root.join("ext/in/data.txt"), "4\n");
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "restored-mtime edit to ../../data.txt across symlinked crate must fail: {r2}"
@@ -431,27 +415,27 @@ fn doc_only_target_catches_restored_mtime_edit_in_dependency() {
         ),
     ];
     write_workspace(root, &crates);
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.d]\nrunner = 'rust'\npackages = ['d']\ndoc = true\nbudget = '60s'\ncache-inputs = 'declared'\n",
-    )
-    .unwrap();
+    configure(
+        &project,
+        "d",
+        "packages: [d], programs: [doc], case-limit: 60s",
+    );
     commit_workspace(root);
 
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["d"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["d.unit"], &[]);
     assert_eq!(rc1, 0, "{r1}");
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["d"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["d.unit"], &[]);
     assert_eq!(rc2, 0, "{r2}");
-    assert!(target(&r2, "d").get("stale_build_guard").is_none());
+    assert!(target(&r2, "d.unit").get("stale_build_guard").is_none());
 
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), FAILING_LIB);
-    let (rc3, r3) = run_targets(&project, &[], &["d"], &[]);
+    let (rc3, r3) = run_targets(&project, &[], &["d.unit"], &[]);
     assert_eq!(
         rc3, 1,
         "doc-only target must catch restored-mtime edit in dependency: {r3}"
     );
     assert_eq!(
-        target(&r3, "d")["stale_build_guard"]["retried"],
+        target(&r3, "d.unit")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r3}"
     );
@@ -462,7 +446,7 @@ fn memo_update_never_overwrites_a_unit_compiled_in_the_same_run() {
     let project = workspace();
     let root = project.dir.path();
 
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     // Rewrite leaf with identical bytes (new ctime, so its memo is refreshed) while also
@@ -482,20 +466,20 @@ fn memo_update_never_overwrites_a_unit_compiled_in_the_same_run() {
         "pub fn value() -> i32 {1+2}\n",
     );
 
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc2, 0, "{r2}");
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
 
     // Next run must trust the newly compiled leaf record with zero retries and zero compiles!
-    let (rc3, r3) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc3, r3) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc3, 0, "{r3}");
     assert!(
-        target(&r3, "leaf").get("stale_build_guard").is_none(),
+        target(&r3, LEAF).get("stale_build_guard").is_none(),
         "memo_update must not have overwritten newly compiled leaf record: {r3}"
     );
-    assert_eq!(log_compile_count(&r3, "leaf"), 0, "{r3}");
+    assert_eq!(log_compile_count(&r3, LEAF), 0, "{r3}");
 }

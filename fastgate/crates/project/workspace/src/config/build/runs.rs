@@ -4,7 +4,6 @@
 
 use super::duration;
 mod case_prefixes;
-pub(in crate::config) mod data_readers;
 mod go;
 mod names;
 mod per_file;
@@ -21,8 +20,6 @@ use crate::config::keys::target::{self, Runner, StepDef, TargetDef};
 use crate::config::tree::source::Source;
 use crate::select::Pattern;
 use crate::select::matcher::PatternSet;
-pub use data_readers::{DataReaders, Reader};
-use fastgate_base::env::RETIRED_SEED_ENV;
 use fastgate_diag::{Diagnostic, codes};
 pub use names::Names;
 pub use per_file::PerFile;
@@ -59,9 +56,8 @@ pub struct Run {
     /// Effective build and run settings in force for this target, keyed into passes and shown in
     /// `run --json`.
     pub settings: EffectiveSettings,
-    /// Crates named in `[rust.test.profile.package.<name>]` from project, include, extra, local
-    /// or `--set` layers, checked against Cargo metadata for `FG2039`. Never enters the pass or
-    /// group key.
+    /// Crates that the project's own settings name in `rust.test.profile.package`, checked against
+    /// Cargo metadata for `FG2039`. Never enters the pass or group key.
     pub strict_profile_packages: BTreeMap<String, Source>,
     /// True when a configuration layer explicitly set `rust.test.profile.debug` rather than
     /// relying on the built-in `0` default. Never enters the pass or group key.
@@ -193,12 +189,12 @@ impl RunKind {
     }
 
     /// The words the config gives the runner, which can hold credentials: a command's argv, the
-    /// Rust runner's filter, case wrapper and flags, or a suite's launcher and tool arguments.
+    /// Rust runner's flags, or a suite's launcher and tool arguments.
     pub fn arguments(&self) -> impl Iterator<Item = &String> {
         let words: [&[String]; 3] = match self {
             Self::Command { argv, .. } => [argv, &[], &[]],
             Self::PerFile(command) => [&command.argv, &[], &[]],
-            Self::Rust(rust) => [rust.filter.as_slice(), &rust.case_wrap, &rust.flags],
+            Self::Rust(rust) => [&rust.flags, &[], &[]],
             Self::Suite(suite) => [&suite.launcher, &suite.args, suite.tool.arguments()],
             Self::Go(_) | Self::Parts(_) => [&[], &[], &[]],
         };
@@ -300,8 +296,6 @@ impl RustTargets {
 pub struct RustTest {
     pub build: RustBuild,
     pub doc_only: bool,
-    pub case_wrap: Vec<String>,
-    pub filter: Option<String>,
     /// Sorted, disjoint module paths with their trailing `::`. Empty selects all modules.
     pub case_prefixes: Vec<String>,
     pub names: Names,
@@ -310,9 +304,6 @@ pub struct RustTest {
     pub run_ignored: target::RunIgnored,
     /// Whether its tests may run side by side.
     pub parallel: bool,
-    /// Who reads the data files of the packages. `None` when the project does not say, so each such
-    /// file can reach every package.
-    pub data_readers: Option<DataReaders>,
 }
 
 impl RustTest {
@@ -387,12 +378,10 @@ pub(super) fn inputs(steps: &BTreeMap<String, Step>, needs: &[String]) -> Vec<Pa
     inside.map(pattern).collect()
 }
 
-/// The run of one target. `fast_budget` is `defaults.budget`, which a fast-tier target takes when
-/// it sets no budget of its own.
+/// The run of one target. `usual_budget` is the one that a target takes when it sets none of its own.
 pub(super) fn run_of(
     target: &Sourced<TargetDef>,
-    heavy: bool,
-    fast_budget: Duration,
+    usual_budget: Duration,
     paths: &Paths<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Run> {
@@ -403,12 +392,6 @@ pub(super) fn run_of(
     for image in images.filter(|image| !names_an_image(&image.value)) {
         let why = "name one image as Docker or Podman knows it, such as `postgres:17`";
         faults.push(image.diagnostic(&codes::config::BAD_VALUE, why));
-    }
-    if let Some(setting) = def.env.get(RETIRED_SEED_ENV) {
-        faults.push(setting.diagnostic(
-            &codes::config::BAD_VALUE,
-            format!("{RETIRED_SEED_ENV} has been removed with cross-worktree Cargo dependency seeding. Remove this target environment setting."),
-        ));
     }
     let cwd = def
         .cwd
@@ -426,7 +409,10 @@ pub(super) fn run_of(
         &kind,
         Some(RunKind::Command { junit: false, .. } | RunKind::Parts(_))
     );
-    let budget = budget_of(target, heavy, per_case, fast_budget, faults);
+    let budget = match &def.budget {
+        Some(budget) => duration_of(budget, faults),
+        None => per_case.then_some(usual_budget),
+    };
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let (requests, resource_env) = Requests::of(def);
     let run = Run {
@@ -666,8 +652,6 @@ pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) 
         let opens = |words: &Sourced<Vec<String>>| opens_session(&words.value);
         let why = if let Some(reason) = database_error(file, def, &name.value) {
             reason
-        } else if def.case_wrap.is_some() {
-            "already gives each case its copy; remove `case-wrap`"
         } else if def.wrap.as_ref().is_some_and(opens) {
             "already opens the target's session; remove it from `wrap`"
         } else if def.command.as_ref().is_some_and(opens)
@@ -768,26 +752,14 @@ fn rust_kind(
             "`doc` selects documentation tests alone; remove `lib`, `bins`, `tests` and `test`",
         ));
     }
-    if let Some(value) = def.case_wrap.as_ref().filter(|_| doc_only) {
-        faults.push(value.diagnostic(
-            &codes::run::FOREIGN_KEY,
-            "`case-wrap` requires built-in native Rust test cases",
-        ));
-    }
     Some(RunKind::Rust(RustTest {
         build,
         doc_only,
-        case_wrap: wrap_of(def.case_wrap.as_ref(), faults),
-        filter: def.filter.as_ref().map(|f| f.value.clone()),
         case_prefixes,
         names,
         flags: strings(&def.args),
         run_ignored: def.run_ignored.unwrap_or_default(),
         parallel: side_by_side(def),
-        data_readers: def
-            .data_readers
-            .as_ref()
-            .map(|entries| DataReaders::new(entries, &target.key, faults)),
     }))
 }
 
@@ -830,37 +802,10 @@ fn duration_of(key: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Option<Du
         .ok()
 }
 
-/// The case budget: the target's own, else `defaults.budget` for a fast-tier target whose runner
-/// reports cases. A heavy target that reports cases must set its own, because the fast budget
-/// would fail it and no other number is written down.
-fn budget_of(
-    target: &Sourced<TargetDef>,
-    heavy: bool,
-    per_case: bool,
-    fast_budget: Duration,
-    faults: &mut Vec<Diagnostic>,
-) -> Option<Duration> {
-    if let Some(budget) = &target.value.budget {
-        return duration_of(budget, faults);
-    }
-    if !per_case {
-        return None;
-    }
-    if heavy {
-        faults.push(target.child_diagnostic(
-            "budget",
-            &codes::run::HEAVY_WITHOUT_BUDGET,
-            "a heavy-tier target needs its own `budget`",
-        ));
-        return None;
-    }
-    Some(fast_budget)
-}
-
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
-const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
-    case-prefixes run-ignored data-readers target-dir wrap case-wrap resources database worker-urls-env env container-images budget needs parts parallel lib bins tests test doc \
-    profile split isolate runtime test-files bunfig source preset configure share-compiles mode";
+const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features \
+    case-prefixes run-ignored target-dir wrap resources database worker-urls-env env container-images budget needs parts parallel lib bins tests test doc \
+    profile split isolate runtime bunfig source preset configure share-compiles mode";
 
 /// An error for each key set on a target whose runner does not read it.
 pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
@@ -879,10 +824,8 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("manifest", def.manifest.is_some(), rust),
         ("packages", !def.packages.is_empty(), rust || go),
         ("features", !def.features.is_empty(), rust),
-        ("filter", def.filter.is_some(), rust),
         ("case-prefixes", def.case_prefixes.is_some(), rust),
         ("run-ignored", def.run_ignored.is_some(), rust),
-        ("data-readers", def.data_readers.is_some(), rust),
         ("target-dir", def.target_dir.is_some(), rust),
         ("wrap", def.wrap.is_some(), tests),
         ("cwd", def.cwd.is_some(), tests || tool),
@@ -910,7 +853,6 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("tests", def.tests.is_some(), rust),
         ("test", !def.test.is_empty(), rust),
         ("doc", def.doc.is_some(), rust),
-        ("case-wrap", def.case_wrap.is_some(), rust),
         (
             "resources",
             def.resources.is_some(),
@@ -923,7 +865,6 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("isolate", def.isolate.is_some(), false),
         ("runtime", def.runtime.is_some(), false),
         ("bunfig", def.bunfig.is_some(), false),
-        ("test-files", def.test_files.is_some(), false),
         ("source", def.source.is_some(), false),
         ("preset", def.preset.is_some(), false),
         ("configure", !def.configure.is_empty(), false),

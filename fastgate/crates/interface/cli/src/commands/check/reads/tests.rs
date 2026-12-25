@@ -2,6 +2,7 @@ use super::{Outcome, ran, report, watchable};
 use crate::frame::emit;
 use fastgate_diag::{Diagnostic, codes::db};
 use fastgate_run::verdict_cache::Audit;
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, test_project};
 use serde_json::json;
 
 /// A system with no observer of file opens refuses with exit 3 and says why, never an empty list.
@@ -14,31 +15,34 @@ fn no_observer_is_exit_3_with_the_reason() {
     assert!(cause.contains("only Linux"), "{cause}");
 }
 
-fn project() -> (tempfile::TempDir, fastgate_workspace::config::Loaded) {
+/// The project of `b.t`, a command with a secret among its variables.
+fn project() -> (tempfile::TempDir, Loaded) {
     configured(
-        "[boundary.b]\npaths = ['**']\n[target.t]\nboundary = 'b'\nrunner = 'command'\ncommand = ['true']\nenv = { TEST_TOKEN = 'private-fixture-value' }\n",
+        "paths: ['**']\ncustom:\n  t:\n    type: test\n    run: ['true']\n    reads: []\n    \
+         env: { TEST_TOKEN: private-fixture-value }\n",
     )
 }
 
-fn configured(config: &str) -> (tempfile::TempDir, fastgate_workspace::config::Loaded) {
+/// A project with the boundary `b`, and one Python test in each of two folders.
+fn configured(boundary: &str) -> (tempfile::TempDir, Loaded) {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("fastgate.toml");
-    fastgate_workspace::config::migrate::write_test_project(&file, config).unwrap();
-    let options = fastgate_workspace::config::LoadOptions::files_only(
-        fastgate_workspace::config::Find::File(file),
-    );
+    for folder in ["one", "two"] {
+        let folder = dir.path().join(folder);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("test_a.py"), "def test_a(): pass\n").unwrap();
+    }
+    test_project::write(dir.path(), &[("boundaries/b.yaml", boundary)]);
+    let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
     let loaded = fastgate_workspace::config::load(&options).unwrap();
     (dir, loaded)
 }
 
+/// `b.unit` runs once in each of its two projects.
 fn mixed_parts(failure: Option<(&str, bool)>) {
-    let (_dir, loaded) = configured(
-        "[boundary.b]\npaths = ['**']\n[target.t]\nboundary = 'b'\nrunner = 'parts'\nparts = ['one', 'two']\n\
-         [target.one]\nboundary = 'b'\nrunner = 'command'\nselection = 'opt-in'\ncommand = ['true']\n\
-         [target.two]\nboundary = 'b'\nrunner = 'command'\nselection = 'opt-in'\ncommand = ['true']\n",
-    );
+    let (_dir, loaded) =
+        configured("language: python\npaths: ['**']\nroot: [one, two]\ntest: { unit: {} }\n");
     let mut audits = vec![Audit {
-        target: "one".into(),
+        target: "b.unit-one".into(),
         discovery_truncated: false,
         unwatched: None,
         files: vec![fastgate_run::verdict_cache::Unclaimed {
@@ -56,7 +60,7 @@ fn mixed_parts(failure: Option<(&str, bool)>) {
     }];
     if let Some((reason, lost_events)) = failure {
         audits.push(Audit {
-            target: "two".into(),
+            target: "b.unit-two".into(),
             discovery_truncated: false,
             unwatched: Some(reason.into()),
             files: vec![],
@@ -67,12 +71,12 @@ fn mixed_parts(failure: Option<(&str, bool)>) {
             gaps: vec![],
         });
     }
-    let out = report(&loaded, "t", json!({}), audits, vec![]).unwrap();
+    let out = report(&loaded, "b.unit", json!({}), audits, vec![]).unwrap();
     let reads = &out.parts().1["reads"];
     assert_eq!(reads["files"][0]["path"], "input");
     assert_eq!(reads["complete"], false, "{reads}");
     let gaps = reads["gaps"].to_string();
-    assert!(gaps.contains("two"), "{gaps}");
+    assert!(gaps.contains("`b.unit-two`"), "{gaps}");
     if let Some((reason, lost_events)) = failure {
         assert!(gaps.contains(reason), "{gaps}");
         assert_eq!(reads["lost_events"], lost_events);
@@ -97,7 +101,7 @@ fn a_part_that_cannot_classify_reads_still_reports_lost_events() {
 
 fn audit() -> Audit {
     Audit {
-        target: "t".into(),
+        target: "b.t".into(),
         unwatched: None,
         discovery_truncated: false,
         unclassified: Vec::new(),
@@ -120,7 +124,7 @@ fn cleanup_warns_without_exposing_secrets_or_changing_a_passed_verdict() {
             .diagnostic(cleanup);
         let mut diagnostics = Vec::new();
         let run = ran(outcome, &loaded, &mut diagnostics);
-        let result = report(&loaded, "t", run, vec![audit()], diagnostics);
+        let result = report(&loaded, "b.t", run, vec![audit()], diagnostics);
         let printed = emit::result(json, "check", result);
         assert_eq!(printed.exit, 0);
         let shown = printed.stdout + &printed.stderr;
@@ -138,7 +142,7 @@ fn a_target_that_was_not_watched_is_exit_3() {
     let mut audit = audit();
     audit.unwatched = Some("the target did not start".into());
     let run = json!({"exit_code": 3, "diagnostics": []});
-    let Err(failure) = report(&loaded, "t", run, vec![audit], Vec::new()) else {
+    let Err(failure) = report(&loaded, "b.t", run, vec![audit], Vec::new()) else {
         panic!("a target with no watch gave a report");
     };
     assert_eq!(failure.exit_code(), 3);
@@ -153,13 +157,13 @@ fn a_target_that_was_not_watched_is_exit_3() {
 fn truncated_totals_stay_lower_bounds_when_another_gap_sorts_first() {
     let (_dir, loaded) = project();
     let audit = serde_json::from_value(json!({
-        "target": "t", "unwatched": null, "files": [],
+        "target": "b.t", "unwatched": null, "files": [],
         "roots": {".": {"listed": 23, "eligible": 17, "watched": 11}},
         "discovery_truncated": true,
         "gaps": ["reached the directory discovery limit", "cannot list a folder"]
     }))
     .unwrap();
-    let out = report(&loaded, "t", json!({}), vec![audit], Vec::new()).unwrap();
+    let out = report(&loaded, "b.t", json!({}), vec![audit], Vec::new()).unwrap();
     let (text, doc, _) = out.parts();
     assert!(
         out.all_diagnostics(true)[0]
@@ -179,7 +183,7 @@ fn both_registration_and_event_loss_give_fg2056_but_only_one_lost_events() {
     let (_dir, loaded) = project();
     for (reason, lost_events) in [("watch denied", false), ("queue overflow", true)] {
         let audit = Audit {
-            target: "t".into(),
+            target: "b.t".into(),
             unwatched: None,
             discovery_truncated: false,
             unclassified: Vec::new(),
@@ -189,7 +193,7 @@ fn both_registration_and_event_loss_give_fg2056_but_only_one_lost_events() {
             files: Vec::new(),
             gaps: vec![reason.to_owned()],
         };
-        let out = report(&loaded, "t", json!({}), vec![audit], Vec::new()).unwrap();
+        let out = report(&loaded, "b.t", json!({}), vec![audit], Vec::new()).unwrap();
         let (text, doc, _) = out.parts();
         assert!(!text.contains("opened no uncounted file"));
         assert_eq!(doc["reads"]["complete"], false);

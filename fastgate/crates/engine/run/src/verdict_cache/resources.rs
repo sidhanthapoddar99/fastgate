@@ -2,7 +2,7 @@
 mod inputs;
 use super::Run;
 use super::tools::manager_choice;
-use crate::resource_command::{Lookup, command, environment, identity, program};
+use crate::resource_command::{Lookup, environment, program};
 use fastgate_cache::Unkeyable;
 use fastgate_workspace::config::keys::resource::Bindings;
 use fastgate_workspace::config::keys::resource::ResourceDef;
@@ -24,7 +24,6 @@ pub(super) struct Batch {
 
 struct Proof {
     digest: String,
-    identity: Option<String>,
     files: Vec<PathBuf>,
     /// The services whose commands name a folder.
     folders: Vec<Inputs>,
@@ -53,9 +52,10 @@ impl Run<'_> {
         }
     }
 
-    pub(crate) fn launch_identity(&self, target: &str, name: &str) -> Result<Option<&str>, String> {
+    /// Whether the service `name` is still what the pass of `target` was looked up with.
+    pub(crate) fn is_as_looked_up(&self, target: &str, name: &str) -> Result<(), String> {
         let Some(pending) = self.pending.get(target) else {
-            return Ok(None);
+            return Ok(());
         };
         let proof = self
             .resources
@@ -69,23 +69,19 @@ impl Run<'_> {
             .iter()
             .any(|(key, digest)| key == &format!("resource {name}") && digest == &proof.digest)
         {
-            return Err("resource identity moved after lookup".into());
+            return Err("a resource moved after lookup".into());
         }
-        Ok(proof.identity.as_deref())
+        Ok(())
     }
 
     fn resource_tools(
         &self,
         spec: &ResourceDef,
         env: &BTreeMap<String, String>,
-        identity: Option<&str>,
     ) -> Result<Vec<String>, String> {
         let until = super::snapshot::until();
         let mut paths = BTreeSet::new();
-        let vars = Bindings {
-            identity,
-            ..spec.bindings()
-        };
+        let vars = spec.bindings();
         for cmd in spec.commands() {
             self.add_tools(cmd, env, vars, until, &mut paths)?;
         }
@@ -147,39 +143,6 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn observe_identity(
-        &self,
-        spec: &ResourceDef,
-        env: &BTreeMap<String, String>,
-    ) -> Result<Option<String>, String> {
-        let root = &self.loaded.root;
-        spec.identity
-            .as_ref()
-            .map(|cmd| {
-                let (_, grant) = self
-                    .languages
-                    .resources
-                    .ok_or("identity requires an admitted worker")?;
-                if grant.cancelled() {
-                    return Err("identity requires an active worker".into());
-                }
-                let vars = spec.bindings();
-                let probe = command(root, cmd, &program(root, cmd, env, &vars)?, env, &vars)?;
-                let check = grant.probe_check()?;
-                let capture =
-                    fastgate_exec::process::capture::Session::under(None, |p| grant.scratch(p))
-                        .map_err(|_| "cannot supervise resource identity")?;
-                identity(
-                    &probe,
-                    &capture,
-                    std::time::Duration::from_secs(10),
-                    &*check,
-                )?
-                .map_err(|_| "resource identity must return one nonempty line".to_string())
-            })
-            .transpose()
-    }
-
     /// What a service counts for a pass: its lines, the files it reads and what its lines name, the
     /// variables of the shell that it sees, and the same of the services it depends on. The ports,
     /// names and folders that it got do not count, because each run has others.
@@ -224,7 +187,6 @@ impl Run<'_> {
         let digest = self.answers.keys().for_result(&Sha256::digest(data).into());
         Ok(Proof {
             digest: fastgate_base::hex::encode(digest),
-            identity: None,
             files,
             folders,
         })
@@ -242,26 +204,12 @@ impl Run<'_> {
         if spec.service.is_some() {
             return self.observe_service(name, spec);
         }
-        if inputs.moving && spec.identity.is_none() {
+        if inputs.moving {
             return Err("moving external input has no identity".into());
         }
         let root = &self.loaded.root;
         let env = environment();
-        let identity = self.observe_identity(spec, &env)?;
-        let mut files = if let Some(value) = identity.as_deref() {
-            let mut expanded = inputs.clone();
-            expanded.expanded(
-                root,
-                spec,
-                &Bindings {
-                    identity: Some(value),
-                    ..spec.bindings()
-                },
-            );
-            expanded.files(root)?
-        } else {
-            inputs.files(root)?
-        };
+        let mut files = inputs.files(root)?;
         // Under an in-project home, keep the service's journal and handles
         // out of checkout globs. Snapshot the same paths cleanup will verify.
         if let Some(private) = self.resources.private.as_deref() {
@@ -276,11 +224,10 @@ impl Run<'_> {
             .map_err(|e| e.0)?;
             files.extend(paths.into_iter().map(|path| root.join(path)));
         }
-        let programs = self.resource_tools(spec, &env, identity.as_deref())?;
+        let programs = self.resource_tools(spec, &env)?;
         files.extend(programs.iter().map(PathBuf::from));
         let state = (
-            2u8,
-            &identity,
+            3u8,
             std::env::consts::OS,
             std::env::consts::ARCH,
             spec,
@@ -293,7 +240,6 @@ impl Run<'_> {
         );
         Ok(Proof {
             digest,
-            identity,
             files,
             folders: Vec::new(),
         })
@@ -316,7 +262,7 @@ pub(crate) fn preparation_inputs(
     inputs.include(root, spec.generation_commands(), vars);
     let names = inputs.names();
     // A moving fetch anywhere in the lifecycle defeats both caches.
-    if vars.identity.is_none() && !inputs.moving {
+    if !inputs.moving {
         inputs.include(
             root,
             spec.start.value.iter().chain(&spec.ready).chain(&spec.stop),
@@ -368,8 +314,7 @@ pub(crate) fn ending_files(
     if spec.release.is_none() && spec.stop.is_empty() {
         return Ok(Vec::new());
     }
-    (spec.identity, spec.start) = (None, Default::default());
-    (spec.prepare, spec.ready) = Default::default();
+    (spec.start, spec.prepare, spec.ready) = Default::default();
     let mut files = service_folders(loaded, &spec)?;
     files.extend(super::behind::scripts(loaded, &spec)?);
     Ok(files)
@@ -499,9 +444,9 @@ pub use deferred::DeferredPass;
 pub(crate) use portable::settings as portable_settings;
 
 /// What a run knows of a resource beside its evidence.
-pub(super) struct KnownResource<'r> {
-    pub(super) identity: Option<&'r str>,
-    /// Its description in the config, and the memory that it may take.
+pub(super) struct KnownResource {
+    /// Its description in the config. How much memory it got says nothing of the tests, and it can
+    /// be learned anew.
     pub(super) settings: String,
     /// Whether another worker's copy served it.
     pub(super) shared: bool,
@@ -509,19 +454,13 @@ pub(super) struct KnownResource<'r> {
 
 impl Run<'_> {
     /// What the fact `name` tells of a resource, when it is one.
-    pub(super) fn resource_of(&self, name: &str) -> Option<KnownResource<'_>> {
+    pub(super) fn resource_of(&self, name: &str) -> Option<KnownResource> {
         let name = name.strip_prefix("resource ")?;
-        let proof = self.resources.facts.get(name)?.as_ref().ok()?;
+        self.resources.facts.get(name)?.as_ref().ok()?;
         let spec = &self.loaded.project.resource.get(name)?.value;
-        // How much memory a service got says nothing of the tests, and it can be learned anew.
-        let memory = spec
-            .service
-            .is_none()
-            .then(|| self.loaded.resource_memory(name));
-        let settings = serde_json::to_string(&(spec, memory));
+        let settings = serde_json::to_string(spec);
         let grant = self.languages.resources.map(|(_, grant)| grant);
         Some(KnownResource {
-            identity: proof.identity.as_deref(),
             settings: settings.ok()?,
             shared: grant.is_some_and(|grant| grant.borrowed(name).is_some()),
         })

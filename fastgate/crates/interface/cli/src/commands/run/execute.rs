@@ -183,9 +183,6 @@ fn setup(
     let picked = &mut selected.picked;
     if !selected.role.is_worker() {
         let worktree = runview::canonical_worktree(&loaded.root)?;
-        picked
-            .warnings
-            .extend(crate::commands::cache::record_limit(&home, project, loaded));
         AfterAnswer::leave(ctx, loaded, &picked.targets, (&home, project));
         fastgate_store::logs::started::Started::now("run").keep(&home, project, &worktree);
     }

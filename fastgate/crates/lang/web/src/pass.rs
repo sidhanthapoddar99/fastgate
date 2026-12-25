@@ -17,9 +17,6 @@ pub(crate) fn inputs(
     ask: &Ask<'_>,
     jest_cache: Folder<'_>,
 ) -> Result<PassInputs, String> {
-    if let Some(code) = suite.selection_refusal() {
-        return Err(code.title.to_owned());
-    }
     let mut inputs = PassInputs::default();
     if matches!(suite.tool, SuiteTool::Jest) {
         // A folder that could not be made names no output, so nothing more is left out.

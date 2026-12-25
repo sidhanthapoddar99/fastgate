@@ -5,7 +5,7 @@ use crate::frame::spec::{EnvVar, Failure};
 use clap::{Arg, ArgAction, ArgMatches};
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::{CONFIG_DIR, FlagValue, LoadOptions, OPTIONS, OptionDef};
+use fastgate_workspace::config::{CONFIG_DIR, FlagValue, LoadOptions, OPTIONS};
 use std::{ffi::OsString, path::PathBuf};
 
 pub(crate) const HOME_VAR: EnvVar = EnvVar {
@@ -47,10 +47,6 @@ pub(crate) const CONFIG_VARS: &[EnvVar] = &[
     CASE_LIMIT_VAR,
     LIMIT_VAR,
 ];
-
-/// Only a config in the old form has a place for it, so no help names it. With any other config it
-/// is a usage error that says what to do instead.
-const TIER: &str = "general.tier";
 
 /// The load arguments given on the command line, as they were given, so a command printed for the
 /// user to run next reads the same config.
@@ -95,16 +91,12 @@ pub(crate) fn load_args() -> Vec<Arg> {
     let mut args = vec![config_file_arg()];
     for opt in OPTIONS.iter().filter(|o| o.key != CONFIG_DIR.key) {
         let name = opt.flag.trim_start_matches("--");
-        let arg = Arg::new(opt.key)
-            .long(name)
-            .value_name("VALUE")
-            .hide(opt.key == TIER)
-            .help(format!(
-                "Sets `{}` over every config file [default: from the config files]",
-                opt.key
-            ));
-        let old = opt.old_flag.map(|old| old.trim_start_matches("--"));
-        args.push(arg.aliases(old));
+        let help = format!(
+            "Sets `{}` over every config file [default: from the config files]",
+            opt.key
+        );
+        let arg = Arg::new(opt.key).long(name).value_name("VALUE");
+        args.push(arg.help(help));
     }
     args
 }
@@ -136,13 +128,12 @@ pub(crate) fn config_dir_arg() -> Arg {
 }
 
 /// Every `FASTGATE_*` variable that something reads, so any other one gets a warning. No help names
-/// the older names of an option, nor the one that only the live view sets, for the view it starts
-/// in its stead.
+/// the one that only the live view sets, for the view it starts in its stead.
 fn known_vars() -> Vec<&'static str> {
     super::ALL
         .iter()
         .flat_map(|spec| spec.env.iter().map(|e| e.name))
-        .chain(OPTIONS.iter().flat_map(OptionDef::vars))
+        .chain(OPTIONS.iter().map(|option| option.env))
         .chain([fastgate_base::env::VIEW_ENV])
         .collect()
 }
@@ -196,34 +187,25 @@ fn options_from(
 mod tests {
     use super::*;
 
-    /// The older names go on working, but no help names them: one word for one thing.
     #[test]
     fn the_help_names_the_variables_that_the_config_reads() {
         let named: Vec<_> = CONFIG_VARS.iter().map(|e| e.name).collect();
-        let hidden: Vec<_> = OPTIONS
-            .iter()
-            .filter_map(|option| option.old_env)
-            .chain([fastgate_base::env::TIER_ENV])
-            .collect();
         for name in fastgate_workspace::config::env_vars() {
-            assert!(
-                named.contains(&name) != hidden.contains(&name),
-                "{name} is read, and the help either names it or hides it"
-            );
+            assert!(named.contains(&name), "{name} is read, and no help says so");
             assert!(known_vars().contains(&name), "{name}");
         }
     }
 
-    /// `--budget` and `--timeout` stand in the scripts of projects.
     #[test]
-    fn the_older_flags_set_the_same_options() {
-        let command = clap::Command::new("x").args(load_args());
-        let given = command
-            .try_get_matches_from(["x", "--budget", "5s", "--timeout", "9m"])
-            .unwrap();
-        assert_eq!(
-            super::given(&given),
-            ["--case-limit", "5s", "--limit", "9m"].map(OsString::from)
-        );
+    fn the_flags_of_a_command_are_given_on_in_their_order() {
+        let command = || clap::Command::new("x").args(load_args());
+        let typed = ["--limit", "9m", "--case-limit", "5s"];
+        let read = command().try_get_matches_from([&["x"][..], &typed].concat());
+        assert_eq!(super::given(&read.unwrap()), typed.map(OsString::from));
+        for name in ["--budget", "--timeout", "--tier"] {
+            let refused = command().try_get_matches_from(["x", name, "5s"]);
+            let kind = refused.expect_err(name).kind();
+            assert_eq!(kind, clap::error::ErrorKind::UnknownArgument, "{name}");
+        }
     }
 }

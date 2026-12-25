@@ -114,7 +114,7 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
                 .any(mentions)
             || Scope::new(&loaded.project, name)
                 .ok()
-                .is_none_or(|scope| scope.may_include(root))
+                .is_none_or(|scope| scope.may_take_back_below(root))
             || tool_reads(&run.kind, cwd, &absolute)
         {
             return true;

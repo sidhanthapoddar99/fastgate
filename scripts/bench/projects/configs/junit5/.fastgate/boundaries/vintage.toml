@@ -1,9 +1,0 @@
-paths = ["junit-vintage-engine/src/test/**"]
-uses = ["modules"]
-
-[target.junit-vintage-engine]
-runner = "command"
-command = ["flock", "./gradlew", "bash", "-ec", "rm -rf -- junit-vintage-engine/build/test-results/test; status=0; ./gradlew -I bench.init.gradle.kts -Pjunit.develocity.predictiveTestSelection.enabled=false --no-daemon -Pkotlin.compiler.execution.strategy=in-process :junit-vintage-engine:test --rerun --console=plain || status=$?; python3 -I ./junit-merge.py \"$FASTGATE_JUNIT\" \"junit-vintage-engine/build/test-results/test/*.xml\"; exit \"$status\""]
-junit = true
-path-independent = true
-description = "The Vintage engine's tests"

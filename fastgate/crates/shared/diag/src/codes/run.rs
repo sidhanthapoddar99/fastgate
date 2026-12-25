@@ -27,17 +27,6 @@ does not read would do nothing without a word, so it is an error. Remove it, or 
     next: Some("fastgate config schema --boundary"),
 };
 
-pub const HEAVY_WITHOUT_BUDGET: Code = Code {
-    id: "FG6003",
-    exit: ExitClass::Usage,
-    title: "a heavy-tier target sets no budget",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A fast-tier target \
-takes `test.budget` for each test case. A heavy-tier target holds slow cases on purpose, such as \
-sweeps and real limits, so the fast budget would fail them and no other number is written down. \
-Set `budget` on the target, such as `budget = \"5m\"`; raising a budget is a recorded decision.",
-    next: Some("fastgate config explain checks.case-limit"),
-};
-
 pub const CASE_FAILED: Code = Code {
     id: "FG6010",
     exit: ExitClass::Failed,
@@ -311,22 +300,6 @@ Until then the target's pass is not stored.",
     next: Some("fastgate help config-files"),
 };
 
-pub const PROJECT_DRIVER: Code = Code {
-    id: "FG6043",
-    exit: ExitClass::Usage,
-    title: "the project driver selects its own test inputs",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. The final `{args}` hands selection to a project command. Its results are valid for this run. To reuse passes, remove the driver and set `paths` and `args` on the native runner.",
-    next: Some("fastgate help config-files"),
-};
-
-pub const BUN_EXTRA_ARGS: Code = Code {
-    id: "FG6044",
-    exit: ExitClass::Usage,
-    title: "extra Bun arguments can change the selected test files",
-    explain: "This target runs fresh. To reuse passes of single files, remove `flags`. Set `bunfig` for a config of its own.",
-    next: Some("fastgate config schema --boundary"),
-};
-
 pub const OTHER_COMPILER: Code = Code {
     id: "FG6045",
     exit: ExitClass::Usage,
@@ -394,7 +367,6 @@ pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
     &FOREIGN_KEY,
-    &HEAVY_WITHOUT_BUDGET,
     &CASE_FAILED,
     &FLAKY_CASE,
     &OVER_BUDGET,
@@ -420,8 +392,6 @@ pub const ALL: &[&Code] = &[
     &RUN_WRITES_INPUT,
     &SKIP_MATCHES_NOTHING,
     &RUN_LEAVES_INPUT,
-    &PROJECT_DRIVER,
-    &BUN_EXTRA_ARGS,
     &OTHER_COMPILER,
     &MAY_NOT_FIT,
     &PASS_NOT_WITHDRAWN,

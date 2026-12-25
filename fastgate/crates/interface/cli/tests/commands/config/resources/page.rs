@@ -72,11 +72,11 @@ fn the_example_on_the_page_loads_and_checks_clean() {
     }
 }
 
-/// FG2061 is a resource no target uses, FG2062 a file its commands name but `inputs` leaves out.
+/// FG2062 is a file that the commands of a resource name and its `inputs` leave out.
 #[track_caller]
 fn clean(doc: &Value) {
     for diagnostic in doc["diagnostics"].as_array().unwrap() {
         let code = diagnostic["code"].as_str().unwrap();
-        assert!(!["FG2061", "FG2062"].contains(&code), "{diagnostic}");
+        assert_ne!(code, "FG2062", "{diagnostic}");
     }
 }

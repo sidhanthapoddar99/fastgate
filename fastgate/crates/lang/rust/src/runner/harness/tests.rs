@@ -1,13 +1,15 @@
 use super::*;
 
 #[test]
-fn native_database_prefixes_must_survive_the_configured_filter() {
+fn a_module_of_which_every_test_is_left_out_has_none() {
     let paths = ["api::".to_owned(), "db::".to_owned()];
     let mut modules = prefixes::Modules::new(&paths);
     let choice = Choice {
         prefixes: &paths,
-        names: &Names::default(),
-        configured_filter: Some("db_only"),
+        names: &Names {
+            except: vec!["health".to_owned()],
+            ..Names::default()
+        },
         mode: RunIgnored::Only,
         filter: None,
         left_out: &[],

@@ -1,7 +1,7 @@
 //! Load options from this process: its `FASTGATE_*` variables, `--config` and the flags.
 
 use super::{Find, LoadOptions};
-use crate::config::keys::options::{FlagValue, OPTIONS};
+use crate::config::keys::options::{FlagValue, OPTIONS, OptionDef};
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 /// The variables this crate reads: `FASTGATE_CONFIG` and one per option.
 pub fn env_vars() -> Vec<&'static str> {
     std::iter::once(CONFIG_ENV)
-        .chain(OPTIONS.iter().flat_map(|option| option.vars()))
+        .chain(OPTIONS.iter().map(|option| option.env))
         .collect()
 }
 
@@ -31,12 +31,10 @@ impl LoadOptions {
     ) -> Result<(Self, Vec<Diagnostic>), Vec<Diagnostic>> {
         let mut env = BTreeMap::new();
         let mut faults = Vec::new();
-        let vars = OPTIONS.iter();
-        let vars = vars.flat_map(|option| option.vars().map(move |var| (option.key, var)));
-        for (key, var) in vars {
+        for OptionDef { key, env: var, .. } in OPTIONS {
             match std::env::var_os(var).map(OsString::into_string) {
                 Some(Ok(value)) => {
-                    env.insert(var.to_owned(), value);
+                    env.insert((*var).to_owned(), value);
                 }
                 Some(Err(_)) => faults.push(Diagnostic::error(
                     &codes::config::BAD_VALUE,
@@ -90,10 +88,11 @@ mod tests {
 
     #[test]
     fn an_unknown_fastgate_variable_is_a_warning() {
-        let names = ["FASTGATE_TEIR", "FASTGATE_TIER", "FASTGATE_HOME", "PATH"].map(OsString::from);
+        let names =
+            ["FASTGATE_LIMT", "FASTGATE_LIMIT", "FASTGATE_HOME", "PATH"].map(OsString::from);
         let w = unknown_vars(names.into_iter(), &["FASTGATE_HOME"]);
         assert_eq!(w.len(), 1);
         assert_eq!(w[0].severity, Severity::Warning);
-        assert!(w[0].cause.contains("FASTGATE_TEIR"), "{}", w[0].cause);
+        assert!(w[0].cause.contains("FASTGATE_LIMT"), "{}", w[0].cause);
     }
 }

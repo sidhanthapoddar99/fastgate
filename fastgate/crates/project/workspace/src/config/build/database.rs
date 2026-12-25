@@ -1,4 +1,4 @@
-//! The values of a `[database.<name>]` table and of the global `[db]` that are wrong whatever another
+//! The values of a `[database.<name>]` table that are wrong whatever another
 //! layer sets, checked in each layer and again in the merged table, and what the merged table must
 //! hold. A fault names its key, so a bad value never reaches Docker or silently skips a hook. Also
 //! the project paths a database is built and served from, which select the targets that use it.
@@ -214,47 +214,6 @@ pub(super) fn paths(def: &DatabaseDef, root: &Path) -> crate::select::DatabasePa
     }
 }
 
-/// The faults of the global `[db]`: the connection limit's range, Docker's size form for the caps,
-/// and an idle limit of at least a minute.
-pub(in crate::config) fn db_section_faults(node: &Node) -> Vec<Diagnostic> {
-    let quiet = Sink::default();
-    let mut faults = Vec::new();
-    let at = |f: &str| node.at(&[f]).map(|n| (n, join_key("db", f)));
-    if let Some((n, k)) = at("max-connections") {
-        let read = read::<Sourced<u32>>(n, &k, &quiet);
-        faults.extend(read.and_then(|v| range_fault(&v, &CONNECTIONS)));
-    }
-    for size in ["memory", "tmpfs"] {
-        if let Some((n, k)) = at(size)
-            && let Some(v) = read::<Sourced<String>>(n, &k, &quiet)
-            && let Err(why) = docker_size(&v.value)
-        {
-            faults.push(v.diagnostic(&BAD_VALUE, why));
-        }
-    }
-    if let Some((n, k)) = at("idle-stop-minutes")
-        && let Some(v) = read::<Sourced<u32>>(n, &k, &quiet)
-        && v.value == 0
-    {
-        faults.push(v.diagnostic(&BAD_VALUE, "is 0; use at least 1"));
-    }
-    faults
-}
-
-/// A size as Docker reads it, digits and then one of `b`, `k`, `m` or `g`: its count and its unit.
-pub(in crate::config) fn docker_size(text: &str) -> Result<(u64, char), String> {
-    let unit = text.chars().next_back().filter(|c| "bkmg".contains(*c));
-    unit.and_then(|unit| {
-        let digits = &text[..text.len() - 1];
-        let plain = digits.bytes().all(|b| b.is_ascii_digit());
-        let count = digits.parse().ok().filter(|count| plain && *count > 0)?;
-        Some((count, unit))
-    })
-    .ok_or_else(|| {
-        format!("`{text}` is not a size; use a number and a unit, such as `3g` or `512m`")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_names_shards_globs_and_sizes_are_checked() {
+    fn schema_names_shards_and_globs_are_checked() {
         assert!(schemas_fault(&sourced(strings(&["test_template", "t2"]))).is_none());
         for bad in [&["Test"][..], &["9x"], &[""], &["a-b"], &["a", "a"]] {
             assert!(schemas_fault(&sourced(strings(bad))).is_some(), "{bad:?}");
@@ -304,11 +263,6 @@ mod tests {
         assert!(shards_fault(&sourced(17)).is_some());
         assert!(globs_fault(&sourced(strings(&["canvas::*"]))).is_none());
         assert!(globs_fault(&sourced(strings(&["a[b"]))).is_some());
-        assert_eq!(docker_size("3g"), Ok((3, 'g')));
-        assert_eq!(docker_size("0512m"), Ok((512, 'm')));
-        for bad in ["", "3", "g", "3gb", "0g", "00g", "-1g", "+1g", "3G", "3é"] {
-            assert!(docker_size(bad).is_err(), "{bad}");
-        }
     }
 
     /// A case may hold from one connection to all a server of the most connections leaves it.

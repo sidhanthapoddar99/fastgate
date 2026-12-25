@@ -1,7 +1,0 @@
-paths = ["crates/ty_vendored/**"]
-uses = ["pkg-ruff_db"]
-
-[target.ty_vendored]
-runner = "rust"
-packages = ["ty_vendored"]
-lib = true

@@ -3,7 +3,7 @@
 
 use crate::check::Tool;
 use crate::config::de::Sourced;
-pub use crate::select::model::{Rung, SelectionKind as Selection, Tier};
+pub use crate::select::model::{Rung, SelectionKind as Selection};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -19,21 +19,6 @@ pub enum WebRuntime {
     Bun,
 }
 
-/// An exact Bun file selection, evaluated over Git-visible files.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct TestFiles {
-    /// Folder relative to the project root. Defaults to the test working folder.
-    /// A prepared copy can run the same relative paths from a different working folder.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub root: Option<String>,
-    /// Globs relative to this folder, in order. Include a match, or exclude it with a leading `!`.
-    /// The last match wins. At least one file must match.
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
-    pub patterns: Vec<String>,
-}
-
 /// Which files decide whether a target's earlier pass still holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -42,9 +27,6 @@ pub enum CacheInputs {
     /// The target's boundary, dependencies, declared reads, and inputs named by the build tool.
     #[default]
     Auto,
-    /// The target reads nothing in the checkout but what its rules, `reads` and packages name. A unit
-    /// takes it as `auto`.
-    Declared,
     /// No files can tell, such as for a test that calls a live service: the target always runs. Only
     /// a gate with nothing else to run reuses its green result, for a day and with a note.
     Never,
@@ -102,16 +84,6 @@ macro_rules! definitions {
             /// Other boundaries that supply inputs to this one, transitively.
             #[serde(default)]
             pub uses: Vec<Sourced<String>>,
-            /// Project-relative globs ignored in this boundary.
-            #[serde(default)]
-            pub ignore: Vec<Sourced<String>>,
-            /// Globs that override the ignored paths in this boundary.
-            #[serde(default)]
-            pub include: Vec<Sourced<String>>,
-            /// Whether documentation counts as an input of this boundary: `exclude` or
-            /// `include`. Without it, the boundary takes `[boundaries] docs`, else `exclude`.
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            pub docs: Option<Sourced<super::boundaries::Docs>>,
             /// Runner to use when the target sets none.
             #[serde(skip_serializing_if = "Option::is_none")]
             pub runner: Option<Runner>,
@@ -133,10 +105,6 @@ definitions! {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub reuse: Option<Sourced<super::reuse::Reuse>>,
-    /// Whether a pass made in one checkout serves the others of the repository. Set `false` when
-    /// the checkout's own path can change the result. Default `true`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path_independent: Option<Sourced<bool>>,
     /// Named test resources. A target list replaces its boundary's list. An empty list clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(extend("uniqueItems" = true, "items" = {"type": "string", "pattern": super::project::NAME_PATTERN})))]
@@ -147,10 +115,6 @@ definitions! {
     /// it, a target whose command or script starts containers always runs.
     #[serde(default)]
     pub container_images: Vec<Sourced<String>>,
-    /// Does nothing any more, and stays so that an older config loads. fastgate decides which files
-    /// that Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub git_ignore: Option<Sourced<bool>>,
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,
@@ -158,8 +122,6 @@ definitions! {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<Sourced<String>>,
     /// For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.
-    /// End a web launcher with `{args}` to invoke a project command directly with the native
-    /// paths, reporter and flags. A project driver selects its own inputs and always runs fresh.
     #[serde(default)]
     pub launcher: Vec<Sourced<String>>,
     /// For a tool runner: path to the tool binary. For pytest: the Python to run it with. For
@@ -216,11 +178,6 @@ definitions! {
     /// For a Rust runner: Cargo features to turn on.
     #[serde(default)]
     pub features: Vec<Sourced<String>>,
-    /// Substring of the test names to run with the built-in Rust runner.
-    /// A command-line `--filter` or `--case` overrides this default.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
-    pub filter: Option<Sourced<String>>,
     /// For native Rust cases: select module paths such as `api::read::`. A command-line
     /// filter can only narrow this set. Select a native harness with lib, bins, tests or test.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -239,16 +196,6 @@ definitions! {
     /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_ignored: Option<RunIgnored>,
-    /// For a Rust target: which other packages read a data file of a package, each glob with its
-    /// readers. A reader is a package, as `"api"`, or one integration test of it, as
-    /// `"api --test fixtures"`. Set, even empty, it promises that every other file in a package is
-    /// read by that package and the packages built from it alone, so a run over a change that
-    /// holds such files leaves the others out. Without it, such a change runs every package.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = {
-        "type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}
-    })))]
-    pub data_readers: Option<BTreeMap<String, Sourced<Vec<Sourced<String>>>>>,
     /// For a Rust runner: Cargo's build folder, relative to the project root. Defaults to
     /// what Cargo picks.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -285,9 +232,6 @@ definitions! {
     /// For Vitest, the runtime that starts its installed script. Defaults to Node.
     #[serde(skip_serializing_if="Option::is_none")]
     pub runtime: Option<Sourced<WebRuntime>>,
-    /// For Bun, choose an exact set of files in place of `paths`.
-    #[serde(skip_serializing_if="Option::is_none")]
-    pub test_files: Option<Sourced<TestFiles>>,
     /// For Bun, a config file relative to the working directory.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bunfig: Option<Sourced<String>>,
@@ -305,6 +249,15 @@ definitions! {
     /// For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.
     #[serde(default)]
     pub configure: Vec<Sourced<String>>,
+    /// For CMake: globs of the files that programs read while the project is configured. `reads`
+    /// names them too, so that a pass counts them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub configure_reads: Vec<Sourced<String>>,
+    /// For CMake: the paths where such a program only looks whether something is there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub configure_looks: Vec<Sourced<String>>,
     /// For CMake: share compiled C and C++ files between the project's worktrees through
     /// fastgate's own store. Defaults to true. A compiler launcher of the project's own always
     /// wins.
@@ -318,10 +271,6 @@ definitions! {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub wrap: Option<Sourced<Vec<String>>>,
-    /// A command prefix for each built-in Rust test case, such as `["fastgate", "wrap-db"]`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
-    pub case_wrap: Option<Sourced<Vec<String>>>,
     /// The `[database.<name>]` whose fresh copy each launch of the target gets, used once and then
     /// dropped: each native Rust test case, the whole command, or each file of a per-file command.
     /// Every test the launch runs shares that one copy. The run opens one session for the target,
@@ -340,8 +289,7 @@ definitions! {
     /// of the checkout that runs. Any other word in braces stays as written.
     #[serde(default)]
     pub env: BTreeMap<String, Sourced<String>>,
-    /// The time budget of one test case. Defaults to `test.budget` in the fast tier; a
-    /// heavy-tier target sets its own. A case over its budget fails.
+    /// The time budget of one test case. Defaults to `test.budget`. A case over its budget fails.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub budget: Option<Sourced<String>>,
@@ -374,13 +322,7 @@ definitions! {
     /// Which runs include this target.
     #[serde(default)]
     pub selection: Selection,
-    /// The tier this target runs in. Defaults to `general.tier`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tier: Option<Tier>,
-    /// Targets or groups this target's own changes reach, followed until nothing new is added.
-    #[serde(default)]
-    pub reaches: Vec<Sourced<String>>,
-    /// Globs of paths that select this target whatever their owner, even when a rule ignores them.
+    /// Globs of paths that select this target whatever their owner, even when they count nowhere.
     #[serde(default)]
     pub reads: Vec<Sourced<String>>,
     /// Whether a `custom` says what its command opens, also when that is nothing. Other checks have
@@ -396,9 +338,6 @@ definitions! {
     /// run. No `!` entry, absolute path, `.` or `..`. Like the boundaries, it must be committed.
     #[serde(default)]
     pub rewrites: Vec<Sourced<String>>,
-    /// Targets that run this one's work too. When one of them is selected, this one is not run.
-    #[serde(default)]
-    pub covered_by: Vec<Sourced<String>>,
     /// What the target checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

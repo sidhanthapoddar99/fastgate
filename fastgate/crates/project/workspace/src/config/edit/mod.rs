@@ -170,7 +170,7 @@ fn newline(text: &str) -> &'static str {
 fn entry(key: &str, value: Yaml) -> String {
     let mut map = Map::default();
     map.put(key, value);
-    document(&[], &map.into()).trim_end().to_owned()
+    document(&[], &map).trim_end().to_owned()
 }
 
 /// The value alone, as it stands behind its key.

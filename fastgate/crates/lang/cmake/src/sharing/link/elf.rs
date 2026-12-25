@@ -38,28 +38,10 @@ pub(crate) fn runpaths(bytes: &[u8]) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
-/// The loader a program names in its `PT_INTERP`: `Some` for an ELF program that the system's
-/// loader starts, `None` for a file that is not ELF or names none, such as a static program. An
-/// error for an ELF file whose headers cannot be read.
-#[cfg(target_os = "linux")]
-pub(crate) fn interpreter(bytes: &[u8]) -> Result<Option<String>, String> {
-    if !bytes.starts_with(b"\x7fELF") {
-        return Ok(None);
-    }
-    let elf = Elf::of(bytes)?;
-    let headers = elf.headers()?;
-    let Some(named) = headers.iter().find(|header| header.kind == PT_INTERP) else {
-        return Ok(None);
-    };
-    elf.text(named.offset).map(|text| Some(text.to_owned()))
-}
-
 const BROKEN: &str = "a library's dynamic section is cut off";
 const ET_DYN: u64 = 3;
 const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
-#[cfg(target_os = "linux")]
-const PT_INTERP: u32 = 3;
 const DT_STRTAB: u64 = 5;
 const DT_RPATH: u64 = 15;
 const DT_RUNPATH: u64 = 29;

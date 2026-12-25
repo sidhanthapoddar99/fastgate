@@ -1,10 +1,9 @@
 //! Inspect and retire only artifacts whose ownership fastgate can verify.
 
-use fastgate_base::fs::{atomic, regular};
-use fastgate_store::{Area, Home, ProjectId};
+use fastgate_base::fs::regular;
+use fastgate_store::ProjectId;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::io;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod automatic;
@@ -40,41 +39,6 @@ fn digest(text: &str) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
-
-const PASS_LIMIT: &str = "max-pass-bytes";
-
-fn saved_limit(dir: &Path) -> io::Result<Option<u64>> {
-    let path = dir.join(PASS_LIMIT);
-    // A decimal u64 takes at most 20 bytes.
-    let bytes = regular::read(&path, 20)
-        .map_err(|e| io::Error::other(format!("cannot read {}: {e:?}", path.display())))?;
-    bytes
-        .map(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
-        .transpose()
-}
-
-/// Prune may run away from any checkout. Keep only this project's explicit override,
-/// so changing the machine default still takes effect immediately for the others.
-pub fn record_pass_limit(home: &Home, project: &ProjectId, limit: Option<u64>) -> io::Result<()> {
-    let dir = home.path(Area::Cache).join(project.folder_name());
-    if saved_limit(&dir)? == limit {
-        return Ok(());
-    }
-    // Verify the project's claim before changing its store.
-    let (dir, _) = home
-        .project_dir(Area::Cache, project)
-        .map_err(io::Error::other)?;
-    let path = dir.join(PASS_LIMIT);
-    match limit {
-        Some(value) => {
-            atomic::write_unflushed(&path, value.to_string().as_bytes()).map_err(io::Error::other)
-        }
-        None => match std::fs::remove_file(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => result,
-        },
-    }
 }
 
 #[derive(Serialize)]

@@ -243,7 +243,7 @@ impl<'e> Desk<'e> {
     /// cases.
     pub(super) fn ran(&self, case: &Case, launch: Launch) -> fastgate_diag::Result<Completed> {
         let pool = self.pool;
-        let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
+        let (ctx, deadline) = (pool.ctx, pool.deadline);
         self.counts.ran.fetch_add(1, Ordering::AcqRel);
         // A case stopped before its launch started nothing, so its slot goes back.
         let unstarted = |launch: Launch, why: Diagnostic| match launch.end(Ended::NotStarted) {
@@ -263,7 +263,7 @@ impl<'e> Desk<'e> {
         };
         let database = session.zip(pool.database);
         let when = (deadline, launch.is_guest());
-        let run = || case.run(ctx, when, (case_wrap, database));
+        let run = || case.run(ctx, when, database);
         let (done, ended) = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
             owned::block_launches();
             let why = "a Rust case launcher stopped unexpectedly";

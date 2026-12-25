@@ -31,13 +31,9 @@ impl Worker<'_> {
     pub(super) fn generation(
         &self,
         spec: &fastgate_workspace::config::keys::resource::ResourceDef,
-        identity: Option<&str>,
     ) -> Result<String, String> {
         use sha2::{Digest, Sha256};
-        let vars = fastgate_workspace::config::keys::resource::Bindings {
-            identity,
-            ..spec.bindings()
-        };
+        let vars = spec.bindings();
         let mut names = crate::verdict_cache::resource_names(self.root, spec, &vars);
         let env = crate::resource_command::environment();
         // A missing optional probe or a dynamic command may still run
@@ -60,7 +56,7 @@ impl Worker<'_> {
                 .to_owned(),
         );
         let inputs = self.seed_inputs(spec, names)?;
-        let bytes = serde_json::to_vec(&(spec, identity, tools, inputs))
+        let bytes = serde_json::to_vec(&(spec, tools, inputs))
             .map_err(|_| "invalid shared resource generation")?;
         Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
     }
@@ -71,7 +67,6 @@ impl Batch<'_> {
         &self,
         ticket: &SharedTicket,
         name: &str,
-        verified: Option<&str>,
         workers: &mut Workers,
     ) -> Result<(), ResourceFault> {
         let dir = Claimed::reopen_claim(&ticket.folder, ticket.id)?;
@@ -98,10 +93,7 @@ impl Batch<'_> {
             super::service::service_content(self.loaded, name, self.grant.home())?
                 != exports.generation
         } else {
-            let env = crate::resource_command::environment();
-            let identity = worker.answer(spec, None, &env, &self.grant.probe_check()?)?;
-            verified.is_some_and(|v| Some(v) != identity.as_deref())
-                || worker.generation(spec, identity.as_deref())? != exports.generation
+            worker.generation(spec)? != exports.generation
         };
         if changed
             || exports.name != name
@@ -212,7 +204,6 @@ impl Workers {
             loaded,
             grant,
             name,
-            None,
             ready + self.until.saturating_duration_since(from),
             Some(cancel),
             super::warm::Scope {
@@ -255,10 +246,10 @@ impl Workers {
                 &grant.probe_check()?,
             )?
         } else {
-            let mut copies = super::copies::Copies::new(1, None, &mut self.exports)?;
+            let mut copies = super::copies::Copies::new(&mut self.exports)?;
             copies.attach(warm);
             worker
-                .start(intent, spec, None, &mut copies, grant.probe_check()?)?
+                .start(intent, spec, &mut copies, grant.probe_check()?)?
                 .ok_or("expected a shared resource")?
         };
         let output = Exports {

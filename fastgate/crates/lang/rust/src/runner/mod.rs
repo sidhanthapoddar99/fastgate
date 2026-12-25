@@ -175,12 +175,8 @@ impl Runner for RustRunner<'_> {
         }
     }
 
-    /// A filter takes the place of the target's own, which kept some of its cases out of the whole
-    /// run and out of its names.
     fn recalls(&self, _: (&Path, &str), filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
-        let named = self.settings.filter.is_none();
-        let asked = || (!is_doc(case) || docs::takes(filter)).then(|| filter.matches(case));
-        named.then(asked).flatten()
+        (!is_doc(case) || docs::takes(filter)).then(|| filter.matches(case))
     }
 }
 
@@ -344,17 +340,10 @@ impl RustRunner<'_> {
         filter: Option<&'f Filter>,
         left_out: &'f [CaseId],
     ) -> harness::Choice<'f> {
-        let configured_filter = if filter.is_none() && !matches!(self.schedule, Schedule::Around(_))
-        {
-            self.settings.filter.as_deref()
-        } else {
-            None
-        };
         harness::Choice {
             mode: self.settings.run_ignored,
             prefixes: &self.settings.case_prefixes,
             names: &self.settings.names,
-            configured_filter,
             filter,
             left_out,
         }

@@ -267,7 +267,7 @@ mod tests {
     use fastgate_base::amount::Amount;
     use fastgate_queue::{Probe, Store};
     use fastgate_schedule::model::{Limits, Machine};
-    use fastgate_workspace::config::{Find, LoadOptions};
+    use fastgate_workspace::config::{Find, LoadOptions, test_project};
 
     const GIB: u64 = 1 << 30;
 
@@ -275,11 +275,8 @@ mod tests {
     /// above the floor. It never waits.
     fn granted(width: u32, total: u64, free: u64) -> Option<u64> {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("fastgate.toml"), "").unwrap();
-        let boundaries = dir.path().join(".fastgate/boundaries");
-        std::fs::create_dir_all(&boundaries).unwrap();
-        std::fs::write(boundaries.join("all.toml"), "paths = ['**']").unwrap();
-        let mut options = LoadOptions::files_only(Find::File(dir.path().join("fastgate.toml")));
+        test_project::write(dir.path(), &[("boundaries/all.yaml", "paths: ['**']\n")]);
+        let mut options = LoadOptions::files_only(Find::Upward(dir.path().into()));
         options.home = Some(dir.path().join("home"));
         let loaded = fastgate_workspace::config::load(&options).unwrap();
         let floor = 3 * GIB / 2;

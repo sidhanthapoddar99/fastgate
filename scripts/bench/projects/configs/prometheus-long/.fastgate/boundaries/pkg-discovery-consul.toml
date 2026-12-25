@@ -1,9 +1,0 @@
-paths = [
-    "discovery/consul/*",
-    "discovery/consul/testdata/**",
-]
-uses = ["pkg-discovery", "pkg-util-strutil"]
-
-[target.go-discovery-consul]
-runner = "go"
-packages = ["./discovery/consul"]

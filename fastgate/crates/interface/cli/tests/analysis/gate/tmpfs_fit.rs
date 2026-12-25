@@ -11,9 +11,8 @@ fn a_warm_gate_keeps_declared_tmpdir_headroom_and_reports_the_peak_or_a_missing_
     if guard_off() {
         return;
     }
-    let sample = Sample::new();
+    let sample = Sample::with_config(&[("boundaries/all.yaml", BOUNDARY)]);
     let root = sample.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     let (_unused, runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
     let measured = [(); 2].map(|()| run(&sample, runtime.path()));
     fs::write(root.join(".git/private"), []).unwrap();
@@ -61,18 +60,18 @@ fn run(sample: &Sample, queue: &Path) -> Value {
     report
 }
 
-const CONFIG: &str = r#"
-[target.data-writer]
-runner = 'command'
-parallel = false
-command = ['sh', '-ec', '''
-    echo "$FASTGATE_LEASE_MEMORY" >> .git/grants
-    if test -f .git/private; then mkdir -m 000 "$TMPDIR/private"; fi
-    dd if=/dev/zero of="$TMPDIR/wrapper" bs=1M count=88 status=none
-''']
-
-[target.peer]
-runner = 'command'
-parallel = false
-command = ['true']
+const BOUNDARY: &str = r#"
+paths: ['**']
+custom:
+  data-writer:
+    type: test
+    parallel: false
+    run:
+      - sh
+      - -ec
+      - |
+        echo "$FASTGATE_LEASE_MEMORY" >> .git/grants
+        if test -f .git/private; then mkdir -m 000 "$TMPDIR/private"; fi
+        dd if=/dev/zero of="$TMPDIR/wrapper" bs=1M count=88 status=none
+  peer: { type: test, run: ['true'], parallel: false }
 "#;

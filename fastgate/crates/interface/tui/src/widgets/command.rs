@@ -22,7 +22,7 @@ enum Part {
 
 /// fastgate's flags that take the next word. Of a flag that is not here, the next word reads as a
 /// plain one.
-const VALUED: [&str; 26] = [
+const VALUED: [&str; 23] = [
     "--filter",
     "--case",
     "--changed",
@@ -40,9 +40,6 @@ const VALUED: [&str; 26] = [
     "--max-output",
     "--case-limit",
     "--limit",
-    "--tier",
-    "--budget",
-    "--timeout",
     "--set",
     "--config",
     "--config-dir",
@@ -158,7 +155,7 @@ mod tests {
     #[test]
     fn a_command_splits_into_its_program_verb_targets_flags_and_values() {
         assert_eq!(
-            split("fastgate run --no-fail-fast cli --filter 'a b' --tier=fast web"),
+            split("fastgate run --no-fail-fast cli --filter 'a b' --limit=9m web"),
             [
                 (Program, "fastgate"),
                 (Verb, "run"),
@@ -166,8 +163,8 @@ mod tests {
                 (Word, "cli"),
                 (Flag, "--filter"),
                 (Value, "'a b'"),
-                (Flag, "--tier="),
-                (Value, "fast"),
+                (Flag, "--limit="),
+                (Value, "9m"),
                 (Word, "web"),
             ]
         );

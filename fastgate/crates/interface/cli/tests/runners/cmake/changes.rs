@@ -1,6 +1,6 @@
 //! What a second run builds again, and what it must not miss.
 
-use super::project::{CONFIG, CXX_LISTS, Project, passes};
+use super::project::{ALONE, C, CXX_LISTS, Project, SHARED, passes};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::time::{Duration, SystemTime};
@@ -10,15 +10,15 @@ fn an_unchanged_project_compiles_nothing_and_a_changed_file_only_itself() {
     let Some(project) = Project::cxx() else {
         return;
     };
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     assert_eq!(project.compiled(), ["limit.cpp", "limit_test.cpp"]);
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     assert_eq!(project.compiled(), [""; 0]);
     project.write(
         "limit.cpp",
         "#include \"limit.h\"\nint limit() { return LIMIT + 1; }\n",
     );
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(
         (exit, project.compiled()),
         (1, vec!["limit.cpp".to_owned()]),
@@ -26,22 +26,26 @@ fn an_unchanged_project_compiles_nothing_and_a_changed_file_only_itself() {
     );
 }
 
+/// The language's file with these words of the configure call.
+fn configured(flags: &str) -> String {
+    format!("{ALONE}configure: {{ flags: [{flags}] }}\n")
+}
+
 #[test]
 fn a_changed_compiler_flag_compiles_again_in_a_folder_of_its_own() {
     let Some(project) = Project::cxx() else {
         return;
     };
-    passes(&project.run(&["c"]));
-    let flagged = project.run_env(&["c"], &[("CXXFLAGS", "-DEXTRA")]);
+    passes(&project.run(&["c.unit"]));
+    let flagged = project.run_env(&["c.unit"], &[("CXXFLAGS", "-DEXTRA")]);
     passes(&flagged);
     assert_eq!(project.compiled(), ["limit.cpp", "limit_test.cpp"]);
-    let words = format!("{CONFIG}configure = ['-DCMAKE_CXX_FLAGS=-DLIMIT=9']\n");
-    project.write("fastgate.toml", &crate::common::bounded(words));
+    project.config(C, &configured("'-DCMAKE_CXX_FLAGS=-DLIMIT=9'"));
     project.write(
         "limit.h",
         "#ifndef LIMIT\n#define LIMIT 10\n#endif\nint limit();\n",
     );
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
     assert_eq!(project.folders().len(), 3);
 }
@@ -58,14 +62,11 @@ return 1;
 #endif
 return 0; }\n";
     project.write("limit_test.cpp", test);
-    let one = |name: &str| format!("[target.{name}]\nrunner = 'cmake'\nprofile = '{name}'\n");
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded([one("Debug"), one("Release")].concat()),
-    );
+    let both = "test: { debug: { build-type: Debug }, release: { build-type: Release } }\n";
+    project.config(&C.replace("test: { unit: {} }\n", both), SHARED);
     for _ in 0..2 {
-        passes(&project.run(&["Debug"]));
-        assert_eq!(project.run(&["Release"]).1, 1);
+        passes(&project.run(&["c.debug"]));
+        assert_eq!(project.run(&["c.release"]).1, 1);
     }
     assert_eq!(project.compiled(), [""; 0]);
     assert_eq!(project.folders().len(), 2);
@@ -78,9 +79,9 @@ fn new_contents_with_an_old_time_are_built() {
     let Some(project) = Project::cxx() else {
         return;
     };
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     old_header(&project, 11);
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
 }
 
@@ -112,9 +113,9 @@ fn a_new_header_that_hides_another_is_built() {
         "CMakeLists.txt",
         &CXX_LISTS.replace("add_library(limit", folders),
     );
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     project.write("first/size.h", "#define SIZE 11\n");
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
 }
 
@@ -133,9 +134,9 @@ endforeach()\n";
     let Some(project) = Project::new(&files) else {
         return;
     };
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     project.write("b_test.cpp", "int main() { return 1; }\n");
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!((exit, &doc["cases"]["selected"]), (1, &2.into()), "{doc:#}");
     assert_eq!(project.compiled(), ["b_test.cpp"]);
 }
@@ -147,14 +148,14 @@ fn a_project_whose_tests_are_gone_runs_none_of_the_old_ones() {
     let Some(project) = Project::cxx() else {
         return;
     };
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     let lists = "cmake_minimum_required(VERSION 3.15)\nproject(fixture CXX)\nadd_library(limit limit.cpp)\n";
     project.write("CMakeLists.txt", lists);
-    has_no_test(&project.run(&["c"]));
-    has_no_test(&project.run(&["c", "--no-cache"]));
+    has_no_test(&project.run(&["c.unit"]));
+    has_no_test(&project.run(&["c.unit", "--no-cache"]));
     // The tests stay, but the line that turns testing on comes after their folder.
     project.write("CMakeLists.txt", CXX_LISTS);
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     let late =
         "cmake_minimum_required(VERSION 3.15)\nproject(fixture CXX)\nadd_subdirectory(tests)\n";
     let tests = "add_executable(limit_test ../limit_test.cpp ../limit.cpp)
@@ -162,9 +163,9 @@ add_test(NAME limit COMMAND limit_test)\n";
     project.write("tests/CMakeLists.txt", tests);
     let early = late.replace("add_sub", "enable_testing()\nadd_sub");
     project.write("CMakeLists.txt", &early);
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     project.write("CMakeLists.txt", &format!("{late}enable_testing()\n"));
-    has_no_test(&project.run(&["c"]));
+    has_no_test(&project.run(&["c.unit"]));
 }
 
 #[test]
@@ -177,17 +178,17 @@ fn tests_that_an_option_turns_off_are_not_run() {
         "option(TESTS \"tests\" OFF)\nif(TESTS)\n  enable_testing()\nendif()",
     );
     project.write("CMakeLists.txt", &lists);
-    let on = format!("{CONFIG}configure = ['-DTESTS=ON']\n");
-    project.write("fastgate.toml", &crate::common::bounded(&on));
-    passes(&project.run(&["c"]));
-    project.write("fastgate.toml", &crate::common::bounded(CONFIG));
-    let off = project.run(&["c"]);
+    let on = configured("'-DTESTS=ON'");
+    project.config(C, &on);
+    passes(&project.run(&["c.unit"]));
+    project.config(C, ALONE);
+    let off = project.run(&["c.unit"]);
     has_no_test(&off);
     let cause = off.0["diagnostics"][0]["cause"].as_str().expect("a cause");
     assert!(cause.contains("`TESTS` is off"), "{cause}");
-    assert!(cause.contains("`configure = [\"-DTESTS=ON\"]`"), "{cause}");
-    project.write("fastgate.toml", &crate::common::bounded(on));
-    passes(&project.run(&["c"]));
+    assert!(cause.contains("`configure: { flags: [-DTESTS=ON] }`"), "{cause}");
+    project.config(C, &on);
+    passes(&project.run(&["c.unit"]));
 }
 
 /// The build tool runs CMake by itself when a file that the project's text reads has changed.
@@ -202,10 +203,10 @@ fn tests_that_the_build_tool_turns_off_are_not_run() {
         format!("option(TESTS \"tests\" {default})\nif(TESTS)\n  enable_testing()\nendif()\n")
     };
     project.write("settings.txt", &settings("ON"));
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     project.write("settings.txt", &settings("OFF"));
-    has_no_test(&project.run(&["c"]));
-    has_no_test(&project.run(&["c", "--no-cache"]));
+    has_no_test(&project.run(&["c.unit"]));
+    has_no_test(&project.run(&["c.unit", "--no-cache"]));
 }
 
 #[test]
@@ -213,7 +214,7 @@ fn an_unchanged_project_is_not_configured_again() {
     let Some(project) = Project::cxx() else {
         return;
     };
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     let build = project.folders().remove(0).join("build");
     let written = || {
         ["CTestTestfile.cmake", "CMakeFiles/cmake.check_cache"].map(|name| {
@@ -222,12 +223,12 @@ fn an_unchanged_project_is_not_configured_again() {
         })
     };
     let first = written();
-    passes(&project.run(&["c", "--no-cache"]));
+    passes(&project.run(&["c.unit", "--no-cache"]));
     project.write(
         "limit.cpp",
         "#include \"limit.h\"\nint limit() { return LIMIT + 0; }\n",
     );
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     assert_eq!(written(), first);
 }
 
@@ -261,9 +262,9 @@ endif()\n"
         "#ifdef WIDE\nint main() { return 1; }\n#else\nint main() { return 0; }\n#endif\n",
     );
     project.write("CMakeLists.txt", &lists("OFF"));
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     project.write("CMakeLists.txt", &lists("ON"));
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
 }
 
@@ -273,12 +274,12 @@ fn another_compiler_at_the_same_place_builds_everything_again() {
     let Some(project) = Project::cxx() else {
         return;
     };
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     let compiler = project.tools.path().join("bin/c++");
     let text = fs::read_to_string(&compiler).expect("the compiler");
     let other = text.replace("exec \"$real\"", "exec \"$real\" -DNEW");
     fs::write(&compiler, other).expect("another compiler");
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     assert_eq!(project.compiled(), ["limit.cpp", "limit_test.cpp"]);
 }
 
@@ -290,9 +291,8 @@ fn a_build_that_was_cut_off_leaves_nothing_half_written() {
         return;
     };
     // Ninja keeps a log of what it finished, so there the next build finds such a file itself.
-    let make = format!("{CONFIG}configure = ['-G', 'Unix Makefiles']\n");
-    project.write("fastgate.toml", &crate::common::bounded(make));
-    passes(&project.run(&["c"]));
+    project.config(C, &configured("'-G', 'Unix Makefiles'"));
+    passes(&project.run(&["c.unit"]));
     let folder = project.folders().remove(0);
     let ended = |project: &Project| record(project)["build"]["Ended"].clone();
     // As if the run had been killed while it wrote the test program.
@@ -302,13 +302,13 @@ fn a_build_that_was_cut_off_leaves_nothing_half_written() {
     json["build"] = serde_json::json!({ "Running": since });
     fs::write(folder.join("record.json"), json.to_string()).expect("the record");
     fs::write(folder.join("build/limit_test"), "half").expect("half a program");
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     assert_eq!(project.compiled(), [""; 0]);
     // What the older objects were made from is still known, and so is a change since then.
     json["build"] = serde_json::json!({ "Running": ended(&project) });
     fs::write(folder.join("record.json"), json.to_string()).expect("the record");
     old_header(&project, 11);
-    assert_eq!(project.run(&["c"]).1, 1);
+    assert_eq!(project.run(&["c.unit"]).1, 1);
 }
 
 fn record(project: &Project) -> Value {

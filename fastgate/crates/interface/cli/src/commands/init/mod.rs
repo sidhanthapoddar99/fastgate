@@ -8,10 +8,11 @@ use super::check;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::selection;
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use fastgate_base::config_files::{OLD_MAIN, PROJECT as CONFIG};
+use fastgate_base::config_files::PROJECT as CONFIG;
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_workspace::config::{Find, LOCAL_FILE, LoadOptions, PROJECT_FOLDER, folder_is_home};
+use fastgate_workspace::config::form::SINCE;
+use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FOLDER, folder_is_home};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::init::project_folder::{self, NewFile};
 use fastgate_workspace::init::{self, Found};
@@ -70,8 +71,8 @@ fn command() -> Command {
              format and type check follow from these two, so a file says only what differs. A \
              .gitignore in .fastgate/ leaves out local/, which holds one person's own. An existing \
              file is never replaced, so in a project that has a config it adds that .gitignore \
-             when it is missing and nothing else. A config of fastgate 0.8 is moved by `fastgate \
-             config migrate`. To change an answer, edit the file.",
+             when it is missing and nothing else. It writes nothing beside a config of fastgate 0.8, \
+             which fastgate 0.9.0 can still convert. To change an answer, edit the file.",
         )
         .arg(
             Arg::new("print")
@@ -95,7 +96,7 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     if kept && !print {
         return add_folder(&root, &path, &folder);
     }
-    if !kept && let Some(old) = project_folder::older_config(&root, &[OLD_MAIN, LOCAL_FILE])? {
+    if !kept && let Some(old) = project_folder::older_config(&root)? {
         return Err(older(&old));
     }
     room(&root)?;
@@ -270,12 +271,13 @@ fn present(path: &Path) -> Result<bool, Failure> {
 /// A second config beside an older one would leave out what the older one says.
 fn older(path: &Path) -> Failure {
     let why = format!(
-        "this project has a config of fastgate 0.8, {}, so init writes nothing",
+        "this project has a config of fastgate 0.8, {}, so init writes nothing. Delete it, or let \
+         fastgate {SINCE} convert it, the last version that can: `fastgate config migrate`",
         path.display()
     );
     Diagnostic::error(&codes::config::OLD_LAYOUT, why)
         .at(Location::file(path))
-        .next("fastgate config migrate")
+        .next("fastgate help config-files")
         .into()
 }
 

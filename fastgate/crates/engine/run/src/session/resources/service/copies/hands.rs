@@ -102,7 +102,6 @@ impl<'a> Hand<'a> {
             loaded,
             grant,
             name,
-            None,
             self.shelf.until(),
             Some(&self.shelf.over),
             warm::Scope {

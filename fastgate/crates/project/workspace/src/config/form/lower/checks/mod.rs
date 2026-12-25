@@ -4,26 +4,23 @@
 mod absent;
 mod paths;
 mod projects;
+mod run;
 mod settings;
 mod tools;
 mod wish;
 
 use super::Model;
 use super::custom::rung;
-use super::groups::first;
 use super::lane::Lane;
-use super::out::{Out, placed};
-use crate::config::form::facts::Globs;
+use super::out::placed;
 use crate::config::form::keys::words::{Language, Text};
-use crate::config::keys::target::Runner;
 pub use absent::{Absent, Lack};
-use projects::Part;
+use run::Run;
 pub(crate) use tools::named as known_tool;
 pub(crate) use wish::Kind;
-use wish::Wish;
 
 pub(crate) fn lower(model: &mut Model<'_>, lanes: &[Lane<'_>]) {
-    let runs = asked(model, lanes);
+    let runs = once(asked(model, lanes));
     let lints: Vec<Option<usize>> = runs.iter().map(|run| lint_of(run, &runs)).collect();
     let mut names = Vec::<String>::new();
     for (run, lint) in runs.iter().zip(&lints) {
@@ -35,6 +32,7 @@ pub(crate) fn lower(model: &mut Model<'_>, lanes: &[Lane<'_>]) {
     let mut kinds = Vec::new();
     for (at, run) in runs.into_iter().enumerate() {
         run.known_as(model, &names[lints[at].unwrap_or(at)]);
+        run.leaves_out(model);
         if lints[at].is_none() {
             kinds.extend(run.answers());
             run.put(model, &names[at]);
@@ -62,15 +60,24 @@ fn asked<'a>(model: &mut Model<'_>, lanes: &'a [Lane<'a>]) -> Vec<Run<'a>> {
             for wish in wishes {
                 match runs.iter_mut().find(|run| run.wish.same_run(&wish)) {
                     Some(run) => run.join(lane, wish),
-                    None => runs.push(Run {
-                        lanes: vec![lane],
-                        wish,
-                    }),
+                    None => runs.push(Run::new(lane, wish)),
                 }
             }
         }
     }
     runs
+}
+
+/// `runs` without each one that makes the same call as an earlier one, which then answers for both.
+fn once<'a>(runs: Vec<Run<'a>>) -> Vec<Run<'a>> {
+    let mut kept: Vec<Run<'a>> = Vec::new();
+    for run in runs {
+        match kept.iter_mut().find(|held| held.wish.same_call(&run.wish)) {
+            Some(held) => held.answer_for(run),
+            None => kept.push(run),
+        }
+    }
+    kept
 }
 
 /// The lint among `runs` that does the work of this type check. Clippy checks the types on its way,
@@ -136,159 +143,6 @@ pub(super) fn word_of(folder: &str, main: &str) -> String {
     };
     let word: String = folder.chars().map(plain).collect();
     word.trim_matches('-').to_owned()
-}
-
-/// One run of one tool, and whose code it checks.
-struct Run<'a> {
-    lanes: Vec<&'a Lane<'a>>,
-    wish: Wish,
-}
-
-impl<'a> Run<'a> {
-    fn join(&mut self, lane: &'a Lane<'a>, wish: Wish) {
-        // Two roots of one boundary can lead to the same project.
-        if self.lanes.iter().all(|held| held.name != lane.name) {
-            self.lanes.push(lane);
-        }
-        self.wish.paths.extend(wish.paths);
-        self.wish.packages.extend(wish.packages);
-        self.wish.except.extend(wish.except);
-        let held = &mut self.wish.recipes;
-        for recipe in wish.recipes {
-            if held.iter().all(|known| known.value != recipe.value) {
-                held.push(recipe);
-            }
-        }
-    }
-
-    /// Whether `other` checks at least the same packages.
-    fn is_part_of(&self, other: &Self) -> bool {
-        let named = |at: &Text| {
-            other
-                .wish
-                .packages
-                .iter()
-                .any(|held| held.value == at.value)
-        };
-        self.wish.packages.iter().all(named)
-    }
-
-    /// The kinds of check that a pass of this one counts for.
-    fn answers(&self) -> Vec<Kind> {
-        match (self.wish.kind, self.wish.runner) {
-            (Kind::Lint, Runner::Clippy) => vec![Kind::Lint, Kind::Typecheck],
-            // The gate's lint stands for the format too.
-            (Kind::Format, _) => vec![Kind::Lint],
-            (kind, _) => vec![kind],
-        }
-    }
-
-    /// `api.lint` for one boundary, and `lint.<folder>` for several. A name that is taken gets the
-    /// folder or the language too. One of several projects of TypeScript stands behind.
-    fn name(&self, taken: &[String]) -> String {
-        let wish = &self.wish;
-        let (kind, language) = (wish.kind.word(), wish.language.word());
-        let folder = word_of(&wish.root.value, language);
-        let with = |base: String, part: &str| {
-            let also = wish.also.as_deref().unwrap_or_default();
-            let more = [part, also].into_iter().filter(|word| !word.is_empty());
-            more.fold(base, |name, word| format!("{name}-{word}"))
-        };
-        let Part { of_code, of_root } = &wish.part;
-        let names = match self.lanes.as_slice() {
-            [lane] => [
-                with(format!("{}.{kind}", lane.name), of_code),
-                with(format!("{}.{kind}-{folder}", lane.name), of_root),
-            ],
-            _ => [
-                with(format!("{kind}.{folder}"), of_root),
-                with(format!("{kind}.{folder}-{language}"), of_root),
-            ],
-        };
-        let free = names.iter().find(|name| !taken.contains(name));
-        let last = || format!("{}-{}", names[1], self.lanes[0].name);
-        free.cloned().unwrap_or_else(last)
-    }
-
-    /// Each boundary finds the check `name` by its own words, such as `api.lint`.
-    fn known_as(&self, model: &mut Model<'_>, name: &str) {
-        let also = self.wish.also.iter().map(|also| format!("-{also}"));
-        let also: String = also.collect();
-        for lane in &self.lanes {
-            let own = format!("{}.{}{also}", lane.name, self.wish.kind.word());
-            model.names.entry(own).or_default().insert(name.to_owned());
-        }
-    }
-
-    /// Every package of the workspace is the whole of it, and then a new one is in by itself.
-    fn packages(&mut self, model: &Model<'_>) {
-        let packages = &mut self.wish.packages;
-        packages.sort_by(|a, b| a.value.cmp(&b.value));
-        packages.dedup_by(|a, b| a.value == b.value);
-        let all = model
-            .facts
-            .cargo_packages(&self.wish.root.value, &Globs::all());
-        if self.wish.runner == Runner::Rustfmt || packages.len() == all.len() {
-            packages.clear();
-        }
-    }
-
-    /// What the tests of its boundaries read elsewhere, because the types can come from there too,
-    /// such as those of a JSON file. A tool that only goes over its own files reads none of it.
-    fn reads(&self) -> Vec<Text> {
-        let boundaries = self.lanes.iter().map(|lane| lane.boundary());
-        let all = boundaries.flat_map(|boundary| {
-            let groups = boundary.groups();
-            let own = groups.flat_map(|(_, group)| &group.value.reads);
-            boundary.reads.iter().flatten().chain(own)
-        });
-        let mut reads = Vec::<Text>::new();
-        for at in all {
-            if reads.iter().all(|known| known.value != at.value) {
-                reads.push(at.clone());
-            }
-        }
-        reads
-    }
-
-    fn put(mut self, model: &mut Model<'_>, name: &str) {
-        self.packages(model);
-        unchecked(model, self.wish.kind, &self.wish.except);
-        let wish = &self.wish;
-        let lane = self.lanes[0];
-        let at = &wish.at;
-        let mut out = Out::at(at);
-        out.word(&["boundary"], at, lane.name);
-        out.word(&["runner"], at, wish.runner.name());
-        out.word(&["rung"], at, wish.kind.word());
-        // A check that several boundaries share stands for each of them.
-        if self.lanes.len() > 1 {
-            let owners = self.lanes.iter();
-            let owners: Vec<Text> = owners
-                .map(|lane| placed(&lane.place(), lane.name.to_owned()))
-                .collect();
-            out.list(&["follows"], &owners);
-        }
-        out.set(
-            &["root"],
-            Some(&wish.root).filter(|root| !root.value.is_empty()),
-        );
-        out.list(&["paths"], &paths::shortest(&wish.paths));
-        if wish.kind == Kind::Typecheck && wish.runner != Runner::Clippy {
-            out.list(&["reads"], &self.reads());
-        }
-        out.list(&["args"], &wish.args());
-        out.set(&["all-targets"], wish.all_targets.as_ref());
-        out.set(&["no-deps"], wish.no_deps.as_ref());
-        out.set(&["project-file"], wish.project.as_ref());
-        out.set(&["version"], wish.tool.version.as_ref());
-        out.set(&["executable"], wish.tool.executable.as_ref());
-        out.list(&["launcher"], &wish.tool.launcher);
-        out.list(&["recipes"], &wish.recipes);
-        let limit = &model.form.project.value.checks.limit;
-        out.set(&["timeout"], first([limit]));
-        model.target(name, out);
-    }
 }
 
 /// Whether the language has a check of this kind at all.

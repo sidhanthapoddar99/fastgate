@@ -54,7 +54,6 @@ pub(super) fn tool(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
         split,
         database,
         workers: workers(def),
-        batch: None,
     }
 }
 
@@ -182,11 +181,6 @@ fn own_count(def: &TargetDef) -> Option<&str> {
     own.map(|own| own.value.as_str())
 }
 
-/// The workers that the target's own arguments ask for.
-pub(super) fn workers_of_args(def: &TargetDef) -> PytestWorkers {
-    Said::default().then(args(def)).workers(own_count(def))
-}
-
 /// The workers that pytest starts for the settings of the project, [`ADDED_ENV`] and the arguments,
 /// which it takes in this order.
 fn workers(def: &TargetDef) -> PytestWorkers {
@@ -230,7 +224,7 @@ mod tests {
     use crate::config::build::read::read_project;
     use crate::config::de::Sink;
     use crate::config::keys::target::TargetDef;
-    use crate::config::tree::toml_doc;
+    use crate::config::tree::yaml_doc;
 
     #[test]
     fn the_workers_are_those_that_xdist_starts_for_the_same_words() {
@@ -265,12 +259,12 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let text = format!(
-            "[target.t]\nrunner = 'pytest'\nsettings-args = {:?}\nargs = {:?}\n\
-             env = {{ PYTEST_ADDOPTS = {env:?} }}\n",
+            "target:\n  t:\n    runner: pytest\n    settings-args: {:?}\n    args: {:?}\n    \
+             env: {{ PYTEST_ADDOPTS: {env:?} }}\n",
             words(settings),
             words(args)
         );
-        let tree = toml_doc::parse(&text, "fastgate.toml".as_ref()).expect("a config");
+        let tree = yaml_doc::parse_file(&text, "fastgate.yaml".as_ref()).expect("a config");
         let sink = Sink::default();
         let project = read_project(&tree, &sink);
         assert!(sink.is_empty(), "{:#?}", sink.into_diagnostics());

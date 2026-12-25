@@ -9,6 +9,9 @@ mod hidden;
 mod made;
 mod names;
 mod passes;
+#[cfg(target_os = "linux")]
+mod printed_line;
+mod reads;
 mod request;
 mod reuse;
 mod settings;
@@ -49,7 +52,11 @@ struct Project {
 
 impl Project {
     fn new(files: &[(&str, &str)]) -> Self {
-        let sample = Sample::new();
+        Self::of(Sample::new(), files)
+    }
+
+    /// [`Self::new`] with the folders of `sample`.
+    fn of(sample: Sample, files: &[(&str, &str)]) -> Self {
         let root = sample.dir.path();
         // The template's own config has the form of before.
         std::fs::remove_dir_all(root.join(".fastgate")).expect("removed");

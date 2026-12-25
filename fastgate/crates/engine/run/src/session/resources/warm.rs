@@ -24,7 +24,6 @@ use std::{
 pub(super) struct Locked<'a> {
     pub(super) guard: Box<dyn GenerationGuard + 'a>,
     pub(super) pin: Pin,
-    pub(super) identity: Option<String>,
     pub(super) shared: Option<String>,
     pub(super) prepared: String,
 }
@@ -37,7 +36,6 @@ pub(super) struct Checks(std::sync::Mutex<BTreeMap<String, Checked>>);
 #[derive(Clone)]
 struct Checked {
     pin: Pin,
-    identity: Option<String>,
     mask: Mask,
 }
 
@@ -54,7 +52,6 @@ pub(super) fn acquire<'a>(
     loaded: &Loaded,
     grant: &'a dyn ResourceGrant,
     name: &str,
-    verified: Option<&str>,
     until: Instant,
     cancelled: Option<&AtomicBool>,
     scope: Scope<'_>,
@@ -80,7 +77,7 @@ pub(super) fn acquire<'a>(
         grant.cancelled()
             || cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
     };
-    let (guard, (entry, identity, shared), mask) = loop {
+    let (guard, (entry, shared), mask) = loop {
         if interrupted() || Instant::now() >= until {
             return Err("generation wait interrupted".into());
         }
@@ -95,7 +92,6 @@ pub(super) fn acquire<'a>(
             spec,
             until: until.into(),
             cancelled,
-            verified,
             guard: guard.as_ref(),
             before: &before,
             crowded: false.into(),
@@ -136,7 +132,6 @@ pub(super) fn acquire<'a>(
             name.into(),
             Checked {
                 pin: pin.clone(),
-                identity: identity.clone(),
                 mask: mask.clone(),
             },
         );
@@ -145,7 +140,6 @@ pub(super) fn acquire<'a>(
     Ok(Some(Locked {
         guard,
         pin,
-        identity,
         shared,
         prepared,
     }))
@@ -160,7 +154,7 @@ fn data(grant: &dyn ResourceGrant, entry: &Entry) -> Result<Claimed, String> {
     Claimed::reopen_claim(&root.path().join("data"), stop.data)
 }
 
-type Ready = (Entry, Option<String>, Option<String>);
+type Ready = (Entry, Option<String>);
 
 struct Setup<'a> {
     loaded: &'a Loaded,
@@ -169,7 +163,6 @@ struct Setup<'a> {
     spec: &'a ResourceDef,
     until: Cell<Instant>,
     cancelled: Option<&'a AtomicBool>,
-    verified: Option<&'a str>,
     guard: &'a dyn GenerationGuard,
     /// What the services give that a service depends on.
     before: &'a service::Before,
@@ -201,11 +194,7 @@ impl Setup<'_> {
         checks: &Checks,
         workers: &mut Workers,
     ) -> Result<Option<(Ready, Mask)>, ResourceFault> {
-        let Some(Checked {
-            pin,
-            identity,
-            mask,
-        }) = fastgate_base::sync::lock(&checks.0).get(self.name).cloned()
+        let Some(Checked { pin, mask }) = fastgate_base::sync::lock(&checks.0).get(self.name).cloned()
         else {
             return Ok(None);
         };
@@ -230,17 +219,14 @@ impl Setup<'_> {
         }
         let dir = data(self.grant, entry)?;
         let worker = self.worker(workers, &dir);
-        let (observed, current) = self
-            .evidence(&worker, None)
+        let current = self
+            .evidence(&worker)
             .map_err(|why| mask.protect(why))?;
-        if observed != identity {
-            return Err("prepared service identity changed between cases".into());
-        }
         if &current != proof {
             return Err("prepared service inputs changed between cases".into());
         }
         worker.remaining()?;
-        Ok(Some(((entry.clone(), identity, None), mask)))
+        Ok(Some(((entry.clone(), None), mask)))
     }
 
     fn obtain(&self, workers: &mut Workers) -> Result<Option<Ready>, ResourceFault> {
@@ -263,19 +249,19 @@ impl Setup<'_> {
                 }
                 let dir = data(self.grant, kept)?;
                 let mut worker = self.worker(workers, &dir);
-                let (identity, current) = self.evidence(&worker, self.verified)?;
+                let current = self.evidence(&worker)?;
                 let scope = worker.capture.recovery_scope()?;
                 retiring = self.guard.drain(Some(scope.clone()))?;
                 let unready = (&current == proof)
-                    .then(|| self.answers(&mut worker, kept, identity.as_deref()).err());
+                    .then(|| self.answers(&mut worker, kept).err());
                 if let Some(None) = unready {
-                    let shared = self.handoff(&worker, identity.as_deref())?;
-                    if self.evidence(&worker, None)? != (identity.clone(), current) {
+                    let shared = self.handoff(&worker)?;
+                    if self.evidence(&worker)? != current {
                         return Err("prepared service changed during readiness".into());
                     }
                     worker.remaining()?;
                     self.guard.checked(&scope)?;
-                    return Ok(Some((kept.clone(), identity, shared)));
+                    return Ok(Some((kept.clone(), shared)));
                 }
                 let uncertain = worker.uncertain.load(std::sync::atomic::Ordering::Acquire);
                 if uncertain {
@@ -336,10 +322,9 @@ impl Setup<'_> {
         &self,
         worker: &mut Worker<'_>,
         kept: &Entry,
-        identity: Option<&str>,
     ) -> Result<(), ResourceFault> {
         let Some(service) = &self.spec.service else {
-            return worker.generation_steps(self.spec, kept, &self.spec.ready, identity);
+            return worker.generation_steps(kept, &self.spec.ready);
         };
         let asked = self.asked()?;
         if worker.dir.read_bounded(&asked, 1)?.is_some() {
@@ -376,39 +361,32 @@ impl Setup<'_> {
     fn handoff(
         &self,
         worker: &Worker<'_>,
-        identity: Option<&str>,
     ) -> Result<Option<String>, String> {
         (self.spec.share == fastgate_workspace::config::keys::resource::Share::Run
             && self.spec.service.is_none())
-        .then(|| worker.generation(self.spec, identity))
+        .then(|| worker.generation(self.spec))
         .transpose()
     }
 
     fn evidence(
         &self,
         worker: &Worker<'_>,
-        verified: Option<&str>,
-    ) -> Result<(Option<String>, String), ResourceFault> {
+    ) -> Result<String, ResourceFault> {
         if self.spec.service.is_some() {
             // What ran before the computer started anew is gone, whatever its files say.
             let boot = fastgate_base::process::boot_id().map_err(|_| "cannot tell this boot")?;
             let content = service::service_content(self.loaded, self.name, self.grant.home())?;
-            return Ok((
-                None,
-                format!("{content} {boot} {}", self.before.lives.join(" ")),
-            ));
+            return Ok(format!("{content} {boot} {}", self.before.lives.join(" ")));
         }
         let env = environment();
-        let identity = worker.answer(self.spec, verified, &env, &self.grant.probe_check()?)?;
-        let key = match worker.seed_key(self.spec, &env, identity.as_deref())? {
+        Ok(match worker.seed_key(self.spec, &env)? {
             Some(key) => key,
             None => format!(
                 "{}:{}",
                 self.grant.owner("command/1")?.run,
-                worker.generation(self.spec, identity.as_deref())?
+                worker.generation(self.spec)?
             ),
-        };
-        Ok((identity, key))
+        })
     }
 
     fn build(&self, workers: &mut Workers) -> Result<Ready, ResourceFault> {
@@ -425,8 +403,7 @@ impl Setup<'_> {
             cleanup::Intent::service(self.grant, self.loaded, self.name, entry, self.guard)?;
         let dir = intent.data.clone();
         let mut worker = self.worker(workers, &dir);
-        let (identity, key) = self.evidence(&worker, self.verified)?;
-        let building = intent.entry.clone();
+        let key = self.evidence(&worker)?;
         let service = self.spec.service.as_ref();
         let mut values = service
             .map(|service| Values::draw(service, &dir, self.before.given.clone()))
@@ -437,7 +414,7 @@ impl Setup<'_> {
             .transpose()?;
         let vars = match &told {
             Some(told) => told.bindings(&dir),
-            None => bindings(self.spec, &building, &dir, identity.as_deref())?,
+            None => bindings(&dir)?,
         };
         let env = told
             .as_ref()
@@ -450,11 +427,11 @@ impl Setup<'_> {
             } else {
                 let steps = [&self.spec.prepare, &self.spec.ready];
                 for steps in steps {
-                    worker.generation_steps(self.spec, &recorded, steps, identity.as_deref())?;
+                    worker.generation_steps(&recorded, steps)?;
                 }
             }
-            let shared = self.handoff(&worker, identity.as_deref())?;
-            if self.evidence(&worker, None)? != (identity.clone(), key.clone()) {
+            let shared = self.handoff(&worker)?;
+            if self.evidence(&worker)? != key {
                 return Err("prepared service changed during setup".into());
             }
             worker.remaining().map(|_| shared)
@@ -484,7 +461,7 @@ impl Setup<'_> {
             .cleanup_scope = None;
         self.guard
             .change(Some(&recorded.encode()?), Some(&ready.encode()?))?;
-        Ok((ready, identity, shared))
+        Ok((ready, shared))
     }
 
     fn release(
@@ -506,40 +483,24 @@ impl Setup<'_> {
     }
 }
 
-fn bindings<'a>(
-    spec: &ResourceDef,
-    entry: &'a Entry,
-    dir: &'a Claimed,
-    identity: Option<&'a str>,
-) -> Result<Bindings<'a>, String> {
-    let service = entry.kept.as_ref().ok_or("missing generation state")?;
+fn bindings(dir: &Claimed) -> Result<Bindings<'_>, String> {
     let path = dir.path().to_str().ok_or("invalid service path")?;
-    let id = entry.token.as_str();
     Ok(Bindings {
-        id: Some(id),
-        generation: Some(id),
-        prepared: Some(path),
         dir: Some(path),
-        port: Some(&service.port),
-        identity,
-        output: None,
-        memory: spec.memory(),
-        values: None,
+        ..Bindings::default()
     })
 }
 
 impl Worker<'_> {
     fn generation_steps(
         &self,
-        spec: &ResourceDef,
         entry: &Entry,
         steps: &[ResourceCommand],
-        identity: Option<&str>,
     ) -> Result<(), ResourceFault> {
         let mut env = environment();
         let mut bound = BTreeMap::new();
         let check = self.grant.probe_check()?;
-        let vars = bindings(spec, entry, self.dir, identity)?;
+        let vars = bindings(self.dir)?;
         for cmd in steps {
             let name = format!("{}{}", worker::OUTPUT, fastgate_base::RunId::generate());
             let output = self.dir.path().join(&name);

@@ -6,8 +6,6 @@ use fastgate_base::config_files::{OLD_MAIN, PROJECT};
 use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
 
-pub(super) const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
-
 /// The project file and its root.
 pub fn find(how: &Find) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
     find_with(how, &[], |_, _| {})
@@ -31,12 +29,6 @@ pub(super) fn find_with(
     match how {
         Find::File(file) => {
             let file = std::path::absolute(file).map_err(|e| unreadable(file, &e))?;
-            if file
-                .file_name()
-                .is_some_and(|name| name == LEGACY_PROJECT_FILE)
-            {
-                return Err(stale_project_config(&file));
-            }
             if unwritten.contains(&file)
                 && let Some(root) = file.parent().and_then(Path::parent)
             {
@@ -93,17 +85,12 @@ fn upward(
             return Ok((dir.to_path_buf(), main));
         }
         missing(&main, Absent::Config);
-        let file = dir.join(OLD_MAIN);
-        if present(&file)? {
-            return Ok((dir.to_path_buf(), file));
+        // A project of an older fastgate ends the walk too, so that no other config stands for it.
+        let old = dir.join(OLD_MAIN);
+        if present(&old)? {
+            return Ok((dir.to_path_buf(), old));
         }
-        let legacy = dir.join(LEGACY_PROJECT_FILE);
-        match std::fs::symlink_metadata(&legacy) {
-            Ok(_) => return Err(stale_project_config(&legacy)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing(&legacy, Absent::Config),
-            Err(e) => return Err(unreadable(&legacy, &e).into()),
-        }
-        missing(&file, Absent::Config);
+        missing(&old, Absent::Config);
         let boundary = dir.join(".git");
         if present(&boundary)? {
             return Err(Diagnostic::error(
@@ -129,18 +116,6 @@ fn upward(
 fn is_home(dir: &Path) -> bool {
     let named = std::env::var_os(fastgate_base::env::HOME_ENV).map(PathBuf::from);
     super::folder_is_home(dir, named.as_deref(), std::env::home_dir().as_deref())
-}
-
-fn stale_project_config(file: &Path) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &codes::config::UNREADABLE,
-        format!(
-            "{} uses the old project filename. Rename it to `{OLD_MAIN}`",
-            file.display()
-        ),
-    )
-    .at(fastgate_diag::Location::file(file.to_path_buf()))
-    .into()
 }
 
 /// Whether an optional file is there. Only a file known to be absent is absent: a lookup that

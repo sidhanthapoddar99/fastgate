@@ -2,13 +2,13 @@
 //! starts a test binary of its own that shares its stdout. Its time is the longest summary that
 //! reads as its outcome, and a case with no such summary is held to the wall time of its process.
 
-use super::{project, run_output};
+use super::{project, run_output, unit};
 use crate::common::commit;
 use serde_json::Value;
 
 /// `quick` and `slow` each start a child that prints a summary of another outcome on lines of its
 /// own, as a nested test binary does, so the case's stdout gives no time of its own; `slow` takes
-/// longer than the one-second budget.
+/// longer than the limit of one second.
 const CASES: &str = r#"
 #[cfg(test)]
 mod tests {
@@ -35,13 +35,8 @@ mod tests {
 #[test]
 fn a_case_with_no_time_of_its_own_is_held_to_its_wall_time() {
     let sample = project(CASES);
-    let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '1s'\n",
-    )
-    .unwrap();
-    commit(root, "a one-second budget");
+    unit(&sample, "programs: [lib], case-limit: 1s");
+    commit(sample.dir.path(), "a limit of one second");
     let out = run_output(&sample, &[]);
     let report: Value = serde_json::from_slice(&out.stdout).expect("a report");
     let said = report.to_string();
@@ -51,7 +46,7 @@ fn a_case_with_no_time_of_its_own_is_held_to_its_wall_time() {
         "the quick case passes within its wall time: {said}"
     );
     assert!(!said.contains("with no time"), "{said}");
-    // Its wall time is over the budget, so it is over budget, as a timed case would be; on a
+    // Its wall time is over the limit, so it is too slow, as a timed case would be; on a
     // machine that may be over-full it is left unjudged for that reason.
     assert!(said.contains("ran over their `case-limit`"), "{said}");
     assert_ne!(out.status.code(), Some(0), "{said}");

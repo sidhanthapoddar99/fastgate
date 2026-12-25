@@ -243,22 +243,13 @@ fn def(
             .map(|at| placed(at, start))
             .unwrap_or_default(),
         stop: lines.all(end),
-        copies: None,
-        max_copies: None,
-        memory: None,
-        identity: None,
         inputs: service.reads.clone().unwrap_or_default(),
         service: Some(special(file, own, service, around)),
     }
 }
 
 /// What only a service has.
-fn special(
-    file: &str,
-    own: &str,
-    service: Service,
-    around: Around<'_>,
-) -> ServiceDef {
+fn special(file: &str, own: &str, service: Service, around: Around<'_>) -> ServiceDef {
     // The reader of the file refused a limit that is no duration.
     let limit = service.limit.as_ref().and_then(|limit| {
         let time = fastgate_base::duration::parse(&limit.value);

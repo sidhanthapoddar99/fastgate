@@ -2,18 +2,19 @@
 //! file that Git ignores is one Git never shows, and only a target whose reach can hold it must be
 //! looked up on every change set.
 
-use super::super::whole::Project;
+use super::super::whole::{CHECK, Project};
+use super::command_of;
 use crate::common::{commit, document};
 use serde_json::Value;
 
-/// Two lanes: `scripts` with the target `s`, and `app` with the target `t`.
-const LANES: &str = "[boundary.scripts]\npaths = ['scripts/**']\n\
-                     [target.s]\nboundary = 'scripts'\nrunner = 'command'\ncommand = ['sh', 'note']\n\
-                     [boundary.app]\npaths = ['note', 'app/**']\n\
-                     [target.t]\nboundary = 'app'\nrunner = 'command'\ncommand = ['sh', 'note']\n";
+const SCRIPTS: &str = "scripts.unit";
 
+/// Two lanes: `scripts` and `app`, each with a check.
 fn lanes(gitignore: &str, fastignore: &str, files: &[&str]) -> Project {
-    let project = Project::command(LANES);
+    let project = Project::custom_with(&[
+        ("boundaries/scripts.yaml", &command_of("scripts/**")),
+        ("boundaries/app.yaml", &command_of("note, app/**")),
+    ]);
     project.write(".gitignore", &format!("/target\n{gitignore}"));
     project.write(".fastignore", fastignore);
     for path in ["scripts/versions.ts", "app/main.ts"].iter().chain(files) {
@@ -41,8 +42,7 @@ fn planned(project: &Project) -> Vec<(String, Vec<Value>)> {
         .collect()
 }
 
-/// Lines that keep a tracked file in a folder Git ignores the rest of, as `config migrate` writes
-/// them when an exclusion kept a tracked file, keep nothing Git cannot show.
+/// Lines that keep a tracked file in a folder Git ignores the rest of keep nothing Git cannot show.
 #[test]
 fn keeping_a_tracked_file_in_an_ignored_folder_widens_no_selection() {
     let project = lanes(
@@ -53,7 +53,7 @@ fn keeping_a_tracked_file_in_an_ignored_folder_widens_no_selection() {
     project.write("scripts/versions.ts", "two\n");
     let plan = planned(&project);
     let names: Vec<&str> = plan.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["s"], "{plan:?}");
+    assert_eq!(names, [SCRIPTS], "{plan:?}");
     let kinds = plan[0].1.iter().map(|reason| reason["kind"].as_str());
     assert!(
         kinds.flatten().all(|kind| kind != "ignored-declared"),
@@ -75,7 +75,7 @@ fn keeping_an_ignored_folder_looks_up_only_the_target_that_owns_it() {
     );
     let plan = planned(&project);
     let names: Vec<&str> = plan.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["t"], "{plan:?}");
+    assert_eq!(names, [CHECK], "{plan:?}");
     let reason = &plan[0].1[0];
     assert_eq!(reason["kind"], "ignored-declared", "{plan:?}");
     let line = &reason["pattern"];

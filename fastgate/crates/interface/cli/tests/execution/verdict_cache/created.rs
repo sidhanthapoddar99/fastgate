@@ -1,9 +1,9 @@
-//! Ignored files that a run creates. One that the committed config says the target writes stands
+//! Ignored files that a run creates. One that the committed config says the check writes stands
 //! as the run left it, so the next run reuses the pass. Any other file that appears during a run
 //! is new to the key, so the next run starts the test.
 
 use super::left_behind::left;
-use super::whole::{COMMAND, NOTE, Project, why};
+use super::whole::{CHECK, CUSTOM, NOTE, Project, why};
 use crate::common::{commit, target};
 use std::fs;
 
@@ -11,10 +11,10 @@ use std::fs;
 /// once and reads it on later runs.
 const MAKES: &str = "[ -e gen/made.txt ] || { mkdir -p gen; printf made > gen/made.txt; }\n";
 
-/// A suite whose command runs `script`, with the ignored `gen/` counted and `extra` at the end of
-/// its target's table.
+/// A suite whose command runs `script`, with `extra` at the end of its check. Git ignores `gen/`, and
+/// what lies there counts.
 fn creates(script: &str, extra: &str) -> Project {
-    let project = Project::command(&format!("include = ['gen/**']\n{COMMAND}{extra}"));
+    let project = Project::custom(&format!("{CUSTOM}{extra}"));
     project.write(".gitignore", "/target\n/gen/\n");
     project.write("note", &format!("{NOTE}{script}"));
     commit(project.root(), "a suite that creates its data");
@@ -24,8 +24,8 @@ fn creates(script: &str, extra: &str) -> Project {
 #[test]
 fn a_declared_file_that_the_run_creates_keeps_the_pass_for_the_next_run() {
     let lines = [
-        "rewrites = ['gen/made.txt']\n",
-        "rewrites = ['gen/*.txt']\n",
+        "    writes: [gen/made.txt]\n",
+        "    writes: ['gen/*.txt']\n",
     ];
     for line in lines {
         let project = creates(MAKES, line);
@@ -46,9 +46,9 @@ fn a_declared_file_that_the_run_creates_keeps_the_pass_for_the_next_run() {
 /// does not answer for the file as that failure left it.
 #[test]
 fn a_failure_over_the_created_file_ends_the_pass_of_the_run_that_created_it() {
-    let extra =
-        "rewrites = ['gen/made.txt']\nparallel = false\n[machine]\ncpu = '4'\nmemory = '2GiB'\n";
+    let extra = "    writes: [gen/made.txt]\n    parallel: false\n";
     let mut project = creates(MAKES, extra);
+    project.sample.machine("cpu=4 memory=2GiB");
     project.capacity = Some(crate::common::FIXED_QUEUE);
     project.write("note", &format!("{MAKES}{NOTE}[ ! -e 'GIT/fail' ]\n"));
     commit(project.root(), "a suite that waits once its data is there");
@@ -56,7 +56,7 @@ fn a_failure_over_the_created_file_ends_the_pass_of_the_run_that_created_it() {
         fs::remove_file(project.git.join("hold")).expect("removed");
         project.write(".git/fail", "");
         let mut command = project.sample.kept_command();
-        let command = command.envs(project.capacity).args(["run", "t"]);
+        let command = command.envs(project.capacity).args(["run", CHECK]);
         let out = command.output().expect("the binary runs");
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         fs::remove_file(project.git.join("fail")).expect("removed");
@@ -80,7 +80,7 @@ fn an_undeclared_file_that_the_run_creates_starts_the_next_run() {
 #[test]
 fn an_undeclared_file_beside_a_declared_one_starts_the_next_run() {
     let both = format!("{MAKES}[ -e gen/other.txt ] || printf other > gen/other.txt\n");
-    let project = creates(&both, "rewrites = ['gen/made.txt']\n");
+    let project = creates(&both, "    writes: [gen/made.txt]\n");
     let report = project.fresh("the first run");
     let said = left(&report);
     assert_eq!(said.len(), 1, "{report}");
@@ -93,7 +93,7 @@ fn an_undeclared_file_beside_a_declared_one_starts_the_next_run() {
     project.fresh("the undeclared file the first run created");
     project.reused("both files as the second run found them");
 
-    let project = creates(MAKES, "rewrites = ['gen/made.txt']\n");
+    let project = creates(MAKES, "    writes: [gen/made.txt]\n");
     let report = project.run_held(|project| project.write("gen/added.txt", "added"));
     assert!(
         left(&report)
@@ -106,13 +106,13 @@ fn an_undeclared_file_beside_a_declared_one_starts_the_next_run() {
 }
 
 /// Past the bound of the files a warning names: a build that writes many declaration files in
-/// many new folders, which a glob in `rewrites` declares, keeps its pass for the next run.
+/// many new folders, which a glob in `writes` declares, keeps its pass for the next run.
 #[test]
 fn many_declared_files_in_new_folders_keep_the_pass_for_the_next_run() {
     let make = "[ -e gen/m1 ] || { i=1; while [ $i -le 10 ]; do mkdir -p gen/m$i/types; j=1; \
                 while [ $j -le 8 ]; do printf made > gen/m$i/types/f$j.d.ts; j=$((j+1)); done; \
                 i=$((i+1)); done; }\n";
-    let project = creates(make, "rewrites = ['gen/**']\n");
+    let project = creates(make, "    writes: ['gen/**']\n");
     let report = project.fresh("the first run");
     assert!(why(&report).contains("was stored"), "{report}");
     assert!(left(&report).is_empty(), "{report}");
@@ -121,11 +121,11 @@ fn many_declared_files_in_new_folders_keep_the_pass_for_the_next_run() {
 
 #[test]
 fn the_first_edit_compares_with_the_pass_after_declared_creation() {
-    let project = creates(MAKES, "rewrites = ['gen/made.txt']\n");
+    let project = creates(MAKES, "    writes: [gen/made.txt]\n");
     let first = project.fresh("writes the declared file");
     project.write("gen/made.txt", "edited");
     let report = project.fresh("edit before the next lookup");
-    let detail = &target(&report, "t")["cache"]["changed_ignored"];
+    let detail = &target(&report, CHECK)["cache"]["changed_ignored"];
     assert_eq!(detail["origin"], first["run_id"], "{report}");
     assert_eq!(
         detail["paths"],

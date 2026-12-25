@@ -7,37 +7,30 @@ mod modes;
 #[cfg(target_os = "linux")]
 mod slow_manager;
 
+use super::{UNIT, checks};
 use crate::common;
 use crate::common::busy::until_beside;
 use crate::common::{Sample, code, stdout};
 use fastgate_base::test_wait::once;
 use serde_json::Value;
 
-#[test]
-fn the_retired_cargo_seed_key_has_a_config_diagnostic() {
-    let setting = "FASTGATE_SEED_BUILDS";
-    let sample = Sample::command_without_repo();
-    let (env, env_exit) = sample.json_env(&["run", "t"], &[(setting, "0")]);
-    let config = Sample::without_repo(&format!(
-        "[target.t]\nrunner = 'command'\ncommand = ['true']\n[target.t.env]\n{setting} = '0'\n"
-    ));
-    let (file, file_exit) = config.json(&["run", "t"]);
-    for (doc, out) in [(env, env_exit), (file, file_exit)] {
-        assert_eq!(code(&out), 2, "{doc}");
-        assert_eq!(doc["diagnostics"][0]["code"], "FG2013", "{doc}");
-        let why = doc["diagnostics"][0]["cause"].as_str().expect("cause");
-        assert!(
-            why.contains(setting) && why.contains("has been removed"),
-            "{doc}"
-        );
-    }
+/// A project in no repository, whose boundary `api` has these checks.
+fn without_repo(lines: &str) -> Sample {
+    let sample = Sample::without_repo(&[]);
+    let api = format!("paths: ['**']\ncustom:\n{lines}");
+    // Its own ID, because no repository gives one.
+    let named = ("fastgate.yaml", "id: fixture\n");
+    sample.config(&[named, ("boundaries/api.yaml", &api)]);
+    sample
 }
 
 #[test]
 fn a_waiting_leaf_reports_its_admission_on_stderr_and_in_the_pass_receipt() {
-    let receipt = run_with_full_queue(&crate::queue::sample(), &["t"]);
+    let sample = crate::queue::sample();
+    checks(&sample, UNIT);
+    let receipt = run_with_full_queue(&sample, &["api.unit"]);
     let waits = &receipt["admission_waits"][receipt["run_id"].as_str().expect("run ID")];
-    assert_eq!(waits["target"], "t", "{receipt}");
+    assert_eq!(waits["target"], "api.unit", "{receipt}");
     assert_thread_wait(waits);
     assert_eq!(receipt["cases"]["passed"], 1);
 }
@@ -45,20 +38,12 @@ fn a_waiting_leaf_reports_its_admission_on_stderr_and_in_the_pass_receipt() {
 #[test]
 fn a_waiting_graph_reports_its_shared_ticket() {
     let sample = crate::queue::sample();
-    crate::common::write_project(
-        sample.dir.path().join("fastgate.toml"),
-        r#"
-[target.first]
-runner = "command"
-command = ["true"]
-
-[target.second]
-runner = "command"
-command = ["true"]
-"#,
-    )
-    .expect("two runnable targets");
-    let receipt = run_with_full_queue(&sample, &["first", "second"]);
+    let passes = "type: test, run: ['true'], reads: []";
+    checks(
+        &sample,
+        &format!("  first: {{ {passes} }}\n  second: {{ {passes} }}\n"),
+    );
+    let receipt = run_with_full_queue(&sample, &["api.first", "api.second"]);
     let waits = receipt["admission_waits"].as_object().expect("waits");
     assert_eq!(waits.len(), 1, "{receipt}");
     let wait = &waits[receipt["run_id"].as_str().expect("invocation ID")];
@@ -116,19 +101,16 @@ fn assert_thread_wait(waits: &Value) {
     assert_eq!(waits["samples"][0]["reason"]["kind"], "threads");
 }
 
-/// A project file beside the sample's own, with a passing and a failing command target.
-fn with_targets(s: &Sample) -> String {
-    let path = s.dir.path().join("two.toml");
-    let text = "[target.ok]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
-                [target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n";
-    crate::common::write_project(&path, text).expect("write");
-    path.to_str().expect("UTF-8").to_owned()
-}
+/// A passing check, `api.ok`, and a failing one, `api.bad`.
+const OK_AND_BAD: &str = "  \
+  ok: { type: test, run: ['true'], reads: [] }
+  bad: { type: test, run: [sh, -c, echo broken; exit 4], reads: [] }
+";
 
 #[test]
 fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
-    let s = Sample::new();
-    let (doc, out) = s.json(&["run", "t"]);
+    let s = Sample::of_the_examples();
+    let (doc, out) = s.json(&["run", "api.unit"]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert_eq!(doc["targets"][0]["status"], "passed");
     assert_eq!(doc["cases"]["passed"], 1);
@@ -148,7 +130,7 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
 
     let (times, out) = s.json(&["times"]);
     assert_eq!(code(&out), 0);
-    assert_eq!(times["cases"][0]["case_id"], "t");
+    assert_eq!(times["cases"][0]["case_id"], "api.unit");
     assert_eq!(times["cases"][0]["runs"], 1);
 
     let (plan, out) = s.json(&["plan"]);
@@ -160,31 +142,20 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
 #[test]
 fn a_command_gets_the_whole_run_alone_and_the_rest_beside_a_default_leaf() {
     let s = crate::queue::sample();
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        r#"
-[machine]
-cpu = "4"
-
-[target.wide]
-runner = "command"
-parallel = true
-command = ["sh", "width-proof", "wide"]
-
-[target.default]
-runner = "command"
-command = ["sh", "width-proof", "default"]
-"#,
-    )
-    .expect("config");
+    checks(
+        &s,
+        "  wide: { type: test, run: [sh, width-proof, wide], parallel: true }\n  \
+         default: { type: test, run: [sh, width-proof, default] }\n",
+    );
+    s.machine("cpu=4");
     s.write(
         "width-proof",
         r#"printf '%s' "$FASTGATE_LEASE_THREADS" > "$1""#,
     );
     let wide = s.dir.path().join("wide");
     for (targets, width) in [
-        (&["run", "wide"][..], "4"),
-        (&["run", "wide", "default"][..], "3"),
+        (&["run", "api.wide"][..], "4"),
+        (&["run", "api.wide", "api.default"][..], "3"),
     ] {
         let (doc, out) = s.json(targets);
         assert_eq!(code(&out), 0, "{doc}");
@@ -200,20 +171,11 @@ command = ["sh", "width-proof", "default"]
 #[test]
 fn a_command_ceiling_can_exceed_the_project_grant() {
     let s = Sample::new();
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        r#"
-[machine]
-cpu = "2"
-
-[target.wide]
-runner = "command"
-parallel = true
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
-"#,
-    )
-    .expect("config");
-    let (doc, out) = s.json_env(&["run", "wide"], &[common::FIXED_QUEUE]);
+    let width = "run: [sh, -c, echo $FASTGATE_LEASE_THREADS > width]";
+    let wide = format!("  wide: {{ type: test, {width}, reads: [], parallel: true }}\n");
+    checks(&s, &wide);
+    s.machine("cpu=2");
+    let (doc, out) = s.json_env(&["run", "api.wide"], &[common::FIXED_QUEUE]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(
         std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
@@ -224,18 +186,12 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
 #[test]
 fn command_ceilings_share_the_grant_between_ready_targets() {
     let s = crate::queue::sample();
-    let mut config = String::from("[machine]\ncpu = '8'\n");
-    for name in ["first", "second"] {
-        config.push_str(&format!(
-            r#"
-[target.{name}]
-runner = "command"
-parallel = true
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS > {name}"]
-"#
-        ));
-    }
-    common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+    let both = ["first", "second"].map(|name| {
+        let run = format!("[sh, -c, echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS > {name}]");
+        format!("  {name}: {{ type: test, run: {run}, reads: [], parallel: true }}\n")
+    });
+    checks(&s, &both.concat());
+    s.machine("cpu=8");
     let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
     assert_eq!(code(&out), 0, "{doc}");
     for target in doc["targets"].as_array().unwrap() {
@@ -252,16 +208,13 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS > {name}"
 #[test]
 fn a_lone_unset_command_can_use_its_full_project_cap() {
     let s = crate::queue::sample();
-    let config = r#"
-[machine]
-cpu = "2"
-
-[target.t]
-runner = "command"
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
-"#;
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
-    let (doc, out) = s.json(&["run", "t"]);
+    let width = "run: [sh, -c, echo $FASTGATE_LEASE_THREADS > width]";
+    checks(
+        &s,
+        &format!("  unit: {{ type: test, {width}, reads: [] }}\n"),
+    );
+    s.machine("cpu=2");
+    let (doc, out) = s.json(&["run", "api.unit"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(
         std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
@@ -272,24 +225,16 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
 #[test]
 fn one_queue_lease_covers_build_and_test() {
     let s = crate::queue::sample();
-    let config = r#"
-[machine]
-cpu = "2"
-
-[step.build]
-command = ["sh", "-ec", 'printf "build-lease:%s\nbuild-lease:%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS"']
-
-[target.t]
-runner = "command"
-command = ["sh", "lease-proof", "test-lease"]
-needs = ["build"]
-
-[target.peer]
-runner = "command"
-command = ["sh", "lease-proof", "peer-lease"]
-needs = ["build"]
+    let build = r#"run: [sh, -ec, 'printf "build-lease:%s\nbuild-lease:%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS"']
 "#;
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
+    let api = "\
+paths: ['**']
+custom:
+  unit: { type: test, run: [sh, lease-proof, test-lease], reads: [], recipes: [build] }
+  peer: { type: test, run: [sh, lease-proof, peer-lease], reads: [], recipes: [build] }
+";
+    s.config(&[("recipes/build.yaml", build), ("boundaries/api.yaml", api)]);
+    s.machine("cpu=2");
     std::fs::write(
         s.dir.path().join("lease-proof"),
         r#"set -eu
@@ -340,28 +285,33 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
 #[test]
 fn serial_commands_see_their_own_width_when_they_share_a_wider_lease() {
     let s = crate::queue::sample();
-    let config = r#"
-[machine]
-cpu = "4"
-
-[step.build]
-outputs = ["built"]
-command = ["sh", "-ec", 'touch built; echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS"']
-
-[target.small]
-runner = "command"
-parallel = false
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > small-width"]
-env.CARGO_BUILD_JOBS = "7"
-needs = ["build"]
-
-[target.wide]
-runner = "command"
-parallel = true
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > wide-width"]
-needs = ["build"]
-"#;
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
+    s.write(
+        "widths.sh",
+        "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS \
+         $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS\n",
+    );
+    let build =
+        "run: [sh, -ec, 'touch built; echo \"build-width:$(sh widths.sh)\"']\nwrites: [built]\n";
+    let api = "\
+paths: ['**']
+custom:
+  small:
+    type: test
+    run: [sh, -c, sh widths.sh > small-width]
+    reads: []
+    env: { CARGO_BUILD_JOBS: '7' }
+    recipes: [build]
+    parallel: false
+  wide:
+    type: test
+    run: [sh, -c, sh widths.sh > wide-width]
+    reads: []
+    recipes: [build]
+    after: [api.small]
+    parallel: true
+";
+    s.config(&[("recipes/build.yaml", build), ("boundaries/api.yaml", api)]);
+    s.machine("cpu=4");
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 0, "{doc}");
     let build_log = doc["steps"][0]["log"].as_str().expect("build log");
@@ -386,18 +336,21 @@ needs = ["build"]
 #[test]
 fn a_nested_command_checks_its_width_and_uses_the_verified_enclosing_environment() {
     let s = crate::queue::sample();
-    let config = r#"
-[target.t]
-runner = "command"
-parallel = true
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > width"]
-"#;
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
+    s.write(
+        "widths.sh",
+        "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS \
+         $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > width\n",
+    );
+    // Without `reads` it runs each time.
+    checks(
+        &s,
+        "  unit: { type: test, run: [sh, widths.sh], parallel: true }\n",
+    );
     let inner = |held: &str| {
         let out = s.run(&[
             "queue", "exec", "--threads", held, "--memory", "256MiB", "--",
             "sh", "-c",
-            "FASTGATE_LEASE_THREADS=91 CARGO_BUILD_JOBS=92 RUST_TEST_THREADS=94 CMAKE_BUILD_PARALLEL_LEVEL=95 CTEST_PARALLEL_LEVEL=96 PYTEST_XDIST_AUTO_NUM_WORKERS=97 exec \"$1\" run t --json > \"inner-$2.json\"",
+            "FASTGATE_LEASE_THREADS=91 CARGO_BUILD_JOBS=92 RUST_TEST_THREADS=94 CMAKE_BUILD_PARALLEL_LEVEL=95 CTEST_PARALLEL_LEVEL=96 PYTEST_XDIST_AUTO_NUM_WORKERS=97 exec \"$1\" run api.unit --json > \"inner-$2.json\"",
             "sh", env!("CARGO_BIN_EXE_fastgate"), held,
         ]);
         let receipt =
@@ -422,25 +375,13 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TES
 #[test]
 fn a_refused_runner_has_no_build_or_test_and_exits_3() {
     let s = Sample::new();
-    let home = s.home.path().join("fastgate");
-    std::fs::write(
-        home.join("fastgate.toml"),
-        format!("{}cpu = '999999'\n", common::fixture::DISK_RESERVE),
-    )
-    .expect("reserve");
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        r#"
-[step.build]
-command = ["touch", "built"]
-
-[target.t]
-runner = "command"
-command = ["touch", "tested"]
-needs = ["build"]
-"#,
-    )
-    .expect("config");
+    let unit = "type: test, run: [touch, tested], reads: [], recipes: [build]";
+    let api = format!("paths: ['**']\ncustom: {{ unit: {{ {unit} }} }}\n");
+    s.config(&[
+        ("recipes/build.yaml", "run: [touch, built]\n"),
+        ("boundaries/api.yaml", &api),
+    ]);
+    crate::queue::set_home(&s, "reserve: { disk-floor: 0KiB, cpu: '999999' }\n");
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(doc["ok"], false);
@@ -459,14 +400,16 @@ needs = ["build"]
 #[test]
 fn a_failing_case_exits_1_with_its_cause_and_a_rerun() {
     let s = Sample::new();
-    let config = with_targets(&s);
-    let (doc, out) = s.json(&["run", "--config", &config]);
+    checks(&s, OK_AND_BAD);
+    let config = s.dir.path().join(".fastgate/fastgate.yaml");
+    let config = config.to_str().expect("UTF-8");
+    let (doc, out) = s.json(&["run", "--config", config]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
     let failures = doc["failures"].as_array().expect("failures");
     assert_eq!(failures.len(), 1, "{doc}");
-    assert_eq!(failures[0]["case"], "bad");
+    assert_eq!(failures[0]["case"], "api.bad");
     // The rerun reads the same project file, and a command target reruns whole.
-    let rerun = format!("fastgate run --config {config} bad");
+    let rerun = format!("fastgate run --config {config} api.bad");
     assert_eq!(failures[0]["rerun"], rerun.as_str());
     let words: Vec<&str> = rerun.split(' ').skip(1).collect();
     let again = s.run(&words);
@@ -487,26 +430,27 @@ fn a_failing_case_exits_1_with_its_cause_and_a_rerun() {
 
 #[test]
 fn nothing_changed_exits_3_and_an_unknown_target_exits_2() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let (doc, out) = s.json(&["run", "--changed", "main"]);
     assert_eq!(code(&out), 3);
     assert_eq!(doc["diagnostics"][0]["code"], "FG6026");
     assert_eq!(doc["queue"], "none", "a run of no target asks no queue");
-    let (doc, out) = s.json(&["run", "tt"]);
+    let (doc, out) = s.json(&["run", "api.units"]);
     assert_eq!(code(&out), 2);
     assert_eq!(doc["diagnostics"][0]["code"], "FG6029");
 }
 
 #[test]
 fn a_filter_must_match_a_command_targets_name() {
-    let s = Sample::new();
-    let out = s.run(&["run", "t", "--filter", "nope"]);
+    let s = Sample::of_the_examples();
+    let out = s.run(&["run", "api.unit", "--filter", "nope"]);
     assert_eq!(code(&out), 2);
 }
 
 #[test]
 fn plan_and_times_create_no_home() {
     let s = Sample::without_home();
+    checks(&s, UNIT);
     for args in [&["plan"][..], &["times"]] {
         let out = s.run(args);
         assert_eq!(code(&out), 0, "{args:?}");
@@ -520,7 +464,6 @@ fn plan_and_times_create_no_home() {
 #[test]
 fn a_piped_run_shows_no_secret_and_no_colour() {
     let s = Sample::new();
-    let path = s.dir.path().join("secret.toml");
     let junit = "<testsuites><testsuite name=\"s\"><testcase classname=\"s\" name=\"leaks\" time=\"0.01\">\
                  <failure message=\"token $API_TOKEN\">token $API_TOKEN</failure>\
                  <system-out>token $API_TOKEN</system-out></testcase>\
@@ -529,16 +472,11 @@ fn a_piped_run_shows_no_secret_and_no_colour() {
         "echo token $API_TOKEN; printf '%s' \"{}\" > \"$FASTGATE_JUNIT\"; exit 1",
         junit.replace('"', "\\\"")
     );
-    let text = format!(
-        "[target.leak]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {}]\njunit = true\nbudget = \"30s\"\n",
-        toml_string(&script)
-    );
-    crate::common::write_project(&path, text).expect("write");
+    s.write("leak.sh", &script);
+    let leak = "type: test, run: [sh, leak.sh], reads: [], report: junit, case-limit: 30s";
+    checks(&s, &format!("  leak: {{ {leak} }}\n"));
     let secret = "s3cr3t-value-123";
-    let out = s.run_env(
-        &["run", "--config", path.to_str().expect("UTF-8")],
-        &[("API_TOKEN", secret)],
-    );
+    let out = s.run_env(&["run"], &[("API_TOKEN", secret)]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
     let all = format!("{}{}", stdout(&out), common::stderr(&out));
     assert!(
@@ -562,7 +500,7 @@ fn a_piped_run_shows_no_secret_and_no_colour() {
             file.display()
         );
     }
-    let (times, _) = s.json(&["times", "leak"]);
+    let (times, _) = s.json(&["times", "api.leak"]);
     assert!(
         !times.to_string().contains(secret),
         "the history holds the secret: {times}"
@@ -581,10 +519,6 @@ fn a_piped_run_shows_no_secret_and_no_colour() {
     }
 }
 
-fn toml_string(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
 fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -600,8 +534,8 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 #[test]
 fn a_run_with_the_guard_off_says_so() {
-    let s = Sample::new();
-    let out = s.run_env(&["run", "t", "--json"], &[("FASTGATE_GUARD", "off")]);
+    let s = Sample::of_the_examples();
+    let out = s.run_env(&["run", "api.unit", "--json"], &[("FASTGATE_GUARD", "off")]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let doc: Value = serde_json::from_str(&stdout(&out)).expect("JSON");
     assert_eq!(doc["targets"][0]["peak_scope"], "none");
@@ -610,14 +544,14 @@ fn a_run_with_the_guard_off_says_so() {
         "a run with the guard off warns: {doc}"
     );
 
-    let out = s.run_env(&["run", "t"], &[("FASTGATE_GUARD", "maybe")]);
+    let out = s.run_env(&["run", "api.unit"], &[("FASTGATE_GUARD", "maybe")]);
     assert_eq!(code(&out), 2, "{}", stdout(&out));
 }
 
 #[test]
 fn a_target_named_twice_runs_once_and_its_run_is_recorded() {
-    let s = Sample::command_without_repo();
-    let (doc, out) = s.json(&["run", "t", "t"]);
+    let s = without_repo(UNIT);
+    let (doc, out) = s.json(&["run", "api.unit", "api.unit"]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert_eq!(doc["targets"].as_array().map(Vec::len), Some(1), "{doc}");
     assert!(
@@ -631,14 +565,10 @@ fn a_target_named_twice_runs_once_and_its_run_is_recorded() {
 #[test]
 fn several_filters_run_the_cases_of_each_and_a_text_no_target_takes_is_an_error() {
     let s = Sample::new();
-    let path = s.dir.path().join("three.toml");
-    let text = "[target.alpha]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
-                [target.beta]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
-                [target.gamma]\nrunner = \"command\"\ncommand = [\"true\"]\n";
-    crate::common::write_project(&path, text).expect("write");
-    let config = path.to_str().expect("UTF-8");
+    let three = ["alpha", "beta", "gamma"].map(|name| UNIT.replace("unit", name));
+    checks(&s, &three.concat());
     let run = |texts: &[&str]| {
-        let mut args = vec!["run", "--config", config];
+        let mut args = vec!["run"];
         texts
             .iter()
             .for_each(|text| args.extend(["--filter", text]));
@@ -676,10 +606,10 @@ fn several_filters_run_the_cases_of_each_and_a_text_no_target_takes_is_an_error(
 #[test]
 fn a_variable_that_is_not_utf8_does_not_stop_the_run() {
     use std::os::unix::ffi::OsStrExt;
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let out = s
         .command()
-        .args(["run", "t"])
+        .args(["run", "api.unit"])
         .env(
             "ODD_TOKEN",
             std::ffi::OsStr::from_bytes(b"\xff\xfe-not-text"),
@@ -692,13 +622,11 @@ fn a_variable_that_is_not_utf8_does_not_stop_the_run() {
 #[test]
 fn a_full_run_that_selects_no_target_is_never_a_pass() {
     let s = Sample::new();
-    let path = s.dir.path().join("none.toml");
-    crate::common::write_project(
-        &path,
-        "[target.o]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"opt-in\"\n",
-    )
-    .expect("write");
-    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
+    checks(
+        &s,
+        "  unit: { type: test, run: ['true'], reads: [], when: asked }\n",
+    );
+    let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc["diagnostics"].to_string().contains("FG4020"), "{doc}");
 }
@@ -724,15 +652,16 @@ fn a_targets_settings_never_reach_the_guards_own_programs() {
         );
     }
     let path = format!("{}:/usr/bin:/bin", bin.display());
-    let config = s.dir.path().join("planted.toml");
-    crate::common::write_project(
-        &config,
-        format!(
-            "[target.p]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"[ \\\"$PATH\\\" = '{path}' ] && [ \\\"$MARK\\\" = 'a b' ]\"]\nenv = {{ PATH = \"{path}\", MARK = \"a b\" }}\n"
-        ),
-    )
-    .expect("write");
-    let (doc, out) = s.json(&["run", "--config", config.to_str().expect("UTF-8")]);
+    s.write(
+        "settings.sh",
+        &format!("[ \"$PATH\" = '{path}' ] && [ \"$MARK\" = 'a b' ]\n"),
+    );
+    let env = format!("env: {{ PATH: '{path}', MARK: a b }}");
+    checks(
+        &s,
+        &format!("  unit: {{ type: test, run: [sh, settings.sh], reads: [], {env} }}\n"),
+    );
+    let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 0, "the command still gets its settings: {doc}");
     assert_eq!(doc["targets"][0]["peak_scope"], "cgroup slice", "{doc}");
     assert!(
@@ -749,17 +678,15 @@ fn target_variables_with_guard_local_names_do_not_change_the_command() {
     }
     let s = Sample::new();
     let marker = s.dir.path().join("workload-ran");
-    let file = s.dir.path().join("fastgate.toml");
-    crate::common::write_project(
-        file,
-        format!(
-            "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \
-             \"test \\\"$n\\\" = 0 && test \\\"$x\\\" = ready && touch '{}'\"]\n\
-             [target.t.env]\nn = \"0\"\nx = \"ready\"\n",
-            marker.display()
-        ),
-    )
-    .expect("config");
+    checks(
+        &s,
+        r#"  unit:
+    type: test
+    run: [sh, -c, 'test "$n" = 0 && test "$x" = ready && touch workload-ran']
+    reads: []
+    env: { 'n': '0', 'x': ready }
+"#,
+    );
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert!(marker.exists(), "the work actually ran");
@@ -771,19 +698,16 @@ fn guard_options_cannot_be_taken_from_the_configured_executable() {
         return;
     }
     let s = Sample::new();
-    let config = s.dir.path().join("fastgate.toml");
-    crate::common::write_project(
-        &config,
-        "[target.t]\nrunner = \"command\"\ncommand = [\"-c\", \"true\"]\n",
-    )
-    .expect("config");
+    checks(
+        &s,
+        "  unit: { type: test, run: ['-c', 'true'], reads: [] }\n",
+    );
     let (doc, out) = s.json(&["run"]);
     assert_ne!(code(&out), 0, "{doc}");
-    crate::common::write_project(
-        &config,
-        "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n[target.t.env]\nUID = \"1234\"\n",
-    )
-    .expect("config");
+    checks(
+        &s,
+        "  unit: { type: test, run: ['true'], reads: [], env: { UID: '1234' } }\n",
+    );
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 3, "{doc}");
 }
@@ -791,14 +715,16 @@ fn guard_options_cannot_be_taken_from_the_configured_executable() {
 #[test]
 fn short_marked_secrets_and_argument_url_passwords_stay_out_of_logs() {
     let s = Sample::new();
-    let settings = r#"
-[target.t]
-runner = "command"
-command = ["sh", "-c", "printf '%s\\n' \"$SHORT_SECRET\" \"$1\"; cat bare-output.txt", "probe", "https://user:argPass9@host"]
-wrap = ["sh", "-c", "printf '%s\\n' \"$1\"; shift; exec \"$@\"", "wrap", "https://user:wrapPass8@host"]
-env = { SHORT_SECRET = "qZ" }
-"#;
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), settings).expect("config");
+    checks(
+        &s,
+        r#"  unit:
+    type: test
+    run: [sh, -c, "printf '%s\\n' \"$SHORT_SECRET\" \"$1\"; cat bare-output.txt", probe, "https://user:argPass9@host"]
+    wrap: [sh, -c, "printf '%s\\n' \"$1\"; shift; exec \"$@\"", wrap, "https://user:wrapPass8@host"]
+    reads: []
+    env: { SHORT_SECRET: qZ }
+"#,
+    );
     // Without its URL, a password is known only from the command line.
     s.write("bare-output.txt", "argPass9\nwrapPass8\n");
     let (doc, out) = s.json(&["run"]);
@@ -815,18 +741,16 @@ env = { SHORT_SECRET = "qZ" }
 #[test]
 fn a_runner_that_exceeds_its_scratch_cap_is_retired_and_cleaned() {
     let s = Sample::new();
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        r#"
-[machine]
-memory = "64MiB"
-[target.t]
-runner = "command"
-junit = true
-command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 status=none; sleep 5']
+    checks(
+        &s,
+        r#"  unit:
+    type: test
+    run: [sh, -c, 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 status=none; sleep 5']
+    reads: []
+    report: junit
 "#,
-    )
-    .expect("config");
+    );
+    s.machine("memory=64MiB");
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(
@@ -851,13 +775,13 @@ command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 statu
 
 #[test]
 fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let plan = serde_json::json!({
         "worker": "target",
         "plan": {
             "job": {
-                "selection": ["t"],
-                "target": "t",
+                "selection": ["api.unit"],
+                "target": "api.unit",
                 "registration": {"run": "not-a-grant", "seq": 1},
                 "coordinator": {
                     "run": "not-a-grant",
@@ -877,7 +801,7 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
     s.write("plan.json", &plan);
     let file = s.dir.path().join("plan.json");
     let file = file.to_str().unwrap();
-    let out = s.run_env(&["__run", file, "run", "t", "--json"], &[]);
+    let out = s.run_env(&["__run", file, "run", "api.unit", "--json"], &[]);
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["document"]["ok"], false);
@@ -890,17 +814,16 @@ fn a_direct_target_holds_one_lease_through_its_result() {
     let s = Sample::new();
     let root = s.runtime().join("fastgate/queue");
     let live = root.join("v5/leases");
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        r#"
-[target.t]
-runner = "command"
-command = ["sh", "-c", 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
+    checks(
+        &s,
+        r#"  unit:
+    type: test
+    run: [sh, -c, 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
+    reads: []
 "#,
-    )
-    .unwrap();
+    );
     let out = s.run_env(
-        &["run", "t", "--json"],
+        &["run", "api.unit", "--json"],
         &[("LEDGER", live.to_str().unwrap())],
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
@@ -922,26 +845,19 @@ fn independent_targets_share_one_charged_lease_and_combine_their_results() {
 
     let s = Sample::new();
     let root = s.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        r#"
-[machine]
-cpu = "2"
-
-[target.first]
-runner = "command"
-command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > first-lease; until test -f release; do sleep .02; done']
-
-[target.second]
-runner = "command"
-command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > second-lease; until test -f release; do sleep .02; done']
-"#,
-    )
-    .unwrap();
+    s.write(
+        "lease.sh",
+        "printf '%s' \"$FASTGATE_LEASE\" > $1-lease; until test -f release; do sleep .02; done\n",
+    );
+    let both = ["first", "second"].map(|name| {
+        format!("  {name}: {{ type: test, run: [sh, lease.sh, {name}], reads: [] }}\n")
+    });
+    checks(&s, &both.concat());
+    s.machine("cpu=2");
     let mut child = s
         .command()
         .env(crate::common::LIGHT_JOBS.0, crate::common::LIGHT_JOBS.1)
-        .args(["run", "first", "second", "--json"])
+        .args(["run", "api.first", "api.second", "--json"])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -962,8 +878,8 @@ command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > second-lease; until test
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
 
     assert_eq!(code(&out), 0, "{}", stdout(&out));
-    assert_eq!(doc["targets"][0]["name"], "first");
-    assert_eq!(doc["targets"][1]["name"], "second");
+    assert_eq!(doc["targets"][0]["name"], "api.first");
+    assert_eq!(doc["targets"][1]["name"], "api.second");
     assert_eq!(doc["cases"]["passed"], 2);
     let first = std::fs::read_to_string(s.dir.path().join("first-lease")).unwrap();
     let second = std::fs::read_to_string(s.dir.path().join("second-lease")).unwrap();
@@ -983,52 +899,48 @@ command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > second-lease; until test
 
 #[test]
 fn independent_leaves_refuse_a_changed_command_under_the_same_names() {
-    changed_recipe(
-        "[target.second]\nrunner = \"command\"\ncommand = [\"touch\", \"ran-changed\"]\n",
-    );
+    let api = first_and("run: [touch, ran-changed]", "");
+    changed_while_it_runs(&[("boundaries/api.yaml", &api)]);
 }
 
 #[test]
-fn independent_leaves_refuse_a_new_shared_prepare_under_the_same_names() {
-    changed_recipe(
-        r#"
-[step.seed]
-command = ["touch", "ran-changed"]
-
-[target.second]
-runner = "command"
-needs = ["seed"]
-command = ["true"]
-"#,
-    );
+fn independent_leaves_refuse_a_new_recipe_under_the_same_names() {
+    let api = first_and("run: ['true']", "recipes: [seed], ");
+    changed_while_it_runs(&[
+        ("recipes/seed.yaml", "run: [touch, ran-changed]\n"),
+        ("boundaries/api.yaml", &api),
+    ]);
 }
 
-fn changed_recipe(replacement: &str) {
+/// The boundary of a check that waits for a file, and the check `second`. `more` are options for
+/// both.
+fn first_and(second: &str, more: &str) -> String {
+    let script = "touch first-started; until test -e continue; do sleep 0.01; done";
+    let options = format!("{more}type: test, reads: []");
+    format!(
+        "\
+paths: ['**']
+custom:
+  first: {{ {options}, limit: 30s, run: [sh, -c, {script}] }}
+  second: {{ {options}, {second} }}
+"
+    )
+}
+
+/// Puts `changed` in the place of the config while the first of two checks runs.
+fn changed_while_it_runs(changed: &[(&str, &str)]) {
     use std::process::Stdio;
     use std::time::Duration;
 
-    let s = Sample::new();
+    let api = first_and("run: ['false']", "");
+    let s = Sample::with_config(&[("boundaries/api.yaml", &api)]);
+    s.machine("cpu=1");
     let root = s.dir.path();
-    let config = root.join("fastgate.toml");
-    let first = r#"
-[machine]
-cpu = "1"
-
-[target.first]
-runner = "command"
-timeout = "30s"
-command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.01; done']
-"#;
-    crate::common::write_project(
-        &config,
-        format!("{first}\n[target.second]\nrunner = \"command\"\ncommand = [\"false\"]\n"),
-    )
-    .unwrap();
     let mut child = s
         .command()
         // Keep the threads of the machine as the barrier between these leaves.
         .env("FG_TEST_COLD_MEMORY_MIB", "512")
-        .args(["run", "first", "second", "--json"])
+        .args(["run", "api.first", "api.second", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1043,12 +955,7 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
     until_beside(&mut child, "the first leaf reached its barrier", || {
         root.join("first-started").exists()
     });
-    let first = if replacement.contains("[step.seed]") {
-        first.replace("runner = ", "needs = [\"seed\"]\nrunner = ")
-    } else {
-        first.to_owned()
-    };
-    crate::common::write_project(&config, format!("{first}\n{replacement}")).unwrap();
+    s.config(changed);
     std::fs::write(root.join("continue"), "").unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
@@ -1060,12 +967,12 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
 fn assert_changed_recipe_report(report: &Value) {
     assert_eq!(report["ok"], false);
     assert_eq!(report["targets"].as_array().unwrap().len(), 2, "{report}");
-    assert_eq!(report["targets"][0]["name"], "first");
+    assert_eq!(report["targets"][0]["name"], "api.first");
     assert_eq!(report["targets"][0]["status"], "passed", "{report}");
-    assert_eq!(report["targets"][1]["name"], "second");
+    assert_eq!(report["targets"][1]["name"], "api.second");
     assert_eq!(report["targets"][1]["state"], "unjudged");
     assert!(report["targets"][1]["cases"].is_null());
-    assert_eq!(report["next"][0], "fastgate run second");
+    assert_eq!(report["next"][0], "fastgate run api.second");
 }
 
 #[test]
@@ -1077,19 +984,13 @@ fn interrupting_a_queued_leaf_stops_it_while_the_holder_stays() {
     let s = crate::queue::sample();
     let full = crate::queue::fill(&s);
     let root = s.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        r#"
-[target.t]
-runner = "command"
-command = ["touch", "leaf-ran"]
-timeout = "30s"
-"#,
-    )
-    .unwrap();
+    checks(
+        &s,
+        "  unit: { type: test, run: [touch, leaf-ran], reads: [], limit: 30s }\n",
+    );
     let mut queued = s
         .command()
-        .args(["run", "t", "--json"])
+        .args(["run", "api.unit", "--json"])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -1133,13 +1034,11 @@ timeout = "30s"
 #[test]
 fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
     let s = crate::queue::sample();
-    let config = ["first", "second"]
-        .map(|name| {
-            format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\nparallel = true\n")
-        })
-        .concat();
-    let config = format!("[machine]\ncpu = '1'\n{config}");
-    common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+    let both = ["first", "second"].map(|name| {
+        format!("  {name}: {{ type: test, run: ['true'], reads: [], parallel: true }}\n")
+    });
+    checks(&s, &both.concat());
+    s.machine("cpu=1");
     let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
     assert_eq!(code(&out), 0, "{doc}");
     common::conforms(&s, &["run"], &doc);
@@ -1175,25 +1074,27 @@ fn a_narrow_tail_returns_unused_threads_once_the_wide_build_retires() {
         &[("one", "[lib]\ndoctest=false\n", "#[test] fn works() {}")],
     );
     common::cargo::generate_lockfile(s.dir.path());
-    let config = format!(
-        r#"
-[machine]
-cpu = "8"
-
-[target.first]
-runner = "rust"
-manifest = "Cargo.toml"
-packages = ["one"]
-parallel = true
-
-[target.tail]
-runner = "command"
-command = ["sh", "-c", 'for i in $(seq 600); do grep -q "\"remaining_threads\":1[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > charge', "sh", {}]
-parallel = false
-"#,
-        toml_string(store.root().join("leases").to_str().unwrap())
+    let leases = store.root().join("leases");
+    let api = format!(
+        "\
+language: rust
+paths: ['**']
+lint: false
+format: false
+typecheck: false
+test: {{ first: {{ packages: [one], parallel: true }} }}
+custom:
+  tail: {{ type: test, run: [sh, tail.sh, {leases:?}], reads: [], parallel: false }}
+"
     );
-    common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+    s.config(&[("boundaries/api.yaml", &api)]);
+    s.machine("cpu=8");
+    s.write(
+        "tail.sh",
+        r#"for i in $(seq 600); do grep -q '"remaining_threads":1[,}]' "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done
+cat "$1/$FASTGATE_LEASE.run" > charge
+"#,
+    );
     let out = s
         .kept_command()
         .envs([common::FIXED_QUEUE])
@@ -1208,7 +1109,7 @@ parallel = false
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
 }
 
-/// Once the shared step and the target beside it have both ended, in either order, the run
+/// Once the shared recipe and the target beside it have both ended, in either order, the run
 /// charges only for the two one-thread targets that need the step. On eight threads the step holds
 /// four and the target beside it the other four. Each order waits on the other's marks: the step
 /// ends once the run settled the target, which waits until the step read the charge, or the target once
@@ -1220,7 +1121,7 @@ fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
         let s = crate::queue::sample();
         std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
         let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
-        let leases = toml_string(store.root().join("leases").to_str().unwrap());
+        let leases = store.root().join("leases");
         // The step that ends last waits until the run's charge, as the step first saw it, narrowed
         // once the target beside it settled. The target waits until the step has read the charge,
         // because a step that starts after the target settled would wait for a change that never
@@ -1232,40 +1133,35 @@ fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
             )
         } else {
             (
-                r#"r() { grep -o "\"remaining_threads\":[0-9]*" "$1/$FASTGATE_LEASE.run"; }; first=$(r "$1"); touch step.read; until [ -e beside.done ] && [ "$(r "$1")" != "$first" ]; do sleep 0.02; done"#,
+                r#"r() { grep -o '"remaining_threads":[0-9]*' "$1/$FASTGATE_LEASE.run"; }; first=$(r "$1"); touch step.read; until [ -e beside.done ] && [ "$(r "$1")" != "$first" ]; do sleep 0.02; done"#,
                 "until [ -e step.read ]; do sleep 0.02; done",
             )
         };
+        s.write("step.sh", &format!("{step}\n"));
+        s.write("beside.sh", &format!("{beside}; touch beside.done\n"));
         // A consumer that ends returns its thread, so each one stays until the other has read.
-        let consumer = |name: &str, other: &str| {
-            format!(
-                r#"
-[target.{name}]
-runner = "command"
-needs = ["prep"]
-parallel = false
-command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge; touch {name}.read; until [ -e {other}.read ]; do sleep 0.02; done', "sh", {leases}]
-"#
-            )
-        };
-        let config = format!(
-            r#"[machine]
-cpu = "8"
-
-[step.prep]
-timeout = "60s"
-command = ["sh", "-c", '{step}', "sh", {leases}]
-
-[target.beside]
-runner = "command"
-parallel = true
-timeout = "60s"
-command = ["sh", "-c", '{beside}; touch beside.done']
-{}{}"#,
-            consumer("a", "b"),
-            consumer("b", "a")
+        s.write(
+            "consumer.sh",
+            r#"touch $2.started
+until [ -e beside.done ]; do sleep 0.02; done
+for i in $(seq 600); do grep -q '"remaining_threads":2[,}]' "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done
+cat "$1/$FASTGATE_LEASE.run" > $2.charge
+touch $2.read
+until [ -e $3.read ]; do sleep 0.02; done
+"#,
         );
-        common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+        let api = format!(
+            "\
+paths: ['**']
+custom:
+  a: {{ type: test, run: [sh, consumer.sh, {leases:?}, a, b], reads: [], recipes: [prep], parallel: false }}
+  b: {{ type: test, run: [sh, consumer.sh, {leases:?}, b, a], reads: [], recipes: [prep], parallel: false }}
+  beside: {{ type: test, run: [sh, beside.sh], reads: [], parallel: true, limit: 60s }}
+"
+        );
+        let prep = format!("run: [sh, step.sh, {leases:?}]\nlimit: 60s\n");
+        s.config(&[("recipes/prep.yaml", &prep), ("boundaries/api.yaml", &api)]);
+        s.machine("cpu=8");
         let out = s
             .kept_command()
             .envs([common::FIXED_QUEUE])

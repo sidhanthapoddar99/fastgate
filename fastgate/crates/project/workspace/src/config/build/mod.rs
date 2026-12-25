@@ -4,8 +4,8 @@
 mod after;
 pub mod amount;
 pub mod check;
-mod circle;
 pub(in crate::config) mod checks;
+mod circle;
 pub(in crate::config) mod database;
 pub mod duration;
 pub mod gate;
@@ -13,7 +13,7 @@ pub mod graph;
 pub mod join;
 mod names;
 mod paths;
-pub use paths::{ExternalInput, ROOT_WORD};
+pub use paths::ROOT_WORD;
 pub mod read;
 pub mod recipes;
 pub mod reserve;

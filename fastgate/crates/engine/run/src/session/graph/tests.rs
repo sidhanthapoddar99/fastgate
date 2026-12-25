@@ -1,52 +1,28 @@
 use super::*;
 use crate::CaseId;
-use fastgate_workspace::config::{Config, Find, LoadOptions};
+use fastgate_workspace::config::{Config, Find, LoadOptions, test_project};
 
-const PROJECT: &str = r#"
-[boundary.suite]
-paths = ['**']
-[step.prepare]
-command = ['true']
-[step.local]
-command = ['true']
-[target.assemble]
-boundary = 'suite'
-runner = 'parts'
-parts = ['first', 'second']
-needs = ['prepare']
-[target.first]
-boundary = 'suite'
-runner = 'command'
-selection = 'opt-in'
-command = ['true']
-needs = ['local']
-[target.second]
-boundary = 'suite'
-runner = 'command'
-selection = 'opt-in'
-command = ['true']
-[target.consumer]
-boundary = 'suite'
-runner = 'command'
-command = ['true']
-needs = ['prepare']
-[target.peer]
-boundary = 'suite'
-runner = 'command'
-command = ['true']
-"#;
+/// `assemble` is a group over two projects, which runs as one part for each of them.
+const SUITE: &str = "language: go
+root: [first, second]
+paths: ['**']
+test: { assemble: {} }
+custom:
+  consumer: { type: test, run: ['true'] }
+  peer: { type: test, run: ['true'] }
+";
 
 fn project() -> (Config, [String; 3]) {
-    project_of(PROJECT)
+    project_of(SUITE)
 }
 
+/// The project whose one boundary `suite` is `text`, and the three checks that a run asks for.
 fn project_of(text: &str) -> (Config, [String; 3]) {
     let dir = tempfile::tempdir().unwrap();
-    fastgate_workspace::config::migrate::write_test_project(dir.path().join("fastgate.toml"), text)
-        .unwrap();
+    test_project::write(dir.path(), &[("boundaries/suite.yaml", text)]);
     let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
     let loaded = fastgate_workspace::config::load(&options).expect("the fixture config is valid");
-    let chosen = ["assemble", "consumer", "peer"].map(str::to_owned);
+    let chosen = ["assemble", "consumer", "peer"].map(|name| format!("suite.{name}"));
     (loaded.config, chosen)
 }
 
@@ -56,13 +32,13 @@ fn graph(filter: Option<&Filter>, fail_fast: bool) -> Graph<u32> {
 }
 
 fn target(name: &str) -> JobId {
-    JobId::Target(name.into())
+    JobId::Target(format!("suite.{name}"))
 }
 
 fn part(name: &str) -> JobId {
     JobId::Part {
-        parent: "assemble".into(),
-        name: name.into(),
+        parent: "suite.assemble".into(),
+        name: format!("suite.assemble-{name}"),
     }
 }
 
@@ -116,17 +92,14 @@ fn every_job_publishes_once_before_any_grant_and_only_where_it_is_eligible() {
 }
 
 #[test]
-fn an_exact_part_filter_never_selects_the_other_parts_private_step() {
-    let filter = Filter::Case(CaseId("second::example".into()));
+fn an_exact_part_filter_never_selects_the_other_part() {
+    let filter = Filter::Case(CaseId("suite.assemble-second::example".into()));
     let mut graph = graph(Some(&filter), true);
     let mut queue = Queue::default();
     queue.publish(&mut graph);
     let left = [part("second"), target("consumer"), target("peer")];
     assert_eq!(queue.submitted, left);
     assert_eq!(graph.state(&part("first")), None);
-    let (config, chosen) = project();
-    assert_eq!(steps(&config.graph, &chosen, Some(&filter)), ["prepare"]);
-    assert_eq!(steps(&config.graph, &chosen, None), ["local", "prepare"]);
 }
 
 #[test]
@@ -377,31 +350,13 @@ fn shared_preparation_blocks_only_consumers_even_with_fail_fast() {
 }
 
 #[test]
-fn shared_preparation_excludes_reused_jobs_and_preserves_step_order() {
-    let (config, targets) = project();
-    let mut graph = graph(None, true);
-    let common = |g: &Graph<u32>| g.common_recipe(&config.graph, &targets, None);
-    assert!(
-        common(&graph).is_none(),
-        "the first part also needs a local step"
-    );
-    graph.reuse(&part("first")).unwrap();
-    assert_eq!(common(&graph).unwrap(), &["prepare"]);
-    graph.reuse(&target("consumer")).unwrap();
-    assert!(
-        common(&graph).is_none(),
-        "a lone worker prepares after checking its pass"
-    );
-}
-
-#[test]
 fn measured_dispatch_publishes_longest_first_and_keeps_untimed_order() {
     let mut graph = graph(None, false);
     let mut queue = Queue::default();
     graph.longest_first(|id| {
         let seconds = match id.run_name() {
-            "consumer" => 3,
-            "peer" => 30,
+            "suite.consumer" => 3,
+            "suite.peer" => 30,
             _ => return None,
         };
         Some(std::time::Duration::from_secs(seconds))
@@ -421,10 +376,11 @@ fn measured_dispatch_publishes_longest_first_and_keeps_untimed_order() {
 #[test]
 fn a_job_waits_for_the_earlier_ones_of_its_run_until_they_end() {
     let after = |text: &str, name: &str, first: &str| {
-        let head = format!("[target.{name}]\n");
-        text.replace(&head, &format!("{head}after = ['{first}']\n"))
+        let head = format!("  {name}: {{");
+        assert!(text.contains(&head), "{text}");
+        text.replace(&head, &format!("{head} after: [{first}],"))
     };
-    let text = after(&after(PROJECT, "consumer", "peer"), "peer", "assemble");
+    let text = after(&after(SUITE, "consumer", "peer"), "peer", "assemble");
     let (config, chosen) = project_of(&text);
     let select =
         |targets: &[String]| Graph::<u32>::select(&config.graph, targets, None, false).unwrap();
@@ -432,16 +388,21 @@ fn a_job_waits_for_the_earlier_ones_of_its_run_until_they_end() {
         let names = graph.nodes().map(|id| id.run_name().to_owned());
         names.collect::<Vec<_>>()
     };
-    let turn = ["first", "second", "peer", "consumer"];
+    let turn = [
+        "suite.assemble-first",
+        "suite.assemble-second",
+        "suite.peer",
+        "suite.consumer",
+    ];
     let mut graph = select(&chosen);
     assert_eq!(order(&graph), turn);
     let targets = config.graph.in_turn(&chosen);
-    assert_eq!(targets, ["assemble", "peer", "consumer"]);
+    assert_eq!(targets, ["suite.assemble", "suite.peer", "suite.consumer"]);
     // What waits for a job counts for it, so a long one never stands before what it waits for.
     graph.longest_first(|id| {
-        let seconds = [("first", 5), ("second", 1), ("peer", 2), ("consumer", 9)];
-        let found = seconds.iter().find(|(name, _)| *name == id.run_name());
-        found.map(|(_, seconds)| Duration::from_secs(*seconds))
+        let mut seconds = turn.iter().zip([5, 1, 2, 9]);
+        let found = seconds.find(|(name, _)| **name == id.run_name());
+        found.map(|(_, seconds)| Duration::from_secs(seconds))
     });
     assert_eq!(order(&graph), turn);
     let waits = |graph: &Graph<u32>, name: &str| {
@@ -450,7 +411,7 @@ fn a_job_waits_for_the_earlier_ones_of_its_run_until_they_end() {
     };
     assert_eq!(waits(&graph, "peer"), (true, false), "nothing has started");
     let mut queue = Queue::default();
-    queue.publish_where(&mut graph, |id| id.names().0 == "assemble");
+    queue.publish_where(&mut graph, |id| id.names().0 == "suite.assemble");
     assert_eq!(waits(&graph, "peer"), (true, true), "both parts run");
     assert_eq!(waits(&graph, "consumer"), (true, false));
     queue.retired(&mut graph, &part("first"), Completion::Passed);

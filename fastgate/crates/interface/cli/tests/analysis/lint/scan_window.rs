@@ -1,7 +1,7 @@
 //! A scan window that could not start, or could not be read, gives the command no pass, whether or
 //! not a unit took an earlier unit's version answer. A refusal can suggest project ignore rules.
 
-use super::{RUFF, fixture, fs};
+use super::{LINTED, PYTHON, RUFF, fixture, fs};
 use crate::common::{Sample, code, git};
 use fastgate_base::test_wait::{HUNG, LOOK};
 use serde_json::Value;
@@ -22,17 +22,14 @@ fn an_unreadable_file() -> Sample {
     sample
 }
 
-/// [`an_unreadable_file`] with a second Ruff unit that starts the same launch from the same
+/// [`an_unreadable_file`] with a further run of Ruff that starts the same launch from the same
 /// folder, so it takes the first unit's version answer.
 fn two_units_and_an_unreadable_file() -> Sample {
     let sample = an_unreadable_file();
     let root = sample.dir.path();
-    let config = root.join("fastgate.toml");
-    let units = crate::common::project_text(&config).unwrap();
-    let first = units.find("[target.python]").expect("the fixture's unit");
-    let second = units[first..].replace("[target.python]", "[target.python-again]");
-    crate::common::write_project(&config, format!("{units}{second}")).unwrap();
-    git(root, &["add", "fastgate.toml", ".fastgate"]);
+    let again = "lint: { also: { again: {} } }\n";
+    sample.write(PYTHON, &format!("{LINTED}{again}"));
+    git(root, &["add", ".fastgate"]);
     git(
         root,
         &["commit", "-qm", "a second unit over the same launch"],

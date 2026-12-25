@@ -1208,14 +1208,12 @@ name = "fastgate-reuse"
 version = "0.0.0"
 dependencies = [
  "fastgate-base",
- "fastgate-diag",
  "globset",
  "pulldown-cmark",
  "rustix",
  "serde",
  "sha2",
  "tempfile",
- "toml",
 ]
 
 [[package]]
@@ -1373,7 +1371,6 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
- "toml_edit",
 ]
 
 [[package]]

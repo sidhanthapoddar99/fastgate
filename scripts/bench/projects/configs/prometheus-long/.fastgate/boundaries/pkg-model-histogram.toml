@@ -1,9 +1,0 @@
-paths = [
-    "model/histogram/*",
-    "model/histogram/testdata/**",
-]
-uses = ["pkg-model-labels", "pkg-model-value", "pkg-util-kahansum"]
-
-[target.go-model-histogram]
-runner = "go"
-packages = ["./model/histogram"]

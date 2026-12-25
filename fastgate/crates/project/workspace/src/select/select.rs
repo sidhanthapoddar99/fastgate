@@ -12,11 +12,10 @@ use crate::boundary::Tracking;
 use crate::select::compiled::Compiled;
 use crate::select::hand::{Reasons, takes};
 use crate::select::matcher::RuleHit;
-use crate::select::model::{Model, RuleAction, RuleOrigin, Rung};
-use crate::select::plan::{
-    Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Why,
-};
+use crate::select::model::{Model, Rung};
+use crate::select::plan::{Changes, Fate, Outcome, PathTrace, Place, Plan, Reason, RuleRef, Why};
 use crate::select::reach::{Reach, default_targets, reach};
+use crate::select::rung::planned;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -92,7 +91,6 @@ fn traces(compiled: &Compiled, changes: &Changes) -> Result<Vec<PathTrace>, Vec<
         also_owned: Vec::new(),
         readers: Vec::new(),
         databases: Vec::new(),
-        shadowed: Vec::new(),
     }));
     Ok(traces)
 }
@@ -142,14 +140,13 @@ pub fn explain(compiled: &Compiled, place: &Place) -> Result<Plan, Vec<Diagnosti
     select(compiled, &changes)
 }
 
-/// One path's first explicit rule, all matching boundaries and its declared readers. A boundary's
-/// built-in list applies to the path as `tracking` says.
+/// All boundaries that hold one path, and its declared readers. The built-in list applies to the
+/// path as `tracking` says.
 pub fn trace(
     compiled: &Compiled,
     path: &str,
     tracking: Tracking,
 ) -> fastgate_diag::Result<PathTrace> {
-    let model = compiled.model();
     let readers = compiled
         .readers(path)
         .map(|(name, p)| (name.to_string(), p.clone()))
@@ -159,97 +156,49 @@ pub fn trace(
         .map(|(name, database, p)| (name.to_owned(), database.to_owned(), p.clone()))
         .collect();
     let hits = compiled.rules().hits(path);
-    let deciding = deciding(compiled, &hits, path, tracking);
-    let first = deciding.first().copied();
-    let outcome = match (first, hits.first()) {
-        (None, Some(hit)) => Fate::Ignored {
-            rule: RuleRef {
-                index: hit.rule,
-                pattern: hit.pattern.clone(),
-            },
-        },
-        _ => fate(model, first),
+    let counted = match compiled.ignores(path, tracking) {
+        true => &[][..],
+        false => &hits[..],
     };
-    let also_owned = deciding
-        .iter()
-        .skip(1)
-        .filter_map(|h| match fate(model, Some(h)) {
-            Fate::Owned { rule, owner } => Some((rule, owner)),
-            _ => None,
-        })
-        .collect();
-    let shadowed = hits
-        .iter()
-        .filter(|h| !in_boundary(model, h.rule) && !compiled.ignores(h.rule, path, tracking))
-        .filter(|h| first.is_none_or(|f| f.rule != h.rule))
-        .map(|h| RuleRef {
-            index: h.rule,
-            pattern: h.pattern.clone(),
-        })
-        .collect();
+    let mut owners = counted.iter().map(|hit| {
+        let owner = &compiled.model().rules[hit.rule].boundary;
+        (rule_ref(hit), owner.clone())
+    });
+    let fate = match (owners.next(), hits.first()) {
+        (Some((rule, owner)), _) => Fate::Owned { rule, owner },
+        (None, Some(hit)) => Fate::Ignored {
+            rule: rule_ref(hit),
+        },
+        (None, None) => Fate::Unowned,
+    };
     Ok(PathTrace {
         path: path.to_string(),
-        fate: outcome,
-        also_owned,
+        fate,
+        also_owned: owners.collect(),
         readers,
         databases,
-        shadowed,
     })
 }
 
-/// Those of `hits` that decide whose the path is: every boundary that counts it, or else the first
-/// explicit rule.
-fn deciding<'h, 'c>(
-    compiled: &Compiled,
-    hits: &'h [RuleHit<'c>],
-    path: &str,
-    tracking: Tracking,
-) -> Vec<&'h RuleHit<'c>> {
-    let active = hits
-        .iter()
-        .filter(|h| !compiled.ignores(h.rule, path, tracking));
-    let mut boundaries: Vec<_> = active
-        .clone()
-        .filter(|h| in_boundary(compiled.model(), h.rule))
-        .collect();
-    if boundaries.is_empty() {
-        boundaries.extend(active.take(1));
+fn rule_ref(hit: &RuleHit<'_>) -> RuleRef {
+    RuleRef {
+        index: hit.rule,
+        pattern: hit.pattern.clone(),
     }
-    boundaries
 }
 
-fn in_boundary(model: &Model, rule: usize) -> bool {
-    matches!(model.rules[rule].origin, RuleOrigin::Boundary { .. })
-}
-
-/// The rules that decide whose the path is, by index, as [`trace`] finds them. The key of a
+/// The rules whose boundaries count the path, by index, as [`trace`] finds them. The key of a
 /// target asks this too, so that it holds every file whose change selects the target.
 /// [`Compiled::leads`] says which rules lead to a target.
 pub fn deciding_rules(compiled: &Compiled, path: &str, tracking: Tracking) -> Vec<usize> {
     let hits = compiled.rules().hits(path);
-    let deciding = deciding(compiled, &hits, path, tracking);
-    deciding.into_iter().map(|hit| hit.rule).collect()
-}
-
-/// What the first rule that matched does with the path; no rule leaves it unowned.
-fn fate(model: &Model, first: Option<&RuleHit<'_>>) -> Fate {
-    let Some(first) = first else {
-        return Fate::Unowned;
-    };
-    let rule = RuleRef {
-        index: first.rule,
-        pattern: first.pattern.clone(),
-    };
-    match &model.rules[first.rule].action {
-        RuleAction::Ignore => Fate::Ignored { rule },
-        RuleAction::Owner(owner) => Fate::Owned {
-            rule,
-            owner: owner.clone(),
-        },
+    match hits.is_empty() || compiled.ignores(path, tracking) {
+        true => Vec::new(),
+        false => hits.into_iter().map(|hit| hit.rule).collect(),
     }
 }
 
-/// The plan that runs `all` that a run of `rung` takes, but for what another of them covers.
+/// The plan that runs `all` that a run of `rung` takes.
 fn built(
     model: &Model,
     (outcome, rung): (Outcome, Rung),
@@ -259,11 +208,9 @@ fn built(
 ) -> Plan {
     let takes = takes(model, (rung, None));
     let (picked, by_name) = all.into_iter().partition(|(name, _)| takes(name));
-    let (run, covered) = split_covered(model, picked);
     Plan {
         outcome,
-        run,
-        covered,
+        run: planned(picked),
         by_name,
         full_run: Vec::new(),
         paths,
@@ -280,7 +227,7 @@ struct Picked {
     reached: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// Steps 1, 3, 4 and 5: the test targets the paths read or reach, each with its reasons.
+/// The test targets the paths read or reach, each with its reasons.
 fn pick(model: &Model, traces: &[PathTrace]) -> Picked {
     let mut picked = Picked {
         reasons: BTreeMap::new(),
@@ -305,7 +252,7 @@ fn pick(model: &Model, traces: &[PathTrace]) -> Picked {
                 .entry(owner.as_str())
                 .or_insert_with(|| reach(model, owner));
             found.extend(owner_reasons(model, r, rule, owner, &t.path));
-            names.extend(reached_names(r).map(str::to_owned));
+            names.extend(r.names().map(str::to_owned));
         }
         for name in names {
             picked
@@ -322,15 +269,6 @@ fn pick(model: &Model, traces: &[PathTrace]) -> Picked {
     picked
 }
 
-/// Every name an owner's reach got to: followed, picked by a `selects` group, or named by one.
-fn reached_names(r: &Reach) -> impl Iterator<Item = &str> {
-    r.followed
-        .keys()
-        .chain(r.direct.keys())
-        .chain(&r.named)
-        .map(String::as_str)
-}
-
 fn test_readers<'a>(
     model: &'a Model,
     t: &'a PathTrace,
@@ -340,7 +278,7 @@ fn test_readers<'a>(
         .filter(|(name, _)| model.targets[name].rung == Rung::Test)
 }
 
-/// Step 1: each target that reads the path.
+/// Each target that reads the path.
 fn read_reasons(model: &Model, t: &PathTrace) -> Vec<(String, Reason)> {
     test_readers(model, t)
         .map(|(target, pattern)| {
@@ -353,7 +291,7 @@ fn read_reasons(model: &Model, t: &PathTrace) -> Vec<(String, Reason)> {
         .collect()
 }
 
-/// Steps 3 and 4: each target the owner reaches or a `selects` group picks, with its chain.
+/// Each target that the boundary reaches, with its chain.
 fn owner_reasons(
     model: &Model,
     r: &Reach,
@@ -361,82 +299,16 @@ fn owner_reasons(
     owner: &str,
     path: &str,
 ) -> Vec<(String, Reason)> {
-    let found = r.followed.keys().map(|n| (n, false));
-    let found = found.chain(r.direct.keys().map(|n| (n, true)));
-    found
-        .filter(|(name, _)| model.targets.contains_key(*name))
-        .map(|(name, direct)| {
-            let (rule, owner) = (rule.clone(), owner.to_string());
-            let why = if direct {
-                let via = r.direct_chain(name);
-                Why::Selects { rule, owner, via }
-            } else {
-                let via = r.chain(name);
-                Why::Owner { rule, owner, via }
+    r.names()
+        .filter(|name| model.targets.contains_key(*name))
+        .map(|name| {
+            let why = Why::Owner {
+                rule: rule.clone(),
+                owner: owner.to_string(),
+                via: r.chain(name),
             };
             let path = Some(path.to_string());
-            (name.clone(), Reason { path, why })
+            (name.to_owned(), Reason { path, why })
         })
         .collect()
-}
-
-/// Step 7: a picked target runs unless a target in its `covered-by` runs. `covered-by` has no loop,
-/// which the compiled model guarantees, so this ends.
-pub(in crate::select) fn split_covered(
-    model: &Model,
-    picked: BTreeMap<String, Vec<Reason>>,
-) -> (Vec<Planned>, Vec<Covered>) {
-    split_unless(model, picked, &|_| false)
-}
-
-/// Which of `names` need not run, because a target in their `covered-by` runs too, and which one.
-/// A name that `stays` runs whatever covers it.
-pub fn covered(
-    model: &Model,
-    names: &[String],
-    stays: &dyn Fn(&str) -> bool,
-) -> BTreeMap<String, String> {
-    let picked = names.iter().map(|name| (name.clone(), Vec::new()));
-    let (_, covered) = split_unless(model, picked.collect(), stays);
-    covered.into_iter().map(|c| (c.target.name, c.by)).collect()
-}
-
-fn split_unless(
-    model: &Model,
-    picked: BTreeMap<String, Vec<Reason>>,
-    stays: &dyn Fn(&str) -> bool,
-) -> (Vec<Planned>, Vec<Covered>) {
-    fn covering(
-        model: &Model,
-        name: &str,
-        picked: &BTreeMap<String, Vec<Reason>>,
-        stays: &dyn Fn(&str) -> bool,
-        memo: &mut HashMap<String, Option<String>>,
-    ) -> Option<String> {
-        if let Some(known) = memo.get(name) {
-            return known.clone();
-        }
-        let names = model.targets[name].covered_by.iter().map(|n| &n.name);
-        let by = names
-            .filter(|by| !stays(name) && picked.contains_key(*by))
-            .find(|by| covering(model, by, picked, stays, memo).is_none())
-            .cloned();
-        memo.insert(name.to_string(), by.clone());
-        by
-    }
-    let mut memo = HashMap::new();
-    let mut run = Vec::new();
-    let mut covered = Vec::new();
-    for name in picked.keys() {
-        let by = covering(model, name, &picked, stays, &mut memo);
-        let target = Planned {
-            name: name.clone(),
-            reasons: picked[name].clone(),
-        };
-        match by {
-            Some(by) => covered.push(Covered { target, by }),
-            None => run.push(target),
-        }
-    }
-    (run, covered)
 }

@@ -30,7 +30,7 @@ impl Manager {
             &format!(
                 r#"#!/bin/sh
 choose() {{
-    if test -e fastgate.toml; then cat '{at}/chosen'; else echo '{at}/3/keep'; fi
+    if test -e .fastgate/fastgate.yaml; then cat '{at}/chosen'; else echo '{at}/3/keep'; fi
 }}
 if test "$(basename "$0")" = mise; then
     case $1 in config) echo '[]' && exit ;; bin-paths) exit ;; esac

@@ -1,19 +1,26 @@
-use super::{found, key, lines};
+use super::{found, lines};
 use fastgate_run::verdict_cache::Unclaimed;
-use fastgate_workspace::config::migrate::write_test_project;
-use fastgate_workspace::config::{Find, LoadOptions, load};
+use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
 
-/// `ui` in `front`, which uses `shared`; `server` in `back`.
+/// `front.ui`, whose boundary uses `shared`; `back.server`.
 fn project() -> (tempfile::TempDir, fastgate_workspace::config::Loaded) {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("fastgate.toml");
-    let text = "\
-        [boundary.front]\npaths = ['web/**']\nuses = ['shared']\n\
-        [boundary.shared]\npaths = ['lib/**']\n[boundary.back]\npaths = ['api/**']\n\
-        [target.ui]\nboundary = 'front'\nrunner = 'command'\ncommand = ['true']\n\
-        [target.server]\nboundary = 'back'\nrunner = 'command'\ncommand = ['true']\n";
-    write_test_project(&file, text).unwrap();
-    let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
+    test_project::write(
+        dir.path(),
+        &[
+            (
+                "boundaries/front.yaml",
+                "paths: ['web/**']\nuses: [shared]\n\
+                 custom:\n  ui: { type: test, run: ['true'], reads: [] }\n",
+            ),
+            ("boundaries/shared.yaml", "paths: ['lib/**']\n"),
+            (
+                "boundaries/back.yaml",
+                "paths: ['api/**']\ncustom:\n  server: { type: test, run: ['true'], reads: [] }\n",
+            ),
+        ],
+    );
+    let loaded = load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap();
     (dir, loaded)
 }
 
@@ -27,11 +34,11 @@ fn opened(path: &str, own: Option<&str>, listed: bool, watched: bool) -> Unclaim
     }
 }
 
-/// A file in the target's lane or a lane it uses goes in that lane's `include`, a file Git ignores
-/// there too; a file elsewhere goes in the target's `reads`; a file outside the project's folder
-/// has no line. Each place gets one line with every path, sorted.
+/// Every file in the project goes in the check's own `reads`, whichever boundary has it, and a file
+/// Git ignores too; a file outside the project's folder has no line. There is one line with every
+/// path, sorted.
 #[test]
-fn each_file_gets_the_line_of_the_lane_that_owns_it_or_the_targets_reads() {
+fn each_file_gets_the_line_of_the_check_that_opened_it() {
     let (_dir, loaded) = project();
     let files = [
         opened("p/api/input", Some("api/input"), true, false),
@@ -41,7 +48,7 @@ fn each_file_gets_the_line_of_the_lane_that_owns_it_or_the_targets_reads() {
         opened("elsewhere/x", None, true, false),
         opened("p/notes.md", Some("notes.md"), true, false),
     ];
-    let found = found(&loaded, "ui", &files);
+    let found = found(&loaded, "front.ui", &files);
     let places: Vec<Option<String>> = found
         .iter()
         .map(|file| {
@@ -50,48 +57,17 @@ fn each_file_gets_the_line_of_the_lane_that_owns_it_or_the_targets_reads() {
                 .map(|p| format!("{} {}", p.table, p.key))
         })
         .collect();
-    assert_eq!(
-        places,
-        [
-            Some("target.ui reads".into()),
-            Some("boundary.shared include".into()),
-            Some("boundary.front include".into()),
-            Some("boundary.front include".into()),
-            None,
-            Some("target.ui reads".into()),
-        ]
-    );
+    let own = || Some("custom.ui reads".to_owned());
+    assert_eq!(places, [own(), own(), own(), own(), None, own()]);
     assert!(found[2].counted_on_linux && found[2].git == "ignored");
-    let lines: Vec<_> = lines(&loaded, &found)
-        .into_iter()
-        .map(|line| (line.file.display().to_string(), line.section, line.line))
-        .collect();
-    let file = |name: &str| format!(".fastgate/boundaries/{name}.toml");
+    let lines = lines(&loaded, &found);
+    let [line] = lines.as_slice() else {
+        panic!("one line for the one check: {lines:?}");
+    };
+    assert_eq!(line.file.to_str(), Some(".fastgate/boundaries/front.yaml"));
+    assert_eq!(line.section, "custom.ui");
     assert_eq!(
-        lines,
-        [
-            (
-                file("front"),
-                None,
-                r#"include = ["web/README.md", "web/dist/out"]"#.into()
-            ),
-            (
-                file("front"),
-                Some("target.ui".into()),
-                r#"reads = ["api/input", "notes.md"]"#.into()
-            ),
-            (
-                file("shared"),
-                None,
-                r#"include = ["lib/README.md"]"#.into()
-            ),
-        ]
+        line.line,
+        r#"reads: ["api/input", "lib/README.md", "notes.md", "web/README.md", "web/dist/out"]"#
     );
-}
-
-/// A name TOML cannot write bare in a table header is quoted there; a plain one stays bare.
-#[test]
-fn a_name_that_needs_quotes_gets_them() {
-    assert_eq!(key("odd name"), r#""odd name""#);
-    assert_eq!(key("web-ui_2"), "web-ui_2");
 }

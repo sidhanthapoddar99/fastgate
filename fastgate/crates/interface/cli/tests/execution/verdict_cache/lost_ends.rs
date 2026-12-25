@@ -1,20 +1,21 @@
 //! A run that looked for no pass and was gone before it could say how a target ended. What outlives
 //! it ends the pass over the same files. A target that never started keeps its own.
 
-use super::whole::{NOTE, Project};
+use super::whole::{CHECK, CUSTOM, NOTE, Project};
 use crate::common::interrupt::{interrupt_when, kills_fastgate};
 use crate::common::{commit, document, target};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-const MACHINE: &str = "[machine]\ncpu = '4'\nmemory = '2GiB'\n";
+const MACHINE: &str = "cpu=4 memory=2GiB";
 const PROGRAM: &str = env!("CARGO_BIN_EXE_fastgate");
 /// What gives the command after it a lease, under which a run has no worker of its own.
 const LEASED: &str = "queue exec --edit --threads 1 --memory 256MiB --";
 
-fn project(machine: &str, targets: &str) -> Project {
-    let mut project = Project::command(&format!("{machine}{targets}"));
+fn project(machine: &str, app: &str) -> Project {
+    let mut project = Project::custom(app);
+    project.sample.machine(machine);
     project.capacity = Some(crate::common::FIXED_QUEUE);
     let kills = kills_fastgate("$(cat 'GIT/kills')");
     project.write("kills", &format!("[ -e 'GIT/kills' ] || exit 0\n{kills}"));
@@ -37,13 +38,11 @@ fn killed(project: &Project, words: &[&str], nth: &str) {
 
 #[test]
 fn a_target_whose_worker_was_killed_ends_its_pass() {
-    let target = |name: &str| {
-        format!("[target.{name}]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n")
-    };
-    let beside = "[target.b]\nrunner = 'command'\ncommand = ['true']\nparallel = false\n";
-    let project = project(MACHINE, &format!("{}{beside}", target("t")));
+    let beside = "  b: { type: test, run: ['true'], reads: [] }\n";
+    let project = project(MACHINE, &format!("{CUSTOM}{beside}"));
     // Alone, the run's worker runs the target itself. Beside another one, a worker below it does.
-    let ways = [(&["t"][..], "1"), (&["t", "b"], "1"), (&["t", "b"], "2")];
+    let both = [CHECK, "app.b"];
+    let ways = [(&both[..1], "1"), (&both, "1"), (&both, "2")];
     let text = |(targets, nth): (&[&str], &str)| format!("{targets:?} {nth}");
     for (targets, nth) in ways {
         project.write("data/input.txt", &text((targets, nth)));
@@ -58,10 +57,9 @@ fn a_target_whose_worker_was_killed_ends_its_pass() {
 /// A script can go on after a run that was killed, and end well.
 #[test]
 fn a_target_whose_run_was_killed_under_a_lease_ends_its_pass() {
-    let target = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n";
-    let project = project(MACHINE, target);
+    let project = project(MACHINE, CUSTOM);
     let leased = |after: &str| {
-        let run = format!("'{PROGRAM}' run --no-cache t{after}");
+        let run = format!("'{PROGRAM}' run --no-cache {CHECK}{after}");
         let mut command = project.sample.kept_command();
         command.envs(project.capacity).args(LEASED.split(' '));
         let out = command.args(["sh", "-c", &run]).output();
@@ -85,17 +83,11 @@ fn a_target_whose_run_was_killed_under_a_lease_ends_its_pass() {
 /// The gate's own worker holds every rung, and the run of each rung has one of its own below it.
 #[test]
 fn a_target_whose_gate_lost_a_worker_ends_its_pass() {
-    let unit = |name: &str, rung: &str, words: &str| {
-        format!(
-            "[target.{name}]\nrunner = 'command'\nrung = '{rung}'\ncommand = [{words}]\nparallel = false\n"
-        )
-    };
-    let targets = [
-        unit("t", "lint", "'sh', 'note'"),
-        unit("types", "typecheck", "'true'"),
-        unit("b", "test", "'true'"),
-    ];
-    let project = project(MACHINE, &targets.concat());
+    let app = "paths: ['**']\ncustom:\n  \
+               unit: { type: lint, run: [sh, note], reads: [] }\n  \
+               types: { type: typecheck, run: ['true'], reads: [] }\n  \
+               b: { type: test, run: ['true'], reads: [] }\n";
+    let project = project(MACHINE, app);
     for nth in ["1", "2"] {
         project.write("data/input.txt", nth);
         project.fresh_once("before the kill");
@@ -108,29 +100,27 @@ fn a_target_whose_gate_lost_a_worker_ends_its_pass() {
 
 #[test]
 fn a_target_that_a_killed_run_never_started_keeps_its_pass() {
-    let first = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n\
-                 [target.first]\nrunner = 'command'\nparallel = false\n\
-                 command = ['sh', '-c', 'sh ./kills; sleep 1']\n";
-    let project = project("[machine]\ncpu = '1'\nmemory = '2GiB'\n", first);
+    let first = "  first: { type: test, run: [sh, -c, 'sh ./kills; sleep 1'], reads: [] }\n";
+    let project = project("cpu=1 memory=2GiB", &format!("{CUSTOM}{first}"));
     project.fresh_once("before the kill");
     // The run starts the target first that took longest before.
     let mut command = project.sample.kept_command();
-    command.envs(project.capacity).args(["run", "first"]);
+    command.envs(project.capacity).args(["run", "app.first"]);
     assert!(command.status().expect("the binary runs").success());
     let before = project.ran();
-    killed(&project, &["run", "first", "t"], "2");
-    assert_eq!(project.ran(), before, "one thread runs `first` alone");
+    killed(&project, &["run", "app.first", CHECK], "2");
+    assert_eq!(project.ran(), before, "one thread runs `app.first` alone");
     project.reused("only the other target ran");
 }
 
-const FRESH: &str = "run --json --no-cache --no-fail-fast t";
+const FRESH: &str = "run --json --no-cache --no-fail-fast app.unit";
 
 /// A target of two files. While the folder `GIT/red` is there, the file that comes first is red and
 /// the other one waits. With one thread, that one starts only once the first is known to be red.
 fn two_cases() -> Project {
-    let target = "[target.t]\nrunner = 'command'\nparallel = false\n\
-                  per-file = { files = ['cases/*.txt'], command = ['sh', 'case', '{file}'] }\n";
-    let project = project(MACHINE, target);
+    let app = "paths: ['**']\ncustom:\n  unit:\n    type: test\n    parallel: false\n    \
+               each: ['cases/*.txt']\n    run: [sh, case, '{file}']\n    reads: []\n";
+    let project = project(MACHINE, app);
     let case = "case $1 in *1.txt) echo run >> 'GIT/ran';; esac\n[ -e 'GIT/red' ] || exit 0\n\
                 ! mkdir 'GIT/red/first' || exit 1\ntouch 'GIT/red/ready'\nsleep 600\n";
     project.write("case", case);
@@ -143,7 +133,7 @@ fn two_cases() -> Project {
 #[test]
 fn a_run_stopped_while_a_case_is_red_ends_the_pass() {
     let project = two_cases();
-    let shadow = "run --json --cache-shadow --no-fail-fast t";
+    let shadow = "run --json --cache-shadow --no-fail-fast app.unit";
     let leased = format!("{LEASED} {PROGRAM} {FRESH}");
     for words in [shadow, FRESH, &leased] {
         project.write("data/input.txt", words);
@@ -162,7 +152,7 @@ fn a_run_stopped_while_a_case_is_red_ends_the_pass() {
 /// for a run that asks for no pass too.
 #[test]
 fn a_red_case_is_in_the_run_graph_while_its_target_still_runs() {
-    let words = "run --json --no-fail-fast t";
+    let words = "run --json --no-fail-fast app.unit";
     for words in [words, FRESH] {
         red_while_it_runs(words);
     }
@@ -214,7 +204,7 @@ fn a_run_stopped_by_the_script_around_it_answers_for_itself() {
     let script = format!(
         "'{PROGRAM}' {FRESH} > /dev/null & run=$!\n\
          while [ ! -e '{git}/red/ready' ]; do sleep 0.05; done\nkill $run; wait $run\n\
-         rm -r '{git}/red'\n'{PROGRAM}' run --json t > '{git}/report'\n"
+         rm -r '{git}/red'\n'{PROGRAM}' run --json {CHECK} > '{git}/report'\n"
     );
     for red in [true, false] {
         project.write("data/input.txt", &format!("{red}"));
@@ -229,7 +219,7 @@ fn a_run_stopped_by_the_script_around_it_answers_for_itself() {
         assert!(out.status.success(), "{out:?}");
         let report = fs::read(project.git.join("report")).expect("the next run's report");
         let report: Value = serde_json::from_slice(&report).expect("JSON");
-        let reused = &target(&report, "t")["reused"];
+        let reused = &target(&report, CHECK)["reused"];
         assert_eq!(reused.is_null(), red, "{report}");
     }
 }

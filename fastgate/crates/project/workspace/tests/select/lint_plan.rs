@@ -1,7 +1,6 @@
 //! A check rung's plan never changes the test plan, and holds every unit that follows a name the
 //! changes reached, whatever the test plan's outcome.
 
-use crate::selection::common;
 use crate::selection::common::{M, plan};
 use fastgate_workspace::select::{Outcome, Plan, Rung, SelectionKind, Why, for_rung, full};
 
@@ -11,7 +10,7 @@ fn names(p: &Plan) -> Vec<&str> {
 
 /// A check unit of `rung` that reads `reads` and follows nothing.
 fn reading(mut m: M, name: &str, rung: Rung, reads: &[&str]) -> M {
-    m = m.target_with(name, SelectionKind::Default, &[], reads, &[]);
+    m = m.target_with(name, SelectionKind::Default, reads);
     if let Some(t) = m.0.targets.get_mut(name) {
         t.rung = rung;
     }
@@ -20,11 +19,16 @@ fn reading(mut m: M, name: &str, rung: Rung, reads: &[&str]) -> M {
 
 fn web_and_tools(with_unit: bool) -> M {
     let m = M::new()
-        .owner(&["tools/**"], "deep")
-        .owner(&["apps/web/**"], "web")
-        .target_with("deep", SelectionKind::OptIn, &[], &[], &[])
+        .boundary("tool-files", &["tools/**"], &["deep"])
+        .boundary("web-files", &["apps/web/**"], &["web"])
+        .target_with("deep", SelectionKind::OptIn, &[])
         .target("web")
-        .unit("web-oxlint", Rung::Lint, SelectionKind::Default, &["web"]);
+        .unit(
+            "web-oxlint",
+            Rung::Lint,
+            SelectionKind::Default,
+            &["web-files"],
+        );
     if with_unit {
         reading(m, "tools-lint", Rung::Lint, &["tools/**"])
     } else {
@@ -54,90 +58,46 @@ fn a_check_unit_that_reads_a_path_never_changes_the_test_plan() {
 }
 
 #[test]
-fn a_test_covered_by_a_check_unit_is_refused() {
-    let faults = M::new()
-        .owner(&["apps/web/**"], "web")
-        .target_with("web", SelectionKind::Default, &[], &[], &["web-oxlint"])
-        .unit("web-oxlint", Rung::Lint, SelectionKind::Default, &["web"])
-        .faults();
-    assert_eq!(faults[0].code.id, "FG4004", "{faults:#?}");
-}
-
-#[test]
-fn covering_applies_between_the_units_of_one_rung() {
-    let mut m = M::new()
-        .owner(&["apps/web/**"], "web")
-        .target("web")
-        .unit("web-oxlint", Rung::Lint, SelectionKind::Default, &["web"])
-        .unit(
-            "web-oxlint-fast",
-            Rung::Lint,
-            SelectionKind::Default,
-            &["web"],
-        );
-    if let Some(t) = m.0.targets.get_mut("web-oxlint-fast") {
-        t.covered_by = common::names("target.web-oxlint-fast.covered-by", &["web-oxlint"]);
-    }
-    let c = m.compile();
-    let p = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Lint).expect("rung plan");
-    assert_eq!(names(&p), ["web-oxlint"]);
-    assert_eq!(p.covered[0].target.name, "web-oxlint-fast");
-}
-
-#[test]
-fn a_unit_follows_a_group_a_selects_list_names() {
+fn a_unit_follows_a_boundary_that_lost_the_explanation_to_another() {
     let c = M::new()
-        .owner(&["x/**"], "pick")
-        .selects("pick", &["t", "typing"])
-        .reaches("typing", &[])
+        .boundary("base-files", &["x/**"], &["a-files", "b-files"])
+        .reaches("a-files", &["t-files"])
+        .reaches("b-files", &["t-files"])
+        .reaches("t-files", &["t"])
         .target("t")
-        .unit(
-            "ctl-tsc",
-            Rung::Typecheck,
-            SelectionKind::Default,
-            &["typing"],
-        )
-        .compile();
-    assert_eq!(names(&plan(&c, &["x/1"])), ["t"]);
-    let p = for_rung(&c, plan(&c, &["x/1"]), Rung::Typecheck).expect("rung plan");
-    assert_eq!(names(&p), ["ctl-tsc"]);
-}
-
-#[test]
-fn a_unit_follows_a_group_that_lost_the_explanation_to_another() {
-    let c = M::new()
-        .owner(&["x/**"], "both")
-        .reaches("both", &["a", "b"])
-        .reaches("a", &["t"])
-        .reaches("b", &["t"])
-        .target("t")
-        .unit("b-lint", Rung::Lint, SelectionKind::Default, &["b"])
+        .unit("b-lint", Rung::Lint, SelectionKind::Default, &["b-files"])
         .compile();
     let p = for_rung(&c, plan(&c, &["x/1"]), Rung::Lint).expect("rung plan");
     assert_eq!(names(&p), ["b-lint"]);
 }
 
 #[test]
-fn a_unit_follows_a_group_whose_branch_ends_in_an_opt_in_test() {
+fn a_unit_follows_a_boundary_whose_branch_ends_in_an_opt_in_test() {
     let c = M::new()
-        .owner(&["x/**"], "o")
-        .reaches("o", &["g", "web"])
-        .reaches("g", &["deep"])
-        .target_with("deep", SelectionKind::OptIn, &[], &[], &[])
+        .boundary("base-files", &["x/**"], &["g-files", "web-files"])
+        .reaches("g-files", &["deep"])
+        .reaches("web-files", &["web"])
+        .target_with("deep", SelectionKind::OptIn, &[])
         .target("web")
-        .unit("g-lint", Rung::Lint, SelectionKind::Default, &["g"])
+        .unit("g-lint", Rung::Lint, SelectionKind::Default, &["g-files"])
         .compile();
     let p = for_rung(&c, plan(&c, &["x/1"]), Rung::Lint).expect("rung plan");
     assert_eq!(names(&p), ["g-lint"]);
 }
 
+/// The boundary `web-files` with the test target `web`.
+fn web(glob: &str) -> M {
+    M::new()
+        .boundary("web-files", &[glob], &["web"])
+        .target("web")
+}
+
 #[test]
 fn an_unowned_path_leaves_the_other_paths_affected_units_alone() {
-    let c = M::new()
-        .owner(&["apps/web/**"], "web")
-        .target("web")
-        .unit("web-oxlint", Rung::Lint, SelectionKind::Default, &["web"])
-        .unit("web-focus", Rung::Lint, SelectionKind::Affected, &["web"])
+    let follows = &["web-files"];
+    let c = web("apps/web/**")
+        .unit("web-oxlint", Rung::Lint, SelectionKind::Default, follows)
+        .unit("web-focus", Rung::Lint, SelectionKind::Affected, follows)
         .compile();
     let p = for_rung(&c, plan(&c, &["apps/web/a.ts", "nowhere/x"]), Rung::Lint).expect("rung plan");
     assert_eq!(p.outcome, Outcome::Selected);
@@ -146,44 +106,15 @@ fn an_unowned_path_leaves_the_other_paths_affected_units_alone() {
 
 #[test]
 fn a_follower_names_the_path_that_reached_it() {
-    let c = M::new()
-        .owner(&["apps/web/**"], "web")
-        .target("web")
-        .unit("web-oxlint", Rung::Lint, SelectionKind::Default, &["web"])
+    let follows = &["web-files"];
+    let c = web("apps/web/**")
+        .unit("web-oxlint", Rung::Lint, SelectionKind::Default, follows)
         .compile();
     let p = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Lint).expect("rung plan");
     let r = &p.run[0].reasons[0];
-    assert_eq!(r.why, Why::Follows { name: "web".into() });
+    let name = "web-files".into();
+    assert_eq!(r.why, Why::Follows { name });
     assert_eq!(r.path.as_deref(), Some("apps/web/a.ts"));
-}
-
-#[test]
-fn a_check_unit_is_named_in_no_reaches_or_selects() {
-    let base = || {
-        M::new().owner(&["apps/web/**"], "web").target("web").unit(
-            "web-oxlint",
-            Rung::Lint,
-            SelectionKind::Default,
-            &["web"],
-        )
-    };
-    assert_eq!(
-        base().reaches("grp", &["web-oxlint"]).faults()[0].code.id,
-        "FG9009"
-    );
-    assert_eq!(
-        base().selects("grp", &["web-oxlint"]).faults()[0].code.id,
-        "FG9009"
-    );
-}
-
-#[test]
-fn a_default_unit_that_no_change_can_select_is_refused() {
-    let faults = M::new()
-        .target("web")
-        .unit("orphan", Rung::Lint, SelectionKind::Default, &[])
-        .faults();
-    assert_eq!(faults[0].code.id, "FG9009");
 }
 
 #[test]
@@ -195,7 +126,7 @@ fn the_full_run_is_every_default_unit_of_the_rung() {
 
 #[test]
 fn an_ignored_path_with_only_check_readers_does_not_change_the_test_plan() {
-    let base = || M::new().ignore(&["docs/**"], &[]);
+    let base = || web("docs/**");
     let plain = base().compile();
     let with = reading(base(), "docs-lint", Rung::Lint, &["docs/**"]).compile();
     let changes = &["docs/a.md"];
@@ -207,32 +138,9 @@ fn an_ignored_path_with_only_check_readers_does_not_change_the_test_plan() {
 }
 
 #[test]
-fn a_follower_of_a_direct_default_set_retains_its_trigger() {
-    let c = M::new()
-        .owner(&["shared/**"], "group")
-        .selects("group", &["@default"])
-        .target("web")
-        .unit(
-            "wide-lint",
-            Rung::Lint,
-            SelectionKind::Affected,
-            &["@default"],
-        )
-        .compile();
-    let p = for_rung(&c, plan(&c, &["shared/data"]), Rung::Lint).expect("rung plan");
-    assert_eq!(names(&p), ["wide-lint"]);
-    assert_eq!(
-        p.run[0].reasons[0].why,
-        Why::Follows {
-            name: "@default".into()
-        }
-    );
-}
-
-#[test]
 fn reusing_the_test_plan_keeps_the_check_readers() {
     let c = reading(
-        M::new().ignore(&["tools/**"], &[]),
+        web("tools/**").ignore(&["tools/**"]),
         "style",
         Rung::Lint,
         &["tools/**"],
@@ -249,7 +157,7 @@ fn reusing_the_test_plan_keeps_the_check_readers() {
 #[test]
 fn check_followers_keep_their_reader_trigger_on_the_original_plan() {
     let c = reading(
-        M::new().ignore(&["tools/**"], &[]),
+        web("tools/**").ignore(&["tools/**"]),
         "style",
         Rung::Lint,
         &["tools/**"],
@@ -275,9 +183,8 @@ fn check_followers_keep_their_reader_trigger_on_the_original_plan() {
 
 #[test]
 fn only_a_full_check_needs_a_default_unit_in_the_rung() {
-    let c = M::new()
-        .target("web")
-        .unit("style", Rung::Lint, SelectionKind::Affected, &["web"])
+    let c = web("src/**")
+        .unit("style", Rung::Lint, SelectionKind::Affected, &["web-files"])
         .compile();
     let fault = for_rung(&c, full(&c).unwrap(), Rung::Lint).expect_err("no default lint unit");
     assert_eq!(fault.code.id, "FG4020");
@@ -287,14 +194,12 @@ fn only_a_full_check_needs_a_default_unit_in_the_rung() {
 
 #[test]
 fn a_check_follow_chain_uses_the_path_that_reached_its_first_target() {
-    let c = M::new()
-        .owner(&["src/**"], "web")
-        .target("web")
+    let c = web("src/**")
         .unit(
             "style",
             Rung::Lint,
             SelectionKind::Affected,
-            &["web", "types"],
+            &["web-files", "types"],
         )
         .unit(
             "types",
@@ -309,82 +214,36 @@ fn a_check_follow_chain_uses_the_path_that_reached_its_first_target() {
 }
 
 #[test]
-fn a_follower_cycle_needs_a_reachable_anchor() {
-    let make = || {
-        M::new()
-            .target("web")
-            .unit(
-                "style",
-                Rung::Lint,
-                SelectionKind::Affected,
-                &["types", "web"],
-            )
-            .unit("types", Rung::Lint, SelectionKind::Affected, &["style"])
-    };
-    let faults = make().faults();
-    assert_eq!(faults.len(), 2);
-    assert!(
-        faults
-            .iter()
-            .all(|fault| fault.code.id == "FG9009" && fault.cause.contains("no reachable trigger"))
-    );
-    let anchored = make().owner(&["src/**"], "web").compile();
-    let got = for_rung(&anchored, plan(&anchored, &["src/a"]), Rung::Lint).expect("anchored plan");
-    assert_eq!(names(&got), ["style", "types"]);
-}
-
-#[test]
-fn an_owned_change_cannot_pass_a_rung_whose_trigger_excluded_it() {
-    let c = M::new()
-        .owner_except(&["src/**"], &["src/**"], "web")
-        .owner(&["src/**", "misc/**"], "fallback")
-        .target("web")
-        .target("fallback")
+fn units_that_follow_each_other_run_for_the_boundary_that_one_of_them_follows() {
+    let c = web("src/**")
         .unit(
             "style",
             Rung::Lint,
             SelectionKind::Affected,
-            &["types", "web"],
+            &["types", "web-files"],
         )
         .unit("types", Rung::Lint, SelectionKind::Affected, &["style"])
         .compile();
-    let fault = for_rung(&c, plan(&c, &["src/a"]), Rung::Lint).expect_err("a trigger was excluded");
-    assert_eq!(fault.code.id, "FG4021");
-    let unrelated = for_rung(&c, plan(&c, &["misc/a"]), Rung::Lint).expect("unrelated");
-    assert_eq!(unrelated.outcome, Outcome::AllIgnored);
+    let got = for_rung(&c, plan(&c, &["src/a"]), Rung::Lint).expect("rung plan");
+    assert_eq!(names(&got), ["style", "types"]);
 }
 
+/// A line with `!` takes a path out of its own boundary alone. The checks of the other boundary
+/// that has the path run, and the ones that were left out are no fault.
 #[test]
-fn an_unrelated_selected_unit_does_not_hide_an_excluded_check_trigger() {
-    let mut m = M::new()
-        .owner_except(&["src/**"], &["src/skipped/**"], "web")
-        .owner(&["src/skipped/**"], "fallback")
-        .owner(&["misc/**"], "other")
-        .target("web")
-        .target("fallback")
-        .target("other")
-        .unit(
-            "style",
-            Rung::Lint,
-            SelectionKind::Affected,
-            &["types", "web"],
-        )
-        .unit("types", Rung::Lint, SelectionKind::Affected, &["style"])
-        .unit(
-            "other-lint",
-            Rung::Lint,
-            SelectionKind::Affected,
-            &["other"],
-        );
-    m.0.targets.get_mut("types").expect("types").covered_by =
-        common::names("covered-by", &["style"]);
-    let c = m.compile();
-    let skip = "src/skipped/a";
-    let misc = "misc/a";
-    let fault = for_rung(&c, plan(&c, &[skip, misc]), Rung::Lint).expect_err("uncovered trigger");
-    assert_eq!(fault.code.id, "FG4021");
-    let covered = for_rung(&c, plan(&c, &[skip, misc, "src/live/a"]), Rung::Lint)
-        .expect("the affected units are selected or covered");
-    assert_eq!(names(&covered), ["other-lint", "style"]);
-    assert_eq!(covered.covered[0].target.name, "types");
+fn a_path_that_one_boundary_takes_out_runs_only_the_checks_of_the_other() {
+    let c = M::new()
+        .boundary_except("a-files", &["a/**"], &["a/x/**"], &["a"])
+        .boundary("x-files", &["a/x/**"], &["x"])
+        .target("a")
+        .target("x")
+        .unit("a-lint", Rung::Lint, SelectionKind::Default, &["a-files"])
+        .unit("x-lint", Rung::Lint, SelectionKind::Default, &["x-files"])
+        .compile();
+    for (path, test, lint) in [("a/x/f", "x", "x-lint"), ("a/f", "a", "a-lint")] {
+        let made = plan(&c, &[path]);
+        assert_eq!(names(&made), [test], "{path}");
+        let made = for_rung(&c, made, Rung::Lint).expect("rung plan");
+        assert_eq!(names(&made), [lint], "{path}");
+    }
 }

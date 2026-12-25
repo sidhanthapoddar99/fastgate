@@ -518,10 +518,6 @@ impl Run<'_> {
         for step in above {
             feed_bytes(&mut h, step.as_bytes());
         }
-        h.update((self.configs.len() as u64).to_le_bytes());
-        for cfg in &self.configs {
-            feed_bytes(&mut h, cfg.as_os_str().as_encoded_bytes());
-        }
         h.update((effective.len() as u64).to_le_bytes());
         for (k, v) in effective {
             feed_bytes(&mut h, k.as_encoded_bytes());

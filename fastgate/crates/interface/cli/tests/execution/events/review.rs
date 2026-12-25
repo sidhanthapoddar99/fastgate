@@ -7,13 +7,10 @@ use std::process::Stdio;
 
 #[test]
 fn a_red_build_points_to_the_failed_targets_build_log() {
-    let sample = Sample::new();
+    let api = "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+               test: { unit: {} }\n";
+    let sample = Sample::with_config(&[("boundaries/api.yaml", api)]);
     let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.rust]\nrunner = 'rust'\nmanifest = 'Cargo.toml'\n",
-    )
-    .unwrap();
     fs::write(
         root.join("Cargo.toml"),
         "[package]\nname = 'event-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
@@ -28,7 +25,7 @@ fn a_red_build_points_to_the_failed_targets_build_log() {
     let out = fixture::run(
         root,
         &sample.home.path().join("fastgate"),
-        &["run", "rust", "--events"],
+        &["run", "api.unit", "--events"],
         &[LIGHT_JOBS],
     );
     let stream = records(&out);
@@ -58,7 +55,7 @@ fn an_interrupted_guarded_run_emits_one_terminal_summary() {
     let out = interrupt::interrupt_when_ready(
         sample
             .command()
-            .args(["run", "t", "--events"])
+            .args(["run", "api.unit", "--events"])
             .stderr(Stdio::piped()),
         &sample.dir.path().join("workload-ready"),
     );
@@ -72,7 +69,7 @@ fn the_unguarded_foreground_inside_an_enclosing_lease_finishes_its_stream() {
     hold_target(&sample);
     let mut child = sample.command().args([
         "queue", "exec", "--edit", "--threads", "1", "--memory", "256MiB", "--",
-        "sh", "-ec", r#"printf "%s\n" "$$" > inner.pid; FASTGATE_GUARD=off exec "$1" run t --events > stream.jsonl"#,
+        "sh", "-ec", r#"printf "%s\n" "$$" > inner.pid; FASTGATE_GUARD=off exec "$1" run api.unit --events > stream.jsonl"#,
         "fixture", env!("CARGO_BIN_EXE_fastgate"),
     ]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("enclosing lease");
     let root = sample.dir.path();
@@ -105,16 +102,16 @@ fn the_unguarded_foreground_inside_an_enclosing_lease_finishes_its_stream() {
 }
 
 pub(super) fn hold_target(sample: &Sample) {
-    crate::common::write_project(
-        sample.dir.path().join("fastgate.toml"),
-        r#"
-[target.t]
-runner = "command"
-timeout = "30s"
-command = ["sh", "-ec", "printf '%s\\n' \"$$\" > workload-ready; exec sleep 25"]
-"#,
-    )
-    .unwrap();
+    let api = "\
+paths: ['**']
+limit: 30s
+custom:
+  unit:
+    type: test
+    run: [sh, -ec, 'echo \"$$\" > workload-ready; exec sleep 25']
+    reads: []
+";
+    sample.config(&[("boundaries/api.yaml", api)]);
 }
 
 fn assert_interrupted(report: &Value) {

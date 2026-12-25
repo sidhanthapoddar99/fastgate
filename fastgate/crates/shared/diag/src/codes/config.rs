@@ -28,26 +28,6 @@ long to read whole.",
     next: Some("fastgate help config-files"),
 };
 
-pub const TOML_SYNTAX: Code = Code {
-    id: "FG2003",
-    exit: ExitClass::Usage,
-    title: "a config file is not valid TOML",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. The file does not \
-parse as TOML 1.1. The location points at the first place the parser could not read. Nothing in \
-the file is used until it parses.",
-    next: Some("fastgate check"),
-};
-
-pub const JSON_SYNTAX: Code = Code {
-    id: "FG2004",
-    exit: ExitClass::Usage,
-    title: "fastgate.extra.json is not valid JSON",
-    explain: "Only a config in the old form can cause this, because the new one has no JSON file. \
-The extra JSON file must be plain JSON: no comments, no trailing commas and no repeated keys. The \
-location points at the first place the parser could not read.",
-    next: Some("fastgate check"),
-};
-
 pub const UNKNOWN_KEY: Code = Code {
     id: "FG2010",
     exit: ExitClass::Usage,
@@ -96,37 +76,6 @@ pub const BAD_DURATION: Code = Code {
     next: Some("fastgate help config-files"),
 };
 
-pub const RULE_ACTION: Code = Code {
-    id: "FG2015",
-    exit: ExitClass::Usage,
-    title: "a rule needs exactly one of `owner` and `ignore`",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A `[[rule]]` says \
-what a matching path does: `owner = \"<name>\"` gives it to a target or a group, `ignore = true` \
-says no check reads it. A rule with both, or with neither, does not say which.",
-    next: Some("fastgate help config-files"),
-};
-
-pub const GROUP_EDGES: Code = Code {
-    id: "FG2016",
-    exit: ExitClass::Usage,
-    title: "a group needs exactly one of `reaches` and `selects`",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A group either \
-reaches names, which selection follows until nothing new is added, or selects targets directly, \
-which it does not follow further. A group with both, or with neither, does not say which.",
-    next: Some("fastgate help config-files"),
-};
-
-pub const BAD_INCLUDE: Code = Code {
-    id: "FG2017",
-    exit: ExitClass::Usage,
-    title: "an include is not valid",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. `general.include` \
-lists paths and globs such as `fastgate.d/*.toml`. Relative globs stay in the project. An explicit \
-absolute or home-prefixed folder can hold external parts, and a link may not leave the include's \
-root. A literal path must name a file. Parts merge in path order.",
-    next: Some("fastgate help config-files"),
-};
-
 pub const NOT_IN_INCLUDE: Code = Code {
     id: "FG2018",
     exit: ExitClass::Usage,
@@ -140,35 +89,13 @@ settings of this computer, such as `reserve`, `ram`, `retention` and `log`, stan
     next: Some("fastgate help config-files"),
 };
 
-pub const SET_TWICE: Code = Code {
-    id: "FG2019",
-    exit: ExitClass::Usage,
-    title: "a key is set in two project files",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. The project file and \
-its includes are one config split into parts, so each key is set in one of them only; which one \
-should win is not written down. `[[rule]]` lists are the exception: they join, the project file's \
-rules first. To override a value on purpose, use `fastgate.extra.json`, the checkout-local \
-`fastgate.local.toml`, a `FASTGATE_*` variable or a flag.",
-    next: Some("fastgate help config-files"),
-};
-
 pub const BAD_NAME: Code = Code {
     id: "FG2020",
     exit: ExitClass::Usage,
     title: "a name in the config is not valid",
     explain: "The name of a boundary, a group of tests, a `custom` command, a recipe or a service \
 is ASCII letters, digits, `-` and `_`, and starts with a letter or a digit. Names that start with \
-`@` are reserved for sets fastgate defines, such as `@default`.",
-    next: Some("fastgate help config-files"),
-};
-
-pub const EMPTY_INCLUDE: Code = Code {
-    id: "FG2021",
-    exit: ExitClass::Usage,
-    title: "an include glob matches no file",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A glob in \
-`general.include` matched no file, so it adds nothing. This is a warning: an empty folder of parts \
-can be on purpose. Remove the glob if it is a leftover.",
+`@` are reserved.",
     next: Some("fastgate help config-files"),
 };
 
@@ -180,17 +107,6 @@ pub const UNKNOWN_VARIABLE: Code = Code {
 changes nothing. It is most likely a misspelling, such as `FASTGATE_CASE_LIMITS` for \
 `FASTGATE_CASE_LIMIT`. `fastgate config explain <key>` names the variable of each option. This is \
 a warning.",
-    next: Some("fastgate help config-files"),
-};
-
-pub const SKIPPED_LINK: Code = Code {
-    id: "FG2025",
-    exit: ExitClass::Usage,
-    title: "an include glob did not enter a linked folder",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. An include glob \
-walks real folders only. A symbolic link to a folder is never entered, so a link loop cannot trap \
-the walk and no link leads outside the project, and the files under it are not included. Name the \
-real folder in the glob, or replace the link with the folder. This is a warning.",
     next: Some("fastgate help config-files"),
 };
 
@@ -212,30 +128,6 @@ pub const BAD_CONFIG_DIR: Code = Code {
     next: Some("fastgate help config-files"),
 };
 
-pub const FILE_CONFIG_DIR: Code = Code {
-    id: "FG2028",
-    exit: ExitClass::Usage,
-    title: "a project file chooses the machine settings folder",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this, with its key `config-dir`. A project file may choose the machine settings folder. The message gives the file and line and the folder in use so you can check it before running a command.",
-    next: Some("fastgate help config-files"),
-};
-
-pub const MOVED_RESERVE: Code = Code {
-    id: "FG2029",
-    exit: ExitClass::Usage,
-    title: "the moved machine settings contain a reserve",
-    explain: "The `reserve` that protects the machine comes from `fastgate.yaml` in fastgate's home, `~/.fastgate`. A `reserve` in another settings folder has no effect.",
-    next: Some("fastgate help config-files"),
-};
-
-pub const MULTIPLE_FILE_ROLES: Code = Code {
-    id: "FG2031",
-    exit: ExitClass::Usage,
-    title: "one config file was used in more than one layer",
-    explain: "A config file has one role, even when links give it several names. Keep the settings of this computer, the project's files and those in `.fastgate/local/` apart.",
-    next: Some("fastgate help config-files"),
-};
-
 pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
@@ -249,31 +141,17 @@ group of tests.",
 pub const ALL: &[&Code] = &[
     &NOT_FOUND,
     &UNREADABLE,
-    &TOML_SYNTAX,
-    &JSON_SYNTAX,
     &UNKNOWN_KEY,
     &WRONG_TYPE,
     &MISSING_KEY,
     &BAD_VALUE,
     &BAD_DURATION,
-    &RULE_ACTION,
-    &GROUP_EDGES,
-    &BAD_INCLUDE,
     &NOT_IN_INCLUDE,
-    &SET_TWICE,
     &BAD_NAME,
-    &EMPTY_INCLUDE,
     &UNKNOWN_VARIABLE,
-    &SKIPPED_LINK,
     &TRACKED_LOCAL,
     &BAD_CONFIG_DIR,
-    &FILE_CONFIG_DIR,
-    &MOVED_RESERVE,
     &UNKNOWN_OPTION,
-    &MULTIPLE_FILE_ROLES,
-    &KEY_WITHOUT_EFFECT,
-    &DEPRECATED_KEY,
-    &DUPLICATE_KEY,
     &MIN_VERSION,
     &FORBIDDEN_SETTING,
     &BAD_SET,
@@ -281,7 +159,6 @@ pub const ALL: &[&Code] = &[
     &RUNNER_NOT_BUILT,
     &SKIP_NOT_EXACT,
     &SKIP_OVER,
-    &UNUSED_RESOURCE,
     &RESOURCE_INPUT,
     &PROJECT_REQUIRED,
     &OUTSIDE_BOUNDARIES,
@@ -290,10 +167,8 @@ pub const ALL: &[&Code] = &[
     &BOUNDARY_BAD,
     &BOUNDARY_READ,
     &TRACKED_IGNORED,
-    &FORCE_INCLUDE,
     &UNWATCHED_FOLDER,
     &NO_RUNTIME_WATCH,
-    &BOUNDARY_FILE,
     &IGNORE_LINE,
     &HIDDEN_CONFIG,
     &READS_UNWATCHED,
@@ -301,44 +176,17 @@ pub const ALL: &[&Code] = &[
     &OLD_LAYOUT,
     &LOCAL_CHANGES_GATE,
     &OLD_CONFIG,
-    &OLD_FILES,
-    &NOT_MIGRATED,
     &UNRUN_TESTS,
     &COMPILED_READ,
     &IMPORT_OUTSIDE,
     &CTEST_READS,
-    &PROGRAMS_RUN,
 ];
-
-pub const KEY_WITHOUT_EFFECT: Code = Code {
-    id: "FG2032",
-    exit: ExitClass::Usage,
-    title: "this config key does nothing any more",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. The keys `git-ignore` and `cache.default-excludes` once said which ignored files a pass counts. fastgate decides that itself now, for every check alike. To count a file that Git ignores, name it in the `reads` of the test or its boundary, or with a `!` line in `.fastignore`. To leave one out, add it to `.fastignore`. Then take the key out.",
-    next: Some("fastgate config show"),
-};
-
-pub const DEPRECATED_KEY: Code = Code {
-    id: "FG2033",
-    exit: ExitClass::Failed,
-    title: "this config key is an old one",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. An old key name still loads during the transition window, with a warning that names what took its place. A table that nothing took the place of, `[share]`, is read no more. Migrating the config puts the new names in and takes the rest out.",
-    next: Some("fastgate config migrate"),
-};
-
-pub const DUPLICATE_KEY: Code = Code {
-    id: "FG2034",
-    exit: ExitClass::Usage,
-    title: "a config key is set under both its old and new names in one file",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. Setting the same setting under its old and new names, or under both [test] and [testing], in one project or local file is ambiguous. In the global file both names may stand together only when their values are equal.",
-    next: Some("fastgate config show"),
-};
 
 pub const MIN_VERSION: Code = Code {
     id: "FG2035",
     exit: ExitClass::Usage,
     title: "this project requires a newer version of fastgate",
-    explain: "`min-version` in `.fastgate/fastgate.yaml` is newer than the fastgate that runs. Upgrade fastgate before running commands in this repository. The other direction, a config older than this fastgate reads, is FG2060.",
+    explain: "`min-version` in `.fastgate/fastgate.yaml` is newer than the fastgate that runs. Upgrade fastgate before running commands in this repository.",
     next: Some("fastgate --version"),
 };
 
@@ -346,13 +194,11 @@ pub const OLD_CONFIG: Code = Code {
     id: "FG2060",
     exit: ExitClass::Usage,
     title: "this config was written for a fastgate older than the oldest this one reads",
-    explain: "`min-version` names the release a config was written for. Each release reads the \
-configs written for itself and for releases back to the oldest it still reads unchanged, which \
-`fastgate check` shows, because an older config can hold a layout or keys it no longer reads. \
-A config in the old form, `fastgate.toml`, gives this code whatever its `min-version` says. \
-`fastgate config migrate` shows it in the new form and writes nothing; `--write` writes the new \
-files beside the old ones.",
-    next: Some("fastgate config migrate"),
+    explain: "The settings of this computer, `~/.fastgate/fastgate.toml`, have the form of \
+fastgate 0.8, which nothing reads any more. Write them into `~/.fastgate/fastgate.yaml`, or let \
+fastgate 0.9.0 do it, the last version that can: `fastgate config migrate --global --write`. A \
+file with only comments, as fastgate 0.8 made it, stops nothing and can stay.",
+    next: Some("fastgate help home-folder"),
 };
 
 pub const FORBIDDEN_SETTING: Code = Code {
@@ -400,14 +246,6 @@ pub const RESOURCE_INPUT: Code = Code {
     exit: ExitClass::Usage,
     title: "a resource command needs clearer file inputs",
     explain: "A command of a service or recipe in `.fastgate/` reads a file that nothing names. List it in `reads`. A script that stands in the command counts by itself, and what the script opens belongs in `reads` too. `reads: []` says that it opens no other file.",
-    next: Some("fastgate check"),
-};
-
-pub const UNUSED_RESOURCE: Code = Code {
-    id: "FG2061",
-    exit: ExitClass::Usage,
-    title: "no test uses this resource",
-    explain: "A service in `.fastgate/resources/` is named by no boundary, no group of tests and no `custom` command. This is a warning. Name it in `resources` of the test that needs it, or of its boundary.",
     next: Some("fastgate check"),
 };
 
@@ -491,27 +329,11 @@ pub const CTEST_READS: Code = Code {
     next: Some("fastgate help config-files"),
 };
 
-pub const PROGRAMS_RUN: Code = Code {
-    id: "FG2065",
-    exit: ExitClass::Usage,
-    title: "ignored files keep the tests of CMake from keeping passes of their own",
-    explain: "A warning. Only a config in the old form can cause this, with a `[cmake]` entry in `.fastgate/reads.toml`. The entry lets a test keep its own pass, so an edit starts only the tests whose programs changed. While the tests run, fastgate watches the files in the target's reach that Git ignores and nothing names. One of them was opened or is new, or not all could be watched. Nobody can tell whether a test read it and which, so no test that ran keeps a pass of its own, and each runs again after the next edit. The target's own pass is not touched. If another program did it, such as an editor that indexes the checkout or a build of your own, the next run can keep them. Add a folder or a file that no test reads to `.fastignore`. Name one that a test reads in the test's `[cmake]` entry and in the target's reads.",
-    next: Some("fastgate config show"),
-};
-
 pub const TRACKED_IGNORED: Code = Code {
     id: "FG2049",
     exit: ExitClass::Usage,
     title: "Git tracks files that fastgate ignores by default",
     explain: "A warning. fastgate leaves documents out of every boundary, and also what lies below a folder `docs` and is no code, such as `docs/api.json`. So those files count for no check unless the config names them. The warning names such files that Git tracks, but no README, licence, changelog or Markdown file. If a test reads one, name it in the test's `reads`, or with a `!` line in `.fastignore`. Add `tracked-ignored` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
-    next: Some("fastgate config show"),
-};
-
-pub const FORCE_INCLUDE: Code = Code {
-    id: "FG2050",
-    exit: ExitClass::Usage,
-    title: "the config brings back files that fastgate ignores by default",
-    explain: "A warning. A `!` line in `.fastignore` names files that fastgate leaves out by default, such as docs, logs or build output. These files count because of that line, so an edit to one starts the tests of its boundary again. Check that a test reads each file. Add `force-include` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
     next: Some("fastgate config show"),
 };
 
@@ -529,19 +351,6 @@ pub const NO_RUNTIME_WATCH: Code = Code {
     title: "this platform cannot watch reads outside a boundary",
     explain: "A warning. Only Linux watches the ignored files a test opens that its boundary's key leaves out. On this platform a pass relies on the committed `paths`, `reads` and `.fastignore`, so a file the tests read that none of them names can change without starting the target again. Name such files in `reads`. Add `runtime-watch` to `quiet` in `.fastgate/fastgate.yaml` to hide this warning.",
     next: Some("fastgate config show"),
-};
-
-pub const BOUNDARY_FILE: Code = Code {
-    id: "FG2053",
-    exit: ExitClass::Usage,
-    title: "a boundary's file does not fit",
-    explain: "Each boundary has one file, `.fastgate/boundaries/<name>.yaml`, and the file's name \
-is the boundary's name. It holds what belongs to this part of the code, such as `paths`, `uses`, \
-`language`, `env`, `test` and `custom`. fastgate does not start when the file holds a setting of \
-the whole project, such as `merge`, or when the folder holds anything else, such as a file with \
-another ending. Fix: keep each boundary in one file, and set the project's own settings in \
-`.fastgate/fastgate.yaml`.",
-    next: Some("fastgate help config-files"),
 };
 
 pub const HIDDEN_CONFIG: Code = Code {
@@ -564,14 +373,13 @@ pub const OLD_LAYOUT: Code = Code {
     id: "FG2057",
     exit: ExitClass::Usage,
     title: "the config has the form of fastgate 0.8 or older",
-    explain: "The project still has a `fastgate.toml`, and no `.fastgate/fastgate.yaml` that \
-takes its place. From 0.9.0, fastgate reads only the YAML files in `.fastgate/`, so nothing runs \
-before the config is moved. Run `fastgate config migrate`: it shows the new files and writes \
-nothing. Then run it with `--write`. The old files stay until `--remove-old`. As a warning, this \
-code names a `fastgate.toml` in `~/.fastgate` that stands beside the new `fastgate.yaml`, so \
-nothing reads it. fastgate 0.8.1 is the last version that reads the old form. A config \
-from before 0.4.2 needs its `fastgate config migrate` first, then the one of this version.",
-    next: Some("fastgate config migrate"),
+    explain: "The project has a `fastgate.toml`, and no `.fastgate/fastgate.yaml` that takes its \
+place. fastgate reads only the YAML files in `.fastgate/`, so nothing runs before the config is \
+moved. fastgate 0.9.0 is the last version that can convert it. Install it beside this one, and \
+with it run `fastgate config migrate`, which shows the new files and writes nothing, then the same \
+with `--write`. The old files stay, and nothing reads them. As a warning, this code names a \
+`fastgate.toml` in `~/.fastgate` that stands beside the new `fastgate.yaml`.",
+    next: Some("fastgate help config-files"),
 };
 
 pub const READS_UNWATCHED: Code = Code {
@@ -588,22 +396,6 @@ pub const READS_PARTIAL: Code = Code {
     title: "the read audit is incomplete",
     explain: "`fastgate check --reads` could not watch every folder or verify every input key. A watch gap can hide reads. Files opened without a verified key appear separately because they may already count.",
     next: Some("fastgate check"),
-};
-
-pub const OLD_FILES: Code = Code {
-    id: "FG2066",
-    exit: ExitClass::Failed,
-    title: "config files of fastgate 0.8 are still there",
-    explain: "`fastgate config migrate --check` ends with exit 1 while a project still has files of the old form, `fastgate.toml` and the other `.toml` files in `.fastgate/`. Without the new files nothing else runs. Beside them the old ones do nothing, `fastgate check` names them in a warning, and `fastgate config migrate --remove-old` deletes them.",
-    next: Some("fastgate config migrate"),
-};
-
-pub const NOT_MIGRATED: Code = Code {
-    id: "FG2067",
-    exit: ExitClass::Usage,
-    title: "fastgate config migrate changed nothing",
-    explain: "The new config files are not written, or the old ones are not deleted, for the reason that the message names. A file that a person made is never written over. An old file goes only when Git holds it as it is, so commit it first. The old files also stay while the new ones do not load. When the project has moved already and you changed the new files, go on with `fastgate config migrate --remove-old`.",
-    next: Some("fastgate config migrate"),
 };
 
 pub const UNRUN_TESTS: Code = Code {

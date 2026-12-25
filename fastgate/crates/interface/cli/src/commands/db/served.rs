@@ -13,6 +13,7 @@ use clap::ArgMatches;
 use fastgate_analytics::insights;
 use fastgate_store::{Area, Home};
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::database::DbSection;
 use std::collections::BTreeMap;
 
 /// The subcommands that read or start the broker's servers and sessions.
@@ -61,8 +62,8 @@ pub(crate) fn known_databases(home: &Home, loaded: &Loaded) -> Vec<insights::Dat
     .collect()
 }
 
-pub(super) fn shard(loaded: &Loaded) -> fastgate_diag::Result<u64> {
-    fastgate_db::Database::shard_memory(&loaded.global_db().memory)
+pub(super) fn shard(_: &Loaded) -> fastgate_diag::Result<u64> {
+    fastgate_db::Database::shard_memory(&DbSection::default().memory)
 }
 
 /// The starter still holds the queue grant even if the worker died.
@@ -77,6 +78,3 @@ pub(super) fn finish_workers(lease: &fastgate_queue::Lease) -> Result<(), Failur
         failures => Err(failures.into()),
     }
 }
-
-#[cfg(test)]
-mod tests;

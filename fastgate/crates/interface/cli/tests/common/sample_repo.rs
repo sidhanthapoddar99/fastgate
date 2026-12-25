@@ -1,9 +1,14 @@
 //! Build the standard two-commit sample once. Each case gets a writable byte copy of the
 //! repository, index and worktree with independent inodes.
 
+use fastgate_workspace::config::test_project;
 use std::{fs, io, path::Path, path::PathBuf, sync::OnceLock};
 
-pub(super) const CONFIG: &str = "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n";
+/// One boundary with the check `all.t`.
+pub(super) const CONFIG: &[(&str, &str)] = &[(
+    "boundaries/all.yaml",
+    "paths: ['**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n",
+)];
 const IGNORE: &str = ".git-fixture-home/\n/logs/\n";
 
 pub(super) fn populate(dir: &Path) {
@@ -48,14 +53,14 @@ fn publish(base: &Path, published: &Path) {
 }
 
 fn initialize(dir: &Path) {
-    crate::common::write_test_project(dir.join("fastgate.toml"), CONFIG).expect("write config");
+    test_project::write(dir, CONFIG);
     fs::write(dir.join(".gitignore"), IGNORE).expect("write ignore file");
     super::git(dir, &["init", "-q", "-b", "main"]);
     let settings = dir.join(".fastgate-settings");
     fs::create_dir(&settings).expect("machine settings directory");
     fs::write(
-        settings.join("fastgate.toml"),
-        "[defaults]\nbudget = \"45s\"\n",
+        settings.join("fastgate.yaml"),
+        "checks:\n  parallel: true\n",
     )
     .expect("machine settings sample");
     fs::write(dir.join(".git/info/exclude"), ".fastgate-settings/\n")

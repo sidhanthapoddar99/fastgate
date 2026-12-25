@@ -4,16 +4,16 @@ use crate::common::{Sample, code, fixture, stderr, stdout};
 use serde_json::Value;
 use std::{fs, path::Path, process::Output};
 
-const TARGET: &str = "[target.rust]\nrunner = 'rust'\n";
+/// A boundary whose tests are the check `core.unit`.
+const BOUNDARY: &str = "language: rust\npaths: ['**']\ntest:\n  unit: {}\n";
 const PACKAGE: &str = "[package]\nname = 'evidence-fixture'\nversion = '0.1.0'\nedition = '2024'\n";
 
-fn project(source: &str, config: &str) -> Sample {
-    let sample = Sample::new();
+fn project(source: &str, boundary: &str) -> Sample {
+    let sample = Sample::with_config(&[("boundaries/core.yaml", boundary)]);
     let root = sample.dir.path();
     fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join("Cargo.toml"), PACKAGE).unwrap();
     fs::write(root.join("src/lib.rs"), source).unwrap();
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     fixture::lock(root, "evidence-fixture");
     sample
 }
@@ -59,11 +59,11 @@ fn cases_whose_ids_meet_once_masked_are_judged_apart() {
 #[test] fn masked_one() { panic!("the first case failed"); }
 #[test] fn masked_two() {}
 "#,
-        TARGET,
+        BOUNDARY,
     );
     let out = run(
         &sample,
-        &["run", "rust", "--no-fail-fast", "--json"],
+        &["run", "core.unit", "--no-fail-fast", "--json"],
         &[
             ("FIXTURE_ONE_TOKEN", "masked_one"),
             ("FIXTURE_TWO_TOKEN", "masked_two"),
@@ -75,7 +75,7 @@ fn cases_whose_ids_meet_once_masked_are_judged_apart() {
     assert_eq!(doc["cases"]["failed"], 1, "{doc}");
     let failure = &doc["failures"][0];
     assert_eq!(failure["case"], "evidence-fixture [redacted] #1", "{doc}");
-    assert_eq!(failure["rerun"], "fastgate run rust", "{doc}");
+    assert_eq!(failure["rerun"], "fastgate run core.unit", "{doc}");
     let output = format!("{}{}", stdout(&out), stderr(&out));
     for name in ["masked_one", "masked_two"] {
         assert!(!output.contains(name), "{output}");
@@ -86,10 +86,11 @@ fn cases_whose_ids_meet_once_masked_are_judged_apart() {
 
 #[test]
 fn a_filter_that_matches_nothing_is_never_shown_raw() {
-    let config = format!("{TARGET}\n[target.command]\nrunner = 'command'\ncommand = ['true']\n");
-    let sample = project("#[test] fn existing_case() {}\n", &config);
+    let boundary =
+        format!("{BOUNDARY}custom:\n  command: {{ type: test, run: ['true'], reads: [] }}\n");
+    let sample = project("#[test] fn existing_case() {}\n", &boundary);
     let secret = "fixture-missing-secret";
-    for target in ["command", "rust"] {
+    for target in ["core.command", "core.unit"] {
         let out = run(
             &sample,
             &["run", target, "--filter", secret],
@@ -105,7 +106,8 @@ fn a_filter_that_matches_nothing_is_never_shown_raw() {
 
 #[test]
 fn a_masked_filter_keeps_a_selected_failure_beside_a_passing_peer() {
-    let config = format!("{TARGET}env.FAIL_FIXTURE = 'yes'\n\n[target.peer]\nrunner = 'rust'\n");
+    let boundary = "language: rust\npaths: ['**']\ntest:\n  \
+                    unit: { env: { FAIL_FIXTURE: 'yes' } }\n  peer: {}\n";
     let sample = project(
         r#"
 #[test]
@@ -113,15 +115,15 @@ fn selected_secret_case() {
     assert!(std::env::var_os("FAIL_FIXTURE").is_none(), "fixture failure");
 }
 "#,
-        &config,
+        boundary,
     );
     let secret = "selected_secret_case";
     let out = run(
         &sample,
         &[
             "run",
-            "rust",
-            "peer",
+            "core.unit",
+            "core.peer",
             "--filter",
             secret,
             "--no-fail-fast",
@@ -143,13 +145,13 @@ fn selected_secret_case() {
 /// A file can be named after the account or the key that it is for.
 #[test]
 fn a_file_name_with_a_secret_is_in_no_run_graph() {
-    let sample = project("#[test] fn reads_nothing() {}\n", TARGET);
+    let sample = project("#[test] fn reads_nothing() {}\n", BOUNDARY);
     let secret = "fixture-account-4711";
     let name = format!("{secret}.txt");
     fs::write(sample.dir.path().join(name), "of the account\n").unwrap();
     let out = run(
         &sample,
-        &["run", "rust", "--json"],
+        &["run", "core.unit", "--json"],
         &[("FIXTURE_TOKEN", secret)],
     );
     json(&out, 0);
@@ -160,7 +162,10 @@ fn a_file_name_with_a_secret_is_in_no_run_graph() {
 
 #[test]
 fn a_failed_inventory_remains_incomplete_and_its_output_is_masked() {
-    let sample = project("", &format!("{TARGET}test = ['odd']\n"));
+    let sample = project(
+        "",
+        &BOUNDARY.replace("unit: {}", "unit: { programs: [odd] }"),
+    );
     let root = sample.dir.path();
     fs::write(
         root.join("Cargo.toml"),
@@ -182,7 +187,7 @@ fn main() {
     let secret = "fixture-inventory-secret";
     let out = run(
         &sample,
-        &["run", "rust", "--json"],
+        &["run", "core.unit", "--json"],
         &[("FIXTURE_TOKEN", secret)],
     );
     let doc = json(&out, 3);
@@ -194,7 +199,7 @@ fn main() {
 
 #[test]
 fn a_failure_with_the_same_case_name_in_three_programs_keeps_its_binary() {
-    let sample = project("#[test] fn duplicate() {}\n", TARGET);
+    let sample = project("#[test] fn duplicate() {}\n", BOUNDARY);
     let root = sample.dir.path();
     fs::write(
         root.join("src/main.rs"),
@@ -207,12 +212,20 @@ fn a_failure_with_the_same_case_name_in_three_programs_keeps_its_binary() {
         "#[test] fn duplicate() { panic!(\"integration failed\"); }\n",
     )
     .unwrap();
-    let out = run(&sample, &["run", "rust", "--no-fail-fast", "--json"], &[]);
+    let out = run(
+        &sample,
+        &["run", "core.unit", "--no-fail-fast", "--json"],
+        &[],
+    );
     let doc = json(&out, 1);
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     let case = "evidence-fixture::integration duplicate";
     assert_eq!(doc["failures"][0]["case"], case, "{doc}");
-    let rerun = run(&sample, &["run", "rust", "--case", case, "--json"], &[]);
+    let rerun = run(
+        &sample,
+        &["run", "core.unit", "--case", case, "--json"],
+        &[],
+    );
     let doc = json(&rerun, 1);
     assert_eq!(doc["cases"]["selected"], 1, "{doc}");
     assert_eq!(doc["failures"][0]["case"], case, "{doc}");

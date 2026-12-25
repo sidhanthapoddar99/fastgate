@@ -3,7 +3,6 @@
 
 pub(crate) mod boundaries;
 mod counted;
-pub(crate) mod follows;
 pub(crate) mod inputs;
 pub(crate) mod json;
 pub(crate) mod missing;

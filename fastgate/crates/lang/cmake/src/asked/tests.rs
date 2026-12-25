@@ -167,8 +167,8 @@ fn what_the_call_wrote_itself_does_not_ask_for_the_next_one() {
     assert_eq!(asked.configure(&root, None), Ok(Configure::FreshCache));
 }
 
-/// A program the configure starts in the checkout may read any file there, unless the project
-/// promises in its reads table what such programs read.
+/// A program the configure starts in the checkout may read any file there, unless the project's
+/// config promises what such programs read.
 #[test]
 fn a_program_pointed_at_the_checkout_reads_what_the_project_promises() {
     let dir = folder();

@@ -2,30 +2,36 @@
 //! names a program that a test starts when nothing stands for it in the key.
 
 use super::{audit, run_target};
-use crate::common::{Sample, commit, conforms, host_rustup_home, write_project};
+use crate::common::{Sample, commit, conforms, host_rustup_home};
 use serde_json::Value;
 use std::path::Path;
 
+const E2E: &str = ".fastgate/boundaries/e2e.yaml";
+const PROGRAM: &str = "reads: [\"target/debug/app\"]";
+
+/// The boundary of the package `name`. Its check `unit` is a group of Rust tests, and `by-hand` calls
+/// Cargo.
+fn boundary(name: &str, paths: &str) -> String {
+    format!(
+        "language: rust\npaths: [{paths}]\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  unit:\n    packages: [{name}]\n    reads: []\n\
+         custom:\n  by-hand:\n    type: test\n    \
+         run: [cargo, test, -q, --offline, -p, {name}]\n    reads: []\n"
+    )
+}
+
 /// Cargo's workspace of `app`, whose own test starts its program, and `e2e`, whose test starts the
-/// same program by its path. Each has a target of the Rust runner and one that calls Cargo.
-/// `e2e` is the paths of the boundary of the second one.
+/// same program by its path. `e2e` is the paths of the boundary of the second one.
 fn workspace(e2e: &str) -> Sample {
-    let s = Sample::new();
-    let mut text = String::new();
-    for (name, paths) in [("app", "'app/**'"), ("e2e", e2e)] {
-        text.push_str(&format!(
-            "[boundary.b-{name}]\npaths=[{paths}]\n\
-             [target.{name}]\nboundary='b-{name}'\nrunner='rust'\npackages=['{name}']\n\
-             [target.{name}-by-hand]\nboundary='b-{name}'\nrunner='command'\n\
-             command=['cargo','test','-q','--offline','-p','{name}']\n"
-        ));
+    let (app, e2e) = (boundary("app", "'app/**'"), boundary("e2e", e2e));
+    let s = Sample::with_config(&[("boundaries/app.yaml", &app), ("boundaries/e2e.yaml", &e2e)]);
+    for name in ["app", "e2e"] {
         s.write(
             &format!("{name}/Cargo.toml"),
             &format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n"),
         );
         s.write(&format!("{name}/src/lib.rs"), "");
     }
-    write_project(s.dir.path().join("fastgate.toml"), text).unwrap();
     s.write(
         "Cargo.toml",
         "[workspace]\nmembers=['app','e2e']\nresolver='3'\n",
@@ -85,67 +91,64 @@ fn program(s: &Sample, target: &str) -> (Value, String) {
 #[test]
 fn the_program_of_another_package_is_named_and_no_file_that_cargo_keeps_for_itself() {
     let s = workspace("'e2e/**'");
-    let (found, text) = program(&s, "e2e");
+    let (found, text) = program(&s, "e2e.unit");
     assert_eq!(found, "target/debug/app", "{text}");
-    let says = "`e2e` opened the program `target/debug/app`, and nothing counts it: after a new \
+    let says = "`e2e.unit` opened the program `target/debug/app`, and nothing counts it: after a new \
                 build of the program, the old pass still answers. The `reads` below count it";
     assert!(text.contains(says), "{text}");
-    assert!(
-        text.contains("[target.e2e]\nreads = [\"target/debug/app\"]"),
-        "{text}"
-    );
+    let line = format!("test:\n  unit:\n    {PROGRAM}");
+    assert!(text.contains(&line), "{text}");
     // The program is all there is to say, also of the files that Cargo locks and looks up.
     assert_eq!(text.matches("target/").count(), 3, "{text}");
     // Its own program counts through its sources, which each audit reads.
-    for own in ["app", "app-by-hand"] {
+    for own in ["app.unit", "app.by-hand"] {
         let (found, text) = program(&s, own);
         assert_eq!(found, Value::Null, "{own}: {text}");
         assert!(!text.contains("target/"), "{own}: {text}");
     }
     // The command's key counts every program in the folder.
-    let (found, text) = program(&s, "e2e-by-hand");
+    let (found, text) = program(&s, "e2e.by-hand");
     assert_eq!(found, Value::Null, "{text}");
     assert!(!text.contains("target/"), "{text}");
 }
 
 /// The key counts the sources of the program, but the build of `e2e` never makes it. So a new
-/// build of it by another target would leave the pass as it is.
+/// build of it by another check would leave the pass as it is.
 #[test]
-fn a_program_that_the_targets_own_build_does_not_make_is_named_in_a_wide_boundary_too() {
+fn a_program_that_the_checks_own_build_does_not_make_is_named_in_a_wide_boundary_too() {
     let s = workspace("'**'");
-    let (found, text) = program(&s, "e2e");
+    let (found, text) = program(&s, "e2e.unit");
     assert_eq!(found, "target/debug/app", "{text}");
-    // Not `include`, which would count it for every target of the boundary.
-    assert!(
-        text.contains("[target.e2e]\nreads = [\"target/debug/app\"]"),
-        "{text}"
-    );
+    let line = format!("test:\n  unit:\n    {PROGRAM}");
+    assert!(text.contains(&line), "{text}");
 }
 
-/// The step's inputs are part of the key, so a change of the program's sources runs the target again.
+/// The content of what the recipe makes counts, so a new program runs the check again.
 #[test]
-fn a_program_that_a_step_builds_from_files_that_count_is_not_named() {
+fn a_program_that_a_recipe_builds_is_not_named() {
     let s = workspace("'e2e/**'");
-    let file = ".fastgate/boundaries/b-e2e.toml";
-    let held = std::fs::read_to_string(s.dir.path().join(file)).unwrap();
-    let table = "[target.e2e]\n";
-    assert!(held.contains(table), "{held}");
-    s.write(
-        file,
-        &held.replace(table, "[target.e2e]\nneeds = [\"build-app\"]\n"),
-    );
-    let root = std::fs::read_to_string(s.dir.path().join("fastgate.toml")).unwrap();
-    let step = "\n[step.build-app]\ncommand = [\"cargo\", \"build\", \"-q\", \"--offline\", \"-p\", \"app\"]\n\
-                inputs = [\"app/**\"]\n";
-    s.write("fastgate.toml", &(root + step));
-    commit(s.dir.path(), "a step builds the program");
-    let (found, text) = program(&s, "e2e");
+    let recipe = "run: [cargo, build, -q, --offline, -p, app]\nreads: ['app/**']\n\
+                  writes: [target/debug/app]\n";
+    s.write(".fastgate/recipes/build-app.yaml", recipe);
+    let unit = "    packages: [e2e]\n";
+    adds(&s, unit, &format!("{unit}    recipes: [build-app]\n"));
+    commit(s.dir.path(), "a recipe builds the program");
+    let (found, text) = program(&s, "e2e.unit");
     assert_eq!(found, Value::Null, "{text}");
     assert!(!text.contains("target/"), "{text}");
 }
 
-/// The printed line does what it says for `target`, which starts the program.
-fn the_line_counts(s: &Sample, target: &str) {
+/// Writes `new` in the place of `old` in the boundary `e2e`.
+#[track_caller]
+fn adds(s: &Sample, old: &str, new: &str) {
+    let held = std::fs::read_to_string(s.dir.path().join(E2E)).unwrap();
+    assert_eq!(held.matches(old).count(), 1, "{old}: {held}");
+    s.write(E2E, &held.replace(old, new));
+}
+
+/// The printed line does what it says for `target`, which starts the program. `before` is what
+/// stands above the line.
+fn the_line_counts(s: &Sample, target: &str, before: &str) {
     run_target(s, target, "fresh");
     let build = |code: &str| {
         let text = format!("fn main() {{ std::process::exit({code}) }}\n");
@@ -154,11 +157,8 @@ fn the_line_counts(s: &Sample, target: &str) {
     };
     build("1 - 1");
     run_target(s, target, "reused");
-    let file = ".fastgate/boundaries/b-e2e.toml";
-    let held = std::fs::read_to_string(s.dir.path().join(file)).unwrap();
-    let table = format!("[target.{target}]\n");
-    let line = format!("{table}reads = [\"target/debug/app\"]\n");
-    s.write(file, &held.replace(&table, &line));
+    let line = format!("{before}\n    {PROGRAM}");
+    adds(s, &format!("{before}\n    reads: []"), &line);
     commit(s.dir.path(), "the printed line");
     run_target(s, target, "fresh");
     run_target(s, target, "reused");
@@ -168,8 +168,8 @@ fn the_line_counts(s: &Sample, target: &str) {
 }
 
 #[test]
-fn the_line_makes_a_new_build_of_the_program_run_the_target_again() {
-    the_line_counts(&workspace("'e2e/**'"), "e2e");
+fn the_line_makes_a_new_build_of_the_program_run_the_check_again() {
+    the_line_counts(&workspace("'e2e/**'"), "e2e.unit", "packages: [e2e]");
 }
 
 /// The advised line `/target/` takes the program out of the key of a command that calls Cargo.
@@ -178,18 +178,21 @@ fn a_program_that_fastignore_leaves_out_is_named_for_every_runner() {
     let s = workspace("'e2e/**'");
     s.write(".fastignore", "/target/\n");
     commit(s.dir.path(), "no program of the folder counts");
-    for target in ["e2e", "e2e-by-hand"] {
+    for (target, table) in [
+        ("e2e.unit", "test:\n  unit:"),
+        ("e2e.by-hand", "custom:\n  by-hand:"),
+    ] {
         let (found, text) = program(&s, target);
         assert_eq!(found, "target/debug/app", "{text}");
-        let line = format!("[target.{target}]\nreads = [");
+        let line = format!("{table}\n    reads: [");
         assert!(text.contains(&line), "{text}");
         // One sentence, one row and one line: nothing else of the folder is looked at.
         assert_eq!(text.matches("target/").count(), 3, "{text}");
     }
-    for own in ["app", "app-by-hand"] {
+    for own in ["app.unit", "app.by-hand"] {
         let (found, text) = program(&s, own);
         assert_eq!(found, Value::Null, "{own}: {text}");
         assert!(!text.contains("target/"), "{own}: {text}");
     }
-    the_line_counts(&s, "e2e-by-hand");
+    the_line_counts(&s, "e2e.by-hand", "-p, e2e]");
 }

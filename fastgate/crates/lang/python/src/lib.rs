@@ -8,8 +8,6 @@ mod groups;
 mod process;
 mod records;
 mod runner;
-#[cfg(test)]
-mod tests;
 
 use env::Search;
 use fastgate_run::contract::{Runner, Schedule};

@@ -198,22 +198,6 @@ impl Watch {
         };
     }
 
-    /// The entries that a planned watch begins with.
-    pub(in crate::verdict_cache) fn planned(&self) -> &[PathBuf] {
-        match self {
-            Self::Planned(plan) => &plan.entries,
-            _ => &[],
-        }
-    }
-
-    /// What a watch saw whose target ended.
-    pub(in crate::verdict_cache) fn ended(&self) -> Option<&Observed> {
-        match self {
-            Self::Ended(observed) => Some(observed),
-            _ => None,
-        }
-    }
-
     /// What the watch saw, ending it if it still runs. `None` when it never started.
     pub(in crate::verdict_cache) fn observed(self) -> Option<Observed> {
         match self {

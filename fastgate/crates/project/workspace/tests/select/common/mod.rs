@@ -1,12 +1,13 @@
-//! A small builder for selection models, so each test states only the rules it is about.
+//! A small builder for selection models, so each test states only the boundaries it is about.
 #![allow(dead_code)]
 
 use fastgate_diag::Location;
-use fastgate_workspace::select::model::Group;
+use fastgate_workspace::config::FastIgnore;
 use fastgate_workspace::select::{
-    Changes, Compiled, GroupEdges, Model, Name, Pattern, Plan, Rule, RuleAction, RuleOrigin, Rung,
-    SelectionKind, Target,
+    Boundary, Changes, Compiled, Model, Name, Pattern, Plan, Rule, Rung, SelectionKind, Target,
 };
+
+const FILE: &str = "fastgate.yaml";
 
 /// Names as the loader gives them: each with its own place, `<key>[<index>]`.
 pub(super) fn names(key: &str, names: &[&str]) -> Vec<Name> {
@@ -15,7 +16,7 @@ pub(super) fn names(key: &str, names: &[&str]) -> Vec<Name> {
         .enumerate()
         .map(|(i, n)| Name {
             name: (*n).into(),
-            source: Location::file("fastgate.toml").key(format!("{key}[{i}]")),
+            source: Location::file(FILE).key(format!("{key}[{i}]")),
         })
         .collect()
 }
@@ -23,7 +24,7 @@ pub(super) fn names(key: &str, names: &[&str]) -> Vec<Name> {
 pub(super) fn pat(glob: &str) -> Pattern {
     Pattern {
         glob: glob.into(),
-        source: Location::file("fastgate.toml"),
+        source: Location::file(FILE),
     }
 }
 
@@ -35,73 +36,71 @@ impl M {
         Self::default()
     }
 
-    fn rule(mut self, globs: &[&str], except: &[&str], action: RuleAction) -> Self {
+    /// A boundary with these paths, whose changes reach its own targets and the boundaries that use
+    /// it: `reaches`.
+    pub(super) fn boundary(self, name: &str, globs: &[&str], reaches: &[&str]) -> Self {
+        self.boundary_except(name, globs, &[], reaches)
+    }
+
+    /// The same, where lines with `!` take the paths `except` out again.
+    pub(super) fn boundary_except(
+        mut self,
+        name: &str,
+        globs: &[&str],
+        except: &[&str],
+        reaches: &[&str],
+    ) -> Self {
         let line = u32::try_from(self.0.rules.len()).unwrap_or(0) + 1;
         self.0.rules.push(Rule {
+            boundary: name.into(),
             paths: globs.iter().map(|g| pat(g)).collect(),
             except: except.iter().map(|g| pat(g)).collect(),
-            action,
-            origin: RuleOrigin::Explicit,
-            source: Location::file("fastgate.toml").at(line, 1),
+            source: Location::file(FILE).at(line, 1),
         });
+        self.reaches(name, reaches)
+    }
+
+    /// Sets what a boundary reaches and leaves its paths alone.
+    pub(super) fn reaches(mut self, name: &str, list: &[&str]) -> Self {
+        self.0.boundaries.insert(
+            name.into(),
+            Boundary {
+                reaches: names(&format!("boundary.{name}.reaches"), list),
+                source: Location::file(FILE),
+            },
+        );
         self
     }
 
-    pub(super) fn owner(self, globs: &[&str], owner: &str) -> Self {
-        self.rule(globs, &[], RuleAction::Owner(owner.into()))
-    }
-
-    pub(super) fn owner_except(self, globs: &[&str], except: &[&str], owner: &str) -> Self {
-        self.rule(globs, except, RuleAction::Owner(owner.into()))
-    }
-
-    pub(super) fn ignore(self, globs: &[&str], except: &[&str]) -> Self {
-        self.rule(globs, except, RuleAction::Ignore)
-    }
-
-    pub(super) fn boundary(mut self, target: &str, globs: &[&str]) -> Self {
-        self.0.rules.push(Rule {
-            paths: globs.iter().map(|g| pat(g)).collect(),
-            except: Vec::new(),
-            action: RuleAction::Owner(target.into()),
-            origin: RuleOrigin::Boundary {
-                name: target.into(),
-                ignore: vec![],
-                include: vec![],
-                docs: fastgate_workspace::config::keys::boundaries::Docs::Exclude,
-            },
-            source: Location::file("fastgate.toml"),
-        });
+    /// The lines of `.fastignore`.
+    pub(super) fn ignore(mut self, lines: &[&str]) -> Self {
+        let files = [(".fastignore".to_owned(), lines.join("\n"))];
+        self.0.fastignore = FastIgnore::parse(files.into()).expect("the lines are valid");
         self
     }
 
     pub(super) fn target(self, name: &str) -> Self {
-        self.target_with(name, SelectionKind::Default, &[], &[], &[])
+        self.target_with(name, SelectionKind::Default, &[])
     }
 
     pub(super) fn target_with(
         mut self,
         name: &str,
         selection: SelectionKind,
-        reaches: &[&str],
         reads: &[&str],
-        covered_by: &[&str],
     ) -> Self {
         self.0.targets.insert(
             name.into(),
             Target {
                 rung: Default::default(),
                 selection,
-                tier: Default::default(),
-                reaches: names(&format!("target.{name}.reaches"), reaches),
                 reads: reads.iter().map(|g| pat(g)).collect(),
                 rewrites: Vec::new(),
                 database: None,
-                covered_by: names(&format!("target.{name}.covered-by"), covered_by),
                 follows: Vec::new(),
                 made_from: Vec::new(),
                 description: None,
-                source: Location::file("fastgate.toml"),
+                source: Location::file(FILE),
             },
         );
         self
@@ -115,7 +114,7 @@ impl M {
         selection: SelectionKind,
         follows: &[&str],
     ) -> Self {
-        self = self.target_with(name, selection, &[], &[], &[]);
+        self = self.target_with(name, selection, &[]);
         if let Some(t) = self.0.targets.get_mut(name) {
             t.rung = rung;
             t.follows = names(&format!("target.{name}.follows"), follows);
@@ -126,41 +125,11 @@ impl M {
     /// The target `name`, which runs the opt-in targets `parts` in its place.
     pub(super) fn whole(mut self, name: &str, parts: &[&str]) -> Self {
         for part in parts {
-            self = self.target_with(part, SelectionKind::OptIn, &[], &[], &[]);
+            self = self.target_with(part, SelectionKind::OptIn, &[]);
         }
         let parts = parts.iter().map(|part| (*part).to_owned()).collect();
         self.0.parts.insert(name.into(), parts);
         self.target(name)
-    }
-
-    pub(super) fn reaching(self, name: &str, reaches: &[&str]) -> Self {
-        self.target_with(name, SelectionKind::Default, reaches, &[], &[])
-    }
-
-    fn group(mut self, name: &str, edges: GroupEdges) -> Self {
-        self.0.groups.insert(
-            name.into(),
-            Group {
-                edges,
-                description: None,
-                source: Location::file("fastgate.toml"),
-            },
-        );
-        self
-    }
-
-    pub(super) fn reaches(self, name: &str, list: &[&str]) -> Self {
-        self.group(
-            name,
-            GroupEdges::Reaches(names(&format!("group.{name}.reaches"), list)),
-        )
-    }
-
-    pub(super) fn selects(self, name: &str, list: &[&str]) -> Self {
-        self.group(
-            name,
-            GroupEdges::Selects(names(&format!("group.{name}.selects"), list)),
-        )
     }
 
     pub(super) fn untracked_ignored(mut self, globs: &[&str]) -> Self {

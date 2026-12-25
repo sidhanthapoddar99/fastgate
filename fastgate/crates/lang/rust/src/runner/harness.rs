@@ -50,7 +50,6 @@ pub(super) struct Choice<'f> {
     pub mode: RunIgnored,
     pub prefixes: &'f [String],
     pub names: &'f Names,
-    pub configured_filter: Option<&'f str>,
     pub filter: Option<&'f Filter>,
     /// The cases the project's skip list leaves out.
     pub left_out: &'f [CaseId],
@@ -90,9 +89,8 @@ pub(super) fn discover(
 
 impl Choice<'_> {
     fn selects(self, modules: &mut prefixes::Modules<'_>, name: &str, ignored: bool) -> bool {
-        let filter = self.configured_filter;
         // A module of which every test is left out has none.
-        if filter.is_some_and(|filter| !name.contains(filter)) || self.names.leaves_out(name) {
+        if self.names.leaves_out(name) {
             return false;
         }
         let module = modules.select(name, ignored, self.mode);
@@ -334,7 +332,7 @@ impl Case {
         &self,
         ctx: &RunCtx<'_>,
         (deadline, guest): (Instant, bool),
-        (case_wrap, database): (&[String], Option<(&dyn Session, &TargetDatabase<'_>)>),
+        database: Option<(&dyn Session, &TargetDatabase<'_>)>,
     ) -> (Completed, Ended) {
         let session = database.map(|(session, _)| session);
         let mut ended = Ended::NotStarted;
@@ -342,8 +340,7 @@ impl Case {
             let copy = session.map(|session| session.copy(&self.name));
             let copy = copy.transpose()?;
             let from = std::time::SystemTime::now();
-            let how = (case_wrap, copy.as_ref());
-            let row = self.execute(ctx, (deadline, guest), how, &mut ended)?;
+            let row = self.execute(ctx, (deadline, guest), copy.as_ref(), &mut ended)?;
             let failed = matches!(row.reported, Reported::Failed | Reported::TimedOut) && !guest;
             if let (Some((_, target)), Some(copy), true) = (database, &copy, failed) {
                 target.failed(Launched {
@@ -374,7 +371,7 @@ impl Case {
         &self,
         ctx: &RunCtx<'_>,
         (deadline, low): (Instant, bool),
-        (case_wrap, copy): (&[String], Option<&Copy>),
+        copy: Option<&Copy>,
         ended: &mut Ended,
     ) -> fastgate_diag::Result<CaseResult> {
         let launcher = ctx.launcher;
@@ -386,8 +383,7 @@ impl Case {
         folder
             .new_file(OUTCOME_FILE)
             .map_err(|why| incomplete(ctx, why))?;
-        let mut args = case_wrap.to_vec();
-        args.extend([
+        let mut args = vec![
             self.binary.executable.clone(),
             "--exact".into(),
             "--format".into(),
@@ -399,7 +395,7 @@ impl Case {
             "--show-output".into(),
             "--logfile".into(),
             outcome_path,
-        ]);
+        ];
         if self.ignored {
             args.push("--include-ignored".into());
         }

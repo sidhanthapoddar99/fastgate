@@ -1,9 +1,36 @@
-//! Strict mode proof tests: loader path isolation, non-identifier removal, `pass-env`
-//! precedence in both modes, and exact environment sets across all five launch kinds.
+//! Strict mode proof tests: loader path isolation, non-identifier removal, the names that
+//! `variables.keep` hands on, and exact environment sets across all five launch kinds.
 
-use super::reuse::{PROBE, Project, RUST_TARGET, env_dump};
+use super::reuse::{PROBE, Project, UNIT, app, env_dump};
 use crate::common::{document, write, write_script};
 use std::collections::BTreeMap;
+
+const STRICT: &str = "checks: { variables: { mode: strict, keep: [ALLOWED_PASS] } }\n";
+/// Leaves its variables in the file that its first word names.
+const DUMP: &str = "import os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(chr(0).join(f'{k}={v}' for k, v in sorted(os.environ.items())))";
+/// [`DUMP`] in a config, where a brace that names no value is two.
+fn dump() -> String {
+    DUMP.replace('{', "{{").replace('}', "}}")
+}
+
+/// What a shell holds besides: names that belong to a session, and two that no shell takes for the
+/// name of a variable.
+const AMBIENT: [(&str, &str); 13] = [
+    ("ALLOWED_PASS", "pass-val"),
+    ("AMBIENT_EXTRA", "should-not-leak"),
+    ("USER", "alice"),
+    ("XDG_CONFIG_HOME", "/tmp/xdg-ambient"),
+    ("DISPLAY", ":99"),
+    ("TERM", "xterm-256color"),
+    ("COLORTERM", "truecolor"),
+    ("LD_LIBRARY_PATH", "/ambient-ld"),
+    ("SSL_CERT_FILE", "/ambient-ssl"),
+    ("my-mode", "bad-non-ident"),
+    ("BASH_FUNC_helper%%", "() { echo bad; }"),
+    // The shell's own choice reaches no launch: fastgate sets these where Cargo starts.
+    ("MISE_AUTO_INSTALL", "1"),
+    ("MISE_NOT_FOUND_AUTO_INSTALL", "1"),
+];
 
 fn is_allowed_base(name: &str) -> bool {
     fastgate_base::env::is_strict_tool_name(name)
@@ -47,13 +74,15 @@ fn is_allowed_rust_doctest(name: &str) -> bool {
         || name.starts_with("CARGO_")
         || matches!(
             name,
-            "CARGO_CRATE_NAME"
-                | "CARGO_PRIMARY_PACKAGE"
-                | "CARGO_TARGET_TMPDIR"
-                | "RUST_RECURSION_COUNT"
-                | "SSL_CERT_DIR"
-                | "SSL_CERT_FILE"
+            "RUST_RECURSION_COUNT" | "SSL_CERT_DIR" | "SSL_CERT_FILE"
         )
+}
+
+/// A recipe also learns whose computer it runs on and the shell's locale.
+fn is_allowed_recipe(name: &str) -> bool {
+    is_allowed_base(name)
+        || matches!(name, "USER" | "LOGNAME" | "LANG" | "TZ")
+        || name.starts_with("LC_")
 }
 
 fn assert_clean_env(label: &str, seen: &BTreeMap<String, String>, allowed: impl Fn(&str) -> bool) {
@@ -67,11 +96,13 @@ fn assert_clean_env(label: &str, seen: &BTreeMap<String, String>, allowed: impl 
         Some("from-config"),
         "{label}: DECLARED_VAR missing from {seen:?}"
     );
-    assert_eq!(
-        seen.get("LC_ALL").map(String::as_str),
-        fastgate_base::env::fixed_locale(),
-        "{label}: LC_ALL mismatch in {seen:?}"
-    );
+    if !allowed("USER") {
+        assert_eq!(
+            seen.get("LC_ALL").map(String::as_str),
+            fastgate_base::env::fixed_locale(),
+            "{label}: LC_ALL mismatch in {seen:?}"
+        );
+    }
     assert!(seen.contains_key("PATH"), "{label}: PATH missing");
     assert!(seen.contains_key("HOME"), "{label}: HOME missing");
     for forbidden in [
@@ -86,7 +117,6 @@ fn assert_clean_env(label: &str, seen: &BTreeMap<String, String>, allowed: impl 
         "my-mode",
         "BASH_FUNC_helper%%",
         "AMBIENT_EXTRA",
-        "USER",
         "DISPLAY",
     ] {
         assert!(
@@ -114,33 +144,30 @@ fn assert_clean_env(label: &str, seen: &BTreeMap<String, String>, allowed: impl 
     );
 }
 
-/// `pass-env` can name the loader's path, which fastgate adds to itself. It then reaches the test and
-/// stays in the pass key.
+/// `variables.keep` can name the loader's path, which fastgate adds to itself. It then reaches the
+/// test and stays in the pass key.
 #[test]
 fn strict_mode_passes_a_declared_loader_path() {
     let loader_path = |project: &Project| project.seen("LD_LIBRARY_PATH").unwrap_or_default();
-    let pass_config =
-        format!("[cache]\nenv-mode = 'strict'\npass-env = ['LD_LIBRARY_PATH']\n\n{RUST_TARGET}");
-    let pass_project = Project::new(&pass_config, PROBE);
+    let checks = "checks: { variables: { mode: strict, keep: [LD_LIBRARY_PATH] } }\n";
+    let project = Project::new(checks, &app(""), PROBE);
+    let run = |path| project.run_target(UNIT, &[], &[("LD_LIBRARY_PATH", path)]);
 
-    let (exit, first) =
-        pass_project.run_target("rust", &[], &[("LD_LIBRARY_PATH", "/declared-one")]);
+    let (exit, first) = run("/declared-one");
     assert_eq!(exit, 0, "{first}");
-    let ld = loader_path(&pass_project);
+    let ld = loader_path(&project);
     assert!(ld.contains("/declared-one"), "{ld}");
 
-    let before = pass_project.count();
-    let (exit, second) =
-        pass_project.run_target("rust", &[], &[("LD_LIBRARY_PATH", "/declared-two")]);
+    let (exit, second) = run("/declared-two");
     assert_eq!(exit, 0, "{second}");
-    assert_eq!(pass_project.count(), before + 1, "{second}");
+    assert_eq!(project.count(), 2, "{second}");
     assert!(second["targets"][0]["reused"].is_null(), "{second}");
     assert_eq!(
         second["targets"][0]["cache"]["changed_environment"],
         serde_json::json!(["LD_LIBRARY_PATH"]),
         "{second}"
     );
-    let ld = loader_path(&pass_project);
+    let ld = loader_path(&project);
     assert!(ld.contains("/declared-two"), "{ld}");
 }
 
@@ -155,58 +182,35 @@ fn strict_mode_exact_environment_matches_allowed_set_for_every_launch_kind() {
 /// ```
 pub fn f() {}
 "#;
-    let dump_py = "import os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(chr(0).join(f'{k}={v}' for k, v in sorted(os.environ.items())))";
-    let config = format!(
-        r#"[cache]
-env-mode = "strict"
-pass-env = ["ALLOWED_PASS"]
-
-[step.prep]
-command = ["/usr/bin/python3", "-I", "-c", "{dump_py}", ".git/env-step"]
-env = {{ DECLARED_VAR = "from-config" }}
-inputs = ["specs/one.spec"]
-
-[target.rust]
-runner = "rust"
-budget = "60s"
-cache-inputs = "declared"
-env = {{ DECLARED_VAR = "from-config" }}
-
-[target.cmd]
-runner = "command"
-needs = ["prep"]
-command = ["/usr/bin/python3", "-I", "-c", "{dump_py}", ".git/env-cmd"]
-env = {{ DECLARED_VAR = "from-config" }}
-
-[target.files]
-runner = "command"
-per-file = {{ files = ["specs/*.spec"], command = ["/usr/bin/python3", "-I", "-c", "{dump_py}", ".git/env-per-file", "{{file}}"] }}
-env = {{ DECLARED_VAR = "from-config" }}
+    let dump = dump();
+    let app = format!(
+        r#"language: rust
+paths: ['**']
+lint: false
+format: false
+typecheck: false
+test:
+  unit: {{ case-limit: 60s, env: {{ DECLARED_VAR: from-config }} }}
+custom:
+  cmd:
+    type: test
+    run: [/usr/bin/python3, -I, -c, "{dump}", .git/env-cmd]
+    reads: []
+    env: {{ DECLARED_VAR: from-config }}
+  files:
+    type: test
+    each: ['specs/*.spec']
+    run: [/usr/bin/python3, -I, -c, "{dump}", .git/env-per-file, '{{file}}']
+    reads: []
+    env: {{ DECLARED_VAR: from-config }}
 "#
     );
-    let project = Project::new(&config, &format!("{doctest}{PROBE}"));
+    let project = Project::new(STRICT, &app, &format!("{doctest}{PROBE}"));
     let root = project.sample.dir.path();
     write(root, "specs/one.spec", "spec\n");
     crate::common::git(root, &["add", "specs/one.spec"]);
 
-    let ambient = [
-        ("ALLOWED_PASS", "pass-val"),
-        ("AMBIENT_EXTRA", "should-not-leak"),
-        ("USER", "alice"),
-        ("XDG_CONFIG_HOME", "/tmp/xdg-ambient"),
-        ("DISPLAY", ":99"),
-        ("TERM", "xterm-256color"),
-        ("COLORTERM", "truecolor"),
-        ("LD_LIBRARY_PATH", "/ambient-ld"),
-        ("SSL_CERT_FILE", "/ambient-ssl"),
-        ("my-mode", "bad-non-ident"),
-        ("BASH_FUNC_helper%%", "() { echo bad; }"),
-        // The shell's own choice reaches no launch: fastgate sets these where Cargo starts.
-        ("MISE_AUTO_INSTALL", "1"),
-        ("MISE_NOT_FOUND_AUTO_INSTALL", "1"),
-    ];
-
-    let out = project.invoke(&["run", "--json", "rust", "cmd", "files"], &ambient);
+    let out = project.invoke(&["run", "--json", UNIT, "app.cmd", "app.files"], &AMBIENT);
     let (report, exit) = document(&out);
     assert_eq!(exit, 0, "{report}");
     let diagnostics = report["diagnostics"]
@@ -238,13 +242,8 @@ env = {{ DECLARED_VAR = "from-config" }}
         );
     }
     assert_clean_env(
-        "command target",
+        "command",
         &env_dump(&git_dir.join("env-cmd")),
-        is_allowed_base,
-    );
-    assert_clean_env(
-        "prepare step",
-        &env_dump(&git_dir.join("env-step")),
         is_allowed_base,
     );
     assert_clean_env(
@@ -255,35 +254,44 @@ env = {{ DECLARED_VAR = "from-config" }}
 }
 
 #[test]
-fn strict_mode_executes_program_whose_path_contains_equals_sign() {
-    let dump = "#!/usr/bin/python3 -I\n\
-import os, pathlib, sys\n\
-pathlib.Path(sys.argv[1]).write_text(chr(0).join(f'{k}={v}' for k, v in sorted(os.environ.items())))\n";
-    let config = r#"[cache]
-env-mode = "strict"
-pass-env = ["ALLOWED_PASS"]
-
-[target.eqprog]
-runner = "command"
-command = ["./run=check", ".git/env-eqprog"]
-env = { DECLARED_VAR = "from-config" }
-"#;
-    let project = Project::new(config, "");
-    let program = project.sample.dir.path().join("run=check");
-    write_script(&program, dump);
-
-    let ambient = [
-        ("ALLOWED_PASS", "pass-val"),
-        ("AMBIENT_EXTRA", "should-not-leak"),
-        ("USER", "alice"),
-        ("DISPLAY", ":99"),
-        ("TERM", "xterm-256color"),
-        ("COLORTERM", "truecolor"),
-        ("LD_LIBRARY_PATH", "/ambient-ld"),
-        ("my-mode", "bad-non-ident"),
-        ("BASH_FUNC_helper%%", "() { echo bad; }"),
+fn strict_mode_hands_a_recipe_its_allowed_set_alone() {
+    let recipe = format!(
+        "run: [/usr/bin/python3, -I, -c, \"{}\", made/env]\n\
+         env: {{ DECLARED_VAR: from-config }}\nreads: []\nwrites: [made/env]\n",
+        dump()
+    );
+    let app = "paths: ['**']\ncustom:\n  cmd: { type: test, run: [cat, made/env], recipes: [prep] }\n";
+    let config = [
+        ("fastgate.yaml", STRICT),
+        ("recipes/prep.yaml", &recipe),
+        ("boundaries/app.yaml", app),
     ];
-    let out = project.invoke(&["run", "--json", "eqprog"], &ambient);
+    let project = Project::of(&config, "");
+    let root = project.sample.dir.path();
+    std::fs::create_dir(root.join("made")).expect("the recipe's folder");
+    write(root, ".gitignore", "/target\n/made/\n");
+    let (report, exit) = document(&project.invoke(&["run", "--json", "app.cmd"], &AMBIENT));
+    assert_eq!(exit, 0, "{report}");
+    let seen = env_dump(&root.join("made/env"));
+    assert_clean_env("recipe", &seen, is_allowed_recipe);
+}
+
+#[test]
+fn strict_mode_executes_program_whose_path_contains_equals_sign() {
+    let dump = format!("#!/usr/bin/python3 -I\n{DUMP}\n");
+    let app = r#"paths: ['**']
+custom:
+  eqprog:
+    type: test
+    run: [./run=check, .git/env-eqprog]
+    reads: []
+    env: { DECLARED_VAR: from-config }
+"#;
+    let project = Project::new(STRICT, app, "");
+    let program = project.sample.dir.path().join("run=check");
+    write_script(&program, &dump);
+
+    let out = project.invoke(&["run", "--json", "app.eqprog"], &AMBIENT);
     let (report, exit) = document(&out);
     assert_eq!(exit, 0, "{report}");
 

@@ -1,5 +1,6 @@
 //! Exercise the built-in Rust runner through the CLI.
 
+use super::rust_pool::boundary;
 use crate::common::{self, Sample, commit, fixture, write_script};
 use serde_json::Value;
 use std::fs;
@@ -21,13 +22,28 @@ mod width;
 #[cfg(target_os = "linux")]
 mod wrapped;
 
-const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
+/// What the tests of [`project`] take.
+const LIB: &str = "programs: [lib], case-limit: 30s";
 
+/// A committed package with the check `rust.unit`.
 pub(super) fn project(source: &str) -> Sample {
     project_at(Sample::new(), source)
 }
 
 fn project_at(sample: Sample, source: &str) -> Sample {
+    package(&sample, source);
+    unit(&sample, LIB);
+    commit(sample.dir.path(), "fork fixture");
+    sample
+}
+
+/// Makes `rust.unit` the one check of the project, with these keys in its group.
+fn unit(sample: &Sample, keys: &str) {
+    let rust = boundary(&format!("unit: {{ {keys} }}"));
+    sample.config(&[("boundaries/rust.yaml", &rust)]);
+}
+
+fn package(sample: &Sample, source: &str) {
     let dir = sample.dir.path();
     fs::create_dir(dir.join("src")).expect("source directory");
     fs::write(
@@ -38,10 +54,6 @@ fn project_at(sample: Sample, source: &str) -> Sample {
     fs::write(dir.join("src/lib.rs"), source).expect("source");
     fs::write(dir.join(".gitignore"), "/target\n").expect("ignore Cargo outputs");
     fixture::lock(dir, "fork-fixture");
-    crate::common::write_project(dir.join("fastgate.toml"), TARGET)
-        .expect("default runner configuration");
-    commit(dir, "fork fixture");
-    sample
 }
 
 /// `names.len()` cases that each use `hundredths` of a second of CPU, read from the kernel's own
@@ -79,7 +91,7 @@ fn run_output(sample: &Sample, extra: &[(&str, &str)]) -> std::process::Output {
     fixture::run(
         sample.dir.path(),
         &sample.home.path().join("fastgate"),
-        &["run", "--no-fail-fast", "rust", "--json"],
+        &["run", "--no-fail-fast", "rust.unit", "--json"],
         &vars,
     )
 }
@@ -180,15 +192,7 @@ fn native_runner_passes_hyphenated_sibling_binary_variables() {
         }"#,
     )
     .expect("integration test");
-    crate::common::write_project(
-        dir.join("fastgate.toml"),
-        "[target.rust]
-runner = 'rust'
-tests = true
-budget = '30s'
-",
-    )
-    .expect("target configuration");
+    unit(&sample, "programs: [tests], case-limit: 30s");
     common::git(dir, &["add", "-A"]);
     common::git(
         dir,
@@ -201,43 +205,15 @@ budget = '30s'
 
 #[cfg(unix)]
 #[test]
-fn the_case_wrapper_runs_once_for_each_case_and_skips_discovery() {
-    let sample = project(
-        "#[test] fn a() {}
-#[test] fn b() {}",
-    );
-    let root = sample.dir.path();
-    let wrapper = root.join("case-wrapper");
-    write_script(
-        &wrapper,
-        "#!/bin/sh
-printf 'case\\n' >> case-launches
-exec \"$@\"
-",
-    );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!("{TARGET}case-wrap = ['./case-wrapper']\n"),
-    )
-    .unwrap();
-
-    let result = run(&sample, 0);
-    assert_eq!(result["cases"]["passed"], 2, "{result}");
-    assert_eq!(
-        fs::read_to_string(root.join("case-launches")).unwrap(),
-        "case\ncase\n",
-    );
-}
-
-#[cfg(unix)]
-#[test]
 fn a_missing_libtest_witness_is_could_not_run_even_when_the_harness_exits_zero() {
     let sample = project("#[test] fn passes() {}");
     let root = sample.dir.path();
     let wrapper = root.join("without-verdict-witness");
     write_script(
         &wrapper,
+        // It carries no supervisor, so it starts for each case and sees the words of its harness.
         r#"#!/bin/sh
+case " $* " in *'__fastgate-native-cases'*) exit 9 ;; esac
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
     if [ "$1" = --logfile ]; then
@@ -253,11 +229,10 @@ done
 exec "$@"
 "#,
     );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!("{TARGET}case-wrap = ['./without-verdict-witness']\n"),
-    )
-    .unwrap();
+    unit(
+        &sample,
+        &format!("{LIB}, wrap: ['./without-verdict-witness']"),
+    );
 
     let report = run(&sample, 3);
     assert_eq!(report["cases"]["passed"], 0, "{report}");
@@ -272,14 +247,14 @@ exec "$@"
 
 #[cfg(target_os = "linux")]
 #[test]
-fn native_runner_cases_share_the_target_scope_and_keep_its_lease() {
+fn native_runner_cases_share_the_scope_of_their_check_and_keep_its_lease() {
     let sample = project(
         r#"
         #[test]
         fn a() {
             snap("case-a");
             let gate = std::env::var_os("FIXTURE_GATE").unwrap();
-            let out = std::process::Command::new(gate).args(["run", "inner", "--json"])
+            let out = std::process::Command::new(gate).args(["run", "rust.inner", "--json"])
                 .output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
             assert_eq!(std::fs::read_to_string("nested-lease").unwrap(),
@@ -295,16 +270,14 @@ fn native_runner_cases_share_the_target_scope_and_keep_its_lease() {
         }
         "#,
     );
-    let config = sample.dir.path().join("fastgate.toml");
-    let mut body = crate::common::project_text(&config).unwrap();
-    body.push_str(
-        r#"
-[target.inner]
-runner = "command"
-command = ["/bin/sh", "-c", "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
-"#,
-    );
-    crate::common::write_project(&config, body).unwrap();
+    let rust = boundary(&format!("unit: {{ {LIB} }}"))
+        + r#"
+custom:
+  inner:
+    type: check
+    run: [/bin/sh, -c, "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
+"#;
+    sample.config(&[("boundaries/rust.yaml", &rust)]);
     let gate = env!("CARGO_BIN_EXE_fastgate");
     let result = run_with(&sample, 0, &[("FIXTURE_GATE", gate)]);
     assert_tool(&result);
@@ -314,7 +287,7 @@ command = ["/bin/sh", "-c", "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
     };
     let a = membership("case-a");
     let b = membership("case-b");
-    assert_eq!(a, b, "both groups inherit the target allocation");
+    assert_eq!(a, b, "both groups inherit the allocation of the check");
     let group = |name| fs::read_to_string(sample.dir.path().join(name)).unwrap();
     assert_ne!(group("case-a.group"), group("case-b.group"));
 }
@@ -322,10 +295,7 @@ command = ["/bin/sh", "-c", "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
 #[test]
 fn native_runner_reports_case_timeout_without_switching_runners() {
     let sample = project("#[test] fn blocked() { loop { std::thread::park(); } }");
-    let config = sample.dir.path().join("fastgate.toml");
-    let body = crate::common::project_text(&config).unwrap();
-    crate::common::write_project(config, body.replace("budget = '30s'", "budget = '100ms'"))
-        .unwrap();
+    unit(&sample, "programs: [lib], case-limit: 100ms");
     let out = run_output(&sample, &[]);
     let result: Value = serde_json::from_slice(&out.stdout).expect("JSON run receipt");
     assert_tool(&result);
@@ -394,8 +364,7 @@ fn check_detached_lock(pipe_holder: &str) {
         "#
         .replace("// PIPE_HOLDER", pipe_holder),
     );
-    let config = sample.dir.path().join("fastgate.toml");
-    crate::common::write_project(&config, format!("{TARGET}parallel = false\n")).unwrap();
+    unit(&sample, &format!("{LIB}, parallel: false"));
 
     let result = run_with(&sample, 1, &[common::SHORT_RETIREMENT]);
     assert_tool(&result);
@@ -424,9 +393,8 @@ fn module_selection_requires_every_requested_ignored_group() {
     "#,
     );
     let select = |path: &str| {
-        let text =
-            format!("{TARGET}run-ignored = 'only'\ncase-prefixes = ['selected::', '{path}::']\n");
-        common::write_project(sample.dir.path().join("fastgate.toml"), text).unwrap();
+        let only = format!("ignored: only, only: ['selected::', '{path}::']");
+        unit(&sample, &format!("{LIB}, {only}"));
     };
     select("other");
     let full = run(&sample, 0);

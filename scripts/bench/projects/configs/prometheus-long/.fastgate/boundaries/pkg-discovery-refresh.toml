@@ -1,9 +1,0 @@
-paths = [
-    "discovery/refresh/*",
-    "discovery/refresh/testdata/**",
-]
-uses = ["pkg-discovery"]
-
-[target.go-discovery-refresh]
-runner = "go"
-packages = ["./discovery/refresh"]

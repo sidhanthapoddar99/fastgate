@@ -1,7 +1,0 @@
-paths = ["crates/ruff_formatter/**"]
-uses = ["pkg-ruff_cache"]
-
-[target.ruff_formatter]
-runner = "rust"
-packages = ["ruff_formatter"]
-lib = true

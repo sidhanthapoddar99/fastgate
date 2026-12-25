@@ -13,7 +13,7 @@ mod usual;
 pub(super) use levels::{first, reuse, wrap};
 pub(super) use suites::test_tool;
 pub(super) use left_out::tell;
-pub(super) use usual::{Silent, settle, untested};
+pub(super) use usual::{Silent, settle};
 
 use super::lane::{Lane, Usual, trimmed};
 use super::out::{Out, Place, place, placed};

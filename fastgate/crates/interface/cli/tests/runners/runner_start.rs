@@ -19,16 +19,17 @@ fn an_invalid_utf8_guard_value_is_a_usage_error() {
     assert!(stdout(&out).contains("FG6032"));
 }
 
+/// Makes a command with these keys the one check of the project.
+fn command(s: &Sample, keys: &str) {
+    let own = format!("paths: ['**']\ncustom:\n  command: {{ type: test, {keys} }}\n");
+    s.config(&[("boundaries/own.yaml", &own)]);
+}
+
 #[test]
 fn an_unguarded_workload_gets_its_ready_setting() {
     let s = Sample::new();
-    let settings = r#"
-[target.t]
-runner = "command"
-command = ["sh", "-c", "test \"$ready\" = target"]
-env = { ready = "target" }
-"#;
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), settings).expect("config");
+    let run = "run: [sh, -c, 'test \"$ready\" = target']";
+    command(&s, &format!("{run}, env: {{ ready: target }}"));
     let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
 }
@@ -36,17 +37,12 @@ env = { ready = "target" }
 #[test]
 fn a_missing_executable_and_a_started_program_exiting_127_differ() {
     let s = Sample::new();
-    let path = s.dir.path().join("fastgate.toml");
-    for (command, expected, case) in [
+    for (run, expected, case) in [
         (r#"["/fastgate-test-does-not-exist"]"#, 3, "not_run"),
         (r#"["sh", "-c", "exit 125"]"#, 1, "failed"),
         (r#"["sh", "-c", "exit 127"]"#, 1, "failed"),
     ] {
-        crate::common::write_project(
-            &path,
-            format!("[target.t]\nrunner='command'\ncommand={command}\n"),
-        )
-        .expect("config");
+        command(&s, &format!("run: {run}"));
         for guard in ["off", "required"] {
             if guard == "required" && common::guard_off() {
                 continue;
@@ -64,8 +60,7 @@ fn a_missing_executable_and_a_started_program_exiting_127_differ() {
 #[test]
 fn a_whole_command_killed_by_a_signal_is_exit_3() {
     let s = Sample::new();
-    let command = "[target.t]\nrunner='command'\ncommand=['sh', '-c', 'kill -KILL $$']\n";
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), command).expect("config");
+    command(&s, "run: [sh, -c, 'kill -KILL $$']");
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
@@ -73,15 +68,10 @@ fn a_whole_command_killed_by_a_signal_is_exit_3() {
 }
 
 #[test]
-fn unguarded_targets_keep_unix_keys_that_are_not_shell_variables() {
+fn unguarded_checks_keep_unix_keys_that_are_not_shell_variables() {
     let s = Sample::new();
-    let settings = r#"
-[target.t]
-runner = "command"
-command = ["/usr/bin/printenv", "my.setting"]
-env = { "my.setting" = "value-sent" }
-"#;
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), settings).expect("config");
+    let env = "env: { my.setting: value-sent }";
+    command(&s, &format!("run: [/usr/bin/printenv, my.setting], {env}"));
     let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -121,9 +111,7 @@ exec /bin/bash "$@"
         std::env::var("PATH").expect("PATH")
     );
     // The fixture's cap covers queue and scope setup as well as the held producer.
-    let settings =
-        "[target.t]\nrunner='command'\ncommand=['touch', 'workload-ran']\ntimeout='10s'\n";
-    crate::common::write_project(root.join("fastgate.toml"), settings).expect("config");
+    command(&s, "run: [touch, workload-ran], limit: 10s");
     let out = run_to_preflight(&s, &path);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
     assert_eq!(code(&out), 3, "{doc}");
@@ -187,22 +175,19 @@ fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
     let s = Sample::new();
     let refusal = "fixture refusal";
     // The scope of a command, not the run's own, whose name has another first letter.
-    let command = |call: &Call| {
+    let of_a_command = |call: &Call| {
         let unit = call.first.as_deref().unwrap_or_default();
         call.member == "StartTransientUnit" && unit.starts_with('w') && unit.ends_with(".scope")
     };
     let answer = Answer::error("org.freedesktop.DBus.Error.Failed", refusal);
-    let bus = FakeSystemd::start(vec![Rule::when(command).answer(answer)]).expect("fake bus");
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded("[target.t]\nrunner='command'\ntimeout='120s'\ncommand=['true']\n"),
-    );
+    let bus = FakeSystemd::start(vec![Rule::when(of_a_command).answer(answer)]).expect("fake bus");
+    command(&s, "run: ['true'], limit: 120s");
     let mut cmd = s.command();
     bus.point(&mut cmd).args(["run", "--json"]);
     let out = cmd.env("FASTGATE_GUARD", "required").output().expect("run");
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(stdout(&out).contains(refusal), "{}", stdout(&out));
-    let asked = bus.calls().into_iter().filter(command).count();
+    let asked = bus.calls().into_iter().filter(of_a_command).count();
     assert_eq!(asked, 1, "a refusal is final, so systemd is asked once");
 }
 
@@ -218,7 +203,7 @@ fn a_brief_adopted_helper_gets_the_remaining_scope_retirement_grace() {
         r#"#!/bin/sh
 for argument do
     if [ "$argument" = fastgate-guard ]; then
-        # This helper starts before systemd moves the target into its own scope.
+        # This helper starts before systemd moves the command into its own scope.
         (
             for retry in 1 2 3 4 5 6 7 8 9 10; do
                 test ! -f workload-done || break
@@ -238,12 +223,7 @@ exec /bin/bash "$@"
         s.dir.path().display(),
         std::env::var("PATH").expect("PATH")
     );
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[target.t]\nrunner='command'\ncommand=['touch','workload-done']\n",
-        ),
-    );
+    command(&s, "run: [touch, workload-done]");
     let out = s.run_env(
         &["run", "--json"],
         &[("PATH", &path), ("FASTGATE_GUARD", "required")],

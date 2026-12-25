@@ -28,13 +28,12 @@
 //!
 //! A run that selects two or more targets of a group builds the whole group once. A run that
 //! selects one builds the whole group when the build folder already holds the group's build, and
-//! else that target alone. `[rust] one-target` fixes it to `"group"` or `"alone"`.
+//! else that target alone.
 //!
 //! A target that a run narrows to the packages an edit reaches keeps the group that the run plans
 //! for it. One without such a group gets one of its own: its whole declared build, which it takes
 //! its tests from when the build folder already holds it.
 
-use fastgate_workspace::config::project::OneTarget;
 use fastgate_workspace::config::{
     BuildSettings, Config, Loaded, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets,
     RustTest,
@@ -67,9 +66,6 @@ pub fn loaded_for_run<'a>(loaded: &'a Loaded, selection: &[String]) -> Cow<'a, L
 
 /// The selected targets that plan the same build in this run, with the group they plan it with.
 fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)> {
-    if !config.rust.build_once {
-        return Vec::new();
-    }
     let selected: BTreeSet<&str> = selection
         .iter()
         .flat_map(|target| config.execution_names(target))
@@ -93,11 +89,7 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
         // Guests do not count: from a cold folder, one member and its guests compile less in their
         // own builds than with the packages of members that do not run. A group of one member has
         // no such packages.
-        let one = members.len() < 2 && (group.members.len() > 1 || group.guests.is_empty());
-        if one && config.rust.one_target == OneTarget::Alone {
-            continue;
-        }
-        group.only_held = one && config.rust.one_target == OneTarget::Auto;
+        group.only_held = members.len() < 2 && (group.members.len() > 1 || group.guests.is_empty());
         let as_guest = RustGroup {
             guest: true,
             ..group.clone()

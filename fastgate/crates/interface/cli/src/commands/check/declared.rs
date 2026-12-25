@@ -1,31 +1,11 @@
-//! Check declared input boundaries and describe the environment used by targets.
+//! What `fastgate check` tells about the environment and the settings that targets get.
 
-use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::{Loaded, Source};
+use fastgate_workspace::config::Loaded;
 use std::collections::BTreeMap;
 
-pub(super) fn inspect(
-    loaded: &Loaded,
-    git_ok: bool,
-    diagnostics: &mut Vec<Diagnostic>,
-    hints: &mut Vec<String>,
-) {
-    diagnostics.extend(without_effect(loaded));
-    if git_ok {
-        if let Some(saved) = last_hints(loaded) {
-            hints.extend(saved)
-        }
-        let redactor = std::cell::OnceCell::new();
-        let visible = |path: &std::path::Path| {
-            redactor
-                .get_or_init(|| fastgate_run::session::run_redactor(&loaded.config, None))
-                .visible_ignored(path)
-                .is_some()
-        };
-        match fastgate_cache::declared::ignored_hints(loaded, visible) {
-            Ok(ignored) => hints.extend(ignored),
-            Err(why) => diagnostics.push(Diagnostic::error(&codes::git::GIT_FAILED, why.0)),
-        }
+pub(super) fn inspect(loaded: &Loaded, git_ok: bool, hints: &mut Vec<String>) {
+    if git_ok && let Some(saved) = last_hints(loaded) {
+        hints.extend(saved);
     }
     if !loaded.config.runs.is_empty() || !loaded.config.checks.is_empty() {
         environment_hints(loaded, hints);
@@ -149,19 +129,4 @@ fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
             "the current environment contains {unlisted} inherited variables whose names are not shell identifiers"
         ));
     }
-}
-
-/// The keys that the config sets and that decide nothing any more.
-fn without_effect(loaded: &Loaded) -> impl Iterator<Item = Diagnostic> {
-    let cache = &loaded.project.cache;
-    let project = [&cache.git_ignore, &cache.default_excludes].into_iter();
-    let targets = loaded.project.target.values();
-    let targets = targets.filter_map(|target| target.value.git_ignore.as_ref());
-    let set = project.chain(targets);
-    let set = set.filter(|key| !matches!(key.source, Source::Default));
-    set.map(|key| {
-        let why = format!("`{}` does nothing any more", key.key);
-        let warning = Diagnostic::warning(&codes::config::KEY_WITHOUT_EFFECT, why);
-        key.source.place(warning, &key.key)
-    })
 }

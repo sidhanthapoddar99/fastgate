@@ -59,10 +59,6 @@ pub(super) fn read_plan(path: &std::path::Path) -> io::Result<(WorkerPlan, Vec<F
     Ok((handed.plan, handed.own_output))
 }
 
-fn one() -> std::num::NonZeroU32 {
-    std::num::NonZeroU32::MIN
-}
-
 /// What the queue charged for database workers. The report and reuse keys retain the full
 /// selection, while the shared service budget covers only targets that still need to run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,37 +68,12 @@ pub(crate) struct DatabaseWork {
     /// after sizing every controller and worker, respectively.
     pub runner: u64,
     pub protected: u64,
-    /// Byte charge includes every use of an opt-in part, even when its
-    /// count is the same under multiple parents.
-    pub pool_bytes: u64,
-    /// The complete private batches funded by the root grant, by test leaf.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub copies: std::collections::BTreeMap<String, u32>,
-    /// How many cases of one target may each hold services of their own at once. `resources`
-    /// covers them.
-    #[serde(default = "one")]
-    pub case_copies: std::num::NonZeroU32,
     /// The most workers that the memory funds in a pool whose databases the run serves.
     #[serde(default)]
     pub served: u32,
     pub filter: Option<fastgate_run::contract::Filter>,
     pub targets: Vec<String>,
     pub checkers: bool,
-}
-
-impl DatabaseWork {
-    /// What is left of `total` for the services and copies outside the pools. `None` when the
-    /// pools' own charge does not cover the copies it names.
-    pub(crate) fn ordinary_memory(&self, loaded: &Loaded, total: u64) -> Option<u64> {
-        let named = self.copies.iter().try_fold(0u64, |sum, (name, count)| {
-            let each = loaded.pool_memory(loaded.config.runs.get(name)?)?;
-            sum.checked_add(each.checked_mul(u64::from(*count))?)
-        })?;
-        if named > self.pool_bytes {
-            return None;
-        }
-        total.checked_sub(self.pool_bytes)
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

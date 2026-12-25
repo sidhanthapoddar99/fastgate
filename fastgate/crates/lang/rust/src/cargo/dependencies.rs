@@ -1,9 +1,7 @@
 //! Which package holds a file, and which packages are built from each package.
 
 use super::{ChangedPath, cargo_settings_dir};
-use crate::metadata::graph::{Metadata, Package};
-use fastgate_workspace::config::{DataReaders, Reader};
-use fastgate_workspace::select::Pattern;
+use crate::metadata::graph::Metadata;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -11,8 +9,6 @@ use std::path::{Path, PathBuf};
 pub(super) struct Reach {
     pub(super) changed: String,
     pub(super) owner: Option<String>,
-    /// The entry that names the package as a reader of the changed file.
-    pub(super) reads: Option<Pattern>,
 }
 
 pub(super) struct Integration {
@@ -121,58 +117,13 @@ impl<'a> Dependencies<'a> {
     }
 
     /// The folder of the package that `path` is in.
-    pub(super) fn holder(&self, path: &Path) -> Option<&'a Path> {
+    fn holder(&self, path: &Path) -> Option<&'a Path> {
         // Stop at a nested Cargo package absent from the metadata rather than credit its
         // changes to the nearest workspace ancestor.
         path.ancestors()
             .skip(1)
             .find(|dir| self.package_roots.contains(dir) || dir.join("Cargo.toml").is_file())
             .and_then(|dir| self.package_roots.get(dir).copied())
-    }
-
-    /// The packages whose tests can read one of the `data` files, by what `readers` says: those
-    /// that Cargo builds with the package it is in, and the readers of each entry that matches it.
-    /// `Err` with the first file that no package holds.
-    pub(super) fn readers<'f>(
-        &self,
-        inventory: &Metadata,
-        data: &[&'f ChangedPath<'_>],
-        readers: &DataReaders,
-    ) -> Result<BTreeMap<PathBuf, Reach>, &'f str> {
-        let mut reached = BTreeMap::new();
-        let mut named = Vec::new();
-        let globs = readers.globs();
-        let entries: Vec<_> = readers.entries().collect();
-        for file in data {
-            let holder = self.holder(&file.absolute).ok_or(file.name)?;
-            self.reach(holder, file.name, &mut reached);
-            let matching = globs.iter().flat_map(|globs| globs.matching(file.name));
-            for (files, readers) in matching.map(|index| entries[index]) {
-                for reader in readers {
-                    let folder = folder_of(inventory, reader).ok_or(file.name)?;
-                    if reader.test.is_none() {
-                        self.reach(folder, file.name, &mut reached);
-                    }
-                    named.push((folder, file.name, holder, files));
-                }
-            }
-        }
-        // A reader's own entry comes last, because a package that is in `reached` already is one
-        // whose consumers are in it too.
-        for (folder, changed, holder, files) in named {
-            let reads = Reach {
-                changed: changed.to_owned(),
-                owner: Some(self.owners[holder].to_owned()),
-                reads: Some(files.clone()),
-            };
-            let reach = reached
-                .entry(folder.to_path_buf())
-                .or_insert_with(|| reads.clone());
-            if reach.owner.as_deref() == Some(self.owners[folder]) && folder != holder {
-                *reach = reads;
-            }
-        }
-        Ok(reached)
     }
 
     /// The integration test that starts in the source `path`, when nothing else does.
@@ -231,7 +182,6 @@ impl<'a> Dependencies<'a> {
                     reached.entry(dir.to_path_buf()).or_insert_with(|| Reach {
                         changed: path.name.to_owned(),
                         owner: None,
-                        reads: None,
                     });
                 }
             } else {
@@ -253,7 +203,6 @@ impl<'a> Dependencies<'a> {
             slot.insert(Reach {
                 changed: changed.to_owned(),
                 owner: Some(self.owners[start].to_owned()),
-                reads: None,
             });
             pending.extend(self.consumers.get(dir).into_iter().flatten().copied());
         }
@@ -269,16 +218,4 @@ fn shared_input(root: &Path, path: &Path, owned: bool) -> bool {
         return true;
     }
     cargo_settings_dir(path).is_some_and(|folder| root.starts_with(folder))
-}
-
-/// The member of the workspace that `reader` names.
-pub(super) fn member<'a>(inventory: &'a Metadata, reader: &Reader) -> Option<&'a Package> {
-    let mut packages = inventory.packages.iter();
-    packages.find(|package| {
-        package.name == reader.package && inventory.workspace_members.contains(&package.id)
-    })
-}
-
-fn folder_of<'a>(inventory: &'a Metadata, reader: &Reader) -> Option<&'a Path> {
-    member(inventory, reader)?.manifest_path.parent()
 }

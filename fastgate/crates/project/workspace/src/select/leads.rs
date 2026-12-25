@@ -1,30 +1,30 @@
 //! What leads from a change to each target: one table that the key of a target asks, so that it
 //! holds every file whose change selects the target's work.
 //!
-//! The routes are the units whose selection runs the work: the target itself, each unit it covers,
-//! each name that one of them follows, and the parts of a `parts` target. The kinds are what can
-//! select a unit: rules and boundaries, `reads`, `rewrites`, the inputs of its steps and resources,
-//! and the paths of its test database. [`led`] takes a [`Target`] apart by name, so a new kind does
-//! not compile until it has a place here.
+//! The routes are the units whose selection runs the work: the target itself, each boundary that it
+//! follows, and the parts of a `parts` target. The kinds are what can select a unit: boundaries,
+//! `reads`, `rewrites`, the inputs of its steps and resources, and the paths of its test database.
+//! [`led`] takes a [`Target`] apart by name, so a new kind does not compile until it has a place
+//! here.
 
-use crate::select::model::{DatabasePaths, Model, Pattern, RuleAction, Target};
+use crate::select::model::{DatabasePaths, Model, Pattern, Target};
 use crate::select::reach::reach;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What can select the work of one target, by kind.
 #[derive(Debug, Default)]
 pub struct Led {
-    /// The rules, by their index, that lead to it: a `[[rule]]`, or a boundary.
+    /// The rules, by their index, whose boundaries lead to it.
     /// [`deciding_rules`](super::deciding_rules) says which rules take a path.
     pub rules: BTreeSet<usize>,
-    /// What it reads, and what each unit it covers reads.
+    /// What it reads.
     pub reads: Vec<Pattern>,
-    /// What they write again during a run.
+    /// What it writes again during a run.
     pub rewrites: Vec<Pattern>,
-    /// What selects it through another unit: what a name they follow reads or writes again, and
-    /// what the steps and the resources of the others are made from.
+    /// What selects it through a part of it: what the part reads or writes again, and what its steps
+    /// and resources are made from.
     pub beside: Vec<Pattern>,
-    /// The paths of the databases of the others. Only a file that Git lists selects by one.
+    /// The paths of the databases of its parts. Only a file that Git lists selects by one.
     pub listed: Vec<Pattern>,
     /// What its own steps, resources and database are made from. Each of them holds the content
     /// of its files, so a key asks for these files nowhere else.
@@ -76,12 +76,11 @@ pub struct Suite {
     pub parts: Vec<String>,
     /// The rules that lead to it and to none of its parts.
     pub rules: BTreeSet<usize>,
-    /// What it or a unit it covers reads or writes again, without the globs by which a part counts
-    /// ignored files too.
+    /// What it reads or writes again, without the globs by which a part counts ignored files too.
     pub reads: Vec<Pattern>,
     /// Those of its reads that it writes again. Its parts are what runs, so one of them does.
     pub rewrites: Vec<Pattern>,
-    /// The paths of the databases of the units it covers, without those that stand at a part.
+    /// The paths of the databases that lead to it, without those that stand at a part.
     pub listed: Vec<Pattern>,
     /// The rules that lead to a part.
     pub held_rules: BTreeSet<usize>,
@@ -108,10 +107,8 @@ impl Leads {
     pub(super) fn of(model: &Model) -> Self {
         let mut rules = BTreeMap::<String, BTreeSet<usize>>::new();
         for (index, rule) in model.rules.iter().enumerate() {
-            if let RuleAction::Owner(owner) = &rule.action {
-                for name in reach(model, owner).names() {
-                    rules.entry(name).or_default().insert(index);
-                }
+            for name in reach(model, &rule.boundary).names() {
+                rules.entry(name.to_owned()).or_default().insert(index);
             }
         }
         let names = model.targets.keys();
@@ -156,17 +153,8 @@ impl Leads {
     }
 }
 
-/// `target` and each unit it covers, through every step of `covered-by`.
-fn covered(model: &Model, target: &str) -> BTreeSet<String> {
-    closed(target, |unit, found| {
-        let by = |t: &Target| t.covered_by.iter().any(|by| by.name == unit);
-        let covered = model.targets.iter().filter(|(_, t)| by(t));
-        found.extend(covered.map(|(name, _)| name.clone()));
-    })
-}
-
 /// The names whose selection selects `unit`: itself, the parts it runs, and what it follows. Each
-/// says whether the way there follows a name.
+/// says whether the way there follows a boundary.
 fn picks(model: &Model, unit: &str) -> BTreeMap<String, bool> {
     let parts = |name: &str| model.parts.get(name).into_iter().flatten().cloned();
     let own = closed(unit, |name, found| found.extend(parts(name)));
@@ -195,49 +183,38 @@ fn closed(from: &str, next: impl Fn(&str, &mut Vec<String>)) -> BTreeSet<String>
 
 fn led(model: &Model, rules: &BTreeMap<String, BTreeSet<usize>>, target: &str) -> Led {
     let mut led = Led::default();
-    for unit in covered(model, target) {
-        for (name, followed) in picks(model, &unit) {
-            led.rules.extend(rules.get(&name).into_iter().flatten());
-            // A group and `@default` are selected by rules alone.
-            let Some(at) = model.targets.get(&name) else {
-                continue;
-            };
-            let Target {
-                reads,
-                rewrites,
-                made_from,
-                database,
-                // The routes: `reach` follows the first, and the names here are found by the rest.
-                reaches: _,
-                covered_by: _,
-                follows: _,
-                // What runs a target, and what says so, selects nothing by a path.
-                rung: _,
-                selection: _,
-                tier: _,
-                description: _,
-                source: _,
-            } = at;
-            if name == unit {
-                led.reads.extend(reads.iter().cloned());
-                led.rewrites.extend(rewrites.iter().cloned());
-            } else {
-                led.beside.extend(reads.iter().chain(rewrites).cloned());
-            }
-            let own = name == target;
-            let made_from = made_from.iter().cloned();
-            match own {
-                true => led.held.extend(made_from),
-                false => led.beside.extend(made_from),
-            }
-            // A path of a database selects the targets on it and no unit that follows them.
-            let database = database.as_ref().filter(|_| !followed);
-            let paths = database.and_then(|database| model.databases.get(database));
-            let paths = paths.into_iter().flat_map(DatabasePaths::patterns);
-            match own {
-                true => led.held.extend(paths),
-                false => led.listed.extend(paths),
-            }
+    for (name, followed) in picks(model, target) {
+        led.rules.extend(rules.get(&name).into_iter().flatten());
+        // A boundary is selected by its paths alone.
+        let Some(at) = model.targets.get(&name) else {
+            continue;
+        };
+        let Target {
+            reads,
+            rewrites,
+            made_from,
+            database,
+            // The names here are found by it.
+            follows: _,
+            // What runs a target, and what says so, selects nothing by a path.
+            rung: _,
+            selection: _,
+            description: _,
+            source: _,
+        } = at;
+        // A path of a database selects the targets on it and no unit that follows them.
+        let database = database.as_ref().filter(|_| !followed);
+        let paths = database.and_then(|database| model.databases.get(database));
+        let paths = paths.into_iter().flat_map(DatabasePaths::patterns);
+        let made_from = made_from.iter().cloned();
+        if name == target {
+            led.reads.extend(reads.iter().cloned());
+            led.rewrites.extend(rewrites.iter().cloned());
+            led.held.extend(made_from.chain(paths));
+        } else {
+            let read = reads.iter().chain(rewrites).cloned();
+            led.beside.extend(read.chain(made_from));
+            led.listed.extend(paths);
         }
     }
     led

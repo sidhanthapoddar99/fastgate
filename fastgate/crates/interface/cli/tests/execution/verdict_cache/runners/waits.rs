@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::common::interrupt::{STOPS, interrupt_when, output_within};
-use crate::common::{alive, fixture::shim, tidy};
+use crate::common::{alive, fixture::shim, target, tidy};
 use fastgate_base::test_wait::HUNG;
 use rustix::process::{Pid, Signal, kill_process};
 use std::process::{Child, Stdio};
@@ -18,13 +18,9 @@ const HANGS_AND_NOTES: &str = "test \"$1\" = sh || { sleep 300 & echo $! > \"$di
 #[test]
 fn a_stop_ends_all_that_a_wrap_started_for_its_question() {
     let manager = Manager::new(HANGS_AND_NOTES);
-    let config = format!("{COMMAND}{}\n", manager.wrap());
-    let second = config
-        .replace("[target.t]", "[target.u]")
-        .replace("'t'", "'u'");
-    let project = Project::new(&format!("{config}{second}"));
+    let project = Project::new(&two(&under(&manager)));
     let pid = manager.dir().join("pid");
-    for names in [&["t"][..], &["t", "u"]] {
+    for names in [&BOTH[..1], &BOTH] {
         let mut command = project.0.command("one");
         command.args(["run", "--cache", "--json"]).args(names);
         let told = || fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'));
@@ -50,14 +46,10 @@ fn parent(pid: i32) -> i32 {
 #[test]
 fn a_coordinator_ends_its_question_when_the_starter_says_so() {
     let manager = Manager::new(HANGS_AND_NOTES);
-    let config = format!("{COMMAND}{}\n", manager.wrap());
-    let second = config
-        .replace("[target.t]", "[target.u]")
-        .replace("'t'", "'u'");
-    let project = Project::new(&format!("{config}{second}"));
+    let project = Project::new(&two(&under(&manager)));
     let mut command = project.0.command("one");
     command.env("FG_TEST_ASK_LIMIT_MS", "600000");
-    let command = command.args(["run", "--cache", "--json", "t", "u"]);
+    let command = command.args(["run", "--cache", "--json", BOTH[0], BOTH[1]]);
     let mut run = command.stdout(Stdio::piped()).spawn().unwrap();
     let pid = manager.dir().join("pid");
     let waits_for = |run: &mut Child, holds: &dyn Fn() -> bool| {
@@ -93,7 +85,7 @@ fn a_coordinator_ends_its_question_when_the_starter_says_so() {
 #[test]
 fn a_stop_while_the_first_process_looks_leaves_nothing_of_its_question() {
     let manager = Manager::new("");
-    let project = Project::new(&format!("{COMMAND}{}\n", manager.wrap()));
+    let project = Project::new(&format!("{COMMAND}{}", under(&manager)));
     let pid = manager.dir().join("pid");
     for words in [&["run", "--cache"][..], &["gate", "--test-all"]] {
         manager.sets("");
@@ -143,11 +135,7 @@ fn a_stop_ends_a_question_of_the_gate_to_git() {
 #[test]
 fn a_run_waits_once_for_a_wrap_that_never_answers() {
     let manager = Manager::new(HANGS);
-    let config = format!("{COMMAND}{}\n", manager.wrap());
-    let second = COMMAND
-        .replace("[target.t]", "[target.u]")
-        .replace("'t'", "'u'");
-    let project = Project::new(&format!("{config}{second}"));
+    let project = Project::new(&format!("{COMMAND}{}{SECOND}", under(&manager)));
     let run = |names: &[&str]| {
         let mut command = project.0.command("one");
         command.env("FG_TEST_ASK_LIMIT_MS", "1500");
@@ -158,13 +146,13 @@ fn a_run_waits_once_for_a_wrap_that_never_answers() {
     // and leaves both targets to the coordinator, or one of them to a worker of its own.
     let note = "echo run >> .git/ran-$1\n";
     for (note, names) in [
-        (note.to_owned(), &["t", "u"][..]),
-        (format!("# edited\n{note}"), &["t", "u"]),
-        (format!("# edited\n{note}"), &["t"]),
+        (note.to_owned(), &BOTH[..]),
+        (format!("# edited\n{note}"), &BOTH),
+        (format!("# edited\n{note}"), &BOTH[..1]),
     ] {
         project.0.write("note", &note);
         let report = run(names);
-        let cache = &target(&report, "t")["cache"];
+        let cache = &target(&report, CHECK)["cache"];
         assert_eq!(cache["state"], "fresh", "{names:?}: {cache:#}");
         let why = cache.to_string();
         assert!(
@@ -177,20 +165,16 @@ fn a_run_waits_once_for_a_wrap_that_never_answers() {
 
     // The next run asks anew.
     manager.sets("");
-    run(&["t", "u"]);
-    assert_reused(&run(&["t", "u"]), &["t", "u"]);
+    run(&BOTH);
+    assert_reused(&run(&BOTH), &BOTH);
 }
 
 /// A green run says in its text what it waited for, once for all targets, and what to do.
 #[test]
 fn a_green_run_says_in_its_text_what_it_waited_for_in_vain() {
     let manager = Manager::new(HANGS);
-    let config = format!("{COMMAND}{}\n", manager.wrap());
-    let second = config
-        .replace("[target.t]", "[target.u]")
-        .replace("'t'", "'u'");
-    let project = Project::new(&format!("{config}{second}"));
-    for names in [&["t", "u"][..], &["t", "u"], &["t"]] {
+    let project = Project::new(&two(&under(&manager)));
+    for names in [&BOTH[..], &BOTH, &BOTH[..1]] {
         let mut command = project.0.command("one");
         command.env("FG_TEST_ASK_LIMIT_MS", "1500");
         let out = command.args(["run", "--cache"]).args(names).output();

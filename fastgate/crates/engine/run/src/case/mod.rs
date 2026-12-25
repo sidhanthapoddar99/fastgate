@@ -67,9 +67,6 @@ pub enum Replay {
     No,
     /// The tool answered from a result that it saved.
     Tool,
-    /// fastgate answered from the pass kept under the test program's own key, which holds
-    /// everything the program is and reads, so the target's pass may rest on it.
-    Program,
 }
 
 /// One case's result.

@@ -1,6 +1,6 @@
 //! Advice in the latest cache decision follows the current rules. A run by ID stays as recorded.
 
-use super::{COMMAND, NOTE, Project, commit, document, why};
+use super::{CHECK, COMMAND, CUSTOM, NOTE, Project, commit, document, why};
 
 #[track_caller]
 pub(in super::super) fn assert_hint(text: &str, path: &str) {
@@ -15,7 +15,7 @@ pub(in super::super) fn assert_hint(text: &str, path: &str) {
 
 #[test]
 fn latest_why_suppresses_a_settled_report_hint() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/target\n/report.xml\n");
     project.write("note", &format!("{NOTE}echo same > report.xml\n"));
     commit(project.root(), "a test that writes an ignored report");
@@ -26,7 +26,7 @@ fn latest_why_suppresses_a_settled_report_hint() {
         let output = project
             .sample
             .kept_command()
-            .args(["why", "t", "--json"])
+            .args(["why", CHECK, "--json"])
             .args(args)
             .output()
             .unwrap();
@@ -51,7 +51,7 @@ fn latest_why_suppresses_a_settled_report_hint() {
 
 #[test]
 fn git_hidden_rules_cannot_narrow_coverage_but_force_added_rules_apply() {
-    let p = Project::command(COMMAND);
+    let p = Project::custom(CUSTOM);
     p.write(".gitignore", "**/.fastignore\n/out/\n");
     p.write("sub/in", "A");
     p.write("sub/.fastignore", "/in\n");
@@ -82,9 +82,9 @@ fn git_hidden_rules_cannot_narrow_coverage_but_force_added_rules_apply() {
         );
         assert!(!text.contains("sub/.fastignore"), "{text}");
     };
-    check(&["run", "t"]);
+    check(&["run", CHECK]);
     check(&["check"]);
-    check(&["why", "t"]);
+    check(&["why", CHECK]);
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn a_rule_file_below_a_nested_fastgate_folder_is_never_loaded() {
     let (report, code) = document(&out);
     assert_eq!(code, 2, "{report}");
     assert!(
-        report.to_string().contains("fastgate config migrate"),
+        report.to_string().contains("Move the file outside that folder"),
         "{report}"
     );
 }

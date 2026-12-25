@@ -1,7 +1,6 @@
 use super::*;
 use crate::common::target;
 
-mod stepped;
 
 #[test]
 fn queued_verdicts_keep_the_metered_tmpdir() {
@@ -18,7 +17,7 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
         passed(
             f.command("one")
                 .env("FASTGATE_TMPFS_DIR", &ram)
-                .args(["run", "--cache", "--json", "t"])
+                .args(["run", "--cache", "--json", CHECK])
                 .output()
                 .unwrap(),
         )
@@ -39,13 +38,13 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
     let first = metered();
 
     f.configure(&CONFIG.replace(
-        "VARIANT = 'fixture'",
-        "VARIANT = 'fixture', TMPDIR = '/tmp', FG_TEMP_CONTROL = 'override'",
+        "VARIANT: fixture",
+        "VARIANT: fixture, TMPDIR: /tmp, FG_TEMP_CONTROL: override",
     ));
     let origin = invoke()["run_id"].clone();
     assert_eq!(metered(), first, "the next run takes the free folder");
     let run = invoke();
-    assert_reused(&run, &["t"]);
+    assert_reused(&run, &[CHECK]);
     assert!(!f.root().join(".git/tmpdir").exists());
     assert_eq!(run["targets"][0]["cache"]["origin"], origin, "{run}");
 }
@@ -54,7 +53,7 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
 fn a_target_sees_the_same_variables_whether_or_not_it_may_reuse_a_pass() {
     let f = Fixture::new();
     f.configure(&format!(
-        "{CONFIG}\n[target.ambient]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['./ambient']\njunit = true\ncache-inputs = 'never'\n"
+        "{CONFIG}  ambient:\n    type: test\n    run: [./ambient]\n    report: junit\n    reuse: false\n"
     ));
     let print_environment = r#"printf '%s\n' "${HOME-unset}" "${USER-unset}" "${GOPATH-unset}" "${XDG_CONFIG_HOME-unset}" "${XDG_CACHE_HOME-unset}" "${XDG_DATA_HOME-unset}""#;
     let tally = "printf '%s\\n' \"$VARIANT\" >> \"$git_dir/executions\"";
@@ -81,7 +80,7 @@ fn a_target_sees_the_same_variables_whether_or_not_it_may_reuse_a_pass() {
             ("XDG_CACHE_HOME", "/fixture/cache"),
             ("XDG_DATA_HOME", "/fixture/data"),
         ]);
-        cmd.args(["run", "--json", "t", "ambient"]);
+        cmd.args(["run", "--json", CHECK, "suite.ambient"]);
         if cached {
             cmd.arg("--cache");
         }
@@ -101,11 +100,11 @@ fn a_target_sees_the_same_variables_whether_or_not_it_may_reuse_a_pass() {
         let doc = invoke(true);
         assert_eq!(read("ambient-env"), ambient);
         assert_eq!(read("eligible-env"), ambient);
-        assert!(target(&doc, "ambient")["reused"].is_null(), "{doc}");
+        assert!(target(&doc, "suite.ambient")["reused"].is_null(), "{doc}");
         doc
     };
     invoke_cached();
-    assert_reused(&invoke_cached(), &["t"]);
+    assert_reused(&invoke_cached(), &[CHECK]);
 }
 
 #[test]
@@ -152,7 +151,7 @@ fn an_executable_only_in_a_private_search_directory_cannot_pass() {
     f.prime();
     fs::rename(original, shims.join("reporter")).unwrap();
     let before = f.count();
-    let out = f.invoke(&["run", "--cache", "--json", "t"], "one");
+    let out = f.invoke(&["run", "--cache", "--json", CHECK], "one");
     assert_ne!(code(&out), 0, "{}", stdout(&out));
     assert_eq!(f.count(), before);
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -172,8 +171,8 @@ fn why_and_run_receipts_keep_the_executable_refusal() {
     let reason = "the script interpreter could not be verified";
     assert_eq!(run["targets"][0]["cache"]["why"], reason, "{run}");
     for args in [
-        &["why", "t", "--json"][..],
-        &["why", "t", "--json", "--run", run_id],
+        &["why", CHECK, "--json"][..],
+        &["why", CHECK, "--json", "--run", run_id],
     ] {
         let out = f.invoke(args, "one");
         assert_eq!(code(&out), 0, "{}", stdout(&out));
@@ -194,7 +193,7 @@ fn a_terminals_own_values_share_a_verdict_and_an_unknown_one_is_named() {
     );
     let invoke = |terminal, unknown, cache: bool| {
         let mut command = f.command("one");
-        command.args(["run", "--json", "t"]);
+        command.args(["run", "--json", CHECK]);
         if !cache {
             command.arg("--no-cache");
         }
@@ -246,12 +245,12 @@ fn a_changed_inherited_carried_variable_runs_fresh_and_fixed_locale_reuses() {
         f.command("one")
             .env("LANG", "fr_FR.UTF-8")
             .env("LC_ALL", "fr_FR.UTF-8")
-            .args(["run", "--cache", "--json", "t"])
+            .args(["run", "--cache", "--json", CHECK])
             .output()
             .unwrap(),
     );
     assert_eq!(f.count(), before, "{report}");
-    assert_reused(&report, &["t"]);
+    assert_reused(&report, &[CHECK]);
 
     // Changing a carried variable outside the noise list misses and names it.
     let before = f.count();
@@ -279,8 +278,8 @@ fn a_run_inside_a_database_session_neither_keeps_nor_reuses_a_pass() {
     let state = |name: Option<&str>| {
         let mut command = f.command("one");
         command.envs(name.map(|name| (name, "/nothing")));
-        let report = passed(command.args(["run", "--json", "t"]).output().unwrap());
-        target(&report, "t")["cache"].clone()
+        let report = passed(command.args(["run", "--json", CHECK]).output().unwrap());
+        target(&report, CHECK)["cache"].clone()
     };
     for name in [
         "FASTGATE_DB_RUN_FILE",

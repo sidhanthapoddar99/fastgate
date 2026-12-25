@@ -31,18 +31,18 @@ impl CmakeRunner<'_> {
         place: &Place<'_>,
         chosen: &BTreeSet<&CaseId>,
         sink: &mut dyn ResultSink,
-    ) -> fastgate_diag::Result<(RunEnd, Vec<Diagnostic>, Again)> {
+    ) -> fastgate_diag::Result<(RunEnd, Vec<Diagnostic>)> {
         if place.width < 2 {
             let ended = self.call(place, chosen, 1, &mut |row| sink.case(row))?;
-            return Ok((ended.end, Vec::new(), Again(false)));
+            return Ok((ended.end, Vec::new()));
         }
         // A second attempt may follow a failure, so it is not final yet.
         let mut held = Vec::new();
         let ran = self.parts(place, chosen, &mut held, sink);
         held.into_iter().for_each(|row| sink.case(row));
-        let (end, cured, again) = ran?;
+        let (end, cured) = ran?;
         let warnings = warning(place.ctx.target, &cured).into_iter().collect();
-        Ok((end, warnings, again))
+        Ok((end, warnings))
     }
 
     /// The tests that may run side by side, with or else followed by the ones that run apart, and
@@ -55,7 +55,7 @@ impl CmakeRunner<'_> {
         chosen: &BTreeSet<&CaseId>,
         held: &mut Vec<CaseResult>,
         sink: &mut dyn ResultSink,
-    ) -> fastgate_diag::Result<(RunEnd, Vec<CaseResult>, Again)> {
+    ) -> fastgate_diag::Result<(RunEnd, Vec<CaseResult>)> {
         let Place { ctx, tests, .. } = *place;
         let link = place.built.dir.with_file_name(LINK);
         let places = [place.built.dir.as_path(), ctx.root, &link];
@@ -103,7 +103,7 @@ impl CmakeRunner<'_> {
                 learn(&first, &apart, &mut clashes);
                 save(ctx, &clashes);
             }
-            return Ok((first.end, Vec::new(), Again(false)));
+            return Ok((first.end, Vec::new()));
         }
         let clearing = fastgate_base::trace::target_span("cmake_clash_clear", ctx.target);
         clear(place, &before, &doubt, &alone);
@@ -118,23 +118,9 @@ impl CmakeRunner<'_> {
         cured.iter().for_each(|row| sink.case(row.clone()));
         save(ctx, &clashes);
         cured.retain(|row| !apart.contains(&row.id));
-        Ok((end, cured, Again(!doubt.is_empty())))
+        Ok((end, cured))
     }
 }
-
-/// Whether a test that failed beside others ran again alone in this run, after the files the first
-/// call left in its folder were removed, whatever its second result. Those files are then gone from
-/// what the other tests' folders look like after the run, though a test may have read them.
-pub(super) struct Again(
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(
-            dead_code,
-            reason = "only a test program's own pass reads it, on Linux"
-        )
-    )]
-    pub bool,
-);
 
 /// Removes what the first call made in the folders of the tests `doubt` before they try again
 /// alone with the others of `alone`, unless one of those may read what a test outside them left.

@@ -29,9 +29,6 @@ use std::{
 pub struct VerdictNote {
     pub state: VerdictState,
     pub why: String,
-    /// Informational only. A fresh run still decides the result.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
     #[serde(default, skip_serializing_if = "ChangedEnvironment::is_unchanged")]
@@ -44,9 +41,6 @@ pub struct VerdictNote {
     pub changed_ignored: Option<ignored::Changes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preparation: Option<PreparationChange>,
-    /// What the runner found of the tests that keep passes of their own, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub programs: Vec<String>,
     /// Private bookkeeping for the next lookup. Never part of a report or receipt.
     #[serde(skip)]
     pub ignored_pass: Option<ignored::Baseline>,
@@ -342,7 +336,6 @@ mod tests {
                 Some(first),
                 VerdictNote {
                     state: VerdictState::Fresh,
-                    code: None,
                     why: "first".into(),
                     changed: Vec::new(),
                     changed_ignored: None,
@@ -353,7 +346,6 @@ mod tests {
                     compared_with: None,
                     origin: None,
                     unwatched: Vec::new(),
-                    programs: Vec::new(),
                     protected_unwatched: 0,
                     graph: None,
                     told: Told::default(),
@@ -419,7 +411,6 @@ mod tests {
     fn changed_environment_round_trips_through_json() {
         let unchanged = VerdictNote {
             state: VerdictState::Reused,
-            code: None,
             why: "hit".into(),
             changed: Vec::new(),
             changed_ignored: None,
@@ -430,7 +421,6 @@ mod tests {
             compared_with: None,
             origin: Some("r1".into()),
             unwatched: Vec::new(),
-            programs: Vec::new(),
             protected_unwatched: 0,
             graph: None,
             told: Told::default(),
@@ -442,7 +432,6 @@ mod tests {
 
         let unknown = VerdictNote {
             state: VerdictState::Fresh,
-            code: None,
             why: "miss".into(),
             changed: vec!["environment".into()],
             changed_ignored: None,
@@ -453,7 +442,6 @@ mod tests {
             compared_with: None,
             origin: None,
             unwatched: Vec::new(),
-            programs: Vec::new(),
             protected_unwatched: 0,
             graph: None,
             told: Told::default(),
@@ -468,7 +456,6 @@ mod tests {
 
         let named = VerdictNote {
             state: VerdictState::Fresh,
-            code: None,
             why: "miss".into(),
             changed: vec!["environment".into()],
             changed_ignored: None,
@@ -479,7 +466,6 @@ mod tests {
             compared_with: None,
             origin: None,
             unwatched: Vec::new(),
-            programs: Vec::new(),
             protected_unwatched: 0,
             graph: None,
             told: Told::default(),

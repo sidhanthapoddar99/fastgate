@@ -2,13 +2,18 @@
 //! their part before it ends. Sixteen fixture CPUs, four of them kept free, and targets of one
 //! thread that each wait for a file, so the number that run is the width in use.
 
-use super::{Bg, held::hold_script, launched, sample};
+use super::{Bg, GLOBAL, held::hold_script, launched, sample, set_home};
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{FIXED_QUEUE as FIXED, Sample, commit, stderr, stdout};
+use crate::runners::rust_pool::boundary;
 use fastgate_base::test_wait::{HUNG, LOOK, once, until};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+/// A gate that starts with its tests.
+const TESTS_FIRST: &str = "gate: { without: [lint, typecheck] }\n";
 
 struct Machine {
     sample: Sample,
@@ -22,10 +27,8 @@ struct Machine {
 impl Machine {
     fn new(idle_cores: &str) -> Self {
         let sample = sample();
-        let global = sample.home.path().join("fastgate/fastgate.toml");
-        let machine = format!("cpu = \"4\"\nidle-cores = \"{idle_cores}\"");
-        let text = std::fs::read_to_string(&global).unwrap();
-        std::fs::write(&global, text.replace("cpu = \"0\"", &machine)).unwrap();
+        let machine = format!("cpu: '4'\n  idle-cores: {idle_cores}");
+        set_home(&sample, &GLOBAL.replace("cpu: '0'", &machine));
         let signs = tempfile::tempdir().unwrap();
         Self {
             sample,
@@ -37,10 +40,9 @@ impl Machine {
     /// All the runs of the machine share 21 GiB. One of 14 cases that use no core has 11 of them and
     /// borrows 4.5 more.
     fn shares_21_gib(&mut self) {
-        let global = self.sample.home.path().join("fastgate/fastgate.toml");
-        let text = std::fs::read_to_string(&global).unwrap();
-        let text = text.replace("memory = \"0%\"", "memory = \"107GiB\"");
-        std::fs::write(&global, text).unwrap();
+        let settings = self.sample.home.path().join("fastgate/fastgate.yaml");
+        let text = std::fs::read_to_string(settings).unwrap();
+        set_home(&self.sample, &text.replace("memory: 0%", "memory: 107GiB"));
         self.env = vec![
             ("FG_TEST_COLD_MEMORY_MIB", "1024"),
             ("FG_TEST_THREAD_MEMORY_MIB", "1024"),
@@ -52,28 +54,28 @@ impl Machine {
         self.signs.path().join(name)
     }
 
-    fn project(&self, text: &str) {
-        let config = self.sample.dir.path().join("fastgate.toml");
-        crate::common::write_project(config, text).unwrap();
+    /// The project of these commands, as [`Machine::commands`] gives them, in the boundary `app`.
+    fn project(&self, commands: &str, settings: &str) {
+        let app = format!("paths: ['**']\ncustom:\n{commands}");
+        self.sample
+            .config(&[("fastgate.yaml", settings), ("boundaries/app.yaml", &app)]);
     }
 
-    /// A target for each name, with these further keys.
-    fn targets(&self, names: &[String], more: &str) -> String {
-        let target = |name: &String| {
+    /// A command of the type `kind` for each name.
+    fn commands(&self, names: &[String], kind: &str) -> String {
+        let one = |name: &String| {
             let sign = self.sign(name);
             let sign = sign.display();
-            format!(
-                "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"600s\"\n{more}\
-                 command = [\"sh\", \"-ec\", \"touch {sign}.on; \
-                 until [ -e {sign}.end ]; do sleep 0.02; done\"]\n"
-            )
+            let script = format!("touch {sign}.on; until [ -e {sign}.end ]; do sleep 0.02; done");
+            command(name, kind, &script)
         };
-        names.iter().map(target).collect()
+        names.iter().map(one).collect()
     }
 
-    /// The Rust targets of these names, each with a case for each of its own names, which waits as
-    /// those targets do, and with these further keys.
-    fn rust_targets(&self, targets: &[(&str, &[String])], more: &str) {
+    /// A project whose boundary `rust` has a group of tests for each of `targets`, with a case for
+    /// each of its own names, which waits as those commands do. `more` is what else the boundary
+    /// has.
+    fn rust_targets(&self, targets: &[(&str, &[String])], more: &str, settings: &str) {
         let case = |name: &String| {
             let sign = self.sign(name);
             format!("#[test]\nfn {name}() {{ wait({:?}); }}\n", sign.display())
@@ -95,12 +97,13 @@ impl Machine {
         let root = self.sample.dir.path();
         write_workspace(root, &crates);
         generate_lockfile(root);
-        let target = |(name, _): &(&str, &[String])| {
-            format!(
-                "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\ntimeout = \"600s\"\nbudget = \"600s\"\n{more}"
-            )
+        let group = |(name, _): &(&str, &[String])| {
+            format!("{name}: {{ packages: [{name}], limit: 600s, case-limit: 600s }}\n")
         };
-        self.project(&targets.iter().map(target).collect::<String>());
+        let groups: String = targets.iter().map(group).collect();
+        let rust = boundary(&groups) + more;
+        self.sample
+            .config(&[("fastgate.yaml", settings), ("boundaries/rust.yaml", &rust)]);
     }
 
     /// Leaves in every history what a stop at the cap leaves there after the run had borrowed.
@@ -126,7 +129,7 @@ impl Machine {
         assert!(marked > 0, "no history to mark");
     }
 
-    fn start(&self, args: &[&str]) -> Child {
+    fn start(&self, args: &[impl AsRef<OsStr>]) -> Child {
         let mut command = self.sample.kept_command();
         command.env(FIXED.0, FIXED.1).args(args);
         command.envs(self.env.iter().copied());
@@ -199,6 +202,21 @@ fn names(first: char) -> Vec<String> {
     (1..=14).map(|at| format!("{first}{at}")).collect()
 }
 
+/// The command `name` of the boundary, which runs `script` on one thread.
+fn command(name: &str, kind: &str, script: &str) -> String {
+    format!(
+        "  {name}:\n    type: {kind}\n    run: [sh, -ec, \"{script}\"]\n    reads: []\n    \
+         parallel: false\n    limit: 600s\n"
+    )
+}
+
+/// The words of a run of the commands `names`.
+fn run_of(names: &[String]) -> Vec<String> {
+    let words = ["run", "--no-cache", "--json"].map(str::to_owned);
+    let names = names.iter().map(|name| format!("app.{name}"));
+    words.into_iter().chain(names).collect()
+}
+
 fn passed(run: Child) {
     let output = run.wait_with_output().unwrap();
     assert!(
@@ -216,10 +234,8 @@ fn a_lone_run_borrows_the_reserve_and_lets_another_run_in_before_it_ends() {
     }
     let tests = names('t');
     let machine = Machine::new("lend");
-    machine.project(&machine.targets(&tests, ""));
-    let mut args = vec!["run", "--no-cache", "--json"];
-    args.extend(tests.iter().map(String::as_str));
-    let run = machine.start(&args);
+    machine.project(&machine.commands(&tests, "test"), "");
+    let run = machine.start(&run_of(&tests));
     assert_eq!(machine.at_once(&tests, 14), 14);
     let mut peer = machine.peer("true");
     machine.end(&tests[..4]);
@@ -241,9 +257,9 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
     for (idle_cores, width) in [("keep", 12), ("lend", 14)] {
         let mut machine = Machine::new(idle_cores);
         machine.env = FOR_ALL.to_vec();
-        machine.rust_targets(&[("one", &tests)], "");
+        machine.rust_targets(&[("one", &tests)], "", "");
         let first = machine.holds("first", "8");
-        let run = machine.start(&["run", "one", "--no-cache", "--json"]);
+        let run = machine.start(&["run", "rust.one", "--no-cache", "--json"]);
         assert_eq!(machine.at_once(&tests, 4), 4, "{idle_cores}, beside a peer");
         drop(first);
         let on = machine.at_once(&tests, width);
@@ -277,9 +293,9 @@ fn no_more_cases_start_while_the_run_or_the_machine_uses_the_usual_cores() {
             ("FG_TEST_COLD_MEMORY_MIB", "24576"),
             ("FG_TEST_BUSY_CORES", busy),
         ];
-        machine.rust_targets(targets, "");
-        let mut args = vec!["run", "--no-cache", "--json"];
-        args.extend(targets.iter().map(|(name, _)| *name));
+        machine.rust_targets(targets, "", "");
+        let mut args = ["run", "--no-cache", "--json"].map(str::to_owned).to_vec();
+        args.extend(targets.iter().map(|(name, _)| format!("rust.{name}")));
         let run = machine.start(&args);
         assert_eq!(machine.at_once(&tests, 12), 12, "{busy:?} {args:?}");
         // Time for three more looks.
@@ -302,13 +318,12 @@ fn cases_that_leave_a_core_idle_start_on_borrowed_memory() {
     let run: &[&str] = &["run", "--no-cache", "--json"];
     let gate: &[&str] = &["gate", "--test-all", "--no-cache", "--json"];
     let whole: &[&str] = &["gate", "--all", "--no-cache", "--json"];
-    let after = "[target.after]\nrunner = \"command\"\nrung = \"check\"\ncommand = [\"true\"]\n\
-                 [gate]\nwithout = [\"lint\", \"typecheck\"]\n";
-    for (args, targets, more) in [
-        (run, &[("one", &tests[..])][..], ""),
-        (run, &[("one", one), ("two", two)], ""),
-        (whole, &[("one", &tests)], after),
-        (gate, &[("one", one), ("two", two)], ""),
+    let after = "custom: { after: { type: check, run: ['true'], reads: [] } }\n";
+    for (args, targets, more, settings) in [
+        (run, &[("one", &tests[..])][..], "", ""),
+        (run, &[("one", one), ("two", two)], "", ""),
+        (whole, &[("one", &tests)], after, TESTS_FIRST),
+        (gate, &[("one", one), ("two", two)], "", ""),
     ] {
         let mut machine = Machine::new("keep");
         machine.env = vec![
@@ -316,7 +331,7 @@ fn cases_that_leave_a_core_idle_start_on_borrowed_memory() {
             ("FG_TEST_THREAD_MEMORY_MIB", "1024"),
             ("FG_TEST_BUSY_CORES", "0.5 0.5"),
         ];
-        machine.rust_targets(targets, more);
+        machine.rust_targets(targets, more, settings);
         commit(machine.sample.dir.path(), "a project");
         let started = machine.start(args);
         assert_eq!(machine.at_once(&tests, 14), 14, "{args:?} {targets:?}");
@@ -336,9 +351,12 @@ fn a_gate_takes_back_what_a_killed_test_worker_borrowed() {
     let mut machine = Machine::new("keep");
     machine.shares_21_gib();
     machine.env.push(crate::common::SHORT_RETIREMENT);
-    let after = machine.targets(&["after".to_owned()], "rung = \"check\"\n");
-    let gate = "[gate]\nwithout = [\"lint\", \"typecheck\"]\n";
-    machine.rust_targets(&[("one", &tests)], &(after + gate));
+    let after = machine.commands(&["after".to_owned()], "check");
+    machine.rust_targets(
+        &[("one", &tests)],
+        &format!("custom:\n{after}"),
+        TESTS_FIRST,
+    );
     commit(machine.sample.dir.path(), "a project");
     let first = machine.holds("first", "1");
     let started = machine.start(&["gate", "--all", "--no-cache", "--json"]);
@@ -382,9 +400,9 @@ fn borrowed_memory_goes_back_to_a_run_that_waits() {
     let tests = names('t');
     let mut machine = Machine::new("keep");
     machine.shares_21_gib();
-    machine.rust_targets(&[("one", &tests)], "");
+    machine.rust_targets(&[("one", &tests)], "", "");
     let first = machine.holds("first", "1");
-    let run = machine.start(&["run", "one", "--no-cache", "--json"]);
+    let run = machine.start(&["run", "rust.one", "--no-cache", "--json"]);
     assert_eq!(machine.at_once(&tests, 14), 14);
     let mut peer = machine.waits(("1", "6GiB"), "true");
     drop(first);
@@ -406,9 +424,9 @@ fn a_target_with_cases_that_wait_leaves_the_threads_of_an_ended_one_to_another_r
     let (short, long) = (&names('s')[..8], [names('t'), names('u')].concat());
     let mut machine = Machine::new("lend");
     machine.env = vec![("FG_TEST_COLD_MEMORY_MIB", "24576")];
-    machine.rust_targets(&[("short", short), ("long", &long)], "");
+    machine.rust_targets(&[("short", short), ("long", &long)], "", "");
     let all = [short, &long].concat();
-    let run = machine.start(&["run", "short", "long", "--no-cache", "--json"]);
+    let run = machine.start(&["run", "rust.short", "rust.long", "--no-cache", "--json"]);
     assert_eq!(machine.at_once(&all, 16), 16);
     // The target that was built first can have more of the threads.
     let on = |name: &&String| machine.sign(&format!("{name}.on")).exists();
@@ -431,11 +449,9 @@ fn a_run_gives_back_the_threads_it_took_late_and_needs_no_more() {
     }
     let tests = names('t');
     let machine = Machine::new("lend");
-    machine.project(&machine.targets(&tests, ""));
+    machine.project(&machine.commands(&tests, "test"), "");
     let (first, _small) = (machine.holds("first", "8"), machine.holds("small", "1"));
-    let mut args = vec!["run", "--no-cache", "--json"];
-    args.extend(tests.iter().map(String::as_str));
-    let mut run = machine.start(&args);
+    let mut run = machine.start(&run_of(&tests));
     assert_eq!(machine.at_once(&tests, 3), 3);
     drop(first);
     assert_eq!(machine.at_once(&tests, 11), 11);
@@ -464,23 +480,21 @@ fn a_run_borrows_once_it_measured_that_its_memory_holds_more_threads() {
     let mut machine = Machine::new("lend");
     machine.env = vec![("FG_TEST_THREAD_MEMORY_MIB", "512")];
     let granted = machine.sign("granted");
-    machine.project(&machine.targets(&tests, "").replace(
-        "touch ",
-        &format!(
-            "echo $FASTGATE_LEASE_MEMORY >> {}; touch ",
-            granted.display()
-        ),
-    ));
+    let told = format!(
+        "echo $FASTGATE_LEASE_MEMORY >> {}; touch ",
+        granted.display()
+    );
+    let commands = machine.commands(&tests, "test").replace("touch ", &told);
+    machine.project(&commands, "");
     commit(machine.sample.dir.path(), "a project");
-    let mut run = vec!["run", "--no-cache", "--json"];
-    run.extend(tests.iter().map(String::as_str));
-    for args in [&run[..], &["gate", "--test-all", "--no-cache", "--json"]] {
+    let gate = ["gate", "--test-all", "--no-cache", "--json"].map(str::to_owned);
+    for args in [run_of(&tests), gate.to_vec()] {
         let mut memory = Vec::new();
         for width in [12, 14, 12] {
             if memory.len() == 2 {
                 machine.stopped_on_loan();
             }
-            let started = machine.start(args);
+            let started = machine.start(&args);
             let on = machine.at_once(&tests, width);
             machine.end(&tests);
             passed(started);
@@ -509,18 +523,18 @@ fn a_run_that_stops_early_gives_back_while_its_last_target_runs() {
     machine.env.push(("FG_TEST_LONG_RETIREMENT", "1"));
     let own = |name: &str, script: &str| {
         let sign = machine.sign(name);
-        let script = script.replace("{}", &sign.display().to_string());
-        format!(
-            "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"600s\"\n\
-             command = [\"sh\", \"-c\", \"{script}\"]\n"
+        command(
+            name,
+            "test",
+            &script.replace("{}", &sign.display().to_string()),
         )
     };
     let red = "until [ -e {}.end ]; do sleep 0.02; done; exit 1";
     let deaf = "trap '' TERM; touch {}.on; until [ -e {}.end ]; do sleep 0.02; done";
-    machine.project(&(machine.targets(tests, "") + &own("red", red) + &own("deaf", deaf)));
-    let mut args = vec!["run", "--no-cache", "--json", "red", "deaf"];
-    args.extend(tests.iter().map(String::as_str));
-    let mut run = machine.start(&args);
+    let commands = machine.commands(tests, "test") + &own("red", red) + &own("deaf", deaf);
+    machine.project(&commands, "");
+    let first = ["red", "deaf"].map(str::to_owned);
+    let mut run = machine.start(&run_of(&[&first[..], tests].concat()));
     let all = [tests, &["deaf".to_owned()]].concat();
     assert_eq!(machine.at_once(&all, 13), 13);
     let mut peer = machine.peer("true");
@@ -542,12 +556,9 @@ fn a_gate_borrows_for_its_tests_alone_and_leaves_another_run_its_threads() {
     }
     let machine = Machine::new("lend");
     let (lints, tests, checks) = (names('l'), names('t'), names('c'));
-    machine.project(&format!(
-        "{}{}{}[gate]\nwithout = [\"typecheck\"]\n",
-        machine.targets(&lints, "rung = \"lint\"\n"),
-        machine.targets(&tests, ""),
-        machine.targets(&checks, "rung = \"check\"\n"),
-    ));
+    let commands = [(&lints, "lint"), (&tests, "test"), (&checks, "check")];
+    let commands = commands.map(|(names, kind)| machine.commands(names, kind));
+    machine.project(&commands.concat(), "gate: { without: [typecheck] }\n");
     commit(machine.sample.dir.path(), "a project");
     let gate = machine.start(&["gate", "--all", "--no-cache", "--json"]);
     let linting = machine.at_once(&lints, 12);

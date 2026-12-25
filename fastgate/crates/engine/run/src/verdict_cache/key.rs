@@ -63,11 +63,8 @@ impl Built {
 struct RustAction<'a> {
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     case_prefixes: &'a [String],
-    case_wrap: &'a [String],
     doc_only: bool,
     features: &'a [String],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    filter: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<RustGroupAction<'a>>,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
@@ -128,17 +125,12 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
     let RustTest {
         build,
         doc_only,
-        case_wrap,
-        filter,
         case_prefixes,
         names,
         flags,
         run_ignored,
         // In the key's `settings` part.
         parallel: _,
-        // It chooses the packages of a run over a change, and the key names those. What they prove
-        // does not depend on who chose them.
-        data_readers: _,
     } = rust;
     let RustBuild {
         manifest,
@@ -154,10 +146,8 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
     } = build;
     let payload = RustAction {
         case_prefixes,
-        case_wrap,
         doc_only: *doc_only,
         features,
-        filter: filter.as_deref(),
         flags,
         names,
         group: group
@@ -265,13 +255,25 @@ fn effective_environment_with(
 mod tests {
     use super::{action, settings};
     use crate::verdict_cache::around;
-    use fastgate_workspace::config::{Find, LoadOptions, TargetSetting, load};
+    use fastgate_workspace::config::{Find, LoadOptions, TargetSetting, load, test_project};
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
 
-    const BASE: &str = "[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\n";
+    /// The boundary `suite` with the Rust tests `suite.t`, which have these options `more`.
+    fn rust(more: &str) -> String {
+        format!(
+            "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+             test: {{ t: {{ packages: [a]{more} }} }}\n"
+        )
+    }
 
-    fn load_fixture(cfg: &str) -> fastgate_workspace::config::Loaded {
+    /// The boundary `suite` with the command `suite.t`, which has these options `more`.
+    fn command(more: &str) -> String {
+        format!("paths: ['**']\ncustom: {{ t: {{ type: test, reads: []{more} }} }}\n")
+    }
+
+    /// The project with this boundary `suite` and with the files `beside`.
+    fn load_fixture(suite: &str, beside: &[(&str, &str)]) -> fastgate_workspace::config::Loaded {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join(".git")).unwrap();
         fs::write(
@@ -279,251 +281,227 @@ mod tests {
             "[workspace]\nmembers = [\"a\"]\n",
         )
         .unwrap();
-        let cfg = format!("[boundary.suite]\npaths = ['**']\n{cfg}");
-        fastgate_workspace::config::migrate::write_test_project(
-            dir.path().join("fastgate.toml"),
-            cfg,
-        )
-        .unwrap();
+        let files = [&[("boundaries/suite.yaml", suite)], beside].concat();
+        test_project::write(dir.path(), &files);
         load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap()
     }
 
-    fn key_parts(cfg: &str) -> (Vec<String>, Vec<u8>) {
-        parts_of(&load_fixture(cfg))
+    fn key_parts(suite: &str) -> (Vec<String>, Vec<u8>) {
+        parts_of(&load_fixture(suite, &[]))
+    }
+
+    /// The parts of the key of `suite.t` under this file of the language Rust.
+    fn under(file: &str) -> (Vec<String>, Vec<u8>) {
+        parts_of(&load_fixture(&rust(""), &[("languages/rust.yaml", file)]))
     }
 
     fn parts_of(loaded: &fastgate_workspace::config::Loaded) -> (Vec<String>, Vec<u8>) {
         let root = loaded.root.to_string_lossy().into_owned();
-        let run = &loaded.config.runs["t"];
+        let (name, run) = loaded.config.runs.first_key_value().expect("a check");
         let steps = around::steps(&loaded.config, &[], run);
         let none = around::Inherits::new();
-        let act = action(loaded, ("t", run), (&steps, &none), super::Built::Alone)
+        let act = action(loaded, (name, run), (&steps, &none), super::Built::Alone)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
             .collect();
-        (act, settings(loaded, "t", run))
+        (act, settings(loaded, name, run))
     }
 
     #[test]
-    fn an_unchanged_rust_target_has_the_same_action_and_settings() {
-        assert_eq!(key_parts(BASE), key_parts(BASE));
+    fn an_unchanged_rust_check_has_the_same_action_and_settings() {
+        assert_eq!(key_parts(&rust("")), key_parts(&rust("")));
     }
 
     /// The day of an entry passes with no edit to any file, so the key must tell it.
     #[test]
     fn a_skip_is_in_the_action_until_its_day() {
-        let skip = "[[skip]]\ncase = \"a tests::slow\"\nreason = \"r\"\nuntil = 9999-12-31\n";
-        let mut loaded = load_fixture(&format!("{skip}{BASE}"));
-        let skipped = parts_of(&loaded);
-        assert_ne!(skipped, key_parts(BASE));
-        loaded.config.runs.get_mut("t").unwrap().skips[0].over = true;
-        assert_eq!(parts_of(&loaded), key_parts(BASE));
+        let skip = "- { case: a tests::slow, reason: r, until: 9999-12-31 }\n";
+        let mut loaded = load_fixture(&rust(""), &[("skip.yaml", skip)]);
+        let (none, _) = key_parts(&rust(""));
+        assert_ne!(parts_of(&loaded).0, none);
+        loaded.config.runs.get_mut("suite.t").unwrap().skips[0].over = true;
+        assert_eq!(parts_of(&loaded).0, none);
     }
 
     #[test]
-    fn old_style_and_new_style_configs_produce_identical_typed_key_parts() {
-        let old_plain = "[project]\nid = \"old-pass\"\n[defaults]\ntier = \"fast\"\nbudget = \"30s\"\nfail_fast = true\n[rust]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\n";
-        let new_plain = "[general]\nid = \"old-pass\"\ntier = \"fast\"\n[test]\nbudget = \"30s\"\nfail-fast = true\n[rust.test]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\n";
-        let (a_old, s_old) = key_parts(old_plain);
-        let (a_new, s_new) = key_parts(new_plain);
-        assert_eq!(a_old, a_new);
-        assert_eq!(s_old, s_new);
-        // Typed JSON action, never Rust Debug output.
-        assert_eq!(a_old[0], "test:rust");
-        assert_eq!(a_old[1], "<root>");
-        assert!(!a_old[2].contains("RustTest"), "{}", a_old[2]);
-        assert!(!a_old[2].contains("RustBuild"), "{}", a_old[2]);
+    fn the_action_of_rust_tests_is_typed_json_and_no_debug_output() {
+        let (action, _) = key_parts(&rust(""));
+        assert_eq!(action[0], "test:rust");
+        assert_eq!(action[1], "<root>");
+        assert!(!action[2].contains("RustTest"), "{}", action[2]);
+        assert!(!action[2].contains("RustBuild"), "{}", action[2]);
+    }
 
-        // Built-in debug = 0 matches explicit debug = 0 / false / "none", and differs from
-        // debug = "project" (which removes the built-in override).
-        let explicit_zero = format!("{new_plain}[rust.test.profile]\ndebug = 0\n");
-        assert_eq!(key_parts(new_plain), key_parts(&explicit_zero));
-        let explicit_project = format!(
-            "{new_plain}[rust.test.profile]\nopt-level = \"project\"\ndebug = \"project\"\nincremental = \"project\"\n"
-        );
-        assert_ne!(key_parts(new_plain), key_parts(&explicit_project));
-        let project_debug_only = format!("{new_plain}[rust.test.profile]\ndebug = \"project\"\n");
-        assert_eq!(key_parts(&explicit_project), key_parts(&project_debug_only));
+    /// What the settings ask of the build and the run, under this file of the language Rust.
+    fn asked(file: &str, limit: &str) -> Vec<u8> {
+        let checks = format!("checks: {{ case-limit: {limit} }}\n");
+        let beside = [("fastgate.yaml", &*checks), ("languages/rust.yaml", file)];
+        let loaded = load_fixture(&rust(""), &beside);
+        loaded.config.runs["suite.t"].settings.key_bytes()
+    }
 
-        // Equivalent debug & duration spellings produce identical settings bytes.
-        let spell_a = format!(
-            "{new_plain}[rust.test.profile]\nopt-level = 0\ndebug = false\nincremental = true\n"
+    #[test]
+    fn a_setting_asks_for_the_same_however_it_is_spelled() {
+        // The built-in debug is 0, and `project` takes it away.
+        let built_in = asked("", "30s");
+        assert_eq!(built_in, asked("profile: { debug: 0 }\n", "30s"));
+        let project = "profile: { opt-level: project, debug: project, incremental: project }\n";
+        assert_ne!(built_in, asked(project, "30s"));
+        let of_debug = asked("profile: { debug: project }\n", "30s");
+        assert_eq!(asked(project, "30s"), of_debug);
+
+        let debug =
+            |word| format!("profile: {{ opt-level: 0, debug: {word}, incremental: true }}\n");
+        assert_eq!(
+            asked(&debug("false"), "30s"),
+            asked(&debug("none"), "30000ms")
         );
-        let spell_b = "[general]\nid = \"old-pass\"\ntier = \"fast\"\n[test]\nbudget = \"30000ms\"\nfail-fast = true\n[rust.test]\nbuild-once = true\none-target = \"alone\"\n[rust.test.profile]\nopt-level = 0\ndebug = \"none\"\nincremental = true\n[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\n";
-        assert_eq!(key_parts(&spell_a), key_parts(spell_b));
     }
 
     #[test]
     fn each_rust_setting_changes_its_own_key_part() {
-        let (base_action, base_settings) = key_parts(BASE);
-        let module = |prefix| {
-            key_parts(&format!(
-                "{BASE}lib = true\ncase-prefixes = ['{prefix}::']\n"
-            ))
-        };
+        let (base_action, base_settings) = key_parts(&rust(""));
+        let module = |name| key_parts(&rust(&format!(", programs: [lib], only: ['{name}::']")));
         assert_ne!(module("db").0, module("api").0);
-        assert_ne!(module("db").0, key_parts(&format!("{BASE}lib = true\n")).0);
-        for target_field in [
-            "features = [\"extra\"]\n",
-            "profile = \"release\"\n",
-            "run-ignored = \"all\"\n",
-            "target-dir = \"build\"\n",
-            "lib = true\n",
-            "filter = \"only\"\n",
+        assert_ne!(module("db").0, key_parts(&rust(", programs: [lib]")).0);
+        for option in [
+            ", features: [extra]",
+            ", build-type: release",
+            ", ignored: all",
+            ", target-dir: build",
+            ", programs: [lib]",
+            ", only: [part]",
         ] {
-            let (act, _) = key_parts(&format!("{BASE}{target_field}"));
-            assert_ne!(base_action, act, "action should change for {target_field}");
+            let (act, _) = key_parts(&rust(option));
+            assert_ne!(base_action, act, "action should change for {option}");
         }
-        for setting_field in [
-            "parallel = false\n",
-            "budget = \"45s\"\n",
-            "timeout = \"5m\"\n",
+        for profile in [
+            "profile: { opt-level: 0 }\n",
+            "profile: { debug: 2 }\n",
+            "profile: { debug: project }\n",
+            "profile: { incremental: false }\n",
         ] {
-            let (act, set) = key_parts(&format!("{BASE}{setting_field}"));
-            assert_eq!(base_action, act, "action stays stable for {setting_field}");
-            assert_ne!(
-                base_settings, set,
-                "settings should change for {setting_field}"
-            );
+            let (act, set) = under(profile);
+            assert_eq!(base_action, act, "action stays stable for {profile}");
+            assert_ne!(base_settings, set, "settings should change for {profile}");
         }
-        for profile_field in [
-            "[rust.test.profile]\nopt-level = 0\n",
-            "[rust.test.profile]\ndebug = 2\n",
-            "[rust.test.profile]\ndebug = \"project\"\n",
-            "[rust.test.profile]\nincremental = false\n",
-        ] {
-            let (act, set) = key_parts(&format!("{profile_field}{BASE}"));
-            assert_eq!(base_action, act, "action stays stable for {profile_field}");
-            assert_ne!(
-                base_settings, set,
-                "settings should change for {profile_field}"
-            );
+    }
+
+    /// Where a project says a setting of the Rust tests `suite.t`.
+    #[derive(Debug)]
+    enum Says {
+        /// In the check itself.
+        Option(&'static str),
+        /// In this file, with this text.
+        File(&'static str, &'static str),
+        Nowhere,
+    }
+
+    /// Another value than the normal one for `setting`.
+    fn mutated(setting: TargetSetting) -> Says {
+        let rust = |text| Says::File("languages/rust.yaml", text);
+        match setting {
+            TargetSetting::ShowInsights => Says::Nowhere,
+            TargetSetting::Parallel => Says::Option(", parallel: false"),
+            TargetSetting::Budget => Says::Option(", case-limit: 45s"),
+            TargetSetting::Timeout => Says::Option(", limit: 5m"),
+            TargetSetting::FailFast => FAIL_FAST,
+            TargetSetting::RustProfileOptLevel => rust("profile: { opt-level: 1 }\n"),
+            TargetSetting::RustProfileDebug => rust("profile: { debug: 2 }\n"),
+            TargetSetting::RustProfileIncremental => rust("profile: { incremental: false }\n"),
+            TargetSetting::RustProfileCodegenUnits => rust("profile: { codegen-units: 16 }\n"),
+            TargetSetting::RustProfileSplitDebuginfo => {
+                rust("profile: { split-debuginfo: unpacked }\n")
+            }
+            TargetSetting::RustProfileDepsOptLevel => {
+                rust("profile: { dependencies: { opt-level: 1 } }\n")
+            }
+            TargetSetting::RustProfileDepsDebug => {
+                rust("profile: { dependencies: { debug: 2 } }\n")
+            }
+            TargetSetting::RustProfileDepsCodegenUnits => {
+                rust("profile: { dependencies: { codegen-units: 8 } }\n")
+            }
+            TargetSetting::RustProfileDepsSplitDebuginfo => {
+                rust("profile: { dependencies: { split-debuginfo: 'off' } }\n")
+            }
+            TargetSetting::RustProfilePackage => {
+                rust("profile: { package: { a: { opt-level: 1 } } }\n")
+            }
+            TargetSetting::RustClippyAllTargets => rust("all-targets: false\n"),
+            TargetSetting::RustClippyNoDeps => rust("no-deps: false\n"),
+            TargetSetting::MypyIncremental => {
+                Says::File("languages/python.yaml", "mypy-incremental: true\n")
+            }
+        }
+    }
+
+    const FAIL_FAST: Says = Says::File("fastgate.yaml", "checks: { fail-fast: false }\n");
+
+    /// The key of the boundary that `suite` makes from the options of its check, with what is said.
+    fn saying(suite: impl Fn(&str) -> String, says: &Says) -> (Vec<String>, Vec<u8>) {
+        parts_of(&match *says {
+            Says::Option(option) => load_fixture(&suite(option), &[]),
+            Says::File(name, text) => load_fixture(&suite(""), &[(name, text)]),
+            Says::Nowhere => load_fixture(&suite(""), &[]),
+        })
+    }
+
+    /// Whether another value of `setting` starts Rust tests again. A limit can stop a test and never
+    /// makes it pass, and what Clippy is asked says nothing of the tests.
+    const fn counts(setting: TargetSetting) -> bool {
+        !matches!(
+            setting,
+            TargetSetting::ShowInsights
+                | TargetSetting::Parallel
+                | TargetSetting::Budget
+                | TargetSetting::Timeout
+                | TargetSetting::FailFast
+                | TargetSetting::RustClippyAllTargets
+                | TargetSetting::RustClippyNoDeps
+                | TargetSetting::MypyIncremental
+        )
+    }
+
+    #[test]
+    fn every_setting_but_a_limit_and_those_of_other_languages_changes_the_key_of_rust_tests() {
+        let base = key_parts(&rust(""));
+        for &setting in TargetSetting::all() {
+            let changed = saying(rust, &mutated(setting)) != base;
+            assert_eq!(changed, counts(setting), "{setting:?}");
         }
     }
 
     #[test]
-    fn every_target_setting_mutation_matches_its_pass_key_flag() {
-        // Explicit budget so changing tier does not trigger HEAVY_WITHOUT_BUDGET.
-        let rust_base = "[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\nbudget = \"30s\"\n";
-        let loaded_base = load_fixture(rust_base);
-        let def = &loaded_base.project.target["t"].value;
-        let base_key = key_parts(rust_base);
-
-        for &setting in TargetSetting::all() {
-            let mutated = match setting {
-                TargetSetting::Parallel => format!("[rust.test]\nparallel = false\n{rust_base}"),
-                TargetSetting::Budget => {
-                    "[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\nbudget = \"45s\"\n"
-                        .to_owned()
-                }
-                TargetSetting::Timeout => format!("{rust_base}timeout = \"5m\"\n"),
-                TargetSetting::Tier => format!("{rust_base}tier = \"heavy\"\n"),
-                TargetSetting::FailFast => format!("[test]\nfail-fast = false\n{rust_base}"),
-                TargetSetting::ShowInsights => {
-                    format!("[general]\nshow-insights = false\n{rust_base}")
-                }
-                TargetSetting::RustBuildOnce => {
-                    format!("[rust.test]\nbuild-once = false\n{rust_base}")
-                }
-                TargetSetting::RustOneTarget => {
-                    format!("[rust.test]\none-target = \"group\"\n{rust_base}")
-                }
-                TargetSetting::RustProfileOptLevel => {
-                    format!("[rust.test.profile]\nopt-level = 1\n{rust_base}")
-                }
-                TargetSetting::RustProfileDebug => {
-                    format!("[rust.test.profile]\ndebug = 2\n{rust_base}")
-                }
-                TargetSetting::RustProfileIncremental => {
-                    format!("[rust.test.profile]\nincremental = false\n{rust_base}")
-                }
-                TargetSetting::RustProfileCodegenUnits => {
-                    format!("[rust.test.profile]\ncodegen-units = 16\n{rust_base}")
-                }
-                TargetSetting::RustProfileSplitDebuginfo => {
-                    format!("[rust.test.profile]\nsplit-debuginfo = \"unpacked\"\n{rust_base}")
-                }
-                TargetSetting::RustProfileDepsOptLevel => {
-                    format!("[rust.test.profile.dependencies]\nopt-level = 1\n{rust_base}")
-                }
-                TargetSetting::RustProfileDepsDebug => {
-                    format!("[rust.test.profile.dependencies]\ndebug = 2\n{rust_base}")
-                }
-                TargetSetting::RustProfileDepsCodegenUnits => {
-                    format!("[rust.test.profile.dependencies]\ncodegen-units = 8\n{rust_base}")
-                }
-                TargetSetting::RustProfileDepsSplitDebuginfo => {
-                    format!(
-                        "[rust.test.profile.dependencies]\nsplit-debuginfo = \"off\"\n{rust_base}"
-                    )
-                }
-                TargetSetting::RustProfilePackage => {
-                    format!("[rust.test.profile.package.a]\nopt-level = 1\n{rust_base}")
-                }
-                TargetSetting::RustClippyAllTargets => {
-                    format!("[rust.lint]\nall-targets = false\n{rust_base}")
-                }
-                TargetSetting::RustClippyNoDeps => {
-                    format!("[rust.lint]\nno-deps = false\n{rust_base}")
-                }
-                TargetSetting::MypyIncremental => {
-                    format!("[python.typecheck.mypy]\nincremental = true\n{rust_base}")
-                }
-            };
-            let mutated_key = key_parts(&mutated);
-            let changed = mutated_key != base_key;
-            let expected = setting.participation(def).in_pass_key;
-            assert_eq!(
-                changed, expected,
-                "setting {setting:?}: key changed={changed}, participation.in_pass_key={expected}"
-            );
-        }
-
-        // Command with junit: action is Some and budget/timeout/threads change settings.
-        let junit_base = "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\n";
-        let loaded_junit = load_fixture(junit_base);
-        let junit_def = &loaded_junit.project.target["t"].value;
-        let junit_key = key_parts(junit_base);
-        for (setting, cfg) in [
-            (
-                TargetSetting::Budget,
-                "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"20s\"\n",
-            ),
-            (
-                TargetSetting::Timeout,
-                "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\ntimeout = \"5m\"\n",
-            ),
-            (
-                TargetSetting::Parallel,
-                "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\nparallel = true\n",
-            ),
-            (
-                TargetSetting::FailFast,
-                "[test]\nfail-fast = false\n[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\n",
-            ),
+    fn no_limit_changes_the_key_of_a_command_with_a_report() {
+        let junit = |more: &str| command(&format!(", run: ['true'], report: junit{more}"));
+        let base = key_parts(&junit(""));
+        for says in [
+            Says::Option(", case-limit: 20s"),
+            Says::Option(", limit: 5m"),
+            Says::Option(", parallel: true"),
+            FAIL_FAST,
         ] {
-            assert_eq!(
-                key_parts(cfg) != junit_key,
-                setting.participation(junit_def).in_pass_key,
-                "junit command {setting:?}"
-            );
+            assert_eq!(saying(junit, &says), base, "{says:?}");
         }
+    }
 
-        // A `parts` target has no pass of its own, so nothing of it enters a key.
-        let parts = load_fixture(
-            "[target.t]\nboundary = 'suite'\nrunner = \"parts\"\nparts = [\"u\"]\n[target.u]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"opt-in\"\n",
-        );
+    /// A group over two projects has no pass of its own, so nothing of it enters a key.
+    #[test]
+    fn a_group_that_runs_as_parts_has_no_key() {
+        let parts = "language: go\nroot: [one, two]\npaths: ['**']\ntest: { t: {} }\n";
+        let parts = load_fixture(parts, &[]);
         assert!(
             action(
                 &parts,
-                ("t", &parts.config.runs["t"]),
+                ("suite.t", &parts.config.runs["suite.t"]),
                 (&[], &around::Inherits::new()),
                 super::Built::Alone
             )
             .is_none()
         );
-        let parts_def = &parts.project.target["t"].value;
+        let parts_def = &parts.project.target["suite.t"].value;
         for &setting in TargetSetting::all() {
             assert!(!setting.participation(parts_def).in_pass_key);
         }
@@ -551,35 +529,21 @@ mod tests {
     }
 
     #[test]
-    fn each_runner_and_everything_around_a_target_has_its_own_action() {
-        let command =
-            "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\n";
-        let step = |body: &str| {
-            format!(
-                "{command}needs = [\"s\"]\n[step.s]\ncommand = [\"make\"]\ninputs = [\"a\"]\n{body}"
-            )
+    fn each_runner_and_everything_around_a_check_has_its_own_action() {
+        let go = |package: &str| {
+            format!("language: go\npaths: ['**']\ntest: {{ t: {{ packages: ['{package}'] }} }}\n")
         };
-        let configs = [
-            command.to_owned(),
-            format!("{command}junit = true\n"),
-            format!("{command}wrap = [\"env\"]\n"),
-            format!("{command}path-independent = false\n"),
-            step(""),
-            step("outputs = [\"b\"]\n"),
-            step("env = { A = \"1\" }\n"),
-            step("wrap = [\"env\"]\n"),
-            step("").replace("[\"make\"]", "[\"make\", \"all\"]"),
-            step("").replace("inputs = [\"a\"]", "inputs = [\"b\"]"),
-            "[target.t]\nboundary = 'suite'\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"a/*\"] }\n".into(),
-            "[target.t]\nboundary = 'suite'\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"b/*\"] }\n".into(),
-            "[target.t]\nboundary = 'suite'\nrunner = \"go\"\npackages = [\"./...\"]\n".into(),
-            "[target.t]\nboundary = 'suite'\nrunner = \"go\"\npackages = [\"./a\"]\n".into(),
+        let checks = [
+            command(", run: ['true']"),
+            command(", run: ['true'], report: junit"),
+            command(", run: ['true'], wrap: [env]"),
+            command(", run: ['true', '{file}'], each: ['a/*']"),
+            command(", run: ['true', '{file}'], each: ['b/*']"),
+            go("./..."),
+            go("./a"),
         ];
-        let actions: BTreeSet<_> = configs.iter().map(|config| key_parts(config).0).collect();
-        assert_eq!(actions.len(), configs.len(), "{actions:#?}");
-        // A default that is written out changes nothing.
-        let written = format!("{command}path-independent = true\n");
-        assert_eq!(key_parts(command).0, key_parts(&written).0);
+        let actions: BTreeSet<_> = checks.iter().map(|suite| key_parts(suite).0).collect();
+        assert_eq!(actions.len(), checks.len(), "{actions:#?}");
     }
 
     #[test]

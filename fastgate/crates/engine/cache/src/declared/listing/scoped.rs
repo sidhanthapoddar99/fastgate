@@ -75,7 +75,7 @@ impl Listing<'_> {
     /// Whether a look for `targets` alone, each reaching every file its boundaries own when
     /// `whole`, reads the listed file at a path relative to the checkout's top. This look may
     /// hold more, for the targets beside them, and no key may depend on those.
-    pub fn alone<'t>(
+    pub(crate) fn alone<'t>(
         &self,
         project: &ProjectFile,
         (targets, whole): (impl IntoIterator<Item = &'t str>, bool),
@@ -188,14 +188,18 @@ impl Scopes {
                 .is_none_or(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
     }
 
+    /// Whether a new child of the folder can count although `.fastignore` leaves it out.
     pub(crate) fn restores_children(&self, path: &Path) -> bool {
         let Ok(own) = path.strip_prefix(&self.prefix) else {
             return self.prefix.starts_with(path);
         };
+        let may_contain = |name: String| {
+            let mut scopes = self.targets.values();
+            scopes.any(|scope| scope.may_contain(&name))
+        };
         self.reads.includes(own)
             || self.reads.can_contain(own)
-            || fastgate_base::path::slashes(own)
-                .is_none_or(|name| self.targets.values().any(|scope| scope.forces_below(&name)))
+            || self.whole && fastgate_base::path::slashes(own).is_none_or(may_contain)
     }
 
     /// Whether the targets name the listed file at `path` by a glob. Then it counts though a rule
@@ -240,12 +244,9 @@ pub(crate) fn everywhere(prefix: &Path, path: &Path) -> bool {
         Some(".gitignore" | ".gitmodules" | ".gitattributes")
     );
     let own = path.strip_prefix(prefix).ok().and_then(Path::to_str);
-    let project = matches!(
-        own,
-        Some("fastgate.toml" | ".fastgate/reads.toml" | ".cargo/config" | ".cargo/config.toml")
-    );
+    let cargo = matches!(own, Some(".cargo/config" | ".cargo/config.toml"));
     // Nothing opens a file with a credential's name, so nothing can say who reads it.
-    git_settings || above && settings(path) || project || fastgate_base::forbidden(path)
+    git_settings || above && settings(path) || cargo || fastgate_base::forbidden(path)
 }
 
 impl<'a> Listing<'a> {

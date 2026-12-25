@@ -15,7 +15,6 @@ pub(super) use audit::Steps;
 pub use audit::{Audit, Unclaimed};
 pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
-pub(super) use notice::gap_text;
 pub(super) use watch::Watch;
 
 use super::{Pending, Run, always_runs, around, reach::starts};
@@ -111,26 +110,8 @@ impl Contracts {
     }
 
     fn check(&self, loaded: &Loaded, repo: &Repo, target: &str) -> Result<(), Unkeyable> {
-        if let Some(files) = loaded.declaring(target) {
-            let mut files = files.into_iter();
-            return files.try_for_each(|file| self.is_committed((loaded, repo), file));
-        }
-        for layer in &loaded.layers {
-            let scopes = ["boundaries", "boundary", "include", "ignore"]
-                .iter()
-                .any(|key| layer.tree.at(&[key]).is_some());
-            let assigns = ["boundary", "reads", "rewrites"]
-                .iter()
-                .any(|key| layer.tree.at(&["target", target, key]).is_some());
-            let excludes = ["data-names"]
-                .iter()
-                .any(|key| layer.tree.at(&["cache", key]).is_some());
-            if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
-                continue;
-            }
-            self.is_committed((loaded, repo), layer.file.as_deref())?;
-        }
-        Ok(())
+        let mut files = loaded.declaring(target).into_iter();
+        files.try_for_each(|file| self.is_committed((loaded, repo), file))
     }
 
     /// Whether a file that says what a key counts is the one at `HEAD`. `None` is no file at all.
@@ -362,7 +343,7 @@ impl Run<'_> {
 
     /// The first of `paths`, which the watch on `target` saw, that neither its key nor what its
     /// build read holds.
-    pub(super) fn beside<'o>(
+    fn beside<'o>(
         &self,
         target: &TargetReport,
         pending: &Pending,

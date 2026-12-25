@@ -34,11 +34,7 @@ fn interrupt_with_full_stdout(mode: &str, settled: bool) {
     let sample = crate::queue::sample();
     let root = sample.dir.path();
     if settled {
-        crate::common::write_project(
-            root.join("fastgate.toml"),
-            "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
-        )
-        .unwrap();
+        sample.config(&[("boundaries/api.yaml", &super::unit("**"))]);
     } else {
         hold_target(&sample);
     }
@@ -75,7 +71,7 @@ fn interrupt_with_full_stdout(mode: &str, settled: bool) {
 fn enclosing_lease(sample: &Sample, mode: &str) -> Child {
     sample.command().args([
         "queue", "exec", "--json", "--edit", "--threads", "1", "--memory", "256MiB", "--",
-        "sh", "-ec", r#"printf '%s\n' "$$" > inner.pid; FASTGATE_GUARD=off exec "$1" run t "$2" > blocked-stdout"#,
+        "sh", "-ec", r#"printf '%s\n' "$$" > inner.pid; FASTGATE_GUARD=off exec "$1" run api.unit "$2" > blocked-stdout"#,
         "fixture", env!("CARGO_BIN_EXE_fastgate"), mode,
     ]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("enclosing lease")
 }

@@ -28,7 +28,6 @@ import argparse
 import json
 import statistics
 import sys
-import tomllib
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -120,24 +119,13 @@ def judge(sample, expect):
     return row
 
 
-def label(results, tool):
-    """An arm's name with the profile it ran, from the config kept with the results; else the tool's name."""
-    try:
-        home = tomllib.loads((results / "configs" / tool / "home.fastgate.toml").read_text())
-    except OSError:
-        return tool
-    rust = home.get("rust", {})
-    profile = rust.get("test", {}).get("profile") or rust.get("test-profile", {})
-    return f"{tool}: " + (", ".join(f"{k} = {json.dumps(v)}" for k, v in profile.items()) or "stock")
-
-
 def number(rows, key, scale=1, digits=0):
     values = [row[key] for row in rows if row.get(key) is not None]
     return f"{statistics.median(values) / scale:,.{digits}f}" if values else "-"
 
 
 def cell_table(title, tools, want):
-    """One cell's table. `tools` maps a tool's label to its samples in this table."""
+    """One cell's table. `tools` maps a tool to its samples in this table."""
     lines = [f"## {title}", "",
              "| Tool | Passed samples | Wall s, each | Wall s | Build ms | Test ms | Compiled crates | Compiled again | Written GB | "
              "Target GB | CPU-s | Peak GB | Cases passed / skipped |", "|---" * 13 + "|"]
@@ -173,7 +161,7 @@ def block_tables(results, block):
         tools = {}
         for tool in dict.fromkeys([*asked, *ran]):
             rows = [judge(path, block.get("expect", {})) for path in sorted((folder / tool).glob("[0-9][0-9]"))]
-            tools[label(results, tool)] = rows
+            tools[tool] = rows
             every += rows
             if len(rows) < want:
                 missing.append(f"{repo}/{cell}/{tool}: {len(rows)} of {want} samples")

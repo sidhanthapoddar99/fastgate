@@ -102,12 +102,9 @@ mod tests {
         Target {
             rung: Default::default(),
             selection: Default::default(),
-            tier: Default::default(),
-            reaches: Vec::new(),
             reads: Vec::new(),
             rewrites: Vec::new(),
             database: database.map(str::to_owned),
-            covered_by: Vec::new(),
             made_from: Vec::new(),
             follows: Vec::new(),
             description: None,

@@ -2,7 +2,6 @@
 //! narrower boundaries directly. The caller still controls exactly when a fixture writes and
 //! commits its config.
 
-use fastgate_workspace::config::migrate;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -54,35 +53,26 @@ pub(crate) fn machine_of(dir: &Path) -> Option<(&'static str, String)> {
             .filter(|(file, _)| file.parent() == Some(dir));
         here.filter_map(|(_, text)| without_machine(text).1).next()
     };
-    let machine = dir.ancestors().find_map(named)?;
+    let machine = super::form::machine(dir).or_else(|| dir.ancestors().find_map(named))?;
     Some((fastgate_queue::TEST_MACHINE_ENV, machine))
 }
 
-/// Writes a project's config from one text with its boundaries, targets and ignore list, each into
-/// the file it belongs to.
+/// Writes a project's config as one text, in the form that fastgate no longer reads.
 pub(crate) fn write_test_project(
     path: impl AsRef<Path>,
     text: impl AsRef<[u8]>,
 ) -> std::io::Result<()> {
     let (path, text) = (path.as_ref(), text.as_ref());
     let text = String::from_utf8_lossy(text);
-    migrate::write_test_project(path, without_machine(&text).0.as_bytes())?;
-    written_from(path, &text);
+    // The sample's own config stands in the other form.
+    if let Some(root) = path.parent().filter(|_| path.ends_with("fastgate.toml")) {
+        for file in ["fastgate.yaml", "boundaries/all.yaml"] {
+            let _ = std::fs::remove_file(root.join(".fastgate").join(file));
+        }
+    }
+    std::fs::write(path, without_machine(&text).0)?;
+    WRITTEN.lock().unwrap().insert(path.to_owned(), text.into_owned());
     Ok(())
-}
-
-/// Notes the text of a config that was copied from a template instead of written.
-pub(crate) fn written_from(path: &Path, text: &str) {
-    let text = text.to_owned();
-    WRITTEN.lock().unwrap().insert(path.to_owned(), text);
-}
-
-/// The one text the project's config was last written from, so a test can edit it and write it
-/// again. A config this process did not write is read from the disk.
-pub(crate) fn project_text(path: impl AsRef<Path>) -> std::io::Result<String> {
-    let path = path.as_ref();
-    let written = WRITTEN.lock().unwrap().get(path).cloned();
-    written.map_or_else(|| std::fs::read_to_string(path), Ok)
 }
 
 pub(crate) fn write_project(path: impl AsRef<Path>, text: impl AsRef<str>) -> std::io::Result<()> {

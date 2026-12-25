@@ -21,10 +21,10 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2038 | 2 | `--set` names a key that it can't set, or a project file sets `reserve` | Of the computer's settings `--set` takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, for one command |
 | FG2041 | 2 | a line of `.fastgate/skip.yaml` is for a group whose tool can't leave one test out | Skip the test in its own code (`02_config.md` § Skip one test until a day) |
 | FG2043 | 2 | no project here | Use `--dir` to start in the right project, or run `fastgate init` in its main folder |
-| FG2047, FG2053 | 2 | a boundary, a name or a link does not fit | Correct the file and line that it names (`20_boundaries.md`) |
+| FG2047 | 2 | a boundary, a name or a link does not fit | Correct the file and line that it names (`20_boundaries.md`) |
 | FG2054 | 2 | a `.fastignore` can't be read | Correct the line. The file stands outside `.fastgate/` |
-| FG2057, FG2060 | 2 | the config is in the form of 0.8 or older | `22_from-0.8.md` |
-| FG4010, FG4011, FG4013 to FG4015 | 2 or a warning | a glob or a name fits nothing | The files moved. Correct the line |
+| FG2057, FG2060 | 2 | the config is in the form of 0.8 or older | `01_install.md` § Move an older project |
+| FG4010, FG4014 | 2 or a warning | a glob or a name fits nothing | The files moved. Correct the line |
 | FG4023 | warning | two groups run the same tests | Keep them apart with `only` and `except`, or remove one |
 
 ### A run
@@ -95,20 +95,16 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2042 | a line of `.fastgate/skip.yaml` is over, so its test runs again | Remove the line, or ask the user for a later day |
 | FG2044, FG2045 | you stand outside every boundary, or the run went to another one | Check the folder and the names before you trust the result |
 | FG2046 | source, tracked or new, belongs to no boundary. An error with `strict: [unowned-code]`, and then for data and settings too, but not for a document or a file such as `.editorconfig` or `.gitignore` | Add its folder to `paths` of the right one. With `strict`, a line in `.fastignore` will do too |
-| FG2049, FG2050 | a file below `docs/` is left out, or a line brings back what fastgate leaves out | `02_config.md` § Warnings |
+| FG2049 | a file below `docs/` is left out | `02_config.md` § Warnings |
 | FG2052 | macOS and Windows can't watch which files a test opens | Look through `paths` and `reads` once. `quiet: [runtime-watch]` hides it |
 | FG2055, FG2056 | `fastgate check --reads` could not watch, or not everything | Only Linux can. Else the cause says why |
 | FG2058 | a file in `.fastgate/local/` changes what the gate of a commit runs | Move the change into the shared config, or out of the local file before a merge |
 | FG2059 | Git ignores a file of the config | Correct `.gitignore`, or `git add -f` the file |
-| FG2061 | no group uses this service | Check the spelling |
 | FG2062 | a service has no `reads`, and nobody can see what its script or program opens | Name in `reads` what it opens, or write `reads: []` when it opens nothing else |
 | FG2063 | the build or the type check reads a file that the boundary does not have, such as one that `include_str!` names or a type of another boundary | Add it to `reads`, or its boundary to `uses`. Until then a new machine checks nothing for an edit to it |
 | FG2068 | a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or of none | Write the line that the message names, `uses` or `reads`. Until then an edit to that file leaves the old pass standing. Only `fastgate check` looks for it, not the gate |
 | FG2064 | a `custom` calls `ctest`, so its pass counts no header | Give the boundary `language: c` |
-| FG2066 | files of fastgate 0.8 are still there, and nothing reads them | `fastgate config migrate --remove-old` (`22_from-0.8.md`). `fastgate check` warns of them, and `config migrate --check` ends with exit 1 |
 | FG2069 | the boundary has groups of tests, and none takes this test file, so it never runs | Add its folder to `files` of a group. `when: asked` for one that runs only by name |
-| FG2067 | `config migrate` wrote or deleted nothing | Do what the message says: commit the old file, or move your own file away |
-| FG2065 | an ignored file appeared or was opened while CTest ran, so single tests keep no pass | Run again when another program did it. Else name the file in `reads`, or in `.fastignore` when no test reads it |
 | FG4024 | a script computes the name of a program, so the whole checkout counts | Say in `reads` what it opens (a recipe, a service, a `custom`), or write the name as it is |
 | FG4025 | a name in `checks.data-names` is gone | Remove it |
 | FG4026 | a tool or mise did not say its version, so no pass is stored | Repair what the message quotes. For a new clone that is often `mise trust <file>`: read the file first, because mise then runs commands that it holds |

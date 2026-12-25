@@ -3,34 +3,29 @@
 //! below it. Required keys and names are checked after the merge, because a layer is a
 //! fragment and another layer may supply them.
 
-use super::amount;
 use super::duration;
 use super::values::{command_fault, file_command_fault, file_matcher};
 use crate::config::de::{Sink, Sourced, check_fields, read, unknown_key};
-use crate::config::keys::beta::BetaSection;
-use crate::config::keys::boundaries::BoundariesSection;
-use crate::config::keys::global::{
-    GLOBAL_KEYS, GlobalCacheSection, GlobalGeneralSection, GlobalRustCheckSection,
-    GlobalRustSection, RamSection, Reserve, RetentionSection,
-};
 use crate::config::keys::project::{
-    BoundaryDef, CacheSection, CategorySection, ExternalDef, GeneralSection, GoSection, GroupDef,
-    LanguageTestSection, PROJECT_KEYS, PythonMypySection, PythonSection, PythonTypecheckSection,
-    RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection, SelectionSection,
-    StepDef, TargetDef, TestSection, TypeScriptSection, TypeScriptTypecheckSection, Warnings,
+    BoundaryDef, CacheSection, CategorySection, GeneralSection, GoSection, LanguageTestSection,
+    PROJECT_KEYS, PythonMypySection, PythonSection, PythonTypecheckSection, RustClippySection,
+    RustFormatSection, RustSection, RustTestSection, SelectionSection, StepDef, TargetDef,
+    TestSection, TypeScriptSection, TypeScriptTypecheckSection, Warnings,
 };
 use crate::config::keys::skip::SkipDef;
 use crate::config::keys::test_profile::{PackageProfile, ProfileSection};
 use crate::config::tree::{Node, Value, join_index, join_key};
-use fastgate_base::amount::Unit;
 use fastgate_diag::{Diagnostic, codes};
 use serde::de::DeserializeOwned;
 
 mod forbidden;
+mod home;
 mod paths;
 
-/// Every fault in one project-shaped layer: a project file, an include, the extra JSON, the
-/// variables or the flags.
+pub use home::global_layer;
+
+/// Every fault in one layer of the project: its files with the variables and flags above them, or
+/// its `.fastignore`.
 pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
     let sink = Sink::default();
     let mut faults = Vec::new();
@@ -51,21 +46,13 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 check_fields::<CacheSection>(node, name, &sink);
                 session_environment(node, &mut faults);
             }
-            "retention" => {
-                check_fields::<crate::config::keys::project::ProjectRetention>(node, name, &sink)
-            }
             "log" => check_fields::<crate::config::keys::project::LogSection>(node, name, &sink),
-            "beta" => check_fields::<BetaSection>(node, name, &sink),
-            "external" => each_entry::<ExternalDef>(node, name, &sink),
-            "rust" => rust_section(node, false, &sink, &mut faults),
-            "rule" => each_element::<RuleDef>(node, name, &sink),
+            "rust" => rust_section(node, &sink, &mut faults),
             "skip" => each_element::<SkipDef>(node, name, &sink),
-            "group" => each_entry::<GroupDef>(node, name, &sink),
             "warnings" => check_fields::<Warnings>(node, name, &sink),
-            "ignore" | "include" => {
+            "ignore" => {
                 let _ = read::<Vec<String>>(node, name, &sink);
             }
-            "boundaries" => boundaries_section(node, &sink, &mut faults),
             "boundary" => {
                 each_entry::<BoundaryDef>(node, name, &sink);
                 target_values(node, name, &mut faults);
@@ -87,23 +74,6 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
     let mut all = sink.into_diagnostics();
     all.append(&mut faults);
     all
-}
-
-/// `[boundaries]` holds the settings every boundary inherits. A `paths` there would claim files
-/// for no boundary, so it is refused with where paths go, not as an unknown key.
-fn boundaries_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
-    const KEY: &str = "boundaries";
-    if let Some(entry) = node.table().and_then(|table| table.entries.get("paths")) {
-        let why = format!(
-            "`[boundaries]` holds the settings every boundary inherits and takes no `paths`; \
-             put the paths in a boundary's own file, `{}/<name>.toml` (see {})",
-            crate::config::load::boundary_file::FOLDER,
-            codes::SKILL_PAGE
-        );
-        let diag = Diagnostic::error(&codes::config::BOUNDARY_BAD, why);
-        faults.push(entry.key_source.place(diag, &join_key(KEY, "paths")));
-    }
-    check_fields_except::<BoundariesSection>(node, KEY, &["paths"], sink);
 }
 
 fn session_environment(node: &Node, faults: &mut Vec<Diagnostic>) {
@@ -144,145 +114,6 @@ fn session_environment(node: &Node, faults: &mut Vec<Diagnostic>) {
     }
 }
 
-/// Every fault in the global config.
-pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
-    let sink = Sink::default();
-    let mut faults = Vec::new();
-    known_keys(tree, GLOBAL_KEYS, &sink);
-    check_table::<GlobalGeneralSection>(tree, "general", &sink);
-    if let Some(node) = tree.at(&["test"]) {
-        test_section(node, &sink, &mut faults);
-    }
-    if let Some(node) = tree.at(&["rust"]) {
-        rust_section(node, true, &sink, &mut faults);
-    }
-    for name in ["lint", "format", "typecheck", "typescript", "python", "go"] {
-        if let Some(node) = tree.at(&[name]) {
-            tool_section(name, node, &sink, &mut faults);
-        }
-    }
-    if let Some(node) = tree.at(&["cache"]) {
-        check_fields::<GlobalCacheSection>(node, "cache", &sink);
-        session_environment(node, &mut faults);
-    }
-    check_table::<crate::config::keys::project::LogSection>(tree, "log", &sink);
-    if let Some(node) = tree.at(&["ram"]) {
-        check_fields::<RamSection>(node, "ram", &sink);
-        amounts(node, "ram", &[("budget", Unit::Memory)], &mut faults);
-    }
-    if let Some(node) = tree.at(&["reserve"]) {
-        reserve(node, &sink, &mut faults);
-    }
-    check_table::<RetentionSection>(tree, "retention", &sink);
-    if let Some(node) = tree.at(&["retention"]) {
-        retention(node, &mut faults);
-    }
-    if let Some(node) = tree.at(&["vulnerabilities"]) {
-        use crate::config::keys::vulnerabilities::{GlobalVulnerabilitiesSection, REFRESH_DAYS};
-        check_fields::<GlobalVulnerabilitiesSection>(node, "vulnerabilities", &sink);
-        ranges(
-            node,
-            "vulnerabilities",
-            &[("refresh-days", REFRESH_DAYS)],
-            &mut faults,
-        );
-    }
-    if let Some(node) = tree.at(&["resources"]) {
-        use crate::config::keys::resource::{Limits, memory};
-        check_fields::<Limits>(node, "resources", &sink);
-        if let Some(value) = node.at(&["container-memory"])
-            && let Some(size) = read::<Sourced<String>>(value, "resources.container-memory", &sink)
-            && memory(&size.value).is_none()
-        {
-            faults.push(size.diagnostic(
-                &codes::config::BAD_VALUE,
-                "use a positive size such as 1GiB for container-memory",
-            ));
-        }
-    }
-    if let Some(node) = tree.at(&["db"]) {
-        check_fields::<crate::config::keys::database::DbSection>(node, "db", &sink);
-        faults.extend(super::database::db_section_faults(node));
-    }
-    let mut all = sink.into_diagnostics();
-    all.append(&mut faults);
-    all
-}
-
-/// `[reserve]`: its keys, then the form of each value.
-fn reserve(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
-    check_fields::<Reserve>(node, "reserve", sink);
-    let forms = [
-        ("cpu", Unit::Threads),
-        ("memory", Unit::Memory),
-        ("memory-floor", Unit::Memory),
-        ("disk-floor", Unit::Memory),
-    ];
-    amounts(node, "reserve", &forms, faults);
-    check_duration(node, "reserve", "starve-after", faults);
-}
-
-/// The form of each amount in a section. A value of the wrong type was reported already.
-fn amounts(node: &Node, section: &str, forms: &[(&str, Unit)], faults: &mut Vec<Diagnostic>) {
-    for (name, unit) in forms {
-        if let Some(value) = node.at(&[name])
-            && let Value::String(text) = &value.value
-        {
-            let key = join_key(section, name);
-            faults.extend(amount::fault(text, *unit, &value.source, &key));
-        }
-    }
-}
-
-/// `[retention]`: the days, the old Rust builds cleanup's numbers and the listed runs are in their
-/// ranges.
-fn retention(node: &Node, faults: &mut Vec<Diagnostic>) {
-    use crate::config::keys::global::{
-        CACHE_DAYS, HISTORY_DAYS, LISTED_RUNS, OLD_BUILDS_AFTER_DAYS, OLD_BUILDS_KEEP,
-    };
-    let each = [
-        ("history-days", HISTORY_DAYS),
-        ("old-builds-after-days", OLD_BUILDS_AFTER_DAYS),
-        ("old-builds-keep", OLD_BUILDS_KEEP),
-        ("listed-runs", LISTED_RUNS),
-    ];
-    ranges(node, "retention", &each, faults);
-    let mut too_long = Vec::new();
-    ranges(
-        node,
-        "retention",
-        &[("cache-days", CACHE_DAYS)],
-        &mut too_long,
-    );
-    let why = "a stored pass answers for 30 days at most, and the failure that ended it is forgotten \
-               a day later, so one that is kept for longer could answer again";
-    faults.extend(too_long.into_iter().map(|fault| fault.note(why)));
-}
-
-/// Each number of a section is in its range. A value of the wrong type was reported already.
-fn ranges(
-    node: &Node,
-    section: &str,
-    each: &[(&str, std::ops::RangeInclusive<u32>)],
-    faults: &mut Vec<Diagnostic>,
-) {
-    for (name, range) in each {
-        if let Some(value) = node.at(&[name])
-            && let Value::Integer(n) = value.value
-            && !u32::try_from(n).is_ok_and(|n| range.contains(&n))
-        {
-            let (low, high) = (range.start(), range.end());
-            faults.push(value.source.place(
-                Diagnostic::error(
-                    &codes::config::BAD_VALUE,
-                    format!("{n} is out of range; use {low} to {high}"),
-                ),
-                &join_key(section, name),
-            ));
-        }
-    }
-}
-
 fn known_keys(tree: &Node, allowed: &[&str], sink: &Sink) {
     for (name, entry) in tree.table().map(|t| &t.entries).into_iter().flatten() {
         if !allowed.contains(&name.as_str()) {
@@ -312,23 +143,10 @@ fn test_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     check_duration(node, "test", "budget", faults);
 }
 
-fn rust_section(node: &Node, is_global: bool, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+fn rust_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     let cleaned = forbidden::strip(node, "rust", forbidden::rust_reason, faults);
-    if is_global {
-        check_fields_except::<GlobalRustSection>(
-            &cleaned,
-            "rust",
-            &["test", "lint", "typecheck"],
-            sink,
-        );
-    } else {
-        check_fields_except::<RustSection>(
-            &cleaned,
-            "rust",
-            &["test", "lint", "typecheck", "format"],
-            sink,
-        );
-    }
+    let tables = &["test", "lint", "typecheck", "format"];
+    check_fields_except::<RustSection>(&cleaned, "rust", tables, sink);
     if let Some(test) = cleaned.at(&["test"]) {
         check_fields_except::<RustTestSection>(test, "rust.test", &["profile"], sink);
         check_duration(test, "rust.test", "budget", faults);
@@ -336,20 +154,9 @@ fn rust_section(node: &Node, is_global: bool, sink: &Sink, faults: &mut Vec<Diag
             rust_profile_section(profile, sink);
         }
     }
-    rust_check_subtables(&cleaned, is_global, sink);
-}
-
-fn rust_check_subtables(cleaned: &Node, is_global: bool, sink: &Sink) {
-    for key in ["rust.lint", "rust.typecheck"] {
-        if is_global {
-            check_table::<GlobalRustCheckSection>(cleaned, key, sink);
-        } else {
-            check_table::<RustClippySection>(cleaned, key, sink);
-        }
-    }
-    if !is_global {
-        check_table::<RustFormatSection>(cleaned, "rust.format", sink);
-    }
+    check_table::<RustClippySection>(&cleaned, "rust.lint", sink);
+    check_table::<RustClippySection>(&cleaned, "rust.typecheck", sink);
+    check_table::<RustFormatSection>(&cleaned, "rust.format", sink);
 }
 
 fn rust_profile_section(profile: &Node, sink: &Sink) {
@@ -365,8 +172,7 @@ fn rust_profile_section(profile: &Node, sink: &Sink) {
     }
 }
 
-/// The table of one category, such as `[lint]`, and the tables of one language, in the project's
-/// layers and the global file alike.
+/// The table of one category, such as `[lint]`, and the tables of one language.
 fn tool_section(name: &str, node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     match name {
         "lint" | "format" | "typecheck" => check_fields::<CategorySection>(node, name, sink),

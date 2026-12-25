@@ -74,7 +74,7 @@ pub(super) fn hand_over(source: Source) {
 
 /// The struct name [`NodeDe`] recognises to hand over a source. No real struct has it.
 pub(super) const SOURCED: &str = "$fastgate_workspace::config::Sourced";
-/// The name of a type that reads a date, in TOML's own form or as text.
+/// The name of a type that reads a date from its text.
 pub(in crate::config) const DATE: &str = "$fastgate_workspace::config::Date";
 pub(super) const SOURCED_FIELDS: &[&str] = &["value", "key", "source"];
 
@@ -159,20 +159,20 @@ mod tests {
 
     #[test]
     fn a_source_written_out_survives_ordinary_serde() {
-        let text = r#"{"value": "heavy", "key": "defaults.tier", "source": {"kind": "env", "var": "FASTGATE_TIER"}}"#;
+        let text = r#"{"value": "9m", "key": "checks.limit", "source": {"kind": "env", "var": "FASTGATE_LIMIT"}}"#;
         let s: Sourced<String> = serde_json::from_str(text).expect("reads");
         assert_eq!(
             s.source,
             Source::Env {
-                var: "FASTGATE_TIER".into()
+                var: "FASTGATE_LIMIT".into()
             }
         );
-        assert_eq!(s.key, "defaults.tier");
+        assert_eq!(s.key, "checks.limit");
     }
 
     #[test]
     fn a_unit_source_with_nothing_handed_over_is_an_error() {
-        let text = r#"{"value": "heavy", "source": null}"#;
+        let text = r#"{"value": "9m", "source": null}"#;
         assert!(serde_json::from_str::<Sourced<String>>(text).is_err());
     }
 }

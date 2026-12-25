@@ -772,8 +772,7 @@ pub(in crate::commands) fn selected_leaves<'a>(
 /// The most threads that `targets` can use beside each other. A command that names none uses one.
 pub(super) fn width(loaded: &Loaded, targets: &[String]) -> u32 {
     let used = |name| {
-        let run = &loaded.config.runs[name];
-        fastgate_run::width::width_beside(&run.kind, loaded.copy_width(run))
+        fastgate_run::width::leaf_width(&loaded.config.runs[name].kind)
     };
     let leaves = selected_leaves(&loaded.config, targets);
     leaves.fold(0, |all, (name, _)| all.saturating_add(used(name)))
@@ -782,13 +781,7 @@ pub(super) fn width(loaded: &Loaded, targets: &[String]) -> u32 {
 /// The most threads that `name` can use when it has a run to itself, or `None` when that is all the
 /// run gets.
 pub(super) fn lone_width(loaded: &Loaded, name: &str) -> Option<u32> {
-    let run = &loaded.config.runs[name];
-    let copies = loaded.copy_width(run);
-    match run.kind {
-        _ if run.kind.one_thread() => Some(1),
-        _ if copies > 1 => Some(fastgate_run::width::width_beside(&run.kind, copies)),
-        _ => None,
-    }
+    loaded.config.runs[name].kind.one_thread().then_some(1)
 }
 
 /// A serial run can use at most what the widest of its targets can.

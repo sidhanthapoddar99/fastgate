@@ -37,20 +37,16 @@ mod moved;
 mod moving_names;
 mod narrowed;
 mod observed;
-mod output_spellings;
 #[cfg(unix)]
 mod outside_link;
 mod own_output;
 #[cfg(unix)]
 mod owned;
 mod programs;
-mod reads_table;
 mod recipes;
 mod red_ends;
 mod rewrites;
 mod rooted;
-#[cfg(unix)]
-mod routes;
 #[cfg(target_os = "linux")]
 mod run_graph;
 mod runners;
@@ -59,8 +55,6 @@ mod shadow;
 mod shadow_builds;
 mod shared_part;
 mod stale_guard;
-mod step_context;
-mod step_reads;
 mod unseen;
 mod untold;
 #[cfg(unix)]
@@ -69,7 +63,6 @@ mod waited;
 mod whole;
 #[cfg(unix)]
 mod whose;
-mod writer;
 
 use crate::common::busy::until_beside;
 use crate::common::{Sample, assert_moved, assert_reused, code, stdout, write_script};
@@ -83,6 +76,8 @@ use std::{
 };
 
 const FIXTURE_PATH: &str = "/usr/bin:/bin";
+/// The check of a [`Fixture`].
+const CHECK: &str = "suite.t";
 
 struct Fixture {
     sample: Sample,
@@ -91,11 +86,18 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        let fixture = Self::without_config();
+        fixture.configure(CONFIG);
+        fixture
+    }
+
+    /// The files of [`Self::new`] alone.
+    fn without_config() -> Self {
         let fixture = Self {
             sample: Sample::new(),
             search: FIXTURE_PATH.into(),
         };
-        fixture.configure(CONFIG);
+        fixture.sample.machine("cpu=1 memory=512MiB");
         fixture.write(".gitignore", "/node_modules/\n");
         fixture.write("fixture.in", "stable");
         fixture.write("shared.in", "dependency one");
@@ -114,8 +116,22 @@ impl Fixture {
         self.sample.write(name, text);
     }
 
-    fn configure(&self, text: &str) {
-        commit_config(self.root(), text);
+    /// Commits the boundary `suite`, such as [`CONFIG`], and no other change of the checkout.
+    fn configure(&self, suite: &str) {
+        self.settings("", suite);
+    }
+
+    /// [`Self::configure`] with settings for the whole project.
+    fn settings(&self, project: &str, suite: &str) {
+        self.sample.config(&[
+            ("fastgate.yaml", project),
+            ("boundaries/suite.yaml", suite),
+            ("boundaries/support.yaml", "paths: [shared.in]\n"),
+        ]);
+        self.git(&["add", "-A", "--", ".fastgate"]);
+        let old = ["rm", "-rq", "--cached", "--ignore-unmatch"];
+        self.git(&[&old[..], &["--", "fastgate.toml"]].concat());
+        self.git(&["commit", "--allow-empty", "-qm", "Set the test boundary"]);
     }
 
     fn git(&self, args: &[&str]) {
@@ -149,7 +165,7 @@ impl Fixture {
     }
 
     fn run(&self, variant: &str) -> Value {
-        passed(self.invoke(&["run", "--cache", "--json", "t"], variant))
+        passed(self.invoke(&["run", "--cache", "--json", CHECK], variant))
     }
 
     fn count(&self) -> usize {
@@ -165,23 +181,23 @@ impl Fixture {
         self.assert_reused();
     }
 
-    /// Runs the unchanged target, and checks that it reuses its pass and runs no command.
+    /// Runs the unchanged check, and checks that it reuses its pass and runs no command.
     fn assert_reused(&self) -> Value {
         let before = self.count();
         let report = self.run("one");
         assert_eq!(self.count(), before, "{report}");
-        assert_reused(&report, &["t"]);
+        assert_reused(&report, &[CHECK]);
         report
     }
 
-    /// Runs the target once with its command held until `change` is made, and returns the run's
+    /// Runs the check once with its command held until `change` is made, and returns the run's
     /// report. The command waits for a file in `.git`, which no snapshot lists, so the change lands
     /// between the run's first look at its inputs and its look after the command.
     fn run_held(&self, change: impl FnOnce(&Self)) -> Value {
         self.write(".git/hold", "");
         let mut child = self
             .command("one")
-            .args(["run", "--cache", "--json", "t"])
+            .args(["run", "--cache", "--json", CHECK])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -198,7 +214,7 @@ impl Fixture {
         report
     }
 
-    /// Makes `change` beside a stored pass, and checks that the target runs again because `part` of
+    /// Makes `change` beside a stored pass, and checks that it runs again because `part` of
     /// its key changed.
     #[track_caller]
     fn changed(&self, part: &str, change: impl FnOnce(&Self)) {
@@ -207,17 +223,8 @@ impl Fixture {
         let before = self.count();
         let report = self.run("one");
         assert_eq!(self.count(), before + 1);
-        assert_moved(&report, "t", part);
+        assert_moved(&report, CHECK, part);
     }
-}
-
-/// Commit only the sample's tracked contract, keeping pending input edits out of HEAD.
-fn commit_config(root: &Path, text: &str) {
-    crate::common::write_project(root.join("fastgate.toml"), text).unwrap();
-    let files = ["--", "fastgate.toml", ".fastgate"];
-    crate::common::git(root, &[&["add"], &files[..]].concat());
-    let commit = ["commit", "--allow-empty", "-qm", "Set the test boundary"];
-    crate::common::git(root, &[&commit[..], &files].concat());
 }
 
 /// Whether the run stored the pass it proved, which its cache note's why ends by saying.
@@ -240,18 +247,22 @@ fn passed(out: Output) -> Value {
     report
 }
 
-/// `--cache` asks for the passes of command targets. It overrides neither switch that turns reuse
-/// off.
+/// `--cache` asks for the passes of commands. It overrides neither switch that turns reuse off, and
+/// a command that says nothing of what it reads has no pass.
 #[test]
-fn a_command_that_says_never_or_a_project_without_reuse_runs_every_time() {
-    let never = CONFIG.replace("cache-inputs = \"declared\"", "cache-inputs = \"never\"");
-    assert_ne!(never, CONFIG);
-    for config in [never, format!("[cache]\nreuse = false\n{CONFIG}")] {
+fn a_command_without_reuse_or_without_reads_runs_every_time() {
+    let (before, reads) = CONFIG.split_once("    reads: ").expect("its reads");
+    let silent = format!("{before}{}", reads.split_once('\n').expect("a line").1);
+    for (project, suite) in [
+        ("", format!("{CONFIG}    reuse: false\n")),
+        ("", silent),
+        ("checks: { reuse: false }\n", CONFIG.to_owned()),
+    ] {
         let f = Fixture::new();
-        f.configure(&config);
+        f.settings(project, &suite);
         f.run("one");
         let report = f.run("one");
-        assert_eq!(f.count(), 2, "{config}: {report}");
+        assert_eq!(f.count(), 2, "{project}{suite}: {report}");
         assert!(report["targets"][0]["reused"].is_null(), "{report}");
     }
 }
@@ -262,8 +273,7 @@ fn a_change_to_any_part_of_the_key_runs_fresh_and_names_the_part() {
     let f = Fixture::new();
     f.write("node_modules/.package-lock.json", "{}");
     f.prime();
-    let config = format!("{CONFIG}\n# changed root config\n");
-    let changes: [(&str, &str, &str); 7] = [
+    let changes = [
         ("shared.in", "dependency two", "files"),
         ("optional.in", "now present", "files"),
         ("package-lock.json", "{\"lockfileVersion\":3}", "files"),
@@ -274,7 +284,6 @@ fn a_change_to_any_part_of_the_key_runs_fresh_and_names_the_part() {
             "{\"stale\":true}",
             "installed packages",
         ),
-        ("fastgate.toml", &config, "configuration"),
     ];
     let mut wrong = Vec::new();
     let mut runs = |what: &str, part: &str| {
@@ -293,6 +302,8 @@ fn a_change_to_any_part_of_the_key_runs_fresh_and_names_the_part() {
         f.write(path, text);
         runs(path, part);
     }
+    f.configure(&CONFIG.replace("VARIANT: fixture", "VARIANT: fixture, MORE: 'yes'"));
+    runs("a value of the config", "settings");
     f.tool("two");
     runs("the version of the tool", "tools");
     assert!(wrong.is_empty(), "{}", wrong.join("; "));
@@ -333,7 +344,7 @@ fn a_report_that_shows_a_retry_stores_no_pass_and_a_silent_one_does() {
             &REPORTER.replace("<property name=\"fastgate.retries\" value=\"0\"/>", proof),
         );
         for _ in 0..2 {
-            let out = f.invoke(&["run", "--json", "t"], "one");
+            let out = f.invoke(&["run", "--json", CHECK], "one");
             assert_eq!(code(&out), exit, "{}", stdout(&out));
         }
         assert_eq!(f.count(), runs, "{proof:?}");
@@ -345,7 +356,7 @@ fn missing_retained_junit_evidence_runs_fresh() {
     let f = Fixture::new();
     let report = f.run("one");
     let dir = Path::new(report["run_dir"].as_str().unwrap());
-    fs::remove_file(dir.join("t/report.json")).unwrap();
+    fs::remove_file(dir.join(CHECK).join("report.json")).unwrap();
     f.run("one");
     assert_eq!(f.count(), 2);
 }
@@ -356,7 +367,7 @@ fn a_revert_can_reuse_the_first_pass() {
     f.commit_inputs();
     f.prime();
     f.write("shared.in", "dependency two");
-    assert_moved(&f.run("one"), "t", "files");
+    assert_moved(&f.run("one"), CHECK, "files");
     f.git(&["restore", "shared.in"]);
     f.assert_reused();
 }
@@ -378,20 +389,17 @@ fn same_tree_in_a_second_worktree_can_reuse() {
     let report = passed(
         f.command("one")
             .current_dir(&tree)
-            .args(["run", "--cache", "--json", "t"])
+            .args(["run", "--cache", "--json", CHECK])
             .output()
             .unwrap(),
     );
-    assert_reused(&report, &["t"]);
+    assert_reused(&report, &[CHECK]);
 }
 
 #[test]
 fn a_second_repository_cannot_use_a_pass_from_the_same_explicit_project_id() {
     let f = Fixture::new();
-    f.write(
-        "fastgate.toml",
-        &format!("[project]\nid = 'shared-id'\n{CONFIG}"),
-    );
+    f.settings("id: shared-id\n", CONFIG);
     f.commit_inputs();
     f.prime();
     let other = tempfile::tempdir().unwrap();
@@ -401,7 +409,7 @@ fn a_second_repository_cannot_use_a_pass_from_the_same_explicit_project_id() {
     let report = passed(
         f.command("one")
             .current_dir(&clone)
-            .args(["run", "--cache", "--json", "t"])
+            .args(["run", "--cache", "--json", CHECK])
             .output()
             .unwrap(),
     );
@@ -415,10 +423,10 @@ fn a_plain_run_reuses_the_last_pass_and_no_cache_runs_fresh() {
     let f = Fixture::new();
     f.prime();
     let before = f.count();
-    let report = passed(f.invoke(&["run", "--json", "t"], "one"));
-    assert_reused(&report, &["t"]);
+    let report = passed(f.invoke(&["run", "--json", CHECK], "one"));
+    assert_reused(&report, &[CHECK]);
     assert_eq!(f.count(), before);
-    let report = passed(f.invoke(&["run", "--no-cache", "--json", "t"], "one"));
+    let report = passed(f.invoke(&["run", "--no-cache", "--json", CHECK], "one"));
     assert_eq!(f.count(), before + 1);
     assert!(report["targets"][0].get("reused").is_none(), "{report}");
 }
@@ -433,7 +441,7 @@ fn the_gate_test_receipt_credits_a_reused_pass() {
     };
     gate();
     let document = gate();
-    assert_reused(&document["rungs"][2]["details"], &["t"]);
+    assert_reused(&document["rungs"][2]["details"], &[CHECK]);
 }
 
 #[test]
@@ -443,7 +451,7 @@ fn why_shows_the_reuse_origin_and_the_changed_key_part() {
     let reused = f.assert_reused();
     let run = reused["run_id"].as_str().unwrap();
     let why = |options: &[&str]| {
-        let mut args = vec!["why", "t", "--json"];
+        let mut args = vec!["why", CHECK, "--json"];
         args.extend(options);
         let out = f.invoke(&args, "one");
         assert_eq!(code(&out), 0, "{}", stdout(&out));
@@ -482,7 +490,7 @@ fn version_is_an_input_only_when_declared_like_other_files() {
         unchanged["targets"][0]["cache"]["origin"], known["targets"][0]["reused"]["origin"],
         "{unchanged}"
     );
-    f.configure(&CONFIG.replace("reads = [", "reads = [\"apps/*/VERSION\", "));
+    f.configure(&CONFIG.replace("reads: [", "reads: ['apps/*/VERSION', "));
     f.run("one");
     f.assert_reused();
     f.write("apps/fastgate/VERSION", "0.1.2");
@@ -496,35 +504,19 @@ fn version_is_an_input_only_when_declared_like_other_files() {
     );
 }
 
-const CONFIG: &str = r#"
-[machine]
-cpu = "1"
-memory = "512MiB"
-
-[boundary.suite]
-paths = ["reporter", "suite.sh", "ambient", "compose.yaml"]
-uses = ["support"]
-
-[boundary.support]
-paths = ["shared.in"]
-
-[target.t]
-boundary = "suite"
-runner = "command"
-command = ["./reporter"]
-junit = true
-parallel = false
-cache-inputs = "declared"
-path-independent = true
-reads = ["fixture.in", "optional.in", "node_modules/.package-lock.json", "db-image.lock", "migrations/**", "package-lock.json"]
-env = { VARIANT = 'fixture' }
-
-[target.library]
-boundary = "support"
-runner = "command"
-selection = "opt-in"
-command = ["true"]
-"#;
+/// The boundary of the check `t`. A line that is added at the end belongs to the check.
+const CONFIG: &str = "\
+paths: [reporter, suite.sh, ambient, compose.yaml]
+uses: [support]
+custom:
+  t:
+    type: test
+    run: [./reporter]
+    report: junit
+    parallel: false
+    reads: [fixture.in, optional.in, node_modules/.package-lock.json, db-image.lock, 'migrations/**', package-lock.json]
+    env: { VARIANT: fixture }
+";
 
 const REPORTER: &str = r#"#!/bin/sh
 set -eu

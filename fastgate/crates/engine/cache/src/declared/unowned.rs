@@ -1,10 +1,9 @@
-//! The targets that count a changed file though no rule, read or step of the config leads from it
+//! The targets that count a changed file though no boundary, read or step of the config leads from it
 //! to them: a file behind a link that Git tracks, and a file that every key holds. A change of one
 //! moves their keys, so it selects them too.
 
 use super::{Owned, Scopes, config_named, deciding, whole::unread};
 use crate::Unkeyable;
-use fastgate_base::config_files::OLD_MAIN;
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
@@ -39,18 +38,13 @@ pub fn unowned<'a>(
 ) -> BTreeMap<String, (&'a str, Unseen)> {
     let prefix = Path::new(&repo.prefix);
     let exclude = loaded.project.fastignore.prefixed(prefix);
-    let config = (&loaded.compiled, &exclude);
-    // The config answers for itself.
-    let itself = prefix.join(OLD_MAIN);
     let rules = |name: &str| {
         let tracking = Tracking::of(untracked(name));
         deciding((&loaded.compiled, prefix), Path::new(name), tracking)
     };
     let everywhere = changed.iter().find(|name| {
         let path = Path::new(name);
-        super::listing::everywhere(prefix, path)
-            && path != itself
-            && !unread(config, path, &rules(name))
+        super::listing::everywhere(prefix, path) && !unread(&exclude, path, &rules(name))
     });
     let leading = leading(&repo.top, links, changed);
     let mut found = BTreeMap::new();

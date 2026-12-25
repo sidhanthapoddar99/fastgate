@@ -1,7 +1,0 @@
-paths = ["crates/ty_combine/**"]
-uses = ["pkg-ruff_db", "pkg-ruff_ranged_value"]
-
-[target.ty_combine]
-runner = "rust"
-packages = ["ty_combine"]
-lib = true

@@ -1,9 +1,0 @@
-paths = [
-    "discovery/xds/*",
-    "discovery/xds/testdata/**",
-]
-uses = ["pkg-discovery", "pkg-util-osutil", "pkg-util-strutil"]
-
-[target.go-discovery-xds]
-runner = "go"
-packages = ["./discovery/xds"]

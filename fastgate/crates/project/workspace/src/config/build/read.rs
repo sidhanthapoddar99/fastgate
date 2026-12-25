@@ -1,4 +1,4 @@
-//! Reads a merged project tree into [`ProjectFile`] one section, one rule and one target at a
+//! Reads a merged project tree into [`ProjectFile`] one section and one target at a
 //! time, so a fault in one entry still lets every other entry be checked in the same pass.
 
 use crate::config::de::{Sink, read, unknown_key};
@@ -21,7 +21,6 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
     }
     ProjectFile {
         fastignore: Default::default(),
-        config_dir: section(top, "config-dir", sink),
         general: section(top, "general", sink),
         test: section(top, "test", sink),
         lint: section(top, "lint", sink),
@@ -32,21 +31,14 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         vulnerabilities: section(top, "vulnerabilities", sink),
         selection: section(top, "selection", sink),
         cache: section(top, "cache", sink),
-        retention: section(top, "retention", sink),
         log: section(top, "log", sink),
-        beta: section(top, "beta", sink),
-        external: each_in_table(top, "external", sink),
         rust: section(top, "rust", sink),
         typescript: section(top, "typescript", sink),
         python: section(top, "python", sink),
         go: section(top, "go", sink),
         ignore: section(top, "ignore", sink),
-        include: section(top, "include", sink),
-        boundaries: section(top, "boundaries", sink),
         boundary: each_in_table(top, "boundary", sink),
         warnings: section(top, "warnings", sink),
-        rule: each_in_array(top, "rule", sink),
-        group: each_in_table(top, "group", sink),
         target: each_in_table(top, "target", sink),
         resource: each_in_table(top, "resource", sink),
         database: each_in_table(top, "database", sink),
@@ -99,44 +91,53 @@ fn each_in_table<T: DeserializeOwned>(top: &Table, key: &str, sink: &Sink) -> BT
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::tree::toml_doc;
+    use crate::config::tree::yaml_doc;
     use std::path::Path;
 
     const SAMPLE: &str = r#"
-[boundary.lane]
-paths = ["a/**"]
-[general]
-id = "s"
-tier = "heavy"
-[[rule]]
-paths = ["a/**"]
-owner = "t"
-[[rule]]
-paths = ["**/*.md"]
-ignore = true
-[group.g]
-reaches = ["t"]
-[target.t]
-boundary = "lane"
-runner = "command"
-command = ["true"]
+boundary:
+  lane:
+    paths: ["a/**"]
+general:
+  id: s
+skip:
+  - case: one
+    reason: r
+    until: 2027-03-01
+  - case: two
+    reason: r
+    until: 2027-03-01
+target:
+  t:
+    boundary: lane
+    runner: command
+    command: ["true"]
 "#;
 
     #[test]
     fn the_piecewise_reader_agrees_with_the_whole_struct() {
-        let root = toml_doc::parse(SAMPLE, Path::new("f.toml")).expect("parses");
+        let root = yaml_doc::parse_file(SAMPLE, Path::new("f.yaml")).expect("parses");
         let sink = Sink::default();
         let piecewise = read_project(&root, &sink);
         let whole: ProjectFile = read(&root, "", &sink).expect("reads whole");
         assert!(sink.is_empty());
         assert_eq!(piecewise, whole);
-        assert_eq!(piecewise.rule.len(), 2);
+        assert_eq!(piecewise.skip.len(), 2);
     }
 
     #[test]
-    fn one_bad_target_does_not_hide_a_bad_rule() {
-        let text = "[[rule]]\npaths = \"a\"\nowner = \"t\"\n[target.t]\nrunner = \"cargo\"\n[target.u]\nrunner = \"command\"\nownz = []\n[extra]\n";
-        let root = toml_doc::parse(text, Path::new("f.toml")).expect("parses");
+    fn one_bad_target_does_not_hide_a_bad_skip() {
+        let text = r#"
+skip:
+  - case: a
+    reason: [3]
+    until: 2027-03-01
+target:
+  t: { runner: cargo }
+  u: { runner: command, ownz: [] }
+extra: {}
+"#;
+        let root = yaml_doc::parse_file(text, Path::new("f.yaml")).expect("parses");
         let sink = Sink::default();
         let file = read_project(&root, &sink);
         assert!(file.target.contains_key("u"));
@@ -149,9 +150,9 @@ command = ["true"]
             codes,
             [
                 ("FG2010", Some("extra".into())),
-                ("FG2011", Some("rule[0].paths".into())),
                 ("FG2013", Some("target.t.runner".into())),
                 ("FG2010", Some("target.u.ownz".into())),
+                ("FG2011", Some("skip[0].reason".into())),
             ]
         );
     }

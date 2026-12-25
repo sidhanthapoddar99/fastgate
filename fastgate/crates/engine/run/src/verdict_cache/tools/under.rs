@@ -124,6 +124,19 @@ impl Answers {
     }
 }
 
+impl crate::verdict_cache::Run<'_> {
+    /// Whether the look at the target found that its `wrap` starts fastgate's own program on the
+    /// files of this run, or `None` when no look asked.
+    pub(crate) fn leads_back(&self, name: &str) -> Option<bool> {
+        if let Some(pending) = self.pending.get(name) {
+            return Some(pending.before.leads_back);
+        }
+        let run = self.loaded.config.runs.get(name)?;
+        let cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
+        self.answers.refused_wrap(&run.wrap, cwd).then_some(false)
+    }
+}
+
 /// Starts `query`, a question under a `wrap`, in the environment `env`, with `input` on stdin, for at
 /// most `limit`. A stop of the run ends it with all that it started. Gives what it printed, which no
 /// message may hold. When it fails, nobody knows the values that its `wrap` sets, so what it wrote to

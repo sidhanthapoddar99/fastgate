@@ -816,11 +816,10 @@ impl Driver<'_, '_> {
                 continue;
             }
             let slots = self.slots(id, *threads);
-            let least = self.least_slots(id, slots);
             let suite = Suite {
                 place: batch.places[id],
                 slots,
-                least,
+                least: slots,
                 processes: self.processes(id.run_name(), *threads),
                 each: crate::languages::case_bytes(run),
                 passes: order::passes(batch, id, &window),
@@ -883,43 +882,18 @@ impl Driver<'_, '_> {
         super::suites::slots(threads, self.planned(name, threads))
     }
 
-    /// The fewest of its `slots` that the suite `id` starts on beside the cases that run now: all of
-    /// them, or fewer with a range of copies.
-    fn least_slots(&self, id: &JobId, slots: u32) -> u32 {
-        self.range_start(id.run_name())
-            .map_or(slots, |least| least.min(slots))
-    }
-
     fn databases(&self) -> Option<&crate::frame::worker::DatabaseWork> {
         self.ctx.run_worker.as_ref().and_then(|p| p.databases())
     }
 
-    /// The fewest threads the pool `name` starts on, when the run planned its copies. With a range
-    /// of them it keeps the number of workers it starts with, so it takes at least half of those that
-    /// the plan funds beside the controller, and never fewer than its range allows.
-    fn range_start(&self, name: &str) -> Option<u32> {
-        let workers = self.copies(name)? - 1;
-        let loaded = self.work.loaded;
-        let range = loaded.copy_range(&loaded.config.runs[name]);
-        Some(range.map_or(workers, |(min, _)| workers.div_ceil(2).max(min - 1)))
-    }
-
-    /// The copies of the pool `name`, its controller's included, when the run planned them.
-    fn copies(&self, name: &str) -> Option<u32> {
-        self.databases()?.copies.get(name).copied()
-    }
-
     /// The processes of the pool `name` on `threads` threads, its controller included, as far as
-    /// the run's memory funds them: one for each copy, or the workers the run serves databases to.
+    /// the run's memory funds them: the workers that the run serves databases to.
     fn planned(&self, name: &str, threads: u32) -> Option<u32> {
         let kind = &self.work.loaded.config.runs[name].kind;
-        let served = || {
-            kind.suite()?.worker_database()?;
-            let most = self.databases()?.served;
-            (most > 0).then_some(most + 1)
-        };
-        let most = self.copies(name).or_else(served)?;
-        Some(fastgate_run::session::copies_on(most, threads))
+        kind.suite()?.worker_database()?;
+        let most = self.databases()?.served;
+        // The controller counts no thread.
+        (most > 0).then(|| (most + 1).min(threads.saturating_add(1)))
     }
 
     /// How many processes the suite `name` starts on `threads` threads.
@@ -927,8 +901,7 @@ impl Driver<'_, '_> {
         let loaded = self.work.loaded;
         let run = &loaded.config.runs[name];
         let suite = run.kind.suite();
-        let fixed = Some(loaded.copy_width(run)).filter(|copies| *copies > 1);
-        let fixed = fixed.or_else(|| suite?.fixed_processes());
+        let fixed = suite.and_then(|suite| suite.fixed_processes());
         super::suites::processes(
             threads,
             self.planned(name, threads).or(fixed),
@@ -986,8 +959,8 @@ impl Driver<'_, '_> {
                 work: order::work(&batch.times, id),
                 at_least: order::takes_more(id, &run.kind),
                 cases: order::cases(&batch.times, id),
-                copies: self.work.loaded.copy_width(run),
-                least: self.range_start(id.run_name()).unwrap_or(1),
+                copies: 1,
+                least: 1,
             }
         });
         let mut widths = split(batch.width, &held, parallel, suites, ends_first);

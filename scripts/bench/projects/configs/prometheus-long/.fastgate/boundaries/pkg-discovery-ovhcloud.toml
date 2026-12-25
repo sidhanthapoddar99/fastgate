@@ -1,9 +1,0 @@
-paths = [
-    "discovery/ovhcloud/*",
-    "discovery/ovhcloud/testdata/**",
-]
-uses = ["pkg-discovery-refresh"]
-
-[target.go-discovery-ovhcloud]
-runner = "go"
-packages = ["./discovery/ovhcloud"]

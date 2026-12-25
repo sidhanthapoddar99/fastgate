@@ -1,7 +1,0 @@
-paths = ["crates/ruff_index/**"]
-uses = ["pkg-ruff_macros", "pkg-ruff_python_trivia"]
-
-[target.ruff_index]
-runner = "rust"
-packages = ["ruff_index"]
-lib = true

@@ -1,5 +1,6 @@
 //! A run whose systemd is slow: one manager serves every run of a user, so a busy one answers late.
 
+use super::checks;
 use crate::common::interrupt::interrupt_when;
 use crate::common::{SHORT_RETIREMENT, Sample, code, guard_off, stdout};
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Gate, Rule};
@@ -28,9 +29,8 @@ fn starts((letter, kind): (char, &'static str)) -> impl Fn(&Call) -> bool + Send
 
 fn project() -> Sample {
     let s = Sample::new();
-    let target = |name| format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\n");
-    let config = ["t", "u"].map(target).concat();
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
+    let line = |name| format!("  {name}: {{ type: test, run: ['true'], reads: [] }}\n");
+    checks(&s, &["one", "two"].map(line).concat());
     s
 }
 
@@ -49,7 +49,7 @@ fn a_run_outlasts_a_busy_systemd_and_says_that_it_waits_for_it() {
                 let busy = Rule::when(starts(start)).before(move |_| held.wait());
                 let bus = FakeSystemd::start(vec![busy]).expect("fake systemd bus");
                 let (mut command, mut said) = (s.command(), String::new());
-                let command = command.args(["run", "t", "u"]).envs(bus.env());
+                let command = command.args(["run", "api.one", "api.two"]).envs(bus.env());
                 let mut run = command.stdout(Stdio::piped()).spawn().expect("fastgate");
                 let mut lines = BufReader::new(run.stdout.take().expect("its output"));
                 while lines.read_line(&mut said).expect("its lines") > 0 {
@@ -79,13 +79,17 @@ fn a_stop_ends_the_wait_for_systemd_at_once() {
                 let hangs = Rule::when(starts(start)).answer(Answer::Hang);
                 let bus = FakeSystemd::start(vec![hangs]).expect("fake systemd bus");
                 let mut asked = None;
-                let out =
-                    interrupt_when(s.command().args(["run", "t", "u"]).envs(bus.env()), || {
+                let out = interrupt_when(
+                    s.command()
+                        .args(["run", "api.one", "api.two"])
+                        .envs(bus.env()),
+                    || {
                         let calls = bus.calls_to("StartTransientUnit");
                         let there = calls.iter().any(starts(start));
                         asked = there.then(Instant::now);
                         there
-                    });
+                    },
+                );
                 let took = asked.expect("the interrupt").elapsed();
                 assert_eq!(code(&out), 130, "{start:?}: {}", stdout(&out));
                 assert!(took < Duration::from_secs(60), "{start:?}: {took:?}");
@@ -103,19 +107,18 @@ fn a_silent_systemd_does_not_hide_the_target_that_failed() {
     }
     let s = Sample::new();
     let target = |(name, script)| {
-        format!("[target.{name}]\nrunner = 'command'\ncommand = ['sh', '-c', '{script}']\n")
+        format!("  {name}: {{ type: test, run: [sh, -c, '{script}'], reads: [] }}\n")
     };
     let red = "until [ -e on ]; do sleep 0.02; done; exit 1";
     // What it leaves behind ignores the stop, so only a kill ends it.
     let other = "(trap \"\" TERM; exec sleep 600) & touch on; wait";
     let config = [("red", red), ("other", other)].map(target);
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config.concat())
-        .expect("config");
+    checks(&s, &config.concat());
     // Longer than fastgate asks for a target, and shorter than for the run's own slice.
     let silent = ["Kill", "Stop"]
         .map(|call| Rule::on(call).before(|_| std::thread::sleep(Duration::from_secs(6))));
     let bus = FakeSystemd::start(silent.into()).expect("fake systemd bus");
-    let args = ["run", "red", "other", "--json"];
+    let args = ["run", "api.red", "api.other", "--json"];
     let run = &mut s.command();
     let run = run.args(args).envs(bus.env()).envs([SHORT_RETIREMENT]);
     let out = run.output().unwrap();

@@ -12,7 +12,6 @@ mod proof;
 mod service;
 mod shared;
 pub use cleanup::{end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource};
-pub use copies::copies_on;
 pub use fault::ResourceFault;
 pub(super) use fault::blocked;
 pub use service::service_content;
@@ -83,14 +82,7 @@ pub trait ResourceGrant: Journal + Sync {
     fn remote(&self) -> bool {
         false
     }
-    fn pool_copies(&self, _: &str) -> Option<u32> {
-        None
-    }
-    /// How many cases of one target may each hold services of their own at once.
-    fn case_copies(&self) -> u32 {
-        1
-    }
-    /// The bytes that the run's services and private copies may hold together, its pools aside.
+    /// The bytes that the run's services and private copies may hold together.
     fn memory(&self) -> u64 {
         0
     }
@@ -117,7 +109,7 @@ pub(super) struct Workers {
     pub(super) loss: Vec<Arc<std::sync::atomic::AtomicBool>>,
     uncertain: Arc<std::sync::atomic::AtomicBool>,
     servers: Vec<Server>,
-    deferred: Vec<(String, Option<String>)>,
+    deferred: Vec<String>,
     /// The services that give each test a copy of its own.
     shelves: Vec<Arc<service::Shelf>>,
     /// What the group's log says of its tests' waits.
@@ -129,8 +121,6 @@ pub(super) struct Workers {
     /// Hides what the resources published, also after the test took it.
     published: RefCell<Redactor>,
     generations: Vec<warm::Mask>,
-    /// The copies of the target's ranged pool, when it has one, its controller's included.
-    pub(super) pool: Option<u32>,
     pub(super) exports: std::collections::BTreeMap<String, String>,
     pub(super) until: Instant,
     capture: Arc<Session>,
@@ -175,7 +165,6 @@ impl Workers {
             secrets: Vec::new(),
             published: RefCell::default(),
             generations: Vec::new(),
-            pool: None,
             exports: Default::default(),
             held: Vec::new(),
             until,
@@ -325,7 +314,9 @@ pub(super) fn prepare(
         return Err("resource acquisition cancelled".into());
     }
     loaded.resource_shape(t.run)?;
-    let count = copies::launch_count(loaded, grant, t, req)?;
+    if let Some(why) = t.unfunded(req, 1) {
+        return Err(why.into());
+    }
     let limit = || {
         let until = Instant::now().checked_add(t.run.timeout);
         until.ok_or("resource deadline overflow")
@@ -335,23 +326,13 @@ pub(super) fn prepare(
     // The run already owns its scratch. The lease separately tracks capture
     // scratch for process recovery, without replacing the run's owner.
     let mut workers = Workers::new(capture, limit()?);
-    workers.pool = loaded.copy_range(t.run).map(|_| count);
-    let stage = if count > 1 {
-        let path = workers
-            .capture
-            .begin_staging()
-            .map_err(|_| "cannot claim copy scratch")?;
-        Some(Claimed::claim(&path.join("manifests"))?)
-    } else {
-        None
-    };
     // Its coordinator may wait as long again for a run that uses another version of a service.
     grant.request(t.run.timeout.saturating_mul(2))?;
     let tickets = serial.acquire(req, t)?;
     // The starts of shared services have a limit of their own.
     workers.until = limit()?;
-    let batch = Batch::new(req, t, (loaded, grant), Some(count));
-    if let Err(why) = batch.launch(t, &tickets, cache, &mut workers, stage.as_ref()) {
+    let batch = Batch::new(req, t, (loaded, grant));
+    if let Err(why) = batch.launch(t, &tickets, cache, &mut workers) {
         let why = workers.protect(why);
         let cleanup = workers.retire_for_run(req, Some(grant), true);
         if !cleanup.faults.is_empty() {
@@ -386,7 +367,7 @@ pub(super) fn beside<R>(
     for shelf in &shelves {
         shelf.usual(usual);
     }
-    let batch = Batch::new(req, t, held, None);
+    let batch = Batch::new(req, t, held);
     let result = service::beside(&batch, &shelves, || tests(Some(&mut *workers)));
     for shelf in shelves {
         let waited = shelf.settle(workers);
@@ -411,8 +392,6 @@ struct Batch<'a> {
     loaded: &'a fastgate_workspace::config::Loaded,
     grant: &'a dyn ResourceGrant,
     scratch: &'a fastgate_exec::scratch::Scratch,
-    /// How many copies a ranged pool gets. `None` for the cases of a target, which have no pool.
-    count: Option<u32>,
     target: &'a str,
 }
 
@@ -424,10 +403,8 @@ impl<'a> Batch<'a> {
             &'a fastgate_workspace::config::Loaded,
             &'a dyn ResourceGrant,
         ),
-        count: Option<u32>,
     ) -> Self {
         Self {
-            count,
             target: t.name,
             check: t.share.work_check(Box::new(|_| {})),
             slice: t.slice.into(),
@@ -444,32 +421,28 @@ impl<'a> Batch<'a> {
         tickets: &std::collections::BTreeMap<String, SharedTicket>,
         cache: Option<&Run<'_>>,
         workers: &mut Workers,
-        stage: Option<&Claimed>,
     ) -> Result<(), ResourceFault> {
         for name in &t.run.resources {
             let spec = &self.loaded.project.resource[name].value;
-            let verified = cache
-                .map(|c| c.launch_identity(t.name, name))
-                .transpose()?
-                .flatten();
+            if let Some(cache) = cache {
+                cache.is_as_looked_up(t.name, name)?;
+            }
             if let Some(ticket) = self.grant.borrowed(name).or_else(|| tickets.get(name)) {
-                self.receive(ticket, name, verified, workers)?;
+                self.receive(ticket, name, workers)?;
                 continue;
             }
             if spec.share == fastgate_workspace::config::keys::resource::Share::Run {
                 return Err("missing shared resource ticket".into());
             }
             if spec.each_test() {
-                let width = self.loaded.case_limit(t.run, u32::MAX).min(t.share.width());
+                let width = self.loaded.case_limit(t.run).min(t.share.width());
                 let capture = workers.capture.clone();
                 let shelf = service::Shelf::new(name, width.max(1), workers.until, capture);
                 workers.shelves.push(Arc::new(shelf));
             } else if t.run.kind.case_resources() && spec.service.is_none() {
-                workers
-                    .deferred
-                    .push((name.clone(), verified.map(str::to_owned)));
+                workers.deferred.push(name.clone());
             } else {
-                self.start_private(name, t.name, verified, workers, stage)?;
+                self.start_private(name, t.name, workers)?;
             }
         }
         if !t.run.kind.case_resources() {
@@ -502,9 +475,7 @@ impl<'a> Batch<'a> {
         &self,
         name: &str,
         label: &str,
-        verified: Option<&str>,
         workers: &mut Workers,
-        stage: Option<&Claimed>,
     ) -> Result<(), ResourceFault> {
         let spec = &self.loaded.project.resource[name].value;
         let check = self
@@ -515,7 +486,6 @@ impl<'a> Batch<'a> {
             self.loaded,
             self.grant,
             name,
-            verified,
             workers.until,
             None,
             warm::Scope {
@@ -527,46 +497,33 @@ impl<'a> Batch<'a> {
         if spec.service.is_some() {
             return self.start_alone(name, warm, workers, check);
         }
-        let count = spec
-            .fixed_copies()
-            .or(self.count)
-            .ok_or("missing resource pool grant")?;
-        let mut copies = copies::Copies::new(count, stage, &mut workers.exports)?;
+        let mut copies = copies::Copies::new(&mut workers.exports)?;
         let until = workers.until;
-        // A failed stop on another worker can still hold a slot.
-        // Secure the entire batch before the first external effect.
-        let claims = (0..count)
-            .map(|index| {
-                self.claim(
-                    name,
-                    (workers.held.len() + index as usize, until),
-                    &mut workers.folders,
-                    &workers.capture,
-                    warm.as_ref(),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let (intent, dir) = self.claim(
+            name,
+            (workers.held.len(), until),
+            &mut workers.folders,
+            &workers.capture,
+            warm.as_ref(),
+        )?;
         copies.label = Some(label);
         copies.attach(warm);
-        for (intent, dir) in claims {
-            let mut worker = Worker {
-                name,
-                published: &workers.published,
-                uncertain: &workers.uncertain,
-                servers: &mut workers.servers,
-                held: &mut workers.held,
-                root: &self.loaded.root,
-                file: self.loaded.resource_path(name),
-                grant: self.grant,
-                capture: &workers.capture,
-                until,
-                server_until: until,
-                cancelled: None,
-                dir: &dir,
-            };
-            worker.start(intent, spec, verified, &mut copies, check.clone())?;
-        }
-        workers.secrets.extend(copies.secrets());
+        let mut worker = Worker {
+            name,
+            published: &workers.published,
+            uncertain: &workers.uncertain,
+            servers: &mut workers.servers,
+            held: &mut workers.held,
+            root: &self.loaded.root,
+            file: self.loaded.resource_path(name),
+            grant: self.grant,
+            capture: &workers.capture,
+            until,
+            server_until: until,
+            cancelled: None,
+            dir: &dir,
+        };
+        worker.start(intent, spec, &mut copies, check.clone())?;
         Ok(())
     }
 

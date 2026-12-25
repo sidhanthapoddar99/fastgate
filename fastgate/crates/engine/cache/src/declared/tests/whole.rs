@@ -1,4 +1,4 @@
-//! The key of a target that declares no inputs, and what a run may not change under it.
+//! The key of a check that reads all of its checkout, and what a run may not change under it.
 
 mod installed;
 #[cfg(unix)]
@@ -9,23 +9,32 @@ mod preparation;
 use super::*;
 use crate::globs::tests::globs;
 
-/// A project in the `app` folder of its checkout, whose only target declares nothing.
+/// A project in the `app` folder of its checkout, whose only check has every file.
 pub(crate) struct Checkout {
     dir: tempfile::TempDir,
     made: Vec<Pattern>,
-    /// Whether the look is for the target alone, as in a run of one target.
+    /// Whether the look is for the check alone, as in a run of one check.
     alone: bool,
 }
 
 impl Checkout {
-    pub(crate) fn new(config: &str) -> Self {
+    /// The check also names these `reads`, the entries of a list in its file.
+    pub(crate) fn new(reads: &str) -> Self {
+        Self::writing(reads, "")
+    }
+
+    /// As [`Self::new`], for a check that says that it writes `writes`.
+    fn writing(reads: &str, writes: &str) -> Self {
         let checkout = Self {
             dir: tempfile::tempdir().unwrap(),
             made: Vec::new(),
             alone: false,
         };
-        let target = "[boundary.suite]\npaths=['**']\n[target.t]\nboundary='suite'\nrunner = \"command\"\ncommand = [\"tool\"]\n";
-        checkout.write("app/fastgate.toml", &format!("{target}{config}"));
+        let suite = format!(
+            "paths: ['**']\ncustom:\n  t: {{ type: test, run: [tool], reads: [{reads}], writes: [{writes}] }}\n"
+        );
+        let app = checkout.dir.path().join("app");
+        test_project::write(&app, &[("boundaries/suite.yaml", &suite)]);
         checkout.write("app/src.txt", "one");
         checkout.write("beside.txt", "one");
         checkout.write(".gitignore", "/target/\n/app/dist/\n");
@@ -37,11 +46,7 @@ impl Checkout {
     pub(crate) fn write(&self, path: &str, text: &str) {
         let path = self.dir.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        match path.ends_with("fastgate.toml") {
-            true => fastgate_workspace::config::migrate::write_test_project(path, text),
-            false => fs::write(path, text),
-        }
-        .unwrap();
+        fs::write(path, text).unwrap();
     }
 
     pub(crate) fn remove(&self, path: &str) {
@@ -120,7 +125,7 @@ fn every_file_git_tracks_or_would_add_is_an_input_also_beside_the_project() {
 /// A declared read counts wherever Git hides it, for every runner.
 #[test]
 fn a_read_and_the_folder_behind_a_link_count_also_when_git_ignores_them() {
-    let checkout = Checkout::new("reads = [\"data/in.txt\"]\n");
+    let checkout = Checkout::new("data/in.txt");
     checkout.write(".git/info/exclude", "data/\nfar/\n");
     let app = fastgate_base::path::canonical(checkout.dir.path().join("app")).unwrap();
     let parts = || {
@@ -196,28 +201,6 @@ fn a_link_to_a_folder_does_not_push_loose_files_past_the_bound_they_count_by_con
 }
 
 #[test]
-fn an_ignore_rule_takes_a_file_out_until_the_target_reads_it() {
-    let rule = "[[rule]]\npaths = [\"docs/**\"]\nignore = true\n";
-    let checkout = Checkout::new(rule);
-    checkout.write("app/docs/a.md", "one");
-    let first = checkout.parts();
-    checkout.write("app/docs/a.md", "two");
-    assert_eq!(checkout.parts(), first);
-    // A rule names paths of the project's own folder.
-    checkout.write("docs/a.md", "one");
-    assert_ne!(checkout.parts(), first);
-
-    let reads = Checkout::new(&format!("reads = [\"docs/a.md\"]\n{rule}"));
-    reads.write("app/docs/a.md", "one");
-    reads.write("app/docs/b.md", "one");
-    let first = reads.parts();
-    reads.write("app/docs/b.md", "two");
-    assert_eq!(reads.parts(), first);
-    reads.write("app/docs/a.md", "two");
-    assert_ne!(reads.parts(), first);
-}
-
-#[test]
 fn fastignore_skips_tracked_and_untracked_files_within_the_project() {
     let checkout = Checkout::new("");
     commit_rules(
@@ -236,7 +219,7 @@ fn fastignore_skips_tracked_and_untracked_files_within_the_project() {
 
 #[test]
 fn an_explicit_read_overrides_fastignore_for_a_whole_checkout() {
-    let checkout = Checkout::new("reads = ['dist/app.js']\n");
+    let checkout = Checkout::new("dist/app.js");
     commit_rules(checkout.dir.path(), "app/.fastignore", "dist/\n");
     checkout.write("app/dist/app.js", "one");
     let first = checkout.parts();
@@ -251,7 +234,7 @@ fn an_explicit_read_overrides_fastignore_for_a_whole_checkout() {
 #[test]
 fn a_read_of_everything_leaves_out_what_fastignore_names() {
     for (reads, counts) in [("**", false), ("logs/**", true)] {
-        let checkout = Checkout::new(&format!("reads = ['{reads}']\n"));
+        let checkout = Checkout::new(&format!("'{reads}'"));
         checkout.write(".git/info/exclude", "/app/logs/\n/app/data/\n");
         commit_rules(checkout.dir.path(), "app/.fastignore", "/logs/\n");
         checkout.write("app/logs/run.log", "one");
@@ -274,7 +257,7 @@ fn a_read_of_everything_leaves_out_what_fastignore_names() {
 /// Git shows each edit to such a file, so a read of everything goes on counting it.
 #[test]
 fn a_read_of_everything_counts_a_listed_file_that_fastignore_names() {
-    let checkout = Checkout::new("reads = ['**']\n");
+    let checkout = Checkout::new("'**'");
     checkout.write("app/docs/page.md", "one");
     git(checkout.dir.path(), &["add", "app/docs/page.md"]);
     commit_rules(checkout.dir.path(), "app/.fastignore", "/docs/\n");
@@ -387,12 +370,12 @@ fn a_new_ignored_output_during_lookup_cannot_confirm_a_hit() {
 }
 
 /// Equal ends prove nothing of their own: an outside edit and its undo look the same. Only the
-/// target's committed word that it writes the file lets the bytes at the end answer for it, and
+/// check's committed word that it writes the file lets the bytes at the end answer for it, and
 /// only after a fresh run, never for a hit.
 #[test]
-fn a_file_written_again_with_its_bytes_counts_unless_the_target_says_it_writes_it() {
+fn a_file_written_again_with_its_bytes_counts_unless_the_check_says_it_writes_it() {
     let undeclared = Checkout::new("");
-    let declared = Checkout::new("rewrites = [\"src.txt\", \"dist/app.js\"]\n");
+    let declared = Checkout::writing("", "src.txt, dist/app.js");
     for (path, said) in [
         ("app/src.txt", "holds what it held before"),
         ("app/dist/app.js", "holds what it held before"),
@@ -421,7 +404,7 @@ fn a_file_written_again_with_its_bytes_counts_unless_the_target_says_it_writes_i
 
 #[test]
 fn explicit_reads_survive_fastignore_on_files_git_would_add() {
-    let checkout = Checkout::new("reads = ['out/source.txt']\n");
+    let checkout = Checkout::new("out/source.txt");
     commit_rules(checkout.dir.path(), "app/.fastignore", "/out/\n");
     checkout.write("app/out/source.txt", "A");
     let first = checkout.parts();

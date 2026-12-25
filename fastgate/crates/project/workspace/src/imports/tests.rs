@@ -119,7 +119,6 @@ fn a_file_that_every_test_loads_belongs_to_all_tests() {
     assert_eq!(reached(&reach, "test_a.py"), ["a.py", "setup.py"]);
     assert_eq!(reach.everywhere().collect::<Vec<_>>(), ["a.py", "setup.py"]);
 }
-mod suite;
 
 /// A question about one script must not cost a look at the whole project.
 #[test]

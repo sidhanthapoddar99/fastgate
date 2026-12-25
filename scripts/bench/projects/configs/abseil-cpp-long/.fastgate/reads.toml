@@ -1,7 +1,0 @@
-# Each test program keeps a pass of its own, so after an edit only the tests whose programs changed run.
-# fastgate counts the program, the libraries it loads, its working folder and the paths its command names.
-# The entry is a promise for every other file of the project that a test opens by a name of its own. strace
-# of all 359 tests showed that only absl_time_test opens any, and all of them lie below this folder. Trace
-# the tests again when COMMIT in the adapter moves.
-[cmake]
-"*" = ["absl/time/internal/cctz/testdata/zoneinfo/**"]

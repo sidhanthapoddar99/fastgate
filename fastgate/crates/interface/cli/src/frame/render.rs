@@ -167,11 +167,13 @@ mod tests {
     #[test]
     fn text_has_cause_location_notes_and_hint() {
         let d = Diagnostic::error(&codes::cli::USAGE, "bad flag")
-            .at(Location::file("fastgate.toml").at(3, 7).key("target.x"))
+            .at(Location::file(".fastgate/boundaries/api.yaml")
+                .at(3, 7)
+                .key("test.unit"))
             .note("one fact");
         assert_eq!(
             text(&d),
-            "error[FG1001]: bad flag\n  --> fastgate.toml:3:7 (target.x)\n  = note: one fact\n  hint: run fastgate --help\n"
+            "error[FG1001]: bad flag\n  --> .fastgate/boundaries/api.yaml:3:7 (test.unit)\n  = note: one fact\n  hint: run fastgate --help\n"
         );
     }
 

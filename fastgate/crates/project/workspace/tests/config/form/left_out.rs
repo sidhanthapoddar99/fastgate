@@ -16,7 +16,10 @@ fn told(groups: &str, more: &[(&str, &str)]) -> Vec<String> {
     ];
     files.extend(more);
     let loaded = Project::new(&files).loaded();
-    let own = loaded.warnings.iter().filter(|warning| warning.code.id == "FG2069");
+    let own = loaded
+        .warnings
+        .iter()
+        .filter(|warning| warning.code.id == "FG2069");
     own.map(|warning| warning.cause.clone()).collect()
 }
 
@@ -30,10 +33,14 @@ const COMMAND: (&str, &str) = (
     ".fastgate/boundaries/e2e.yaml",
     "paths: ['**/test_b.py']\ncustom:\n  e2e: { type: test, when: asked, run: [make, e2e] }\n",
 );
-const CLOSER: (&str, &str) =
-    (".fastgate/boundaries/data.yaml", "paths: [api/other/**]\ncustom:\n  look: { type: check, run: [look] }\n");
-const WIDER: (&str, &str) =
-    (".fastgate/boundaries/data.yaml", "paths: ['**']\ncustom:\n  look: { type: check, run: [look] }\n");
+const CLOSER: (&str, &str) = (
+    ".fastgate/boundaries/data.yaml",
+    "paths: [api/other/**]\ncustom:\n  look: { type: check, run: [look] }\n",
+);
+const WIDER: (&str, &str) = (
+    ".fastgate/boundaries/data.yaml",
+    "paths: ['**']\ncustom:\n  look: { type: check, run: [look] }\n",
+);
 const OTHERS: (&str, &str) = (
     ".fastgate/boundaries/e2e.yaml",
     "language: python\npaths: [e2e/**]\nuses: [api]\nlint: false\nformat: false\n\
@@ -42,13 +49,35 @@ const OTHERS: (&str, &str) = (
 
 #[test]
 fn a_test_that_no_group_takes_is_named() {
-    let names = ("pytest.ini", "[pytest]\npython_files = test_*.py check_*.py\n");
-    let checks = [names, ("api/unit/check_c.py", ""), ("api/other/check_d.py", "")];
+    let names = (
+        "pytest.ini",
+        "[pytest]\npython_files = test_*.py check_*.py\n",
+    );
+    let checks = [
+        names,
+        ("api/unit/check_c.py", ""),
+        ("api/other/check_d.py", ""),
+    ];
     for (what, groups, more, named) in [
         ("a folder", UNIT, &[][..], &["api/other/test_b.py"][..]),
-        ("one file", "test: { unit: { files: [api/other/test_b.py] } }\n", &[], &["api/unit/test_a.py"]),
-        ("own names", UNIT, &checks, &["api/other/check_d.py", "api/other/test_b.py"]),
-        ("a root", "test: { unit: { root: api/unit } }\n", &[], &["api/other/test_b.py"]),
+        (
+            "one file",
+            "test: { unit: { files: [api/other/test_b.py] } }\n",
+            &[],
+            &["api/unit/test_a.py"],
+        ),
+        (
+            "own names",
+            UNIT,
+            &checks,
+            &["api/other/check_d.py", "api/other/test_b.py"],
+        ),
+        (
+            "a root",
+            "test: { unit: { root: api/unit } }\n",
+            &[],
+            &["api/other/test_b.py"],
+        ),
         ("all of them", "test: { unit: { when: asked } }\n", &[], &[]),
         (
             "a second group",
@@ -59,8 +88,18 @@ fn a_test_that_no_group_takes_is_named() {
         ("another boundary's group", UNIT, &[OTHERS], &[]),
         ("another boundary's `test: false`", UNIT, &[OFF], &[]),
         ("another boundary's own command", UNIT, &[COMMAND], &[]),
-        ("a boundary that holds it more closely", UNIT, &[CLOSER], &[]),
-        ("a boundary that holds it less closely", UNIT, &[WIDER], &["api/other/test_b.py"]),
+        (
+            "a boundary that holds it more closely",
+            UNIT,
+            &[CLOSER],
+            &[],
+        ),
+        (
+            "a boundary that holds it less closely",
+            UNIT,
+            &[WIDER],
+            &["api/other/test_b.py"],
+        ),
         (
             "a command of one's own",
             "test: { unit: { files: [api/unit] } }\ncustom: { all: { type: test, run: [make] } }\n",
@@ -69,8 +108,14 @@ fn a_test_that_no_group_takes_is_named() {
         ),
     ] {
         let told = told(groups, more);
-        assert_eq!(told.len(), usize::from(!named.is_empty()), "{what}: {told:?}");
-        let names = named.iter().all(|name| told[0].contains(&format!("`{name}`")));
+        assert_eq!(
+            told.len(),
+            usize::from(!named.is_empty()),
+            "{what}: {told:?}"
+        );
+        let names = named
+            .iter()
+            .all(|name| told[0].contains(&format!("`{name}`")));
         assert!(names, "{what}: {told:?}");
     }
 }
@@ -82,7 +127,10 @@ fn a_group_that_runs_in_a_copy_leaves_nothing_to_say() {
         ".fastgate/recipes/copy.yaml",
         "run: [cp, -r, api, target/copy]\nreads: [api/**]\nwrites: [target/copy/**]\n",
     );
-    let told = told("test: { unit: { root: target/copy, recipes: [copy] } }\n", &[copy]);
+    let told = told(
+        "test: { unit: { root: target/copy, recipes: [copy] } }\n",
+        &[copy],
+    );
     assert_eq!(told, Vec::<String>::new());
 }
 
@@ -103,7 +151,6 @@ fn a_group_that_runs_all_of_a_folder_needs_no_look_at_its_files() {
         let project = Project::new(&files);
         let loaded = project.loaded();
         write(project.root.path(), &[("api/zoo/deep/notes.txt", "")]);
-        let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        assert_eq!(loaded.unchanged(later), !looks, "{group}");
+        assert_eq!(loaded.unchanged(), !looks, "{group}");
     }
 }

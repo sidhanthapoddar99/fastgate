@@ -7,6 +7,7 @@ fn project(words: &[String]) -> Project<'_> {
         share: true,
         build_type: None,
         words,
+        promise: None,
     }
 }
 
@@ -120,6 +121,7 @@ fn every_settings_file_is_found_or_named() {
     let gone = words(&["--toolchain", "gone.cmake"]);
     let gone = Project {
         words: &gone,
+        promise: None,
         ..project
     };
     let why = gone

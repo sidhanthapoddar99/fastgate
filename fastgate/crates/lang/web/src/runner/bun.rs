@@ -13,8 +13,6 @@ const OUTSIDE: &str = "# Unhandled error between tests";
 /// What comes between an error and the first place Bun gives it.
 const AT: &str = " at ";
 
-pub(super) mod files;
-
 pub(super) fn run(
     start: &Start<'_>,
     isolate: bool,
@@ -27,8 +25,8 @@ pub(super) fn run(
         "--reporter=junit".to_owned(),
         format!("--reporter-outfile={}", report.display()),
     ];
-    // A project driver may supply a custom bunfig. Bun's parallel workers also load
-    // the default config, which can import modules that the driver explicitly omitted.
+    // Bun's parallel workers load the default config beside a named one, and it can import modules
+    // that the named one leaves out.
     if let Some(file) = bunfig {
         if fastgate_base::fs::Beneath::open(start.cwd)
             .and_then(|dir| dir.regular(Path::new(file)))
@@ -44,7 +42,6 @@ pub(super) fn run(
         ours.push(format!("--config=./{file}"));
     }
     let parallel = bunfig.is_none()
-        && start.suite.driver().is_none()
         && !start
             .suite
             .args
@@ -57,14 +54,7 @@ pub(super) fn run(
         ours.push("--isolate".to_owned());
     }
     let own = start.executable().unwrap_or_else(|| "bun".to_owned());
-    let mut program = vec![own];
-    if matches!(
-        start.suite.tool,
-        fastgate_workspace::config::SuiteTool::Bun { files: Some(_), .. }
-    ) {
-        program.push("--no-env-file".into());
-    }
-    program.push("test".into());
+    let program = [own, "test".to_owned()];
     let mut printed = Printed::default();
     let mut header = None;
     let ended = ctx.launcher.run_observed(

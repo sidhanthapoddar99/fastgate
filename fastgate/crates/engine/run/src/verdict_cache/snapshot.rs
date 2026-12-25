@@ -19,11 +19,7 @@ use fastgate_cache::{
     files::Files,
     outputs::Outputs,
 };
-use fastgate_diag::Location;
-use fastgate_reuse::table::{Language, Table};
-use fastgate_reuse::whole::{Reads, looked};
-use fastgate_workspace::config::{Loaded, RunKind, Step, keys::target::CacheInputs};
-use fastgate_workspace::select::Pattern;
+use fastgate_workspace::config::{Loaded, RunKind, Step};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
@@ -71,7 +67,6 @@ pub(super) struct Snapshot {
     pub(super) data_note: String,
     /// Why no stored pass may answer for these inputs yet, though a run may store one.
     pub(super) draft: Option<String>,
-    pub(super) test_files: Option<Vec<String>>,
     /// The build folders in the checkout that the target's tools will make.
     pub(super) unbuilt: Vec<super::build_folders::Unbuilt>,
     /// Where the target's tools write in the checkout.
@@ -113,7 +108,6 @@ impl Snapshot {
             wrapped: None,
             data_note: String::new(),
             draft: None,
-            test_files: None,
             unbuilt: Vec::new(),
             builds: Default::default(),
             leads_back: false,
@@ -147,12 +141,6 @@ impl Snapshot {
 
     pub(super) fn facts(&self) -> &[(String, String)] {
         &self.facts
-    }
-
-    /// The facts that no edit of a source file moves, such as the variables that a `wrap` sets.
-    pub(super) fn beside_files(&self) -> Facts {
-        let beside = self.facts.iter().filter(|(name, _)| name != GIT);
-        beside.cloned().collect()
     }
 
     #[cfg(test)]
@@ -321,13 +309,10 @@ pub(super) struct Reader<'a> {
     /// What the look saw of the files that recipes make.
     recipes: &'a super::recipes::Contents,
     sources: &'a super::reach::Sources,
-    configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
     checked: &'a BTreeMap<String, Check>,
     contracts: &'a super::boundary::Contracts,
     repo: &'a fastgate_workspace::git::Repo,
-    /// The project's reads table, when it has one that could be read.
-    reads: Option<&'a Table>,
     /// The environment each step starts with, read once per run.
     pub(super) step_environments: &'a std::sync::Mutex<around::StepEnvironments>,
     /// What the run found after its steps, by target, for a look that a pass is keyed by. No other
@@ -346,12 +331,10 @@ impl<'a> Run<'a> {
             resources: &self.resources,
             recipes: &self.recipes.contents,
             sources: &self.sources,
-            configs: &self.configs,
             above: &self.above,
             checked: &self.checked,
             contracts: &self.contracts,
             repo: &self.place.repo,
-            reads: self.reads.as_ref().ok().and_then(Option::as_ref),
             step_environments: &self.step_environments,
             after_steps: None,
         }
@@ -415,10 +398,7 @@ impl Reader<'_> {
         let check = self.checked.get(target);
         let draft = self.draft((target, check.is_some()), !steps.is_empty())?;
         let definition = loaded.project.target.get(target);
-        // What a check tool opens is known, so nothing that its unit declares makes its key narrower.
-        let declares = check.is_none()
-            && definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Declared);
-        let mut beside = Beside::of(loaded, run, &steps, declares)?;
+        let mut beside = Beside::of(loaded, run, &steps)?;
         let wrapped = |wrap: &[String]| check.is_none() && !wrap.is_empty();
         if self.selecting && (wrapped(&run.wrap) || steps.iter().any(|(_, s)| wrapped(&s.wrap))) {
             return Err(Unkeyable::new(
@@ -552,7 +532,6 @@ impl Reader<'_> {
         );
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty() || !behind.computed.is_empty();
-        beside.include_routes(loaded, target, computed);
         let roots = (listing.files().root(), &*loaded.root);
         beside.count_scripts(roots, &steps, &reach.unlisted)?;
         let checkout = computed || everything;
@@ -560,25 +539,6 @@ impl Reader<'_> {
         let wide = widened(listing, loaded, target, (all, whole_reach))?;
         let listing = wide.as_deref().unwrap_or(listing);
         facts.extend(super::always::facts(everything, listing)?);
-        let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
-        let table = self.reads.filter(|_| check.is_none() && auto);
-        // A table can add reads, never remove lane inputs.
-        let spoken = table.and_then(|table| table_reads(table, target, run));
-        if let Some(read) = spoken {
-            counted(read, loaded, (&mut beside, &mut facts))?;
-        }
-        let alone = || {
-            let ask = || listing.alone(&loaded.project, ([target], whole_reach), until());
-            (!checkout).then(ask).transpose()
-        };
-        if check.is_none()
-            && run.kind.suite().is_some()
-            && let Some(extra) =
-                super::suites::inputs(run, (listing, alone), environment, python.as_deref())
-        {
-            files.extend(extra);
-        }
-        let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
         let asks = places.own.asks(self.answers);
         let mut request = declared::Request {
             root: &loaded.root,
@@ -586,7 +546,7 @@ impl Reader<'_> {
             compiled: &loaded.compiled,
             targets: [target].into(),
             tools: &beside.required,
-            configs: self.configs,
+            configs: &[],
             search: &declared::search(environment),
             project: &loaded.project,
             around: Around {
@@ -668,7 +628,6 @@ impl Reader<'_> {
         snapshot.computed = reach.computed.iter().map(super::behind::hidden).collect();
         snapshot.computed.extend(hidden);
         snapshot.wrapped = by_mise.wrapped;
-        snapshot.test_files = test_files;
         snapshot.leads_back = leads_back;
         snapshot.tests_from = tests_from;
         snapshot.builds = builds;
@@ -1053,47 +1012,6 @@ fn found_in(
     };
     facts.extend(outside::settings(place.env, reach));
     Ok(facts)
-}
-
-/// Adds what the reads table says the programs of a target read to its key: their globs join its
-/// reads, and what they look for joins its facts. A path looked for that is a link, or has one on
-/// the way, is an error, because what a program finds there can change while the kind stays.
-fn counted(
-    read: Reads<'_>,
-    loaded: &Loaded,
-    (beside, facts): (&mut Beside, &mut Vec<(String, String)>),
-) -> Result<(), Unkeyable> {
-    let Some(looked) = looked(&loaded.root, &read.looks) else {
-        let why = "a path that the reads table looks for is a link, or cannot be read";
-        return Err(Unkeyable::new(why.to_owned()));
-    };
-    let pattern = |(glob, source): &(String, Option<&Location>)| Pattern {
-        glob: glob.clone(),
-        source: source
-            .cloned()
-            .unwrap_or_else(|| Location::file(&loaded.root)),
-    };
-    beside.reads.extend(read.globs.iter().map(pattern));
-    facts.push(("looks".into(), looked));
-    Ok(())
-}
-
-/// What the reads table says the programs of `target` read, when it speaks of them.
-fn table_reads<'t>(
-    table: &'t Table,
-    target: &str,
-    run: &fastgate_workspace::config::Run,
-) -> Option<Reads<'t>> {
-    let language = match &run.kind {
-        RunKind::Rust(_) => Language::Rust,
-        RunKind::Go(_) => Language::Go,
-        RunKind::Suite(suite) => {
-            let language = super::suites::language(suite)?;
-            return fastgate_reuse::whole::suite(table, language, target);
-        }
-        _ => return None,
-    };
-    fastgate_reuse::whole::reads(table, language)
 }
 
 /// One scope determines both pass content and the revisions checked during a run. `sources` are the

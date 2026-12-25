@@ -138,14 +138,14 @@ impl Globs {
         self.spells(folder) || self.named_besides_reads(folder)
     }
 
-    /// A rewrite, the boundary's own include or a whole folder names the path.
+    /// A rewrite, a line of `.fastignore` that takes files back or a whole folder names the path.
     fn named_besides_reads(&self, path: &str) -> bool {
         let globs = |path: &Path| {
             self.also.includes(path)
-                || self.scope.as_ref().is_some_and(|scope| {
-                    path.to_str()
-                        .is_some_and(|name| scope.explicitly_includes(name))
-                })
+                || self
+                    .scope
+                    .as_ref()
+                    .is_some_and(|scope| path.to_str().is_some_and(|name| scope.takes_back(name)))
         };
         let in_whole = |folder: &PathBuf| Path::new(path).starts_with(folder);
         self.inside(path).is_some_and(globs) || self.whole.iter().any(in_whole)
@@ -161,10 +161,10 @@ impl Globs {
     fn below_besides_reads(&self, folder: &str) -> bool {
         let globs = |path: &Path| {
             self.also.can_contain(path)
-                || self
-                    .scope
-                    .as_ref()
-                    .is_some_and(|scope| path.to_str().is_some_and(|name| scope.may_include(name)))
+                || self.scope.as_ref().is_some_and(|scope| {
+                    path.to_str()
+                        .is_some_and(|name| scope.may_take_back_below(name))
+                })
         };
         let holds = |whole: &PathBuf| whole.starts_with(folder);
         self.inside(folder).is_some_and(globs) || self.whole.iter().any(holds)
@@ -181,7 +181,7 @@ impl Globs {
                 .is_some_and(|path| {
                     self.scope
                         .as_ref()
-                        .is_some_and(|scope| scope.may_include(path))
+                        .is_some_and(|scope| scope.may_take_back_below(path))
                 })
     }
 

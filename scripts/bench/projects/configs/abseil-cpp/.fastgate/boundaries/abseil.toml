@@ -1,7 +1,0 @@
-paths = ["**"]
-
-[target.cmake]
-runner = "cmake"
-configure = ["-DABSL_BUILD_TESTING=ON", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_STANDARD=17",
-  "-DABSL_GOOGLETEST_DOWNLOAD_URL=https://github.com/google/googletest/releases/download/v1.18.0/googletest-1.18.0.tar.gz"]
-env = { TZDIR = "{root}/absl/time/internal/cctz/testdata/zoneinfo" }   # as the project's CI sets it

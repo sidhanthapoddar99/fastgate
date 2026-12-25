@@ -4,7 +4,7 @@
 use fastgate_cache::Unkeyable;
 use fastgate_diag::Location;
 use fastgate_workspace::{
-    boundary::{beside, includes},
+    boundary::beside,
     config::{Config, Loaded, Run, RunKind, Step, StepPath, SuiteTool},
     select::Pattern,
 };
@@ -164,23 +164,17 @@ pub(super) struct Beside {
 }
 
 impl Beside {
-    /// `run`'s, with the `steps` it needs. A key of a target that `declares` its inputs holds only
-    /// what is declared, so there a step that does not say what it reads is an error: an edit
-    /// could change what it makes unseen.
+    /// `run`'s, with the `steps` it needs.
     pub(super) fn of(
         loaded: &Loaded,
         run: &Run,
         steps: &[(&str, &Step)],
-        declares: bool,
     ) -> Result<Self, Unkeyable> {
         let mut beside = Self::runner(&run.kind);
         for (name, step) in steps {
             let refuse = |why: &str| Err(Unkeyable::new(format!("the recipe `{name}` {why}")));
             if step.env.contains_key("PATH") {
                 return refuse("sets its own `PATH`");
-            }
-            if declares && step.inputs.is_empty() {
-                return refuse("names no `reads`");
             }
             let paths = step.inputs.iter().chain(&step.outputs);
             if paths
@@ -235,16 +229,6 @@ impl Beside {
             }
         }
         Ok(())
-    }
-
-    // A computed program uses a checkout listing without a boundary
-    // filter. Keep the positive include routes through excluded trees
-    // as reads, including those of boundaries the target depends on.
-    pub(super) fn include_routes(&mut self, loaded: &Loaded, target: &str, computed: bool) {
-        if computed && !loaded.project.fastignore.is_empty() {
-            let routes = includes(&loaded.project, &loaded.compiled, target);
-            self.reads.extend(routes.into_iter().map(unplaced));
-        }
     }
 
     /// What the runner of `kind` starts and reads by itself.

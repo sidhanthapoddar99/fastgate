@@ -16,22 +16,15 @@ pub struct GateSection {
     /// as green. A listed rung must have no unit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub without: Vec<Sourced<GateRung>>,
-    /// The paths each rung leaves unchecked on purpose: a changed source a glob here matches needs
-    /// no unit's pass on that rung. The units still run, a finding in such a file still fails
-    /// the rung, and selection does not change.
-    #[serde(
-        default,
-        rename = "without-paths",
-        skip_serializing_if = "WithoutPathsSection::is_empty"
-    )]
-    pub without_paths: WithoutPathsSection,
     /// The rungs that no boundary has a check for, although `without` doesn't name them. The files
     /// of `.fastgate/` say it, so no file has this key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub empty: Vec<Sourced<GateRung>>,
     /// The paths that no check looks at, because their boundary has none of the kind or leaves
-    /// them out. The files of `.fastgate/` say it, so no file has this key.
+    /// them out: a changed source here needs no pass on that rung. The checks still run, a finding
+    /// in such a file still fails the rung, and selection does not change. The files of
+    /// `.fastgate/` say it, so no file has this key.
     #[serde(default, skip_serializing_if = "WithoutPathsSection::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub unchecked: WithoutPathsSection,
@@ -46,7 +39,7 @@ pub struct GateSection {
     pub unowned_code: bool,
 }
 
-/// `[gate.without-paths]`: globs relative to the project root, per rung.
+/// Globs relative to the project root, per rung.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

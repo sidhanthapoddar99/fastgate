@@ -202,7 +202,7 @@ fn keyable_folders(root: &Path, folders: &BTreeSet<PathBuf>) -> bool {
 }
 
 /// Each package of `metadata` whose folder is in `folders`, with that folder.
-pub(crate) fn local_packages<'m>(
+fn local_packages<'m>(
     metadata: &'m Metadata,
     folders: &BTreeSet<PathBuf>,
 ) -> Vec<(&'m Package, PathBuf)> {
@@ -214,23 +214,6 @@ pub(crate) fn local_packages<'m>(
         Some((package, folder.to_owned()))
     };
     metadata.packages.iter().filter_map(folder).collect()
-}
-
-/// Why each package among `local` needs an entry of its own in the reads table, by its name: its
-/// build may read files that no tool names.
-pub(crate) fn promises(local: &[(&Package, PathBuf)]) -> BTreeMap<String, &'static str> {
-    let mut why = BTreeMap::new();
-    for (package, _) in local {
-        for kind in package.targets.iter().flat_map(|target| &target.kind) {
-            let reason = match kind.as_str() {
-                "custom-build" => "has a build script, which can read files that no tool names",
-                "proc-macro" => "is a proc macro, which can read files that no tool names",
-                _ => continue,
-            };
-            why.entry(package.name.clone()).or_insert(reason);
-        }
-    }
-    why
 }
 
 /// The files and folders found so far, and where each program that the settings name was found. A

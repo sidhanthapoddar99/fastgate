@@ -198,8 +198,11 @@ impl Work<'_, '_> {
         tests.left(&answered).targets
     }
 
-    pub(super) fn shared_clippy<'p>(&'p self, picks: &'p [Pick; 2]) -> Option<SharedClippy<'p>> {
-        SharedClippy::new(&self.inputs.loaded, picks, self.scope())
+    pub(super) fn shared_clippy<'p>(
+        &'p self,
+        [lint, _]: &'p [Pick; 2],
+    ) -> Option<SharedClippy<'p>> {
+        SharedClippy::new(&self.inputs.loaded, lint, self.scope())
     }
 
     fn rung(

@@ -1,7 +1,0 @@
-paths = ["crates/ruff_python_stdlib/**"]
-uses = ["workspace"]
-
-[target.ruff_python_stdlib]
-runner = "rust"
-packages = ["ruff_python_stdlib"]
-lib = true

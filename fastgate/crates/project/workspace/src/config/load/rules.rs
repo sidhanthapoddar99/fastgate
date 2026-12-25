@@ -1,11 +1,10 @@
 //! Load only the rule files Git names. Its index supplies all tracked names, even below a
 //! Git-ignored folder. A hidden, untracked file can never narrow an input set.
-use super::{ConfigFile, FASTIGNORE, Found, LOCAL_FOLDER, PROJECT_FOLDER};
+use super::{BOUNDARIES, ConfigFile, FASTIGNORE, Found, LOCAL_FOLDER, PROJECT_FOLDER};
 use crate::{
     config::{FastIgnore, form::files},
     git::Repo,
 };
-use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::inspect::{self, Identity};
 use fastgate_diag::{Diagnostic, codes};
 use std::{
@@ -30,11 +29,7 @@ pub(super) fn load(root: &Path, found: &mut Found) -> fastgate_diag::Result<Load
         && let Ok(repo) = Repo::open_kept(root)
     {
         let index = repo.index_identity();
-        let mut paths = BTreeSet::from([
-            OLD_MAIN.to_owned(),
-            FASTIGNORE.to_owned(),
-            ".fastgate/boundaries/".into(),
-        ]);
+        let mut paths = BTreeSet::from([FASTIGNORE.to_owned(), format!("{BOUNDARIES}/")]);
         // A check that starts one of them stops in a checkout where Git left it out.
         let scripts = files::scripts(root);
         let consulted = found.files.keys().filter_map(|p| p.strip_prefix(root).ok());
@@ -85,7 +80,7 @@ fn read(
         return Ok(true);
     }
     // The working tree is the truth: a tracked file deleted from disk is gone, even before the
-    // deletion is staged, as `fastgate config migrate` leaves the old `.fastgate/.fastignore`.
+    // deletion is staged.
     let exists =
         inspect::regular(root, path).map_err(|e| error(format!("cannot load `{name}`: {e}")))?;
     let at = root.join(path);
@@ -94,9 +89,9 @@ fn read(
         found.absent(&at);
         return Ok(false);
     }
-    if path.iter().any(|part| part == ".fastgate") {
+    if path.iter().any(|part| part == PROJECT_FOLDER) {
         return Err(error(format!(
-            "`{name}` is under .fastgate/. Move the file outside that folder. Use `fastgate config migrate` for the old project layout."
+            "`{name}` is under .fastgate/. Move the file outside that folder."
         )));
     }
     let path = at;

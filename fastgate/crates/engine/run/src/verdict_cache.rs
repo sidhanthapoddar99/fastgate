@@ -34,7 +34,6 @@ mod outside;
 mod permit;
 pub mod preparation;
 pub mod preparation_note;
-mod programs;
 mod proof;
 mod python;
 mod reach;
@@ -52,7 +51,6 @@ mod self_selecting;
 mod settings;
 mod shadow;
 mod snapshot;
-mod suites;
 mod told;
 mod tools;
 pub mod unsettled;
@@ -83,7 +81,6 @@ pub use reach::check_data_names;
 pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use settings::{moved as moved_settings, no_settings};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
-pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
 pub(crate) use tools::managers::Managers;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
@@ -121,7 +118,7 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::SystemTime,
 };
 use writer::Writer;
 
@@ -170,7 +167,6 @@ pub struct Run<'a> {
     /// this one.
     invocation: &'a str,
     dir: &'a fastgate_base::fs::claimed::Claimed,
-    configs: Vec<PathBuf>,
     store: Results,
     /// The checkout, opened once, and where its index and its hints are. Every snapshot looks
     /// through it.
@@ -240,9 +236,6 @@ pub struct Run<'a> {
     /// Targets that used another target's build after their own inputs or compiler changed from
     /// the starting snapshot.
     stale_shared_build: Vec<(String, StaleSharedBuild)>,
-    /// Each looked-up target's digest of the key parts that no file holds, which its test
-    /// programs' own keys hold.
-    settled: BTreeMap<String, String>,
     graph: graph::Graph<'a>,
     /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
     audit: bool,
@@ -252,9 +245,6 @@ pub struct Run<'a> {
     unkeyed: BTreeMap<String, boundary::Watch>,
     /// What a read audit sees of the steps of its target.
     stepped: boundary::Steps,
-    /// The project's reads table: `None` when it has none, an error when it could not be read, in
-    /// which case each target counts the whole checkout as it would without one.
-    reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
     /// Pre-run `before`-snapshot bundle handed off by the coordinator for this worker's initial
     /// lookup.
     handoff: Option<BeforeHandoff>,
@@ -438,12 +428,6 @@ impl<'a> Run<'a> {
             run_id: run.run_id,
             invocation: run.run_id,
             dir: run.dir,
-            configs: run
-                .loaded
-                .keyed_configs()
-                .filter(|p| run.loaded.project.resource.is_empty() || !run.loaded.resource_file(p))
-                .cloned()
-                .collect(),
             store,
             common_git_dir,
             worktrees: std::sync::OnceLock::new(),
@@ -477,13 +461,11 @@ impl<'a> Run<'a> {
             makes_build_folders: true,
             run_started: None,
             stale_shared_build: Vec::new(),
-            settled: BTreeMap::new(),
             graph: graph::Graph::new(run.home, run.project),
             audit: false,
             always: Always::Runs,
             unkeyed: BTreeMap::new(),
             stepped: boundary::Steps::default(),
-            reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             handoff: None,
             tells_tools: None,
             #[cfg(test)]
@@ -617,9 +599,6 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
-                for line in &mut note.programs {
-                    *line = redactor.apply(line);
-                }
                 for text in note.graph.iter_mut().flat_map(|graph| graph.texts()) {
                     *text = redactor.apply(text);
                 }
@@ -1269,17 +1248,9 @@ fn shown_changes(
 
 /// Why a target the run never looked up reuses nothing.
 fn unpermitted_reason_for(loaded: &Loaded, filters: &Filters, target: &str) -> VerdictNote {
-    match permit::refusal(loaded, target, Always::Runs) {
-        Some(reason) => VerdictNote {
-            code: reason.code.map(|code| code.id.to_owned()),
-            ..fresh(reason.why)
-        },
-        None => fresh(
-            filters
-                .refusal(target)
-                .unwrap_or("the run did not look for a pass"),
-        ),
-    }
+    let chosen = || filters.refusal(target).map(str::to_owned);
+    let why = permit::refusal(loaded, target, Always::Runs).or_else(chosen);
+    fresh(why.unwrap_or_else(|| "the run did not look for a pass".to_owned()))
 }
 
 impl Run<'_> {
@@ -1324,14 +1295,12 @@ impl Run<'_> {
                 once.push((target, environment));
             } else {
                 self.pending.remove(&target);
-                self.settled.remove(&target);
             }
         }
         if once.is_empty() {
             return Decided::default();
         }
         let mut decided = self.decide_all(&once);
-        self.settle_programs(&once, &decided);
         for (target, _) in &once {
             self.rest_on_steps(target);
         }
@@ -1367,7 +1336,6 @@ impl Run<'_> {
             return Ok(self.rests_beside(target, beside, seal));
         }
         self.forget(target);
-        self.settled.remove(target);
         let why = "the shared preparation inputs could not be verified";
         self.refuse(target, why);
         Err(Unkeyable::new(why.into()))
@@ -1424,7 +1392,7 @@ fn unix_now() -> Option<(i64, i64)> {
 /// consulted still holds the same bytes, nothing is parsed again; otherwise the config is loaded
 /// and compared, so an edit that changes nothing still matches.
 fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
-    if *options == loaded.options && loaded.unchanged(Instant::now() + Duration::from_secs(4)) {
+    if *options == loaded.options && loaded.unchanged() {
         return true;
     }
     #[cfg(test)]

@@ -1,6 +1,6 @@
-//! The packages that `go list -deps -test` prints for the test programs of a target, read the one
-//! way that a pass's key and `fastgate check` both need: which of them are the person's own, where
-//! each lies and what it is built from, and which build C, SWIG or assembly code beside Go.
+//! The packages that `go list -deps -test` prints for the test programs of a target, read as a
+//! pass's key needs them: which of them are the person's own, where each lies and what it is built
+//! from, and which build C, SWIG or assembly code beside Go.
 
 mod assembly;
 mod embeds;
@@ -49,7 +49,6 @@ const NATIVE: [(&str, &str); 4] = [
 pub(crate) struct Own {
     /// Its import path. A package built again with its tests has the same one.
     pub(crate) path: String,
-    pub(crate) dir: PathBuf,
     /// The folder of its module, or its own where it is in no module.
     pub(crate) module: PathBuf,
     pub(crate) go_mod: Option<PathBuf>,
@@ -176,7 +175,6 @@ impl Package {
             go_mod: module.and_then(Module::go_mod).map(Path::to_owned),
             files,
             native,
-            dir: self.dir.clone(),
         }
     }
 }

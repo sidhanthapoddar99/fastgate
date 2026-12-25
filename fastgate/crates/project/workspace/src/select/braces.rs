@@ -1,7 +1,7 @@
 //! What the braces of a glob stand for.
 
 /// Past this many alternatives a glob is a mistake, and expanding it costs more than it is worth.
-pub const MAX_ALTERNATIVES: usize = 256;
+const MAX_ALTERNATIVES: usize = 256;
 
 /// Every string a glob's braces stand for, nested braces included, or `None` past
 /// [`MAX_ALTERNATIVES`]. A `{` with no matching `}` stays literal, as the glob compiler then

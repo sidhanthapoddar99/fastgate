@@ -16,7 +16,6 @@ const PROCESS: u64 = 1 << 30;
 /// connection grant for every worker. Recipes use the global copy allowance.
 #[derive(Clone)]
 struct Pool {
-    target: Option<String>,
     min: u32,
     max: u32,
     cost: u64,
@@ -32,8 +31,6 @@ pub(super) struct Pools {
 #[derive(Default)]
 pub(super) struct Split {
     pub(super) broker_workers: u32,
-    pub(super) copies: std::collections::BTreeMap<String, u32>,
-    pub(super) resources: u64,
     pub(super) external: u64,
     pub(super) protected: u64,
 }
@@ -73,16 +70,7 @@ pub(super) fn pools(
     for name in selected(loaded, selection, filter) {
         let run = &loaded.config.runs[name];
         let kind = &run.kind;
-        if let Some((min, max)) = loaded.copy_range(run)
-            && let Some(cost) = loaded.pool_memory(run)
-        {
-            groups.push(Pool {
-                target: Some(name.into()),
-                min,
-                max: if kind.parallel() { max } else { max.min(2) },
-                cost,
-            });
-        } else if matches!(
+        if matches!(
             kind.suite().map(|s| &s.tool),
             Some(SuiteTool::Pytest {
                 database: Some(_),
@@ -91,7 +79,6 @@ pub(super) fn pools(
         ) {
             let workers = if kind.parallel() { 15 } else { 1 };
             groups.push(Pool {
-                target: None,
                 min: 2,
                 max: workers + 1,
                 cost: shard()?,
@@ -191,12 +178,7 @@ impl Pools {
             let charge = u64::from(count) * pool.cost;
             result.external += charge;
             result.protected += u64::from(count - pool.min) * PROCESS;
-            if let Some(name) = &pool.target {
-                result.copies.insert(name.clone(), count);
-                result.resources += charge;
-            } else {
-                result.broker_workers = result.broker_workers.max(count - 1);
-            }
+            result.broker_workers = result.broker_workers.max(count - 1);
         }
         result.protected = result.protected.max(self.runner);
         Ok(result)
@@ -310,31 +292,25 @@ pub(in crate::commands) fn reserve(
         pool.settle(lease.memory(), containers.minimum())?;
     }
     let minimum = pool.as_ref().map_or(Ok(0), Pools::minimum)?;
-    let share = containers.share(lease, minimum)?;
+    let services = containers.fit_after(lease.memory(), minimum)?;
     let split = pool.as_ref().map_or(Ok(Split::default()), |pool| {
-        pool.split(lease.memory().saturating_sub(share.bytes), lease.threads())
+        pool.split(lease.memory().saturating_sub(services), lease.threads())
     })?;
-    if split.external > split.resources {
-        lease.reserve_external_memory(split.external + share.bytes)?;
+    if split.external > 0 {
+        lease.reserve_external_memory(split.external + services)?;
     } else {
-        lease.reserve_copies(split.external + share.bytes)?;
+        lease.reserve_copies(services)?;
     }
-    if pool.is_none() && share.case_copies.get() == 1 {
+    let Some(pool) = pool else {
         return Ok(None);
-    }
+    };
     Ok(Some(DatabaseWork {
-        resources: share.bytes + split.resources,
-        pool_bytes: split.resources,
-        runner: pool.map_or(0, |pool| pool.runner),
+        resources: services,
+        runner: pool.runner,
         protected: split.protected,
-        copies: split.copies,
-        case_copies: share.case_copies,
         served: split.broker_workers,
         filter: filter.cloned(),
         targets: selection.to_vec(),
         checkers,
     }))
 }
-
-#[cfg(test)]
-mod tests;

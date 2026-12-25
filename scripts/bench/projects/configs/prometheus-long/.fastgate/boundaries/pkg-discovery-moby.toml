@@ -1,9 +1,0 @@
-paths = [
-    "discovery/moby/*",
-    "discovery/moby/testdata/**",
-]
-uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
-
-[target.go-discovery-moby]
-runner = "go"
-packages = ["./discovery/moby"]

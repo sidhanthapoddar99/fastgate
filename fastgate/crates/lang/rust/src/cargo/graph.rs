@@ -2,14 +2,11 @@
 
 mod part;
 
-pub(super) use part::{Scoped, Selects};
+pub(super) use part::Selects;
 
 use super::ChangedPath;
-use super::dependencies::{Dependencies, Reach, member};
+use super::dependencies::{Dependencies, Reach};
 use crate::metadata::graph::{Metadata, Package};
-use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
-use fastgate_reuse::table::{Section, Selector};
-use fastgate_workspace::config::DataReaders;
 use fastgate_workspace::select::{Reason, Why};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -91,64 +88,6 @@ impl Graph {
             })
     }
 
-    /// An error for each reader that names no member of the workspace, or no test of it.
-    pub(super) fn missing(&self, readers: &DataReaders) -> Vec<Diagnostic> {
-        let named = readers.entries().flat_map(|(_, readers)| readers);
-        named
-            .filter_map(|reader| {
-                let cause = match (member(&self.inventory, reader), &reader.test) {
-                    (None, _) => format!("the workspace has no package `{}`", reader.package),
-                    (Some(package), Some(test)) if !has_test(package, test) => {
-                        format!("the package `{}` has no test `{test}`", reader.package)
-                    }
-                    _ => return None,
-                };
-                let cause = format!("`data-readers` names a reader that is not there: {cause}");
-                Some(Diagnostic::error(&DATA_READER_MISSING, cause).at(reader.source.clone()))
-            })
-            .collect()
-    }
-
-    /// For each entry of the reads table, in order, `None` when this workspace holds what it
-    /// names, or why not: it has no such package, or the package has no such program.
-    pub(super) fn holds(&self, section: &Section) -> Vec<Option<String>> {
-        let verdict = |entry: &fastgate_reuse::table::Entry| {
-            let name = entry.program.package()?;
-            let mut packages = self.inventory.packages.iter();
-            let found = packages.find(|package| {
-                let local = package.source.is_none();
-                package.name == name
-                    && (local || self.inventory.workspace_members.contains(&package.id))
-            });
-            match found {
-                None => Some(format!("the workspace has no package `{name}`")),
-                Some(package) if !has_program(package, &entry.program) => Some(format!(
-                    "the package `{name}` has no program `{}`",
-                    entry.program
-                )),
-                Some(_) => None,
-            }
-        };
-        section.entries().iter().map(verdict).collect()
-    }
-
-    /// Why each path package of this workspace needs an entry of its own in the reads table, by
-    /// its name.
-    pub(super) fn promises(&self) -> BTreeMap<String, &'static str> {
-        let path_packages = self
-            .inventory
-            .packages
-            .iter()
-            .filter(|it| it.source.is_none());
-        let folder = |package: &Package| {
-            let manifest = fastgate_base::path::canonical(&package.manifest_path).ok()?;
-            Some(manifest.parent()?.to_owned())
-        };
-        let folders = path_packages.filter_map(folder).collect();
-        let local = crate::pass::local_packages(&self.inventory, &folders);
-        crate::pass::promises(&local)
-    }
-
     fn configured(
         &self,
         package: &Package,
@@ -193,40 +132,13 @@ fn reaches<'a>(reached: &'a BTreeMap<PathBuf, Reach>, package: &Package) -> Opti
 }
 
 fn reason(package: &Package, reach: &Reach) -> Reason {
-    let (from, package) = (reach.owner.clone(), package.name.clone());
     Reason {
         path: Some(reach.changed.clone()),
-        why: match reach.reads.clone() {
-            Some(pattern) => Why::CargoReader {
-                from,
-                package,
-                pattern,
-            },
-            None => Why::CargoGraph { from, package },
+        why: Why::CargoGraph {
+            from: reach.owner.clone(),
+            package: package.name.clone(),
         },
     }
-}
-
-/// Whether `package` builds the program that `selector` names, or any, for a whole package.
-fn has_program(package: &Package, selector: &Selector) -> bool {
-    let Selector::Program { program, .. } = selector else {
-        return true;
-    };
-    let library = |kind: &String| {
-        ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"].contains(&kind.as_str())
-    };
-    let mut targets = package.targets.iter();
-    match program.split_once('/') {
-        None => targets.any(|target| target.kind.iter().any(library)),
-        Some((kind, name)) => {
-            targets.any(|target| target.name == name && target.kind.as_slice() == [kind])
-        }
-    }
-}
-
-fn has_test(package: &Package, test: &str) -> bool {
-    let mut targets = package.targets.iter();
-    targets.any(|target| target.name == test && target.kind.as_slice() == ["test"])
 }
 
 fn matches_spec(package: &Package, spec: &str) -> bool {

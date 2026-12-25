@@ -1,8 +1,10 @@
 //! Only the private Go settings file enables the integration test.
-use super::{Sample, Value, fixture, fs, project};
+use super::{Sample, Value, fixture, fs, old_project, project};
 use crate::common;
 use std::ffi::OsStr;
 use std::path::Path;
+
+const PLAIN: &str = "package fixture\nimport \"testing\"\nfunc TestPlain(t *testing.T) {}\n";
 
 struct Service {
     dir: tempfile::TempDir,
@@ -11,7 +13,23 @@ struct Service {
 }
 
 impl Service {
-    fn new(config: impl FnOnce(&Path) -> String) -> Self {
+    /// A project whose one boundary, `app`, has this `custom`.
+    fn new(custom: &str) -> Self {
+        Self::of(|_| {
+            let sample = project(PLAIN);
+            let app = format!("paths: ['**']\ncustom:\n{custom}");
+            sample.config(&[("boundaries/app.yaml", &app)]);
+            sample
+        })
+    }
+
+    /// A project with this `fastgate.toml`, for the steps that only that form has.
+    fn old(config: impl FnOnce(&Path) -> String) -> Self {
+        Self::of(|dir| old_project(PLAIN, &config(dir)))
+    }
+
+    /// `project` gets the folder of the tools.
+    fn of(project: impl FnOnce(&Path) -> Sample) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = fixture::shim(
             dir.path(),
@@ -19,8 +37,7 @@ impl Service {
             &format!("echo \"$* $GOFLAGS\" >> '{}/calls'", dir.path().display()),
         );
         fixture::container_step(dir.path());
-        let sample =
-            project("package fixture\nimport \"testing\"\nfunc TestPlain(t *testing.T) {}\n");
+        let sample = project(dir.path());
         let root = sample.dir.path();
         fs::write(
             root.join("integration_test.go"),
@@ -44,7 +61,6 @@ func TestSmoke(t *testing.T) {{
             "set -e\ndocker run fixture:1\nexec sh smoke.sh\n",
         )
         .unwrap();
-        common::write_project(root.join("fastgate.toml"), config(dir.path())).unwrap();
         common::commit(root, "check service");
         let path = format!("{}:{path}", dir.path().display());
         Self { dir, sample, path }
@@ -92,7 +108,7 @@ func TestSmoke(t *testing.T) {{
 }
 
 fn guarded(flags: &str) -> Service {
-    Service::new(|_| {
+    Service::old(|_| {
         format!(
             r#"
 [step.service]
@@ -110,7 +126,6 @@ container-images = ["fixture:1"]
     })
 }
 
-mod steps;
 
 #[test]
 fn guard_defaults_key_the_go_settings_when_the_image_stays_the_same() {
@@ -129,24 +144,20 @@ fn guard_defaults_key_the_go_settings_when_the_image_stays_the_same() {
 
 #[test]
 fn guard_defaults_are_shared_across_independent_workers() {
-    let guard = Service::new(|_| {
-        ["one", "two"].map(|name| format!(
-        "[target.{name}]\nrunner = 'command'\ncache-inputs = 'never'\ncommand = ['go', 'test', './...']\n"
-    )).join("")
-    });
+    let tests = |name| format!("  {name}: {{ type: test, run: [go, test, ./...] }}\n");
+    let guard = Service::new(&["one", "two"].map(tests).concat());
     guard.write("settings", "GOFLAGS=-p=2\n");
-    let (doc, code) = guard.check(&["one", "two"]);
+    let (doc, code) = guard.check(&["app.one", "app.two"]);
     assert_eq!(code, 0, "{doc}");
     assert_eq!(guard.probes(), 1);
 }
 
 #[test]
 fn guard_defaults_are_skipped_on_ordinary_commands() {
-    let guard = Service::new(|_| {
-        "[target.plain]\nrunner = 'command'\ncommand = ['go', 'test', './...']\n".into()
-    });
+    let plain = "  plain: { type: test, run: [go, test, ./...], reads: [] }\n";
+    let guard = Service::new(plain);
     guard.write("settings", "GOFLAGS=-p=2\n");
-    let (doc, code) = guard.check(&["plain"]);
+    let (doc, code) = guard.check(&["app.plain"]);
     assert_eq!(code, 0, "{doc}");
     assert_eq!(guard.probes(), 0);
 }
@@ -178,7 +189,7 @@ fn guard_defaults_unavailable_keep_the_tags_warn_and_store_no_pass() {
 
 #[test]
 fn guard_defaults_key_the_steps_own_settings_file() {
-    let guard = Service::new(|dir| {
+    let guard = Service::old(|dir| {
         format!(
             r#"
 [step.service]
@@ -209,16 +220,14 @@ container-images = ["fixture:1"]
 
 #[test]
 fn guard_defaults_only_ask_once_for_all_files() {
-    let guard = Service::new(|_| {
-        r#"
-[target.files]
-runner = "command"
-cache-inputs = "never"
-per-file = { files = ["*.sh"], command = ["sh", "-c", 'test "$GOFLAGS" = "-count=1 -p=2"', "{file}"] }
-"#.into()
-    });
+    let files = r#"  files:
+    type: test
+    each: ['*.sh']
+    run: [sh, -c, 'test "$GOFLAGS" = "-count=1 -p=2"', '{file}']
+"#;
+    let guard = Service::new(files);
     guard.write("settings", "GOFLAGS=-p=2\n");
-    let (doc, code) = guard.check(&["files"]);
+    let (doc, code) = guard.check(&["app.files"]);
     assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(guard.probes(), 1);

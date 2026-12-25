@@ -1,9 +1,0 @@
-paths = [
-    "discovery/oci/*",
-    "discovery/oci/testdata/**",
-]
-uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
-
-[target.go-discovery-oci]
-runner = "go"
-packages = ["./discovery/oci"]

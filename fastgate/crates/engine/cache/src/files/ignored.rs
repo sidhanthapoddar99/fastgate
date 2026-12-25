@@ -272,12 +272,6 @@ impl Files {
         self.packages(until, |look, found| python::environment(look, home, found))
     }
 
-    /// Whether this virtual environment has no path hooks or pytest plugins.
-    /// Failure to inspect it rules out narrowing, even when its digest is available.
-    pub fn plain_pytest(&self, home: &Path, until: Instant) -> bool {
-        python::plain(&look(&self.root, &self.exclude, until), home).unwrap_or(false)
-    }
-
     /// The packages that a Python outside any environment finds. `programs` are the places where
     /// it lies, and `user` is the folder of the user's own packages.
     pub fn system_python(
@@ -556,7 +550,7 @@ fn name(path: &str) -> &str {
 
 /// Whether the file at `path` is one that tools and editors leave. A link never is, because it can
 /// lead to a folder whose files count, whatever its name.
-pub fn noise(path: &str, link: bool) -> bool {
+fn noise(path: &str, link: bool) -> bool {
     let name = name(path);
     let left = name == ".DS_Store"
         || name.starts_with(".coverage")

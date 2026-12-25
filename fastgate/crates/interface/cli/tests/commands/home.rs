@@ -166,22 +166,17 @@ fn a_broken_home_is_described_with_findings_and_one_it_cannot_read_exits_3() {
 
 #[test]
 fn db_gc_warns_about_a_key_it_does_not_know_and_still_runs() {
-    let s = Sample::new();
-    let root = s.home.path().join("fastgate");
-    std::fs::create_dir_all(&root).expect("mkdir");
-    let config = root.join("fastgate.toml");
-    std::fs::write(&config, "[db]\nidle-stop-minute = 5\n").expect("write");
+    let s = Sample::of_the_examples();
+    let config = s.home.path().join("fastgate/fastgate.yaml");
+    std::fs::write(&config, "retention:\n  cache-day: 5\n").expect("write");
     let (doc, out) = s.json(&["db", "gc"]);
     assert_eq!(code(&out), 0, "{doc}");
     let warned = &doc["diagnostics"][0];
     assert_eq!(warned["severity"], "warning", "{doc}");
-    assert!(
-        warned["cause"].to_string().contains("idle-stop-minute"),
-        "{doc}"
-    );
+    assert!(warned["cause"].to_string().contains("cache-day"), "{doc}");
     assert!(stderr(&s.run(&["db", "gc"])).starts_with("warning["));
 
-    std::fs::write(&config, "[db]\nidle-stop-minutes = 0\n").expect("write");
+    std::fs::write(&config, "retention:\n  cache-days: 0\n").expect("write");
     let (doc, out) = s.json(&["db", "gc"]);
     assert_eq!(code(&out), 2, "a value it cannot use still stops it: {doc}");
 }
@@ -211,7 +206,7 @@ fn init_creates_the_home_once_and_replaces_nothing() {
 
 /// A home of an older fastgate has settings that a new file beside them would switch off.
 #[test]
-fn over_an_old_settings_file_init_writes_none_and_names_the_migration() {
+fn over_an_old_settings_file_init_writes_none_and_names_the_version_that_converts_it() {
     let s = Sample::without_home();
     let root = s.home.path().join("fastgate");
     std::fs::create_dir_all(&root).expect("mkdir");
@@ -222,26 +217,22 @@ fn over_an_old_settings_file_init_writes_none_and_names_the_migration() {
     assert_eq!(doc["home"]["settings_created"], false);
     let said = &doc["diagnostics"][0];
     assert_eq!(said["code"], "FG2060", "{doc:#}");
-    assert_eq!(said["next"], "fastgate config migrate --global", "{doc:#}");
+    assert!(said["cause"].as_str().is_some_and(|why| why.contains("0.9.0")), "{doc:#}");
     let kept = std::fs::read_to_string(root.join("fastgate.toml")).expect("read");
     assert_eq!(kept, old);
     assert!(!root.join("fastgate.yaml").exists());
 }
 
-/// A build that people install does not read the old settings, and never runs as if there were none.
+/// Nothing reads the old settings, and nothing runs as if there were none.
 #[test]
-fn a_release_stops_at_old_settings_and_names_the_migration() {
+fn a_command_stops_at_old_settings_and_names_the_version_that_converts_them() {
     let s = Sample::without_home();
     let root = s.home.path().join("fastgate");
     std::fs::create_dir_all(&root).expect("mkdir");
     std::fs::write(root.join("fastgate.toml"), "[reserve]\ncpu = \"2\"\n").expect("write");
-    let args = ["db", "gc", "--json"];
-    let old = s.run_env(&args, &[]);
-    assert_eq!(code(&old), 0, "{}", stderr(&old));
-    let release = s.run_env(&args, &[("FG_TEST_OLD_FORM", "refuse")]);
-    let doc: serde_json::Value = serde_json::from_slice(&release.stdout).expect("JSON");
-    assert_eq!(code(&release), 2, "{doc:#}");
+    let (doc, out) = s.json(&["db", "gc"]);
+    assert_eq!(code(&out), 2, "{doc:#}");
     let said = &doc["diagnostics"][0];
     assert_eq!(said["code"], "FG2060", "{doc:#}");
-    assert_eq!(said["next"], "fastgate config migrate --global", "{doc:#}");
+    assert!(said["cause"].as_str().is_some_and(|why| why.contains("0.9.0")), "{doc:#}");
 }

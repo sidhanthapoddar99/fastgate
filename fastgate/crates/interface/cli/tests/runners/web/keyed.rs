@@ -1,15 +1,15 @@
-//! What a web target's key counts, shown through the stand-in.
+//! What the key of a web check counts, shown through the stand-in.
 
 use super::{Project, case};
 use crate::common::commit;
 use serde_json::{Value, json};
 
-/// A new file that Git does not track yet, inside the target's boundary, runs the target again
-/// with no reads table: the look lists untracked files beside the tracked ones, so the file joins
-/// the key's own files. No test imports it, so nothing else in the key moves.
+/// A new file that Git does not track yet, inside the boundary, runs the check again: the look lists
+/// untracked files beside the tracked ones, so the file joins the key's own files. No test imports
+/// it, so nothing else in the key moves.
 #[test]
-fn a_new_untracked_file_in_the_boundary_runs_the_target_again() {
-    let project = Project::new("runner = 'vitest'\nparallel = false");
+fn a_new_untracked_file_in_the_boundary_runs_the_check_again() {
+    let project = Project::new("tool: vitest, parallel: false");
     commit(project.sample.dir.path(), "web");
     project.reports(&[&case("a", "passed", 1)]);
     let cache = |want: &str| -> Value {
@@ -28,7 +28,7 @@ fn a_new_untracked_file_in_the_boundary_runs_the_target_again() {
 
 #[test]
 fn vitest_under_bun_keys_the_runtime_that_starts_the_local_script() {
-    let project = Project::new("runner = 'vitest'\nruntime = 'bun'\npaths=['src']");
+    let project = Project::new("tool: vitest, runtime: bun, files: [a.test.ts]");
     commit(project.sample.dir.path(), "web");
     project.reports(&[&case("a", "passed", 1)]);
     std::fs::remove_file(project.bin.path().join("node")).unwrap();
@@ -42,7 +42,7 @@ fn vitest_under_bun_keys_the_runtime_that_starts_the_local_script() {
     let argv = args.lines().collect::<Vec<_>>();
     assert_eq!(&argv[..2], ["--no-env-file", "--bun"]);
     assert!(argv[2].ends_with("/vitest.mjs"), "{args}");
-    assert_eq!(&argv[3..5], ["run", "src"]);
+    assert_eq!(&argv[3..5], ["run", "a.test.ts"]);
     run("reused");
     crate::common::write_script(
         &project.bin.path().join("bun"),

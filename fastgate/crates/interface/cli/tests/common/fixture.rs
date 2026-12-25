@@ -4,7 +4,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-pub(crate) const DISK_RESERVE: &str = "[reserve]\ndisk-floor = '0KiB'\n";
+const DISK_RESERVE: &str = "reserve:\n  disk-floor: 0KiB\n";
 
 /// Fixtures that exercise disk policy supply their own config before this runs.
 pub(crate) fn configure_home(home: &Path) {
@@ -13,8 +13,8 @@ pub(crate) fn configure_home(home: &Path) {
         .mode(0o700)
         .create(home)
         .expect("fixture home");
-    let config = home.join("fastgate.toml");
-    if !config.exists() && !home.join("fastgate.yaml").exists() {
+    let config = home.join("fastgate.yaml");
+    if !config.exists() {
         let _ = fastgate_base::fs::atomic::create_new(&config, DISK_RESERVE.as_bytes())
             .expect("fixture disk reserve");
     }

@@ -1,9 +1,0 @@
-paths = ["documentation/**"]
-uses = ["modules"]
-
-[target.documentation]
-runner = "command"
-command = ["flock", "./gradlew", "bash", "-ec", "rm -rf -- documentation/build/test-results/test; status=0; ./gradlew -I bench.init.gradle.kts -Pjunit.develocity.predictiveTestSelection.enabled=false --no-daemon -Pkotlin.compiler.execution.strategy=in-process :documentation:test --rerun --console=plain || status=$?; python3 -I ./junit-merge.py \"$FASTGATE_JUNIT\" \"documentation/build/test-results/test/*.xml\"; exit \"$status\""]
-junit = true
-path-independent = true
-description = "The user guide's example tests"

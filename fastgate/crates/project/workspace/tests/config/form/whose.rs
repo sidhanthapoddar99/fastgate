@@ -64,3 +64,29 @@ fn a_value_of_this_run_alone_is_known() {
     let loaded = fastgate_workspace::config::load(&options).expect("it loads");
     assert!(loaded.is_overridden());
 }
+
+/// A plan that is made holds only while every file of the config says the same, also one that was
+/// not there.
+#[test]
+fn a_loaded_config_is_out_of_date_once_a_file_of_it_changes() {
+    for (file, text) in [
+        (".fastgate/fastgate.yaml", "checks: { parallel: false }\n"),
+        (".fastgate/boundaries/side.yaml", "paths: [other/**]\n"),
+        (".fastgate/boundaries/more.yaml", "paths: [more/**]\n"),
+        (
+            ".fastgate/resources/data.yaml",
+            "services:\n  queue: { run: [other] }\n",
+        ),
+        (
+            ".fastgate/recipes/site.yaml",
+            "run: [make]\nwrites: [out/**]\n",
+        ),
+        (".fastignore", "/logs/\n"),
+    ] {
+        let project = project();
+        let loaded = project.loaded();
+        assert!(loaded.unchanged(), "{file} is as it was");
+        super::write(project.root.path(), &[(file, text)]);
+        assert!(!loaded.unchanged(), "{file}");
+    }
+}

@@ -1,5 +1,7 @@
-use super::{LIB, code, fs, git, project, report};
-use crate::common::write_script;
+use super::{
+    LIB, NATIVE, OTHER_TYPES, UNIT, app, code, fs, git, project, report, set_app, unit,
+};
+use crate::common::{commit, write_script};
 use std::path::Path;
 
 #[test]
@@ -25,14 +27,16 @@ fn a_rust_edit_selecting_every_lint_unit_skips_cargo_graph_discovery() {
     assert_eq!(code(&out), 0, "{doc:#}");
     let units = doc["units"].as_array().unwrap();
     assert_eq!(units.len(), 2);
-    assert_eq!(units[1]["checked"], 1);
+    assert_eq!(unit(&doc["units"], "app.format")["checked"], 1);
     assert!(!called.exists());
 }
 
 #[test]
 fn named_clippy_units_are_no_work_on_a_clean_tree() {
     let sample = project();
-    for args in [["lint", "clippy"], ["typecheck", "rust-types"]] {
+    set_app(&sample, &app(&[OTHER_TYPES, UNIT]));
+    commit(sample.dir.path(), "a type check of its own");
+    for args in [["lint", "app.lint"], ["typecheck", "app.typecheck"]] {
         let doc = report(&sample, &args, 0);
         assert_eq!(doc["outcome"], "no-work", "{doc:#}");
         assert_eq!(doc["units"].as_array().unwrap().len(), 0, "{doc:#}");
@@ -43,7 +47,7 @@ fn named_clippy_units_are_no_work_on_a_clean_tree() {
 fn failed_build_scripts_report_cargo_stderr_as_findings() {
     let sample = project();
     sample.write("src/lib.rs", &format!("{LIB}// failed-build-script\n"));
-    let doc = report(&sample, &["lint", "clippy"], 1);
+    let doc = report(&sample, &["lint", "app.lint"], 1);
     assert_eq!(doc["units"][0]["status"], "failed");
     let findings = doc["units"][0]["findings"].as_array().unwrap();
     assert!(
@@ -65,7 +69,7 @@ fn refuses_a_clippy_config_created_during_the_check() {
     fs::create_dir(&shared).unwrap();
     sample.write("src/lib.rs", &format!("{LIB}// create-clippy-config\n"));
     let (doc, out) = sample.json_env(
-        &["lint", "clippy"],
+        &["lint", "app.lint"],
         &[
             crate::common::LIGHT_JOBS,
             ("CLIPPY_CONF_DIR", shared.to_str().unwrap()),
@@ -93,7 +97,7 @@ fn rustfmt_reads_target_edition_and_defers_to_its_config() {
             fs::write(root.join("rustfmt.toml"), "edition = '2018'\n").unwrap();
         }
         let (doc, out) = sample.json_env(
-            &["lint", "format"],
+            &["lint", "app.format"],
             &[
                 crate::common::LIGHT_JOBS,
                 ("FG_FIXTURE_CARGO_TARGET_EDITION", "2021"),
@@ -135,7 +139,7 @@ fn cause(doc: &serde_json::Value) -> String {
 fn a_workspace_cargo_cannot_read_names_its_manifest_and_cargos_last_error() {
     let sample = project();
     sample.write("src/lib.rs", &format!("{LIB}// unreadable-workspace\n"));
-    for args in [["lint", "clippy"], ["lint", "format"]] {
+    for args in [["lint", "app.lint"], ["lint", "app.format"]] {
         let doc = report(&sample, &args, 3);
         let cause = cause(&doc);
         assert!(cause.contains("Cargo.toml"), "{cause}");
@@ -153,7 +157,7 @@ fn cargos_last_error_shows_without_secrets_or_escape_codes() {
     let token = "fixture-token-in-stderr";
     let doc = super::report_with_env(
         &sample,
-        &["lint", "clippy"],
+        &["lint", "app.lint"],
         3,
         &[("FIXTURE_API_TOKEN", token)],
     );
@@ -173,9 +177,12 @@ fn cargos_last_error_shows_without_secrets_or_escape_codes() {
 #[test]
 fn a_source_whose_manifest_cargo_does_not_report_is_named_with_it() {
     let sample = project();
+    // Without this, the folder is a project that the boundary checks too.
+    set_app(&sample, &format!("{NATIVE}root: .\n"));
+    commit(sample.dir.path(), "one project");
     sample.write("src/shared/Cargo.toml", "[workspace]\n");
     sample.write("src/shared/extra.rs", "pub fn extra() {}\n");
-    let doc = report(&sample, &["lint", "format"], 3);
+    let doc = report(&sample, &["lint", "app.format"], 3);
     let cause = cause(&doc);
     assert!(cause.contains("src/shared/extra.rs"), "{cause}");
     assert!(cause.contains("src/shared/Cargo.toml"), "{cause}");
@@ -204,7 +211,7 @@ fn a_folder_that_came_beside_clippy_leaves_no_pass_over_it() {
         assert!(root.join(made).exists(), "{doc:#}");
         if exit == 0 {
             let next = report(&sample, &["lint"], 0);
-            let clippy = &next["units"][0];
+            let clippy = unit(&next["units"], "app.lint");
             assert_eq!(clippy["cache"]["state"], "fresh", "{read}: {next:#}");
         }
     }

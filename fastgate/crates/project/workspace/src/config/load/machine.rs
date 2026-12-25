@@ -1,9 +1,11 @@
-//! Select the machine settings from the direct files, environment and flags before loading them.
+//! Selects the folder of the machine settings from the environment and the flags, and reads it.
 
-use super::layers::Found;
-use super::{Layer, LayerKind, path};
-use crate::config::de::{Sink, read};
+use super::form::{self, HomeFiles, Wanted};
+use super::found::Found;
+use super::path;
+use crate::config::de::{Sink, read as read_value};
 use crate::config::keys::options::CONFIG_DIR;
+use crate::config::tree::Node;
 use crate::config::tree::source::Source;
 use fastgate_base::config_files::OLD_MAIN;
 use fastgate_diag::{Diagnostic, codes};
@@ -17,63 +19,66 @@ pub struct MachineFolder {
     pub source: Source,
 }
 
-pub(super) fn choose<'a>(
+/// The folder that the first of `named` gives, or else fastgate's home. A bad one is a fault also
+/// where a better one wins.
+pub(super) fn choose(
     root: &Path,
-    default: Option<&Path>,
-    user_home: Option<&Path>,
-    candidates: impl IntoIterator<Item = &'a Layer>,
+    (default, user_home): (Option<&Path>, Option<&Path>),
+    named: &[Node],
     found: &mut Found,
 ) -> Option<MachineFolder> {
     let mut choice = None;
-    let mut file_settings = Vec::new();
-    for layer in candidates {
-        let Some(node) = layer.tree.at(&[CONFIG_DIR.key]) else {
+    for node in named {
+        let sink = Sink::default();
+        let value = read_value::<String>(node, CONFIG_DIR.key, &sink);
+        found.faults.extend(sink.into_diagnostics());
+        let Some(text) = value else {
             continue;
         };
-        if matches!(layer.kind, LayerKind::Project | LayerKind::Local) {
-            file_settings.push(&node.source);
-        }
-        let sink = Sink::default();
-        let value = read::<String>(node, CONFIG_DIR.key, &sink);
-        found.faults.extend(sink.into_diagnostics());
-        if let Some(text) = value {
-            match path::expand(root, user_home, &text) {
-                Ok(path) => {
-                    choice.get_or_insert_with(|| MachineFolder {
-                        path,
-                        source: node.source.clone(),
-                    });
-                }
-                Err(why) => found.faults.push(problem(&node.source, why.to_owned())),
+        match path::expand(root, user_home, &text) {
+            Ok(path) => {
+                choice.get_or_insert_with(|| MachineFolder {
+                    path,
+                    source: node.source.clone(),
+                });
             }
+            Err(why) => found.faults.push(problem(&node.source, why.to_owned())),
         }
     }
-    let choice = choice.or_else(|| {
-        Some(MachineFolder {
+    match choice {
+        Some(choice) => verify_choice(choice, found),
+        None => Some(MachineFolder {
             path: default?.to_path_buf(),
             source: Source::Default,
-        })
-    })?;
-    let choice = verify_choice(choice, found)?;
-    warn_file_settings(file_settings, &choice.path, &mut found.warnings);
-    Some(choice)
+        }),
+    }
 }
 
-fn warn_file_settings(sources: Vec<&Source>, dir: &Path, warnings: &mut Vec<Diagnostic>) {
-    warnings.extend(sources.into_iter().map(|source| {
-        let warning = Diagnostic::warning(
-            &codes::config::FILE_CONFIG_DIR,
-            format!("using {} for the machine settings", dir.display()),
-        );
-        source.place(warning, CONFIG_DIR.key)
-    }));
+/// The settings in `folder`. What stays free on the machine comes from its `home` where `folder`
+/// says nothing of it.
+pub(super) fn read(
+    folder: Option<&MachineFolder>,
+    home: Option<&Path>,
+    found: &mut Found,
+) -> HomeFiles {
+    let Some(folder) = folder else {
+        return HomeFiles::none();
+    };
+    let is_home = |home: &Path| {
+        let real = || fastgate_base::path::canonical(home).ok();
+        home == folder.path || real().as_ref() == Some(&folder.path)
+    };
+    let other = home.filter(|home| !is_home(home));
+    let reserve = other.map(|home| form::read_home(home, Wanted::Reserve, found));
+    let mut chosen = form::read_home(&folder.path, Wanted::All, found);
+    if let Some(reserve) = reserve {
+        chosen.layers.splice(0..0, reserve.layers);
+    }
+    chosen
 }
 
 fn verify_choice(mut choice: MachineFolder, found: &mut Found) -> Option<MachineFolder> {
-    if choice.source == Source::Default {
-        return Some(choice);
-    }
-    let file = super::form::home_file(&choice.path);
+    let file = form::home_file(&choice.path);
     match file.metadata() {
         Ok(meta) if meta.is_file() => {}
         Ok(_) => {
@@ -83,7 +88,7 @@ fn verify_choice(mut choice: MachineFolder, found: &mut Found) -> Option<Machine
             ));
             return None;
         }
-        // Whoever reads the folder says how the settings of an older fastgate move.
+        // Whoever reads the folder says what to do with the settings of an older fastgate.
         Err(_) if choice.path.join(OLD_MAIN).is_file() => {}
         Err(error) => {
             found.faults.push(choice.source.place(

@@ -1,7 +1,6 @@
-//! `fastgate config show|explain|schema|migrate`: every option and where it came from, what a key
-//! means, the JSON Schemas, and in-place migration from old keys.
+//! `fastgate config show|explain|schema`: every option and where it came from, what a key means, and
+//! the JSON Schemas.
 
-mod migrate;
 #[cfg(feature = "schema")]
 mod schemas;
 mod show;
@@ -112,8 +111,6 @@ pub(crate) const SPEC: Spec = Spec {
     project: crate::frame::spec::Project::When(|args| match args.subcommand() {
         Some(("schema", _)) => false,
         Some(("explain", sub)) => sub.contains_id("key"),
-        // It looks for the old files itself, and a missing one is no reason for `fastgate init`.
-        Some(("migrate", sub)) => !sub.get_flag("global") && !sub.contains_id("config"),
         _ => true,
     }),
     command,
@@ -137,7 +134,6 @@ pub(crate) const SPEC: Spec = Spec {
         SHOW,
         EXPLAIN,
         SCHEMA,
-        migrate::MIGRATE,
     ],
     env: CONFIG_VARS,
 };
@@ -149,7 +145,6 @@ fn command() -> Command {
         .subcommand(show_command())
         .subcommand(explain_command())
         .subcommand(schema_command())
-        .subcommand(migrate::command())
 }
 
 fn show_command() -> Command {
@@ -233,7 +228,6 @@ fn schema_command() -> Command {
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         Some(("show", sub)) => show::show(sub),
-        Some(("migrate", sub)) => migrate::run(sub),
         #[cfg(feature = "schema")]
         Some(("explain", sub)) => schemas::explain_key(sub),
         #[cfg(feature = "schema")]
@@ -246,7 +240,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .into()),
         _ => Err(Diagnostic::error(
             &codes::cli::MISSING_COMMAND,
-            "`fastgate config` needs a subcommand: show, explain, schema or migrate",
+            "`fastgate config` needs a subcommand: show, explain or schema",
         )
         .into()),
     }

@@ -40,7 +40,6 @@ impl<'a> NodeDe<'a> {
             Value::Integer(i) => Unexpected::Signed(*i),
             Value::Float(f) => Unexpected::Float(*f),
             Value::Bool(b) => Unexpected::Bool(*b),
-            Value::Datetime(_) => Unexpected::Other("a date"),
             Value::Array(_) => Unexpected::Seq,
             Value::Table(_) => Unexpected::Map,
         };
@@ -57,7 +56,6 @@ impl<'de> Deserializer<'de> for NodeDe<'_> {
             Value::Integer(i) => v.visit_i64(*i),
             Value::Float(f) => v.visit_f64(*f),
             Value::Bool(b) => v.visit_bool(*b),
-            Value::Datetime(_) => return Err(self.type_error(&v)),
             Value::Array(items) => v.visit_seq(Seq {
                 items: items.iter().enumerate(),
                 key: &self.key,
@@ -94,9 +92,8 @@ impl<'de> Deserializer<'de> for NodeDe<'_> {
         name: &'static str,
         v: V,
     ) -> Result<V::Value, DeError> {
-        // TOML has a form of its own for a date, and JSON and TOML can both write one as text.
         if name == DATE
-            && let Value::Datetime(text) | Value::String(text) = &self.node.value
+            && let Value::String(text) = &self.node.value
         {
             return v.visit_str(text).map_err(|e| self.locate(e));
         }

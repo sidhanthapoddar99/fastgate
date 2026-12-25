@@ -33,11 +33,11 @@ pub(in crate::commands) fn borrowed_rung(
     let no_work = pick.no_work(loaded);
     let observed = probe::Observation::take(loaded, repo, pick, !no_work)?;
     let mut borrowed = match clippy.as_deref() {
-        Some(clippy) if pick.kind == Kind::Typecheck => clippy.typecheck(loaded, repo, pick),
+        Some(clippy) if pick.kind == Kind::Typecheck => clippy.typecheck(pick),
         _ => worker::Borrowed::default(),
     };
     borrowed.ahead = pick.kind == Kind::Lint;
-    let (mut report, credited, proved) = if no_work {
+    let (report, credited, proved) = if no_work {
         let judged = outcome(false, reference, loaded, pick, &[], &[], &borrowed.credit);
         (judged.outcome, judged.credited, None)
     } else {
@@ -57,26 +57,14 @@ pub(in crate::commands) fn borrowed_rung(
         } = *checked;
         (outcome, credited, Some((fresh, answered, stored)))
     };
-    // The shared units borrow the lint rung's evidence, so they are named before it can change.
-    let aliased = !borrowed.aliases.is_empty();
-    if aliased {
-        let aliases = borrowed
-            .aliases
-            .iter()
-            .map(|unit| (unit.name.as_str(), unit.original.name()))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        report = report.field("shared_clippy", aliases);
-    }
-
     let (rests_on, mut evidence) = observed.finish()?;
     verify_receipt(&mut evidence.live, loaded)?;
     if let Some(clippy) = clippy {
         if let Some(proved) = proved.filter(|_| pick.kind == Kind::Lint) {
             clippy.remember((&rests_on, Mark::now()), evidence.live, proved);
         }
-        // An exact twin's alias borrows the same lint evidence as a credit does, so either one
-        // makes the gate confirm that evidence before it keeps the rung.
-        clippy.lent |= credited || aliased;
+        // The gate confirms the evidence of the lint before it keeps a rung that borrowed it.
+        clippy.lent |= credited;
     }
     let done = (report, rests_on);
     Ok(RungEnd::Done(Box::new(done)))

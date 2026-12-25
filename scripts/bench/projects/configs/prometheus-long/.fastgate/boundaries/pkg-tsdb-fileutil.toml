@@ -1,9 +1,0 @@
-paths = [
-    "tsdb/fileutil/*",
-    "tsdb/fileutil/testdata/**",
-]
-uses = ["pkg-model-labels", "pkg-util-testutil"]
-
-[target.go-tsdb-fileutil]
-runner = "go"
-packages = ["./tsdb/fileutil"]

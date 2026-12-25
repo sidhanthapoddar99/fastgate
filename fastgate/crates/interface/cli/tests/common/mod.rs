@@ -1,22 +1,24 @@
-//! Runs the built binary in a sample project with two commits on `main` and a small
-//! fastgate.toml. The fixture gives it its own HOME, FASTGATE_HOME, queue runtime, and
+//! Runs the built binary in a sample project with two commits on `main` and a small config. The
+//! fixture gives it its own HOME, FASTGATE_HOME, queue runtime, and
 //! runner scratch directory.
 
 #![allow(dead_code)]
 
 mod boundaries;
-pub(crate) use boundaries::{bounded, machine_of, project_text, write_project, write_test_project};
+pub(crate) use boundaries::{bounded, write_project, write_test_project};
 pub(crate) mod build_notes;
 pub(crate) mod busy;
 pub(crate) mod cargo;
 mod examples;
 pub(crate) mod fixture;
+mod form;
 pub(crate) mod go_seed;
 mod history;
 pub(crate) mod interrupt;
 pub(crate) mod io_host;
 pub(crate) mod looks;
 pub(crate) mod manager;
+pub(crate) mod python_env;
 pub(crate) mod recorder;
 pub(crate) mod sample_repo;
 mod scripts;
@@ -157,17 +159,14 @@ impl Sample {
     }
 
     /// A private project folder and home for commands that do not use Git.
-    pub(crate) fn without_repo(config: &str) -> Self {
+    pub(crate) fn without_repo(config: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir_in("/dev/shm").expect("project without Git");
         let home = Self::tmp_home();
         let views = Self::tmp_home();
         let sample = Self::private_paths(dir, home, views);
         fixture::configure_home(&sample.home.path().join("fastgate"));
-        crate::common::write_test_project(
-            sample.dir.path().join("fastgate.toml"),
-            format!("[project]\nid = \"fixture\"\n{}", bounded(config)),
-        )
-        .expect("a project with an explicit identity");
+        let identity = [("fastgate.yaml", "id: fixture\n")];
+        sample.config(&[&identity, config].concat());
         sample
     }
 
@@ -235,8 +234,6 @@ impl Sample {
     ) -> Self {
         let sample = Self::private_paths(dir, home, views);
         sample_repo::populate(sample.dir.path());
-        let config = sample.dir.path().join("fastgate.toml");
-        boundaries::written_from(&config, sample_repo::CONFIG);
         sample
     }
 
@@ -663,7 +660,7 @@ pub(crate) fn code(out: &Output) -> i32 {
 
 /// The catalog `fastgate help --json` prints.
 pub(crate) fn catalog() -> Value {
-    let (doc, out) = Sample::without_repo("").json(&["help"]);
+    let (doc, out) = Sample::without_repo(&[]).json(&["help"]);
     assert_eq!(code(&out), 0);
     doc["catalog"].clone()
 }

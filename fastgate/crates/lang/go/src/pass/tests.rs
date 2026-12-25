@@ -114,8 +114,8 @@ fn a_command_named_like_a_test_program_is_the_person_s_own() {
  "GoFiles":["/cache/b002/_testmain.go"]}
 "#;
     let listed = listed::read(printed).expect("read");
-    let own: Vec<_> = listed.own.into_iter().map(|own| own.dir).collect();
-    assert_eq!(own, paths(&["/w/a", "/w/cmd/demo.test", "/w/b", "/w/c"]));
+    let own: Vec<_> = listed.own.iter().map(|own| own.path.as_str()).collect();
+    assert_eq!(own, ["x/a", "x/cmd/demo.test", "x/a.test", "x/c.test"]);
 }
 
 /// A `go.work`, or another module that it names, decides these without a change in any own file.
@@ -151,7 +151,7 @@ fn what_go_does_not_say_gives_no_key() {
 
 /// The Go target, whose programs get no more than its own variables.
 fn go_run(loaded: &fastgate_workspace::config::Loaded) -> (&Run, &BTreeMap<String, String>) {
-    let run = &loaded.config.runs["go"];
+    let run = &loaded.config.runs[crate::tests::TESTS];
     (run, &run.env)
 }
 
@@ -159,13 +159,9 @@ fn go_run(loaded: &fastgate_workspace::config::Loaded) -> (&Run, &BTreeMap<Strin
 /// it are the very questions of Go's release and settings that a key asks beside it.
 #[test]
 fn the_list_is_settled_by_the_release_and_the_settings_that_a_key_asks() {
-    use fastgate_workspace::config::{Find, LoadOptions, load};
     use std::sync::Mutex;
     let dir = tempfile::tempdir().expect("project");
-    let path = dir.path().join("fastgate.toml");
-    fastgate_workspace::config::migrate::write_test_project(&path, crate::tests::GO_PROJECT)
-        .expect("config");
-    let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
+    let loaded = crate::tests::project(dir.path(), "");
     let asked = Mutex::new(Vec::new());
     let ask = |query: &ToolQuery| {
         asked.lock().expect("asked").push(query.clone());
@@ -506,22 +502,13 @@ fn settled_answer_watches_what_the_embeds_of_tests_reach() {
 fn inputs_fails_when_go_mod_edit_json_fails() {
     let dir = tempfile::tempdir().expect("dir");
     let root = dir.path();
-    fastgate_workspace::config::migrate::write_test_project(
-        root.join("fastgate.toml"),
-        crate::tests::GO_PROJECT,
-    )
-    .expect("config");
     let gomod = root.join("go.mod");
     std::fs::write(
         &gomod,
         "module example.test/app\n\ngo 1.16\n\nreplace example.test/tools => ../tools\n",
     )
     .expect("go.mod");
-    let loaded =
-        fastgate_workspace::config::load(&fastgate_workspace::config::LoadOptions::files_only(
-            fastgate_workspace::config::Find::Upward(root.to_path_buf()),
-        ))
-        .expect("load");
+    let loaded = crate::tests::project(root, "");
     let gomod_str = gomod.to_str().expect("utf8").to_owned();
     let root_str = root.to_str().expect("utf8").to_owned();
     let ask = |q: &ToolQuery| -> Result<String, String> {
@@ -831,12 +818,8 @@ fn a_released_assembly_package_needs_a_sum_and_only_covered_includes() {
 /// the folders that fastgate gives it in its home. Neither folder exists yet.
 #[test]
 fn the_folders_go_builds_in_are_named_before_the_first_build() {
-    use fastgate_workspace::config::{Find, LoadOptions, load};
     let dir = tempfile::tempdir().expect("project");
-    let path = dir.path().join("fastgate.toml");
-    fastgate_workspace::config::migrate::write_test_project(&path, crate::tests::GO_PROJECT)
-        .expect("config");
-    let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
+    let loaded = crate::tests::project(dir.path(), "");
     let root = loaded.root.clone();
     let module = format!(
         r#"{{"ImportPath":"x/a","Name":"a","Dir":"{0}/a","Module":{{"Main":true,"Dir":"{0}"}},"GoFiles":["a.go"]}}"#,

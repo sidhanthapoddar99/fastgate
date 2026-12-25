@@ -14,14 +14,13 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The sections that decide nothing about a single check: what the gate asks for, what is printed,
 /// and what this version of fastgate is told about the project. What a recipe made counts by its
 /// content, and never how it was made.
-const NEVER: [&str; 8] = [
+const NEVER: [&str; 7] = [
     "general",
     "gate",
     "merge",
     "vulnerabilities",
     "warnings",
     "log",
-    "retention",
     "recipe",
 ];
 
@@ -71,9 +70,8 @@ pub(super) struct Used<'a> {
 
 impl Loaded {
     /// The settings that a pass of `target` counts beside those that its command line and its build
-    /// show, as one text. `None` for a project whose files count by their content.
+    /// show, as one text. `None` when there is no such check.
     pub fn counted(&self, target: &str) -> Option<String> {
-        self.sources.as_ref()?;
         let used = self.used(target)?;
         let own: BTreeSet<_> = (used.targets.values())
             .filter_map(|at| language(at.value.runner))
@@ -112,8 +110,7 @@ impl Loaded {
 
     /// The files that say which files a pass of `target` counts, each as its values name it.
     /// `None` stands for a variable or a flag.
-    pub fn declaring(&self, target: &str) -> Option<BTreeSet<Option<&std::path::Path>>> {
-        self.sources.as_ref()?;
+    pub fn declaring(&self, target: &str) -> BTreeSet<Option<&std::path::Path>> {
         let project = &self.project;
         let used = self.used(target).unwrap_or_default();
         let mut found: Vec<&Source> = Vec::new();
@@ -137,14 +134,13 @@ impl Loaded {
             let def = &at.value;
             found.push(&at.source);
             let texts = def.paths.iter().chain(&def.uses);
-            let texts = texts.chain(&def.ignore).chain(&def.include);
             found.extend(texts.map(|at| &at.source));
         }
         found.extend(project.cache.data_names.values().map(|at| &at.source));
         let known = found
             .into_iter()
             .filter(|source| **source != Source::Default);
-        Some(known.map(Source::file).collect())
+        known.map(Source::file).collect()
     }
 
     /// Everything of the config that `target` uses, or `None` when there is no such check.

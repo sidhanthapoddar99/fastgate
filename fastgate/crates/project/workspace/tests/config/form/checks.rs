@@ -2,6 +2,7 @@
 
 use super::Project;
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::keys::gate::GateRung;
 
 const CRATE: &str = "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 
@@ -71,6 +72,70 @@ fn a_lint_that_checks_the_types_waits_for_the_recipes_of_the_type_check() {
     assert!(!loaded.config.checks.contains_key("api.typecheck"));
     assert_eq!(loaded.config.recipes.of("lint.rust"), ["made"]);
     assert_eq!(loaded.config.recipes.of("format.rust"), [""; 0]);
+}
+
+/// One call of a tool runs once, whatever its names are, and each name leads to it.
+#[test]
+fn checks_that_make_the_same_call_are_one() {
+    let api = |lint: &str| {
+        format!(
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\nlint:\n  also: {{ {lint} }}\n\
+             typecheck:\n  also: {{ types: {{ flags: [--no-default-features] }} }}\n"
+        )
+    };
+    let project = |lint: &str| workspace(&[(".fastgate/boundaries/api.yaml", &api(lint))]).loaded();
+    let bare = "{ flags: [--no-default-features] }";
+    for (what, lint, own) in [
+        (
+            "two names",
+            format!("a: {bare}, b: {bare}"),
+            &["api.lint", "api.lint-a"][..],
+        ),
+        (
+            "the plain one",
+            format!("a: {bare}, b: {{}}"),
+            &["api.lint", "api.lint-a"],
+        ),
+        (
+            "one for another system",
+            format!("a: {bare}, b: {{ platform: wasm32-wasip1 }}"),
+            &["api.lint", "api.lint-a", "api.lint-b"],
+        ),
+    ] {
+        let loaded = project(&lint);
+        assert_eq!(super::names(&loaded), own, "{what}");
+        let types = loaded.checks_for("typecheck", Some("api"));
+        assert_eq!(Vec::from_iter(types), ["api.lint", "api.lint-a"], "{what}");
+        assert_eq!(
+            args(&loaded, "api.lint-a"),
+            ["--no-default-features", "--package=api"]
+        );
+    }
+}
+
+/// Clippy looks at all targets where nobody says it, so a type check that says it asks for the same
+/// as the lint.
+#[test]
+fn a_switch_that_says_the_usual_value_changes_no_call() {
+    for (all, own) in [("true", &["api.lint"][..]), ("false", &["api.lint", "api.typecheck"])] {
+        let api = format!(
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
+             typecheck: {{ all-targets: {all} }}\n"
+        );
+        let loaded = workspace(&[(".fastgate/boundaries/api.yaml", &api)]).loaded();
+        assert_eq!(super::names(&loaded), own, "{all}");
+    }
+}
+
+/// Clippy's lint does the work of the type check here, and the gate still asks no type check for
+/// what the boundary leaves out of it.
+#[test]
+fn a_file_left_out_of_the_type_check_stays_left_out_when_the_lint_does_its_work() {
+    let api = "language: rust\npaths: [api/**]\ntypecheck: { except: [api/old/**] }\n";
+    let loaded = workspace(&[(".fastgate/boundaries/api.yaml", api)]).loaded();
+    assert!(!loaded.config.checks.contains_key("api.typecheck"));
+    let waived = |rung| loaded.config.gate_without_paths.waives(rung, "api/old/a.rs");
+    assert!(waived(GateRung::Typecheck).is_some() && waived(GateRung::Lint).is_none());
 }
 
 #[test]

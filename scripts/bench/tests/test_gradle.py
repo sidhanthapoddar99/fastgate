@@ -1,17 +1,28 @@
 """Run the benchmark adapter with disposable tool homes and a fake wrapper."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 
 PROJECTS = Path(__file__).resolve().parents[1] / "projects"
+BOUNDARIES = PROJECTS / "configs/junit5/.fastgate/boundaries"
+
+
+def commands():
+    """The command of each junit5 boundary that has one, by the boundary's name. Python's standard library reads no
+    YAML, so this reads the one shape in which that config writes a command: a list on one line, the script last."""
+    found = {}
+    for file in BOUNDARIES.glob("*.yaml"):
+        for line in re.findall(r"^ *run: (.*)$", file.read_text(), re.MULTILINE):
+            words, script = re.fullmatch(r"\[([^']*), '([^']*)'\]", line).groups()
+            found[file.stem] = [*words.split(", "), script]
+    return found
 
 
 class Gradle(unittest.TestCase):
-    # Each command names the config's form, as the harness does, so that no test needs a fastgate on PATH.
     def test_home_belongs_to_the_tool(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -19,7 +30,6 @@ class Gradle(unittest.TestCase):
             tool.mkdir(parents=True)
             command = r"""
 set -euo pipefail
-CONFIG_FORM=toml
 mise() { if [[ $1 == where ]]; then echo /fixture/java; fi; }
 source "$1/repos/junit5.sh"
 tool_env gradle "$2"
@@ -34,7 +44,6 @@ printf '%s\n' "$HOME" "${GRADLE_USER_HOME-}"
         with tempfile.TemporaryDirectory() as tmp:
             command = r"""
 set -euo pipefail
-CONFIG_FORM=toml
 original=$HOME
 mise() {
     [[ $HOME == "$original" ]] || return 99
@@ -55,8 +64,7 @@ tool_env fastgate "$2"
             subprocess.run(["git", "init", "-q", root], check=True)
             probe = r"""
 from pathlib import Path
-import adapter, forms, sys
-forms.current = lambda: "toml"
+import adapter, sys
 root = Path(sys.argv[1])
 (root / ".git/fastgate-bench-config").write_text("junit5\n")
 assert adapter.config_state("junit5", "fastgate", root)["config_reinstalled"]
@@ -68,8 +76,7 @@ assert not adapter.config_state("junit5", "fastgate", root)["config_reinstalled"
                 self.assertEqual((root / name).read_bytes(), (PROJECTS / "configs/files" / name).read_bytes())
 
     def test_lock_held_during_the_task_and_merge_and_failures_propagate(self):
-        config = PROJECTS / "configs/junit5/.fastgate/boundaries/examples.toml"
-        command = tomllib.loads(config.read_text())["target"]["documentation"]["command"]
+        command = commands()["examples"]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             wrapper = root / "gradlew"
@@ -93,12 +100,11 @@ raise SystemExit(int(os.environ["MERGE_EXIT"]))
                 self.assertEqual(run.returncode, task or merge)
 
     def test_the_workspace_lock_covers_a_fresh_report(self):
-        folder = PROJECTS / "configs/junit5/.fastgate/boundaries"
-        targets = [t for p in folder.glob("*.toml") for t in tomllib.loads(p.read_text()).get("target", {}).values()]
-        self.assertEqual(len(targets), 4)
-        for target in targets:
-            self.assertNotIn("threads", target)
-            argv = target["command"]
+        for file in BOUNDARIES.iterdir():
+            self.assertNotIn("parallel:", file.read_text(), file.name)     # a count of threads is no such lock
+        found = commands()
+        self.assertEqual(sorted(found), ["examples", "jupiter", "platform", "vintage"])
+        for argv in found.values():
             self.assertEqual(argv[:2], ["flock", "./gradlew"])
             self.assertNotIn("getent", argv[-1])
             self.assertNotIn("fastgate-lab", argv[-1])

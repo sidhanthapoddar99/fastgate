@@ -10,12 +10,11 @@ from pathlib import Path
 import shlex
 import subprocess
 
-import forms
-
 LAB = Path(os.environ.get("FG_LAB") or Path.home() / "fastgate-lab")
 SCRIPTS = Path(__file__).resolve().parent
 RESULTS = Path(os.environ.get("FG_RESULTS") or LAB / "bench" / "results")
 PROJECTS = SCRIPTS / "projects"
+COMMON = PROJECTS / "repos" / "_common.sh"
 PRIVATE = os.environ.get("BENCH_PRIVATE_DIR")
 # The FG_ names that an adapter, or a tool that one starts, reads. Every other FG_ name, and
 # BENCH_PRIVATE_DIR, is the harness's own, such as where its results go.
@@ -45,15 +44,10 @@ def project_root(repo):
 
 
 def with_adapter(repo, body):
-    """Bash text that loads the repo's adapter, then runs `body`. It names the config's form, so that a timed
-    run need not ask fastgate for it. Without a fastgate, only the helpers that need the form fail."""
+    """Bash text that loads the repo's adapter, then runs `body`."""
     root = project_root(repo)
-    try:
-        form = forms.current()
-    except RuntimeError:
-        form = ""
-    return (f"set -euo pipefail; CONFIG_FORM={form}; export CONFIGS={shlex.quote(str(root / 'configs'))}; "
-            f"BENCH_COMMON={shlex.quote(str(PROJECTS / 'repos' / '_common.sh'))}; "
+    return (f"set -euo pipefail; export CONFIGS={shlex.quote(str(root / 'configs'))}; "
+            f"BENCH_COMMON={shlex.quote(str(COMMON))}; "
             f"source {shlex.quote(str(root / 'repos' / (repo + '.sh')))}; {body}")
 
 
@@ -90,9 +84,16 @@ def git(checkout, *arguments):
                           capture_output=True).stdout
 
 
+def config_files(root):
+    """The config files of a folder of configs/, or of a checkout, as paths below it. _common.sh lists them, because
+    it also installs them."""
+    done = subprocess.run(["bash", "-c", 'source "$1"; config_files "$2"', "_", str(COMMON), str(root)], check=True,
+                          text=True, capture_output=True)
+    return done.stdout.splitlines()
+
+
 def config_state(repo, tool, checkout):
-    """The config the next run of `tool` will read, proved to be the one that configs/ holds now, in the form
-    that this fastgate reads.
+    """The config the next run of `tool` will read, proved to be the one that configs/ holds now.
 
     install_config notes the config's name and its extra files in the checkout's Git folder. When configs/
     has changed since, or the checkout's copy has, the config is installed again. Returns its name and
@@ -104,16 +105,16 @@ def config_state(repo, tool, checkout):
             raise RuntimeError(f"{repo}/{tool}: the adapter installed no config in {checkout}")
         return {}
     name, *recorded = note.read_text().split()
-    configs, form = project_root(repo) / "configs", forms.current()
+    configs = project_root(repo) / "configs"
     root = configs / name
     manifest = root / "extra-files"
     extra = manifest.read_text().splitlines() if manifest.is_file() else recorded
-    own = forms.files(root, form)
-    expected = {path: sha256(file) for path, file in own.items()}
+    own = config_files(root)
+    expected = {path: sha256(root / path) for path in own}
     expected.update({file: sha256(configs / "files" / file) for file in extra})
 
     def stale():
-        if own.keys() != forms.files(checkout, form).keys():
+        if own != config_files(checkout):
             return ["config file inventory"]
         differs = [file for file, digest in expected.items()
                    if not (Path(checkout) / file).is_file() or digest != sha256(Path(checkout) / file)]
@@ -124,4 +125,5 @@ def config_state(repo, tool, checkout):
         adapter_call(repo, shlex.join(["install_config", str(checkout), name, *extra]), capture=True)
         if left := stale():
             raise RuntimeError(f"{repo}/{tool}: {left} in {checkout} still differs from {configs}")
-    return {"config": name, "config_form": form, "config_sha256": hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest(), "config_reinstalled": again}
+    digest = hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+    return {"config": name, "config_sha256": digest, "config_reinstalled": again}

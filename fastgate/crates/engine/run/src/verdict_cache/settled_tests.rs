@@ -9,7 +9,9 @@ use crate::language::{
 };
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, load};
+use fastgate_workspace::config::{
+    Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, load, test_project,
+};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -123,6 +125,9 @@ impl Language for StubGo {
     }
 }
 
+/// The file of a boundary with the Go tests `module.go`.
+const MODULE: &str = "language: go\npaths: ['pkg/**']\ntest: { go: {} }\n";
+
 struct Checkout {
     dir: tempfile::TempDir,
     loaded: Loaded,
@@ -137,9 +142,7 @@ impl Checkout {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
         fs::create_dir_all(root.join("pkg")).unwrap();
-        let config = "[boundary.module]\npaths = ['pkg/**']\n[target.go]\nboundary = 'module'\nrunner = 'go'\n";
-        fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-            .unwrap();
+        test_project::write(&root, &[("boundaries/module.yaml", MODULE)]);
         fs::write(root.join("pkg/a.go"), "package pkg\n").unwrap();
         // Only the question stub is run. Give its synthetic Go runner a
         // local executable for the same tool identity checks as a real run.
@@ -175,7 +178,7 @@ impl Checkout {
     }
 
     fn asked(&self) -> Vec<(String, BTreeMap<String, String>)> {
-        vec![("go".into(), self.env.clone())]
+        vec![("module.go".into(), self.env.clone())]
     }
 
     fn drawn<'a>(&'a self, dir: &'a Folder, languages: &'a Languages<'a>) -> Run<'a> {
@@ -200,8 +203,8 @@ impl Checkout {
                 // As a session does once the target's commands ended.
                 fastgate_base::started::count();
                 run.commands_ended();
-                let finished = run.finish(&passing_report(&["go"]), Ok(()));
-                finished.notes["go"].why.clone()
+                let finished = run.finish(&passing_report(&["module.go"]), Ok(()));
+                finished.notes["module.go"].why.clone()
             }
             false => "reused".into(),
         };
@@ -299,13 +302,13 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
     fs::create_dir_all(root.join("rs")).unwrap();
     let manifest = root.join("rs/Cargo.toml");
     fs::write(&manifest, "[package]\nname = \"rs\"\nversion = \"0.1.0\"\n").unwrap();
-    let config = "\
-[boundary.module]\npaths = ['pkg/**']\n\
-[boundary.rust_mod]\npaths = ['rs/**']\n\
-[target.go]\nboundary = 'module'\nrunner = 'go'\n\
-[target.rs]\nboundary = 'rust_mod'\nrunner = 'rust'\nmanifest = 'rs/Cargo.toml'\n";
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+    let rust = "language: rust\npaths: ['rs/**']\nlint: false\nformat: false\ntypecheck: false\n\
+                test: { rs: { packages: [rs] } }\n";
+    let config = [
+        ("boundaries/module.yaml", MODULE),
+        ("boundaries/rust.yaml", rust),
+    ];
+    test_project::write(&root, &config);
     fs::write(root.join("pkg/a.go"), "package pkg\n").unwrap();
 
     // Fake `go` and `cargo` executables on PATH; fake `cargo` answers `metadata` with valid JSON
@@ -393,23 +396,30 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
     // Prime a verified pass for `go` alone so the next mixed batch has 1 hit (`go`) + 1 miss (`rs`).
     let dir1 = Folder::claim(&dir.path().join("prime")).unwrap();
     let mut run1 = drawn_run(scope(&loaded, (&home, &project), &dir1, &languages));
-    let _ = run1.decide_all(&[("go".into(), env.clone())]);
+    let _ = run1.decide_all(&[("module.go".into(), env.clone())]);
     fastgate_base::started::count();
     run1.commands_ended();
-    let fin1 = run1.finish(&passing_report(&["go"]), Ok(()));
-    assert!(fin1.notes["go"].why.contains(STORED), "{:?}", fin1.notes);
+    let fin1 = run1.finish(&passing_report(&["module.go"]), Ok(()));
+    assert!(
+        fin1.notes["module.go"].why.contains(STORED),
+        "{:?}",
+        fin1.notes
+    );
 
     // Coordinator batch: record shared metadata, then decide `[go (hit), rs (miss)]`.
     let dir2 = Folder::claim(&dir.path().join("coord")).unwrap();
     let mut run2 = drawn_run(scope(&loaded, (&home, &project), &dir2, &languages));
     run2.record_shared_metadata();
-    let decided = run2.decide_all(&[("go".into(), env.clone()), ("rs".into(), env.clone())]);
+    let decided = run2.decide_all(&[
+        ("module.go".into(), env.clone()),
+        ("rust.rs".into(), env.clone()),
+    ]);
     assert!(
-        decided.reused.contains_key("go"),
+        decided.reused.contains_key("module.go"),
         "go must reuse its warm pass"
     );
     assert!(
-        !decided.reused.contains_key("rs"),
+        !decided.reused.contains_key("rust.rs"),
         "rs must miss so its worker needs coordinator SharedMetadata"
     );
     let exported = run2.shared_metadata();
@@ -430,7 +440,7 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
     let dir3 = Folder::claim(&dir.path().join("worker")).unwrap();
     let mut run3 = drawn_run(scope(&loaded, (&home, &project), &dir3, &languages));
     run3.with_shared_metadata(exported);
-    let _ = run3.decide_all(&[("rs".into(), env)]);
+    let _ = run3.decide_all(&[("rust.rs".into(), env)]);
     let calls_after_worker = fs::read_to_string(&cargo_calls)
         .unwrap_or_default()
         .lines()

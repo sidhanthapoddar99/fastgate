@@ -1,10 +1,11 @@
-//! A run's Rust targets start side by side, each capped by its `threads`, and the Cargo calls among
-//! them take turns: a build on every thread of the run, a doctest pass on its target's own. A
-//! target that is done gives its threads back while another still tests.
+//! A run's Rust checks start side by side, each capped by its `threads`, and the Cargo calls among
+//! them take turns: a build on every thread of the run, a doctest pass on its check's own. A check
+//! that is done gives its threads back while another still tests.
 
 use super::rust_group::wide as run;
-use super::rust_pool::{log, workspace};
-use crate::common::{fixture, target};
+use super::rust_pool::{boundary, log, workspace, workspace_of};
+use crate::common::cargo::{generate_lockfile, write_crate};
+use crate::common::{Sample, fixture, target};
 use std::fs;
 use std::path::Path;
 
@@ -135,7 +136,7 @@ fn jobs_of(spans: &[Span], kind: &str) -> Vec<u32> {
 }
 
 /// The recorded spans of the run in `sample`, with `tools` holding the compile log.
-fn recorded(sample: &crate::common::Sample, tools: &Path) -> (Vec<Span>, String) {
+fn recorded(sample: &Sample, tools: &Path) -> (Vec<Span>, String) {
     let compiles = fs::read_to_string(tools.join("compiles")).expect("compile log");
     let cases = fs::read_to_string(sample.dir.path().join("case-times")).unwrap_or_default();
     (
@@ -144,23 +145,24 @@ fn recorded(sample: &crate::common::Sample, tools: &Path) -> (Vec<Span>, String)
     )
 }
 
-/// Gives the crate the feature `x`. A target that turns it on and names its package as
+/// Gives the crate the feature `x`. A check that turns it on and names its package as
 /// [`alone`] does builds alone: no `package/feature` spelling keeps the feature to that package
 /// in a group's call.
-fn featured(sample: &crate::common::Sample, name: &str) {
+fn featured(sample: &Sample, name: &str) {
     let manifest = sample.dir.path().join(name).join("Cargo.toml");
     let text = fs::read_to_string(&manifest).expect("manifest");
     fs::write(&manifest, format!("{text}[features]\nx = []\n")).expect("features");
 }
 
-/// The package `name` as a target names it to build alone with its features: with its version.
-fn alone(name: &str) -> String {
-    format!("{name}@0.1.0")
+/// The tests of the package `name` as they build alone with its features: it has its version. `more`
+/// follows as further keys.
+fn alone(name: &str, more: &str) -> String {
+    format!("{name}: {{ packages: ['{name}@0.1.0'], features: [x]{more} }}\n")
 }
 
 /// Gives the crate the feature `x` and a build script that holds its build for `millis`, so builds
 /// that were not kept apart would overlap.
-fn featured_and_slow(sample: &crate::common::Sample, name: &str, millis: u32) {
+fn featured_and_slow(sample: &Sample, name: &str, millis: u32) {
     featured(sample, name);
     fs::write(
         sample.dir.path().join(name).join("build.rs"),
@@ -171,11 +173,11 @@ fn featured_and_slow(sample: &crate::common::Sample, name: &str, millis: u32) {
     .expect("build script");
 }
 
-/// Each target allows itself the whole 8-thread share. Each case ends only once three cases run at
-/// once, so the run passes only when the targets run side by side. `alpha` and `beta` build as one
+/// Each check allows itself the whole share. Each case ends only once three cases run at
+/// once, so the run passes only when the checks run side by side. `alpha` and `beta` build as one
 /// group, `gamma` and `delta` each alone with their features.
 #[test]
-fn rust_targets_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
+fn rust_checks_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
     let sources: Vec<(&str, String)> = ["alpha", "beta", "gamma", "delta"]
         .into_iter()
         .map(|name| {
@@ -187,40 +189,34 @@ fn rust_targets_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
         .iter()
         .map(|(name, source)| (*name, source.as_str()))
         .collect();
-    let mut config = "[machine]\ncpu = '4'\n\
-                      [target.alpha]\nrunner = 'rust'\npackages = ['alpha']\nparallel = true\n\
-                      [target.beta]\nrunner = 'rust'\npackages = ['beta']\nparallel = true\n"
-        .to_owned();
-    for name in ["gamma", "delta"] {
-        config.push_str(&format!(
-            "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nparallel = true\nfeatures = ['x']\n",
-            alone(name)
-        ));
-    }
-    let sample = workspace(&config, &crates);
+    let groups = format!(
+        "alpha: {{ packages: [alpha], parallel: true }}\n\
+         beta: {{ packages: [beta], parallel: true }}\n{}{}",
+        alone("gamma", ", parallel: true"),
+        alone("delta", ", parallel: true"),
+    );
+    let sample = workspace(&groups, &crates);
+    sample.machine("cpu=4");
     for name in ["alpha", "beta", "gamma", "delta"] {
         featured_and_slow(&sample, name, 500);
     }
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
-    // Three cases meet while the last target builds, so the run funds them beside its build.
+    // Three cases meet while the last check builds, so the run funds them beside its build.
     let env = [
         ("PATH", path.as_str()),
         crate::common::FIXED_QUEUE,
         ("FG_TEST_THREAD_MEMORY_MIB", "3584"),
     ];
-    let names = ["alpha", "beta", "gamma", "delta"];
+    let names = ["rust.alpha", "rust.beta", "rust.gamma", "rust.delta"];
     let (doc, exit) = super::rust_group::run_with(&sample, &names, &env);
-    let logs: Vec<String> = ["alpha", "beta", "gamma", "delta"]
-        .iter()
-        .map(|name| log(target(&doc, name)))
-        .collect();
+    let logs: Vec<String> = names.iter().map(|name| log(target(&doc, name))).collect();
     assert_eq!(exit, 0, "{doc}\n{}", logs.join("\n"));
-    for name in ["alpha", "beta", "gamma", "delta"] {
+    for name in names {
         assert_eq!(target(&doc, name)["cases"]["passed"], 1, "{doc}");
     }
-    assert_eq!(target(&doc, "alpha")["rust_build"], "group", "{doc}");
-    assert_eq!(target(&doc, "gamma")["rust_build"], "alone", "{doc}");
+    assert_eq!(target(&doc, "rust.alpha")["rust_build"], "group", "{doc}");
+    assert_eq!(target(&doc, "rust.gamma")["rust_build"], "alone", "{doc}");
     let (spans, shown) = recorded(&sample, tools.path());
     let cases: Vec<&Span> = spans.iter().filter(|span| span.kind == "case").collect();
     let beside = |one: &Span| {
@@ -243,7 +239,7 @@ fn rust_targets_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
     in_turns(&spans, &shown);
 }
 
-/// Three targets with no `threads` start on one thread each, beside each other. Each builds alone
+/// Three checks with no `threads` start on one thread each, beside each other. Each builds alone
 /// into the shared output folder and runs its doctests, and every one of those Cargo calls runs
 /// by itself: rustdoc compiles each doctest, so a doctest pass waits for the run's builds as a
 /// build does.
@@ -258,20 +254,15 @@ fn builds_and_doctest_passes_run_one_at_a_time() {
         .iter()
         .map(|(name, source)| (*name, source.as_str()))
         .collect();
-    let mut config = "[machine]\ncpu = '4'\n".to_owned();
-    for (name, _) in &crates {
-        config.push_str(&format!(
-            "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nfeatures = ['x']\n",
-            alone(name)
-        ));
-    }
-    let sample = workspace(&config, &crates);
+    let groups: String = crates.iter().map(|(name, _)| alone(name, "")).collect();
+    let sample = workspace(&groups, &crates);
+    sample.machine("cpu=4");
     for (name, _) in &crates {
         featured_and_slow(&sample, name, 500);
     }
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta", "gamma"], &path);
+    let (doc, exit) = run(&sample, &["rust.alpha", "rust.beta", "rust.gamma"], &path);
     assert_eq!(exit, 0, "{doc}");
     let (spans, shown) = recorded(&sample, tools.path());
     assert_eq!(jobs_of(&spans, "build").len(), 3, "{shown}");
@@ -283,51 +274,38 @@ fn builds_and_doctest_passes_run_one_at_a_time() {
     in_turns(&spans, &shown);
 }
 
-/// Two parts of one target build in turn, as two targets do.
+/// The two parts of one check, one for each Cargo project, build in turn, as two checks do.
 #[test]
 fn two_parts_capped_at_the_whole_share_build_in_turn() {
-    let mut config = "[machine]\ncpu = '4'\n\
-                      [target.suite]\nrunner = 'parts'\nparts = ['p1', 'p2']\n"
-        .to_owned();
+    let sample = Sample::with_config(&[(
+        "boundaries/rust.yaml",
+        &boundary("suite: { parallel: true }"),
+    )]);
+    sample.machine("cpu=4");
+    let root = sample.dir.path();
     for name in ["p1", "p2"] {
-        config.push_str(&format!(
-            "[target.{name}]\nselection = 'opt-in'\nrunner = 'rust'\npackages = ['{}']\n\
-             parallel = true\nfeatures = ['x']\n",
-            alone(name)
-        ));
+        write_crate(root, name, "", &format!("#[test] fn {name}() {{}}\n"));
+        generate_lockfile(&root.join(name));
     }
-    let sample = workspace(
-        &config,
-        &[
-            ("p1", "#[test] fn p1() {}\n"),
-            ("p2", "#[test] fn p2() {}\n"),
-        ],
-    );
-    featured(&sample, "p1");
-    featured(&sample, "p2");
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
-    let (doc, exit) = run(&sample, &["suite"], &path);
+    let (doc, exit) = run(&sample, &["rust.suite"], &path);
     assert_eq!(exit, 0, "{doc}");
     let (spans, shown) = recorded(&sample, tools.path());
     assert_eq!(jobs_of(&spans, "build").len(), 2, "{shown}");
     in_turns(&spans, &shown);
 }
 
-/// Two parts of one group, 2 threads each on a 4-thread share, whose group's kinds would give
-/// `alpha` an integration test it does not run, so the group builds in one call per set of kinds.
-/// The two calls take turns.
+/// Two checks that build together, and whose programs would give `alpha` an integration test it does
+/// not run, so they build in one call per set of programs. The two calls take turns.
 #[test]
-fn a_group_split_by_its_kinds_builds_its_calls_in_turn() {
+fn a_build_split_by_its_programs_makes_its_calls_in_turn() {
     let sample = workspace(
-        "[machine]\ncpu = '4'\n\
-         [target.suite]\nrunner = 'parts'\nparts = ['alpha', 'beta']\n\
-         [target.alpha]\nselection = 'opt-in'\nrunner = 'rust'\npackages = ['a']\nlib = true\n\
-         parallel = true\n\
-         [target.beta]\nselection = 'opt-in'\nrunner = 'rust'\npackages = ['b']\nlib = true\n\
-         tests = true\nparallel = true\n",
+        "alpha: { packages: [a], programs: [lib], parallel: true }\n\
+         beta: { packages: [b], programs: [lib, tests], parallel: true }",
         &[("a", "#[test] fn a() {}\n"), ("b", "#[test] fn b() {}\n")],
     );
+    sample.machine("cpu=4");
     let tests = sample.dir.path().join("a/tests");
     fs::create_dir_all(&tests).expect("a's tests");
     fs::write(
@@ -337,7 +315,7 @@ fn a_group_split_by_its_kinds_builds_its_calls_in_turn() {
     .expect("an integration test alpha does not run");
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
-    let (doc, exit) = run(&sample, &["suite"], &path);
+    let (doc, exit) = run(&sample, &["rust.alpha", "rust.beta"], &path);
     assert_eq!(exit, 0, "{doc}");
     let (spans, shown) = recorded(&sample, tools.path());
     let mut builds: Vec<&Span> = spans.iter().filter(|span| span.kind == "build").collect();
@@ -348,31 +326,26 @@ fn a_group_split_by_its_kinds_builds_its_calls_in_turn() {
     assert_eq!(
         packages,
         [["a".to_owned()], ["b".to_owned()]],
-        "one call per set of kinds:\n{shown}"
+        "one call per set of programs:\n{shown}"
     );
     in_turns(&spans, &shown);
 }
 
-/// `a`'s source changed while its time did not, so its target asks Cargo a second time. `c` builds
+/// `a`'s source changed while its time did not, so its check asks Cargo a second time. `c` builds
 /// in between, and the second call of `a` waits for its turn like any other build.
 #[test]
 fn a_second_call_for_one_build_waits_for_its_turn() {
-    let mut config = "[machine]\ncpu = '4'\n".to_owned();
-    for name in ["a", "c"] {
-        config.push_str(&format!(
-            "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nparallel = true\nfeatures = ['x']\n",
-            alone(name)
-        ));
-    }
+    let groups = ["a", "c"].map(|name| alone(name, ", parallel: true"));
     let sample = workspace(
-        &config,
+        &groups.concat(),
         &[("a", "#[test] fn a() {}\n"), ("c", "#[test] fn c() {}\n")],
     );
+    sample.machine("cpu=4");
     featured(&sample, "a");
     featured_and_slow(&sample, "c", 1000);
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
-    let (doc, exit) = run(&sample, &["a"], &path);
+    let (doc, exit) = run(&sample, &["rust.a"], &path);
     assert_eq!(exit, 0, "{doc}");
     let source = sample.dir.path().join("a/src/lib.rs");
     let built = fs::metadata(&source).and_then(|data| data.modified());
@@ -382,7 +355,7 @@ fn a_second_call_for_one_build_waits_for_its_turn() {
     file.set_modified(built.expect("a time")).expect("its time");
     fs::write(tools.path().join("compiles"), "").expect("a new log");
 
-    let (doc, exit) = run(&sample, &["a", "c"], &path);
+    let (doc, exit) = run(&sample, &["rust.a", "rust.c"], &path);
     assert_eq!(exit, 0, "{doc}");
     let (spans, shown) = recorded(&sample, tools.path());
     let of_a = |span: &&Span| span.kind == "build" && span.packages == ["a"];
@@ -391,26 +364,25 @@ fn a_second_call_for_one_build_waits_for_its_turn() {
 }
 
 /// On a 2-thread share, `a`'s case ends only once `c` ran, and `c` can start only on the slot that `b`
-/// gave back. So the run passes only when a target that is done gives its slot back while another
+/// gave back. So the run passes only when a check that is done gives its slot back while another
 /// still tests, not when the slowest one ends.
 #[test]
-fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
-    let config = "[machine]\ncpu = '2'\n\
-                  [target.a]\nrunner = 'rust'\npackages = ['a']\n\
-                  [target.b]\nrunner = 'command'\ncommand = ['true']\n\
-                  [target.c]\nrunner = 'command'\n\
-                  command = ['sh', '-c', 'mkdir -p case-marks && touch case-marks/c']\n";
+fn a_check_that_is_done_gives_its_threads_back_while_another_still_tests() {
+    let mut rust = boundary("a: { packages: [a] }");
+    rust.push_str(
+        "custom:\n  b: { type: test, run: ['true'] }\n  \
+         c: { type: test, run: [sh, -c, 'mkdir -p case-marks && touch case-marks/c'] }\n",
+    );
     let case = "#[test] fn a() { marks::mark_and_wait(\"a\", 2); }\n";
-    let sample = workspace(config, &[("a", case)]);
+    let sample = workspace_of(&[("boundaries/rust.yaml", &rust)], &[("a", case)]);
+    sample.machine("cpu=2");
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
-    let (doc, exit) = run(&sample, &["a", "b", "c"], &path);
-    let logs: Vec<String> = ["a", "b", "c"]
-        .iter()
-        .map(|name| log(target(&doc, name)))
-        .collect();
+    let names = ["rust.a", "rust.b", "rust.c"];
+    let (doc, exit) = run(&sample, &names, &path);
+    let logs: Vec<String> = names.iter().map(|name| log(target(&doc, name))).collect();
     assert_eq!(exit, 0, "{doc}\n{}", logs.join("\n"));
-    for name in ["a", "b", "c"] {
+    for name in names {
         assert_eq!(target(&doc, name)["cases"]["passed"], 1, "{doc}");
     }
 }

@@ -1,7 +1,6 @@
 //! `fastgate resources gc` is always a way out: no change around a kept service leaves its memory
 //! charged for good.
-use super::super::warm::{GC, queue};
-use super::place::{PLACES, kept, log, places};
+use super::place::{PLACES, log, places};
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 

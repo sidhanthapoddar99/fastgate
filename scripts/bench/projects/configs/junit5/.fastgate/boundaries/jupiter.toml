@@ -1,9 +1,0 @@
-paths = ["jupiter-tests/**"]
-uses = ["modules"]
-
-[target.jupiter-tests]
-runner = "command"
-command = ["flock", "./gradlew", "bash", "-ec", "rm -rf -- jupiter-tests/build/test-results/test; status=0; ./gradlew -I bench.init.gradle.kts -Pjunit.develocity.predictiveTestSelection.enabled=false --no-daemon -Pkotlin.compiler.execution.strategy=in-process :jupiter-tests:test --rerun --console=plain || status=$?; python3 -I ./junit-merge.py \"$FASTGATE_JUNIT\" \"jupiter-tests/build/test-results/test/*.xml\"; exit \"$status\""]
-junit = true
-path-independent = true
-description = "The Jupiter API, engine and params tests"

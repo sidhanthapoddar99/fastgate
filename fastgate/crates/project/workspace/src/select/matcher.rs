@@ -231,25 +231,6 @@ impl RuleMatcher {
         }
         hits
     }
-
-    /// Rules that would take this path before its actual owner but for their own exceptions.
-    pub(in crate::select) fn excluded_before(&self, path: &str, winner: usize) -> Vec<usize> {
-        let mut rules: Vec<_> = self
-            .paths
-            .matches(path)
-            .into_iter()
-            .map(|index| self.owners[index].0)
-            .filter(|&rule| rule < winner && self.except[rule].is_match(path))
-            .collect();
-        rules.sort_unstable();
-        rules.dedup();
-        rules
-    }
-
-    /// The rule that takes the path: the first that matches it.
-    pub fn first(&self, path: &str) -> Option<RuleHit<'_>> {
-        self.hits(path).into_iter().next()
-    }
 }
 
 #[cfg(test)]
@@ -260,7 +241,7 @@ mod tests {
     fn pat(glob: &str) -> Pattern {
         Pattern {
             glob: glob.into(),
-            source: Location::file("fastgate.toml"),
+            source: Location::file(".fastgate/boundaries/api.yaml"),
         }
     }
 

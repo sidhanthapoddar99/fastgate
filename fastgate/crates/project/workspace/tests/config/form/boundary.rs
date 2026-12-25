@@ -58,7 +58,6 @@ fn reads_of_a_boundary_count_documents_for_its_tests_and_give_it_no_file() {
         let readers = loaded.compiled.read_hits(path).map(|(name, _)| name);
         assert_eq!(readers.collect::<Vec<_>>(), ["api.unit"], "{path}");
     }
-    assert!(loaded.project.boundary["api"].value.include.is_empty());
 }
 
 /// What a boundary or the project says for all its checks holds for those that can have it.

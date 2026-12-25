@@ -1,13 +1,15 @@
 use super::{Inputs, Mode, Scope, Selection, Sight};
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
+use fastgate_workspace::config::test_project;
 use fastgate_workspace::git::Repo;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
-const CONFIG: &str = "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n";
+const BOUNDARY: &str = "boundaries/fixture.yaml";
+const CONFIG: &str = "paths: ['**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n";
 
 fn git(dir: &Path, args: &[&str]) {
     let status = fastgate_base::test_git::command(dir)
@@ -52,19 +54,19 @@ fn with_home(test: impl FnOnce()) {
 }
 
 fn args(root: &Path) -> ArgMatches {
+    let config = root.join("project/.fastgate/fastgate.yaml");
     let mut matches = crate::frame::tree::tree()
-        .try_get_matches_from([
-            "fastgate",
-            "gate",
-            "--config",
-            root.join("project/fastgate.toml").to_str().unwrap(),
-        ])
+        .try_get_matches_from(["fastgate", "gate", "--config", config.to_str().unwrap()])
         .unwrap();
     matches.remove_subcommand().unwrap().1
 }
 
 fn load(root: &Path, mode: &Mode<'_>) -> Result<Inputs, Failure> {
-    let loaded = crate::selection::load(&args(root))?;
+    select(&args(root), mode)
+}
+
+fn select(args: &ArgMatches, mode: &Mode<'_>) -> Result<Inputs, Failure> {
+    let loaded = crate::selection::load(args)?;
     let repo = Repo::open(&loaded.root)?;
     Inputs::select(loaded, repo, mode)
 }
@@ -83,17 +85,8 @@ fn opened(root: &Path) -> (fastgate_workspace::config::Loaded, Repo) {
 fn fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::create_dir(root.join("project")).unwrap();
-    fastgate_workspace::config::migrate::write_test_project(
-        root.join("project/fastgate.toml"),
-        CONFIG,
-    )
-    .unwrap();
-    fs::write(
-        root.join(".gitignore"),
-        "project/fastgate.toml\nproject/.fastgate/\n",
-    )
-    .unwrap();
+    test_project::write(&root.join("project"), &[(BOUNDARY, CONFIG)]);
+    fs::write(root.join(".gitignore"), "project/.fastgate/\n").unwrap();
     fs::write(root.join("project/inside"), "original").unwrap();
     fs::write(root.join("outside"), "outside").unwrap();
     git(root, &["init", "-q", "-b", "main"]);
@@ -139,11 +132,8 @@ fn the_handoff_binding_covers_dirty_files_outside_paths_config_index_and_head() 
             fs::write(path("outside"), "outside edit").unwrap();
             let outside = binding(root, &mode);
             assert_ne!(outside, staged);
-            fastgate_workspace::config::migrate::write_test_project(
-                path("project/fastgate.toml"),
-                format!("{CONFIG}# config edit\n"),
-            )
-            .unwrap();
+            let edited = format!("{CONFIG}# config edit\n");
+            test_project::write(&path("project"), &[(BOUNDARY, &edited)]);
             let config = binding(root, &mode);
             assert_ne!(config, outside, "Git ignores the config");
         }
@@ -202,7 +192,7 @@ fn an_all_gate_selects_every_tracked_file_and_no_base() {
         };
         assert_eq!(tracked, &["inside"]);
         assert_eq!(selection.inputs.base(), None);
-        assert_eq!(selection.tests.unwrap().targets, ["t"]);
+        assert_eq!(selection.tests.unwrap().targets, ["fixture.t"]);
     });
 }
 
@@ -252,7 +242,7 @@ fn a_hidden_index_flag_selects_every_automatic_test_and_is_bound() {
             assert_ne!(binding(root, &mode), clean, "the flag is bound");
             let inputs = load(root, &mode).unwrap();
             let tests = inputs.tests(&mode).unwrap();
-            assert_eq!(tests.targets, ["t"]);
+            assert_eq!(tests.targets, ["fixture.t"]);
             let warned: Vec<_> = tests.warnings.iter().map(|w| w.code.id).collect();
             let changed = matches!(mode, Mode::Changed);
             assert_eq!(warned, if changed { vec!["FG3007"] } else { vec![] });
@@ -261,49 +251,30 @@ fn a_hidden_index_flag_selects_every_automatic_test_and_is_bound() {
 }
 
 #[test]
-fn unavailable_resources_stop_gate_selection_before_reuse() {
-    with_home(|| {
-        let dir = fixture();
-        let folder = dir.path().join("project/.fastgate");
-        fs::create_dir(folder.join("resources")).unwrap();
-        fs::write(
-            folder.join("resources/mail.yaml"),
-            "inputs: []\nstart: [{run: [mail, serve]}]\nstop: []",
-        )
-        .unwrap();
-        fs::write(
-            folder.join("boundaries/fixture.toml"),
-            "paths=['**']\nresources=['mail']\n[target.t]\nrunner='go'",
-        )
-        .unwrap();
-        let mode = Mode::Test(vec!["t".into()]);
-        let inputs = load(dir.path(), &mode).unwrap();
-        let Err(error) = inputs.tests(&mode) else {
-            panic!("unsupported resource reached the gate")
-        };
-        assert!(error.0.iter().any(|d| d.cause.contains("mail")));
-    });
-}
-
-#[test]
 fn gate_binding_seals_the_cost_loaded_before_the_first_snapshot() {
     with_home(|| {
         let dir = fixture();
-        let folder = dir.path().join("project/.fastgate");
-        fs::create_dir(folder.join("resources")).unwrap();
-        fs::write(folder.join("resources/web.yaml"),"inputs: []\ncopies: {min: 2, max: 9}\nstart: [{run: ['true']}]\nready: [{run: ['true']}]\nstop: []").unwrap();
-        fs::write(
-            folder.join("boundaries/fixture.toml"),
-            "paths=['**']\n[target.a]\nrunner='parts'\nparts=['api']\n\
-  [target.b]\nrunner='parts'\nparts=['api']\n\
-  [target.api]\nselection='opt-in'\nrunner='pytest'\nsplit=false\nresources=['web']",
-        )
-        .unwrap();
-        let global = Path::new(&std::env::var_os("FASTGATE_HOME").unwrap()).join("fastgate.toml");
-        fs::write(&global, "[resources]\ncontainer-memory='1GiB'").unwrap();
-        let mode = Mode::Test(vec!["a".into(), "b".into()]);
+        test_project::write(
+            &dir.path().join("project"),
+            &[
+                (
+                    "resources/web.yaml",
+                    "services:\n  server:\n    run: ['true']\n    ready: ['true']\n    \
+                     cleanup: ['true']\n    reads: []\n",
+                ),
+                (
+                    BOUNDARY,
+                    "paths: ['**']\ncustom:\n  \
+                     a: { type: test, run: ['true'], reads: [], resources: [web] }\n  \
+                     b: { type: test, run: ['true'], reads: [], resources: [web] }\n",
+                ),
+            ],
+        );
+        let global = Path::new(&std::env::var_os("FASTGATE_HOME").unwrap()).join("fastgate.yaml");
+        fs::write(&global, "resources: { container-memory: 1GiB }\n").unwrap();
+        let mode = Mode::Test(vec!["fixture.a".into(), "fixture.b".into()]);
         let before = load(dir.path(), &mode).unwrap();
-        fs::write(&global, "[resources]\ncontainer-memory='2GiB'").unwrap();
+        fs::write(&global, "resources: { container-memory: 2GiB }\n").unwrap();
         let tests = before.tests(&mode).unwrap();
         let after = load(dir.path(), &mode).unwrap();
         assert_ne!(

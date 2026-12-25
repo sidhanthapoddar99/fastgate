@@ -3,19 +3,14 @@
 
 use super::Picked;
 use fastgate_workspace::config::{Loaded, RunKind};
-use fastgate_workspace::select::covered;
 use std::collections::BTreeMap;
 
-/// Leaves out each target that another one of the selection covers: one in its `covered-by`, or
-/// one it is a part of. A target in `typed`, the names on the command line, gives way only to the
-/// target it is a part of, which runs it whole.
-pub(crate) fn leave_out(loaded: &Loaded, picked: &mut Picked, typed: &[String]) {
+/// Leaves out each target that another one of the selection runs as a part. A name on the command
+/// line gives way too, because the other one runs it whole.
+pub(crate) fn leave_out(loaded: &Loaded, picked: &mut Picked) {
     let config = &loaded.config;
-    let stays = |name: &str| typed.iter().any(|typed| typed == name);
-    let mut gone = covered(&config.model, &picked.targets, &stays);
-    picked.targets.retain(|name| !gone.contains_key(name));
     // A target with parts is never a part, so the one that covers here always runs.
-    let parts: BTreeMap<_, _> = picked
+    let gone: BTreeMap<_, _> = picked
         .targets
         .iter()
         .filter_map(|parent| match &config.runs[parent].kind {
@@ -26,11 +21,10 @@ pub(crate) fn leave_out(loaded: &Loaded, picked: &mut Picked, typed: &[String]) 
         .filter(|(part, _)| picked.targets.contains(part))
         .map(|(part, parent)| (part.clone(), parent.clone()))
         .collect();
-    picked.targets.retain(|name| !parts.contains_key(name));
-    gone.extend(parts);
     if gone.is_empty() {
         return;
     }
+    picked.targets.retain(|name| !gone.contains_key(name));
     let targets = &picked.targets;
     picked.rust_scopes.retain(|leaf, _| {
         let runs = |target: &String| config.execution_names(target).any(|name| name == leaf);

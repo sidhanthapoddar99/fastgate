@@ -1,7 +1,7 @@
 //! Keep the machine's policy separate from the requesting command's private settings.
 use super::Reserve;
 use crate::config::de::{self, Sink};
-use crate::config::keys::options::{FlagValue, flag_layer};
+use crate::config::keys::set::{Set, reserve};
 use crate::config::load::{Layer, LayerKind};
 use crate::config::tree::Node;
 use fastgate_diag::{Diagnostic, codes};
@@ -31,20 +31,22 @@ impl AdmissionReserve {
         Self::resolve(base, flags)
     }
 
-    /// A queue command can run outside a project. It accepts reserve flags only.
-    pub fn for_queue(base: Reserve, args: &[FlagValue]) -> Result<Self, Vec<Diagnostic>> {
-        let (mut tree, faults) = flag_layer(args);
-        if !faults.is_empty() {
-            return Err(faults);
-        }
-        let entry = tree.take(&["reserve"]);
-        if !tree.is_empty_table() {
+    /// A queue command can run outside a project, so of `--set` it takes a reserve only.
+    pub fn for_queue(base: Reserve, given: &[String]) -> Result<Self, Vec<Diagnostic>> {
+        let sets: fastgate_diag::Result<Vec<Set>> =
+            given.iter().map(|raw| Set::parse(raw)).collect();
+        let sets = sets.map_err(|fault| vec![*fault])?;
+        if !sets.iter().all(Set::is_reserve) {
             return Err(vec![Diagnostic::error(
                 &codes::config::BAD_SET,
                 "queue exec only accepts reserve.cpu, reserve.memory and reserve.memory-floor",
             )]);
         }
-        Self::resolve(base, entry.as_ref().map(|e| &e.node))
+        let (tree, faults) = reserve(&sets);
+        if !faults.is_empty() {
+            return Err(faults);
+        }
+        Self::resolve(base, tree.at(&["reserve"]))
     }
 
     fn resolve(base: Reserve, flags: Option<&Node>) -> Result<Self, Vec<Diagnostic>> {

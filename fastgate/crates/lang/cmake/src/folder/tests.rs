@@ -129,3 +129,22 @@ fn the_shared_compiled_files_are_no_build_folder_and_go_when_nobody_uses_them() 
     assert_eq!(gone.map(|shared| shared.bytes), Some(5));
     assert!(!objects.exists());
 }
+
+/// Earlier versions kept passes of single test programs beside the build folders. The first
+/// cleanup takes them whatever their age, and each folder that is no build and not theirs stays.
+#[test]
+fn the_passes_that_earlier_versions_kept_go_at_the_first_cleanup() {
+    let all = tempfile::tempdir().expect("a folder");
+    for name in ["program-passes", "passes", "notes"] {
+        fs::create_dir(all.path().join(name)).expect("a folder");
+        fs::write(all.path().join(name).join("one"), "12345").expect("a pass");
+    }
+    let left = || ["program-passes", "passes", "notes"].map(|name| all.path().join(name).exists());
+    let (asked, _) = clean(all.path(), How::Preview);
+    assert_eq!((asked.folders.len(), asked.of_parts), (0, 10));
+    assert_eq!(left(), [true; 3], "a preview removes nothing");
+    let (gone, _) = clean(all.path(), How::Whole);
+    assert_eq!((gone.folders.len(), gone.of_parts), (0, 10));
+    assert_eq!(left(), [false, false, true]);
+    assert_eq!(clean(all.path(), How::Whole).0.of_parts, 0, "once");
+}

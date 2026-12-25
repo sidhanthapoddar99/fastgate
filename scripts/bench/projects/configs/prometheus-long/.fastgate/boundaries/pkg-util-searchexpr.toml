@@ -1,9 +1,0 @@
-paths = [
-    "util/searchexpr/*",
-    "util/searchexpr/testdata/**",
-]
-uses = ["storage-and-query"]
-
-[target.go-util-searchexpr]
-runner = "go"
-packages = ["./util/searchexpr"]

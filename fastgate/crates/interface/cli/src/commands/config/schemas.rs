@@ -5,12 +5,10 @@ use crate::commands::load_args::load_options;
 use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::build::join::Place;
 use fastgate_workspace::config::explain::{Explanation, Held, Values, explain};
 use fastgate_workspace::config::form::keys::words::Language;
 use fastgate_workspace::config::schema::{self, File};
-use fastgate_workspace::config::view::explain_target::{TargetExplanation, explain_target};
-use fastgate_workspace::config::{Find, Loaded, load, load_global};
+use fastgate_workspace::config::{Find, load, load_global};
 use serde_json::Value;
 
 /// The kinds of file with a flag of their own.
@@ -56,9 +54,6 @@ pub(super) fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
         diagnostics.extend(loaded.warnings.iter().cloned());
     }
     let explained = match (&loaded, rest) {
-        (Ok(loaded), Some(key)) if loaded.written().is_none() => {
-            return explain_for_target(loaded, first, key, diagnostics);
-        }
         (Ok(loaded), _) => explain(&key(first, rest), &Values::from(loaded))?,
         (Err(faults), rest) if rest.is_some() || matches!(options.find, Find::File(_)) => {
             diagnostics.extend(faults.iter().cloned());
@@ -85,18 +80,6 @@ fn key(first: &str, rest: Option<&str>) -> String {
     }
 }
 
-fn explain_for_target(
-    loaded: &Loaded,
-    target: &str,
-    key: &str,
-    diagnostics: Vec<Diagnostic>,
-) -> Result<Outcome, Failure> {
-    let e = explain_target(loaded, target, key)?;
-    let text = target_explanation_text(&e);
-    let out = Outcome::new().text(text).diagnostics(diagnostics);
-    Ok(add_json_fields(out, &e))
-}
-
 fn add_json_fields(mut out: Outcome, value: &impl serde::Serialize) -> Outcome {
     if let Ok(Value::Object(map)) = serde_json::to_value(value) {
         for (k, v) in map {
@@ -104,71 +87,6 @@ fn add_json_fields(mut out: Outcome, value: &impl serde::Serialize) -> Outcome {
         }
     }
     out
-}
-
-fn target_explanation_text(e: &TargetExplanation) -> String {
-    if !e.applies {
-        let msg = e
-            .not_applicable_reason
-            .as_deref()
-            .unwrap_or("setting does not apply to this target");
-        return format!("{msg}\n");
-    }
-    let mut out = format!(
-        "{} = {}   for target {}\n",
-        e.key,
-        show_value(e.value.as_ref()),
-        e.target
-    );
-    if let Some(w) = &e.winner {
-        out.push_str(&format_place_line("won", w));
-        if matches!(
-            e.key.as_str(),
-            "rust.test.profile.debug" | "rust.test.profile.dependencies.debug"
-        ) && w.source.as_deref() == Some("built-in")
-        {
-            out.push_str("  to use the project's own value: debug = \"project\"\n");
-        }
-    }
-    for loser in &e.losers {
-        out.push_str(&format_place_line("lost", &loser.place));
-        out.push_str(&format!("        {}\n", loser.reason));
-    }
-    out.push_str(&format!(
-        "  built-in: {}\n",
-        show_value(e.built_in.as_ref())
-    ));
-    out.push_str(&format!(
-        "  in the pass key: {}    in the build group: {}\n",
-        yes_no(e.in_pass_key),
-        yes_no(e.in_group_key),
-    ));
-    out
-}
-
-fn format_place_line(label: &str, place: &Place) -> String {
-    let val = show_value(Some(&place.value));
-    let loc = match (&place.file, place.line, place.column) {
-        (Some(f), Some(l), Some(c)) => format!("{f}:{l}:{c}"),
-        (Some(f), _, _) => f.clone(),
-        _ => place.source.clone().unwrap_or_else(|| "built-in".into()),
-    };
-    match &place.table {
-        Some(table) => format!("  {label:<5} {val:<9} {loc:<30} {table}\n"),
-        None => format!("  {label:<5} {val:<9} {loc}\n"),
-    }
-}
-
-fn show_value(value: Option<&Value>) -> String {
-    match value {
-        None | Some(Value::Null) => "none".into(),
-        Some(Value::String(s)) => s.clone(),
-        Some(other) => other.to_string(),
-    }
-}
-
-fn yes_no(b: bool) -> &'static str {
-    if b { "yes" } else { "no" }
 }
 
 fn explanation_text(e: &Explanation) -> String {

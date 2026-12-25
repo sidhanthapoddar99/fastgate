@@ -7,7 +7,7 @@ use super::kind::Takes;
 use super::places::{self, Places};
 use super::{Change, Kind, Layer, Saved, State, entries, said};
 use crate::config::edit::{self, ByHand};
-use crate::config::form::home::{old_alone, wants_migration};
+use crate::config::form::home::{not_read, old_alone};
 use crate::config::load::{self, LoadOptions};
 use crate::config::view::files::Values;
 use crate::config::view::files::address::{self, Address};
@@ -157,7 +157,7 @@ fn outside(layer: Layer) -> String {
 fn current(places: &Places, layer: Layer, file: &Path) -> Result<String, String> {
     let home = places.home.as_deref().filter(|_| layer == Layer::Global);
     if let Some(old) = home.and_then(old_alone) {
-        return Err(wants_migration(&old).to_string());
+        return Err(not_read(&old).to_string());
     }
     let shown = file.display();
     match load::read_regular(file) {

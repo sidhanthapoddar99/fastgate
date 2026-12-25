@@ -45,7 +45,6 @@ impl Job {
         root: &Path,
         cap: Option<Duration>,
         run: &str,
-        batch: Option<(u32, &[String])>,
         (ends, claims, left_out): (Option<&Path>, Option<&Path>, &[CaseId]),
     ) -> String {
         let worker = self.worker.map(|(index, count)| {
@@ -56,8 +55,7 @@ impl Job {
             "mine": self.mine, "others": self.others, "until": self.until,
             "ends": ends, "claims": claims.map(|folder| folder.join("")),
             "skip": left_out.iter().map(|id| &id.0).collect::<Vec<_>>(),
-            "exact_filter":self.exact_filter,"batch":batch,
-            "cases": self.cases, "holds": self.holds,
+            "exact_filter": self.exact_filter, "cases": self.cases, "holds": self.holds,
         })
         .to_string()
     }

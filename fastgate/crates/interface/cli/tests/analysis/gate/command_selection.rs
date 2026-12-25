@@ -2,7 +2,7 @@
 //! show, from the tree as each rung finds it, and with a rung that has no native unit at all.
 
 use super::command_units::{commands, unit, unit_at};
-use super::{CONFIG, fifo, fixture, gate, guard_off, statuses, with_test_command};
+use super::{APP, LINTED, PASSES, SCRIPTS, app_with, fifo, fixture, gate, guard_off, statuses};
 use crate::common::busy::until_beside;
 use crate::common::{LIGHT_JOBS, Sample, commit};
 use serde_json::Value;
@@ -10,22 +10,22 @@ use std::fs;
 use std::path::Path;
 use std::process::Stdio;
 
-/// The gate fixture's test target with a command unit as the only unit of the lint and the
-/// typecheck rung.
+mod ignored;
+
+/// The gate fixture's test with a command unit as the only unit of the lint and the typecheck rung.
 fn command_only() -> Sample {
     let sample = fixture();
-    let root = sample.dir.path();
-    let tests = &CONFIG[..CONFIG.find("[target.app-lint]").unwrap()];
-    let config = format!(
-        "{tests}{}{}",
-        unit("app-style", "lint", "style.txt"),
-        unit("app-shapes", "typecheck", "shapes.txt"),
-    );
-    for file in ["style.txt", "shapes.txt"] {
-        fs::write(root.join("app").join(file), "ok\n").unwrap();
+    let tests = app_with(PASSES) + "typecheck: false\n";
+    sample.config(&[("boundaries/app.yaml", &tests)]);
+    for (name, rung) in [("style", "lint"), ("shapes", "typecheck")] {
+        let file = format!("{name}.txt");
+        unit(&sample, name, rung, &file);
+        sample.write(&format!("app/{file}"), "ok\n");
     }
-    crate::common::write(root, "fastgate.toml", &config);
-    commit(root, "command units alone on lint and typecheck");
+    commit(
+        sample.dir.path(),
+        "command units alone on lint and typecheck",
+    );
     sample
 }
 
@@ -38,78 +38,20 @@ fn a_rung_with_only_command_units_runs_them_in_every_mode() {
     let root = sample.dir.path();
     let doc = gate(&sample, &["--all"], 0);
     assert_eq!(statuses(&doc)[..2], ["passed", "passed"], "{doc:#}");
-    assert_eq!(commands(&doc, 0), ["app-style"], "{doc:#}");
-    assert_eq!(commands(&doc, 1), ["app-shapes"], "{doc:#}");
+    assert_eq!(commands(&doc, 0), ["style.ok"], "{doc:#}");
+    assert_eq!(commands(&doc, 1), ["shapes.ok"], "{doc:#}");
 
     fs::write(root.join("app/style.txt"), "bad\n").unwrap();
     let doc = gate(&sample, &["--changed"], 1);
     assert_eq!(statuses(&doc)[0], "failed", "{doc:#}");
-    assert_eq!(commands(&doc, 0), ["app-style"], "{doc:#}");
+    assert_eq!(commands(&doc, 0), ["style.ok"], "{doc:#}");
     fs::write(root.join("app/style.txt"), "ok\n").unwrap();
 
     fs::write(root.join("app/shapes.txt"), "bad\n").unwrap();
     commit(root, "a shape the typecheck command refuses");
     let doc = gate(&sample, &["--delta", "HEAD~1"], 1);
     assert_eq!(statuses(&doc)[..2], ["no-work", "failed"], "{doc:#}");
-    assert_eq!(commands(&doc, 1), ["app-shapes"], "{doc:#}");
-
-    // A source file still needs a checker of its own.
-    fs::write(root.join("app/lint.py"), "value = 2\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 3);
-    assert_eq!(statuses(&doc)[0], "could-not-run", "{doc:#}");
-}
-
-/// The gate fixture with a lint command that reads `app/gen/schema.txt`, which Git ignores and
-/// the unit names in its own `reads`.
-fn with_ignored_input() -> Sample {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let schema = unit_at("app-schema", "lint", "app/gen/schema.txt");
-    crate::common::write(root, "fastgate.toml", &format!("{CONFIG}{schema}"));
-    crate::common::write(root, ".gitignore", "app/gen/\n");
-    crate::common::write(root, ".fastignore", "!/app/gen/**\n");
-    commit(root, "a lint command over an ignored schema");
-    sample
-}
-
-#[test]
-fn a_changed_ignored_input_selects_its_command() {
-    if guard_off() {
-        return;
-    }
-    let sample = with_ignored_input();
-    let root = sample.dir.path();
-    fs::create_dir_all(root.join("app/gen")).unwrap();
-    fs::write(root.join("app/gen/schema.txt"), "ok\n").unwrap();
-    let doc = gate(&sample, &["--all"], 0);
-    assert!(
-        commands(&doc, 0).contains(&"app-schema".to_owned()),
-        "{doc:#}"
-    );
-
-    fs::write(root.join("app/gen/schema.txt"), "bad\n").unwrap();
-    let status = fastgate_base::test_git::command(root)
-        .args(["status", "--porcelain"])
-        .output()
-        .unwrap();
-    assert!(status.stdout.is_empty(), "Git shows no change");
-    let doc = gate(&sample, &["--changed"], 1);
-    assert_eq!(statuses(&doc)[0], "failed", "{doc:#}");
-    assert_eq!(commands(&doc, 0), ["app-schema"], "{doc:#}");
-}
-
-#[test]
-fn a_new_ignored_input_selects_its_command() {
-    if guard_off() {
-        return;
-    }
-    let sample = with_ignored_input();
-    let root = sample.dir.path();
-    fs::create_dir_all(root.join("app/gen")).unwrap();
-    fs::write(root.join("app/gen/schema.txt"), "bad\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 1);
-    assert_eq!(statuses(&doc)[0], "failed", "{doc:#}");
-    assert_eq!(commands(&doc, 0), ["app-schema"], "{doc:#}");
+    assert_eq!(commands(&doc, 1), ["shapes.ok"], "{doc:#}");
 }
 
 /// The start of a unit's command that waits, after it writes `.git/ready`, until the gate's
@@ -123,11 +65,9 @@ pub(super) const WAITS: &str = "exec 3< .git/release; touch .git/ready; cat <&3 
 fn check_after_tests_pause(args: &[&str], between: impl FnOnce(&Path)) -> Value {
     let sample = fixture();
     let root = sample.dir.path();
-    let tests = with_test_command(&format!("{WAITS} test \\\"$(cat verdict.txt)\\\" = pass"));
-    let config = tests + &unit_at("layout", "check", "layout/rules.txt");
-    fs::create_dir(root.join("layout")).unwrap();
-    fs::write(root.join("layout/rules.txt"), "ok\n").unwrap();
-    crate::common::write(root, "fastgate.toml", &config);
+    sample.write(APP, &app_with(&format!("{WAITS} {PASSES}")));
+    unit_at(&sample, "layout", "check", "layout/rules.txt");
+    sample.write("layout/rules.txt", "ok\n");
     commit(root, "a check command in a boundary of its own");
     // Only the test target's boundary changed when the gate starts.
     fs::write(root.join("app/note.txt"), "a note\n").unwrap();
@@ -175,7 +115,7 @@ fn the_check_rung_selects_from_the_tree_it_finds() {
     });
     assert_eq!(doc["exit_code"], 1, "{doc:#}");
     assert_eq!(statuses(&doc)[3], "failed", "{doc:#}");
-    assert_eq!(commands(&doc, 3), ["layout"], "{doc:#}");
+    assert_eq!(commands(&doc, 3), ["layout.ok"], "{doc:#}");
 }
 
 #[test]
@@ -190,34 +130,8 @@ fn a_commit_during_the_tests_keeps_the_gate_base() {
         });
         assert_eq!(doc["exit_code"], 1, "{args:?}: {doc:#}");
         assert_eq!(statuses(&doc)[3], "failed", "{args:?}: {doc:#}");
-        assert_eq!(commands(&doc, 3), ["layout"], "{args:?}: {doc:#}");
+        assert_eq!(commands(&doc, 3), ["layout.ok"], "{args:?}: {doc:#}");
     }
-}
-
-/// Two check commands that one file selects, the narrow one covered by the broad one.
-fn with_covered_check() -> Sample {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let broad = unit_at("broad", "check", "layout/rules.txt");
-    let narrow = "\n[target.narrow]\nboundary = 'lane-broad'\nrunner = \"command\"\nrung = \"check\"\ncommand = [\"/bin/sh\", \"-c\", \"exit 1\"]\ncache-inputs = \"declared\"\nreads = [\"layout/rules.txt\"]\ncovered-by = [\"broad\"]\n";
-    fs::create_dir(root.join("layout")).unwrap();
-    fs::write(root.join("layout/rules.txt"), "ok\n").unwrap();
-    crate::common::write(root, "fastgate.toml", &format!("{CONFIG}{broad}{narrow}"));
-    commit(root, "a check command another covers");
-    sample
-}
-
-#[test]
-fn a_command_gives_way_to_the_command_that_covers_it_in_every_mode() {
-    if guard_off() {
-        return;
-    }
-    let sample = with_covered_check();
-    let doc = gate(&sample, &["--all"], 0);
-    assert_eq!(commands(&doc, 3), ["broad"], "{doc:#}");
-    fs::write(sample.dir.path().join("layout/rules.txt"), "ok \n").unwrap();
-    let doc = gate(&sample, &["--changed"], 1);
-    assert_eq!(commands(&doc, 3), ["broad"], "{doc:#}");
 }
 
 #[test]
@@ -227,49 +141,43 @@ fn a_rung_takes_the_time_of_its_commands() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    let slow = "\n[target.slow]\nboundary = 'lane-app-tests'\nrunner = \"command\"\nrung = \"check\"\ncommand = [\"/bin/sh\", \"-c\", \"sleep 1\"]\ncache-inputs = \"declared\"\nreads = [\"verdict.txt\"]\n";
-    crate::common::write(root, "fastgate.toml", &format!("{CONFIG}{slow}"));
+    let slow = "  slow: { type: check, run: [sleep, '1'], reads: [] }\n";
+    sample.write(APP, &(app_with(PASSES) + slow));
     commit(root, "a slow check command");
     let doc = gate(&sample, &["--all"], 0);
-    assert_eq!(commands(&doc, 3), ["slow"], "{doc:#}");
+    assert_eq!(commands(&doc, 3), ["app.slow"], "{doc:#}");
     let took = doc["rungs"][3]["elapsed_ms"].as_u64().unwrap();
     assert!(took >= 1000, "the check rung took {took} ms: {doc:#}");
 }
 
-/// The gate fixture with Ruff's config, `app/ruff.toml`, in a boundary of its own, and a lint
-/// command among the sources that follows Ruff and holds the config to `line-length = 100`. Only
-/// Ruff's discovery of its config reaches the command. `extra` is added to the command's table.
-fn with_config_policy(extra: &str) -> Sample {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let sources =
-        r#"paths = ["verdict.txt", "app/ruff", "app/tsc", "app/*.py", "app/*.ts", "app/*.json"]"#;
-    let config = CONFIG.replacen(r#"paths = ["verdict.txt", "app/**"]"#, sources, 1);
-    let policy = format!(
-        "\n[boundary.ruff-config]\npaths = [\"app/ruff.toml\"]\n[target.ruff-policy]\nboundary = 'lane-app-tests'\nrunner = \"command\"\nrung = \"lint\"\nfollows = [\"app-lint\"]\ncommand = [\"grep\", \"-q\", \"line-length = 100\", \"app/ruff.toml\"]\ncache-inputs = \"declared\"\nreads = [\"app/lint.py\"]\n{extra}"
-    );
-    crate::common::write(root, "fastgate.toml", &format!("{config}{policy}"));
-    fs::write(root.join("app/ruff.toml"), "line-length = 100\n").unwrap();
-    commit(root, "a policy on Ruff's config");
-    sample
-}
-
+/// The lint beside the command finds the config of its tool itself. A command says that it reads it.
 #[test]
-fn a_command_that_follows_a_native_unit_runs_when_only_its_config_changed() {
+fn a_command_that_reads_the_config_of_a_tool_runs_when_only_that_changed() {
     if guard_off() {
         return;
     }
-    let covered = "covered-by = [\"app-lint\"]\n";
-    for (extra, mode) in [("", &["--changed"][..]), (covered, &["--delta", "HEAD~1"])] {
-        let sample = with_config_policy(extra);
+    for (rung, index, mode) in [
+        ("lint", 0, &["--changed"][..]),
+        ("typecheck", 1, &["--delta", "HEAD~1"]),
+        ("check", 3, &["--changed"]),
+    ] {
+        let sample = fixture();
         let root = sample.dir.path();
+        let policy = format!(
+            "custom:\n  policy:\n    type: {rung}\n    \
+             run: [grep, -q, line-length = 100, app/ruff.toml]\n    reads: [app/ruff.toml]\n"
+        );
+        sample.write(SCRIPTS, &format!("{LINTED}{policy}"));
+        fs::write(root.join("app/ruff.toml"), "line-length = 100\n").unwrap();
+        commit(root, "a policy on Ruff's config");
+
         fs::write(root.join("app/ruff.toml"), "line-length = 200\n").unwrap();
         if mode[0] == "--delta" {
             commit(root, "a Ruff setting the policy forbids");
         }
         let doc = gate(&sample, mode, 1);
-        assert_eq!(statuses(&doc)[0], "failed", "{extra}{doc:#}");
-        assert_eq!(commands(&doc, 0), ["ruff-policy"], "{extra}{doc:#}");
+        assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
+        assert_eq!(commands(&doc, index), ["scripts.policy"], "{rung}: {doc:#}");
     }
 }
 
@@ -280,22 +188,18 @@ fn a_command_on_each_lint_rung_is_never_both_run_and_left_out() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    let config = format!(
-        "{CONFIG}{}{}",
-        unit("app-style", "lint", "style.txt"),
-        unit("app-layout", "format", "layout.txt"),
-    );
-    for file in ["style.txt", "layout.txt"] {
-        fs::write(root.join("app").join(file), "ok\n").unwrap();
+    for (name, rung) in [("style", "lint"), ("layout", "format")] {
+        let file = format!("{name}.txt");
+        unit(&sample, name, rung, &file);
+        sample.write(&format!("app/{file}"), "ok\n");
     }
-    crate::common::write(root, "fastgate.toml", &config);
     commit(root, "a lint and a format command");
     let doc = gate(&sample, &["--all"], 0);
     let ran = commands(&doc, 0);
-    assert_eq!(ran, ["app-style", "app-layout"], "{doc:#}");
+    assert_eq!(ran, ["style.ok", "layout.ok"], "{doc:#}");
     let left = doc["rungs"][0]["details"]["commands"]["left_out"].to_string();
     assert!(
-        left.contains("app-tests"),
+        left.contains("app.tests"),
         "the other targets are listed: {doc:#}"
     );
     for name in ran {
@@ -304,95 +208,4 @@ fn a_command_on_each_lint_rung_is_never_both_run_and_left_out() {
             "{name} is listed as left out: {doc:#}"
         );
     }
-}
-
-/// A command on `rung` in the boundary that holds only Ruff's config, that follows Ruff, holds the
-/// config to `line-length = 100` and keeps no pass.
-fn config_follower(rung: &str) -> String {
-    format!(
-        "\n[target.ruff-policy-{rung}]\nboundary = 'ruff-config'\nrunner = \"command\"\nrung = \"{rung}\"\nfollows = [\"app-lint\"]\ncommand = [\"grep\", \"-q\", \"line-length = 100\", \"app/ruff.toml\"]\ncache-inputs = \"never\"\n"
-    )
-}
-
-#[test]
-fn a_native_config_change_selects_its_followers_on_every_rung() {
-    if guard_off() {
-        return;
-    }
-    for (rung, index, mode) in [
-        ("typecheck", 1, &["--delta", "HEAD~1"][..]),
-        ("check", 3, &["--changed"]),
-    ] {
-        let sample = fixture();
-        let root = sample.dir.path();
-        let sources = r#"paths = ["verdict.txt", "app/ruff", "app/tsc", "app/*.py", "app/*.ts", "app/*.json"]"#;
-        let config = CONFIG.replacen(r#"paths = ["verdict.txt", "app/**"]"#, sources, 1);
-        let boundary = "\n[boundary.ruff-config]\npaths = [\"app/ruff.toml\"]\n";
-        let follower = config_follower(rung);
-        crate::common::write(
-            root,
-            "fastgate.toml",
-            &format!("{config}{boundary}{follower}"),
-        );
-        fs::write(root.join("app/ruff.toml"), "line-length = 100\n").unwrap();
-        commit(root, "a policy on Ruff's config");
-        let name = format!("ruff-policy-{rung}");
-
-        fs::write(root.join("app/ruff.toml"), "line-length = 200\n").unwrap();
-        if mode[0] == "--delta" {
-            commit(root, "a Ruff setting the policy forbids");
-        }
-        let doc = gate(&sample, mode, 1);
-        assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
-        assert_eq!(commands(&doc, index), [name.as_str()], "{rung}: {doc:#}");
-    }
-}
-
-#[test]
-fn an_ignored_input_selects_the_followers_of_its_reader() {
-    if guard_off() {
-        return;
-    }
-    let sample = fixture();
-    let root = sample.dir.path();
-    // The reader holds the schema to be present; its follower holds it to keep every field.
-    let tables = "\n[boundary.schema]\npaths = [\"app/gen/schema.txt\"]\n[target.schema-valid]\nboundary = 'schema'\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"test\", \"-s\", \"app/gen/schema.txt\"]\ncache-inputs = \"declared\"\nreads = [\"app/gen/schema.txt\"]\n[target.schema-compatible]\nboundary = 'schema'\nrunner = \"command\"\nrung = \"lint\"\nfollows = [\"schema-valid\"]\ncommand = [\"/bin/sh\", \"-c\", \"! grep -q removed app/gen/schema.txt\"]\ncache-inputs = \"never\"\n";
-    crate::common::write(root, "fastgate.toml", &format!("{CONFIG}{tables}"));
-    crate::common::write(root, ".gitignore", "app/gen/\n");
-    crate::common::write(root, ".fastignore", "!/app/gen/**\n");
-    commit(root, "a schema check and its follower");
-    fs::create_dir_all(root.join("app/gen")).unwrap();
-    fs::write(root.join("app/gen/schema.txt"), "field removed\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 1);
-    assert_eq!(statuses(&doc)[0], "failed", "{doc:#}");
-    let mut ran = commands(&doc, 0);
-    ran.sort();
-    assert_eq!(ran, ["schema-compatible", "schema-valid"], "{doc:#}");
-}
-
-#[test]
-fn an_ignored_input_of_a_test_selects_its_native_followers_whole() {
-    if guard_off() {
-        return;
-    }
-    let sample = fixture();
-    let root = sample.dir.path();
-    // `app-tests` counts the generated `app/b.ts`, which Git ignores; Ruff and tsc follow it.
-    crate::common::write(root, ".fastignore", "!/app/b.ts\n");
-    crate::common::write(root, ".gitignore", "app/b.ts\n");
-    commit(root, "the tests count a generated module");
-    fs::write(root.join("app/b.ts"), "export const broken = '';").unwrap();
-    let doc = gate(&sample, &["--changed"], 1);
-    assert_eq!(statuses(&doc)[..2], ["passed", "failed"], "{doc:#}");
-    assert!(doc.to_string().contains("TS2322"), "{doc:#}");
-    assert!(
-        root.join(".git/tsc.checks").exists(),
-        "tsc checked: {doc:#}"
-    );
-    // Ruff has no changed path to check, so it checks its whole scope.
-    let ruff = fs::read_to_string(root.join(".git/ruff.calls")).unwrap_or_default();
-    assert!(
-        ruff.lines().any(|line| line.contains("lint.py")),
-        "{ruff}\n{doc:#}"
-    );
 }

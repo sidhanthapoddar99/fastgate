@@ -24,11 +24,6 @@ fn a_password_that_the_services_own_file_shows_is_hidden_only_in_a_url() {
         let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
         let said = "an attested test at fake://root:[redacted]@127.0.0.1/app with [redacted]\n";
         assert!(log.contains(said), "{log}");
-        run_gc(p, env);
+        passed(p, GC, env);
     });
-}
-
-fn run_gc(p: &Project, env: &[(&str, &str)]) {
-    let (doc, out) = p.json(super::super::warm::GC, env);
-    assert!(out.status.success(), "{doc:#}");
 }

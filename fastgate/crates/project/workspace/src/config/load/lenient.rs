@@ -1,19 +1,10 @@
-//! The global config is shared by every fastgate version pinned on the machine, so a key a newer
-//! version added must not break an older one. An unknown section or key there is a warning naming
-//! it, and is left out before anything reads the file. A project file stays strict: it belongs to
-//! one project, which pins one version.
+//! The settings of this computer are shared by every fastgate version pinned on the machine, so a
+//! key a newer version added must not break an older one. An unknown section or key there is a
+//! warning naming it, and is left out before anything reads the file. A project file stays strict:
+//! it belongs to one project, which pins one version.
 
-use crate::config::build::check;
 use crate::config::tree::{Node, Value, join_index, join_key};
-use fastgate_diag::{Diagnostic, Severity, codes};
-
-/// `tree` without the keys this version does not know, each reported in `warnings`.
-pub(super) fn drop_unknown(tree: Node, warnings: &mut Vec<Diagnostic>) -> Node {
-    let unknown = check::global_layer(&tree).into_iter();
-    let unknown = unknown.filter(|d| d.code.id == codes::config::UNKNOWN_KEY.id);
-    let unknown = unknown.collect();
-    drop_keys(tree, "", unknown, warnings)
-}
+use fastgate_diag::{Diagnostic, Severity};
 
 /// `tree`, whose own key is `parent`, without the key of each of `unknown`.
 pub(super) fn drop_keys(

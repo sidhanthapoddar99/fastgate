@@ -4,6 +4,7 @@ use super::told::{Asks, Case};
 use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::check::Checks;
+use fastgate_base::config_files::MAIN;
 use fastgate_cache::maintenance::trim_passes;
 use fastgate_cache::ordinary::VerdictNote;
 use fastgate_cache::ordinary::compared::{Afterwards, Compared, Together};
@@ -11,10 +12,10 @@ use fastgate_store::run_graphs;
 
 /// Switches the graphs of the machine of `case` off, or on again.
 fn keeps_graphs(case: &Case, does: bool) {
-    let config = case.checkout.home.root().join("fastgate.toml");
+    let config = case.checkout.home.root().join(MAIN);
     match does {
         true => fs::remove_file(config).unwrap(),
-        false => fs::write(config, "[cache]\nrun-graph = \"off\"\n").unwrap(),
+        false => fs::write(config, "run-graph: \"off\"\n").unwrap(),
     }
 }
 
@@ -23,11 +24,11 @@ fn lose_the_passes(case: &Case) {
     trim_passes(&case.checkout.home, &case.checkout.project, 0).unwrap();
 }
 
-/// The note of a run of `t` that starts it, unless a pass answers it.
+/// The note of a run of `t.unit` that starts it, unless a pass answers it.
 fn run(case: &Case, asks: Asks, report: impl FnOnce() -> TargetReport) -> VerdictNote {
     let start = |run: &mut Run<'_>| {
-        if run.pending.contains_key("t") {
-            run.mark("t", Mark::Start);
+        if run.pending.contains_key("t.unit") {
+            run.mark("t.unit", Mark::Start);
         }
     };
     case.note(asks, report, start)
@@ -111,9 +112,9 @@ fn a_failure_without_a_result_is_told_from_an_attempt_that_was_stopped() {
     let after = |report: TargetReport| {
         let red = report.status == TargetStatus::Failed;
         let end = |run: &mut Run<'_>| {
-            run.mark("t", Mark::Start);
+            run.mark("t.unit", Mark::Start);
             if red {
-                run.mark("t", Mark::Red { since: None });
+                run.mark("t.unit", Mark::Red { since: None });
             }
         };
         case.note(Asks::All, || report, end);
@@ -159,7 +160,7 @@ fn a_part_is_answered_by_the_whole_and_chosen_cases_are_not_compared() {
     assert_eq!(why(&whole), (Together::BothRun, other));
 }
 
-/// A green end of `t` with one more case.
+/// A green end of `t.unit` with one more case.
 fn with_case(case: &Case, id: &str) -> TargetReport {
     let mut report = case.green();
     let mut new = report.cases[0].clone();
@@ -209,7 +210,10 @@ fn what_only_the_graph_would_have_reused_is_laid_beside_the_fresh_run() {
         assert!(keys.graph.contains_key("action") && keys.passes.contains_key("action"));
         let alarms = alarms(&case);
         assert_eq!(!alarms.is_empty(), afterwards == Afterwards::WrongGreen);
-        assert!(alarms.iter().all(|line| line.contains("`t`")), "{alarms:?}");
+        assert!(
+            alarms.iter().all(|line| line.contains("`t.unit`")),
+            "{alarms:?}"
+        );
     }
 }
 
@@ -220,7 +224,7 @@ fn a_red_over_files_that_moved_is_no_wrong_green() {
     run(&case, Asks::All, || case.green());
     lose_the_passes(&case);
     let write = |run: &mut Run<'_>| {
-        run.mark("t", Mark::Start);
+        run.mark("t.unit", Mark::Start);
         case.checkout.write("read.txt", "moved\n");
     };
     let note = case.note(Asks::All, || case.red(), write);
@@ -285,10 +289,14 @@ fn a_coordinator_compares_only_what_it_reuses() {
     let mut coordinator = drawn_run(asked);
     coordinator.graph_leaves_misses();
     coordinator.decide_all(&c.asked(&c.names));
-    assert_eq!(coordinator.graph_replies().len(), 1, "`u` has no result");
+    assert_eq!(
+        coordinator.graph_replies().len(),
+        1,
+        "`u.unit` has no result"
+    );
     coordinator.decide_all(&c.asked(&c.names));
     let notes = coordinator.keep_reused();
     assert_eq!(notes.len(), 1);
-    let compared = notes["t"].graph.as_ref().expect("a comparison");
+    let compared = notes["t.unit"].graph.as_ref().expect("a comparison");
     assert_eq!(compared.result, Together::BothReuse);
 }

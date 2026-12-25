@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::common::{code, stderr, stdout, write, write_script};
+use crate::runners::rust_pool::boundary;
 use serde_json::Value;
 
 #[test]
@@ -31,74 +32,9 @@ fn processes_a_command_leaves_behind_are_stopped_and_named() {
     assert!(codes.contains(&"FG8020"), "{doc:#}");
 }
 
-#[test]
-fn an_inherited_run_refuses_conflicting_prepare_recipes_before_any_step() {
-    let s = sample();
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        r#"
-[step.a]
-command = ["sh", "-ec", ': > prepare-a.started; printf a > "$FASTGATE_RUN_DIR/value"']
-
-[step.b]
-command = ["sh", "-ec", ': > prepare-b.started; printf b > "$FASTGATE_RUN_DIR/value"']
-
-[target.both]
-runner = "command"
-needs = ["a", "b"]
-command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = b']
-
-[target.first]
-runner = "command"
-needs = ["a"]
-command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = a']
-"#,
-    )
-    .expect("prepare fixture");
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--memory",
-        "128MiB",
-        "--",
-        env!("CARGO_BIN_EXE_fastgate"),
-        "run",
-        "--json",
-        "both",
-        "first",
-    ]);
-    assert_eq!(code(&out), 3, "{}{}", stdout(&out), stderr(&out));
-    // The outer queue command appends its text receipt after the child's JSON.
-    let doc = serde_json::Deserializer::from_slice(&out.stdout)
-        .into_iter::<Value>()
-        .next()
-        .expect("nested run report")
-        .expect("nested run JSON");
-    let cause = doc["diagnostics"][0]["cause"]
-        .as_str()
-        .expect("refusal cause");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG8011", "{doc}");
-    assert!(
-        cause.contains("`both` needs [a, b] and `first` needs [a]"),
-        "{doc}"
-    );
-
-    let runs = s.home.path().join("fastgate/logs");
-    let step_logged = std::fs::read_dir(runs)
-        .unwrap()
-        .flatten()
-        .flat_map(|project| {
-            std::fs::read_dir(project.path())
-                .into_iter()
-                .flatten()
-                .flatten()
-        })
-        .map(|entry| entry.path())
-        .any(|run| run.join("step.a.log").exists() || run.join("step.b.log").exists());
-    assert!(!step_logged, "{doc}");
-    for marker in ["prepare-a.started", "prepare-b.started"] {
-        assert!(!s.dir.path().join(marker).exists(), "{marker}: {doc}");
-    }
+/// The boundary of the tests that find their tools in `path`, with `more` variables.
+fn with_path(path: &str, more: &str) -> String {
+    boundary(&format!("unit: {{ env: {{ PATH: {path:?}{more} }} }}"))
 }
 
 #[test]
@@ -107,11 +43,7 @@ fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
 
     let s = sample();
     let root = s.dir.path();
-    fs::write(
-        s.home.path().join("fastgate/fastgate.toml"),
-        GLOBAL.replace("0KiB", "1MiB"),
-    )
-    .expect("disk floor");
+    set_home(&s, &GLOBAL.replace("0KiB", "1MiB"));
     fs::create_dir(root.join(".cargo")).expect("Cargo configuration");
     // The proc mount supplies a deterministic zero-capacity destination. The fake Cargo would
     // create output only in this test directory if an unguarded producer starts.
@@ -126,19 +58,11 @@ fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
         &tool,
         "#!/bin/sh\n/usr/bin/touch cargo-producer-started\nexit 1\n",
     );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            r#"
-[target.rust-fixture]
-runner = "rust"
-manifest = "Cargo.toml"
-env = {{ PATH = {:?} }}
-"#,
-            root
-        ),
-    )
-    .expect("runner");
+    write(root, "src/lib.rs", "#[test] fn example() {}\n");
+    s.config(&[(
+        "boundaries/rust.yaml",
+        &with_path(root.to_str().unwrap(), ""),
+    )]);
     let out = s.run(&[
         "queue",
         "exec",
@@ -147,7 +71,7 @@ env = {{ PATH = {:?} }}
         "--",
         env!("CARGO_BIN_EXE_fastgate"),
         "run",
-        "rust-fixture",
+        "rust.unit",
     ]);
     assert_ne!(code(&out), 0, "nested run was blocked");
     let diagnostic = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
@@ -164,11 +88,7 @@ fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
 
     let s = sample();
     let root = s.dir.path();
-    fs::write(
-        s.home.path().join("fastgate/fastgate.toml"),
-        GLOBAL.replace("0KiB", "1MiB"),
-    )
-    .expect("disk floor");
+    set_home(&s, &GLOBAL.replace("0KiB", "1MiB"));
     fs::create_dir(root.join(".cargo")).expect("Cargo config");
     write(root, "src/lib.rs", "#[test] fn example() {}\n");
     fs::write(
@@ -193,20 +113,9 @@ fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
             env!("CARGO")
         ),
     );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            r#"
-[target.rust-fixture]
-runner = "rust"
-manifest = "Cargo.toml"
-env = {{ PATH = {:?}, TMPDIR = "/tmp" }}
-"#,
-            path.to_str().expect("UTF-8 path")
-        ),
-    )
-    .expect("native runner");
-    let (doc, out) = s.json(&["run", "rust-fixture"]);
+    let path = path.to_str().expect("UTF-8 path");
+    s.config(&[("boundaries/rust.yaml", &with_path(path, ", TMPDIR: /tmp"))]);
+    let (doc, out) = s.json(&["run", "rust.unit"]);
     assert_eq!(code(&out), 3, "{doc:#}");
     let diagnosis = doc["diagnostics"].to_string();
     assert!(

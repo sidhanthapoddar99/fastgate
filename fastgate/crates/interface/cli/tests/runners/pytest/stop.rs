@@ -1,6 +1,6 @@
 //! A run ends at its first certain failure, and says what it left.
 
-use super::{Ran, Suite, heavy};
+use super::{LIMIT, Ran, Suite, boundary, heavy};
 use std::fs;
 
 /// Ten cases that take `ms` milliseconds each, after `code`.
@@ -98,14 +98,10 @@ fn a_certain_failure_is_told_while_another_process_ends_its_case() {
 
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
-fn a_target_that_never_stops_early_runs_every_case() {
+fn a_project_that_never_stops_early_runs_every_case() {
     let suite = passed("", &[]);
-    let config =
-        crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("a config");
-    suite.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!("[test]\nfail-fast = false\n{config}")),
-    );
+    let never = "checks: { fail-fast: false }\n";
+    suite.config((never, &boundary(LIMIT, "")));
     suite.write("tests/test_a.py", RED);
     let ran = suite.quick(&[]);
     ran.is(1, 3).cases(21, &["tests/test_a.py test_0"]);
@@ -118,7 +114,7 @@ fn one_process_stops_after_the_file_of_its_first_failure() {
     let red = "def test_a():\n    assert 1 == 2\ndef test_b():\n    pass\n";
     let green = "def test_c():\n    import time\n    time.sleep(0.2)\ndef test_d():\n    import time\n    time.sleep(0.2)\n";
     let suite = Suite::with(
-        "split = false",
+        "split: false",
         &[("tests/test_a.py", red), ("tests/test_b.py", green)],
     );
     let ran = suite.quick(&[]);
@@ -174,12 +170,7 @@ fn hidden(option: &str) -> Suite {
             &heavy(3, "def test_c():\n    assert 1 == 2\n"),
         ),
     ]);
-    let config =
-        crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("a config");
-    suite.write(
-        "fastgate.toml",
-        &crate::common::bounded(config.replace("cpu = '3'", "cpu = '2'")),
-    );
+    suite.0.machine("cpu=2");
     suite
 }
 
@@ -230,7 +221,7 @@ fn a_project_that_stops_after_two_failures_still_does() {
 fn a_suite_at_its_time_limit_names_the_test_that_ran() {
     let hangs =
         "import time\ndef test_quick():\n    pass\ndef test_hangs():\n    time.sleep(300)\n";
-    let suite = Suite::with("timeout = '6s'", &[("tests/test_a.py", hangs)]);
+    let suite = Suite::with("limit: 6s", &[("tests/test_a.py", hangs)]);
     let ran = suite.run(&[]);
     assert_ne!(ran.exit, 0, "{:#}", ran.doc);
     let said = "ran until the stop: tests/test_a.py test_hangs, for ";

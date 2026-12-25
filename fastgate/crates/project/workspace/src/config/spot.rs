@@ -12,28 +12,16 @@ pub struct Spot {
     pub file: PathBuf,
     /// The keys that lead to the check, with dots: `test.unit`.
     pub path: String,
-    yaml: bool,
 }
 
 impl Loaded {
-    /// Whether the config is in YAML, the only form that a release reads.
-    pub fn in_yaml(&self) -> bool {
-        self.file.extension().is_some_and(|end| end == "yaml")
-    }
-
     /// Where `check` stands.
     pub fn spot(&self, check: &str) -> Spot {
-        let yaml = self.in_yaml();
         let written = self.config.model.targets.get(check);
         let file = written.map_or(&self.file, |target| &target.source.file);
-        let path = match yaml {
-            false => format!("target.{check}"),
-            true => self.keys_to(check),
-        };
         Spot {
             file: file.strip_prefix(&self.root).unwrap_or(file).to_owned(),
-            path,
-            yaml,
+            path: self.keys_to(check),
         }
     }
 
@@ -60,10 +48,6 @@ impl Loaded {
 impl Spot {
     /// The lines that give the check the list `value`, written as `["a", "b"]`, under `key`.
     pub fn lines(&self, key: &str, value: &str) -> String {
-        if !self.yaml {
-            let key = if key == "writes" { "rewrites" } else { key };
-            return format!("[{}]\n{key} = {value}", self.path);
-        }
         nested(&self.path, &format!("{key}: {value}"))
     }
 }
@@ -83,23 +67,15 @@ pub fn nested(path: &str, line: &str) -> String {
 mod tests {
     use super::Spot;
 
-    fn spot(path: &str, yaml: bool) -> Spot {
-        Spot {
-            file: "x".into(),
-            path: path.into(),
-            yaml,
-        }
-    }
-
     #[test]
     fn the_lines_have_the_form_of_the_file() {
+        let spot = Spot {
+            file: "x".into(),
+            path: "test.unit".into(),
+        };
         assert_eq!(
-            spot("test.unit", true).lines("writes", r#"["a"]"#),
+            spot.lines("writes", r#"["a"]"#),
             "test:\n  unit:\n    writes: [\"a\"]"
-        );
-        assert_eq!(
-            spot("target.t", false).lines("writes", r#"["a"]"#),
-            "[target.t]\nrewrites = [\"a\"]"
         );
     }
 }

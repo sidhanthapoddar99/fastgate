@@ -1,8 +1,10 @@
-//! The run owns its test slots. A free one is for every Rust target of the run that has a case
-//! waiting, whatever the order in which targets start and end, and the run never uses more slots than
+//! The run owns its test slots. A free one is for every Rust check of the run that has a case
+//! waiting, whatever the order in which checks start and end, and the run never uses more slots than
 //! its share has threads.
 
-use super::rust_pool::{builds_until, log, own_harness, step_until, workspace};
+use super::rust_pool::{
+    boundary, builds_until, log, own_harness, recipe_until, workspace, workspace_of,
+};
 use crate::common::{Sample, fixture, target, write};
 use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
@@ -57,7 +59,7 @@ fn moments(name: &str, count: usize) -> String {
         .collect()
 }
 
-/// Three cases that end once another target leaves a mark.
+/// Three cases that end once another check leaves a mark.
 fn waiting() -> String {
     let three = 0..MACHINE - 1;
     let case = |n| format!("#[test] fn wait_{n}() {{ marks::wait_for(1); }}\n");
@@ -84,20 +86,20 @@ fn spawned_with(
     (command.spawn().expect("fastgate"), runtime)
 }
 
-fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {
-    run_with(sample, targets, &[])
+fn run(sample: &Sample, checks: &[&str]) -> (Value, i32) {
+    run_with(sample, checks, &[])
 }
 
 /// [`run`], with `extra` set in the run's environment as well.
-fn run_with(sample: &Sample, targets: &[&str], extra: &[(&str, &str)]) -> (Value, i32) {
+fn run_with(sample: &Sample, checks: &[&str], extra: &[(&str, &str)]) -> (Value, i32) {
     let mut args = vec!["run", "--json", "--no-fail-fast"];
-    args.extend(targets);
+    args.extend(checks);
     let (child, _runtime) = spawned_with(sample, &args, extra);
     judged(child)
 }
 
-/// What `target` of the run that is under way does now, as the queue in `runtime` shows it.
-fn state_of(sample: &Sample, runtime: &Path, target: &str) -> Option<String> {
+/// What `check` of the run that is under way does now, as the queue in `runtime` shows it.
+fn state_of(sample: &Sample, runtime: &Path, check: &str) -> Option<String> {
     let home = sample.home.path().join("fastgate");
     let mut command = fixture::command_in(sample.dir.path(), &home, runtime);
     let out = command
@@ -106,7 +108,7 @@ fn state_of(sample: &Sample, runtime: &Path, target: &str) -> Option<String> {
         .expect("fastgate");
     let doc: Value = serde_json::from_slice(&out.stdout).expect("the queue");
     let targets = doc["queue"]["running"][0]["targets"].as_array()?;
-    let shown = targets.iter().find(|shown| shown["name"] == target)?;
+    let shown = targets.iter().find(|shown| shown["name"] == check)?;
     shown["state"].as_str().map(str::to_owned)
 }
 
@@ -117,7 +119,7 @@ fn judged(child: std::process::Child) -> (Value, i32) {
 }
 
 /// A test program with a harness of its own. It leaves a mark when it is asked for its cases, and
-/// lists them only once the file `go` is in the workspace, so a test decides when its target asks
+/// lists them only once the file `go` is in the workspace, so a test decides when its check asks
 /// for slots. Its four cases end only once all four run.
 const LISTS_LATE: &str = r##"
 use std::io::Write;
@@ -148,24 +150,28 @@ fn main() {
 /// cases at once, on the whole share. `first` builds with one compiler job, whose memory fits beside
 /// the two processes that list `late`'s tests, or its build would wait for them.
 #[test]
-fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
-    let config = format!(
-        "[machine]\ncpu = '4'\n{}\
-         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nneeds = ['listing']\n\
-         env = {{ CARGO_BUILD_JOBS = '1' }}\n\
-         [target.late]\nrunner = 'rust'\npackages = ['late']\ntarget-dir = 'target-late'\n",
-        step_until("listing", &["case-marks/listing"]),
-    );
+fn a_check_takes_the_slots_of_one_that_ended_before_it_asked() {
+    let groups = "first: { packages: [first], programs: [lib], recipes: [listing], \
+                  env: { CARGO_BUILD_JOBS: '1' } }\n\
+                  late: { packages: [late], target-dir: target-late }";
+    let config = [
+        ("boundaries/rust.yaml", &*boundary(groups)),
+        (
+            "recipes/listing.yaml",
+            &*recipe_until(&["case-marks/listing"]),
+        ),
+    ];
     let first = moments("b", MACHINE - 1);
     let first = format!("{SEATS}{first}");
-    let sample = workspace(&config, &[("first", first.as_str()), ("late", "")]);
+    let sample = workspace_of(&config, &[("first", first.as_str()), ("late", "")]);
+    sample.machine("cpu=4");
     let root = sample.dir.path();
     own_harness(root, "late");
     write(root, "late/tests/cases.rs", LISTS_LATE);
 
-    let (child, runtime) = spawned(&sample, &["run", "first", "late", "--json"]);
+    let (child, runtime) = spawned(&sample, &["run", "rust.first", "rust.late", "--json"]);
     let begun = Instant::now();
-    let over = || state_of(&sample, runtime.path(), "first").as_deref() == Some("passed");
+    let over = || state_of(&sample, runtime.path(), "rust.first").as_deref() == Some("passed");
     while !over() && begun.elapsed() < HUNG {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -174,49 +180,33 @@ fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
     write(root, "go", "");
     let (doc, exit) = judged(child);
     assert!(over, "`first` was not over before `late` answered: {doc}");
-    assert_eq!(exit, 0, "{doc}\n{}", log(target(&doc, "late")));
-    assert_eq!(target(&doc, "late")["cases"]["passed"], 4, "{doc}");
+    assert_eq!(exit, 0, "{doc}\n{}", log(target(&doc, "rust.late")));
+    assert_eq!(target(&doc, "rust.late")["cases"]["passed"], 4, "{doc}");
 }
 
 /// `first` runs a case on each of three threads, and they end only once `later` runs one, so
 /// `later` has its cases listed by then. `later`'s first four cases then need the whole share at
-/// once. So it is for two parts of one target, and for two targets that each run a step of their
-/// own first. Each builds with one compiler job,
-/// whose memory fits beside four cases. A build that waits for memory lets no further case start, so
-/// a wider build of the target that builds last would keep the last of the four from starting.
+/// once. Each runs a recipe of its own first, and builds with one compiler job, whose memory fits
+/// beside four cases. A build that waits for memory lets no further case start, so a wider build of
+/// the check that builds last would keep the last of the four from starting.
 #[test]
-fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
+fn a_check_after_a_recipe_takes_the_slots_another_leaves() {
     let first = waiting();
     let later = filling(8);
-    let rust = |name: &str, more: &str| {
-        format!(
-            "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
-             env = {{ CARGO_BUILD_JOBS = '1' }}\n{more}"
-        )
-    };
-    let part = "selection = 'opt-in'\n";
-    let own_folder = "target-dir = 'target-later'\n";
-    let parts = format!(
-        "[target.suite]\nrunner = 'parts'\nparts = ['first', 'later']\n{}{}",
-        rust("first", &format!("{part}parallel = true\n")),
-        rust("later", &format!("{part}{own_folder}"))
-    );
-    let after_steps = format!(
-        "[step.one]\ncommand = ['true']\n[step.two]\ncommand = ['true']\n{}{}",
-        rust("first", "needs = ['one']\nparallel = true\n"),
-        rust("later", &format!("needs = ['two']\n{own_folder}"))
-    );
-    for (config, targets) in [
-        (parts, &["suite"][..]),
-        (after_steps, &["first", "later"][..]),
-    ] {
-        let sample = workspace(
-            &format!("[machine]\ncpu = '4'\n{config}"),
-            &[("first", first.as_str()), ("later", later.as_str())],
-        );
-        let (doc, exit) = run(&sample, targets);
-        assert_eq!(exit, 0, "{targets:?}: {doc}");
-    }
+    let groups = "first: { packages: [first], programs: [lib], recipes: [one], parallel: true, \
+                  env: { CARGO_BUILD_JOBS: '1' } }\n\
+                  later: { packages: [later], programs: [lib], recipes: [two], \
+                  target-dir: target-later, env: { CARGO_BUILD_JOBS: '1' } }";
+    let config = [
+        ("boundaries/rust.yaml", &*boundary(groups)),
+        ("recipes/one.yaml", "run: ['true']\n"),
+        ("recipes/two.yaml", "run: ['true']\n"),
+    ];
+    let crates = [("first", first.as_str()), ("later", later.as_str())];
+    let sample = workspace_of(&config, &crates);
+    sample.machine("cpu=4");
+    let (doc, exit) = run(&sample, &["rust.first", "rust.later"]);
+    assert_eq!(exit, 0, "{doc}");
 }
 
 /// `first`'s worker is killed while `later` runs a case. Once its processes are gone, its three
@@ -229,7 +219,7 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
 /// than start with less: with less, the build leaves room for one case and the two wait on each
 /// other.
 #[test]
-fn a_target_takes_the_slots_of_one_whose_worker_was_killed() {
+fn a_check_takes_the_slots_of_one_whose_worker_was_killed() {
     let first = r#"
 fn shown(what: &str, pid: &str) -> String {
     let out = std::process::Command::new("ps").args(["-ww", "-o", what, "-p", pid]).output().unwrap();
@@ -255,43 +245,44 @@ fn kills_its_worker() {
 #[test] fn c() { runs("c"); std::thread::sleep(std::time::Duration::from_secs(60)); }
 "#;
     let later = filling(8);
-    let config = format!(
-        "[machine]\ncpu = '4'\n{}\
-         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nparallel = true\n\
-         [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\n\
-         target-dir = 'target-later'\nneeds = ['running']\n",
-        step_until("running", &["runs-a", "runs-b", "runs-c"]),
-    );
-    let sample = workspace(&config, &[("first", first), ("later", later.as_str())]);
+    let groups = "first: { packages: [first], programs: [lib], parallel: true }\n\
+                  later: { packages: [later], programs: [lib], target-dir: target-later, \
+                  recipes: [running] }";
+    let running = recipe_until(&["runs-a", "runs-b", "runs-c"]);
+    let config = [
+        ("boundaries/rust.yaml", &*boundary(groups)),
+        ("recipes/running.yaml", &*running),
+    ];
+    let sample = workspace_of(&config, &[("first", first), ("later", later.as_str())]);
+    sample.machine("cpu=4");
     let room = ("FG_TEST_COLD_MEMORY_MIB", "12800");
-    let (doc, exit) = run_with(&sample, &["first", "later"], &[room]);
+    let (doc, exit) = run_with(&sample, &["rust.first", "rust.later"], &[room]);
     let memory = doc["admission"]["memory_bytes"].as_u64();
     assert!(
         memory >= Some(12_800 << 20),
         "the run started with less: {doc}"
     );
     assert_eq!(exit, 3, "{doc}");
-    assert_eq!(target(&doc, "first")["status"], "not_run", "{doc}");
-    assert_eq!(target(&doc, "later")["status"], "passed", "{doc}");
-    assert_eq!(target(&doc, "later")["cases"]["passed"], 12, "{doc}");
+    assert_eq!(target(&doc, "rust.first")["status"], "not_run", "{doc}");
+    assert_eq!(target(&doc, "rust.later")["status"], "passed", "{doc}");
+    assert_eq!(target(&doc, "rust.later")["cases"]["passed"], 12, "{doc}");
 }
 
-/// Two parts whose packages Cargo builds with one call. The four cases of `later` that end only once
+/// Two checks whose packages Cargo builds with one call. The four cases of `later` that end only once
 /// all four run need every slot of the run, the one that `first` had included.
 #[test]
-fn a_part_takes_the_slots_of_one_it_built_with() {
+fn a_check_takes_the_slots_of_one_it_built_with() {
     let later = filling(8);
     let sample = workspace(
-        "[machine]\ncpu = '4'\n\
-         [target.suite]\nrunner = 'parts'\nparts = ['first', 'later']\n\
-         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nselection = 'opt-in'\n\
-         [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\nselection = 'opt-in'\n",
+        "first: { packages: [first], programs: [lib] }\n\
+         later: { packages: [later], programs: [lib] }",
         &[
             ("first", "#[test] fn first() {}\n"),
             ("later", later.as_str()),
         ],
     );
-    let (doc, exit) = run(&sample, &["suite"]);
+    sample.machine("cpu=4");
+    let (doc, exit) = run(&sample, &["rust.first", "rust.later"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 13, "{doc}");
 }
@@ -300,18 +291,17 @@ fn a_part_takes_the_slots_of_one_it_built_with() {
 /// slot while it waits for the lock of such builds, so `later` runs on all of them. After it, the
 /// cases of both together never need more than the share's threads.
 #[test]
-fn a_target_that_waits_to_build_again_holds_no_slot() {
+fn a_check_that_waits_to_build_again_holds_no_slot() {
     let source = |note: &str| format!("{SEATS}// {note}\n{}", moments("a", 12));
     let (first, later) = (source("one"), format!("{SEATS}{}", moments("b", 60)));
     let sample = workspace(
-        "[machine]\ncpu = '4'\n\
-         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\n\
-         [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\n\
-         target-dir = 'target-later'\n",
+        "first: { packages: [first], programs: [lib] }\n\
+         later: { packages: [later], programs: [lib], target-dir: target-later }",
         &[("first", first.as_str()), ("later", later.as_str())],
     );
+    sample.machine("cpu=4");
     let root = sample.dir.path();
-    let (doc, exit) = run(&sample, &["first"]);
+    let (doc, exit) = run(&sample, &["rust.first"]);
     assert_eq!(exit, 0, "{doc}");
     let path = root.join("first/src/lib.rs");
     let built = fs::metadata(&path).and_then(|data| data.modified());
@@ -323,7 +313,13 @@ fn a_target_that_waits_to_build_again_holds_no_slot() {
     let lock = lock.expect("the lock of second builds");
     lock.lock().expect("the lock");
 
-    let args = ["run", "first", "later", "--json", "--no-fail-fast"];
+    let args = [
+        "run",
+        "rust.first",
+        "rust.later",
+        "--json",
+        "--no-fail-fast",
+    ];
     let (child, _runtime) = spawned(&sample, &args);
     let begun = Instant::now();
     let taken = || fs::read_dir(root.join("seats")).map_or(0, Iterator::count);
@@ -337,25 +333,29 @@ fn a_target_that_waits_to_build_again_holds_no_slot() {
     assert_eq!(doc["cases"]["passed"], 72, "{doc}");
 }
 
-/// A command that can use every thread, and is offered up to `threads`. Every granted seat must be
+/// A line of `custom`: a command that can use every thread, and is offered up to `threads`. Every granted seat must be
 /// free for the command to take, even as the Rust worker asks for it too.
 fn seated(name: &str, threads: usize, seconds: &str, first: &str) -> String {
     let parallel = threads > 1;
     format!(
-        "[target.{name}]\nrunner = 'command'\nparallel = {parallel}\ntimeout = '30s'\ncommand = ['sh', '-c', \"\"\"\n\
-         {first}\nset -C\n[ $FASTGATE_LEASE_THREADS -ge 1 ] && [ $FASTGATE_LEASE_THREADS -le {threads} ] || exit 1\nmkdir -p seats\nfor seat in 0 1 2 3; do\n  \
-         if [ $# -lt $FASTGATE_LEASE_THREADS ] && (: > seats/$seat) 2>/dev/null; then set -- $* seats/$seat; fi\n\
-         done\n[ $# = $FASTGATE_LEASE_THREADS ] || exit 1\nsleep {seconds}\nrm $*\n\"\"\", 'sh']\n"
+        "  {name}: {{ type: test, parallel: {parallel}, limit: 30s, run: [sh, -c, '\
+         {first}set -C; [ $FASTGATE_LEASE_THREADS -ge 1 ] && \
+         [ $FASTGATE_LEASE_THREADS -le {threads} ] || exit 1; mkdir -p seats; \
+         for seat in 0 1 2 3; do \
+         if [ $# -lt $FASTGATE_LEASE_THREADS ] && (: > seats/$seat) 2>/dev/null; \
+         then set -- $* seats/$seat; fi; \
+         done; [ $# = $FASTGATE_LEASE_THREADS ] || exit 1; sleep {seconds}; rm $*', sh] }}\n"
     )
 }
 
 /// `wide` waits for the slots of three commands and of the cases of `busy`, which has many more cases
 /// than slots. It must still get its slots, and one granted twice fails the seat check.
 #[test]
-fn a_command_that_waits_for_slots_gets_them_while_a_rust_target_has_cases() {
-    let until = |seat: &str| format!("until [ -e {seat} ]; do sleep 0.02; done");
-    let config = format!(
-        "[machine]\ncpu = '4'\n[target.busy]\nrunner = 'rust'\npackages = ['busy']\n{}{}{}{}",
+fn a_command_that_waits_for_slots_gets_them_while_a_rust_check_has_cases() {
+    let until = |seat: &str| format!("until [ -e {seat} ]; do sleep 0.02; done; ");
+    let rust = format!(
+        "{}custom:\n{}{}{}{}",
+        boundary("busy: { packages: [busy] }"),
         seated("a", 1, "0.3", &until("case-marks/busy")),
         seated("b", 1, "0.6", &until("case-marks/busy")),
         seated("c", 1, "0.9", &until("case-marks/busy")),
@@ -365,24 +365,26 @@ fn a_command_that_waits_for_slots_gets_them_while_a_rust_target_has_cases() {
         "{SEATS}#[test] fn a() {{ marks::mark_and_wait(\"busy\", 1); }}\n{}",
         moments("b", 60)
     );
-    let sample = workspace(&config, &[("busy", busy.as_str())]);
-    let (doc, exit) = run(&sample, &["a", "b", "c", "busy", "wide"]);
+    let sample = workspace_of(
+        &[("boundaries/rust.yaml", &rust)],
+        &[("busy", busy.as_str())],
+    );
+    sample.machine("cpu=4");
+    let names = ["rust.a", "rust.b", "rust.c", "rust.busy", "rust.wide"];
+    let (doc, exit) = run(&sample, &names);
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(target(&doc, "busy")["cases"]["passed"], 61, "{doc}");
+    assert_eq!(target(&doc, "rust.busy")["cases"]["passed"], 61, "{doc}");
 }
 
 /// The slow case of `atail` ends only once the two cases of `other` ran at once, so on three threads
 /// they need both slots it leaves.
 #[test]
-fn the_cases_of_one_target_run_beside_the_last_slow_case_of_another() {
-    let config = format!(
-        "[machine]\ncpu = '3'\n{}{}",
-        apart("atail", ""),
-        apart("other", ""),
-    );
+fn the_cases_of_one_check_run_beside_the_last_slow_case_of_another() {
+    let groups = format!("{}\n{}", apart("atail", ""), apart("other", ""));
     let tail = "#[test] fn quick() {}\n#[test] fn slow() { marks::wait_for(2); }\n";
-    let sample = workspace(&config, &[("atail", tail), ("other", BOTH_AT_ONCE)]);
-    let (doc, exit) = run(&sample, &["atail", "other"]);
+    let sample = workspace(&groups, &[("atail", tail), ("other", BOTH_AT_ONCE)]);
+    sample.machine("cpu=3");
+    let (doc, exit) = run(&sample, &["rust.atail", "rust.other"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 4, "{doc}");
 }
@@ -391,27 +393,27 @@ fn the_cases_of_one_target_run_beside_the_last_slow_case_of_another() {
 const BOTH_AT_ONCE: &str = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
                             #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
 
-/// A Rust target of the package `name` with a build folder of its own, whose build runs one compiler
+/// The tests of the package `name` with a build folder of their own, whose build runs one compiler
 /// job, so the run's memory has room for the cases beside it.
 fn apart(name: &str, more: &str) -> String {
     format!(
-        "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
-         target-dir = 'target-{name}'\nenv = {{ CARGO_BUILD_JOBS = '1' }}\n{more}"
+        "{name}: {{ packages: [{name}], programs: [lib], target-dir: target-{name}, \
+         env: {{ CARGO_BUILD_JOBS: '1' }}{more} }}"
     )
 }
 
 /// The four cases of `first` hold every slot until 8 s after `waiter` began to build, which is longer
 /// than `waiter` may take in all. So `waiter` has built and no slot is free, and that wait is not a
-/// part of its own time. The step holds a slot, so it waits for three of the cases, and the build
-/// for the fourth.
+/// part of its own time. The recipe holds half of the slots, so it waits for two of the cases, and the
+/// build for the others.
 #[test]
-fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
-    let config = format!(
-        "[machine]\ncpu = '4'\n{}{}{}",
-        step_until("busy", &["c0", "c1", "c2"]),
-        apart("first", ""),
-        apart("waiter", "needs = ['busy']\ntimeout = '6s'\n"),
-    );
+fn a_check_that_waits_for_a_slot_keeps_its_time_limit() {
+    let waiter = apart("waiter", ", recipes: [busy], limit: 6s");
+    let groups = format!("{}\n{waiter}", apart("first", ""));
+    let config = [
+        ("boundaries/rust.yaml", &*boundary(&groups)),
+        ("recipes/busy.yaml", &*recipe_until(&["c0", "c1"])),
+    ];
     let long = (0..MACHINE).map(|n| {
         format!(
             "#[test] fn c{n}() {{\n    std::fs::write(\"../c{n}\", \"\").unwrap();\n    \
@@ -425,12 +427,13 @@ fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
         ("first", long.as_str()),
         ("waiter", "#[test] fn quick() {}\n"),
     ];
-    let sample = workspace(&config, &crates);
+    let sample = workspace_of(&config, &crates);
+    sample.machine("cpu=4");
     builds_until(sample.dir.path(), "waiter", &["c0", "c1", "c2", "c3"]);
-    let (doc, exit) = run(&sample, &["first", "waiter"]);
+    let (doc, exit) = run(&sample, &["rust.first", "rust.waiter"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 5, "{doc}");
-    let wall = target(&doc, "waiter")["wall_ms"].as_f64();
+    let wall = target(&doc, "rust.waiter")["wall_ms"].as_f64();
     assert!(wall > Some(8_000.0), "it waited past its limit: {doc}");
 }
 
@@ -441,26 +444,30 @@ fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
 fn cases_run_on_the_free_slots_while_a_wide_command_waits_for_other_commands() {
     let hold = |name: &str| {
         format!(
-            "[target.{name}]\nrunner = 'command'\nparallel = false\ntimeout = '30s'\ncommand = ['sh', '-c', \
+            "  {name}: {{ type: test, parallel: false, limit: 30s, run: [sh, -c, \
              'n=0; until [ -e case-marks/b0 ] && [ -e case-marks/b1 ]; do n=$((n+1)); \
-             [ $n -lt 500 ] || exit 1; sleep 0.02; done']\n"
+             [ $n -lt 500 ] || exit 1; sleep 0.02; done'] }}\n"
         )
     };
-    let config = format!(
-        "[machine]\ncpu = '6'\n{}{}{}\
-         [target.a4]\nrunner = 'command'\nparallel = true\ncommand = ['true']\n\
-         [target.other]\nrunner = 'rust'\npackages = ['other']\nlib = true\n\
-         [target.wide]\nrunner = 'command'\nparallel = true\ncommand = ['true']\n",
+    let rust = format!(
+        "{}custom:\n{}{}{}  a4: {{ type: test, parallel: true, run: ['true'] }}\n  \
+         wide: {{ type: test, parallel: true, run: ['true'] }}\n",
+        boundary("other: { packages: [other], programs: [lib] }"),
         hold("a1"),
         hold("a2"),
         hold("a3"),
     );
-    let sample = workspace(&config, &[("other", BOTH_AT_ONCE)]);
-    let (doc, exit) = run(&sample, &["a1", "a2", "a3", "a4", "other", "wide"]);
+    let sample = workspace_of(
+        &[("boundaries/rust.yaml", &rust)],
+        &[("other", BOTH_AT_ONCE)],
+    );
+    sample.machine("cpu=6");
+    let names = ["a1", "a2", "a3", "a4", "other", "wide"].map(|name| format!("rust.{name}"));
+    let (doc, exit) = run(&sample, &names.each_ref().map(String::as_str));
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 7, "{doc}");
     assert_eq!(
-        target(&doc, "wide")["in_run_queue_reason"],
+        target(&doc, "rust.wide")["in_run_queue_reason"],
         "threads",
         "{doc}"
     );

@@ -16,7 +16,7 @@ pub(super) mod unset;
 mod values;
 
 use mask::masked;
-pub(super) use mask::{hide, is_secret};
+pub(super) use mask::is_secret;
 pub use values::Values;
 #[cfg(feature = "schema")]
 use values::{CHECKS, UNIT};

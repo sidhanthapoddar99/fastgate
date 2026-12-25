@@ -59,7 +59,8 @@ fn a_name_that_a_script_builds_makes_every_file_count_only_without_reads() {
         (ran, report.to_string())
     };
     assert_eq!(run().0, ["recipe", "said", "unsaid"]);
-    assert_eq!(run().0, [""; 0]);
+    let (ran, report) = run();
+    assert_eq!(ran, [""; 0], "{report}");
     project.write("other/file", "2");
     let (ran, report) = run();
     assert_eq!(ran, ["unsaid"]);
