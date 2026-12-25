@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.2
+
+Fixed
+
+- **`looks` no longer counts as `reads`:** `looks` checks only existence and kind, so editing the content of a file under `looks` keeps earlier passes, adding/removing/renaming triggers the check, and naming a folder in `looks` no longer emits `FG4014`.
+- **Boundary `variables: { keep, remove }` stays scoped to that boundary:** `variables.keep` and the new `variables.remove` in a boundary file apply only to that boundary's tests and `custom`, so other boundaries keep their passes when a kept or removed variable changes.
+- **`FG4014` ignores `!` lines in `reads`:** negative patterns that exclude paths from a wider `reads` glob no longer warn when no tracked file matches the excluded path.
+- **`fastgate why <check>` works in projects without tests:** asking about a `custom` check no longer fails with `FG4020` when the project has no default test target.
+- **Concurrent .NET runs share NuGet's lock folder:** the .NET runner sets `NUGET_SCRATCH` to a user-shared folder beside the NuGet package cache unless the project or shell already set one, preventing concurrent restores from racing across per-run `TMPDIR` folders.
+- **Unstructured `dotnet restore` failures show the tool's last lines:** when `dotnet restore` fails without an MSBuild error code, the diagnostic includes the trailing lines of its output.
+
 ## 0.9.1
 
 Added
