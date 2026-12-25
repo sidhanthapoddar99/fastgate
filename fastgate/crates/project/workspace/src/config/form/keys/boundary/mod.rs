@@ -39,7 +39,7 @@ pub struct Boundary {
     pub platform: Option<Text>,
     /// The folder of its `Cargo.toml`, `pyproject.toml` or `package.json`, or a list of them.
     /// Normal: every one that fastgate finds under `paths` or above them.
-    pub root: Option<Sourced<Roots>>,
+    pub root: Option<Sourced<Places>>,
 
     /// Recipes that every group of tests waits for. A group's own are added. Normal: none.
     #[serde(default)]
@@ -114,26 +114,26 @@ pub struct Kept {
     pub keep: Texts,
 }
 
-/// One folder, or a list of folders.
+/// One path, or a list of paths.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename = "$shape", rename_all = "lowercase")]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(untagged, rename = "Roots"))]
-pub enum Roots {
+#[cfg_attr(feature = "schema", schemars(untagged, rename = "Places"))]
+pub enum Places {
     Word(String),
     Words(Texts),
 }
 
-impl Sourced<Roots> {
-    /// Every folder, each with its place.
-    pub fn folders(&self) -> Texts {
+impl Sourced<Places> {
+    /// Every path, each with its place in the file.
+    pub fn each(&self) -> Texts {
         match &self.value {
-            Roots::Word(folder) => vec![Sourced {
-                value: folder.clone(),
+            Places::Word(path) => vec![Sourced {
+                value: path.clone(),
                 source: self.source.clone(),
                 key: self.key.clone(),
             }],
-            Roots::Words(folders) => folders.clone(),
+            Places::Words(paths) => paths.clone(),
         }
     }
 }

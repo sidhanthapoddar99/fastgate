@@ -1,5 +1,6 @@
 //! A TypeScript diagnostic on the project config is evidence of a failed check.
 
+mod composite;
 mod inheritance;
 
 use crate::common::{Project, codes};

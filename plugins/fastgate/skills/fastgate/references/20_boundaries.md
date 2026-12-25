@@ -93,7 +93,7 @@ typecheck:
 | `flags` | all three | more words for the tool. Only options, no paths, and not those that fastgate sets: edits, report, exit code, threads. See below what each tool takes |
 | `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform` and `features`. It takes nothing from the first one |
 | `platform`, `features`, `all-targets`, `no-deps` | `lint`, `typecheck` | Rust only |
-| `project` | `typecheck` | the tool's own project file, such as `tsconfig.check.json` |
+| `project` | `typecheck` | the project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Normal: the `tsconfig.json` at the root of the code or above it |
 | `recipes` | `typecheck` | its own recipes. The ones at the top are for tests only. When it reads a file that a recipe makes and does not name the recipe, it gives no pass and says which one is missing |
 
 | Tool | `flags` |
@@ -291,6 +291,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 A JavaScript boundary takes these too. `javascript.yaml` holds only what differs there. JavaScript has no type check.
 
 - With Bun 1.5 or newer the type check runs as `bun check`, which is several times faster than `tsc`. It stays on `tsc`, and FG9018 says why, when no such Bun is there, the project pins another one, or the `tsconfig.json` has `references`. `typecheck: tsc` under `tools` keeps `tsc`.
+- **A `tsconfig.json` with `"files": []` and `references`,** as in a new Vite project, stands for the projects that it names. Each has a type check of its own, such as `web.typecheck-app` for `tsconfig.app.json`, and nothing is built. A `project` in the config wins.
 - Vitest must be 3 or newer, Jest 29 or newer. Run an older one as a `custom`.
 - Leave the reporter, the number of workers and the snapshot mode out of `flags`, because fastgate sets them. A missing snapshot is red. Update snapshots with the tool itself.
 

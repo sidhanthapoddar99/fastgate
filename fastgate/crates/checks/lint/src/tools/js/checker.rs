@@ -43,6 +43,8 @@ pub(crate) struct Setup {
     pub references: bool,
     /// The nearest explicit `strict`.
     pub strict: Option<bool>,
+    /// The nearest explicit `composite`.
+    pub composite: Option<bool>,
 }
 
 /// Chooses the checker of `unit`, a `tsc` unit, in the project at `root`. A project that keeps
@@ -223,11 +225,12 @@ pub(crate) fn read(text: &str, own: bool, setup: &mut Setup) -> Result<(), Strin
         setup.transform |= plugins.iter().any(transform);
     }
     setup.mappers |= options.get("contentMappers").is_some();
-    if setup.strict.is_none()
-        && let Some(JsonValue::Boolean(strict)) = options.get("strict")
-    {
-        setup.strict = Some(*strict);
-    }
+    let nearest = |held: &mut Option<bool>, key| match options.get(key) {
+        Some(JsonValue::Boolean(on)) if held.is_none() => *held = Some(*on),
+        _ => {}
+    };
+    nearest(&mut setup.strict, "strict");
+    nearest(&mut setup.composite, "composite");
     Ok(())
 }
 

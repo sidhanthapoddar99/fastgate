@@ -9,6 +9,7 @@ use crate::config::form::lower::Model;
 use crate::config::form::lower::lane::Usual;
 use crate::config::form::lower::out::{Place, place, placed};
 use crate::config::keys::target::Runner;
+use crate::init::tree::{join, resolve, upward, within};
 
 /// How a tool starts. Nothing at all means the program of that name on `PATH`.
 #[derive(Debug, Clone, Default)]
@@ -27,6 +28,30 @@ impl Chosen {
             && word(&self.executable) == word(&other.executable)
             && words(&self.launcher) == words(&other.launcher)
     }
+
+    /// The same tool for a call that starts in the folder `to` and not in `from`.
+    pub(crate) fn moved(mut self, from: &str, to: &str) -> Self {
+        let own = |path: &&mut Text| from != to && !path.value.starts_with('/');
+        if let Some(path) = self.executable.as_mut().filter(own) {
+            path.value = seen_from(to, from, &path.value);
+        }
+        self
+    }
+}
+
+/// How the folder `to` names what `from` names `path`.
+fn seen_from(to: &str, from: &str, path: &str) -> String {
+    let path = resolve(from, path).unwrap_or_else(|| join(from, path));
+    let shared = upward(to).find(|dir| within(&path, dir));
+    let shared = shared.map_or(0, str::len);
+    let below = |path: &str| path[shared..].trim_start_matches('/').to_owned();
+    let up = below(to).split('/').filter(|part| !part.is_empty()).count();
+    // A name without a folder is one on `PATH`.
+    let start = match up {
+        0 => "./".to_owned(),
+        up => "../".repeat(up),
+    };
+    start + &below(&path)
 }
 
 /// The tools of a kind, the usual one first, by the word that a config has for them.
@@ -138,5 +163,24 @@ fn started(model: &Model<'_>, tool: &Sourced<Tool>, root: &Text, runner: Runner)
         version,
         executable: last.contains('/').then(|| placed(run, last)),
         launcher: words.into_iter().map(|word| placed(run, word)).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::seen_from;
+
+    #[test]
+    fn a_program_is_the_same_one_from_another_folder() {
+        for (to, from, path, seen) in [
+            ("apps/web", "", "bin/tsc", "../../bin/tsc"),
+            ("apps/web", "apps", "../bin/tsc", "../../bin/tsc"),
+            ("apps/web", "apps/web/sub", "../../bin/tsc", "../bin/tsc"),
+            ("apps", "apps/web", "./tsc", "./web/tsc"),
+            ("web", "", "web/tsc", "./tsc"),
+            ("web/a", "web", "../../bin/tsc", "../../../bin/tsc"),
+        ] {
+            assert_eq!(seen_from(to, from, path), seen, "{path} of {from} in {to}");
+        }
     }
 }

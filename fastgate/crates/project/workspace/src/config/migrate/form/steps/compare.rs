@@ -4,6 +4,7 @@
 use super::super::NewForm;
 use super::super::plan::cover::folder;
 use super::super::plan::role::{Role, role};
+use super::super::plan::units::project;
 use super::facts::{changes, flags};
 use super::packages;
 use crate::config::de::Sourced;
@@ -171,6 +172,11 @@ fn units(
     if found.is_empty() {
         found.clone_from(&all);
     }
+    // A type check of another project does not do the work of this one.
+    let projects = |def: &TargetDef| tree.projects(&Vec::from_iter(project(def, tree)));
+    let looked = projects(old);
+    let looks = |def: &TargetDef| projects(def).iter().any(|file| looked.contains(file));
+    found.retain(|(_, target)| looked.is_empty() || looks(&target.value));
     let root = |def: &TargetDef| folder(def.root.as_ref().map_or("", |root| &root.value));
     let same_flags = |to: &TargetDef| flags(to) == flags(old);
     let tries: [&dyn Fn(&TargetDef) -> bool; 5] = [

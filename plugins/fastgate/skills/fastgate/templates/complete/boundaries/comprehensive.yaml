@@ -53,7 +53,7 @@ typecheck:                          # `typecheck: false`
   features: [metrics]
   all-targets: true
   no-deps: true
-  project: tsconfig.check.json      # the tool's own project file; normal: what it finds
+  project: web/tsconfig.check.json  # TypeScript's project file, or a list; normal: what it finds
   recipes: [types]                  # its own, because the ones at the top are for tests
   also:
     mac: { platform: aarch64-apple-darwin }

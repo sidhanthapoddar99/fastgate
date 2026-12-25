@@ -11,6 +11,7 @@ mod passes;
 mod request;
 mod reuse;
 mod settings;
+mod typescript;
 mod unnamed;
 mod wrong_green;
 mod wrong_green_ignored;

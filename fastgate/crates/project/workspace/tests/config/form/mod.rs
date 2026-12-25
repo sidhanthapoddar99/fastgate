@@ -19,6 +19,7 @@ mod request;
 mod schemas;
 #[cfg(feature = "schema")]
 mod show;
+mod typescript;
 mod untold;
 mod whose;
 

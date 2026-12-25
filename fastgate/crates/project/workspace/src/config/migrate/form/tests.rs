@@ -10,6 +10,7 @@ use crate::config::form::keys::skip::Skip;
 use crate::config::form::testing::read;
 use std::path::{Path, PathBuf};
 
+mod types;
 mod work;
 
 /// Prints the new form of the config in `$FASTGATE_SHOW`, for a person who looks at it.
