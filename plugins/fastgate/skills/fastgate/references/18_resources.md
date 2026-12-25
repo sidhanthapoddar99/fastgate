@@ -74,7 +74,7 @@ At the top of the file `description`, `args` and `env` hold for all of its `serv
 | `ready` | once in each run, before the first use. When it fails, `cleanup` and `run` follow |
 | `refresh` | once in each run before the first use, and when a group asks for it |
 | `cleanup` under `refresh` | when a copy is no longer needed, once for each copy, and also when `refresh` failed or was stopped, for each copy that it had begun |
-| `cleanup` | when nobody used the service for 30 minutes, when the queue needs its memory, after a crash, and before it starts anew. fastgate keeps the script as it was at the start, so an edit in between does no harm |
+| `cleanup` | when nobody used the service for 30 minutes, when the queue needs its memory, after a crash, and before it starts anew. It is a plain command like `run` and starts in the project's folder. When a file of the service changed since the start, it runs first in a copy of the files as they were then, and only if that fails with the new ones |
 
 A service with `run` stays on between runs, so the next run does not wait for it. One with `background: true` lives for one run.
 
