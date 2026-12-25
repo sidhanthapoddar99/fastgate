@@ -63,8 +63,9 @@ pub struct Observed {
     /// (e.g. `read_dir`) during the run.
     pub listed: BTreeSet<PathBuf>,
     /// Absolute paths. Folders that had a full directory watch installed at arming (not single-file
-    /// watches). Used to confirm whether a file's folder was watched.
-    pub watched_dirs: BTreeSet<PathBuf>,
+    /// watches). Moved out of the watch table without cloning; used to confirm whether a file's
+    /// folder was watched.
+    pub watched_dirs: Vec<PathBuf>,
     /// A file counts as unchanged only when its change time is before this moment (Unix seconds,
     /// nanoseconds). The caller hashes the stable files and must check the same bound around its
     /// read.

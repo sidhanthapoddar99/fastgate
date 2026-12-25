@@ -5,7 +5,7 @@ use std::{mem::MaybeUninit, sync::mpsc::SyncSender};
 
 use rustix::{
     event::{PollFd, PollFlags, poll},
-    fd::OwnedFd,
+    fd::{AsFd, OwnedFd},
     fs::inotify::Reader,
     io::Errno,
 };
@@ -13,7 +13,7 @@ use rustix::{
 use super::table::Table;
 
 /// Room for a few thousand events per read, so a burst costs few wake-ups.
-const BUFFER: usize = 64 * 1024;
+pub(super) const BUFFER: usize = 64 * 1024;
 
 /// Runs until `stop` is readable, then reads what is still queued and hands the table back.
 pub(super) fn drain(
@@ -52,9 +52,20 @@ pub(super) fn drain(
     }
 }
 
+/// Drains all queued events from a non-blocking inotify descriptor without waiting.
+pub(super) fn drain_now(
+    inotify: impl AsFd,
+    buffer: &mut [MaybeUninit<u8>],
+    table: &mut Table,
+) {
+    if let Err(error) = read_ready(inotify, buffer, table) {
+        table.lose(format!("reading events failed: {error}"));
+    }
+}
+
 /// Reads until the queue is empty. The descriptor is non-blocking, so an empty queue ends it.
 fn read_ready(
-    inotify: &OwnedFd,
+    inotify: impl AsFd,
     buffer: &mut [MaybeUninit<u8>],
     table: &mut Table,
 ) -> Result<(), Errno> {

@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque, hash_map::Entry},
     ffi::{OsStr, OsString},
     fs, io,
+    mem::MaybeUninit,
     path::{Path, PathBuf},
 };
 
@@ -14,7 +15,7 @@ use rustix::{
 };
 
 use super::{
-    Gap, Marker, Watched,
+    Gap, Marker, Watched, drain,
     table::{Folder, Seen, Table},
 };
 
@@ -36,9 +37,13 @@ const NAMES: WatchFlags = WatchFlags::CREATE
     .union(WatchFlags::DELETE)
     .union(WatchFlags::MOVE);
 
-/// Breadth first, so the bound leaves out the deepest folders. Each folder is listed once even
-/// when roots overlap. A folder reached by a second path that the kernel already watches keeps
-/// its first path. A folder marked as a cache is neither watched nor entered.
+/// Drain the kernel queue every this many visited folders during `walk`, so a tree at the folder
+/// bound never overflows `max_queued_events` with our own `read_dir` events.
+const DRAIN_EVERY: usize = 128;
+
+/// Breadth first, so the bound leaves out the deepest folders. Each folder is watched before it is
+/// listed so no file created during the walk can slip past both the listing and CREATE events.
+/// Our own `read_dir` events are drained while ignoring directory reads before the reader starts.
 pub(super) fn walk(
     inotify: impl AsFd,
     watched: &Watched<'_>,
@@ -46,9 +51,19 @@ pub(super) fn walk(
     table: &mut Table,
     gaps: &mut Vec<Gap>,
 ) {
+    walk_with(inotify, watched, bound, table, gaps, &mut |_| {});
+}
+
+pub(super) fn walk_with(
+    inotify: impl AsFd,
+    watched: &Watched<'_>,
+    bound: usize,
+    table: &mut Table,
+    gaps: &mut Vec<Gap>,
+    after_folder: &mut dyn FnMut(&Path),
+) {
     let mut queued: HashSet<PathBuf> = HashSet::new();
     let mut queue = VecDeque::new();
-    let mut pending = Vec::new();
     let mut found = |folders: Vec<PathBuf>, queue: &mut VecDeque<PathBuf>| {
         for folder in folders {
             if queued.insert(folder.clone()) {
@@ -57,25 +72,94 @@ pub(super) fn walk(
         }
     };
     found(watched.roots.to_vec(), &mut queue);
-    // Finish listing every folder before installing watches so our own `read_dir` calls never
-    // queue directory-open events on an already-watched parent folder.
+    let mut buf = vec![MaybeUninit::<u8>::uninit(); drain::BUFFER];
+    let mut since_drain = 0_usize;
+    table.ignoring_dir_reads = true;
     while let Some(path) = queue.pop_front() {
-        if pending.len() == bound {
+        if table.folders.len() == bound {
             gaps.push(Gap::TooMany {
                 bound,
                 more: queue.len() + 1,
             });
             break;
         }
-        let Some((folder, folders)) = visit(path, watched, gaps, None) else {
+        let Some(children) = watch_then_list(&inotify, path, watched, table, gaps, after_folder)
+        else {
             continue;
         };
-        found(folders, &mut queue);
-        pending.push(folder);
+        found(children, &mut queue);
+        since_drain += 1;
+        if since_drain >= DRAIN_EVERY {
+            drain::drain_now(&inotify, &mut buf, table);
+            since_drain = 0;
+        }
     }
-    for folder in pending {
-        register(&inotify, folder, table, gaps);
+    drain::drain_now(&inotify, &mut buf, table);
+    table.ignoring_dir_reads = false;
+}
+
+/// Watches `path` first, then lists it. A vanished, unreadable, or marked-cache folder has its
+/// watch removed again so it leaves no stale descriptor in `table`.
+fn watch_then_list(
+    inotify: impl AsFd,
+    path: PathBuf,
+    watched: &Watched<'_>,
+    table: &mut Table,
+    gaps: &mut Vec<Gap>,
+    after_folder: &mut dyn FnMut(&Path),
+) -> Option<Vec<PathBuf>> {
+    let wd = match inotify::add_watch(inotify.as_fd(), &path, EVENTS | NAMES) {
+        Ok(wd) => wd,
+        Err(Errno::NOENT | Errno::NOTDIR) => return None,
+        Err(error) if fastgate_base::fs::file::shut(&path, &io::Error::from(error)) => {
+            return None;
+        }
+        Err(error) => {
+            gaps.push(Gap::Folder {
+                folder: path,
+                why: watch_error(error),
+            });
+            return None;
+        }
+    };
+    if table.folders.contains_key(&wd) {
+        return None;
     }
+    table.folders.insert(
+        wd,
+        Folder {
+            path: path.clone(),
+            files: HashMap::new(),
+            dirs: HashSet::new(),
+            came: Some(BTreeSet::new()),
+            listed: false,
+            listed_children: BTreeSet::new(),
+        },
+    );
+    let Some((files, mut children)) = list(&path, gaps, None) else {
+        remove_watch(&inotify, wd, table);
+        return None;
+    };
+    if marked(&path, &files, watched.cache) {
+        remove_watch(&inotify, wd, table);
+        return None;
+    }
+    let dirs: HashSet<OsString> = children
+        .iter()
+        .filter_map(|sub| sub.file_name().map(OsStr::to_owned))
+        .collect();
+    children.retain(|sub| !(watched.prune)(sub));
+    if let Some(folder) = table.folders.get_mut(&wd) {
+        folder.files = files;
+        folder.dirs = dirs;
+    }
+    after_folder(&path);
+    Some(children)
+}
+
+fn remove_watch(inotify: impl AsFd, wd: i32, table: &mut Table) {
+    let _ = inotify::remove_watch(inotify.as_fd(), wd);
+    table.folders.remove(&wd);
 }
 
 fn visit(
