@@ -29,6 +29,8 @@ pub enum InputKind {
     Content,
     /// A declared native input whose bytes matter even when installed outside the checkout.
     NativeContent,
+    /// A file of the project that a command names or that is one of its scripts, by its bytes.
+    Named,
     Executable,
     /// A compiled or build-script file (or absent path) stamped directly from the build record.
     CompiledBytes,
@@ -45,6 +47,7 @@ impl InputKind {
         match self {
             Self::Content => "Content",
             Self::NativeContent => "NativeContent",
+            Self::Named => "Named",
             Self::Executable => "Executable",
             Self::CompiledBytes => "CompiledBytes",
             Self::CompiledDir => "CompiledDir",
@@ -146,6 +149,7 @@ impl InputStamp {
             InputKind::CompiledBytes => 7,
             InputKind::CompiledDir => 8,
             InputKind::CompiledLink => 9,
+            InputKind::Named => 10,
         };
         hash.update([kind]);
         hash.update(self.digest);
@@ -298,6 +302,7 @@ mod tests {
         let kinds = [
             InputKind::Content,
             InputKind::NativeContent,
+            InputKind::Named,
             InputKind::Executable,
             InputKind::CompiledBytes,
             InputKind::CompiledDir,
@@ -309,6 +314,7 @@ mod tests {
             match kind {
                 InputKind::Content
                 | InputKind::NativeContent
+                | InputKind::Named
                 | InputKind::Executable
                 | InputKind::CompiledBytes
                 | InputKind::CompiledDir

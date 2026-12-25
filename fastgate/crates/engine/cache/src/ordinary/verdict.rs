@@ -426,6 +426,8 @@ fn fact_parts(
 pub(crate) fn input_role(path: &Path, kind: InputKind, configs: &HashSet<&Path>) -> Role {
     if configs.contains(path) {
         Role::Config
+    } else if kind == InputKind::Named {
+        Role::Named
     } else if matches!(kind, InputKind::Executable | InputKind::NativeContent) {
         Role::Tool
     } else if path.ends_with("node_modules/.package-lock.json") {

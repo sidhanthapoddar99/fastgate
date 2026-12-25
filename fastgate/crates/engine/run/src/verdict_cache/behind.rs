@@ -2,6 +2,7 @@
 //! that such a script sources or starts. The reader is the one that follows a check's own command,
 //! so what counts for a check counts here as well.
 
+mod hidden;
 mod look;
 
 use super::named;
@@ -13,11 +14,11 @@ use crate::resource_command::{environment, evidence_words};
 use fastgate_cache::declared::{Hints, Listing, Place};
 use fastgate_cache::files::Files;
 use fastgate_cache::ordinary::Results;
-use fastgate_diag::{Diagnostic, codes::select::COMPUTED_PROGRAM};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
 use fastgate_workspace::config::{Loaded, Run, RunKind, Step};
 use fastgate_workspace::git::Repo;
+pub use hidden::{check_scripts, hidden_by};
 pub use look::Look;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -142,13 +143,13 @@ pub fn moved(loaded: &Loaded, look: &Look, changed: &[PathBuf]) -> BTreeMap<Stri
     led.collect()
 }
 
-/// The first of `changed` that is a script behind the commands of `run`, or data that one names.
-fn led_to<'c>(
+/// The commands of `run` with the variables that they start with, or `None` for a check that starts
+/// nothing whose scripts are followed.
+fn commands(
     loaded: &Loaded,
-    look: &Look,
-    (run, base): (&Run, &BTreeMap<String, String>),
-    changed: &'c [PathBuf],
-) -> Option<&'c PathBuf> {
+    run: &Run,
+    base: &BTreeMap<String, String>,
+) -> Option<(Vec<Command>, BTreeMap<String, String>)> {
     let steps = super::around::steps(&loaded.config, &[], run);
     let beside = beside(loaded, run, &steps);
     if !inspected(run, &beside) {
@@ -159,7 +160,19 @@ fn led_to<'c>(
     let cwd = run.cwd.clone().unwrap_or_else(|| loaded.root.clone());
     let beside = beside.into_iter().map(|words| (loaded.root.clone(), words));
     let commands = beside.chain([(cwd, own_words(run))]);
-    let mut reach = look.follow(commands.filter(|(_, words)| !words.is_empty()), &env);
+    let commands = commands.filter(|(_, words)| !words.is_empty());
+    Some((commands.collect(), env))
+}
+
+/// The first of `changed` that is a script behind the commands of `run`, or data that one names.
+fn led_to<'c>(
+    loaded: &Loaded,
+    look: &Look,
+    (run, base): (&Run, &BTreeMap<String, String>),
+    changed: &'c [PathBuf],
+) -> Option<&'c PathBuf> {
+    let (commands, env) = commands(loaded, run, base)?;
+    let mut reach = look.follow_to_doubt(commands, &env);
     let data = std::mem::take(&mut reach.data_files);
     let data: BTreeSet<PathBuf> = data.iter().map(|path| look.whole(path)).collect();
     let words = std::mem::take(&mut reach.words);
@@ -311,34 +324,4 @@ pub(super) fn scripts(loaded: &Loaded, spec: &ResourceDef) -> Result<Vec<PathBuf
     let scripts = Behind::look(&look, lines, &environment(), true).scripts;
     let own = |path: PathBuf| Some(path.strip_prefix(root).ok()?.to_owned());
     Ok(scripts.into_iter().filter_map(own).collect())
-}
-
-/// A warning for each recipe and each service without `reads` whose scripts hide what they start.
-pub fn check_scripts(loaded: &Loaded) -> Vec<Diagnostic> {
-    let blocks = loaded.config.recipes.blocks.iter();
-    let blocks: Vec<_> = blocks.filter(|(_, block)| !block.has_reads).collect();
-    let services = loaded.project.resource.iter();
-    let services: Vec<_> = services.filter(|(_, at)| !at.value.says_reads()).collect();
-    if blocks.is_empty() && services.is_empty() {
-        return Vec::new();
-    }
-    let Ok(look) = look(loaded) else {
-        return Vec::new();
-    };
-    let env = environment();
-    let mut told = Vec::new();
-    for (name, block) in blocks {
-        let folder = loaded.root.join(&block.root);
-        let commands = block.run.iter();
-        let commands = commands.map(|words| (folder.clone(), words.clone()));
-        let behind = Behind::look(&look, commands, &env, false);
-        told.extend(behind.told(&format!("the recipe `{name}`")));
-    }
-    for (name, _) in services {
-        let behind = Behind::look(&look, of_resource(loaded, name), &env, false);
-        told.extend(behind.told(&format!("the service `{}`", loaded.shown(name))));
-    }
-    let told = told.into_iter();
-    told.map(|why| Diagnostic::warning(&COMPUTED_PROGRAM, why))
-        .collect()
 }

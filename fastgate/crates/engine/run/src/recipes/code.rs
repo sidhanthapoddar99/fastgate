@@ -4,6 +4,7 @@
 
 mod built;
 mod followed;
+mod included;
 
 pub(super) use followed::may_be_code;
 
@@ -37,6 +38,9 @@ pub(super) struct Code {
     pub(super) calls: BTreeSet<String>,
     /// What no file holds, such as the compiler's version.
     pub(super) facts: Vec<(String, String)>,
+    /// What its Rust code takes in as it is compiled.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    included: included::Included,
 }
 
 impl Code {

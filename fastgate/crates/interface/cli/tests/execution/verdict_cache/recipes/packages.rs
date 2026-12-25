@@ -113,3 +113,29 @@ fn a_file_that_git_tracks_may_change_under_the_checks_that_wait_for_its_recipe()
         assert_eq!(got, (0, 0), "{words:?} again: {report:#}");
     }
 }
+
+/// Cargo names no such file before it has built the code, and each of them can take in another one.
+#[test]
+fn a_file_that_the_code_takes_in_from_outside_its_package_counts_too() {
+    let project = Project::new("/target\n/app/src/made.rs\n");
+    let check = |edits: &[(&str, &str)], want: usize, what: &str| {
+        for (path, text) in edits {
+            project.0.write(path, text);
+        }
+        let (got, report) = project.ask(&["typecheck"], "");
+        assert_eq!(got, (want, 0), "{what}: {report:#}");
+        let (got, report) = project.ask(&["typecheck"], "");
+        assert_eq!(got, (0, 0), "nothing changed after {what}: {report:#}");
+    };
+    let code = "pub fn number() -> u32 {\n    \
+                include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../data/number\"))\n}\n";
+    let edits = [("data/number", "1\n"), ("used/src/lib.rs", code)];
+    check(&edits, 1, "code that takes in a file");
+    let edits = [
+        ("data/more.rs", "2\n"),
+        ("data/number", "include!(\"more.rs\")\n"),
+    ];
+    check(&edits, 1, "the file that it takes in");
+    check(&[("data/more.rs", "3\n")], 1, "the file behind that one");
+    check(&[("data/other", "3\n")], 0, "a file that nobody takes in");
+}

@@ -39,6 +39,8 @@ pub(crate) enum Role {
     Declared = 5,
     Counted = 6,
     Fact = 7,
+    /// A file of the project that a command names.
+    Named = 8,
     // What only the run told, so each reader compares it with its own files.
     BuiltFrom = 16,
     BuiltFromFolder = 17,
@@ -62,6 +64,9 @@ impl Kind {
     }
 }
 
+/// The part of a pass's key for the files that a command names.
+pub(crate) const NAMED: &str = "named files";
+
 impl Role {
     /// The part of a pass's key that the inputs of this role make.
     pub(crate) const fn part(self) -> &'static str {
@@ -70,6 +75,7 @@ impl Role {
             Self::Tool => "tools",
             Self::InstallMarker => "install marker",
             Self::ToolSettings => "lockfiles and tool settings",
+            Self::Named => NAMED,
             _ => "declared inputs",
         }
     }
@@ -152,6 +158,7 @@ fn a_number_keeps_its_meaning() {
         (R::Declared, 5),
         (R::Counted, 6),
         (R::Fact, 7),
+        (R::Named, 8),
         (R::BuiltFrom, 16),
         (R::BuiltFromFolder, 17),
         (R::BuiltThroughLink, 18),

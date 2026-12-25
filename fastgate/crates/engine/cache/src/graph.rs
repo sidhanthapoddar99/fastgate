@@ -23,7 +23,7 @@ mod row;
 mod work;
 
 pub use beside::{Beside, Folder, Found, Masks, Opens, stopped_everywhere, withdraw_everywhere};
-pub(crate) use numbers::Role;
+pub(crate) use numbers::{NAMED, Role};
 pub use question::{Builds, Files, PassSide, Proved, Question, Reply, Written};
 pub use row::{Asked, Built, End, Facts, Origin, Over, Row, RunFact, Things};
 pub use work::{RunNumbers, Scope, Work, run_number};

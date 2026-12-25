@@ -15,6 +15,7 @@ pub use told::Told;
 use super::verdict::CHOSEN;
 use super::{Results, VerdictKey, feed, read, write_ordinary};
 use crate::Unkeyable;
+use crate::graph::NAMED;
 use fastgate_base::hex;
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -171,12 +172,23 @@ impl Retained {
             ChangedEnvironment::Unchanged
         };
         VerdictDiff {
-            parts,
+            parts: shown(parts),
             environment,
             ignored_pass: self.ignored_pass,
             why: self.note.why,
         }
     }
+}
+
+/// The words for the parts that changed. Whether a file counts by a command's words or by its
+/// boundary is nothing that a person did, so both are `files`.
+fn shown(parts: Vec<String>) -> Vec<String> {
+    let word = |part: String| match part.as_str() {
+        NAMED => "files".to_owned(),
+        _ => part,
+    };
+    let words: BTreeSet<String> = parts.into_iter().map(word).collect();
+    words.into_iter().collect()
 }
 
 /// The names that `now` and `was` hold different values for, or that only one of them holds, sorted.

@@ -231,14 +231,39 @@ pub(super) fn followed<'a, 'e: 'a>(
     files: &'a dyn Checkout,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reach {
-    let allowed = Allowed {
-        containers: true,
-        everything: true,
-    };
-    walk(sources, files, allowed, commands).found
+    walk(sources, files, FREE, commands).found
 }
 
+/// As [`followed`], up to the first name that nobody can follow. Then every file counts, and what
+/// else the commands reach adds nothing.
+pub(super) fn followed_to_doubt<'a, 'e: 'a>(
+    sources: &'a Sources,
+    files: &'a dyn Checkout,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
+) -> Reach {
+    let mut reader = started(sources, files, FREE, commands);
+    while reader.found.computed.is_empty() && reader.step() {}
+    reader.found
+}
+
+const FREE: Allowed = Allowed {
+    containers: true,
+    everything: true,
+};
+
 fn walk<'a, 'e: 'a>(
+    sources: &'a Sources,
+    files: &'a dyn Checkout,
+    allowed: Allowed,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
+) -> Reader<'a> {
+    let mut reader = started(sources, files, allowed, commands);
+    while reader.step() {}
+    reader
+}
+
+/// The reader with each of `commands` still to follow.
+fn started<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a dyn Checkout,
     allowed: Allowed,
@@ -283,18 +308,24 @@ fn walk<'a, 'e: 'a>(
             started: true,
         });
     }
-    while let Some(line) = reader.queue.pop() {
-        if line.origin == Origin::Call && line.started {
-            reader.found.programs.extend(line.words.first().cloned());
-        }
-        reader.judge(&line);
-        reader.follow(&line);
-        reader.found.saw(line.entry, line.words);
-    }
     reader
 }
 
 impl Reader<'_> {
+    /// Follows the next line, and gives whether there was one.
+    fn step(&mut self) -> bool {
+        let Some(line) = self.queue.pop() else {
+            return false;
+        };
+        if line.origin == Origin::Call && line.started {
+            self.found.programs.extend(line.words.first().cloned());
+        }
+        self.judge(&line);
+        self.follow(&line);
+        self.found.saw(line.entry, line.words);
+        true
+    }
+
     /// A new caller only has to propagate directories not already resolved
     /// from this source at an equal or shallower depth.
     fn first(&mut self, source: String, line: &mut Line) -> bool {

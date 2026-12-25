@@ -1,6 +1,6 @@
 //! One moment of a checkout, in which many commands are followed.
 
-use super::super::reach::{Checkout, Names, Reach, Sources, followed};
+use super::super::reach::{Checkout, Names, Reach, Sources, followed, followed_to_doubt};
 use super::Command;
 use crate::verdict_cache::words::canonical;
 use fastgate_workspace::config::Loaded;
@@ -72,8 +72,24 @@ impl Look {
         commands: impl IntoIterator<Item = Command>,
         env: &BTreeMap<String, String>,
     ) -> Reach {
-        let commands = commands.into_iter();
-        let commands = commands.map(|(folder, words)| (canonical(&folder), words, env));
-        followed(&self.sources, &*self.checkout, commands)
+        followed(&self.sources, &*self.checkout, placed(commands, env))
     }
+
+    /// The same, up to the first name that nobody can follow.
+    pub(super) fn follow_to_doubt(
+        &self,
+        commands: impl IntoIterator<Item = Command>,
+        env: &BTreeMap<String, String>,
+    ) -> Reach {
+        followed_to_doubt(&self.sources, &*self.checkout, placed(commands, env))
+    }
+}
+
+/// Each command in its real folder, with the variables that it starts with.
+fn placed(
+    commands: impl IntoIterator<Item = Command>,
+    env: &BTreeMap<String, String>,
+) -> impl Iterator<Item = (PathBuf, Vec<String>, &BTreeMap<String, String>)> {
+    let commands = commands.into_iter();
+    commands.map(move |(folder, words)| (canonical(&folder), words, env))
 }

@@ -179,7 +179,10 @@ fn listed(
     kind: InputKind,
     late: Option<Instant>,
 ) -> Result<Option<InputStamp>, Unkeyable> {
-    let content = matches!(kind, InputKind::Content | InputKind::NativeContent);
+    let content = matches!(
+        kind,
+        InputKind::Content | InputKind::NativeContent | InputKind::Named
+    );
     let top = listing.files().root();
     let Some(inside) = path.strip_prefix(top).ok().filter(|_| content) else {
         return Ok(None);
