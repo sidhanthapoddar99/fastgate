@@ -281,14 +281,18 @@ fn the_cases_of_a_check_start_once_its_build_has_ended() {
     assert_eq!(all["cases"]["passed"], 2, "{doc}");
 }
 
-/// `count` cases that each leave a mark as they start. The first four sleep for a second. Every later
-/// one waits until the doctest has run, and sleeps then.
+/// `count` cases that each leave a mark as they start. At most two wait until the doctest has run,
+/// leaving two of the four slots free so `docs` can always run `quick` and reach half of its width
+/// (two slots) for its doctests. Every case then sleeps for a second.
 fn sleepers(count: usize) -> String {
     let rest = r#"fn rest() {
-    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
-    let first = marks.read_dir().unwrap().count() <= 4;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let marks = root.join("case-marks");
+    let waiters = root.join("doc-waiters");
+    std::fs::create_dir_all(&waiters).unwrap();
+    let waits = (0..2).any(|n| std::fs::File::create_new(waiters.join(format!("{n}"))).is_ok());
     let mut looks = 0;
-    while !first && !marks.join("doc").exists() {
+    while waits && !marks.join("doc").exists() {
         assert!(looks < 3000, "the doctest got no slot");
         looks += 1;
         std::thread::sleep(std::time::Duration::from_millis(20));
