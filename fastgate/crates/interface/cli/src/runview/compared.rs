@@ -1,6 +1,5 @@
 //! How the answers of the project's run graph stand to those of the passes, for a person or a
-//! program that asks, and for the kept runs. A run's normal output says nothing of it, because the
-//! graph decides nothing.
+//! program that asks, and for the kept runs. A run's normal output says nothing of it.
 
 mod beside;
 

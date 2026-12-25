@@ -131,20 +131,20 @@ impl Run<'_> {
         Reads::of(self.languages, self.loaded.config.runs.get(target)?)
     }
 
-    /// What `pass`, one of the whole of `target`, proves of the cases that the run keeps to, or
-    /// `None` when it holds none of them. An error says why it does not tell.
+    /// What `pass`, one of the whole of `target` whose cases are `names`, proves of those that the run
+    /// keeps to, or `None` when it holds none of them. An error says why it does not tell.
     pub(super) fn recalled(
         &self,
         target: &str,
         pass: VerdictPass,
+        names: Option<CaseNames>,
     ) -> Result<Option<VerdictPass>, &'static str> {
         const UNNAMED: &str = "the pass of the whole target does not hold the names of its cases";
         const UNSURE: &str = "the names in the pass of the whole target do not tell which cases \
                               the runner would take";
         let filter = self.filters.on(target).ok_or(UNSURE)?;
         let reads = self.reads(target).ok_or(UNSURE)?;
-        let names = pass.names.as_ref().ok_or(UNNAMED)?;
-        let names = self.store.case_names(names).ok_or(UNNAMED)?;
+        let names = names.ok_or(UNNAMED)?;
         let at = (self.loaded.root.as_path(), target);
         let taken = |cases: &[String], skipped| -> Result<Vec<CaseId>, &'static str> {
             let mut taken = Vec::new();
@@ -249,7 +249,7 @@ impl Run<'_> {
 }
 
 /// The places of `texts` among those of `filter`.
-fn places(filter: &Filter, texts: &[String]) -> Vec<usize> {
+pub(super) fn places(filter: &Filter, texts: &[String]) -> Vec<usize> {
     let all = filter.texts().iter().enumerate();
     let held = all.filter(|(_, text)| texts.contains(text));
     held.map(|(at, _)| at).collect()

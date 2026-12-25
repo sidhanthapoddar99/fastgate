@@ -344,7 +344,7 @@ The runs that chose some of the cases
 
 ## What the run graph would have done
 
-From 0.8.1 each run asks the project's run graph what it would have answered, beside the kept passes, which alone decide (`04_reuse.md` § The run graph). `fastgate analyze graph` adds these comparisons up. It takes the filters of `fastgate analyze` but `--target`. Each run keeps its comparisons for as long as the run itself is kept, and an export carries them.
+From 0.8.1 each run asks the project's run graph what it would have answered, beside the kept passes, which alone decide unless `[cache] run-graph = "decide"` (`04_reuse.md` § The run graph). `fastgate analyze graph` adds these comparisons up. It takes the filters of `fastgate analyze` but `--target`. Each run keeps its comparisons for as long as the run itself is kept, and an export carries them.
 
 | Answer | What it means |
 |---|---|
@@ -359,7 +359,7 @@ From 0.8.1 each run asks the project's run graph what it would have answered, be
 - `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. Their comparison is in `run_graph` of their own `--json`.
 - With `[cache] run-graph = "off"` everything stands under "not compared".
 - `(4 unknown)` beside a time counts the work whose time nobody measured. fastgate does not measure the processor time of a check, or how long each part of a target took when its pass was earned.
-- There is nothing to do about a disagreement. The graph decides nothing, so no run of yours was wrong because of it.
+- There is nothing to do about a disagreement. The graph decides nothing, so no run of yours was wrong because of it. Where the graph decides, "only the graph reuses" means that it answered, and "only the passes reuse" that the work ran although a pass stood.
 
 ## Traps
 

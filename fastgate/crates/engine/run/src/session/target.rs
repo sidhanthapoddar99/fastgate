@@ -395,6 +395,7 @@ pub(super) fn run(
         left_running,
         start_wait: launcher.start_wait(),
         compiled_inputs: pass.built.compiled_inputs,
+        held_by: pass.built.held_by,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,

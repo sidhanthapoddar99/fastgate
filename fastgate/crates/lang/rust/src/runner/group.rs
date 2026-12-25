@@ -88,8 +88,12 @@ pub(super) fn build(
         )?
     };
     let (mut parsed, finished) = cargo::judged(ctx, &shared_out.made.captured)?;
-    if finished && shared_out.shared_build.is_none() {
-        held().inspect(Held::keep);
+    let mut held_by = Vec::new();
+    if finished && let Some(held) = held() {
+        if shared_out.shared_build.is_none() {
+            held.keep();
+        }
+        held_by = held.signs();
     }
     let build = match judge(
         &call,
@@ -135,6 +139,7 @@ pub(super) fn build(
             shared: shared_out.shared_build,
             stale_guard: shared_out.made.stale_guard,
             compiled_inputs,
+            held_by,
             ..Built::default()
         },
     }))

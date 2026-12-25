@@ -11,7 +11,7 @@
 
 use super::Run;
 use super::filtered::CHOSEN;
-use super::graph::group_of;
+use super::graph::{ByGraph, group_of};
 use crate::language::TestsFrom;
 use fastgate_cache::declared::Stamps;
 use fastgate_cache::graph::{self, Built};
@@ -26,6 +26,8 @@ pub(super) struct Builds {
     pub(super) alone: VerdictKey,
     /// For a build that the target shares with its group, when the build folder decides.
     pub(super) grouped: Option<VerdictKey>,
+    /// Whether `alone` is of the group's build too, because the run makes no other.
+    pub(super) only_grouped: bool,
 }
 
 impl Builds {
@@ -100,7 +102,8 @@ impl Keys {
                     Stands::Other(_) => continue,
                 };
                 of.push(group_of(key));
-                of.extend((!grouped).then_some(Built::Alone));
+                let alone = !grouped && !builds.only_grouped;
+                of.extend(alone.then_some(Built::Alone));
             }
         }
         all
@@ -128,6 +131,8 @@ pub(super) struct Place {
     /// Whether a run can repeat what it proves, and so check it. A run may build the target
     /// another way than its group did, and one that a change narrows starts only some packages.
     pub(super) checkable: bool,
+    /// The result in the run graph that answers, when no pass does.
+    pub(super) by_graph: Option<Box<ByGraph>>,
 }
 
 /// The first look at a target's stored passes.
@@ -191,6 +196,7 @@ impl Run<'_> {
                     key: key.clone(),
                     whole,
                     checkable,
+                    by_graph: None,
                 };
                 match decision {
                     Lookup::Hit(_) | Lookup::Sample(_) => {
@@ -232,7 +238,9 @@ impl Run<'_> {
             Lookup::Sample(pass) => (pass, Lookup::Sample),
             none => return none,
         };
-        match self.recalled(target, pass) {
+        let names = pass.names.as_ref();
+        let names = names.and_then(|names| self.store.case_names(names));
+        match self.recalled(target, pass, names) {
             Ok(Some(pass)) => kept(pass),
             Ok(None) => Lookup::none(),
             Err(why) => Lookup::Miss(why.to_owned()),

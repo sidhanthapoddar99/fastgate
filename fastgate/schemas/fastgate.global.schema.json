@@ -746,6 +746,11 @@
           "type": "string",
           "const": "beside",
           "description": "It is written and asked beside the kept passes, and decides nothing. `fastgate analyze` shows\nwhere the two do not agree."
+        },
+        {
+          "type": "string",
+          "const": "decide",
+          "description": "It decides which targets run. The passes are still kept beside it, so the way back to them is\nthis key alone."
         }
       ],
       "description": "What the run graph of a project is for."

@@ -34,6 +34,11 @@ pub(super) enum Built {
 }
 
 impl Built {
+    /// Whether every run of the target makes the group's build, which its one key then names.
+    pub(super) fn only_grouped(run: &Run) -> bool {
+        matches!(&run.kind, RunKind::Rust(rust) if rust.build.group.is_some()) && !Self::either(run)
+    }
+
     /// Whether the build folder decides which of the two a run of the target makes.
     pub(super) fn either(run: &Run) -> bool {
         let RunKind::Rust(rust) = &run.kind else {

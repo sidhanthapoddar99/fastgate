@@ -2,24 +2,24 @@
 //! that work.
 
 use super::files::{Candidate, Seen};
+use super::held::Held;
 use super::keeper::{Keeper, VERSION};
 use super::numbers::{Role, Says};
-use super::question::{List, PassSide, Proved, Question, Reply};
-use super::row::{Built, Origin, checkout};
+use super::question::{List, PassSide, Proved, Purpose, Question, Reply};
+use super::row::{Built, Origin, Verdict, checkout};
 use super::work::Work;
 use crate::ordinary::may_answer;
 use fastgate_base::secret::MASK;
-use fastgate_graph::{Answer, Name, NameSet, Outcome, Print, RunGraph, Seq, State, Work as Known};
+use fastgate_graph::{Answer, Outcome, Print, Proof, RunGraph, Seq, State, Work as Known};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
-/// The most names that a comparison of two lists tells.
-const TOLD: usize = 8;
-
 const ENDED_SINCE: &str =
     "a failure or a start since its result, or an end of all results of its target, is marked";
+
+const TOLD_LESS: &str = "an older version wrote its result, which says too little to answer a run";
 
 /// How far a look at the graph alone gets.
 pub(super) enum Looked {
@@ -70,7 +70,8 @@ impl Keeper {
             return Ok(unproved("it holds no result of this work"));
         };
         // Those of lost runs were ended before.
-        if !known.open.is_empty() {
+        let purpose = question.purpose;
+        if !known.open.is_empty() && purpose != Purpose::Confirms {
             let why = "another run of this work has not ended yet".to_owned();
             return Ok(Looked::Said(Reply::Unknown(why)));
         }
@@ -79,7 +80,8 @@ impl Keeper {
         // The newest first. What this run proved itself says nothing of what it could have reused.
         let run = self.run;
         let proofs = known.proofs.iter().rev();
-        for proof in proofs.filter(|proof| proof.outcome.run != run) {
+        let counts = |proof: &&Proof| purpose != Purpose::Compares || proof.outcome.run != run;
+        for proof in proofs.filter(counts) {
             let outcome = &proof.outcome;
             let fits = match self.fits(question, outcome)? {
                 Ok(fits) => fits,
@@ -92,7 +94,19 @@ impl Keeper {
             if question.evidence.is_some() && question.evidence == fits.evidence {
                 return Ok(Looked::Said(Reply::Proved(Box::new(fits.proved))));
             }
-            candidates.push(self.candidate(outcome, fits.proved)?);
+            let verdict = match purpose {
+                Purpose::Compares => None,
+                _ => self.said::<Verdict>(outcome, Says::Verdict)?,
+            };
+            if verdict.is_none() && purpose != Purpose::Compares {
+                why.get_or_insert(TOLD_LESS);
+                continue;
+            }
+            let candidate = self.candidate(outcome, fits.proved)?;
+            candidates.push(Candidate {
+                verdict,
+                ..candidate
+            });
         }
         if candidates.is_empty() {
             return Ok(unproved(why.unwrap_or_else(|| ended(&known))));
@@ -126,24 +140,10 @@ impl Keeper {
         if question.marks.is_none() || origin.marks != question.marks {
             return Ok(Err(ENDED_SINCE));
         }
-        let built = match detail(outcome, Says::Built) {
-            None => Built::OneWay,
-            Some(_) => {
-                let words = self.bytes(outcome, Says::Built)?;
-                match words.as_deref().and_then(Built::read) {
-                    Some(built) => built,
-                    None => return Ok(Err("another version wrote its result")),
-                }
-            }
+        let built = match self.built(question, outcome)? {
+            Ok(built) => built,
+            Err(why) => return Ok(Err(why)),
         };
-        if !question.builds.sure.contains(&built) {
-            return Ok(Err(match question.builds.if_held.contains(&built) {
-                true => {
-                    "nobody looked whether the build folder still holds the build of its result"
-                }
-                false => "its result is of another build of the tests",
-            }));
-        }
         let list = List {
             names: found.names,
             life: self.life,
@@ -160,13 +160,51 @@ impl Keeper {
         }))
     }
 
+    /// How the tests of `outcome` were built, when the run of `question` takes them from that build,
+    /// or else why it does not.
+    fn built(
+        &mut self,
+        question: &Question,
+        outcome: &Outcome,
+    ) -> Answer<Result<Built, &'static str>> {
+        let built = match detail(outcome, Says::Built) {
+            None => Some(Built::OneWay),
+            Some(_) => {
+                let words = self.bytes(outcome, Says::Built)?;
+                words.as_deref().and_then(Built::read)
+            }
+        };
+        let Some(built) = built else {
+            return Ok(Err("another version wrote its result"));
+        };
+        if question.builds.sure.contains(&built) {
+            return Ok(Ok(built));
+        }
+        if !question.builds.if_held.contains(&built) {
+            return Ok(Err("its result is of another build of the tests"));
+        }
+        let held = self.said::<Held>(outcome, Says::Held)?;
+        Ok(match held.map(|held| held.stands(&question.files.root)) {
+            Some(true) => Ok(built),
+            Some(false) => Err("the build folder does not hold the build of its result any more"),
+            None => {
+                Err("nobody knows whether the build folder still holds the build of its result")
+            }
+        })
+    }
+
     /// `proved` with its keys and the files that it rests on beside its work.
     fn candidate(&mut self, outcome: &Outcome, mut proved: Proved) -> Answer<Candidate> {
         proved.parts = self.said(outcome, Says::Key)?.unwrap_or_default();
         proved.pass = self.said::<PassSide>(outcome, Says::Pass)?;
         let rests = self.bytes(outcome, Says::Rests)?.unwrap_or_default();
         let rests = self.seen(&rests)?;
-        Ok(Candidate { proved, rests })
+        Ok(Candidate {
+            proved,
+            rests,
+            verdict: None,
+            print: outcome.proof,
+        })
     }
 
     /// The files in the bytes of a detail that [`Says::Rests`] names: a role, the print of a path
@@ -196,35 +234,6 @@ impl Keeper {
             });
         }
         Ok(seen)
-    }
-
-    /// How the list `new` differs from `old`, a line for each name and at most [`TOLD`] of them.
-    pub(super) fn others(&mut self, old: NameSet, new: NameSet) -> Answer<Vec<String>> {
-        if old == new {
-            return Ok(Vec::new());
-        }
-        let mut roles = |set| -> Answer<BTreeMap<Name, u8>> {
-            let entries = self.graph.entries(set)?.into_iter();
-            Ok(entries.map(|entry| (entry.name, entry.role)).collect())
-        };
-        let (old, new) = (roles(old)?, roles(new)?);
-        let gone = old.keys().filter(|name| !new.contains_key(name));
-        let gone = gone.map(|name| (*name, "is gone"));
-        let come = new.iter().filter_map(|(name, role)| match old.get(name) {
-            None => Some((*name, "is new")),
-            Some(was) if was != role => Some((*name, "ended another way")),
-            Some(_) => None,
-        });
-        let all: Vec<_> = come.chain(gone).collect();
-        let mut told = Vec::new();
-        for (name, how) in all.iter().take(TOLD) {
-            let (_, text) = self.graph.text(*name)?;
-            told.push(format!("`{}` {how}", String::from_utf8_lossy(&text)));
-        }
-        if all.len() > TOLD {
-            told.push(format!("and {} more", all.len() - TOLD));
-        }
-        Ok(told)
     }
 
     /// What `outcome` says under `says`, when this version can read it.

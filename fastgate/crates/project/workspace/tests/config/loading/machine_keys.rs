@@ -31,12 +31,13 @@ fn it_is_on_until_the_machine_turns_it_off_and_off_when_the_file_does_not_load()
 }
 
 #[test]
-fn the_run_graph_stands_beside_the_passes_until_the_machine_turns_it_off() {
+fn the_run_graph_stands_beside_the_passes_until_the_machine_says_otherwise() {
     let none = Setup::new(&[("fastgate.toml", TARGET)], &[]);
     assert_eq!(run_graph(none.home.path()), RunGraph::Beside, "no file");
     for (text, graph) in [
         ("[cache]\nreuse = \"whole\"\n", RunGraph::Beside),
         ("[cache]\nrun-graph = \"beside\"\n", RunGraph::Beside),
+        ("[cache]\nrun-graph = \"decide\"\n", RunGraph::Decide),
         ("[cache]\nrun-graph = \"off\"\n", RunGraph::Off),
         ("[cache]\nrun-graph = false\n", RunGraph::Off),
         ("[cache\n", RunGraph::Off),

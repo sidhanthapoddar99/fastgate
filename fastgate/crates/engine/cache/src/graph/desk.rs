@@ -5,8 +5,8 @@ use super::beside::{Folder, Opens};
 use super::files::{Candidate, Checker};
 use super::keeper::{Keeper, anew};
 use super::looking::{Before, Looked};
-use super::numbers::Kind;
-use super::question::{Question, Reply, Written};
+use super::numbers::{Kind, Role};
+use super::question::{List, Question, Reply, Written};
 use super::row::{Over, Row};
 use super::work::{Scope, Work};
 use fastgate_graph::{Answer, Trouble};
@@ -22,6 +22,10 @@ pub(super) enum Step {
     Look(Box<Question>),
     /// The replies to every question so far, as far as they are known by then.
     Replies(Instant),
+    /// What the graph says to a question whose answer the run waits for and acts on.
+    Answer(Box<Question>),
+    /// What a result found.
+    Names(List),
     Start(Work),
     Red(Scope),
     Withdraw {
@@ -39,6 +43,8 @@ pub(super) enum Step {
 pub(super) enum Said {
     Nothing,
     Replies(Vec<(Scope, Await)>),
+    Looked(Looked),
+    Names(Option<Vec<(Role, String)>>),
     Written(Vec<Written>),
 }
 
@@ -111,6 +117,8 @@ impl Desk {
         match &step {
             Step::Look(_)
             | Step::Replies(_)
+            | Step::Answer(_)
+            | Step::Names(_)
             | Step::Open
             | Step::Stopped
             | Step::Word(_)
@@ -137,6 +145,12 @@ impl Desk {
                     self.look_once();
                 }
                 Said::Replies(self.questions.all())
+            }
+            Step::Answer(question) => Said::Looked(self.state.look(&question, None, &self.say)),
+            Step::Names(list) => {
+                let names = |keeper: &mut Keeper| keeper.names(list);
+                let names = self.state.with(Folder::IfThere, &self.say, names);
+                Said::Names(names.and_then(Result::ok).flatten())
             }
             step => {
                 let names = step.names();
@@ -335,7 +349,9 @@ impl Step {
         let none = |()| Vec::new();
         match self {
             // To have it open is all.
-            Self::Open | Self::Look(_) | Self::Replies(_) => Ok(Vec::new()),
+            Self::Open | Self::Look(_) | Self::Replies(_) | Self::Answer(_) | Self::Names(_) => {
+                Ok(Vec::new())
+            }
             Self::Start(work) => keeper.start(&work).map(none),
             Self::Red(scope) => keeper.red(&scope).map(none),
             Self::Withdraw { check, name } => keeper.withdraw(check, &name).map(none),

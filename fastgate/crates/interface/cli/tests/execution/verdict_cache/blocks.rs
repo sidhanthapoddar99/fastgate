@@ -29,7 +29,7 @@ const CASE: &str = "case $1 in *1.txt) echo run >> 'GIT/ran';; esac\n\
                     cat data/dist/built.txt > /dev/null\n\
                     cd 'GIT/other' 2> /dev/null || exit 0\n\
                     if mkdir first 2> /dev/null; then\n\
-                    while [ ! -e go ]; do sleep 0.05; done\nexit $(cat go)\nfi\n\
+                    while [ ! -s go ]; do sleep 0.05; done\nexit $(cat go)\nfi\n\
                     [ -e go ] && mkdir second 2> /dev/null || exit 0\n\
                     touch going\nwhile [ ! -e enough ]; do sleep 0.05; done\n\
                     [ ! -e dies ] || sh 'GIT/kills'\n";

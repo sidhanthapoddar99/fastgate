@@ -298,7 +298,8 @@ after about two seconds. `fastgate cache prune --apply` does the checkout's at o
 
 A run graph holds what each check of a project read, found and gave. fastgate writes it beside
 the kept passes, which still decide alone what a run answers and what it runs. `[cache] run-graph = "off"`
-in the global config turns it off for every project; the default is `"beside"`.
+in the global config turns it off for every project, and `"decide"` lets it say what runs; the default is
+`"beside"`.
 
 It lies at `run-graphs/<name>-<hash>` in fastgate's home. The hash is of Git's common folder and the
 project's path in the repository, never of the configured ID, so every worktree meets in one graph

@@ -1,5 +1,5 @@
-//! What a run asks of the graph before it writes into it, and what the graph would have answered.
-//! The passes have decided by then, and no answer changes that.
+//! What a run asks of the graph before it writes into it, and what the graph answers. Where the
+//! passes decide, they have done so by then, and no answer changes that.
 
 use super::row::{Asked, Built, Row};
 use super::work::Work;
@@ -26,6 +26,19 @@ pub struct Question {
     /// The number of [`Origin::marks`](super::Origin::marks) as it is now.
     pub marks: Option<u64>,
     pub files: Files,
+    pub purpose: Purpose,
+}
+
+/// What a run does with an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// It lays it beside what the passes did. What the run proved itself says nothing of that.
+    Compares,
+    /// It acts on it.
+    Decides,
+    /// It has acted on it, and asks whether that still stands. An attempt that is not over says
+    /// nothing against it, because its failure would be there before anybody hears of it.
+    Confirms,
 }
 
 /// The builds that a run may take its tests from.
@@ -34,8 +47,8 @@ pub struct Question {
 pub struct Builds {
     /// It makes one of these, so a result of it answers.
     pub sure: Vec<Built>,
-    /// It takes one of these where the build folder still holds it, and makes another one else.
-    /// Nobody has looked at the folder, so a result of it does not answer.
+    /// It takes one of these where the build folder still holds it, and makes another one else. A
+    /// result of it answers where the files say so that the result names.
     pub if_held: Vec<Built>,
 }
 

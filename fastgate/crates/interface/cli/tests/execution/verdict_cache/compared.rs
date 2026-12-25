@@ -100,7 +100,7 @@ fn a_green_of_a_group_build_would_not_answer_where_only_the_build_folder_could_t
         ["both_run", "only_passes_reuse"].contains(&result),
         "{report}"
     );
-    let held = "nobody looked whether the build folder still holds the build of its result";
+    let held = "the build folder does not hold the build of its result any more";
     assert_eq!(why, held, "{report}");
     let (exit, fresh) = run_targets(&project, &["--no-cache"], &["alpha"], &[]);
     assert_eq!(exit, 1, "{fresh}");
@@ -112,6 +112,17 @@ fn a_green_of_a_group_build_would_not_answer_where_only_the_build_folder_could_t
 #[track_caller]
 fn group_and_alone(one_target: &str) -> (Sample, Value) {
     let project = Sample::new();
+    group_ran(&project, one_target);
+    let (_, both) = run_targets(&project, &[], &["alpha", "beta"], &[]);
+    assert_eq!(counts(&both), json!({"both_reuse": 2}), "{both}");
+    fs::remove_dir_all(project.dir.path().join("target")).expect("the build's products");
+    let (_, asked) = run_targets(&project, &[], &["alpha"], &[]);
+    (project, asked)
+}
+
+/// Runs `alpha` with its group in `project`. Its test passes only with a feature that the group has.
+#[track_caller]
+pub(super) fn group_ran(project: &Sample, one_target: &str) {
     let root = project.dir.path();
     let config = format!(
         "[rust.test]\none-target = '{one_target}'\n\
@@ -139,15 +150,9 @@ fn group_and_alone(one_target: &str) -> (Sample, Value) {
     generate_lockfile(root);
     commit(root, "a feature that only the group has");
 
-    let (exit, group) = run_targets(&project, &[], &["alpha", "beta"], &[]);
+    let (exit, group) = run_targets(project, &[], &["alpha", "beta"], &[]);
     assert_eq!(exit, 0, "{group}");
     assert_eq!(target(&group, "alpha")["rust_build"], "group", "{group}");
-    let (_, both) = run_targets(&project, &[], &["alpha", "beta"], &[]);
-    assert_eq!(counts(&both), json!({"both_reuse": 2}), "{both}");
-
-    fs::remove_dir_all(root.join("target")).expect("the build's products");
-    let (_, asked) = run_targets(&project, &[], &["alpha"], &[]);
-    (project, asked)
 }
 
 /// The build takes the first header that it finds. The one that it did not find before is on no

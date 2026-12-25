@@ -140,7 +140,7 @@ pub(super) fn verified_receipt(
 
 /// Checks what the pass recorded beside its inventory. A compiled input is looked at once per
 /// moment, whose stamps `stamps` holds, however many targets' passes name it.
-pub(super) fn verify_artifacts(
+pub(crate) fn verify_artifacts(
     root: &Path,
     stamps: &Stamps,
     artifacts: Vec<InputStamp>,

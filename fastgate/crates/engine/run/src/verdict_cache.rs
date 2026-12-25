@@ -88,8 +88,8 @@ use fastgate_cache::{
     graph::Builds,
     input::InputStamp,
     ordinary::{
-        Attempt, PassKeys, Passes, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState,
-        ignored::Baseline,
+        Attempt, NotStored, PassKeys, Passes, Results, VerdictKey, VerdictNote, VerdictPass,
+        VerdictState, ignored::Baseline,
     },
 };
 use fastgate_diag::Diagnostic;
@@ -970,16 +970,31 @@ impl<'a> Run<'a> {
             self.list_compiled(&target.name, &extras.named);
         }
         self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
-        self.graph_row(target, &pending, (extras.as_ref(), pass.as_ref()));
         let key = match (&pending.choice.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.choice.key,
         };
         let failed = &pending.choice.failed;
         let keys = PassKeys { pass: key, failed };
-        if pass.is_some()
-            && let Err(refused) = self.passes().may_store(&pending.attempt, keys)
-        {
+        let may = || self.passes().may_store(&pending.attempt, keys).err();
+        let refused = pass.as_ref().and_then(|_| may());
+        let borrows = self.borrows(&target.name);
+        let created = match pass.is_none() || borrows {
+            true => None,
+            false => self.created_key((target, &pending), (outputs.created, &after)),
+        };
+        match refused {
+            Some(NotStored::RedHere) => self.graph_lacks(&target.name, NotStored::RedHere.why()),
+            _ => {
+                let created = created.as_ref().map(|created| (created, &after));
+                self.graph_rows(
+                    target,
+                    (&pending, created),
+                    (extras.as_ref(), pass.as_ref()),
+                );
+            }
+        }
+        if let Some(refused) = refused {
             return Ok(refused.why());
         }
         if let Some(Proved {
@@ -993,11 +1008,6 @@ impl<'a> Run<'a> {
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extras.into_iter().flat_map(|extras| extras.stamps));
             artifacts.extend(std::mem::take(&mut pending.observed));
-            let borrows = self.borrows(&target.name);
-            let created = match borrows {
-                true => None,
-                false => self.created_key((target, &pending), (outputs.created, &after)),
-            };
             self.complete(target, &mut pass, names);
             let before = (key, &pending.before);
             let (named, at) = created

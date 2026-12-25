@@ -242,7 +242,17 @@ fn one_target_takes_its_groups_build_only_where_the_folder_holds_it() {
 
 #[test]
 fn a_pass_of_the_group_answers_one_target_only_in_the_checkout_that_made_it() {
+    apart_and_as_a_group(&workspace(APART));
+}
+
+#[test]
+fn a_result_of_the_group_in_the_run_graph_answers_as_its_pass_does() {
     let sample = workspace(APART);
+    sample.lets_the_graph_decide();
+    apart_and_as_a_group(&sample);
+}
+
+fn apart_and_as_a_group(sample: &Sample) {
     let root = sample.dir.path();
     let ends = |folder: &Path, targets: &[&str], ended: i32| {
         let mut run = sample.kept_command();

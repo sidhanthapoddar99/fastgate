@@ -9,7 +9,7 @@ use fastgate_cache::declared::Opens;
 use fastgate_graph::{Print, RunGraph, State, Work};
 
 /// `t` as a check, whose tool reads each file of the checkout.
-fn check(case: &mut Case) -> BTreeMap<String, Check> {
+pub(super) fn check(case: &mut Case) -> BTreeMap<String, Check> {
     let runs = &mut case.checkout.loaded.config.runs;
     let run = runs.get_mut("t").unwrap();
     run.kind = RunKind::Command {
@@ -29,7 +29,7 @@ fn check(case: &mut Case) -> BTreeMap<String, Check> {
 }
 
 /// A run in which the check ends as `checked` says, and what the graph holds of its work then.
-fn ran(
+pub(super) fn ran(
     case: &Case,
     (id, checks): (&str, &BTreeMap<String, Check>),
     checked: Checked,
@@ -56,7 +56,7 @@ fn ran(
     (note, known)
 }
 
-fn covered(files: &[&str]) -> Option<Coverage> {
+pub(super) fn covered(files: &[&str]) -> Option<Coverage> {
     Some(Coverage {
         covered: files.iter().map(|file| (*file).to_owned()).collect(),
         read: BTreeSet::new(),

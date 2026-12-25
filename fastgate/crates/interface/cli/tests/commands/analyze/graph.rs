@@ -64,7 +64,7 @@ fn a_green_that_was_red_is_told_whole_from_a_store_and_from_its_export() {
         "long/".repeat(30)
     );
     for said in [
-        "1 run says what the run graph would have done. It decides nothing",
+        "1 run says what the run graph would have done. The kept passes decide",
         "Not counted here: 1 run without an answer",
         "both run it",
         "4 targets and checks started and took 40s, core time 1m20s",

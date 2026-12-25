@@ -16,6 +16,7 @@ mod compared;
 mod containers;
 mod coordinator;
 mod created;
+mod deciding;
 mod environment;
 mod filtered;
 mod first_here;

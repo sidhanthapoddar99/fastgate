@@ -17,6 +17,10 @@ use std::time::{Duration, Instant};
 /// this long once goes on without its graph.
 const PATIENCE: Duration = Duration::from_secs(1);
 
+/// As [`PATIENCE`], for a graph that decides. A run that goes on without it starts everything, which
+/// takes longer than any wait here.
+const DECIDING: Duration = Duration::from_secs(10);
+
 /// Finds the graph when the first step needs it, so a run in which nothing is asked opens none. A
 /// step that only asks makes no folder, and gets `None` where there is none.
 pub type Opens = Box<dyn FnMut(Folder) -> Result<Option<Found>, String> + Send>;
@@ -57,6 +61,11 @@ impl Beside {
     /// `None` when the system starts no thread any more.
     pub fn new(opens: Opens, says: Says) -> Option<Self> {
         Self::within(PATIENCE, opens, says)
+    }
+
+    /// As [`Self::new`], for a run that acts on what the graph says.
+    pub fn deciding(opens: Opens, says: Says) -> Option<Self> {
+        Self::within(DECIDING, opens, says)
     }
 
     pub(super) fn within(patience: Duration, opens: Opens, says: Says) -> Option<Self> {
@@ -155,7 +164,7 @@ impl Beside {
     }
 
     /// `None` when the graph did not answer in time, now or before.
-    fn ask(&self, step: Step) -> Option<Said> {
+    pub(super) fn ask(&self, step: Step) -> Option<Said> {
         let (done, answer) = mpsc::sync_channel(1);
         self.jobs.send((step, done)).ok()?;
         if self.given_up.load(Ordering::Relaxed) {
@@ -170,6 +179,15 @@ impl Beside {
         }
         answer.ok()
     }
+}
+
+/// Whether any graph of `project` may answer a run on this machine.
+pub(crate) fn may_answer(home: &Home, project: &ProjectId) -> bool {
+    run_graph(home.root()) == RunGraph::Decide
+        && run_graphs::all(home)
+            .unwrap_or_default()
+            .iter()
+            .any(|graph| graph.project.as_ref().is_none_or(|it| it == project))
 }
 
 /// Takes back every result of the targets and checks `names` in each graph of `project`, for a

@@ -177,6 +177,9 @@ pub enum RunGraph {
     /// where the two do not agree.
     #[default]
     Beside,
+    /// It decides which targets run. The passes are still kept beside it, so the way back to them is
+    /// this key alone.
+    Decide,
 }
 
 /// `[retention]`: retention in the fastgate home. Sizes are in bytes.

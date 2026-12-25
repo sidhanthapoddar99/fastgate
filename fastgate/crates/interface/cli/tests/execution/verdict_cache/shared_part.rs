@@ -11,7 +11,7 @@ const SERIAL: &str = "[step.make]\ncommand = ['cp', 'data/input.txt', 'made']\n\
                       inputs = ['data/input.txt']\noutputs = ['made']\n";
 
 /// Two targets that run the part `t`, after the steps that `one` and `two` name.
-fn project(step: &str, one: &str, two: &str) -> Project {
+pub(super) fn project(step: &str, one: &str, two: &str) -> Project {
     let parent = |name, steps| {
         format!("[target.{name}]\nrunner = 'parts'\nparts = ['t']\nneeds = [{steps}]\n")
     };
@@ -83,29 +83,30 @@ fn a_part_that_is_red_for_one_of_its_targets_keeps_no_pass() {
         (serial, second),
     ] {
         for older in [false, true] {
-            red_once(step, red, older);
+            let (step, needs) = step;
+            red_once(&project(step, needs, needs), red, older);
         }
     }
 }
 
-/// Runs both targets with a test that `red` makes red for one of them, over an `older` pass or none.
-fn red_once((step, needs): (&str, &str), red: &str, older: bool) {
-    let project = project(step, needs, needs);
+/// Runs both targets of `project` with a test that `red` makes red for one of them, over an `older`
+/// pass or none.
+pub(super) fn red_once(project: &Project, red: &str, older: bool) {
     project.write("note", &format!("{NOTE}[ -e 'GIT/calm' ] && exit 0\n{red}"));
     commit(project.root(), "a test that is red once");
     let mut args = vec!["--no-fail-fast", "one", "two"];
     if older {
         project.write(".git/calm", "");
-        assert_eq!(ran(&project, &["one"], 0).0, 1, "nothing is known yet");
-        assert_eq!(ran(&project, &["one"], 0).0, 0, "the older pass answers");
+        assert_eq!(ran(project, &["one"], 0).0, 1, "nothing is known yet");
+        assert_eq!(ran(project, &["one"], 0).0, 0, "the older pass answers");
         std::fs::remove_file(project.root().join(".git/calm")).expect("removed");
         args.insert(0, "--no-cache");
     }
-    let (count, report) = ran(&project, &args, 1);
-    assert_eq!(count, 2, "{step}{red}: {report}");
+    let (count, report) = ran(project, &args, 1);
+    assert_eq!(count, 2, "{red}: {report}");
     project.write(".git/calm", "");
-    let (count, report) = ran(&project, &["one"], 0);
-    assert_eq!(count, 1, "no pass, {older}, {step}{red}: {report}");
+    let (count, report) = ran(project, &["one"], 0);
+    assert_eq!(count, 1, "no pass, {older}, {red}: {report}");
 }
 
 /// A target that is named beside the one that runs it as a part runs once, as that part.

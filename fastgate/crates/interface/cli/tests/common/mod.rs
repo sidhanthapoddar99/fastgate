@@ -17,6 +17,7 @@ pub(crate) mod io_host;
 pub(crate) mod looks;
 pub(crate) mod manager;
 pub(crate) mod recorder;
+mod run_graph;
 pub(crate) mod sample_repo;
 mod scripts;
 mod step_logs;

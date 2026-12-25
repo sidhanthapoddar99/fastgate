@@ -81,6 +81,7 @@ Set `min-version` to the newest release whose keys the config uses and that you 
 
 | Version | What it adds |
 |---|---|
+| 0.9.1 | `[cache] run-graph = "decide"` in the global config |
 | 0.8.1 | `[cache] run-graph` in the global config |
 | 0.6.2 | `[reserve] idle-cores` and `priority` in the global config |
 | 0.5.2 | `[vulnerabilities]` and `[[vulnerabilities.accept]]`; `memory` in a resource file |
@@ -1000,7 +1001,7 @@ reads = ["api/input"]
 | `[test]` | `budget`, `fail-fast`, `parallel` |
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run (§ Preparation steps) |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed |
-| `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. Only the global config can set `run-graph`: `"beside"` (default) or `"off"` (`04_reuse.md` § The run graph). `git-ignore` and `default-excludes` do nothing any more (FG2032). See § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
+| `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. Only the global config can set `run-graph`: `"beside"` (default), `"off"`, or from 0.9.1 `"decide"` (`04_reuse.md` § The run graph). `git-ignore` and `default-excludes` do nothing any more (FG2032). See § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
 | `[log]` | `enabled` (default `true`) writes `run.log` and `report.json` for every run; `false` stops that, but `--headless` writes them anyway. `dir` must lie below the `logs/` folder of fastgate's home, else the run does not start, so it cannot put logs in the project |
 | `[external.<name>]` | a folder outside Git that targets read, as `root = "~/models"` with `targets = ["inference"]`. Each listed target never reuses a pass and is selected by every run over a change. `root` must exist as a folder when the config loads, else every command stops (FG2013), so a machine without it cannot load the project |
 | `config-dir` | the folder of the machine settings instead of fastgate's home, for one checkout. It warns on every load (FG2028), the folder must hold a readable `fastgate.toml` (FG2027), and a `[reserve]` there has no effect (FG2029). Prefer `--config-dir` or `FASTGATE_CONFIG_DIR` in CI |

@@ -1,11 +1,14 @@
-//! Lays what the run graph would have done beside what the passes did. The passes decide first and
-//! wait for nothing here. The graph is asked before the run writes anything of a target into it,
-//! and both answers are compared once the run is over.
+//! Lays what the run graph would have done beside what the passes did, or the other way round where
+//! the graph decides. Where the passes do, they decide first and wait for nothing here. The graph is
+//! asked before the run writes anything of a target into it, and both answers are compared once the
+//! run is over.
 
 use super::super::Run;
 use super::super::decide::Looked;
 use fastgate_cache::declared::Stamps;
-use fastgate_cache::graph::{Asked, Built, Files, PassSide, Proved, Question, Reply, Written};
+use fastgate_cache::graph::{
+    Asked, Built, Files, PassSide, Proved, Purpose, Question, Reply, Written,
+};
 use fastgate_cache::ordinary::compared::{Afterwards, Compared, Keys, Together};
 use fastgate_cache::ordinary::{VerdictKey, VerdictState};
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,10 +73,18 @@ impl Run<'_> {
         if self.confirms || is_another_ones || self.always_runs(target) {
             return;
         }
+        let work = self.graph_work(target, choice);
+        // It was asked when it decided.
+        if self.graph_decides() {
+            match passes {
+                Passes::Match(_) => self.graph.matched.insert(target.to_owned(), work),
+                Passes::Run => self.graph.matched.remove(target),
+            };
+            return;
+        }
         let Some(beside) = self.graph_beside() else {
             return;
         };
-        let work = self.graph_work(target, choice);
         let era = self.graph.era.get_or_init(|| self.store.era());
         let marks = choice.marks_in(era.as_deref());
         let evidence = match passes {
@@ -94,16 +105,9 @@ impl Run<'_> {
                 evidence,
                 marks,
                 files: Files::new(self.graph_root(), Arc::clone(stamps)),
+                purpose: Purpose::Compares,
             });
-            match passes {
-                Passes::Match(_) => Side::Match,
-                Passes::Run => Side::Runs(Box::new(Miss {
-                    work: self.work_key(target, choice).clone(),
-                    alone: choice.key.clone(),
-                    grouped: choice.grouped.clone(),
-                    why: looked.note.why.clone(),
-                })),
-            }
+            self.side(looked, matches!(passes, Passes::Match(_)))
         };
         // The last look at a target counts, such as the one after its steps.
         match passes {
@@ -113,8 +117,25 @@ impl Run<'_> {
         self.graph.asked.insert(target.to_owned(), side);
     }
 
+    /// The passes' side for the target of `looked`, as its note says it so far.
+    pub(super) fn side(&self, looked: &Looked, matched: bool) -> Side {
+        if matched {
+            return Side::Match;
+        }
+        let choice = &looked.pending.choice;
+        Side::Runs(Box::new(Miss {
+            work: self.work_key(&looked.target, choice).clone(),
+            alone: choice.key.clone(),
+            grouped: choice.grouped.clone(),
+            why: looked.note.why.clone(),
+        }))
+    }
+
     /// The replies to what this run asked, by target.
-    pub(in crate::verdict_cache) fn graph_replies(&self) -> BTreeMap<String, Reply> {
+    pub(in crate::verdict_cache) fn graph_replies(&mut self) -> BTreeMap<String, Reply> {
+        if self.graph_decides() {
+            return std::mem::take(&mut self.graph.replied);
+        }
         match self.graph_beside() {
             Some(beside) if !self.graph.asked.is_empty() => beside.replies(),
             _ => BTreeMap::new(),
@@ -129,12 +150,17 @@ impl Run<'_> {
         others: &BTreeMap<String, Vec<String>>,
     ) {
         let asked = std::mem::take(&mut self.graph.asked);
+        let decides = self.graph_decides();
         for (target, side) in asked {
             let Some((_, note)) = self.decisions.get_mut(&target) else {
                 continue;
             };
-            // What came after the question, such as a config that changed, refused the pass.
-            if matches!(side, Side::Match) && note.state == VerdictState::Fresh {
+            // What came after the question, such as a config that changed, refused what answered.
+            let answered = match decides {
+                true => matches!(replies.get(&target), Some(Reply::Proved(_))),
+                false => matches!(side, Side::Match),
+            };
+            if answered && note.state == VerdictState::Fresh {
                 continue;
             }
             let mut compared = side.beside(replies.remove(&target));

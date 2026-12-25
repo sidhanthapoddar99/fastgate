@@ -19,12 +19,12 @@ fn keeps_graphs(case: &Case, does: bool) {
 }
 
 /// Removes every pass as a clean-up for room does. Nothing ended them, so the graph still answers.
-fn lose_the_passes(case: &Case) {
+pub(super) fn lose_the_passes(case: &Case) {
     trim_passes(&case.checkout.home, &case.checkout.project, 0).unwrap();
 }
 
 /// The note of a run of `t` that starts it, unless a pass answers it.
-fn run(case: &Case, asks: Asks, report: impl FnOnce() -> TargetReport) -> VerdictNote {
+pub(super) fn run(case: &Case, asks: Asks, report: impl FnOnce() -> TargetReport) -> VerdictNote {
     let start = |run: &mut Run<'_>| {
         if run.pending.contains_key("t") {
             run.mark("t", Mark::Start);
@@ -42,7 +42,7 @@ fn why(compared: &Compared) -> (Together, &str) {
 }
 
 /// The lines that say that a green would have been wrong.
-fn alarms(case: &Case) -> Vec<String> {
+pub(super) fn alarms(case: &Case) -> Vec<String> {
     let logs = super::graph::logs(case.checkout.dir.path()).into_iter();
     let texts = logs.map(|log| fs::read_to_string(log).unwrap());
     texts.filter(|text| text.contains("WRONG GREEN")).collect()

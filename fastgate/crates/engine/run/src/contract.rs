@@ -360,6 +360,9 @@ pub struct Built {
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party inputs compiled into or named by build scripts of this target's build.
     pub compiled_inputs: Option<CompiledInputs>,
+    /// Files that say that the build folder still holds this build, while each of them has the content
+    /// of this digest. Empty when the runner has no such files.
+    pub held_by: Vec<(PathBuf, [u8; 32])>,
 }
 
 /// Whether a shared build record needs the builder's compiler version answer.

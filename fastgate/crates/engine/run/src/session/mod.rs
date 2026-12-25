@@ -137,6 +137,9 @@ pub struct TargetReport {
     pub shared_build: Option<crate::contract::SharedBuild>,
     /// The test executables the runner built and ran, as each was when its build ended.
     pub binaries: Vec<crate::contract::BuiltBinary>,
+    /// Files that say that the build folder still holds the build of the tests, each with the digest
+    /// of its content then.
+    pub held_by: Vec<(PathBuf, [u8; 32])>,
     /// What the stale-build guard emptied and rebuilt, when it fired.
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party compiled and build-script inputs observed during this target's build.
@@ -241,6 +244,7 @@ impl TargetReport {
             binaries: Vec::new(),
             stale_guard: None,
             compiled_inputs: None,
+            held_by: Vec::new(),
             in_run_queue_ms: None,
             waits: Waits::default(),
             left_running: None,
@@ -271,6 +275,7 @@ impl TargetReport {
             build_mode: self.build_mode,
             shared_build: self.shared_build.clone(),
             compiled_inputs: self.compiled_inputs.clone(),
+            held_by: self.held_by.clone(),
             ..Self::unmeasured(
                 &self.name,
                 self.status,
