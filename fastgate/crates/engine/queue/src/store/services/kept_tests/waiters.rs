@@ -1,5 +1,6 @@
 //! A drain may outlive active borrowers and competing recovery claims.
 use super::*;
+use crate::store::services::Circles;
 
 #[test]
 fn kept_generation_detects_a_pin_abandoned_without_a_write_event() {
@@ -24,11 +25,14 @@ fn kept_generation_detects_a_pin_abandoned_without_a_write_event() {
                 drop(store.admission().unwrap());
                 Err("abandoned copy".into())
             },
-            &|| {
-                // An exit drops the lock without writing a new receipt.
-                drop(held.take());
-                false
-            },
+            (
+                &|| {
+                    // An exit drops the lock without writing a new receipt.
+                    drop(held.take());
+                    false
+                },
+                Circles::Refused,
+            ),
         )
         .unwrap_err();
     assert!(reason.contains("abandoned copy"), "{reason}");
@@ -49,10 +53,26 @@ fn kept_generation_breaks_opposite_pin_order_before_deadline() {
             ("pin/", "pin/x"),
             end,
             &|_| unreachable!(),
-            &|| false,
+            (&|| false, Circles::Refused),
         )
         .unwrap_err();
     assert!(why.contains("conflicting"), "{why}");
+    let looks = std::cell::Cell::new(0);
+    let ended = store.wait_for_service_return::<String>(
+        &next.registration(),
+        ("pin/", "pin/x"),
+        end,
+        &|_| unreachable!(),
+        (
+            &|| {
+                looks.set(looks.get() + 1);
+                looks.get() > 3
+            },
+            Circles::Outwaited,
+        ),
+    );
+    let why = ended.unwrap_err();
+    assert!(looks.get() > 3 && !why.contains("conflicting"), "{why}");
     let peer = std::cell::Cell::new(Some(next));
     store
         .wait_for_service_return::<String>(
@@ -60,13 +80,16 @@ fn kept_generation_breaks_opposite_pin_order_before_deadline() {
             ("pin/", "pin/y"),
             end,
             &|_| unreachable!(),
-            &|| {
-                if let Some(peer) = peer.take() {
-                    peer.change_service("pin/y", 1, Some("pin/y"), None)
-                        .unwrap();
-                }
-                false
-            },
+            (
+                &|| {
+                    if let Some(peer) = peer.take() {
+                        peer.change_service("pin/y", 1, Some("pin/y"), None)
+                            .unwrap();
+                    }
+                    false
+                },
+                Circles::Refused,
+            ),
         )
         .unwrap();
 }
@@ -87,13 +110,16 @@ fn kept_generation_allows_waiting_for_an_older_single_service_borrower() {
             ("pin/", "pin/x"),
             end,
             &|_| unreachable!(),
-            &|| {
-                if let Some(peer) = peer.take() {
-                    peer.change_service("pin/x", 1, Some("pin/x"), None)
-                        .unwrap();
-                }
-                false
-            },
+            (
+                &|| {
+                    if let Some(peer) = peer.take() {
+                        peer.change_service("pin/x", 1, Some("pin/x"), None)
+                            .unwrap();
+                    }
+                    false
+                },
+                Circles::Refused,
+            ),
         )
         .unwrap();
 }
@@ -154,12 +180,15 @@ fn kept_generation_waiters_rescan_when_one_claims_the_retired_slice() {
                 ("copy:", "copy:A"),
                 std::time::Instant::now() + Duration::from_secs(30),
                 &|_| panic!("duplicate stop"),
-                &|| {
-                    if let Some(sender) = signal.take() {
-                        sender.send(()).unwrap();
-                    }
-                    false
-                },
+                (
+                    &|| {
+                        if let Some(sender) = signal.take() {
+                            sender.send(()).unwrap();
+                        }
+                        false
+                    },
+                    Circles::Refused,
+                ),
             )
             .unwrap();
     };

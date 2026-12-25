@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 /// Like a port or a container's name, the folder can be taken only once.
 const PLACE_SCRIPT: &str = r#"set -eu
 case "$1" in
-start) mkdir "$PLACE" && cp word.txt "$PLACE/word" && echo "start $(cat word.txt)" >> "$EVENTS/log" ;;
+start)
+    test ! -f "$EVENTS/slow" || sleep 6
+    mkdir "$PLACE" && cp word.txt "$PLACE/word" && echo "start $(cat word.txt)" >> "$EVENTS/log"
+    ;;
 look)
     cmp word.txt "$PLACE/word"
     test ! -f "$EVENTS/wait" || touch "$EVENTS/in"
@@ -151,13 +154,21 @@ fn a_service_with_a_name_from_fastgate_stays_beside_its_next_version() {
     });
 }
 
+/// Two runs with two versions of a service at one place: the later one waits for the first, and the
+/// wait is no part of its own time.
 #[test]
-fn a_run_that_uses_the_older_version_keeps_it() {
+fn a_run_waits_for_the_one_that_uses_the_older_version() {
     places(|p, state, env| {
         let tmp = tempfile::tempdir().unwrap();
         let other = tmp.path().join("peer");
         p.git(&["worktree", "add", "-q", "--detach", other.to_str().unwrap()]);
         common::write(p.dir.path(), "word.txt", "two\n");
+        let limited = |limit: &str| {
+            let looks = LOOKS.replace("ROOT", state.to_str().unwrap());
+            let limit = format!("    limit: {limit}\n    reads: []");
+            let looks = looks.replacen("    reads: []", &limit, 1);
+            common::write(p.dir.path(), ".fastgate/boundaries/api.yaml", &looks);
+        };
         let args = ["run", "api.fixed", "--no-cache", "--json"];
         // Room for both runs at once.
         let machine = (fastgate_queue::TEST_MACHINE_ENV, "cpu=4 memory=16GiB");
@@ -169,24 +180,28 @@ fn a_run_that_uses_the_older_version_keeps_it() {
             while !state.join("in").exists() && !peer.is_finished() && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(50));
             }
+            limited("2s");
             let (doc, out) = p.json(&args, env);
-            fs::remove_file(state.join("wait")).unwrap();
-            let peer = peer.join().unwrap();
-            assert!(
-                peer.status.success(),
-                "{}",
-                String::from_utf8_lossy(&peer.stdout)
-            );
             assert_eq!(out.status.code(), Some(3), "{doc:#}");
             let text = doc.to_string();
-            assert!(
-                text.contains("a run still uses an older version of it"),
-                "{text}"
-            );
+            assert!(text.contains("a run still uses another version"), "{text}");
             assert_eq!(log(state), "start one");
+
+            // The wait and the slow start together take longer than the limit.
+            limited("10s");
+            fs::write(state.join("slow"), "").unwrap();
+            let next = scope.spawn(|| p.json(&args, env));
+            std::thread::sleep(Duration::from_secs(7));
+            fs::remove_file(state.join("wait")).unwrap();
+            let (peer, (doc, out)) = (peer.join().unwrap(), next.join().unwrap());
+            let peer_said = String::from_utf8_lossy(&peer.stdout);
+            assert!(peer.status.success(), "{peer_said}");
+            assert!(out.status.success(), "{doc:#}");
+            assert_eq!(log(state), "start one, end one, start two");
+            let run = fs::read_to_string(doc["log"]["path"].as_str().unwrap()).unwrap();
+            let said =
+                "a run uses `places.fixed` in another version; `request` lets both run at once";
+            assert!(run.contains(said), "{run}");
         });
-        let (doc, out) = p.json(&args, env);
-        assert!(out.status.success(), "{doc:#}");
-        assert_eq!(log(state), "start one, end one, start two");
     });
 }

@@ -2,7 +2,7 @@
 pub(super) mod funding;
 mod grant;
 mod portable;
-pub(crate) use grant::Grant;
+pub(crate) use grant::{Grant, Teller};
 pub(super) mod recovery;
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Project, Spec};

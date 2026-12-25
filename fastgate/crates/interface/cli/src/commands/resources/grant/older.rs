@@ -3,25 +3,57 @@
 //! with other `args` too, because nothing says that these choose the place.
 use super::super::recovery;
 use super::{Entry, Grant};
+use fastgate_base::fs::{flock::FileLock, regular};
 use fastgate_exec::process::capture::Session;
+use fastgate_exec::process::room::{Told, Wait};
+use fastgate_queue::store::Circles;
 use fastgate_run::session::{ResourceFault, ResourceGrant};
 use fastgate_workspace::config::Loaded;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-/// Ends the other versions of `name`, and of the services that need it. Says whether a run still
-/// uses one, which then stays.
+const BESIDE: &str = "a run still uses another version of it, which has the same port, name or \
+folder. Run again when that run has ended, or give the service a `request`, so each version gets \
+its own";
+
+/// Ends the other versions of `name`, and of the services that need it. One that a run still uses
+/// ends when that run gives it back, and the answer is how long that took.
 pub(super) fn end(
     grant: &Grant<'_>,
     name: &str,
     capture: &Arc<Session>,
-    stopped: &dyn Fn() -> bool,
-) -> Result<bool, ResourceFault> {
+    (until, stopped): (Instant, &dyn Fn() -> bool),
+) -> Result<Duration, ResourceFault> {
     let store = grant.lease()?.store();
     let root = grant.home.root().to_str().ok_or("unknown resource home")?;
-    let found = Older::of(grant, name).find(root)?;
-    let inside = (capture.clone(), grant.stop_check()?);
-    recovery::end_versions(store, root, found, inside, stopped)
+    let older = Older::of(grant, name);
+    let shown = plain(grant.loaded.shown(name));
+    let why = format!("a run uses `{shown}` in another version; `request` lets both run at once");
+    let tell = |told: Told<'_>| grant.tells(told);
+    let wait = RefCell::new(Wait::new(&tell));
+    let waits = || {
+        wait.borrow_mut().lacks(&why);
+        stopped()
+    };
+    let late = || Instant::now() >= until;
+    let mut waited = Duration::ZERO;
+    loop {
+        let inside = (capture.clone(), grant.stop_check()?);
+        let over = || stopped() || late();
+        let used = recovery::end_versions(store, root, older.find(root)?, inside, &over)?;
+        let Some(id) = used.first() else {
+            return Ok(waited);
+        };
+        let from = Instant::now();
+        let returned = older.returned(root, id, until, &waits);
+        waited += from.elapsed();
+        if late() && !stopped() {
+            return Err(BESIDE.into());
+        }
+        returned?;
+    }
 }
 
 struct Older<'a> {
@@ -40,6 +72,36 @@ impl<'a> Older<'a> {
             names: with_dependents(grant.loaded, name),
             own_checkout: service.is_some_and(|service| !service.writes.is_empty()),
         }
+    }
+
+    /// Waits until nobody starts, ends or uses the service `id`.
+    fn returned(
+        &self,
+        root: &str,
+        id: &str,
+        until: Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<(), ResourceFault> {
+        let lease = self.grant.lease()?;
+        let store = lease.store();
+        let run = fastgate_base::RunId::new(id).map_err(|why| why.cause)?;
+        let file = regular::open(&store.lease_path(&run));
+        if let Some(file) = file.map_err(|_| "cannot open service lease")? {
+            let check = || match stopped() {
+                true => Err("service wait cancelled".to_owned()),
+                false => Ok(()),
+            };
+            FileLock::exclusive_until(file, until, check, |_| BESIDE.to_owned())?;
+        }
+        let home = self.grant.owner("generation/1")?.home;
+        let (all, prefix) = (Entry::pin_prefix(&home, ""), Entry::pin_prefix(&home, id));
+        store.wait_for_service_return(
+            &lease.registration(),
+            (&all, &prefix),
+            until,
+            &|owner| recovery::return_copies(store, root, &prefix, owner, stopped),
+            (stopped, Circles::Outwaited),
+        )
     }
 
     fn is(&self, entry: &Entry) -> bool {

@@ -45,7 +45,7 @@ pub(crate) use open::{open_lock, read_small};
 mod reclaim;
 mod retention;
 mod services;
-pub use services::KeptService;
+pub use services::{Circles, KeptService};
 
 pub use board::Board;
 #[cfg(test)]

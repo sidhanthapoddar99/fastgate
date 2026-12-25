@@ -1,6 +1,7 @@
 //! The worker can consume only the container share of its verified grant.
 
 use crate::frame::worker::DatabaseWork;
+use fastgate_exec::process::room::Told;
 use fastgate_queue::{CancelProbe, Lease};
 use fastgate_resources::{Entry, Journal, Owner};
 use fastgate_run::session::{GenerationGuard, ResourceGrant};
@@ -25,7 +26,11 @@ pub(crate) struct Grant<'a> {
     root: &'a std::path::Path,
     loaded: &'a Loaded,
     repository: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
+    /// Shows what a service waits for.
+    teller: Option<std::sync::Arc<Teller<'a>>>,
 }
+
+pub(crate) type Teller<'a> = dyn Fn(Told<'_>) + Send + Sync + 'a;
 
 impl<'a> Grant<'a> {
     pub(crate) fn new(
@@ -48,6 +53,7 @@ impl<'a> Grant<'a> {
                 root: &loaded.root,
                 loaded,
                 repository: Default::default(),
+                teller: None,
             };
         };
         let total = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
@@ -83,6 +89,7 @@ impl<'a> Grant<'a> {
             lease: Some(lease),
             cancel: Some(lease.cancel_probe()),
             repository: Default::default(),
+            teller: None,
             root: &loaded.root,
             loaded,
             pools: db,
@@ -96,6 +103,17 @@ impl<'a> Grant<'a> {
     ) -> Self {
         self.shared = shared;
         self
+    }
+
+    pub(crate) fn telling(mut self, teller: Option<std::sync::Arc<Teller<'a>>>) -> Self {
+        self.teller = teller;
+        self
+    }
+
+    fn tells(&self, told: Told<'_>) {
+        if let Some(teller) = &self.teller {
+            teller(told);
+        }
     }
 
     fn service_id(&self, name: &str, cost: u64) -> Result<String, String> {
@@ -227,9 +245,9 @@ impl ResourceGrant for Grant<'_> {
         &self,
         name: &str,
         capture: &std::sync::Arc<fastgate_exec::process::capture::Session>,
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<bool, fastgate_run::session::ResourceFault> {
-        older::end(self, name, capture, stopped)
+        limits: (std::time::Instant, &dyn Fn() -> bool),
+    ) -> Result<std::time::Duration, fastgate_run::session::ResourceFault> {
+        older::end(self, name, capture, limits)
     }
 
     fn request(

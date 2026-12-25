@@ -15,6 +15,7 @@ use fastgate_workspace::config::{
     },
 };
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     sync::{Arc, atomic::AtomicBool},
     time::Instant,
@@ -66,6 +67,7 @@ pub(super) fn acquire<'a>(
         return Err("warm resources need mount-safe cleanup".into());
     }
     let cost = loaded.resource_memory(name);
+    let from = scope.borrower.until;
     let before = service::before(
         loaded,
         grant,
@@ -73,6 +75,7 @@ pub(super) fn acquire<'a>(
         (until, cancelled),
         (scope.parent, &mut *scope.borrower),
     )?;
+    let until = until + scope.borrower.until.saturating_duration_since(from);
     let interrupted = || {
         grant.cancelled()
             || cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
@@ -90,7 +93,7 @@ pub(super) fn acquire<'a>(
             name,
             grant,
             spec,
-            until,
+            until: until.into(),
             cancelled,
             verified,
             guard: guard.as_ref(),
@@ -112,6 +115,7 @@ pub(super) fn acquire<'a>(
             .map_err(|why| workers.protect(why))?
         {
             let mask = Mask::capture(grant, &result.0, &workers)?;
+            scope.borrower.until += setup.until.get().saturating_duration_since(until);
             break (guard, result, mask);
         }
         // Another run can need this lock to unwind a conflicting batch.
@@ -156,10 +160,6 @@ fn data(grant: &dyn ResourceGrant, entry: &Entry) -> Result<Claimed, String> {
     Claimed::reopen_claim(&root.path().join("data"), stop.data)
 }
 
-const BESIDE: &str = "a run still uses an older version of it, which has the same port, name or \
-folder. Run again when that run has ended, or give the service a `request`, so each version gets \
-its own";
-
 type Ready = (Entry, Option<String>, Option<String>);
 
 struct Setup<'a> {
@@ -167,14 +167,14 @@ struct Setup<'a> {
     name: &'a str,
     grant: &'a dyn ResourceGrant,
     spec: &'a ResourceDef,
-    until: Instant,
+    until: Cell<Instant>,
     cancelled: Option<&'a AtomicBool>,
     verified: Option<&'a str>,
     guard: &'a dyn GenerationGuard,
     /// What the services give that a service depends on.
     before: &'a service::Before,
     /// Whether a service did not start because somebody took a port it had asked for.
-    crowded: std::cell::Cell<bool>,
+    crowded: Cell<bool>,
 }
 
 impl Setup<'_> {
@@ -189,8 +189,8 @@ impl Setup<'_> {
             file: self.loaded.resource_path(self.name),
             grant: self.grant,
             capture: &workers.capture,
-            until: self.until,
-            server_until: self.until,
+            until: self.until.get(),
+            server_until: self.until.get(),
             cancelled: self.cancelled,
             dir,
         }
@@ -301,9 +301,9 @@ impl Setup<'_> {
             workers.generations.clear();
             workers.published.take();
         }
-        if self.make_room(&workers.capture)? {
-            return Err(BESIDE.into());
-        }
+        self.make_room(&workers.capture)?;
+        // The wait for another version's run is not this group's own time.
+        workers.until = self.until.get();
         let built = self.build(workers);
         if built.is_err() && self.crowded.take() {
             workers.published.take();
@@ -313,15 +313,17 @@ impl Setup<'_> {
     }
 
     /// Ends the older versions of a service that chooses its port, name or folder itself, because
-    /// the new one gets the same. Says whether a run still uses one of them.
-    fn make_room(&self, capture: &Arc<Session>) -> Result<bool, ResourceFault> {
+    /// the new one gets the same.
+    fn make_room(&self, capture: &Arc<Session>) -> Result<(), ResourceFault> {
         let own_place = |service: &ServiceDef| service.request.is_empty();
-        if !self.spec.service.as_ref().is_some_and(own_place) {
-            return Ok(false);
+        if self.spec.service.as_ref().is_some_and(own_place) {
+            let until = self.until.get();
+            let stopped = || self.interrupted();
+            let older = self.grant.end_older(self.name, capture, (until, &stopped));
+            let waited = older?;
+            self.until.set(until + waited);
         }
-        self.grant.end_older(self.name, capture, &|| {
-            self.interrupted() || Instant::now() >= self.until
-        })
+        Ok(())
     }
 
     fn interrupted(&self) -> bool {
@@ -490,7 +492,7 @@ impl Setup<'_> {
         entry: &Entry,
         workers: &Workers,
     ) -> Result<Option<ResourceFault>, ResourceFault> {
-        if self.interrupted() || Instant::now() >= self.until {
+        if self.interrupted() || Instant::now() >= self.until.get() {
             return Err("prepared service release deferred until recovery".into());
         }
         cleanup::close(

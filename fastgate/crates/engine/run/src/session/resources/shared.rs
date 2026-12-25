@@ -197,6 +197,7 @@ impl Workers {
         (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
     ) -> Result<SharedTicket, ResourceFault> {
         let spec = &loaded.project.resource[name].value;
+        let from = self.until;
         let before = match (&spec.service, &spec.release) {
             (Some(_), None) => super::service::before(
                 loaded,
@@ -212,7 +213,7 @@ impl Workers {
             grant,
             name,
             None,
-            ready,
+            ready + self.until.saturating_duration_since(from),
             Some(cancel),
             super::warm::Scope {
                 parent: parent.into(),
@@ -220,6 +221,8 @@ impl Workers {
                 borrower: self,
             },
         )?;
+        // The start's own time begins after the wait for another version's run.
+        let ready = ready + self.until.saturating_duration_since(from);
         let intent = (warm.is_some() || !spec.supervised())
             .then(|| cleanup::Intent::new(grant, loaded, name, order, warm.as_ref()))
             .transpose()?;

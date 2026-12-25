@@ -642,6 +642,7 @@ fn targets(
         funding,
         lease: run.machine.lease(),
         databases: run.databases,
+        teller: run.machine.teller(),
     };
     let project = (work.loaded, run.home, work.project);
     crate::languages::of_project(project, Some(running), |languages| {

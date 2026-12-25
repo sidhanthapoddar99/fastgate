@@ -1,6 +1,7 @@
 //! Only the generation lock holder may prepare or release a service.
 //! A copy on any registration, even a dead one in recovery, pins it.
 use super::*;
+use fastgate_queue::store::Circles;
 
 struct Held<'a> {
     charge: fastgate_queue::store::KeptService<'a>,
@@ -142,7 +143,7 @@ impl GenerationGuard for Held<'_> {
                     cancelled() || std::time::Instant::now() >= until
                 })
             },
-            cancelled,
+            (cancelled, Circles::Refused),
         )
     }
 

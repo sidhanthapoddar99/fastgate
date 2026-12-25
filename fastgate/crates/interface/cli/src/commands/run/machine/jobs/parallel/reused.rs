@@ -118,6 +118,7 @@ impl Work<'_> {
                 only_go_source: false,
                 funding: None,
                 databases: None,
+                teller: None,
             });
         crate::languages::of_project((self.loaded, home, self.project), running, |languages| {
             let keyed = self.keyed((home, dir), self.selection, languages);

@@ -62,7 +62,7 @@ impl<'a> Hand<'a> {
     }
 
     pub(super) fn work(&self, work: Work) {
-        let mut own = Workers::with_capture(self.shelf.capture.clone(), self.shelf.until);
+        let mut own = Workers::with_capture(self.shelf.capture.clone(), self.shelf.until());
         let result = match work {
             Work::Open => {
                 let _span = fastgate_base::trace::span("service");
@@ -103,7 +103,7 @@ impl<'a> Hand<'a> {
             grant,
             name,
             None,
-            self.shelf.until,
+            self.shelf.until(),
             Some(&self.shelf.over),
             warm::Scope {
                 parent: self.batch.slice,
@@ -111,6 +111,8 @@ impl<'a> Hand<'a> {
                 borrower: own,
             },
         )?;
+        // What the service waited for before it started is not the tests' time.
+        *lock(&self.shelf.until) = own.until;
         let locked = locked.ok_or("a program in the background has no copy for each test")?;
         let hold = service::hold(loaded, grant, name, &locked, &self.shelf.capture)?;
         let places = Places::new(&hold.folder, self.service, self.batch.target)?;
@@ -198,8 +200,8 @@ impl<'a> Hand<'a> {
             published: &own.published,
             uncertain: &own.uncertain,
             servers: &mut own.servers,
-            until: self.shelf.until,
-            server_until: self.shelf.until,
+            until: self.shelf.until(),
+            server_until: self.shelf.until(),
             cancelled: None,
         }
     }
