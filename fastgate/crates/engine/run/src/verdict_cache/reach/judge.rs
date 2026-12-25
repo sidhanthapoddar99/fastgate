@@ -44,9 +44,17 @@ impl Reader<'_> {
             let program = base(word);
             self.found.git |= matches!(program, "eval" | "git");
             if let Some(engine) = containers::engine(word) {
-                self.found.engines.insert(engine);
-                if line.from.is_some() {
-                    self.found.script_engines.insert(engine);
+                let all: Vec<&str> = line
+                    .words
+                    .iter()
+                    .chain(&line.settings)
+                    .map(String::as_str)
+                    .collect();
+                if containers::elsewhere(&all).is_none() {
+                    self.found.engines.insert(engine);
+                    if line.from.is_some() {
+                        self.found.script_engines.insert(engine);
+                    }
                 }
             }
         }
