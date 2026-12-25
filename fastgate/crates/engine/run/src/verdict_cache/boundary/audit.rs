@@ -431,11 +431,17 @@ impl Run<'_> {
         for (_, prereq) in &prereqs {
             if matches!(prereq, fastgate_workspace::config::Prerequisite::Recipe(_)) {
                 let cwd = prereq.cwd(&self.loaded.root);
+                let writes =
+                    fastgate_cache::declared::maker(&self.loaded.root, &prereq.made_patterns())
+                        .ok();
                 for text in prereq.arg_words().into_iter().chain(prereq.env_values()) {
                     for word in crate::verdict_cache::each_word(text) {
                         for rel in crate::verdict_cache::named_paths(&self.loaded.root, &cwd, word)
                         {
-                            prereq_scripts.insert(self.loaded.root.join(rel));
+                            let abs = self.loaded.root.join(rel);
+                            if !writes.as_ref().is_some_and(|writes| writes(&abs)) {
+                                prereq_scripts.insert(abs);
+                            }
                         }
                     }
                 }
