@@ -107,9 +107,11 @@ impl Keys {
                     Stands::Held => &mut all.if_held,
                     Stands::Other(_) => continue,
                 };
-                of.push(group_of(key));
-                let alone = !grouped && !builds.only_grouped;
-                of.extend(alone.then_some(Built::Alone));
+                if !grouped && !builds.only_grouped {
+                    of.push(Built::Alone);
+                } else {
+                    of.push(group_of(key));
+                }
             }
         }
         all

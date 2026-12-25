@@ -403,6 +403,65 @@ fn keys_and_each_build(
     (made.map(|key| key.map(bytes)), each)
 }
 
+/// A `whole` build that creates a declared ignored file (`Created::Declared`) must not store its
+/// green under the `alone` key and answer a later `OwnBuild` run (in either `beside` or `decide`).
+#[test]
+fn a_whole_build_creating_a_declared_file_does_not_answer_an_own_build() {
+    use TestsFrom::{GroupBuild, OwnBuild};
+    for mode in ["beside", "decide"] {
+        let names = ["t", "u"].map(str::to_owned).to_vec();
+        let mut checkout = Checkout::new(names, |_| "read.txt");
+        let root = checkout.loaded.root.clone();
+        let boundary = root.join(".fastgate/boundaries/t.yaml");
+        let yaml = fs::read_to_string(&boundary)
+            .unwrap()
+            .replace("paths: ['**/*.rs', Cargo.toml]", "paths: ['**']")
+            .replace("reads: [read.txt]", "writes: [gen/made.txt]");
+        fs::write(&boundary, yaml).unwrap();
+        fs::write(root.join(".gitignore"), "/gen/\n").unwrap();
+        git(&root, &["add", ".gitignore", ".fastgate/boundaries/t.yaml"]);
+        git(&root, &["commit", "-qm", "declare ignored gen/made.txt"]);
+        checkout.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+        fs::write(
+            checkout.home.root().join("fastgate.yaml"),
+            format!("run-graph: {mode}\n"),
+        )
+        .unwrap();
+        share_a_build(&mut checkout.loaded);
+        let one = &checkout.names[..1];
+        let lang = StubRust {
+            tests_from: Some(GroupBuild),
+            ..StubRust::default()
+        };
+        let known = Languages::new().with(&lang);
+        let dir = checkout.claim("first");
+        let mut run = checkout.run(&checkout.home, &dir, &known);
+        run.part_of("whole-build-created");
+        run.decide_all(&checkout.asked(one));
+        run.mark("t.unit", Mark::Start);
+        fs::create_dir_all(checkout.loaded.root.join("gen")).unwrap();
+        fs::write(checkout.loaded.root.join("gen/made.txt"), "made").unwrap();
+        let mut report = passing_report(one);
+        report.targets[0].build_mode = Some("whole");
+        let finished = run.finish(&report, Ok(()));
+        assert_eq!(finished.stored.len(), 1, "{:?}", finished.notes);
+
+        let own = StubRust {
+            tests_from: Some(OwnBuild),
+            ..StubRust::default()
+        };
+        let own_langs = Languages::new().with(&own);
+        let dir2 = checkout.claim("second");
+        let mut run2 = checkout.run(&checkout.home, &dir2, &own_langs);
+        run2.part_of("own-build-after-clean");
+        let decided = run2.decide_all(&checkout.asked(one));
+        assert!(
+            decided.reused.is_empty(),
+            "{mode}: OwnBuild must not reuse a whole-build green stored via Created::Declared"
+        );
+    }
+}
+
 /// Lets `t.unit` take its tests from one build with `u.unit` or from its own.
 fn share_a_build(loaded: &mut Loaded) {
     let held = loaded.config.runs.get_mut("t.unit").expect("t.unit");
