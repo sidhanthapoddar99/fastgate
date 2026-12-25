@@ -178,6 +178,46 @@ impl Run<'_> {
             .transpose()
     }
 
+    /// What a service counts for a pass: its lines, the files it reads and the scripts it names, the
+    /// variables of the shell that it sees, and the same of the services it depends on. The ports,
+    /// names and folders that it got do not count, because each run has others.
+    fn observe_service(
+        &self,
+        name: &str,
+        spec: &ResourceDef,
+        inputs: &Inputs,
+    ) -> Result<Proof, String> {
+        let loaded = self.loaded;
+        let mut files = inputs.files(&loaded.root)?;
+        let mut before = vec![name];
+        let mut lives = Vec::new();
+        while let Some(name) = before.pop() {
+            let spec = &loaded.project.resource[name].value;
+            let service = spec.service.as_ref().ok_or("a service depends on no service")?;
+            let kept = service.keep.iter().map(|name| (name, std::env::var(name).ok()));
+            lives.push((spec, kept.collect::<Vec<_>>(), loaded.resource_memory(name)));
+            before.extend(service.depends_on.iter().map(|other| other.value.as_str()));
+        }
+        for (other, ..) in &lives {
+            let inputs = Inputs::new(&loaded.root, other);
+            files.extend(inputs.files(&loaded.root)?);
+            let until = super::snapshot::until();
+            let private = self.resources.private.as_deref();
+            let reads =
+                fastgate_cache::declared::explicit_inputs(&loaded.root, &inputs.reads, until, private);
+            let reads = reads.map_err(|why| why.0)?;
+            files.extend(reads.into_iter().map(|path| loaded.root.join(path)));
+        }
+        let state = (3u8, spec, lives);
+        let data = serde_json::to_vec(&state).map_err(|_| "cannot encode resource facts")?;
+        let digest = self.answers.keys().for_result(&Sha256::digest(data).into());
+        Ok(Proof {
+            digest: fastgate_base::hex::encode(digest),
+            identity: None,
+            files,
+        })
+    }
+
     fn observe_resource(
         &self,
         name: &str,
@@ -186,6 +226,9 @@ impl Run<'_> {
     ) -> Result<Proof, String> {
         if spec.cache.is_some() {
             return Err("cache: never".into());
+        }
+        if spec.service.is_some() {
+            return self.observe_service(name, spec, inputs);
         }
         if inputs.moving && spec.identity.is_none() {
             return Err("moving external input has no identity".into());
@@ -329,7 +372,10 @@ impl Batch {
                     )));
                 }
             };
-            files.push(loaded.root.join(loaded.resource_path(name)));
+            // A comment in its file changes nothing that a service does, and its lines count above.
+            if loaded.service(name).is_none() {
+                files.push(loaded.root.join(loaded.resource_path(name)));
+            }
             files.extend(value.files.iter().cloned());
             if self.private.is_none() {
                 beside.reads.extend(self.inputs[name].reads.iter().cloned());

@@ -2,6 +2,7 @@
 //! it, skips and records unknown struct keys, and hands [`super::Sourced`] its source.
 
 use super::error::{DeError, Kind};
+use super::shape::{SHAPE, Shaped, shape_of};
 use super::sourced::{DATE, SOURCED, SOURCED_FIELDS, hand_over};
 use super::{Sink, unknown_key};
 use crate::config::tree::source::Source;
@@ -22,7 +23,7 @@ impl NodeDe<'_> {
         e.locate(&self.node.source, &self.key)
     }
 
-    fn type_error(&self, exp: &dyn de::Expected) -> DeError {
+    pub(super) fn type_error(&self, exp: &dyn de::Expected) -> DeError {
         let unexp = match &self.node.value {
             Value::String(s) => Unexpected::Str(s),
             Value::Integer(i) => Unexpected::Signed(*i),
@@ -116,10 +117,16 @@ impl<'de> Deserializer<'de> for NodeDe<'_> {
 
     fn deserialize_enum<V: Visitor<'de>>(
         self,
-        _name: &'static str,
-        _variants: &'static [&'static str],
+        name: &'static str,
+        variants: &'static [&'static str],
         v: V,
     ) -> Result<V::Value, DeError> {
+        if name == SHAPE {
+            return match shape_of(&self.node.value, variants) {
+                Some(shape) => v.visit_enum(Shaped::new(shape, self)),
+                None => Err(self.type_error(&super::shape::Expected(variants))),
+            };
+        }
         match &self.node.value {
             Value::String(s) => v
                 .visit_enum(s.as_str().into_deserializer())

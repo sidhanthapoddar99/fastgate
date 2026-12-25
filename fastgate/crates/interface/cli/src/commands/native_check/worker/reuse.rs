@@ -488,6 +488,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
         parallel: None,
     };
     let run = Run {
+        resource_env: Default::default(),
         kind,
         cwd: Some(cwd),
         wrap: Vec::new(),

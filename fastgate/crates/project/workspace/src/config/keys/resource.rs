@@ -55,6 +55,7 @@ impl ResourceCommand {
             output: known,
             memory: Some(0),
             identity: None,
+            values: None,
         };
         let env = self.env.values().map(|value| &value.value);
         let mut words = self.run.value.iter().chain(env);
@@ -118,6 +119,11 @@ pub struct ResourceDef {
     pub ready: Vec<ResourceCommand>,
     /// An explicit empty list leaves only supervisor-owned state to retire.
     pub stop: Vec<ResourceCommand>,
+    /// What only a service of the new files has. `prepare` holds its `run`, `ready` and `start` its
+    /// `ready` and `refresh`, `stop` the `cleanup` of one copy and `release` its own `cleanup`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub service: Option<super::service::ServiceDef>,
 }
 
 /// Files in this directory can call one another. Every resource depends
@@ -148,7 +154,10 @@ impl ResourceDef {
             }
             patterns.push(pattern);
         }
-        patterns.push(Pattern::in_file(format!("{SCRIPTS}/**"), root));
+        // A script that a service's command names counts by itself.
+        if self.service.is_none() {
+            patterns.push(Pattern::in_file(format!("{SCRIPTS}/**"), root));
+        }
         patterns
     }
 
@@ -158,9 +167,10 @@ impl ResourceDef {
     }
 
     /// The placeholders every command of this resource has, whatever its phase.
-    pub fn bindings(&self) -> Bindings<'static> {
+    pub fn bindings(&self) -> Bindings<'_> {
         Bindings {
             memory: self.memory(),
+            values: self.service.as_ref().map(|service| &service.args),
             ..Default::default()
         }
     }
@@ -197,32 +207,24 @@ pub struct Bindings<'a> {
     pub identity: Option<&'a str>,
     /// In bytes. Only a resource with a `memory` key has it.
     pub memory: Option<u64>,
+    /// The values that a service's `{NAME}` can have. It has no other placeholders.
+    pub values: Option<&'a BTreeMap<String, String>>,
 }
 
 impl Bindings<'_> {
-    pub fn expand(&self, mut text: &str) -> Result<String, String> {
-        let mut result = String::new();
-        while let Some(i) = text.find(['{', '}']) {
-            result.push_str(&text[..i]);
-            text = &text[i..];
-            if text.starts_with("{{") || text.starts_with("}}") {
-                result.push_str(&text[..1]);
-                text = &text[2..];
-                continue;
-            }
-            let (key, tail) = text
-                .strip_prefix('{')
-                .and_then(|s| s.split_once('}'))
-                .ok_or("unpaired brace")?;
-            if key == "memory" {
-                let bytes = self
-                    .memory
-                    .ok_or("`{memory}` needs the resource's `memory` key")?;
-                result.push_str(&bytes.to_string());
-                text = tail;
-                continue;
+    pub fn expand(&self, text: &str) -> Result<String, String> {
+        super::words::expand(text, |key| {
+            if let Some(values) = self.values {
+                let value = values.get(key).cloned();
+                return value.ok_or_else(|| super::service::no_value(key));
             }
             let value = match key {
+                "memory" => {
+                    let bytes = self
+                        .memory
+                        .ok_or("`{memory}` needs the resource's `memory` key")?;
+                    return Ok(bytes.to_string());
+                }
                 "id" => self.id,
                 "generation" => self.generation,
                 "dir" => self.dir,
@@ -232,11 +234,9 @@ impl Bindings<'_> {
                 "identity" => self.identity,
                 _ => None,
             };
-            result.push_str(value.ok_or("unknown or unavailable resource placeholder")?);
-            text = tail;
-        }
-        result.push_str(text);
-        Ok(result)
+            let value = value.ok_or("unknown or unavailable resource placeholder")?;
+            Ok(value.to_owned())
+        })
     }
 }
 
@@ -276,6 +276,9 @@ impl crate::config::Loaded {
             .iter()
             .filter_map(|name| {
                 let spec = &self.project.resource[name].value;
+                if let Some(service) = &spec.service {
+                    return service.places().map(std::num::NonZeroU32::get);
+                }
                 if spec.share == Share::Run {
                     return None;
                 }
@@ -297,7 +300,7 @@ impl crate::config::Loaded {
         }
         let anew = run.resources.iter().filter(|name| {
             let spec = &self.project.resource[*name].value;
-            spec.share == Share::PerWorker && spec.release.is_none()
+            spec.share == Share::PerWorker && spec.release.is_none() && spec.service.is_none()
         });
         anew.fold(0, |sum, name| {
             u64::saturating_add(sum, self.resource_memory(name))
@@ -306,6 +309,12 @@ impl crate::config::Loaded {
 
     /// Fail before cache lookup as well as before launch.
     pub fn resource_shape(&self, run: &crate::config::Run) -> Result<(), &'static str> {
+        use super::service::Refresh;
+        // What a service gives a whole group is no more than variables, which any launch takes.
+        let mut names = run.resources.iter().map(|name| self.service(name));
+        if names.all(|service| service.is_some_and(|s| s.refresh != Refresh::EachTest)) {
+            return Ok(());
+        }
         if run.kind.case_resources() {
             if self.copy_width(run) > 1 {
                 return Err("this runner takes one copy per case");
@@ -334,6 +343,7 @@ impl crate::config::Loaded {
         }
         run.resources
             .iter()
+            .filter(|name| self.service(name).is_none())
             .filter_map(|name| self.project.resource[name].value.fixed_copies())
             .max()
             .unwrap_or(1)
@@ -342,10 +352,12 @@ impl crate::config::Loaded {
     /// What each copy of the resource `name`, or its kept service, is charged: its own `memory`,
     /// or the machine's `container-memory` when it sets none.
     pub fn resource_memory(&self, name: &str) -> u64 {
-        self.project.resource[name]
-            .value
-            .memory()
-            .unwrap_or_else(|| self.container_memory())
+        let spec = &self.project.resource[name].value;
+        let set = self.set_container_memory();
+        spec.service_memory(set)
+            .or_else(|| spec.memory())
+            .or(set)
+            .unwrap_or(1 << 30)
     }
 
     /// The memory of each worker's copy in the ranged pool of `run`, when it binds one.
@@ -362,8 +374,12 @@ impl crate::config::Loaded {
             })
     }
 
-    /// The global layer has already rejected invalid amounts.
     pub fn container_memory(&self) -> u64 {
+        self.set_container_memory().unwrap_or(1 << 30)
+    }
+
+    /// The global layer has already rejected invalid amounts.
+    fn set_container_memory(&self) -> Option<u64> {
         self.layers
             .iter()
             .filter(|layer| layer.kind == crate::config::LayerKind::Global)
@@ -376,6 +392,5 @@ impl crate::config::Loaded {
                 )
             })
             .and_then(|text| memory(&text))
-            .unwrap_or(1 << 30)
     }
 }

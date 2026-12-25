@@ -49,7 +49,7 @@ fn request(loaded: &Loaded, queue: &Queue, id: &str, names: &[&str]) -> Request 
     let selected = names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     Budget::selected(loaded, &selected, None)
         .unwrap()
-        .require(&mut req, queue, 0)
+        .require(loaded, &mut req, queue, 0)
         .unwrap();
     req
 }
@@ -190,7 +190,7 @@ fn warm_accounts_share_only_a_repository_prefix_project_and_home() {
     changed_project.ask = Ask::resources(2, 1 << 30);
     Budget::selected(&loaded, &["a".into()], None)
         .unwrap()
-        .require(&mut changed_project, &queue, 0)
+        .require(&loaded, &mut changed_project, &queue, 0)
         .unwrap();
     assert_ne!(original.shared_memory, changed_project.ask.shared_memory);
     let read = |path: &std::path::Path| {
@@ -253,7 +253,7 @@ fn a_run_with_a_container_waits_until_the_container_fits() {
             most: 32 << 30,
             ..Default::default()
         });
-        container().require(&mut req, &queue, 0).unwrap();
+        container().require(&loaded, &mut req, &queue, 0).unwrap();
         assert_eq!(req.ask.memory, 5 << 30);
         let lease = queue.admit(req, Wait::No, &mut |_| {});
         assert_eq!(lease.is_ok(), starts, "{free}");

@@ -154,4 +154,7 @@ mod killed;
 mod said;
 
 #[cfg(target_os = "linux")]
+mod service;
+
+#[cfg(target_os = "linux")]
 mod full_disk;

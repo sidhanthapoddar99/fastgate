@@ -52,6 +52,7 @@ type Done = (Completed, bool);
 /// Runs `jobs` as the run has slots for them.
 pub(super) fn execute(pool: &Pool<'_, '_>, jobs: Vec<Arc<Case>>, sink: &mut dyn ResultSink) -> Run {
     let mut run = Run::default();
+    pool.ctx.expect_cases(jobs.len());
     if jobs.is_empty() {
         return run;
     }
