@@ -167,6 +167,14 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           TRY_WORK: ${{ runner.temp }}/fastgate-try
         run: bash scripts/release/try-binary.sh dist "$VERSION"
+      - name: Try install.ps1 and self-update on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          TRY_WINDOWS_WORK: ${{ runner.temp }}\fastgate-try-windows
+        run: .\scripts\release\try-windows.ps1 dist $env:VERSION $env:TARGET
       - name: The try's fastgate logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

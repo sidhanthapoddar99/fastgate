@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+Added
+
+- **Windows PowerShell installer (`install.ps1`):** one line installs fastgate on Windows x86_64 and arm64 in PowerShell 5.1 or 7 without Git Bash, verifies `SHA256SUMS`, takes `-Version` and `-To`, shows how to add the folder to `PATH`, and leaves an existing program untouched on any failure.
+- **`fastgate update` replaces itself on Windows:** the running program is put aside first, rolled back if the swap fails, and cleared on the next start of fastgate.
+
 ## 0.9.0
 
 A new config. It is YAML in one folder, `.fastgate/`, and most of what an old one said now comes by itself: a part of your code needs two lines, where it lies and its language, and gets lint, format, type check and tests. Generated files, services and your own commands have a file of their own each.

@@ -76,15 +76,23 @@ Anything else runs as a command of your own, such as a shell script or another t
 
 ## Install
 
+Linux and macOS:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh
 ```
 
-It picks the file for your system, shows the download as it comes, checks its SHA-256 and puts one program in `~/.local/bin`. On a terminal it then opens `fastgate setup`: a page for each machine-wide choice, such as the colour theme and the cores tests may use, where every option says what it means for you and shows what it does on this machine, with the recommended one already picked. `--yes` skips it. On Windows, run it in Git Bash. [More ways to install](#other-ways-to-install).
+Windows (PowerShell 5.1 or 7):
+
+```powershell
+irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1 | iex
+```
+
+It picks the file for your system, shows the download as it comes, checks its SHA-256 and puts one program in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows). On a terminal it then opens `fastgate setup`: a page for each machine-wide choice, such as the colour theme and the cores tests may use, where every option says what it means for you and shows what it does on this machine, with the recommended one already picked. `--yes` (`-Yes` in PowerShell) skips it. On Windows, `install.sh` also works in Git Bash. [More ways to install](#other-ways-to-install).
 
 A coding agent can install it too. Ask yours: *"Install fastgate with `curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh`, then set it up in this project."* The installer sees that an agent runs it, asks nothing, keeps the recommended settings, and tells the agent its next steps: the fastgate skill and `fastgate init`.
 
-To update it, run `fastgate update`. On Windows it installs nothing yet and names the file to download instead. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off.
+To update it, run `fastgate update`. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off.
 
 To remove it, run `fastgate uninstall`: it lists what goes, with sizes, and asks first. Each project's own `.fastgate/` stays.
 
@@ -371,12 +379,17 @@ custom:
 ## Other ways to install
 
 ```sh
-# a certain version, or another folder
+# a certain version, or another folder (Linux, macOS, Git Bash)
 curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh -s -- --version 0.2.1 --to ~/bin
 
 # from source
 git clone https://github.com/sidhanthapoddar99/fastgate.git
 cd fastgate/fastgate && cargo build --release --locked
+```
+
+```powershell
+# a certain version, or another folder (Windows PowerShell 5.1 or 7)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.9.1 -To "$HOME\bin"
 ```
 
 You can also take a file from the [releases](https://github.com/sidhanthapoddar99/fastgate/releases) and check it against `SHA256SUMS`.
