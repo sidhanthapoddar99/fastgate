@@ -9,7 +9,7 @@ use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spe
 use crate::version::{EMBEDDED, shown};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as code};
-use fastgate_update::{Checked, Download, Placed, Release, SELF_INSTALLS, Source, newer};
+use fastgate_update::{Checked, Download, Manager, Placed, Release, SELF_INSTALLS, Source, newer};
 use serde::Serialize;
 use std::io::IsTerminal;
 use std::path::Path;
@@ -67,9 +67,11 @@ fn command() -> Command {
              only then puts it in place, so a failed update leaves the installed program as it \
              was. When this version is the newest, or newer, nothing changes. A version installs \
              that release, also an older one. --check only says what there is. It refuses while a \
-             run holds or waits for a share of this machine. On a terminal, fastgate also looks \
-             once a day beside a person's run and in the live view, and says when a newer release \
-             is out; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off.",
+             run holds or waits for a share of this machine. When fastgate was installed by mise, \
+             it refuses to replace the binary and names `mise upgrade`. On a terminal, fastgate \
+             also looks once a day beside a person's run and in the live view, and says when a \
+             newer release is out; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns \
+             that off.",
         )
         .arg(
             Arg::new("release")
@@ -127,49 +129,86 @@ struct Report<'a> {
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let source = source()?;
     let placed = placed()?;
+    let check = m.get_flag("check");
+    let manager = check_manager(&placed.program, check)?;
     let home = fastgate_store::locate()?.path;
     let named = m.get_one::<String>("release");
     let release = match named {
         Some(version) => source.named(version)?,
         None => look(&source, &home)?,
     };
-    let have = placed.have.as_str();
     let wanted = match named {
-        Some(version) => version != have,
-        None => newer(&release.version, have),
+        Some(version) => *version != placed.have,
+        None => newer(&release.version, &placed.have),
     };
-    let check = m.get_flag("check");
-    let download = match wanted && !check && !SELF_INSTALLS {
-        true => source.by_hand(&release.version),
-        false => None,
-    };
-    let done = match (wanted, check || !SELF_INSTALLS) {
-        (false, _) => Done::Current,
-        (true, true) => Done::Available,
+    let download = (wanted && !check && !SELF_INSTALLS)
+        .then(|| source.by_hand(&release.version))
+        .flatten();
+    let done = apply(ctx, &source, &release, &placed, &home, wanted, check)?;
+    Ok(outcome(
+        &placed,
+        &release,
+        named.is_none(),
+        done,
+        download.as_ref(),
+        manager,
+    ))
+}
+
+fn check_manager(program: &Path, check: bool) -> Result<Option<Manager>, Failure> {
+    let manager = Manager::of(program);
+    if !check && let Some(manager) = manager {
+        return Err(Diagnostic::error(&code::UPDATE_NOT_PLACED, manager.refusal(program)).into());
+    }
+    Ok(manager)
+}
+
+fn apply(
+    ctx: &Ctx,
+    source: &Source,
+    release: &Release,
+    placed: &Placed,
+    home: &Path,
+    wanted: bool,
+    check: bool,
+) -> Result<Done, Failure> {
+    match (wanted, check || !SELF_INSTALLS) {
+        (false, _) => Ok(Done::Current),
+        (true, true) => Ok(Done::Available),
         (true, false) => {
             let progress = !ctx.json && std::io::stderr().is_terminal();
-            let ready = || ready(&home);
-            fastgate_update::install(&source, &release, &placed.program, progress, &ready)?;
-            Done::Installed
+            let ready = || ready(home);
+            fastgate_update::install(source, release, &placed.program, progress, &ready)?;
+            Ok(Done::Installed)
         }
-    };
+    }
+}
+
+fn outcome(
+    placed: &Placed,
+    release: &Release,
+    is_newest: bool,
+    done: Done,
+    download: Option<&Download>,
+    manager: Option<Manager>,
+) -> Outcome {
     let version = release.version.as_str();
     let report = Report {
         result: done,
-        have,
-        newest: named.is_none().then_some(version),
+        have: &placed.have,
+        newest: is_newest.then_some(version),
         installed: (done == Done::Installed).then_some(version),
         program: &placed.program,
         replaced: placed.replaced,
         passed_over: release.passed_over.as_deref(),
-        download: download.as_ref(),
+        download,
     };
-    Ok(Outcome::new()
-        .text(text(&report, version))
-        .field("update", &report))
+    Outcome::new()
+        .text(text(&report, version, manager))
+        .field("update", &report)
 }
 
-fn text(report: &Report<'_>, version: &str) -> String {
+fn text(report: &Report<'_>, version: &str, manager: Option<Manager>) -> String {
     let Report { have, program, .. } = report;
     let mut out = match (report.result, report.newest) {
         (Done::Available, newest) if let Some(download) = report.download => {
@@ -192,10 +231,17 @@ fn text(report: &Report<'_>, version: &str) -> String {
         }
         (Done::Current, Some(_)) => format!("fastgate {have} is the newest release.\n"),
         (Done::Current, None) => format!("fastgate {have} is installed already.\n"),
-        (Done::Available, Some(_)) => format!("{}\n", is_out(version, have)),
-        (Done::Available, None) => format!(
-            "fastgate {version} can be installed; you have {have}. Run `fastgate update {version}`.\n"
-        ),
+        (Done::Available, Some(_)) => format!("{}\n", is_out_for(version, have, manager)),
+        (Done::Available, None) => match manager {
+            Some(manager) => format!(
+                "fastgate {version} can be installed; you have {have}. Installed by {}; run `{}`.\n",
+                manager.name(),
+                manager.upgrade_command()
+            ),
+            None => format!(
+                "fastgate {version} can be installed; you have {have}. Run `fastgate update {version}`.\n"
+            ),
+        },
         (Done::Installed, _) => format!(
             "fastgate {version} is installed in {}; it was {have}.\n",
             program.display()
@@ -210,8 +256,9 @@ fn text(report: &Report<'_>, version: &str) -> String {
 }
 
 /// The one line that says a newer release is out, here and after a run.
-fn is_out(version: &str, have: &str) -> String {
-    format!("fastgate {version} is out; you have {have}. Run `fastgate update`.")
+fn is_out_for(version: &str, have: &str, manager: Option<Manager>) -> String {
+    let cmd = manager.map_or("fastgate update", Manager::upgrade_command);
+    format!("fastgate {version} is out; you have {have}. Run `{cmd}`.")
 }
 
 /// What a person does on a system whose program fastgate does not replace itself.
@@ -290,7 +337,7 @@ mod tests {
             passed_over: None,
             download: None,
         };
-        text(&report, version)
+        text(&report, version, None)
     }
 
     #[test]
@@ -313,12 +360,12 @@ mod tests {
                     https://h/releases/tag/v0.3.2 download fastgate-x.zip, and put its program in \
                     the place of C:/bin/fastgate.exe.\n";
         assert_eq!(
-            text(&report, "0.3.2"),
+            text(&report, "0.3.2", None),
             format!("fastgate 0.3.2 is out; {rest}")
         );
         report.newest = None;
         assert_eq!(
-            text(&report, "0.3.2"),
+            text(&report, "0.3.2", None),
             format!("fastgate 0.3.2 is there; {rest}")
         );
     }
@@ -337,7 +384,7 @@ mod tests {
                 download: None,
             };
             assert_eq!(
-                text(&report, "0.3.2"),
+                text(&report, "0.3.2", None),
                 "fastgate at /bin/fastgate is already 0.3.2; restart it.\n"
             );
         }

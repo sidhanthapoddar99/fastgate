@@ -39,6 +39,9 @@ pub fn install(
     // A link to the program stays a link; the file it leads to is replaced.
     let program = fastgate_base::path::canonical(program)
         .map_err(|e| not_placed(format!("{} could not be found: {e}", program.display())))?;
+    if let Some(manager) = crate::manager::Manager::of(&program) {
+        return Err(not_placed(manager.refusal(&program)));
+    }
     let dir = program
         .parent()
         .ok_or_else(|| not_placed(format!("{} is in no folder", program.display())))?;

@@ -5,7 +5,7 @@ use crate::version::shown;
 use fastgate_base::own_program::{self, Stamp};
 use fastgate_base::sync::lock;
 use fastgate_tui::updates::{InPlace, Updates};
-use fastgate_update::{Checked, SELF_INSTALLS, Source, newer, version_of};
+use fastgate_update::{Checked, Manager, SELF_INSTALLS, Source, newer, version_of};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -28,14 +28,25 @@ pub(crate) fn known(home: &Path) -> Updates {
             Err(_) => keep(home, newest.clone()),
         }
     }
-    updates(&source, newest, SELF_INSTALLS)
+    updates(&source, newest, SELF_INSTALLS, installed_manager())
 }
 
 /// Looks for the newest release now.
 pub(crate) fn check_now(home: &Path) -> Result<Updates, String> {
     let source = source().map_err(|d| d.cause)?;
     let release = look(&source, home).map_err(|d| d.cause)?;
-    Ok(updates(&source, Some(release.version), SELF_INSTALLS))
+    Ok(updates(
+        &source,
+        Some(release.version),
+        SELF_INSTALLS,
+        installed_manager(),
+    ))
+}
+
+fn installed_manager() -> Option<Manager> {
+    own_program::own()
+        .ok()
+        .and_then(|own| Manager::of(&own.path))
 }
 
 /// Installs the newest release in the place of this program and gives the version in its place
@@ -47,6 +58,13 @@ pub(crate) fn install_newest(home: &Path) -> Result<String, String> {
     let install = || {
         let source = source()?;
         let placed = placed()?;
+        if let Some(manager) = Manager::of(&placed.program) {
+            return Err(fastgate_diag::Diagnostic::error(
+                &fastgate_diag::codes::cli::UPDATE_NOT_PLACED,
+                manager.refusal(&placed.program),
+            )
+            .boxed());
+        }
         let release = look(&source, home)?;
         if !newer(&release.version, &placed.have) {
             return Ok(placed.have);
@@ -178,14 +196,27 @@ impl Watch {
 }
 
 /// `installs`: fastgate replaces its program itself here. Else a newer release comes with where a
-/// person gets it.
-fn updates(source: &Source, newest: Option<String>, installs: bool) -> Updates {
+/// person gets it. `manager`: an external tool manager owns the binary, so the view offers no
+/// in-place install.
+fn updates(
+    source: &Source,
+    newest: Option<String>,
+    installs: bool,
+    manager: Option<Manager>,
+) -> Updates {
     let newer = newest.filter(|version| newer(version, shown()));
-    let get = newer.as_ref().filter(|_| !installs);
-    let get = get.and_then(|version| source.by_hand(version));
+    let cannot = if let Some(manager) = manager {
+        Some(manager.cannot_reason())
+    } else {
+        newer
+            .as_ref()
+            .filter(|_| !installs)
+            .and_then(|version| source.by_hand(version))
+            .map(|download| format!("it {}", by_hand(&download)))
+    };
     Updates {
         have: shown().to_owned(),
-        cannot: get.map(|download| format!("it {}", by_hand(&download))),
+        cannot,
         newer,
     }
 }
@@ -200,12 +231,22 @@ mod tests {
     #[test]
     fn only_a_system_whose_program_stays_is_told_where_to_get_a_newer_one() {
         let source = Source::of_this_process(true).expect("a release build has one");
-        let told = |newest: &str, installs| updates(&source, Some(newest.into()), installs);
+        let told = |newest: &str, installs| updates(&source, Some(newest.into()), installs, None);
         assert_eq!(told("999.0.0", true).cannot, None);
         assert_eq!(told("0.0.1", false).cannot, None, "nothing newer to get");
         let why = told("999.0.0", false).cannot.expect("where to get it");
         assert!(why.starts_with("it does not replace itself here"), "{why}");
         assert!(why.contains("/tag/v999.0.0 download fastgate-"), "{why}");
         assert_eq!(told("999.0.0", false).newer.as_deref(), Some("999.0.0"));
+    }
+
+    #[test]
+    fn a_mise_managed_copy_cannot_self_update_in_the_live_view() {
+        let source = Source::of_this_process(true).expect("a release build has one");
+        let shown = updates(&source, Some("999.0.0".into()), true, Some(Manager::Mise));
+        let why = shown.cannot.expect("cannot update");
+        assert!(why.contains("mise"), "{why}");
+        assert!(why.contains("mise upgrade"), "{why}");
+        assert_eq!(shown.newer.as_deref(), Some("999.0.0"));
     }
 }

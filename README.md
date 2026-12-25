@@ -392,6 +392,15 @@ cd fastgate/fastgate && cargo build --release --locked
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.9.1 -To "$HOME\bin"
 ```
 
+With [mise](https://mise.jdx.dev), pin a release in `mise.toml` using its `github:` backend (the older `ubi:` backend was removed from mise):
+
+```toml
+[tools]
+"github:sidhanthapoddar99/fastgate" = "0.9.1"
+```
+
+When mise installed fastgate, update it with `mise upgrade`; `fastgate update` refuses to replace it behind mise's back.
+
 You can also take a file from the [releases](https://github.com/sidhanthapoddar99/fastgate/releases) and check it against `SHA256SUMS`.
 
 A release ships Linux, macOS and Windows as three groups, each on x86_64 and arm64. A group whose build or try failed is left out of that release, and its notes say which job failed. `install.sh` then says so in one line and installs the newest release that has a file for your system, still checked against its `SHA256SUMS`. With `--version`, a version that has no file for your system fails instead.

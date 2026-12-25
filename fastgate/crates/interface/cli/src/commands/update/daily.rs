@@ -3,7 +3,7 @@
 
 use crate::version::{EMBEDDED, shown};
 use fastgate_base::starter::Starter;
-use fastgate_update::{Checked, Look, Source, newer};
+use fastgate_update::{Checked, Look, Manager, Source, newer};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
@@ -74,9 +74,22 @@ impl Daily {
 
 /// A run that could not finish, or was stopped, has its own words to read.
 fn line(exit: u8, newest: Option<&str>, have: &str) -> String {
+    line_for(exit, newest, have, || {
+        fastgate_base::own_program::own()
+            .ok()
+            .and_then(|own| Manager::of(&own.path))
+    })
+}
+
+fn line_for(
+    exit: u8,
+    newest: Option<&str>,
+    have: &str,
+    manager: impl FnOnce() -> Option<Manager>,
+) -> String {
     match newest {
         Some(version) if exit <= 1 && newer(version, have) => {
-            format!("{}\n", super::is_out(version, have))
+            format!("{}\n", super::is_out_for(version, have, manager()))
         }
         _ => String::new(),
     }
@@ -123,8 +136,13 @@ mod tests {
     #[test]
     fn the_line_names_both_versions_and_only_a_judged_run_has_it() {
         let said = "fastgate 0.3.2 is out; you have 0.3.1. Run `fastgate update`.\n";
-        assert_eq!(line(0, Some("0.3.2"), "0.3.1"), said);
-        assert_eq!(line(1, Some("0.3.2"), "0.3.1"), said);
+        assert_eq!(line_for(0, Some("0.3.2"), "0.3.1", || None), said);
+        assert_eq!(line_for(1, Some("0.3.2"), "0.3.1", || None), said);
+        let mise = "fastgate 0.3.2 is out; you have 0.3.1. Run `mise upgrade`.\n";
+        assert_eq!(
+            line_for(0, Some("0.3.2"), "0.3.1", || Some(Manager::Mise)),
+            mise
+        );
         for exit in [2, 3, 130] {
             assert_eq!(line(exit, Some("0.3.2"), "0.3.1"), "", "exit {exit}");
         }

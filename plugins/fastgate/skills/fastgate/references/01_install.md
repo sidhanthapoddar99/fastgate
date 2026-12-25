@@ -32,7 +32,7 @@ fastgate update             # installs the newest release in the place of this o
 fastgate update <version>   # installs that release, also an older one
 ```
 
-`fastgate update` makes the same checks as the install script on Linux, macOS and Windows, and a failed update leaves the program as it was. On Windows, the running program is put aside first and cleared on the next start of fastgate. When the installed version is the newest, or newer, it exits 0 and changes nothing. It refuses while a run holds or waits for a share of the machine (exit 3). `FASTGATE_RELEASES` names a folder or an address laid out as GitHub's releases, such as a mirror. The update writes only over a file that answers `--version` as a fastgate, and compares the release with the version that file names. When another update replaced the program while this one ran, it says `fastgate at <path> is already <version>; restart it.` when that one is the newest, and refuses with `fastgate at <path> was replaced since this one started; restart it` when the file there is not a fastgate; `update.replaced` is then `true` with `--json`, and `update.have` names the version there.
+`fastgate update` makes the same checks as the install script on Linux, macOS and Windows, and a failed update leaves the program as it was. On Windows, the running program is put aside first and cleared on the next start of fastgate. If fastgate was installed by mise, `fastgate update` refuses to replace it (FG1031, exit 3) and names `mise upgrade` instead; `--check` still checks and names `mise upgrade`. When the installed version is the newest, or newer, it exits 0 and changes nothing. It refuses while a run holds or waits for a share of the machine (exit 3). `FASTGATE_RELEASES` names a folder or an address laid out as GitHub's releases, such as a mirror. The update writes only over a file that answers `--version` as a fastgate, and compares the release with the version that file names. When another update replaced the program while this one ran, it says `fastgate at <path> is already <version>; restart it.` when that one is the newest, and refuses with `fastgate at <path> was replaced since this one started; restart it` when the file there is not a fastgate; `update.replaced` is then `true` with `--json`, and `update.have` names the version there.
 
 fastgate looks for a newer release by itself at most once a day, only beside a run that a person started on a terminal and in the live view. A live view notices another version put in its program's place, by its own Install or by `fastgate update` in another shell, and says so under the page's title. It then restarts into it by itself, once the user has pressed no key and moved no mouse for 10 seconds, no box or text field is open, and no export, install or save is under way. `R` restarts it at once, except while such an export, install or save still runs: the view then says which. The new program takes the place of the view with the same arguments, folder and terminal, and opens on the same page, row and run, so a view kept open in a tmux or herdr pane gets the new version without a new pane. On Windows it says to quit and open the view again. An agent's run never looks and never prints the line. `check-updates: false` in `~/.fastgate/fastgate.yaml` turns it off. A project's file cannot set it.
 
@@ -52,6 +52,15 @@ cargo build --release --locked     # writes target/release/fastgate
 Put `target/release/fastgate` on `PATH`, or call it by its full path. Then run `fastgate --version`.
 
 ## Pin the version a project expects
+
+Projects that manage tools with mise can pin a release in `mise.toml` via its `github:` backend (mise removed the `ubi:` backend):
+
+```toml
+[tools]
+"github:sidhanthapoddar99/fastgate" = "0.9.1"
+```
+
+Update a mise-managed copy with `mise upgrade`; `fastgate update` refuses to replace it.
 
 `min-version` in `.fastgate/fastgate.yaml` names the oldest release that may read the config. An older fastgate exits 2 with FG2035 and names the version to install. Raise it when the config uses a key of a newer release. There is no upper limit.
 

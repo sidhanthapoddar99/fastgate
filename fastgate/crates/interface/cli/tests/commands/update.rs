@@ -303,6 +303,50 @@ fn a_release_without_this_system_is_passed_over_and_a_missing_one_is_refused() {
 }
 
 #[test]
+fn a_mise_installed_program_is_not_replaced_and_names_mise_upgrade() {
+    let sample = Sample::new();
+    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a folder");
+    let tool = root
+        .path()
+        .join("mise/installs/github-sidhanthapoddar99-fastgate");
+    let ver_dir = tool.join(product_version());
+    std::fs::create_dir_all(&ver_dir).expect("mise layout");
+    std::fs::write(tool.join(".mise.backend.toml"), "backend = \"github\"\n").expect("marker");
+    let program = ver_dir.join("fastgate");
+    let copied = Command::new("cp")
+        .args([Path::new(env!("CARGO_BIN_EXE_fastgate")), &program])
+        .status();
+    assert!(copied.expect("cp starts").success());
+    let t = Installed {
+        sample,
+        bin: root,
+        program,
+    };
+    let new = later(1);
+    let releases = Releases::with(&new);
+
+    let (doc, exit) = t.update(&[], Some(&releases));
+    assert_eq!(exit, 3, "{doc:#}");
+    assert_eq!(
+        doc["diagnostics"][0]["code"],
+        codes::UPDATE_NOT_PLACED.id,
+        "{doc:#}"
+    );
+    let cause = doc["diagnostics"][0]["cause"].as_str().unwrap_or("");
+    assert!(cause.contains("mise"), "{cause}");
+    assert!(cause.contains("mise upgrade"), "{cause}");
+    let same = std::fs::read(&t.program).expect("a program")
+        == std::fs::read(Path::new(env!("CARGO_BIN_EXE_fastgate"))).expect("built");
+    assert!(same, "mise-installed program must not be replaced");
+
+    let (doc, exit) = t.update(&["--check"], Some(&releases));
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(doc["update"]["result"], "available");
+    let out = t.run(&["update", "--check"], Some(&releases));
+    assert!(stdout(&out).contains("mise upgrade"), "{}", stdout(&out));
+}
+
+#[test]
 fn a_development_build_has_no_release_to_update_from() {
     Installed::new().refuses(&[], None, &codes::UPDATE_NOT_PLACED);
 }
