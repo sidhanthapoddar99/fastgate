@@ -353,6 +353,8 @@ pub struct StepReport {
     /// Why the step could not start, when its log cannot say: it has no config, or its log or
     /// its child could not be made.
     pub why: Option<String>,
+    /// Why nothing could be kept of a recipe that ended well.
+    pub unkept: Option<String>,
     /// How long it waited until the machine had room to start it, which its time leaves out.
     pub start_wait: Option<Room>,
 }
@@ -779,12 +781,12 @@ fn run_target(
     if let Some(by) = (req.recipes).and_then(|(blocks, moment)| blocks.blocked(t.name, moment)) {
         return steps::behind_recipe(t.name, by);
     }
-    if let Some(d) = (cache.as_deref()).and_then(|cache| cache.forgotten(t.name)) {
-        return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), d);
-    }
     let pass = reuse::look_up(req, [*t], &[], cache.as_deref_mut(), stage.done).remove(t.name);
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
+    }
+    if let Some(d) = (cache.as_deref()).and_then(|cache| cache.forgotten(t.name)) {
+        return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), d);
     }
     if let Some(cache) = cache.as_deref_mut() {
         cache.audit_steps_of(t.name);

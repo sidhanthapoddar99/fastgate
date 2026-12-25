@@ -11,7 +11,7 @@
 use crate::select::compiled::Compiled;
 use crate::select::hand::{Reasons, hand_on, taken, takes};
 use crate::select::model::{Rung, SelectionKind};
-use crate::select::plan::{Changes, Outcome, Plan, Reason, UnverifiedInput, Why};
+use crate::select::plan::{Outcome, Plan, Reason, UnverifiedInput, Why};
 use crate::select::select::split_covered;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -255,20 +255,10 @@ fn check_triggers(
     triggers
 }
 
-/// Those of `paths` that lead to one of `names`, a target or a check unit, by the config alone.
-pub fn led_to<'a>(
-    compiled: &Compiled,
-    names: impl Iterator<Item = &'a str>,
-    paths: Vec<String>,
-) -> Result<BTreeSet<String>, Vec<Diagnostic>> {
-    let changes = Changes {
-        paths,
-        ..Changes::default()
-    };
-    let mut plan = crate::select::select::select(compiled, &changes)?;
+/// The targets and the check units that the paths of `plan` lead to, by the config alone.
+pub(super) fn led(compiled: &Compiled, mut plan: Plan) -> BTreeSet<String> {
     let triggers = check_triggers(compiled, &mut plan, Rung::Test, &BTreeMap::new());
-    let led = names.filter_map(|name| triggers.get(name)).flatten();
-    Ok(led.cloned().collect())
+    triggers.into_keys().collect()
 }
 
 /// Hands what led to each name on to the check units that follow it and to the target that runs it

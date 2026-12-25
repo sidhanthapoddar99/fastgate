@@ -271,6 +271,7 @@ Every error code, its exit code and its title:
   FG6046  1  a file changed between a run's recipes and its targets
   FG6047  3  a failure could not end an older pass
   FG6048  2  a recipe does not say which files it makes
+  FG6049  1  what a recipe did could not be written down
   FG7023  3  the servers of a pytest suite's workers do not fit in the run
   FG8001  3  the machine's free memory or CPU could not be read
   FG8002  3  the queue's files could not be read or written

@@ -106,3 +106,85 @@ fn an_audit_names_what_a_test_opens_beside_the_part_that_it_reads() {
     let names: Vec<_> = files.iter().map(|file| &file["path"]).collect();
     assert_eq!(names, ["made/second.txt"], "{report:#}");
 }
+
+/// A recipe can leave a link to a folder of the project. Its key holds where the link leads, and what
+/// the test opens behind it counts for the test itself.
+#[test]
+#[cfg(unix)]
+fn a_change_behind_a_link_that_a_recipe_made_brings_the_test_back() {
+    for (ignored, reads) in [
+        ("", ", reads: []"),
+        ("", ", reads: [made/**]"),
+        ("shared\n", ", reads: []"),
+        ("shared\n", ", reads: [made/**]"),
+    ] {
+        let check = format!(
+            "paths: [api/**]\ncustom:\n  \
+             t: {{ type: test, run: [sh, tools/test.sh], recipes: [view]{reads} }}\n"
+        );
+        let project = Project::new(&[
+            (".fastgate/fastgate.yaml", ""),
+            (
+                ".fastgate/recipes/view.yaml",
+                "run: [sh, tools/view.sh]\nreads: [data/view]\nwrites: [made/**]\n",
+            ),
+            (".fastgate/boundaries/api.yaml", &check),
+            ("api/code", "1"),
+            ("data/view", "1"),
+            ("shared/text", "1"),
+            (
+                "tools/view.sh",
+                "mkdir -p made\ncp data/view made/own\nln -sfn ../shared made/link\n",
+            ),
+            (
+                "tools/test.sh",
+                "cat made/link/text > /dev/null\necho ran >> NOTES/log\n",
+            ),
+            (".gitignore", &format!("made\n{ignored}")),
+        ]);
+        let gate = |what: &str, ran: usize| {
+            let (report, exit) = project.ask(&["gate", "--all"]);
+            let noted = project.noted().len();
+            let when = format!("{ignored:?} {reads}, {what}");
+            assert_eq!((exit, noted), (0, ran), "{when}: {report:#}");
+        };
+        gate("a first run", 1);
+        gate("nothing changed", 0);
+        project.write("shared/text", "2");
+        gate("the file behind the link is new", 1);
+    }
+}
+
+/// The files of the recipe are good, so the check behind it passes, and one warning says what is wrong.
+#[test]
+#[cfg(unix)]
+fn a_recipe_whose_record_is_too_large_says_so_once() {
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", ""),
+        (
+            ".fastgate/recipes/large.yaml",
+            "run: [sh, tools/large.sh]\nreads: [data/large]\nwrites: [made/**]\n",
+        ),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\ncustom:\n  \
+             t: { type: test, run: [sh, tools/test.sh], recipes: [large], reads: [] }\n",
+        ),
+        ("api/code", "1"),
+        ("data/large", "1"),
+        // 5,200 names of 3,400 letters.
+        (
+            "tools/large.sh",
+            "d=$(printf %0200d 0)\nfor n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do\n\
+             mkdir -p made/$d && cd made/$d\ndone\ntouch $(seq 5200)\n",
+        ),
+        ("tools/test.sh", "echo ran >> NOTES/log\n"),
+        (".gitignore", "made\n"),
+    ]);
+    let (report, exit) = project.ask(&["gate", "--all"]);
+    assert_eq!((exit, project.noted().len()), (0, 1), "{report:#}");
+    let told = report.to_string();
+    assert_eq!(told.matches("\"FG6049\"").count(), 1, "{report:#}");
+    let named = "the record of the recipe `large` could not be kept: it takes 17.";
+    assert!(told.contains(named), "{report:#}");
+}

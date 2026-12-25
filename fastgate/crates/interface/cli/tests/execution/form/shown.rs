@@ -48,7 +48,7 @@ fn left_out(path: &str, key: &str) -> bool {
         // The short form says it: `oxlint@1.30.0`.
         (Some("languages"), "version") => true,
         // The loader refuses it there, and says what to do instead.
-        (Some("recipes"), "background") | (Some("resources"), "root") => true,
+        (Some("recipes"), "background") => true,
         _ => false,
     }
 }

@@ -661,6 +661,7 @@ fn run_targets(
         Some(_) => Vec::new(),
         None => run.make_recipes(progress)?,
     };
+    diags.extend(super::recipes::unkept(&made));
     let (picked, filter) = (work.picked, work.filter);
     let warn = |d: Box<Diagnostic>| Diagnostic {
         severity: fastgate_diag::Severity::Warning,

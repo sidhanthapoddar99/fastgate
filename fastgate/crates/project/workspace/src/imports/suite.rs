@@ -28,17 +28,24 @@ impl Suite {
         }
     }
 
+    /// Whether [`Suite::inputs`] can give an answer for files with these names. A file that may
+    /// change what a test loads, such as a config of the tool, leaves none whatever its text is, so
+    /// nobody has to read a file to know that.
+    pub fn may_scan<'p>(self, mut paths: impl Iterator<Item = &'p String>) -> bool {
+        !paths.any(|path| self.custom(path))
+    }
+
     /// None means the normal whole-checkout key. A build output has no source to scan.
     pub fn inputs(self, sources: &Sources<'_>) -> Option<BTreeSet<String>> {
-        if sources.tests.is_empty() || !sources.links.is_empty() {
+        if sources.tests.is_empty()
+            || !sources.links.is_empty()
+            || !self.may_scan(sources.files.keys())
+        {
             return None;
         }
         let mut files = BTreeSet::new();
         let mut names = BTreeSet::new();
         for (path, bytes) in &sources.files {
-            if self.custom(path) {
-                return None;
-            }
             if self.reads(path) {
                 let text = std::str::from_utf8((*bytes)?).ok()?;
                 if !self.plain(sources, path, text) {

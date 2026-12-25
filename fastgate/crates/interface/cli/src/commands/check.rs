@@ -128,6 +128,8 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
     // It reads all code of a language. The gate asks for its check each time, so it goes without.
     diagnostics.extend(imports::warnings(&loaded, &tracked));
+    // It follows every command to its end. In a gate, each check that would start asks it itself.
+    diagnostics.extend(fastgate_run::verdict_cache::check_recipes(&loaded));
     diagnostics.extend(old_files::warning(&loaded));
     let (diagnostics, mut hints) = all_findings(&loaded, diagnostics, tree, &tracked);
     hints.extend(old_files::hint(&loaded));
@@ -222,7 +224,6 @@ pub(super) fn findings(
     diagnostics.extend(fastgate_run::verdict_cache::check_resource_inputs(loaded));
     diagnostics.extend(fastgate_run::session::check_programs(loaded));
     diagnostics.extend(fastgate_run::verdict_cache::check_scripts(loaded));
-    diagnostics.extend(fastgate_run::verdict_cache::check_recipes(loaded));
     reads_table(loaded, git_ok, tracked, &mut diagnostics);
     diagnostics.extend(same::warnings(loaded));
     diagnostics.extend(compiled::warnings(loaded));

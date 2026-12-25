@@ -8,7 +8,7 @@ use fastgate_diag::{Diagnostic, codes::config::IMPORT_OUTSIDE};
 use fastgate_workspace::boundary::Owners;
 use fastgate_workspace::config::{Loaded, RunKind, SuiteTool};
 use fastgate_workspace::imports::{Sources, Step, contents, js, python};
-use fastgate_workspace::select::led_to;
+use fastgate_workspace::select::Routes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -50,9 +50,10 @@ pub(super) fn warnings(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
     let Ok(owners) = Owners::new(&loaded.project) else {
         return Vec::new();
     };
+    let routes = Routes::new(&loaded.compiled);
+    let known = (tracked, &owners, &routes);
     let groups = groups(loaded).into_iter();
-    let found =
-        groups.flat_map(|(language, groups)| of(loaded, language, &groups, (tracked, &owners)));
+    let found = groups.flat_map(|(language, groups)| of(loaded, language, &groups, known));
     found.collect()
 }
 
@@ -76,12 +77,10 @@ fn of(
     loaded: &Loaded,
     language: Language,
     groups: &BTreeMap<&str, Vec<&str>>,
-    (tracked, owners): (&[String], &Owners),
+    (tracked, owners, routes): (&[String], &Owners, &Routes<'_>),
 ) -> Vec<Diagnostic> {
-    let tests: BTreeMap<&str, BTreeSet<String>> = groups
-        .keys()
-        .map(|boundary| (*boundary, tests(language, boundary, (tracked, owners))))
-        .collect();
+    let mut tests = tests(language, tracked, owners);
+    tests.retain(|boundary, _| groups.contains_key(boundary.as_str()));
     let Some(bytes) = contents(&loaded.root, tracked, language.reads()) else {
         let why = "the project has too much code to follow the imports of its tests, so \
                    nothing says whether a `uses` is missing";
@@ -101,9 +100,15 @@ fn of(
     };
     let mut told = Vec::new();
     for (boundary, names) in groups {
-        let counted = counted(loaded, names, tracked);
+        let Some(tests) = tests.get(*boundary) else {
+            continue;
+        };
+        // Code imports data and styles too, so this asks for each file, not only for code.
+        let runs = names.iter().flat_map(|name| loaded.config.run_as(name));
+        let runs = runs.collect();
+        let counts = |path: &str| routes.lead(path, &runs).is_ok_and(|leads| leads);
         let skips = |path: &str| loaded.project.fastignore.skips(Path::new(path), false);
-        let mut left = reach.outward(&tests[boundary], |path| counted.contains(path));
+        let mut left = reach.outward(tests, counts);
         left.retain(|step| !skips(&step.to));
         if language == Language::Python {
             left.retain(|step| python::is_found(&sources, step));
@@ -113,22 +118,19 @@ fn of(
     told
 }
 
-/// The test files of a boundary, by the names that the tools give them.
+/// The test files of each boundary, by the names that the tools give them.
 fn tests(
     language: Language,
-    boundary: &str,
-    (tracked, owners): (&[String], &Owners),
-) -> BTreeSet<String> {
-    let named = tracked.iter().filter(|path| language.is_test(path));
-    let own = named.filter(|path| owners.owners(path).iter().any(|name| name == boundary));
-    own.cloned().collect()
-}
-
-/// Those of `files` whose edit leads to one of the groups `names`. Code imports data and styles too,
-/// so all files are asked for, not only code.
-fn counted(loaded: &Loaded, names: &[&str], files: &[String]) -> BTreeSet<String> {
-    let names = names.iter().flat_map(|name| loaded.config.run_as(name));
-    led_to(&loaded.compiled, names, files.to_vec()).unwrap_or_default()
+    tracked: &[String],
+    owners: &Owners,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut found = BTreeMap::<String, BTreeSet<String>>::new();
+    for path in tracked.iter().filter(|path| language.is_test(path)) {
+        for boundary in owners.owners(path) {
+            found.entry(boundary).or_default().insert(path.clone());
+        }
+    }
+    found
 }
 
 /// One warning for each boundary that `left` leads to, and one for all files without a boundary.

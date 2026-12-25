@@ -6,7 +6,7 @@ use super::{
     AtomicBool, Batch, Driver, Failure, Ordering, WorkerEvent, fault, mpsc, output_fault, prepare,
     services, thread,
 };
-use crate::commands::recipes::{Due, Kitchen, shown};
+use crate::commands::recipes::{Due, Kitchen, shown, unkept};
 use crate::frame::events::seen::Seen;
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -220,6 +220,7 @@ impl Driver<'_, '_> {
 fn add(batch: &mut Batch, ran: &[StepReport]) {
     let reports = ran.iter().map(crate::runview::output::step);
     batch.steps.extend(reports);
+    batch.warnings.extend(unkept(ran));
 }
 
 #[cfg(test)]

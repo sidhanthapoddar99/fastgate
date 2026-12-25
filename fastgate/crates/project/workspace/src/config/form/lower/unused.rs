@@ -6,6 +6,7 @@ use super::groups::test_tool;
 use super::{Model, resource};
 use crate::config::build::duration;
 use crate::config::de::{Sourced, closest};
+use crate::config::form::keys::boundary::{Boundary, Switch};
 use crate::config::form::keys::language::Tool;
 use crate::config::form::keys::words::{Language, Text};
 use crate::config::form::typed::Form;
@@ -14,7 +15,12 @@ use std::collections::BTreeMap;
 
 pub(super) fn check(model: &mut Model<'_>) {
     limits(model);
+    let before = model.faults.len();
     names(model);
+    // A name that nobody has is fault enough.
+    if model.faults.len() == before {
+        nobody(model);
+    }
     tools(model);
 }
 
@@ -38,6 +44,46 @@ fn limits(model: &mut Model<'_>) {
     let bad = all.into_iter().flatten();
     let bad = bad.filter_map(|at| duration::fault(&at.value, &at.source, &at.key));
     model.faults.extend(bad);
+}
+
+/// Whether the boundary has groups of tests, or gets one by itself.
+fn tests(boundary: &Boundary) -> bool {
+    match boundary.test.as_ref().map(|test| &test.value) {
+        Some(Switch::Switch(on)) => *on && boundary.language.is_some(),
+        Some(Switch::Table(_)) => true,
+        None => boundary.language.is_some(),
+    }
+}
+
+/// Options at the top of a boundary that none of its checks can take.
+fn nobody(model: &mut Model<'_>) {
+    const TESTS: &str = "is for groups of tests here, and this boundary has none. Write it in the \
+                         `custom` that needs it";
+    let form = model.form;
+    for boundary in form.boundaries.values().map(|at| &at.value) {
+        let language = boundary.language.as_ref().map(|at| at.value);
+        if let Some(folder) = &boundary.target_dir
+            && language != Some(Language::Rust)
+        {
+            model.fault(folder, "only Rust has a `target-dir`");
+        }
+        if let Some(root) = &boundary.root
+            && language.is_none()
+        {
+            let why = "`root` says where the code of the boundary's `language` lies, and it has none. \
+                       Write `root` in the `custom` that starts there";
+            model.fault(root, why);
+        }
+        if tests(boundary) {
+            continue;
+        }
+        if let Some(first) = boundary.recipes.first() {
+            model.fault(first, format!("`recipes` {TESTS}"));
+        }
+        if let Some(first) = boundary.resources.first() {
+            model.fault(first, format!("`resources` {TESTS}"));
+        }
+    }
 }
 
 /// The recipes and services that a boundary names for its tests.
@@ -82,9 +128,23 @@ fn tools(model: &mut Model<'_>) {
     let (python, web) = (&languages.python.tools, &languages.typescript.tools);
     let script = &languages.javascript.tools;
     let rows: [(Language, [&Option<Sourced<Tool>>; 4]); 3] = [
-        (Language::Python, [&python.lint, &python.format, &python.typecheck, &python.test]),
-        (Language::TypeScript, [&web.lint, &web.format, &web.typecheck, &web.test]),
-        (Language::JavaScript, [&script.lint, &script.format, &None, &script.test]),
+        (
+            Language::Python,
+            [
+                &python.lint,
+                &python.format,
+                &python.typecheck,
+                &python.test,
+            ],
+        ),
+        (
+            Language::TypeScript,
+            [&web.lint, &web.format, &web.typecheck, &web.test],
+        ),
+        (
+            Language::JavaScript,
+            [&script.lint, &script.format, &None, &script.test],
+        ),
     ];
     for (language, [lint, format, types, test]) in rows {
         for (kind, tool) in Kind::ALL.into_iter().zip([lint, format, types]) {

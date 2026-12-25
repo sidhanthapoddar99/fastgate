@@ -278,7 +278,9 @@ fn checkout_id(root: &Path) -> String {
 /// written.
 fn write_ordinary(path: &Path, data: &[u8]) -> io::Result<()> {
     if data.len() > MAX_ENTRY {
-        return Err(io::ErrorKind::FileTooLarge.into());
+        let [has, most] = [data.len(), MAX_ENTRY].map(|n| fastgate_base::format::bytes(n as u64));
+        let why = format!("it takes {has}, and {most} is the most");
+        return Err(io::Error::new(io::ErrorKind::FileTooLarge, why));
     }
     maintenance::write_ordinary(path, &sealed::seal(data))
 }

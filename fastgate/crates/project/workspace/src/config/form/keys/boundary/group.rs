@@ -98,7 +98,7 @@ pub struct Group {
     /// How long one test may take. Normal: the boundary's.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub case_limit: Option<Text>,
-    /// Whether the tests may run side by side. Normal: the boundary's.
+    /// Whether the tests may run side by side. Normal: the boundary's, then `checks.parallel`.
     pub parallel: Option<Sourced<bool>>,
     /// Which earlier passes count: `true`, `whole` or `false`. Normal: the boundary's.
     pub reuse: Option<Sourced<Reuse>>,
@@ -212,8 +212,10 @@ pub struct Custom {
     /// and none for a command without `report` and `each`.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub case_limit: Option<Text>,
-    /// Whether it uses more than one thread, as many as `$FASTGATE_LEASE_THREADS` says. Normal:
-    /// `false`, unless the command names that variable.
+    /// Whether it uses more than one thread, as many as `$FASTGATE_LEASE_THREADS` says. With `each` it
+    /// runs for several files side by side, unless somebody says `false`. Without `each` it has one
+    /// thread, unless somebody says `true` or the command names that variable. Normal: the
+    /// boundary's.
     pub parallel: Option<Sourced<bool>>,
     /// `false`: it runs every time. Normal: the boundary's.
     pub reuse: Option<Sourced<Reuse>>,

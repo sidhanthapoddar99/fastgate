@@ -11,10 +11,10 @@ mod explain;
 mod groups;
 mod left_out;
 mod limits;
+mod names;
 mod order;
 mod own_names;
 mod passes;
-mod names;
 mod refusals;
 mod request;
 #[cfg(feature = "schema")]
@@ -22,6 +22,7 @@ mod schemas;
 mod services;
 #[cfg(feature = "schema")]
 mod show;
+mod top;
 mod typescript;
 mod untold;
 mod whose;
@@ -105,7 +106,10 @@ fn texts(faults: &[Diagnostic]) -> Vec<String> {
             format!("{}:{line}: ", at.file.display())
         });
         // The first fault also names the root, which says nothing about the fault.
-        let notes = fault.notes.iter().filter(|note| !note.starts_with("paths are relative"));
+        let notes = fault
+            .notes
+            .iter()
+            .filter(|note| !note.starts_with("paths are relative"));
         let notes: String = notes.map(|note| format!("; {note}")).collect();
         format!("{at}{}{notes}", fault.cause)
     };

@@ -14,6 +14,7 @@ pub mod matcher;
 pub mod model;
 pub mod plan;
 pub mod reach;
+mod routes;
 pub mod rung;
 // Keep the selection algorithm module available at its existing public path.
 #[allow(clippy::module_inception)]
@@ -30,6 +31,7 @@ pub use plan::{
     Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Unseen,
     UnverifiedInput, Why,
 };
-pub use rung::{among, for_rung, for_rung_with_inputs_and_configs, led_to, with_unseen};
+pub use routes::Routes;
+pub use rung::{among, for_rung, for_rung_with_inputs_and_configs, with_unseen};
 pub use select::{covered, deciding_rules, every_automatic, explain, full, select, trace};
 pub use tree::check_tree;

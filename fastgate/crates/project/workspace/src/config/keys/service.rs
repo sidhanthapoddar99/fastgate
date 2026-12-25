@@ -55,9 +55,6 @@ pub struct ServiceDef {
     /// Files that its commands write into the project, so only this checkout can use it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub writes: Vec<Sourced<String>>,
-    /// The folder where its commands start, from the project's main folder.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub root: Option<Sourced<String>>,
     /// The variables of the shell that its commands see too. Their values count.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keep: Vec<String>,

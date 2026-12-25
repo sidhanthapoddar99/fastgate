@@ -390,6 +390,19 @@ The warning never changes the exit code.",
     next: Some("fastgate check"),
 };
 
+pub const RECIPE_UNKEPT: Code = Code {
+    id: "FG6049",
+    exit: ExitClass::Failed,
+    title: "what a recipe did could not be written down",
+    explain: "After a recipe has run, fastgate writes down which files it read and made, with a line for \
+each. This time that failed, and the message says why. The recipe's files are good, and the checks \
+used them. But without the record nobody can tell later whether a changed file is one that the recipe \
+reads, so it may run again for nothing. When the record is too large, the recipe reads or makes very \
+many files: name fewer in its `reads` and `writes`, or leave some out with a `!` line. Any other \
+reason comes from the disk that holds fastgate's home. The warning never changes the exit code.",
+    next: Some("fastgate home status"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -426,4 +439,5 @@ pub const ALL: &[&Code] = &[
     &MAY_NOT_FIT,
     &PASS_NOT_WITHDRAWN,
     &MAKES_NOTHING,
+    &RECIPE_UNKEPT,
 ];

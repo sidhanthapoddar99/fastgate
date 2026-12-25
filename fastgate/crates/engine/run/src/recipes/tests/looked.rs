@@ -45,7 +45,7 @@ fn rested() -> Project {
     assert_eq!(project.make(), NONE);
     project.with(None, |blocks| {
         for name in ["gen", "behind", "tool"] {
-            blocks.keep(name, Record::default(), &Moment::default());
+            let _ = blocks.keep(name, Record::default(), &Moment::default());
         }
     });
     project
