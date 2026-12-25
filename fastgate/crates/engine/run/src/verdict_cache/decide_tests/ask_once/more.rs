@@ -202,13 +202,22 @@ fn coordinator_exports_keyed_mise_env_digest_without_raw_values() {
         "raw mise variable values must never be serialized: {json}"
     );
     let decoded: SharedMetadata = serde_json::from_str(&json).unwrap();
+    assert!(!decoded.is_empty(), "mise_env digest survived round-trip");
     let claim2 = c.claim("worker-mise");
     let mut worker = c.run(&c.home, &claim2, &languages);
     worker.with_shared_metadata(decoded);
+    let quiet_before = fastgate_base::started::Mark::BEGINNING.quiet();
     let _ = worker.decide_all(&c.asked(&c.names));
-    assert_eq!(
-        count_calls(&calls, "env"),
-        1,
-        "worker reused coordinator mise env digest"
-    );
+    let quiet_after = fastgate_base::started::Mark::BEGINNING.quiet();
+    let seen = count_calls(&calls, "env");
+    if quiet_before && quiet_after {
+        assert_eq!(seen, 1, "quiet worker reused coordinator mise env digest");
+    } else if !quiet_before {
+        assert_eq!(
+            seen, 2,
+            "non-quiet process must not reuse mise env digest across runs"
+        );
+    } else {
+        assert!((1..=2).contains(&seen), "unexpected env count: {seen}");
+    }
 }

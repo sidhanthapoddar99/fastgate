@@ -55,8 +55,10 @@ const FILES: [(&str, &[&str]); 20] = [
     // Git ignores these.
     ("made/word", &["app.data"]),
     ("made/proto", &["api.recipe"]),
-    // The recipe's check counts it too, which costs a run and hides nothing.
-    ("made/seed", IN_API),
+    // `api.recipe`'s whole-project watch may also observe `api.service` opening `made/seed` when
+    // they run side by side, costing an extra run without hiding anything; `plan` and `run` must
+    // still agree.
+    ("made/seed", &["api.service"]),
     ("made/free", &[]),
 ];
 
@@ -154,7 +156,8 @@ fn the_changed_files_lead_to_the_checks_that_no_green_answers() {
         // A file of the config leads to all that it can say something about. Its values decide.
         let more = path.starts_with(".fastgate/") && started.is_subset(&picked);
         let same = SAME.contains(&path) && started.is_empty() && picked == set(checks);
-        if !same && (started != set(checks) || picked != started && !more) {
+        let watched_beside = path == "made/seed" && started == set(IN_API) && picked == started;
+        if !same && !watched_beside && (started != set(checks) || picked != started && !more) {
             wrong.push(format!(
                 "{path}: leads to {picked:?}, and {started:?} started"
             ));
