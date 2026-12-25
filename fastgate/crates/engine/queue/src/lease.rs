@@ -27,6 +27,8 @@ pub struct Lease {
     record: model::Lease,
     /// The verified slice ceiling. The durable grant includes any external services too.
     runner_memory: std::sync::atomic::AtomicU64,
+    /// Bytes of the grant split off outside the runner's slice for independently capped services.
+    external_memory: u64,
     raises: std::sync::Mutex<growth::Raises>,
     /// The question for a higher limit that systemd still owes an answer to.
     raising: std::sync::Mutex<crate::scope::Raising>,
@@ -129,6 +131,7 @@ impl Lease {
             launcher: queue.launcher.clone(),
             slice: None,
             runner_memory: record.grant.memory.into(),
+            external_memory: 0,
             raises: Default::default(),
             raising: Default::default(),
             record,
@@ -526,6 +529,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     let funded = record.width_limit(runner_memory);
     launch.apply_width(&mut record)?;
     record.grant.threads = record.grant.threads.min(funded);
+    let external_memory = launch.external_memory.map_or(0, std::num::NonZeroU64::get);
     if launch.external_memory.is_some() {
         verify_capture_scope(launch, &record)?;
     }
@@ -534,6 +538,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         launcher: queue.launcher.clone(),
         slice: None,
         runner_memory: runner_memory.into(),
+        external_memory,
         raises: Default::default(),
         raising: Default::default(),
         record,

@@ -87,7 +87,8 @@ impl CapacityEvents {
                 settle(left)?.clamp(left, had)
             };
             let next = Raises { loan, ..*raises };
-            let promise = next.promise(own);
+            let ext = lease.external_memory();
+            let promise = next.promise(own).map(|r| r.saturating_add(ext));
             if record.promised_memory != promise {
                 record.promised_memory = promise;
                 lease.store.write_launch(admission, lease.run(), record)?;

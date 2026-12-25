@@ -63,22 +63,24 @@ impl CapacityEvents {
         record: &mut LaunchRecord,
         (width, raises): (u32, &mut Raises),
     ) -> Result<()> {
+        let ext = lease.external_memory();
         let held = lease.runner_memory();
         let arrived = raises.awaited.filter(|memory| record.allows(*memory));
         let own = arrived.unwrap_or(held);
+        let own_total = own.saturating_add(ext);
         let mut next = *raises;
         let mut now = record.clone();
         let charge = (lease.expansion(width), now.remaining_threads);
-        now.set_width(charge, (lease.threads(), own), None);
-        if arrived.is_some() {
+        now.set_width(charge, (lease.threads(), own_total), None);
+        if let Some(arrived) = arrived {
             next.awaited = None;
             // What the run gets of its own it owes no more.
             next.loan = next.loan.saturating_sub(own.saturating_sub(held));
-            now.expanded_memory = arrived;
+            now.expanded_memory = Some(arrived.saturating_add(ext));
             // Only now may the run use the width that it was promised with this memory.
             now.width_since_ms = Some(crate::clock::boot_ms());
         }
-        now.promised_memory = next.promise(own);
+        now.promised_memory = next.promise(own).map(|r| r.saturating_add(ext));
         if now != *record {
             lease.store.write_launch(admission, lease.run(), &now)?;
             *record = now;
@@ -128,9 +130,9 @@ impl Lease {
 }
 
 impl LaunchRecord {
-    /// Whether the run has a slice of its own, with a limit for its runner alone.
+    /// Whether the run has a slice of its own whose runner limit may be raised.
     pub(in crate::lease) fn raises(&self) -> bool {
-        self.slice_dir.is_some() && self.external_memory.is_none()
+        self.slice_dir.is_some()
     }
 
     /// The run's slice, once it is shown to be the one this record made, for as long as it is pinned.

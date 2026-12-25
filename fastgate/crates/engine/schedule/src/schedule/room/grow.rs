@@ -178,10 +178,15 @@ pub fn live_growth(
     (own, used): (&Live, u64),
     bounds: &[Bound],
     ceiling: u32,
+    external: u64,
 ) -> (u32, u64) {
     let (current, held) = (own.charged_threads(), own.lease.grant.memory);
     let width = live_width(machine, leases, own, ceiling);
-    let funded = |memory| width.min(own.lease.width_limit(memory)).max(current);
+    let funded = |memory: u64| {
+        width
+            .min(own.lease.width_limit(memory.saturating_sub(external)))
+            .max(current)
+    };
     let Some((waiter, growth)) = starting_now(own, bounds) else {
         return (funded(held), held);
     };
@@ -192,6 +197,7 @@ pub fn live_growth(
     let next = funded(memory);
     let needed = growth
         .base
+        .max(external)
         .saturating_add(growth.per_thread.saturating_mul(next.into()));
     (next, memory.min(needed.max(growth.wanted)).max(held))
 }
