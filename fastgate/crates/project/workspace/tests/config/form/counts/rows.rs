@@ -303,7 +303,7 @@ fn wide() -> Vec<Row> {
         ("Service", "rust", "ready", json!(["ask"]), COUNTS),
         ("Service", "rust", "refresh", json!(["copy"]), COUNTS),
         ("Service", "rust", "reads", json!(["notes"]), COUNTS),
-        ("Service", "rust", "writes", json!(["made"]), COUNTS),
+        ("Service", "rust", "writes", json!(["stored"]), COUNTS),
         ("Service", "rust", "at-once", json!(2), COUNTS),
         ("RefreshSteps", "rust", "run", json!([["copy"]]), COUNTS),
         ("RefreshSteps", "rust", "several", json!(true), COUNTS),

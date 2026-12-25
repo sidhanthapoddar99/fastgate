@@ -73,6 +73,16 @@ pub(super) fn count_calls(log: &Path, subcommand: &str) -> usize {
         .count()
 }
 
+/// The host's `PATH` without its own mise, which would be asked beside the fake one and knows
+/// nothing of the test's folders.
+fn host_without_mise() -> String {
+    let host = crate::verdict_cache::test_path::host();
+    let folders = std::env::split_paths(&host)
+        .filter(|folder| !folder.join("mise").exists() && !folder.ends_with("mise/shims"));
+    let kept = std::env::join_paths(folders).unwrap();
+    kept.into_string().unwrap()
+}
+
 pub(super) fn mise_checkout_with_root(
     root_mise: &str,
     folders: &[&str],
@@ -109,11 +119,7 @@ pub(super) fn mise_checkout_with_root(
         project: ProjectId::from_git_common_dir(&loaded.root.join(".git")),
         env: BTreeMap::from([(
             "PATH".to_owned(),
-            format!(
-                "{}:{}",
-                shims.display(),
-                crate::verdict_cache::test_path::host()
-            ),
+            format!("{}:{}", shims.display(), host_without_mise()),
         )]),
         loaded,
         dir,
@@ -144,7 +150,10 @@ fn many_folders_under_one_mise_file_ask_mise_once() {
         decided.snapshots.len(),
         folders.len(),
         "{:?}",
-        run.decisions.keys().collect::<Vec<_>>()
+        run.decisions
+            .values()
+            .map(|(_, note)| &note.why)
+            .collect::<Vec<_>>()
     );
     assert_eq!(count_calls(&calls, "bin-paths"), 1, "bin-paths asked once");
     assert_eq!(count_calls(&calls, "config"), 1, "config ls asked once");
