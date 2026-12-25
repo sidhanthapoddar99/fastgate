@@ -70,6 +70,7 @@ impl Checkout {
         let derived = Derived {
             folders: &folders,
             files: &files,
+            named: &[],
         };
         let mut request = request_for_project(&self.project, &self.root, &[]);
         request.over = Sees::Folders;
@@ -248,7 +249,7 @@ fn a_folder_outside_the_checkout_is_refused() {
     let folders = [outside.path().to_owned()];
     let derived = Derived {
         folders: &folders,
-        files: &[],
+        ..Derived::default()
     };
     let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
     let refused = keyed(&request, &derived);
@@ -392,8 +393,8 @@ fn hints_are_written_once_and_read_by_the_next_run() {
     let collect = || {
         let request = request_for_project(&fixture.main.project, root, &[]);
         let derived = Derived {
-            folders: &[],
             files: &files,
+            ..Derived::default()
         };
         verdict(&request, &derived).unwrap()
     };

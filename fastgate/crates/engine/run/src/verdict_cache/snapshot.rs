@@ -508,13 +508,13 @@ impl Reader<'_> {
             &mut beside,
         )?;
         let (behind, hidden) = self.behind_services(&run.resources, listing)?;
-        files.extend(behind.scripts.iter().cloned());
         if let Some(branch) = behind.git() {
             let state = fastgate_base::hex::encode(listing.git_state(branch)?);
             facts.push(("git behind its services".to_owned(), state));
         }
-        let named = Named::of(listing.files().root(), loaded, (target, run));
-        files.extend(named.files(&**listing.files()));
+        let mut named =
+            Named::of(listing.files().root(), loaded, (target, run)).files(&**listing.files());
+        named.extend(behind.scripts.iter().cloned());
         let made = (loaded, self.recipes);
         super::recipes::append(target, made, &mut facts, &mut beside)?;
         let beside_it = super::behind::beside(loaded, run, &steps);
@@ -610,6 +610,7 @@ impl Reader<'_> {
         let derived = Derived {
             folders: &folders,
             files: &files,
+            named: &named,
         };
         let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         if inspect {

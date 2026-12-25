@@ -98,10 +98,12 @@ impl Blocks<'_> {
         let filled = self.filled(block)?;
         let settings = self.settings(block)?;
         let same = prior.filter(|prior| prior.settings == settings);
-        let (mut stamps, code) = self.found((block, &filled), same, moment)?;
+        let (mut stamps, mut code) = self.found((block, &filled), same, moment)?;
         for path in self.counted((block, &filled), &code, moment.names(self.root)?)? {
             stamps.take(path, InputKind::Content)?;
         }
+        let known = same.and_then(|prior| prior.code.as_ref());
+        self.include(block, (&mut code, known), &mut stamps)?;
         for program in self.called(block, &filled, &code) {
             stamps.take(program, InputKind::Executable)?;
         }
@@ -218,7 +220,19 @@ impl<'a> Stamps<'a> {
         holds
     }
 
-    fn take(&mut self, path: PathBuf, kind: InputKind) -> Result<(), String> {
+    /// Whether the file at `path` is as the record before has it.
+    pub(super) fn unmoved(&self, path: &Path) -> bool {
+        let at = (
+            path.strip_prefix(self.root).unwrap_or(path),
+            InputKind::Content,
+        );
+        let now = self.all.get(&(at.0.to_owned(), at.1));
+        let before = self.prior.get(&at);
+        now.zip(before)
+            .is_some_and(|(now, before)| now.digest() == before.digest())
+    }
+
+    pub(super) fn take(&mut self, path: PathBuf, kind: InputKind) -> Result<(), String> {
         let name = path.strip_prefix(self.root).unwrap_or(&path).to_owned();
         if self.all.contains_key(&(name.clone(), kind)) {
             return Ok(());

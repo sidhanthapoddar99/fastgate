@@ -110,6 +110,9 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     if target.as_ref().is_some_and(|target| target.cache.is_some()) {
         warnings.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
     }
+    if run.is_none() {
+        warnings.extend(fastgate_run::verdict_cache::hidden_by(&loaded, name));
+    }
     Ok(Outcome::new()
         .text(text)
         .field("target", name)
