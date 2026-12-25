@@ -462,7 +462,13 @@ impl Run<'_> {
             !config.has_prerequisites_with_above(name, above) && !claims.compiled.is_empty();
         let source = |path: &Path| match alone {
             true => claims.compiled.contains(path),
-            false => claims.holds(path),
+            false => {
+                claims.holds(path)
+                    || prereq_scripts.contains(path)
+                    || reads_declared
+                        .as_ref()
+                        .is_some_and(|declared| declared(path))
+            }
         };
         let program = |path: &Path| cargo_left(path) && cargo_sources(path, source) == Some(false);
         let mut sorting = Sorting {
