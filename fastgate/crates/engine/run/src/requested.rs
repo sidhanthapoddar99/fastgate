@@ -1,13 +1,22 @@
 //! Values that no other run on this computer has at the same time, for services, recipes and groups
 //! of tests that ask for them.
+mod launch;
+
+use fastgate_base::sync::lock;
 use fastgate_workspace::config::keys::recipe::Requested;
-use std::collections::BTreeMap;
+pub(crate) use launch::{Given, Requests};
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// What is asked for, by the variable that gets it.
 pub(crate) type Asked = BTreeMap<String, Requested>;
+
+/// The ports that this process gave out. A program takes its port some time after it got it, and
+/// until then the computer would give the port to the next one that asks.
+static LENT: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// One value for each of `asked`. The folders go into `folder`.
 pub(crate) fn values(asked: &Asked, folder: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -16,11 +25,13 @@ pub(crate) fn values(asked: &Asked, folder: &Path) -> Result<BTreeMap<String, St
     let mut given = BTreeMap::new();
     for (name, kind) in asked {
         let value = match kind {
-            Requested::Port => {
+            Requested::Port => loop {
                 let (at, port) = port()?;
                 held.push(at);
-                port
-            }
+                if lock(&LENT).insert(port.clone()) {
+                    break port;
+                }
+            },
             Requested::Name => draw(*kind, folder)?,
             Requested::Folder => {
                 let own = format!("folder-{}", fastgate_base::RunId::generate().as_str());
@@ -32,14 +43,17 @@ pub(crate) fn values(asked: &Asked, folder: &Path) -> Result<BTreeMap<String, St
     Ok(given)
 }
 
-/// Deletes the folders that were given out. Ports and names end with their users.
+/// Deletes the folders that were given out, and lets others have the ports.
 pub(crate) fn give_back(asked: &Asked, given: &BTreeMap<String, String>) {
-    let folders = asked
-        .iter()
-        .filter(|(_, kind)| **kind == Requested::Folder)
-        .filter_map(|(name, _)| given.get(name));
-    for path in folders {
-        let _ = std::fs::remove_dir_all(path);
+    for (name, kind) in asked {
+        let Some(value) = given.get(name) else {
+            continue;
+        };
+        match kind {
+            Requested::Port => drop(lock(&LENT).remove(value)),
+            Requested::Name => {}
+            Requested::Folder => drop(std::fs::remove_dir_all(value)),
+        }
     }
 }
 

@@ -125,6 +125,10 @@ definitions! {
     /// Only a gate with nothing else to run reuses its green result, for up to 24 hours.
     #[serde(default)]
     pub cache_inputs: CacheInputs,
+    /// Which earlier passes it may reuse, where that is not what `cache.reuse` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub reuse: Option<Sourced<super::reuse::Reuse>>,
     /// Whether a pass made in one checkout serves the others of the repository. Set `false` when
     /// the checkout's own path can change the result. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -220,6 +224,14 @@ definitions! {
         "type": "string", "minLength": 3, "pattern": r"^([_\p{Alphabetic}][_\p{Alphabetic}\p{N}]*::)+$"
     })))]
     pub case_prefixes: Option<Sourced<Vec<String>>>,
+    /// For a Rust runner: parts of names. A test that holds one runs, beside `case-prefixes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub only: Vec<Sourced<String>>,
+    /// For a Rust runner: modules and parts of names whose tests do not run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub except: Vec<Sourced<String>>,
     /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_ignored: Option<RunIgnored>,
@@ -351,6 +363,10 @@ definitions! {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub resource_env: BTreeMap<String, Sourced<String>>,
+    /// What each program that it starts gets for its own, by the variable that gets it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub request: BTreeMap<String, Sourced<super::recipe::Requested>>,
     /// Which runs include this target.
     #[serde(default)]
     pub selection: Selection,

@@ -63,6 +63,8 @@ pub(super) struct Reach {
     pub(super) needs_checkout: bool,
     /// Every source the scan read must still count after the boundary is applied.
     pub(super) sources: BTreeSet<PathBuf>,
+    /// What the commands and the sources call, by the name they use.
+    pub(super) programs: BTreeSet<String>,
     pub(super) declarations: BTreeSet<(String, String)>,
     pub(super) data_files: BTreeSet<PathBuf>,
     /// The scripts that the words of each command name and that Git does not list, by the place
@@ -147,6 +149,9 @@ struct Line {
     task: Option<String>,
     /// The words run whenever the target does, as a script may hold some that never do.
     certain: bool,
+    /// The file that holds it was started or sourced, and not only named in a text that nobody
+    /// could read as a command.
+    started: bool,
 }
 
 impl Line {
@@ -216,6 +221,20 @@ pub(super) fn reach<'a, 'e: 'a>(
     Ok(reader.found)
 }
 
+/// As [`reach`] for commands that run before a check. They make or start something, so one of them
+/// may well ask a program that has a state of its own.
+pub(super) fn followed<'a, 'e: 'a>(
+    sources: &'a Sources,
+    files: &'a Files,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
+) -> Reach {
+    let allowed = Allowed {
+        containers: true,
+        everything: true,
+    };
+    walk(sources, files, allowed, commands).found
+}
+
 fn walk<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a Files,
@@ -258,9 +277,13 @@ fn walk<'a, 'e: 'a>(
             from: None,
             task: None,
             certain: true,
+            started: true,
         });
     }
     while let Some(line) = reader.queue.pop() {
+        if line.origin == Origin::Call && line.started {
+            reader.found.programs.extend(line.words.first().cloned());
+        }
         reader.judge(&line);
         reader.follow(&line);
         reader.found.saw(line.entry, line.words);

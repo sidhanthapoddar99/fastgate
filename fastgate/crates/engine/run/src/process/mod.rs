@@ -103,6 +103,8 @@ pub struct Launcher {
     // Private to the borrower. Hooks and recovery see only the base launch environment.
     exports: BTreeMap<String, String>,
     connections: Option<Arc<Copy>>,
+    /// What each launch gets for its own.
+    requests: Option<Arc<crate::requested::Requests>>,
     loss: Vec<Arc<AtomicBool>>,
     pub(crate) resource_deadline: Option<Instant>,
     /// What the target's children did, by kind of work, shared with its CPU sampler.
@@ -272,6 +274,7 @@ impl Launcher {
             charges: Mutex::new(Charges::new()),
             exports: BTreeMap::new(),
             connections: None,
+            requests: None,
             loss: Vec::new(),
             resource_deadline: None,
             work: Arc::default(),
@@ -315,6 +318,12 @@ impl Launcher {
         } else {
             (exports, None)
         }
+    }
+
+    /// Each launch gets values of its own for what `run` asks for.
+    pub(crate) fn asking(mut self, run: &fastgate_workspace::config::Run, root: &Path) -> Self {
+        self.requests = crate::requested::Requests::of(run, root).map(Arc::new);
+        self
     }
 
     fn redactor(&self) -> Arc<Redactor> {
@@ -559,7 +568,7 @@ impl Launcher {
         // Marked before the start: a start can fail after its process began, so the freeze checks
         // the home rather than trusting that nothing ran.
         self.launched.store(true, Ordering::Relaxed);
-        let (args, producer) = self.start_producer(argv, binding, deadline)?;
+        let (args, producer, _given) = self.start_producer(argv, binding, deadline)?;
         let pid = producer.id();
         let mut holder = None;
         let mut kill = || {
@@ -662,20 +671,26 @@ impl Launcher {
         argv: &[String],
         binding: Binding<'_>,
         deadline: Option<Instant>,
-    ) -> fastgate_diag::Result<(ChildArgs, Producer)> {
+    ) -> fastgate_diag::Result<(ChildArgs, Producer, Option<crate::requested::Given<'_>>)> {
         let (low, opening) = match binding {
             Binding::Build(_, opening) => (true, opening),
             Binding::Tool | Binding::Test(..) => (false, None),
         };
+        let given = match binding {
+            Binding::Test(extra_env, copy) => self.given(extra_env, copy)?,
+            Binding::Tool | Binding::Build(..) => None,
+        };
+        let filled = given.as_ref().map(|given| given.words(argv));
+        let argv = filled.as_deref().unwrap_or(argv);
         let (env, removed) = match binding {
             Binding::Tool => (self.child_env(&[]), self.removed_env.clone()),
-            Binding::Test(extra_env, copy) => self.bound_env(extra_env, copy),
+            Binding::Test(extra_env, copy) => self.bound_env(extra_env, copy, given.as_ref()),
             Binding::Build(extra_env, opening) => self.build_env(extra_env, opening),
         };
         let words = opening.map_or(&[][..], |opening| &opening.words[..]);
         let args = self.command_line((words, argv), env, &removed, low)?;
         match self.spawn(&args, deadline) {
-            Ok(producer) => Ok((args, producer)),
+            Ok(producer) => Ok((args, producer, given)),
             Err(error) => {
                 lock(&self.charges).retired(None, false);
                 Err(error)
@@ -979,7 +994,7 @@ fn a_launcher_hides_the_secrets_of_the_run_of_its_environment_and_of_what_it_bor
     );
     let mut copy = Copy::none(&launcher.launch_env());
     copy.set = vars("DATABASE_URL", "copy-secret");
-    launcher.bound_env(&[], Some(&copy));
+    launcher.bound_env(&[], Some(&copy), None);
     let shown = launcher.redact("run-secret own-secret lent-secret copy-secret plain");
     assert_eq!(shown, "[redacted] [redacted] [redacted] [redacted] plain");
 }
@@ -1002,13 +1017,13 @@ fn database_hooks_and_registration_do_not_inherit_resource_exports() {
     .borrowing(env, Instant::now(), Vec::new());
     assert!(
         launcher
-            .bound_env(&[], None)
+            .bound_env(&[], None, None)
             .0
             .contains(&("PRIVATE_FILE".into(), "one-use".into()))
     );
     let mut broker = Copy::none(&launcher.launch_env());
     broker.set.insert("DATABASE_URL".into(), "broker".into());
-    let (child, _) = launcher.bound_env(&[], Some(&broker));
+    let (child, _) = launcher.bound_env(&[], Some(&broker), None);
     assert!(child.contains(&("PRIVATE_FILE".into(), "one-use".into())));
     assert!(child.contains(&("DATABASE_URL".into(), "broker".into())));
     let hooks = launcher.launch_env();

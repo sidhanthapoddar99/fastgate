@@ -2,6 +2,7 @@
 
 mod checks;
 mod custom;
+mod env;
 mod groups;
 mod lane;
 mod out;
@@ -20,7 +21,7 @@ use crate::config::tree::Node;
 use fastgate_diag::{Diagnostic, codes};
 use lane::Lane;
 use out::{Out, Place};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The model of a project. The blocks and the services have types of their own, so they stand
 /// beside the tree.
@@ -28,7 +29,12 @@ pub(crate) struct Lowered {
     pub(crate) tree: Node,
     pub(crate) recipes: BTreeMap<String, Sourced<BlockDef>>,
     pub(crate) resources: BTreeMap<String, Sourced<ResourceDef>>,
+    pub(crate) names: Names,
 }
+
+/// The checks behind each name of a boundary's own lint, format and type check, such as
+/// `lint.main` behind `api.lint` when several boundaries share it.
+pub(crate) type Names = BTreeMap<String, BTreeSet<String>>;
 
 /// The model of `form`, whose files merged into `merged`. Every fault goes into `faults`, and then
 /// the model holds what could be made.
@@ -51,6 +57,7 @@ pub(crate) fn lower(
         out: Out::at(&top),
         uses: BTreeMap::new(),
         waived: BTreeMap::new(),
+        names: Names::new(),
         faults: std::mem::take(faults),
     };
     project::lower(&mut model.out, form, merged);
@@ -79,6 +86,7 @@ struct Model<'a> {
     uses: BTreeMap<String, Vec<Sourced<ResourceUse>>>,
     /// The files that lint and type check leave out on purpose, by the kind of check.
     waived: BTreeMap<&'static str, Texts>,
+    names: Names,
     faults: Vec<Diagnostic>,
 }
 
@@ -131,6 +139,7 @@ impl Model<'_> {
             tree: self.out.node,
             recipes: with_wrap(self.blocks, self.form),
             resources: services.defs,
+            names: self.names,
         }
     }
 }

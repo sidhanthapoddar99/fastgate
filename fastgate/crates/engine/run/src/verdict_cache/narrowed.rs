@@ -155,10 +155,13 @@ impl Run<'_> {
         let filtered = self.filters.on(target).is_some();
         let narrowed = filtered || self.scoped.contains_key(target);
         let (mut refused, mut own) = (None, None);
+        let own_reuse = self.loaded.project.target.get(target);
+        let own_reuse = own_reuse.and_then(|at| at.value.reuse.as_ref());
+        let reuse = own_reuse.map_or(self.loaded.config.reuse, |at| at.value);
         let whole = keys.whole.iter().map(|builds| (builds, true));
         for (builds, whole) in whole.chain([(&keys.own, false)]) {
-            if !whole && narrowed && self.loaded.config.reuse == Reuse::Whole {
-                return Err("`[cache] reuse` is \"whole\", so no part keeps a pass".into());
+            if !whole && narrowed && reuse == Reuse::Whole {
+                return Err("`reuse` is `whole`, so no part keeps a pass".into());
             }
             for (key, grouped) in builds.each().zip([false, true]) {
                 let stands = keys.stands(grouped);

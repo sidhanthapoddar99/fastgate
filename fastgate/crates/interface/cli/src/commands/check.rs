@@ -172,6 +172,7 @@ pub(super) fn findings(
     }
     diagnostics.extend(fastgate_run::verdict_cache::check_data_names(loaded));
     diagnostics.extend(fastgate_run::verdict_cache::check_resource_inputs(loaded));
+    diagnostics.extend(fastgate_run::verdict_cache::check_scripts(loaded));
     reads_table(loaded, git_ok, tracked, &mut diagnostics);
     diagnostics.extend(same::warnings(loaded));
     diagnostics.extend(compiled::warnings(loaded));

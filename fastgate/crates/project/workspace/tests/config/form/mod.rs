@@ -5,6 +5,8 @@ mod order;
 mod checks;
 mod groups;
 mod passes;
+mod names;
+mod request;
 
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Loaded, load};

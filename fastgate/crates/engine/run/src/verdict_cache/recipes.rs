@@ -45,6 +45,11 @@ pub(super) fn append(
     beside: &mut Beside,
 ) -> Result<(), Unkeyable> {
     let recipes = &loaded.config.recipes;
+    let mut behind = recipes.needed([target]).into_iter();
+    if let Some(name) = behind.find(|name| recipes.blocks[*name].makes_unknown()) {
+        let why = format!("the recipe `{name}` has no `writes`, so nobody can tell what it made");
+        return Err(Unkeyable::new(why));
+    }
     let own = loaded.compiled.model().targets.get(target);
     let reads = own.map_or(&[][..], |target| &target.reads);
     for name in recipes.of(target) {

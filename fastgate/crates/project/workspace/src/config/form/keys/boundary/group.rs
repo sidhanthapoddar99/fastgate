@@ -68,7 +68,9 @@ pub struct Group {
     #[serde(default)]
     pub writes: Texts,
     /// What must be different in each run, by the variable that gets it: `port`, `name` or
-    /// `folder`. Each program that fastgate starts gets its own. Normal: none.
+    /// `folder`. Each program that fastgate starts gets its own, so each Rust test does, and all
+    /// tests of one pytest or Vitest process share theirs. The doctests of a group share one set
+    /// too, so two of them that take the port would meet. Normal: none.
     #[serde(default)]
     pub request: Request,
     /// Variables of the tests. `{NAME}` takes a value of `args`, `request` or an exported name of a
@@ -88,8 +90,7 @@ pub struct Group {
 
     /// The folder where the tests start. Normal: the folder of the package.
     pub root: Option<Text>,
-    /// Words that go before the test program. Normal: the boundary's.
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    /// Words that go before the test program. `[]` is none. Normal: the boundary's.
     pub wrap: Option<Sourced<Vec<String>>>,
     /// How long the whole group may take. Normal: the boundary's.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
@@ -202,8 +203,7 @@ pub struct Custom {
     /// The folder where the command starts. `reads` and `writes` start at the main folder all the
     /// same. Normal: the project's main folder.
     pub root: Option<Text>,
-    /// Words that go before the command. Normal: the boundary's.
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    /// Words that go before the command. `[]` is none. Normal: the boundary's.
     pub wrap: Option<Sourced<Vec<String>>>,
     /// How long it may take. Normal: the boundary's.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]

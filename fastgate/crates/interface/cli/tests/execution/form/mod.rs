@@ -2,10 +2,23 @@
 //! run.
 
 mod after;
+mod names;
+mod request;
+mod wrong_green;
+mod reuse;
 
 use crate::common::{Sample, commit, document};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+/// The manifest of a Rust package that is its own workspace.
+fn package(name: &str) -> String {
+    format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n[workspace]\n")
+}
+
+fn lock(name: &str) -> String {
+    format!("version = 4\n\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n")
+}
 
 /// A project of these files. `NOTES` in one of them is a folder that no pass counts.
 struct Project {

@@ -172,6 +172,7 @@ fn rust(packages: &[&str]) -> Run {
         database: None,
         resources: Vec::new(),
         resource_env: Default::default(),
+        requests: Default::default(),
         connections_per_case: None,
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
@@ -189,6 +190,8 @@ fn rust(packages: &[&str]) -> Run {
             case_wrap: Vec::new(),
             filter: None,
             case_prefixes: Vec::new(),
+            names: Default::default(),
+            flags: Vec::new(),
             run_ignored: RunIgnored::Default,
             parallel: true,
             data_readers: None,

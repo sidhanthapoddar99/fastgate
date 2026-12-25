@@ -17,6 +17,7 @@ mod tests;
 
 use crate::language::Languages;
 pub(crate) use code::Moment;
+use fastgate_cache::files::Files as Checkout;
 use fastgate_cache::ordinary::{Records, Results};
 use fastgate_store::{CaseKeys, Home, ProjectId};
 use fastgate_workspace::config::{Block, Config, Loaded};
@@ -24,7 +25,8 @@ pub use make::{Blocked, Making, Tells};
 pub(crate) use record::Files;
 use record::Record;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The blocks of one checkout, and what their records say.
 pub struct Blocks<'a> {
@@ -32,6 +34,9 @@ pub struct Blocks<'a> {
     config: &'a Config,
     languages: &'a Languages<'a>,
     store: Records,
+    /// Holds what earlier looks at the checkout read of its files.
+    index: PathBuf,
+    loaded: &'a Loaded,
     keys: CaseKeys,
     /// The grant that this process works under. A block that it made or found kept is settled for
     /// everything else under the same grant, such as the other rungs of a gate.
@@ -62,6 +67,8 @@ impl<'a> Blocks<'a> {
                 config: &loaded.config,
                 languages,
                 store: store.records(&loaded.root),
+                index: store.folder().to_owned(),
+                loaded,
                 keys: home.existing_case_keys().ok()??,
                 grant: languages.grant.clone(),
             })
@@ -149,5 +156,22 @@ impl<'a> Blocks<'a> {
         let needed = self.config.recipes.needed([target]).into_iter();
         let made = needed.filter_map(|name| self.made(name, self.record(name).as_ref()).ok());
         made.flat_map(|files| files.each.into_keys()).collect()
+    }
+
+    /// Each block that a change of one of `changed`, paths from the project's main folder, has run
+    /// again, with that path. One that an ignored file or a variable brings back is there too, with
+    /// the reason, once this checkout has made it.
+    pub fn moved(&self, changed: &[String], files: &Arc<Checkout>) -> BTreeMap<String, String> {
+        let moment = Moment::at(files);
+        let blocks = &self.config.recipes.blocks;
+        let why = |(name, block): (&String, &Block)| {
+            let path = self.moved_by(name, changed, &moment).cloned();
+            let due = || {
+                let record = self.record(name).filter(|_| block.always().is_none())?;
+                self.why_due(name, Some(&record), (false, &moment))
+            };
+            Some((name.clone(), path.or_else(due)?))
+        };
+        blocks.iter().filter_map(why).collect()
     }
 }

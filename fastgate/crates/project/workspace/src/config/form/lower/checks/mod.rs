@@ -13,17 +13,25 @@ use super::out::{Out, place, placed};
 use crate::config::form::facts::Globs;
 use crate::config::form::keys::words::{Language, Text};
 use crate::config::keys::target::Runner;
-use std::collections::BTreeMap;
 use wish::{Kind, Wish};
 
 pub(crate) fn lower(model: &mut Model<'_>, lanes: &[Lane<'_>]) {
-    let mut names = BTreeMap::new();
+    let runs = asked(model, lanes);
+    let lints: Vec<Option<usize>> = runs.iter().map(|run| lint_of(run, &runs)).collect();
+    let mut names = Vec::<String>::new();
+    for (run, lint) in runs.iter().zip(&lints) {
+        names.push(match lint {
+            Some(_) => String::new(),
+            None => run.name(&names),
+        });
+    }
     let mut kinds = Vec::new();
-    for run in only_once(asked(model, lanes)) {
-        kinds.extend(run.answers());
-        let name = run.name(&names);
-        names.insert(name.clone(), ());
-        run.put(model, &name);
+    for (at, run) in runs.into_iter().enumerate() {
+        run.known_as(model, &names[lints[at].unwrap_or(at)]);
+        if lints[at].is_none() {
+            kinds.extend(run.answers());
+            run.put(model, &names[at]);
+        }
     }
     gate(model, &kinds);
 }
@@ -55,19 +63,14 @@ fn asked<'a>(model: &mut Model<'_>, lanes: &'a [Lane<'a>]) -> Vec<Run<'a>> {
     runs
 }
 
-/// Clippy checks the types on its way, so a type check of its own would do its work twice.
-fn only_once(runs: Vec<Run<'_>>) -> Vec<Run<'_>> {
-    let twice = |run: &Run<'_>| {
-        let in_lint = |other: &Run<'_>| {
-            other.wish.kind == Kind::Lint
-                && run.wish.is_in_lint(&other.wish)
-                && run.is_part_of(other)
-        };
-        run.wish.kind == Kind::Typecheck && runs.iter().any(in_lint)
+/// The lint among `runs` that does the work of this type check. Clippy checks the types on its way,
+/// so a type check of its own would do that twice.
+fn lint_of(run: &Run<'_>, runs: &[Run<'_>]) -> Option<usize> {
+    let holds = |other: &Run<'_>| {
+        other.wish.kind == Kind::Lint && run.wish.is_in_lint(&other.wish) && run.is_part_of(other)
     };
-    let kept: Vec<bool> = runs.iter().map(|run| !twice(run)).collect();
-    let runs = runs.into_iter().zip(kept);
-    runs.filter_map(|(run, kept)| kept.then_some(run)).collect()
+    let types = run.wish.kind == Kind::Typecheck;
+    types.then(|| runs.iter().position(holds)).flatten()
 }
 
 /// The gate asks for a check of each changed file. It asks for none where the config says that
@@ -165,7 +168,7 @@ impl<'a> Run<'a> {
 
     /// `api.lint` for one boundary, and `lint.<folder>` for several. A name that is taken gets the
     /// folder or the language too.
-    fn name(&self, taken: &BTreeMap<String, ()>) -> String {
+    fn name(&self, taken: &[String]) -> String {
         let wish = &self.wish;
         let (kind, language) = (wish.kind.word(), wish.language.word());
         let folder = word_of(&wish.root.value, language);
@@ -183,9 +186,19 @@ impl<'a> Run<'a> {
                 also(format!("{kind}.{folder}-{language}")),
             ],
         };
-        let free = names.iter().find(|name| !taken.contains_key(*name));
+        let free = names.iter().find(|name| !taken.contains(name));
         let last = || format!("{}-{}", names[1], self.lanes[0].name);
         free.cloned().unwrap_or_else(last)
+    }
+
+    /// Each boundary finds the check `name` by its own words, such as `api.lint`.
+    fn known_as(&self, model: &mut Model<'_>, name: &str) {
+        let also = self.wish.also.iter().map(|also| format!("-{also}"));
+        let also: String = also.collect();
+        for lane in &self.lanes {
+            let own = format!("{}.{}{also}", lane.name, self.wish.kind.word());
+            model.names.entry(own).or_default().insert(name.to_owned());
+        }
     }
 
     /// Every package of the workspace is the whole of it, and then a new one is in by itself.

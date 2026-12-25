@@ -3,6 +3,7 @@
 
 mod cmake;
 mod dotnet;
+pub(super) mod libtest;
 mod pytest;
 mod unity;
 mod web;

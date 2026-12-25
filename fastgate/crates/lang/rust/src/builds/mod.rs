@@ -236,6 +236,7 @@ mod tests {
             database: None,
             resources: Vec::new(),
             resource_env: Default::default(),
+            requests: Default::default(),
             connections_per_case: None,
             kind: RunKind::Rust(RustTest {
                 build: RustBuild {
@@ -250,6 +251,8 @@ mod tests {
                     group: None,
                 },
                 case_prefixes: Vec::new(),
+                names: Default::default(),
+                flags: Vec::new(),
                 run_ignored: Default::default(),
                 parallel: true,
                 data_readers: None,

@@ -9,7 +9,7 @@ use crate::config::de::Sourced;
 use crate::config::keys::target::{Runner, TargetDef};
 use crate::config::tree::source::Source;
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The sections that decide nothing about a single check: what the gate asks for, what is printed,
 /// and what this version of fastgate is told about the project. What a recipe made counts by its
@@ -25,14 +25,15 @@ const NEVER: [&str; 8] = [
     "recipe",
 ];
 
-/// Settings that can stop a check, slow it down or put it behind another one, and never make it
-/// pass.
-const LIMITS: [&str; 6] = [
+/// Settings that can stop a check, slow it down, put it behind another one or make it run again,
+/// and never make it pass.
+const LIMITS: [&str; 7] = [
     "budget",
     "timeout",
     "parallel",
     "fail-fast",
     "after",
+    "reuse",
     "description",
 ];
 
@@ -58,38 +59,46 @@ const fn language(runner: Runner) -> Option<&'static str> {
 
 const LANGUAGES: [&str; 4] = ["rust", "go", "python", "typescript"];
 
+/// What of the config one check uses: itself and each part that it runs.
+#[derive(Default)]
+struct Used<'a> {
+    targets: BTreeMap<&'a str, &'a Sourced<TargetDef>>,
+    boundaries: BTreeSet<String>,
+    blocks: BTreeSet<String>,
+    services: BTreeSet<String>,
+}
+
 impl Loaded {
     /// The settings that a pass of `target` counts beside those that its command line and its build
     /// show, as one text. `None` for a project whose files count by their content.
     pub fn counted(&self, target: &str) -> Option<String> {
         self.sources.as_ref()?;
-        let def = &self.project.target.get(target)?.value;
-        let whole = self.counted.get_or_init(|| whole(self));
-        let mut all = whole.clone();
-        let own = language(def.runner);
-        for section in LANGUAGES.iter().filter(|name| Some(**name) != own) {
+        let used = self.used(target)?;
+        let mut all = self.counted.get_or_init(|| whole(self)).clone();
+        let own: BTreeSet<_> = (used.targets.values())
+            .filter_map(|at| language(at.value.runner))
+            .collect();
+        for section in LANGUAGES.iter().filter(|name| !own.contains(**name)) {
             all.remove(*section);
         }
-        let mut boundaries: BTreeSet<_> = lanes(&self.project, target).into_iter().collect();
-        let others = beside(&self.project, &self.compiled, target).into_keys();
-        boundaries.extend(others.map(str::to_owned));
-        let named = [
-            ("target", BTreeSet::from([target.to_owned()])),
-            ("boundary", boundaries),
-            (
-                "resource",
-                def.resources.iter().flatten().map(text).collect(),
-            ),
-        ];
-        for (section, names) in named {
-            if let Some(Value::Object(entries)) = all.get_mut(section) {
-                entries.retain(|name, _| names.contains(name));
+        let is_target = |name: &str| used.targets.contains_key(name);
+        let is_named = |names: &BTreeSet<String>, name: &str| names.contains(name);
+        for (section, value) in &mut all {
+            let Value::Object(entries) = value else {
+                continue;
+            };
+            match section.as_str() {
+                "target" => entries.retain(|name, _| is_target(name)),
+                "boundary" => entries.retain(|name, _| is_named(&used.boundaries, name)),
+                "resource" => entries.retain(|name, _| is_named(&used.services, name)),
+                _ => {}
             }
         }
         if let Some(Value::Array(skips)) = all.get_mut("skip") {
-            let of = |skip: &Value| skip.get("target")?.as_str().map(str::to_owned);
-            let other = |skip: &Value| of(skip).is_some_and(|of| of != target);
-            skips.retain(|skip| !other(skip));
+            skips.retain(|skip| {
+                let of = skip.get("target").and_then(Value::as_str);
+                of.is_none_or(is_target)
+            });
         }
         Some(serde_json::to_string(&all).expect("a map of values is a text"))
     }
@@ -99,29 +108,27 @@ impl Loaded {
     pub fn declaring(&self, target: &str) -> Option<BTreeSet<Option<&std::path::Path>>> {
         self.sources.as_ref()?;
         let project = &self.project;
+        let used = self.used(target).unwrap_or_default();
         let mut found: Vec<&Source> = Vec::new();
-        if let Some(at) = project.target.get(target) {
-            found.push(&at.source);
+        for at in used.targets.values() {
             let def = &at.value;
+            found.push(&at.source);
             let texts = def.boundary.iter().chain(&def.reads).chain(&def.rewrites);
             found.extend(texts.map(|at| &at.source));
-            for block in self.blocks_of(def) {
-                let Some(at) = project.recipe.get(&block) else {
-                    continue;
-                };
-                found.push(&at.source);
-                let texts = at.value.reads.iter().chain(&at.value.writes);
-                found.extend(texts.map(|at| &at.source));
-            }
         }
-        let own = lanes(project, target);
-        let own = own.iter().map(String::as_str);
-        for name in own.chain(beside(project, &self.compiled, target).into_keys()) {
-            let Some(at) = project.boundary.get(name) else {
-                continue;
-            };
+        for at in used
+            .blocks
+            .iter()
+            .filter_map(|name| project.recipe.get(name))
+        {
             found.push(&at.source);
+            let texts = at.value.reads.iter().chain(&at.value.writes);
+            found.extend(texts.map(|at| &at.source));
+        }
+        let boundaries = used.boundaries.iter();
+        for at in boundaries.filter_map(|name| project.boundary.get(name)) {
             let def = &at.value;
+            found.push(&at.source);
             let texts = def.paths.iter().chain(&def.uses);
             let texts = texts.chain(&def.ignore).chain(&def.include);
             found.extend(texts.map(|at| &at.source));
@@ -133,24 +140,64 @@ impl Loaded {
         Some(known.map(Source::file).collect())
     }
 
-    /// The blocks that a check names, with every block that one of them waits for.
-    fn blocks_of(&self, def: &TargetDef) -> BTreeSet<String> {
-        let mut found = BTreeSet::new();
-        let mut open: Vec<&str> = def.recipes.iter().map(|at| at.value.as_str()).collect();
+    /// Everything of the config that `target` uses, or `None` when there is no such check.
+    fn used(&self, target: &str) -> Option<Used<'_>> {
+        let project = &self.project;
+        let mut used = Used::default();
+        let mut open: Vec<&str> = vec![project.target.get_key_value(target)?.0];
         while let Some(name) = open.pop() {
-            if !found.insert(name.to_owned()) {
+            let Some(at) = project.target.get(name) else {
+                continue;
+            };
+            if used.targets.insert(name, at).is_some() {
                 continue;
             }
-            let block = self.project.recipe.get(name);
-            let more = block.iter().flat_map(|at| &at.value.depends_on);
-            open.extend(more.map(|at| at.value.as_str()));
+            let def = &at.value;
+            let parts = def.parts.iter().flat_map(|parts| &parts.value);
+            open.extend(parts.map(|part| part.value.as_str()));
+            used.boundaries.extend(lanes(project, name));
+            let others = beside(project, &self.compiled, name).into_keys();
+            used.boundaries.extend(others.map(str::to_owned));
+            used.blocks.extend(self.blocks_of(def));
+            used.services.extend(self.services_of(def));
         }
-        found
+        Some(used)
+    }
+
+    /// The services that a check names, with every service that one of them needs.
+    fn services_of(&self, def: &TargetDef) -> BTreeSet<String> {
+        let named = def.resources.iter().flatten();
+        reached(named.map(|at| at.value.as_str()), |name| {
+            let service = self.project.resource.get(name);
+            let service = service.and_then(|at| at.value.service.as_ref());
+            let needs = service.into_iter().flat_map(|service| &service.depends_on);
+            needs.map(|at| at.value.as_str()).collect()
+        })
+    }
+
+    /// The blocks that a check names, with every block that one of them waits for.
+    fn blocks_of(&self, def: &TargetDef) -> BTreeSet<String> {
+        reached(def.recipes.iter().map(|at| at.value.as_str()), |name| {
+            let block = self.project.recipe.get(name);
+            let waits = block.into_iter().flat_map(|at| &at.value.depends_on);
+            waits.map(|at| at.value.as_str()).collect()
+        })
     }
 }
 
-fn text(at: &Sourced<String>) -> String {
-    at.value.clone()
+/// The names in `first` and all that `next` leads to from them.
+fn reached<'a>(
+    first: impl Iterator<Item = &'a str>,
+    next: impl Fn(&str) -> Vec<&'a str>,
+) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut open: Vec<&str> = first.collect();
+    while let Some(name) = open.pop() {
+        if found.insert(name.to_owned()) {
+            open.extend(next(name));
+        }
+    }
+    found
 }
 
 /// The whole project without what never counts.

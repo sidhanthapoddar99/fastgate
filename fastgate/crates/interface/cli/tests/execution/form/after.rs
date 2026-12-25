@@ -1,11 +1,14 @@
 //! `after`: a check starts its tests once another one has ended, and never waits for one that does
 //! not run.
 
-use super::Project;
+use super::{Project, lock, package};
 
 const NOTE: &str = "echo \"start $1\" >> NOTES/log\nsleep 0.4\n\
                     if [ \"$1\" = first ] && [ -e NOTES/red ]; then exit 1; fi\n\
                     echo \"end $1\" >> NOTES/log\n";
+
+/// What it shows, what changes before it, which checks run, what they note, and the exit code.
+type Step<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], i32);
 
 fn check(name: &str, after: &str) -> String {
     format!(
@@ -29,7 +32,7 @@ fn a_check_waits_for_the_end_of_another_one_that_runs() {
     let all = ["again.run", "first.run"];
     let red = project.notes.join("red");
     let both = ["start first", "end first", "start again", "end again"];
-    let steps: [(&str, &[&str], &[&str], &[&str], i32); 7] = [
+    let steps: [Step<'_>; 7] = [
         ("both run", &[], &all, &both, 0),
         ("the first has its pass", &["again"], &all, &both[2..], 0),
         (
@@ -95,17 +98,11 @@ const QUICK: &str = "#[test]\nfn finds_the_end_of_the_other_one() {\n    \
 
 #[test]
 fn a_rust_group_builds_before_its_turn_and_tests_in_its_turn() {
-    let package = |name: &str| {
-        format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n[workspace]\n")
-    };
     let boundary = |name: &str, more: &str| {
         format!(
             "language: rust\npaths: [{name}/**]\nlint: false\nformat: false\ntypecheck: false\n\
              case-limit: 2m\ntest:\n  unit: {{ {more} }}\n"
         )
-    };
-    let lock = |name: &str| {
-        format!("version = 4\n\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n")
     };
     // By its name alone, `quick` would go before `slow`.
     let project = Project::new(&[

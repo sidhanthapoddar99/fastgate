@@ -38,10 +38,8 @@ pub(crate) fn fill(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
         out.word(&["run-ignored"], &place(ignored), word);
     }
     programs(model, at, out);
-    only(model, at, out);
-    if let Some(flag) = group.flags.first() {
-        model.later(flag, "`flags` for Rust tests");
-    }
+    only(at, out);
+    at.flags(model, out);
     true
 }
 
@@ -76,19 +74,12 @@ fn programs(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) {
 }
 
 /// Modules end with `::`, and everything else is a part of a name.
-fn only(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) {
+fn only(at: &At<'_>, out: &mut Out) {
     let group = &at.group.value;
-    if let Some(first) = group.except.first() {
-        model.later(first, "`except` for Rust tests");
-    }
-    let is_module = |text: &&Text| text.value.ends_with("::");
-    let modules: Vec<Text> = group.only.iter().filter(is_module).cloned().collect();
-    let mut parts = group.only.iter().filter(|text| !is_module(text));
-    let part = parts.next();
-    if let Some(second) = parts.next().or(part.filter(|_| !modules.is_empty())) {
-        model.later(second, "more than one part of a name in `only`");
-    }
-    out.set(&["filter"], part);
+    let is_module = |text: &Text| text.value.ends_with("::");
+    let (modules, parts): (Vec<Text>, Vec<Text>) = group.only.iter().cloned().partition(is_module);
+    out.list(&["only"], &parts);
+    out.list(&["except"], &group.except);
     if modules.is_empty() {
         return;
     }

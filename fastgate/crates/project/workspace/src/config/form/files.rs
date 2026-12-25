@@ -114,6 +114,23 @@ pub(crate) fn declares(path: &Path) -> bool {
         .is_ok_and(|inside| !inside.starts_with(SCRIPTS) && !left_alone(inside))
 }
 
+/// Every file of the project's own programs in `.fastgate/scripts/`, from the main folder.
+pub(crate) fn scripts(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut open = vec![Path::new(PROJECT_FOLDER).join(SCRIPTS)];
+    while let Some(folder) = open.pop() {
+        let entries = std::fs::read_dir(root.join(&folder));
+        for entry in entries.into_iter().flatten().flatten() {
+            let path = folder.join(entry.file_name());
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => open.push(path),
+                _ => found.push(path),
+            }
+        }
+    }
+    found
+}
+
 /// Whether `path`, from the main folder, has the place and the name of a config file. The checks
 /// count its values, so its text is no input of a boundary that has the whole project.
 pub(crate) fn is_config(path: &str) -> bool {

@@ -94,6 +94,7 @@ fn only_a_block_with_known_inputs_can_be_kept() {
         ("reads = ['x']\nreuse = false", false),
         ("language = 'python'", true),
         ("language = 'rust'", false),
+        ("language = 'rust'\nreads = ['x']", false),
         ("language = 'rust'\npackages = ['x']", true),
         ("language = 'c'", false),
         ("depends-on = ['b']", false),
@@ -130,7 +131,7 @@ fn a_target_needs_the_blocks_behind_its_own_and_a_changed_input_of_any_selects_i
     let text = [
         block("data", "reads = ['words.csv']\nroot = 'tools'")
             .replace("'make'", "'sh', 'clean.sh'"),
-        block("wasm", "depends-on = ['data']"),
+        block("wasm", "reads = ['lib.rs']\ndepends-on = ['data']"),
         block("icons", "reads = ['icons/**']"),
     ]
     .concat();
@@ -145,6 +146,75 @@ fn a_target_needs_the_blocks_behind_its_own_and_a_changed_input_of_any_selects_i
         let made = &loaded.config.model.targets[name].made_from;
         made.iter().map(|at| at.glob.as_str()).collect::<Vec<_>>()
     };
-    assert_eq!(made("t"), ["words.csv", "tools/clean.sh"]);
+    assert_eq!(made("t"), ["words.csv", "tools/clean.sh", "lib.rs"]);
     assert_eq!(made("types"), ["icons/**"]);
+}
+
+#[test]
+fn a_block_that_names_no_input_is_behind_every_change() {
+    for (more, made) in [
+        ("", &["**"][..]),
+        ("reads = ['x']", &["x"]),
+        (
+            "reads = ['x']\nlanguage = 'python'",
+            &["x", "**/*.py", "**/*.pyi"],
+        ),
+        ("language = 'python'", &["**"]),
+    ] {
+        let targets = "[target.t]\nrunner = 'command'\ncommand = ['true']\nrecipes = ['a']\n";
+        let loaded = loaded(&block("a", more), targets).unwrap_or_else(|why| panic!("{why:#?}"));
+        let from = &loaded.config.model.targets["t"].made_from;
+        let from: Vec<_> = from.iter().map(|at| at.glob.as_str()).collect();
+        assert_eq!(from, made, "{more}");
+    }
+}
+
+#[test]
+fn who_names_a_file_of_a_recipe_waits_for_that_recipe() {
+    let made = block("a", "reads = ['in']");
+    let target =
+        |more: &str| format!("[target.t]\nrunner = 'command'\ncommand = ['true']\n{more}\n");
+    let reader = |more: &str| made.clone() + &block("b", more);
+    for (text, targets, how) in [
+        (
+            reader("reads = ['out/a']"),
+            String::new(),
+            Some("its `depends-on` names `a`"),
+        ),
+        (
+            reader("reads = ['out/a/x/**']"),
+            String::new(),
+            Some("its `depends-on` names `a`"),
+        ),
+        (
+            reader("reads = ['out/a']\ndepends-on = ['a']"),
+            String::new(),
+            None,
+        ),
+        (reader("reads = ['out/**']"), String::new(), None),
+        (
+            made.clone(),
+            target("reads = ['out/a']"),
+            Some("its `recipes` name `a`"),
+        ),
+        (
+            made.clone(),
+            target("reads = ['out/a']\nrecipes = ['a']"),
+            None,
+        ),
+        (
+            reader("depends-on = ['a']"),
+            target("reads = ['out/a']\nrecipes = ['b']"),
+            None,
+        ),
+    ] {
+        match (loaded(&text, &targets), how) {
+            (Ok(_), None) => {}
+            (Err(faults), Some(how)) => {
+                assert!(faults[0].cause.contains(how), "{faults:#?}");
+                assert!(faults[0].location.is_some(), "{faults:#?}");
+            }
+            (got, _) => panic!("{text}{targets}: {:?}", got.map(|_| ())),
+        }
+    }
 }

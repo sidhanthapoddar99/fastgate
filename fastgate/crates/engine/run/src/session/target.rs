@@ -621,7 +621,8 @@ fn launcher(
         (&t.run.env, t.run.timeout),
     )?
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-    .with_lease_slice(t.share.unit());
+    .with_lease_slice(t.share.unit())
+    .asking(t.run, req.root);
     let launcher = if let Some(workers) = workers {
         if workers
             .exports
