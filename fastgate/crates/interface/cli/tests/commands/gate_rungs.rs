@@ -160,7 +160,11 @@ fn a_waiver_answers_only_the_files_it_names() {
     assert_eq!(one_rung, Vec::<Value>::new());
     assert_eq!(stale, Vec::<Value>::new());
     // A lint waiver does not excuse the typecheck rung.
-    let (one_rung, _) = waived("lint: { except: [api/two/app.py] }\n");
+    let kept = format!("{API}lint: {{ except: [api/two/app.py] }}\n");
+    let one_rung = self::one_rung(&[
+        (".fastgate/boundaries/api.yaml", &kept),
+        ("api/two/other.py", "b = 2\n"),
+    ]);
     assert_eq!(one_rung.len(), 1, "{one_rung:?}");
 }
 
@@ -193,4 +197,59 @@ fn a_waiver_whose_only_file_was_deleted_from_disk_is_stale() {
         stale[0].to_string().contains("`api/one/old.py`"),
         "{stale:?}"
     );
+}
+
+/// A lint, format, or typecheck whose files are all left out by `except` is not created, gets no
+/// missing-tool warning or hint from `fastgate check`, and is never started by `fastgate gate`.
+#[test]
+fn a_check_whose_files_are_all_left_out_by_except_needs_no_tool_and_does_not_run() {
+    let sample = Sample::with_config(&[
+        (
+            "languages/typescript.yaml",
+            "typecheck: false\nlint:\n  except: [scripts/**]\nformat:\n  except: [scripts/**]\n",
+        ),
+        (
+            "languages/python.yaml",
+            "lint: false\ntypecheck:\n  except: [pyscripts/**]\n",
+        ),
+        (
+            "boundaries/ctl.yaml",
+            "paths: [scripts/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        (
+            "boundaries/pyctl.yaml",
+            "paths: [pyscripts/**]\nlanguage: python\ntest: false\n",
+        ),
+        (
+            "boundaries/ok.yaml",
+            "paths: [ok/**]\ncustom:\n  \
+             pass: { type: test, run: ['true'], reads: [] }\n  \
+             oklint: { type: lint, run: ['true'], reads: [] }\n  \
+             oktypes: { type: typecheck, run: ['true'], reads: [] }\n",
+        ),
+    ]);
+    sample.write("scripts/a.ts", "export const a = 1;\n");
+    sample.write("pyscripts/a.py", "a: int = 1\n");
+    sample.write("ok/keep.txt", "ok\n");
+    commit(sample.dir.path(), "all-excluded checks");
+
+    let (check, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "{check}");
+    assert!(
+        !check.to_string().contains("oxlint")
+            && !check.to_string().contains("oxfmt")
+            && !check.to_string().contains("mypy"),
+        "check must not mention missing tools for all-excluded boundaries: {check}"
+    );
+
+    for mode in ["beside", "decide"] {
+        sample.run_graph(mode);
+        let (gate, out) = sample.json(&["gate", "--all"]);
+        assert_eq!(code(&out), 0, "{mode}: {gate}");
+        let text = gate.to_string();
+        assert!(!text.contains("ctl.lint"), "{mode}: {gate}");
+        assert!(!text.contains("ctl.format"), "{mode}: {gate}");
+        assert!(!text.contains("pyctl.typecheck"), "{mode}: {gate}");
+        assert!(!text.contains("FG9002"), "{mode}: {gate}");
+    }
 }

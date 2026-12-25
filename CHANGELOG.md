@@ -33,6 +33,7 @@ Fixed
 - `fastgate check` warns (`FG6024`) for a missing path-based service program when no earlier `run` step or recipe builds it.
 - Config loading refuses a recipe and a service that touch the same file when either writes it, validates service `writes` globs, and refuses a group whose service (directly or through `depends-on`) reads a recipe output without naming that recipe (`FG2013`).
 - A narrowed run of a multi-package Rust group without any test stays red instead of passing green.
+- A lint, format, or type check whose files are all left out by `except` is no longer created, reported as missing a tool by `fastgate check`, or started by `fastgate gate`.
 - A check with a service that enters a gate late after a file change reserves its service memory cleanly instead of failing with `FG6024`.
 - When Clippy is missing or does not pass on the lint rung, the gate's typecheck rung explains that it could not borrow a pass from that lint check instead of emitting `FG9014`, and automatic-check selection messages say `check` and name opt-in checks accurately.
 - **A cacheable green group that kept no pass in the first round now joins the last round** beside groups whose reused passes were taken back (`FG6036`), instead of ending the run in exit 3. If files keep moving during the last round, the run still refuses green and ends in exit 3.
