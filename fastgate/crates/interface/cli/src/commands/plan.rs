@@ -2,7 +2,7 @@
 //! `--explain <path>` shows what one path selects.
 
 use super::load_args::{CONFIG_VARS, load_args, set_arg};
-use super::native_check::pick::ChangedConfigs;
+use super::native_check::pick::{ChangedConfigs, changed_configs_of};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
 use crate::runview;
@@ -285,10 +285,10 @@ pub(crate) fn changed(
     repo: &fastgate_workspace::git::Repo,
     (limit, sight): (Option<&[String]>, Sight<'_>),
 ) -> Result<Made, Failure> {
-    let (changed, tracked) = {
+    let (changed, tracked, configs) = {
         let _span = fastgate_base::trace::span("change_detection");
         crate::runview::keep_indexes(loaded, repo);
-        repo.changed_tracked(reference, |p| loaded.compiled.ignores_untracked(p))?
+        changes_on(loaded, reference, rung, repo)?
     };
     let mut made = changed_from(
         loaded,
@@ -297,10 +297,36 @@ pub(crate) fn changed(
         repo,
         changed,
         tracked.as_deref(),
-        (limit, &ChangedConfigs::new(), sight),
+        (limit, &configs, sight),
     )?;
     made.tracked = tracked;
     Ok(made)
+}
+
+/// The changes since `reference`, the tracked names, and the checks whose tool reads a changed
+/// settings file. As in the gate, those come back on every rung but the tests', which count such a
+/// file by themselves.
+fn changes_on(
+    loaded: &Loaded,
+    reference: &str,
+    rung: Rung,
+    repo: &fastgate_workspace::git::Repo,
+) -> Result<
+    (
+        fastgate_workspace::git::Changed,
+        Option<Vec<String>>,
+        ChangedConfigs,
+    ),
+    Failure,
+> {
+    let skip = |path: &str| loaded.compiled.ignores_untracked(path);
+    if rung == Rung::Test {
+        let (changed, tracked) = repo.changed_tracked(reference, skip)?;
+        return Ok((changed, tracked, ChangedConfigs::new()));
+    }
+    let (changed, inventory) = repo.changed_inventory(reference, skip)?;
+    let configs = changed_configs_of(loaded, repo, &changed, &inventory)?;
+    Ok((changed, Some(inventory.tracked), configs))
 }
 
 /// The units on `rungs` that the changes since `reference` pass over in their own boundary. A plan is
@@ -321,8 +347,7 @@ pub(super) fn passed_over(
         selection::follows::may_pass_over(loaded, **rung, paths, picked)
     };
     for &rung in rungs.iter().filter(may) {
-        let configs =
-            super::native_check::pick::changed_configs_of(loaded, repo, changed, inventory)?;
+        let configs = changed_configs_of(loaded, repo, changed, inventory)?;
         let tracked = Some(&inventory.tracked[..]);
         let from = (None, &configs, sight);
         let made = changed_from(

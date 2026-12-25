@@ -68,8 +68,6 @@ fn go_on(root: &Path) -> &'static str {
     if root.join(PROJECT).is_file() {
         "If your new files are right, `fastgate config migrate --remove-old` deletes the old ones. \
          If not, "
-    } else if root.join(MAIN).is_file() {
-        "If it is right, delete the old file. If not, "
     } else {
         "To go on, "
     }
@@ -83,7 +81,9 @@ pub(super) fn write(root: &Path, files: &[NewFile]) -> Result<Vec<Diagnostic>, V
         .filter(|file| file.state != State::There)
         .collect();
     wanted.sort_by_key(|file| {
-        let main = file.path == Path::new(PROJECT);
+        let main = [PROJECT, MAIN]
+            .map(Path::new)
+            .contains(&file.path.as_path());
         (main, file.state == State::Replaces, &file.path)
     });
     let mut warnings = Vec::new();

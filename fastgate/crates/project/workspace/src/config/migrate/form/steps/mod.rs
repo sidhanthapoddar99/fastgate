@@ -179,8 +179,8 @@ fn remove_old(mut moved: Moved, form: &NewForm) -> Result<Moved, Vec<Diagnostic>
     Ok(moved)
 }
 
-/// Does `step` for the settings of this computer in `home`. The old file stays under another name,
-/// because an older fastgate on the computer may need it back.
+/// Does `step` for the settings of this computer in `home`. The old file stays as it is, because a
+/// fastgate 0.8 beside this one reads it as long as a project has not moved.
 pub fn home(home: &Path, step: Step) -> Result<Moved, Vec<Diagnostic>> {
     let form = new_home(home)?;
     let files = write::states(home, &form)?;
@@ -198,9 +198,7 @@ pub fn home(home: &Path, step: Step) -> Result<Moved, Vec<Diagnostic>> {
     };
     if step == Step::Write {
         moved.warnings = write::write(home, &files)?;
-        old_files::set_aside(home)?;
         moved.written = true;
-        moved.old.clear();
     }
     moved.files = files;
     Ok(moved)

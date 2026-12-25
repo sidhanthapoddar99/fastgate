@@ -24,7 +24,7 @@ Ask the user before you install 0.9, because every project on the computer then 
 9. **Commit** the new files and the removal together. Then change what calls fastgate: scripts, hooks, CI and the project's own docs (§ Other places).
 
 - `fastgate config migrate --check` exits 1 while old files are there, for a CI. `--json` gives the lists.
-- `fastgate config migrate --global` does the same for `~/.fastgate/fastgate.toml`. The old file stays beside the new one as `fastgate.toml.old`. 0.8.1 finds its settings no more then, so copy the file first when it still needs them. A file with only comments, as 0.8 made it, stops nothing and can stay.
+- `fastgate config migrate --global` writes `~/.fastgate/fastgate.yaml` from the `fastgate.toml` there. The old file stays as it is: 0.8.1 reads the old one and 0.9.0 the new one, so change a setting in both while you use both. `fastgate check` names the old file. Delete it when no project of this computer needs 0.8.1 any more. A file with only comments, as 0.8 made it, needs no move.
 - A config from before 0.4.2: run `fastgate config migrate` of 0.8.1 first.
 - Another branch or worktree moves when it takes this commit. Until then use 0.8.1 there.
 - Stored passes and learned times stay where the check is still the same one. The others begin anew, so the first run takes longer.

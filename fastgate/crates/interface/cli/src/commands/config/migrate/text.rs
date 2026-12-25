@@ -1,10 +1,15 @@
 //! What `fastgate config migrate` prints: the new files, how the checks compare, and last what
 //! could not be carried over, because that is the reader's work.
 
+use fastgate_base::config_files::MAIN;
 use fastgate_workspace::config::migrate::form::steps::{Compared, Moved, Outcome, State, Step};
 use fastgate_workspace::config::migrate::form::{Note, NoteKind};
 use std::fmt::Write;
 use std::path::PathBuf;
+
+/// What becomes of the old settings of the computer.
+const OLD_STAYS: &str = "fastgate 0.8 still reads the old fastgate.toml \
+     beside it, so keep that one until no project of this computer needs 0.8 any more.";
 
 /// How many characters of a value a line of the comparison holds.
 const VALUE: usize = 60;
@@ -46,14 +51,6 @@ fn last(moved: &Moved, step: Step, global: bool) -> String {
     let flags = if global { " --global" } else { "" };
     let loads = moved.faults.is_empty();
     match (step, loads) {
-        (Step::Show, true) if count == 0 => format!(
-            "Nothing is written, and no old setting needs a new file. `fastgate config \
-             migrate{flags} --write` only gives the old one another name.\n"
-        ),
-        (_, true) if count == 0 => {
-            "No old setting needs a new file. The old one is called fastgate.toml.old now.\n"
-                .to_owned()
-        }
         (Step::Show, true) => format!(
             "Nothing is written. `fastgate config migrate{flags} --write` writes these {count} \
              file(s).\n"
@@ -66,10 +63,7 @@ fn last(moved: &Moved, step: Step, global: bool) -> String {
         (_, false) => "The new files are written and do not load yet, for the reasons named here. \
                        Correct them, and run `fastgate check`.\n"
             .to_owned(),
-        (_, true) if global => {
-            "The new files are written and load. The old one is called fastgate.toml.old now.\n"
-                .to_owned()
-        }
+        (_, true) if global => format!("The new files are written and load. {OLD_STAYS}\n"),
         (_, true) => "The new files are written and load, and the old ones are not read any more. \
                       Go on with `fastgate check`, then `fastgate gate --all`, then `fastgate \
                       config migrate --remove-old`.\n"
@@ -80,6 +74,12 @@ fn last(moved: &Moved, step: Step, global: bool) -> String {
 /// The text for a place that has no old config.
 pub(super) fn nothing(moved: &Moved, global: bool) -> String {
     let mut text = match global {
+        true if !moved.old.is_empty() => {
+            return format!(
+                "{} is there, so there is nothing to do. {OLD_STAYS}\n",
+                moved.root.join(MAIN).display()
+            );
+        }
         true => format!(
             "{} has no old settings; there is nothing to do\n",
             moved.root.display()
