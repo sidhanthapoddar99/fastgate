@@ -63,7 +63,7 @@ check_source_sizes() {
 
 check_doc_pointers() {
   local output=$1 file line rest
-  local pattern='references/[0-9]{2}[a-z]?_[a-z0-9-]+\.md|data/(tasks|todo)/[0-9]{4}-'
+  local pattern='(references|optimizations)/[0-9]{2}[a-z]?_[a-z0-9-]+\.md|data/(tasks|todo)/[0-9]{4}-'
   if (( ${#pointer_candidates[@]} )); then
     # xargs limits argv size. grep's exit 1 means it read the files and found no match.
     if ! printf '%s\0' "${pointer_candidates[@]}" | xargs -0 -r bash -c \

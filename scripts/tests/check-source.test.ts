@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
 const skillPointer = "references/" + "01a_example-page.md";
+const optimizationPointer = "optimizations/" + "01_example-page.md";
 const issuePointer = "data/" + "todo/2026-example";
 const trackerPointer = "data/" + "tasks/2026-example";
 
@@ -58,17 +59,17 @@ test("batched source checks keep warning scope, exceptions, and filename and lin
     "apps/one:two.rs": long,
     "apps/check this\nfile.sh": long,
     "apps/limit.rs": "source\n".repeat(500) + "no final newline",
-    "apps/except.rs": long + skillPointer,
+    "apps/except.rs": long + skillPointer + "\n" + optimizationPointer,
     "apps/generated/third.rs": long,
     "apps/fourth.gen.ts": long,
     "apps/types.d.ts": long,
     "apps/script.min.js": long,
     "apps/query.sql": long,
-    "apps/README.md": skillPointer,
-    "apps/binary": "\0" + skillPointer,
-    "apps/target/ignored.rs": long + skillPointer,
+    "apps/README.md": skillPointer + "\n" + optimizationPointer,
+    "apps/binary": "\0" + skillPointer + "\n" + optimizationPointer,
+    "apps/target/ignored.rs": long + skillPointer + "\n" + optimizationPointer,
     "docker/source.sh": long + trackerPointer,
-    "scripts/with: spaces.conf": `clean\n${skillPointer} ${issuePointer}\n${trackerPointer}\n`,
+    "scripts/with: spaces.conf": `clean\n${skillPointer} ${issuePointer}\n${trackerPointer}\n${optimizationPointer}\n`,
   }, "- size-cap apps/except.rs because it is a fixture\n- doc-pointer apps/except.rs");
   expect(result.code).toBe(1);
   expect(result.out).toContain("apps/one:two.rs has 501 lines");
@@ -78,6 +79,7 @@ test("batched source checks keep warning scope, exceptions, and filename and lin
     expect.stringContaining("docker/source.sh:502 names"),
     expect.stringContaining("scripts/with: spaces.conf:2 names"),
     expect.stringContaining("scripts/with: spaces.conf:3 names"),
+    expect.stringContaining("scripts/with: spaces.conf:4 names"),
   ]);
 });
 
