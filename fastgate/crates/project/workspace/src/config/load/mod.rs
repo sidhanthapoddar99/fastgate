@@ -7,6 +7,7 @@ pub mod boundary_file;
 mod discover;
 pub mod fastignore;
 pub(in crate::config) mod folder;
+mod form;
 pub(in crate::config) mod include;
 mod inherit;
 mod layers;
@@ -31,7 +32,7 @@ pub use include::IncludeGlobs;
 pub(in crate::config) use layers::config_text;
 #[cfg(feature = "schema")]
 pub(in crate::config) use layers::read_regular;
-use layers::{Found, MachineRole, global_layer, project_layers};
+use layers::{Found, MachineRole, project_layers};
 pub use machine::MachineFolder;
 pub use versions::OLDEST_CONFIG;
 
@@ -42,10 +43,13 @@ use crate::config::build::resolve::{Config, resolve};
 use crate::config::build::settings::TargetSettingsReport;
 use crate::config::de::{Sink, Sourced};
 use crate::config::keys::global::{
-    GLOBAL_FILE, GlobalFile, MACHINE_KEYS, PASS_LIMIT, RunGraph, SHARED_SECTIONS,
+    GlobalFile, MACHINE_KEYS, PASS_LIMIT, RunGraph, SHARED_SECTIONS,
 };
-use crate::config::keys::options::{FlagValue, env_layer, flag_layer};
+use crate::config::keys::options::{FlagValue, Words, env_layer, flag_layer};
+use crate::config::form::files;
 use crate::config::keys::project::ProjectFile;
+use crate::config::keys::recipe::BlockDef;
+use crate::config::keys::resource::ResourceDef;
 use crate::config::tree::Node;
 use crate::config::tree::merge::{Policy, merge};
 use fastgate_diag::Diagnostic;
@@ -155,6 +159,8 @@ pub struct Loaded {
     pub layers: Vec<Layer>,
     /// Every resolved include, even when its file contributes no keys.
     pub includes: Vec<PathBuf>,
+    /// What the files of `.fastgate/` were read from, for a project that has that form.
+    sources: Option<form::Sources>,
     /// The globs of the project's own folder; none when that folder is fastgate's home.
     folder_globs: Vec<Sourced<String>>,
     /// `project.general.include` and `folder_globs` compiled against `root`, on first use.
@@ -259,6 +265,11 @@ impl Loaded {
             .expect("only a project resource file can define a resource")
     }
 
+    /// The project's files as people wrote them, merged, when it has the form of `.fastgate/`.
+    pub fn written(&self) -> Option<&Node> {
+        self.sources.as_ref().map(|sources| &sources.tree)
+    }
+
     /// Resource definitions are config for trust checks, but inputs only of their own consumers.
     pub fn resource_file(&self, file: &Path) -> bool {
         folder::Part::of(&self.root, file) == Some(folder::Part::Resource)
@@ -269,11 +280,12 @@ impl Loaded {
     /// depend on the folder alone, and one that appears makes its folder a project of its own.
     pub fn keyed_configs(&self) -> impl Iterator<Item = &PathBuf> {
         let passed = |path: &Path| {
-            let below = path.parent().is_some_and(|dir| dir != self.root);
             let name = path.file_name().and_then(|name| name.to_str());
-            below
-                && path.starts_with(&self.root)
-                && matches!(name, Some(PROJECT_FILE | discover::LEGACY_PROJECT_FILE))
+            let old = matches!(name, Some(PROJECT_FILE | discover::LEGACY_PROJECT_FILE));
+            let main = form::is_main(path);
+            let folder = path.ancestors().nth(if main { 2 } else { 1 });
+            (old || main)
+                && folder.is_some_and(|dir| dir != self.root && dir.starts_with(&self.root))
                 && self.contents.get(path) == Some(&None)
         };
         self.consulted_files
@@ -312,12 +324,13 @@ impl Loaded {
                 .include_globs
                 .as_ref()
                 .is_none_or(|globs| globs.recheck(until))
+            && self.sources.as_ref().is_none_or(form::Sources::unchanged)
     }
 
     /// Could a changed project-relative path belong to an include or to the project's folder, even
     /// if it was deleted?
     pub fn declares_include(&self, path: &Path) -> fastgate_diag::Result<bool> {
-        if path.ends_with(FASTIGNORE) {
+        if path.ends_with(FASTIGNORE) || self.declares(path) {
             return Ok(true);
         }
         let (named, folder) = self.declarations();
@@ -328,10 +341,14 @@ impl Loaded {
     /// Could a project-relative path be a config file of the project's own folder, even if it was
     /// deleted?
     pub fn folder_declares(&self, path: &Path) -> fastgate_diag::Result<bool> {
-        if path.ends_with(FASTIGNORE) {
+        if path.ends_with(FASTIGNORE) || self.declares(path) {
             return Ok(true);
         }
         include::any_names(&self.declarations().1, &self.root.join(path))
+    }
+
+    fn declares(&self, path: &Path) -> bool {
+        self.sources.is_some() && files::declares(path)
     }
 
     /// The include globs and the folder's, each compiled once, with the user's home read once.
@@ -407,18 +424,27 @@ fn load_found(
     })
     .map_err(|d| vec![*d])?;
     let user_home = std::env::home_dir();
+    let gathered = match form::is_main(&file) {
+        true => form::gather(options, (&root, &file), user_home.as_deref(), &mut found),
+        false if !form::reads_old() => Err(vec![form::old_form(&file)]),
+        false => gather(options, &root, &file, user_home.as_deref(), &mut found)
+            .map_err(|fault| vec![*fault]),
+    };
+    let gathered = gathered.map_err(|d| with_warnings(with_root(d, &root), &found.warnings))?;
     let Gathered {
         layers,
         machine_folder,
         includes,
         folder_globs,
-    } = gather(options, &root, &file, user_home.as_deref(), &mut found)
-        .map_err(|d| with_root(vec![*d], &root))?;
+        made,
+    } = gathered;
     if !found.old.is_empty() {
         return Err(with_root(found.old, &root));
     }
+    let sources = made.sources.clone();
+    let in_folder = !folder_globs.is_empty() || sources.is_some();
     let (tree, mut project, mut config, setting_sources) = check_and_resolve(
-        (&layers, !folder_globs.is_empty()),
+        (&layers, in_folder, made),
         &root,
         user_home.as_deref(),
         std::mem::take(&mut found.faults),
@@ -444,6 +470,10 @@ fn load_found(
         &root,
     ));
     warnings.extend(with_root(
+        crate::config::build::recipes::unnamed(&project),
+        &root,
+    ));
+    warnings.extend(with_root(
         crate::config::build::skips::over(&config.runs),
         &root,
     ));
@@ -461,6 +491,7 @@ fn load_found(
         file,
         layers,
         includes,
+        sources,
         folder_globs,
         declared: OnceLock::new(),
         target_dirs: OnceLock::new(),
@@ -513,15 +544,15 @@ pub fn run_graph(home: &Path) -> RunGraph {
 /// holds.
 pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let found = Found {
-        instead: vec![(home.join(GLOBAL_FILE), text.to_owned())],
+        instead: vec![(form::home_file(home), text.to_owned())],
         ..Found::default()
     };
     load_global_found(home, found)
 }
 
 fn load_global_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {
-    let file = home.join(GLOBAL_FILE);
-    let layer = global_layer(&file, MachineRole::Home, &mut found);
+    let file = form::home_file(home);
+    let layer = form::read_home(home, MachineRole::Home, &mut found).layers.pop();
     found.warn_of_limits();
     let mut faults = found.faults;
     let mut global = GlobalFile::default();
@@ -557,6 +588,15 @@ struct Gathered {
     machine_folder: Option<MachineFolder>,
     includes: Vec<PathBuf>,
     folder_globs: Vec<Sourced<String>>,
+    made: Made,
+}
+
+/// What the files of `.fastgate/` give beside the layers.
+#[derive(Default)]
+struct Made {
+    recipes: BTreeMap<String, Sourced<BlockDef>>,
+    resources: BTreeMap<String, Sourced<ResourceDef>>,
+    sources: Option<form::Sources>,
 }
 
 /// Every layer that sets something, lowest first, and the full include membership.
@@ -569,10 +609,12 @@ fn gather(
 ) -> fastgate_diag::Result<Gathered> {
     let project = layers::project_layer(root, file, options.running_version.as_deref(), found)?;
     let local = layers::local_layer(root, file, found);
+    let (env_tree, env_faults) = env_layer(&options.env, Words::Old);
+    found.faults.extend(env_faults);
     let env = Layer {
         kind: LayerKind::Env,
         file: None,
-        tree: env_layer(&options.env),
+        tree: env_tree,
     };
     let (mut flags_tree, flag_faults) = flag_layer(&options.flags);
     found.faults.extend(flag_faults);
@@ -592,7 +634,7 @@ fn gather(
             .flatten(),
         found,
     );
-    let mut layers = machine_layers(folder.as_ref(), home, found);
+    let mut layers = machine_layers(folder.as_ref(), home, found).layers;
     let globs = folder::globs(root, home, user_home);
     let direct = (project, local);
     layers.extend(project_layers(
@@ -635,6 +677,7 @@ fn gather(
         machine_folder: folder,
         includes,
         folder_globs: globs,
+        made: Made::default(),
     })
 }
 
@@ -642,9 +685,9 @@ fn machine_layers(
     folder: Option<&MachineFolder>,
     home: Option<&Path>,
     found: &mut Found,
-) -> Vec<Layer> {
+) -> form::HomeFiles {
     let Some(folder) = folder else {
-        return Vec::new();
+        return form::HomeFiles::none();
     };
     let is_home = home.is_some_and(|path| {
         path == folder.path
@@ -657,14 +700,12 @@ fn machine_layers(
     };
     let mut layers = Vec::new();
     if !is_home && let Some(home) = home {
-        layers.extend(global_layer(
-            &home.join(GLOBAL_FILE),
-            MachineRole::Reserve,
-            found,
-        ));
+        layers.extend(form::read_home(home, MachineRole::Reserve, found).layers);
     }
-    layers.extend(global_layer(&folder.path.join(GLOBAL_FILE), role, found));
-    layers
+    let mut chosen = form::read_home(&folder.path, role, found);
+    layers.append(&mut chosen.layers);
+    chosen.layers = layers;
+    chosen
 }
 
 /// The merged tree, the typed file, the run's config, and where each target's settings come from.
@@ -681,7 +722,7 @@ type Resolved = (
 /// another; a fault the whole shows about a key that already has a fault is left out, because
 /// it follows from that fault. Every fault comes back once.
 fn check_and_resolve(
-    (layers, in_folder): (&[Layer], bool),
+    (layers, in_folder, made): (&[Layer], bool, Made),
     root: &Path,
     user_home: Option<&Path>,
     mut faults: Vec<Diagnostic>,
@@ -690,7 +731,12 @@ fn check_and_resolve(
     let mut tree = stack(layers, &mut faults);
     inherit::apply(&mut tree);
     let sink = Sink::default();
-    let project = read_project(&tree, &sink);
+    let mut project = read_project(&tree, &sink);
+    let new = made.sources.is_some();
+    if new {
+        project.recipe = made.recipes;
+        project.resource = made.resources;
+    }
     let fresh = sink
         .into_diagnostics()
         .into_iter()
@@ -702,7 +748,11 @@ fn check_and_resolve(
     if project.boundary.is_empty() && faults.is_empty() {
         let error = Diagnostic::error(
             &fastgate_diag::codes::config::BOUNDARY_BAD,
-            "the project has no boundary; write each one's `paths` in `.fastgate/boundaries/<name>.toml`",
+            format!(
+                "the project has no boundary; write each one's `paths` in \
+                 `.fastgate/boundaries/<name>.{}`",
+                if new { "yaml" } else { "toml" }
+            ),
         );
         let error = match in_folder {
             true => error,

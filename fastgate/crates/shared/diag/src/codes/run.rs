@@ -378,6 +378,18 @@ and the warning never changes the exit code.",
     next: Some("fastgate run --no-cache"),
 };
 
+pub const MAKES_NOTHING: Code = Code {
+    id: "FG6048",
+    exit: ExitClass::Usage,
+    title: "a recipe does not say which files it makes",
+    explain: "A recipe makes files that a check reads, and `writes` names them. With them fastgate knows \
+whether the files are still there as the recipe left them, and runs it again only when something it reads \
+changed. Without `writes` the recipe runs each time a check needs it. Name its files in `writes`. A \
+command that makes no files and only tells whether something is right is a check of the type `custom`. \
+The warning never changes the exit code.",
+    next: None,
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -413,4 +425,5 @@ pub const ALL: &[&Code] = &[
     &OTHER_COMPILER,
     &MAY_NOT_FIT,
     &PASS_NOT_WITHDRAWN,
+    &MAKES_NOTHING,
 ];

@@ -316,6 +316,10 @@ pub(super) fn add_kills(faults: &mut Vec<ResourceFault>, kills: Vec<ResourceFaul
 impl super::Workers {
     pub(in crate::session) fn close(self, req: &Request<'_>, t: &In<'_>, mut leaf: Leaf) -> Leaf {
         let mut faults = std::mem::take(&mut fastgate_base::sync::lock(&self.retirement).startup);
+        if !self.waits.is_empty() {
+            // A log that takes no more lines only says less.
+            let _ = append(&leaf.report.log, &format!("{}\n", self.waits.join("\n")));
+        }
         let ended = self.retire_for_run(req, req.languages.resources.map(|(_, g)| g), leaf.retired);
         if !ended.faults.is_empty() {
             leaf.retired = false;

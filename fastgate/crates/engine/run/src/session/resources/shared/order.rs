@@ -3,7 +3,10 @@
 mod search;
 use crate::contract::Filter;
 use fastgate_base::format;
-use fastgate_workspace::config::{JobId, Loaded, keys::resource::Share};
+use fastgate_workspace::config::{
+    JobId, Loaded,
+    keys::{resource::Share, service::Refresh},
+};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,7 +31,39 @@ pub struct Claim {
     pub limited: BTreeMap<String, (u32, u32)>,
 }
 
+/// More places than tests of one computer could take at a service.
+const ALL: u32 = 1 << 16;
+
 impl Claim {
+    /// What one group claims of the service `name` and of those that it depends on. All groups of
+    /// a run use one running service, whatever way each of them asks for it.
+    fn of_service(&mut self, loaded: &Loaded, name: &str) {
+        let spec = &loaded.project.resource[name].value;
+        let Some(service) = &spec.service else {
+            return;
+        };
+        for other in &service.depends_on {
+            self.of_service(loaded, &other.value);
+        }
+        let one = loaded.one_name(name);
+        let kept = spec.release.is_some();
+        let bytes = loaded.resource_memory(name);
+        if kept {
+            self.warm.insert(one.to_owned(), bytes);
+        }
+        if spec.share == Share::Run {
+            // A kept service is charged once for all groups already.
+            let own = if kept { 0 } else { bytes };
+            self.shared.insert(name.to_owned(), own);
+        }
+        if kept && !spec.copies_itself() {
+            // One data set for all: who wants it fresh waits until nobody else uses it.
+            let alone = service.refresh == Refresh::Group;
+            let places = if alone { ALL } else { 1 };
+            self.limited.insert(one.to_owned(), (places, ALL));
+        }
+    }
+
     fn bytes(&self) -> u64 {
         sum(&self.shared).saturating_add(self.private)
     }
@@ -405,6 +440,10 @@ pub fn requests(
         for name in names {
             let spec = &loaded.project.resource[name].value;
             let bytes = loaded.resource_memory(name);
+            if spec.service.is_some() {
+                claim.of_service(loaded, name);
+                continue;
+            }
             if spec.release.is_some() {
                 claim.warm.insert(name.clone(), bytes);
             }

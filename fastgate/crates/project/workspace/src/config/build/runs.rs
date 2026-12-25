@@ -35,6 +35,8 @@ pub struct Run {
     pub kind: RunKind,
     /// Effective requirements of this test launch.
     pub resources: Vec<String>,
+    /// Variables of the tests whose text takes values from its services.
+    pub resource_env: BTreeMap<String, String>,
     pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
@@ -413,6 +415,11 @@ pub(super) fn run_of(
     let run = Run {
         kind: kind?,
         resources: def.resources.as_deref().map(strings).unwrap_or_default(),
+        resource_env: def
+            .resource_env
+            .iter()
+            .map(|(name, text)| (name.clone(), text.value.clone()))
+            .collect(),
         cwd,
         wrap,
         env: paths.rooted(&def.env),

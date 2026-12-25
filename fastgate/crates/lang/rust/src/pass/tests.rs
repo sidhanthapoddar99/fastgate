@@ -172,6 +172,7 @@ fn rust(packages: &[&str]) -> Run {
         database: None,
         resources: Vec::new(),
         connections_per_case: None,
+        resource_env: Default::default(),
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
                 manifest: "Cargo.toml".into(),

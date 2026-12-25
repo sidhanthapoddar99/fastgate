@@ -31,6 +31,9 @@ pub struct Languages {
 #[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/rust.yaml"))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Rust {
+    /// How long one single test of this language may take. Normal: `checks.case-limit`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
+    pub case_limit: Option<Text>,
     /// Clippy also checks tests, examples and benches. Normal: `true`.
     pub all_targets: Option<Sourced<bool>>,
     /// Clippy leaves out the packages of other people. Normal: `true`.
@@ -62,6 +65,9 @@ pub struct Rust {
 #[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/python.yaml"))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Python {
+    /// How long one single test of this language may take. Normal: `checks.case-limit`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
+    pub case_limit: Option<Text>,
     /// Which tools, and which version of them.
     #[serde(default)]
     pub tools: Tools,
@@ -86,6 +92,9 @@ pub struct Python {
 #[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/typescript.yaml"))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct TypeScript {
+    /// How long one single test of this language may take. Normal: `checks.case-limit`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
+    pub case_limit: Option<Text>,
     /// Which tools, and which version of them.
     #[serde(default)]
     pub tools: Tools,
@@ -112,6 +121,9 @@ pub struct TypeScript {
 #[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/javascript.yaml"))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct JavaScript {
+    /// How long one single test of this language may take. Normal: `checks.case-limit`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
+    pub case_limit: Option<Text>,
     /// Which tools, and which version of them. JavaScript has no type check.
     #[serde(default)]
     pub tools: UntypedTools,
@@ -135,6 +147,9 @@ pub struct JavaScript {
 #[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/go.yaml"))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Go {
+    /// How long one single test of this language may take. Normal: `checks.case-limit`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
+    pub case_limit: Option<Text>,
     /// Leave the folder's path out of the build, so worktrees share it. Normal: `true`.
     pub trimpath: Option<Sourced<bool>>,
 }
@@ -145,6 +160,9 @@ pub struct Go {
 #[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/c.yaml"))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct C {
+    /// How long one single test of this language may take. Normal: `checks.case-limit`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
+    pub case_limit: Option<Text>,
     /// The configure preset in `CMakePresets.json`. Normal: none.
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub preset: Option<Text>,
@@ -165,7 +183,7 @@ pub struct C {
 pub struct Configure {
     /// More words for the configure call, such as `-DBUILD_TESTING=ON`. Normal: none.
     #[serde(default)]
-    pub args: Texts,
+    pub flags: Texts,
     /// Files that a program reads while CMake is configured, which fastgate can't see. Normal: none.
     #[serde(default)]
     pub reads: Texts,
@@ -180,6 +198,9 @@ pub struct Configure {
 #[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/csharp.yaml"))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CSharp {
+    /// How long one single test of this language may take. Normal: `checks.case-limit`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
+    pub case_limit: Option<Text>,
     /// The build configuration, such as `Debug` or `Release`. Normal: what .NET picks.
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub build_type: Option<Text>,
@@ -223,7 +244,7 @@ pub struct UntypedTools {
 pub enum Tool {
     /// `ruff`, or `ruff@0.14.1`: another version then stops the check.
     Word(String),
-    Table(ToolWithRun),
+    Table(Box<ToolWithRun>),
 }
 
 /// A tool with the command that starts it.

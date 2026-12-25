@@ -4,7 +4,7 @@
 
 use super::error::{DeError, Kind};
 use super::node::NodeDe;
-use crate::config::tree::Value;
+use crate::config::tree::{Node, Value};
 use serde::de::{DeserializeSeed, EnumAccess, IntoDeserializer, VariantAccess, Visitor};
 use std::fmt;
 
@@ -12,9 +12,10 @@ use std::fmt;
 /// `number`, `words` for a list that starts with a word, `list` for any other list, and `table`.
 pub(super) const SHAPE: &str = "$shape";
 
-/// The variant that takes `value`, or `None` when no variant has its shape.
-pub(super) fn shape_of(value: &Value, variants: &[&'static str]) -> Option<&'static str> {
-    let names: &[&str] = match value {
+/// The variant that takes `node`, or `None` when no variant has its shape. A bare number or
+/// true/false of a YAML file is a word where no variant wants it as what it is.
+pub(super) fn shape_of(node: &Node, variants: &[&'static str]) -> Option<&'static str> {
+    let names: &[&str] = match &node.value {
         Value::Bool(_) => &["switch"],
         Value::String(_) => &["word"],
         Value::Integer(_) => &["number"],
@@ -25,8 +26,10 @@ pub(super) fn shape_of(value: &Value, variants: &[&'static str]) -> Option<&'sta
         },
         Value::Float(_) | Value::Datetime(_) => &[],
     };
+    let text = node.written.is_some().then_some(&"word");
     names
         .iter()
+        .chain(text)
         .find_map(|name| variants.iter().find(|variant| *variant == name).copied())
 }
 

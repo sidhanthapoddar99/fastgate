@@ -334,6 +334,11 @@ definitions! {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub recipes: Vec<Sourced<String>>,
+    /// Variables of its tests whose text names a variable of its services, such as
+    /// `{DATABASE_URL}?schema=a`. Only the tests get them, with the values of their own copies.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub resource_env: BTreeMap<String, Sourced<String>>,
     /// Which runs include this target.
     #[serde(default)]
     pub selection: Selection,

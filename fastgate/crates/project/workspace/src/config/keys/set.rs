@@ -219,7 +219,7 @@ fn validate_key(dotted: &str, segments: &[String]) -> fastgate_diag::Result<()> 
     ))
 }
 
-fn split_key(key: &str) -> Result<Vec<String>, String> {
+pub(in crate::config) fn split_key(key: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut chars = key.chars().peekable();
@@ -309,7 +309,7 @@ fn convert_toml(raw: &str, key: &str, val: &toml::Value) -> fastgate_diag::Resul
 
 /// Names the refused key and never its value, because a report and the history keep the refusal and
 /// the value can hold a secret in a form no name marks: a table, a list or a command line.
-fn bad_set(key: &str, why: &str) -> Box<Diagnostic> {
+pub(in crate::config) fn bad_set(key: &str, why: &str) -> Box<Diagnostic> {
     let flag = if key.is_empty() {
         "`--set`".to_owned()
     } else {

@@ -48,7 +48,8 @@ pub(crate) fn command(
     env: &BTreeMap<String, String>,
     vars: &Bindings<'_>,
 ) -> Result<std::process::Command, String> {
-    if let Some(body) = crate::verdict_cache::shell_source(&cmd.run.value)
+    if vars.values.is_none()
+        && let Some(body) = crate::verdict_cache::shell_source(&cmd.run.value)
         && Bindings::default().expand(body).is_err()
     {
         return Err("pass resource values to shell code through the environment".into());
@@ -163,6 +164,7 @@ impl Lookup {
         let alike = Bindings {
             identity: vars.identity,
             memory: vars.memory,
+            values: vars.values,
             ..Bindings::default()
         };
         let (mut env, mut open) = (env.clone(), None);

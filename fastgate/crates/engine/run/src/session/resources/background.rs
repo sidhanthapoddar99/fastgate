@@ -330,6 +330,8 @@ mod tests {
             }
         };
         let workers = super::super::Workers {
+            shelves: Vec::new(),
+            waits: Vec::new(),
             deferred: Default::default(),
             retirement: Default::default(),
             pool: None,

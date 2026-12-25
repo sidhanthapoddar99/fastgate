@@ -66,6 +66,9 @@ pub struct Boundary {
     pub parallel: Option<Sourced<bool>>,
     /// Which earlier passes count: `true`, `whole` or `false`. Normal: `checks.reuse`.
     pub reuse: Option<Sourced<Reuse>>,
+    /// Variables of the shell that its tests and `custom` see, besides those of `checks`.
+    #[serde(default)]
+    pub variables: Kept,
     /// Cargo's build folder for its tests. Only for Rust. Normal: the language's file.
     pub target_dir: Option<Text>,
 
@@ -82,6 +85,16 @@ pub struct Boundary {
     /// Your own commands, by name, for what fastgate does not know. Normal: none.
     #[serde(default)]
     pub custom: BTreeMap<String, Sourced<Custom>>,
+}
+
+/// Which variables of the shell a boundary adds.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Kept {
+    /// Names that are handed on. Their values count for the pass. Normal: none.
+    #[serde(default)]
+    pub keep: Texts,
 }
 
 /// One folder, or a list of folders.

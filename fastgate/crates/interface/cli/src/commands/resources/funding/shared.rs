@@ -1,0 +1,89 @@
+//! One running service for all who want the same. It is known by what it was made of, so every
+//! group, run and worktree with the same lines and files comes to the same name.
+use super::service_id;
+use fastgate_base::fs::flock::{FileLock, open_private_lock};
+use fastgate_base::sync::lock;
+use fastgate_queue::Store;
+use fastgate_workspace::config::Loaded;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::sync::Mutex;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// How many letters of a service's name say what it is. The others say what it was made of.
+const START: usize = 16;
+
+pub(in crate::commands::resources) struct Sharing<'a> {
+    loaded: &'a Loaded,
+    name: &'a str,
+    made: String,
+}
+
+impl<'a> Sharing<'a> {
+    /// `None` when `name` is no service of the project's own files.
+    pub(in crate::commands::resources) fn of(
+        loaded: &'a Loaded,
+        name: &'a str,
+    ) -> Option<Result<Self>> {
+        loaded.service(name)?;
+        let made = loaded.project.resource[name].value.made();
+        let made = made.ok_or_else(|| "cannot tell what a service is made of".to_owned());
+        Some(made.map(|made| Self { loaded, name, made }))
+    }
+
+    /// The start of the name, which stays the same when a file of the service changes.
+    pub(in crate::commands::resources) fn start(
+        &self,
+        store: &Store,
+        project: &str,
+        scope: (&Path, &str),
+    ) -> Result<String> {
+        let mut id = service_id(store, project, scope, &self.made, 0)?;
+        id.truncate(START);
+        Ok(id)
+    }
+
+    /// The name of the running service that this run may use. Where all who use it at once would
+    /// change the same data, the run holds one alone until it ends: a free one, or one more.
+    pub(super) fn reserve(
+        &self,
+        store: &Store,
+        project: &str,
+        scope: (&Path, &str),
+        bytes: u64,
+    ) -> Result<String> {
+        let start = self.start(store, project, scope)?;
+        let content = fastgate_run::session::service_content(self.loaded, self.name, store.kept())?;
+        let id = |number: u32| {
+            let of = format!("{content} {bytes} {number}");
+            let rest = fastgate_base::hex::encode(Sha256::digest(of));
+            format!("{start}{}", &rest[..rest.len() - START])
+        };
+        if self.loaded.project.resource[self.name].value.copies_itself() {
+            return Ok(id(0));
+        }
+        let folder = store.kept().join("services-used-alone");
+        std::fs::create_dir_all(&folder).map_err(|_| "cannot note who uses a service alone")?;
+        (0..)
+            .map(id)
+            .find_map(|id| alone(&folder.join(&id)).map(|free| free.then_some(id)).transpose())
+            .ok_or("no service is free")?
+    }
+}
+
+/// Holds the service of the lock file `path` until this process ends, unless another run has it.
+fn alone(path: &Path) -> Result<bool> {
+    static HELD: Mutex<Vec<(std::path::PathBuf, FileLock)>> = Mutex::new(Vec::new());
+    let mut held = lock(&HELD);
+    if held.iter().any(|(known, _)| known == path) {
+        return Ok(true);
+    }
+    let file = open_private_lock(path, "the note of who uses a service is no plain file")
+        .map_err(|_| "cannot note who uses a service alone")?;
+    let Ok(lock) = FileLock::try_exclusive(file) else {
+        return Ok(false);
+    };
+    held.push((path.to_owned(), lock));
+    Ok(true)
+}

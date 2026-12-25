@@ -35,6 +35,10 @@ pub struct Recipe {
     /// Variables of the commands. Normal: none.
     #[serde(default)]
     pub env: Env,
+    /// Names of `env` that each check gets which names this recipe in its `recipes`. The check's own
+    /// `env` wins. Only without `blocks`. Normal: none.
+    #[serde(default)]
+    pub export: Texts,
     /// How long one block may take. Normal: `60m`.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub limit: Option<Text>,
@@ -99,6 +103,10 @@ pub struct Block {
     /// Variables of the commands. They win over the recipe's, name by name. Normal: none.
     #[serde(default)]
     pub env: Env,
+    /// Names of its `env` that each check gets which names this block in its `recipes`. The check's
+    /// own `env` wins. Normal: none.
+    #[serde(default)]
+    pub export: Texts,
     /// How long the block may take. Normal: the recipe's.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub limit: Option<Text>,
@@ -145,6 +153,7 @@ impl Recipe {
             platform: self.platform.clone(),
             args: self.args.clone(),
             env: self.env.clone(),
+            export: self.export.clone(),
             limit: self.limit.clone(),
             root: self.root.clone(),
             request: self.request.clone(),
@@ -176,6 +185,7 @@ impl Recipe {
             ("reads", self.reads.is_some()),
             ("writes", !self.writes.is_empty()),
             ("packages", !self.packages.is_empty()),
+            ("export", !self.export.is_empty()),
             ("request", !self.request.is_empty()),
             ("cleanup", self.cleanup.is_some()),
             ("reuse", self.reuse.is_some()),

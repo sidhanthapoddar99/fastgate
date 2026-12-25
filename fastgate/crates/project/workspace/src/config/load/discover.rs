@@ -5,6 +5,9 @@ use super::{Find, PROJECT_FILE};
 use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
 
+/// The project's own file, from its main folder.
+pub(super) const MAIN_FILE: &str = ".fastgate/fastgate.yaml";
+
 pub(super) const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
 
 /// The project file and its root.
@@ -45,8 +48,12 @@ pub(super) fn find_with(
                 let not_a_file = std::io::Error::from(std::io::ErrorKind::InvalidInput);
                 return Err(unreadable(&file, &not_a_file).into());
             };
-            let root = resolved(folder)?;
-            let file = root.join(name);
+            let folder = resolved(folder)?;
+            let file = folder.join(name);
+            let root = match super::form::is_main(&file) {
+                true => folder.parent().unwrap_or(&folder).to_owned(),
+                false => folder,
+            };
             Ok((root, file))
         }
         Find::Upward(start) => {
@@ -72,6 +79,11 @@ fn upward(
     mut missing: impl FnMut(&Path, Absent),
 ) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
     for dir in start.ancestors() {
+        let main = dir.join(MAIN_FILE);
+        if present(&main)? && !is_home(dir) {
+            return Ok((dir.to_path_buf(), main));
+        }
+        missing(&main, Absent::Config);
         let file = dir.join(PROJECT_FILE);
         if present(&file)? {
             return Ok((dir.to_path_buf(), file));
@@ -88,7 +100,7 @@ fn upward(
             return Err(Diagnostic::error(
                 &codes::config::NOT_FOUND,
                 format!(
-                    "no {PROJECT_FILE} between {} and its checkout root {}",
+                    "no {MAIN_FILE} between {} and its checkout root {}",
                     start.display(),
                     dir.display()
                 ),
@@ -100,11 +112,17 @@ fn upward(
     Err(Diagnostic::error(
         &codes::config::NOT_FOUND,
         format!(
-            "no {PROJECT_FILE} in {} or any folder above it",
+            "no {MAIN_FILE} in {} or any folder above it",
             start.display()
         ),
     )
     .into())
+}
+
+/// Whether the folder's `.fastgate` is fastgate's home, whose `fastgate.yaml` is this computer's.
+fn is_home(dir: &Path) -> bool {
+    let named = std::env::var_os(fastgate_base::env::HOME_ENV).map(PathBuf::from);
+    super::folder_is_home(dir, named.as_deref(), std::env::home_dir().as_deref())
 }
 
 fn stale_project_config(file: &Path) -> Box<Diagnostic> {

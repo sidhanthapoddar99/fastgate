@@ -39,7 +39,8 @@ pub struct Unit {
     pub launcher: Vec<String>,
     /// Optional path to the named tool, for example `".venv/bin/ruff"` from the unit root.
     pub executable: Option<String>,
-    /// The version the unit accepts, exactly as the tool prints it.
+    /// The version the unit accepts, exactly as the tool prints it. Empty takes any: its program
+    /// counts for the pass either way.
     pub version: String,
     /// Optional TypeScript project file relative to the unit's root.
     pub project_file: Option<String>,
@@ -114,7 +115,10 @@ impl Unit {
         record("args", fail(refused_unit_args(self.tool, &self.args)));
         record(
             "version",
-            fail((!is_version(&self.version)).then(|| "expected an exact tool version".into())),
+            fail(
+                (!self.version.is_empty() && !is_version(&self.version))
+                    .then(|| "expected an exact tool version".into()),
+            ),
         );
         if let Some(file) = &self.project_file {
             let file = normalize(file);
