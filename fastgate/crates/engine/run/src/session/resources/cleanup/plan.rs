@@ -234,7 +234,9 @@ impl Step {
         let name = tool.to_str().ok_or(CHANGED)?;
         let gone = |name: &str, why: &str| format!("{CHANGED}. `{name}`: {why}");
         let (_, look) = Self::programs(snapshot, (name, &args), &env, &no_manager, &gone)?;
-        if look.tools != self.chain {
+        // An installed program can have been updated or linked since, and it stays the same program
+        // for this command. Else nobody could end the service any more.
+        if !look.tools.keys().eq(self.chain.keys()) {
             return Err(CHANGED.into());
         }
         let mut cmd = Command::new(tool);

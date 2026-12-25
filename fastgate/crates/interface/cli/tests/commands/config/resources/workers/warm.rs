@@ -346,7 +346,7 @@ mod overlap;
 mod pressure;
 mod recovery;
 
-fn queue(env: &[(&str, &str)]) -> fastgate_queue::Store {
+pub(super) fn queue(env: &[(&str, &str)]) -> fastgate_queue::Store {
     let runtime = env
         .iter()
         .find(|v| v.0 == "FASTGATE_PRIVATE_QUEUE")

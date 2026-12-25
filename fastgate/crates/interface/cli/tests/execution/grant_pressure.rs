@@ -9,11 +9,17 @@ const MIB: u64 = 1 << 20;
 const COLD: u64 = 384 * MIB;
 
 pub(super) fn sample() -> Sample {
+    sample_beside("true")
+}
+
+/// The sample whose second target runs `peer` beside the first one.
+fn sample_beside(peer: &str) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     crate::common::write_project(
         root.join("fastgate.toml"),
-        r#"
+        format!(
+            r#"
 [machine]
 memory = "384MiB"
 
@@ -24,8 +30,9 @@ timeout = "30s"
 
 [target.peer]
 runner = "command"
-command = ["true"]
-"#,
+command = ["sh", "-c", "{peer}"]
+"#
+        ),
     )
     .unwrap();
     fs::write(
@@ -335,4 +342,21 @@ fn a_job_that_exceeds_its_cold_cap_is_unjudged_without_another_execution() {
     );
     assert!(doc["cases"].is_null(), "{doc}");
     assert_eq!(grants(&sample), [(COLD, "max".into())]);
+}
+
+/// No result counts after the kernel killed a process of the run, so the others do not go on.
+#[test]
+fn a_run_ends_as_soon_as_it_ran_out_of_memory() {
+    if crate::common::guard_off() || fastgate_exec::outside::reran() {
+        return;
+    }
+    let sample = sample_beside("touch began; sleep 90; touch ended");
+    let root = sample.dir.path();
+    fs::write(root.join("asked"), "420").unwrap();
+    let (doc, out) = sample.json(&["run", "work", "peer"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let codes = doc["diagnostics"].as_array().expect("diagnostics");
+    assert!(codes.iter().any(|item| item["code"] == "FG8024"), "{doc}");
+    assert!(root.join("began").exists(), "both ran side by side: {doc}");
+    assert!(!root.join("ended").exists(), "{doc}");
 }

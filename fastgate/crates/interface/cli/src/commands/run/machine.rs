@@ -247,6 +247,14 @@ pub(in crate::commands) fn cap_clear(lease: &Lease) -> Result<(), String> {
     held_clear(capped.as_ref())
 }
 
+/// How often the run of `lease` ran out of memory under its hard cap so far, where its host counts
+/// that. The launcher reads the same count at the run's end, and one alone leaves no result.
+fn cap_ooms(lease: &Lease) -> Option<u64> {
+    let slice = lease.enclosing_slice().ok()??;
+    let hits = fastgate_exec::isolation::slice_cap_hits(&slice).ok()?;
+    Some(hits.oom)
+}
+
 /// Whether the hard memory cap of `capped`, a run unit its launcher holds for life, refused
 /// nothing, from the unit's own counts. A unit with no kernel cap is clear.
 fn held_clear(capped: Option<&fastgate_exec::isolation::handle::Handle>) -> Result<(), String> {

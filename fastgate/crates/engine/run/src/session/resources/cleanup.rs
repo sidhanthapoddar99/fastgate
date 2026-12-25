@@ -32,6 +32,8 @@ const MAX: usize = 1024 * 1024;
 const RECORD: &str = "stop.json";
 /// Marks a resource that published a secret, whose value no record may hold.
 const SECRET: &str = "secret-published";
+const LOST: &str = "its folder in the fastgate home is gone, and with it the commands that end it. \
+End it yourself, then run `fastgate resources gc`";
 pub(super) const WITHHELD: &str = "what the command printed is not shown, because it may hold a secret that \
 this resource published. Run the command yourself to read it";
 
@@ -276,6 +278,13 @@ pub fn recover_resource(
     .map(drop)
 }
 
+/// Whether the folder of `entry` is gone, as after somebody deleted the fastgate home. Its commands
+/// were in there, so nobody can end it any more.
+pub fn is_lost(home: &Path, entry: &Entry) -> Result<bool, String> {
+    let there = path(home, entry).try_exists();
+    Ok(!there.map_err(|_| "cannot inspect cleanup folder")?)
+}
+
 /// Ends the service `entry` with the `capture` and the `check` of a run that starts its next
 /// version. The run's own grant pays, because it may have no room for another one below it.
 pub fn end_inside(
@@ -319,6 +328,9 @@ pub(super) fn close(
     {
         journal.change(Some(&key), None)?;
         return Ok(None);
+    }
+    if is_lost(home, entry)? {
+        return Err(LOST.into());
     }
     let parent = Claimed::reopen_claim(&path, stop.folder)?;
     let _guard = lock(&parent)?;
