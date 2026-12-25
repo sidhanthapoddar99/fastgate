@@ -79,6 +79,9 @@ impl Facts<'_> {
         paths: &Globs,
         except: &Globs,
     ) -> bool {
+        if !except.holds(&join(&package.folder, MANIFEST)) {
+            return false;
+        }
         let deeper: Vec<&str> = all
             .iter()
             .filter(|other| {
@@ -91,10 +94,7 @@ impl Facts<'_> {
                 && !deeper.iter().any(|sub| within(path, sub))
                 && paths.holds(path)
         };
-        if self.any_file(&package.folder, &|path| own_rs(path) && !except.holds(path)) {
-            return false;
-        }
-        self.any_file(&package.folder, &own_rs) || except.holds(&join(&package.folder, MANIFEST))
+        !self.any_file(&package.folder, &|path| own_rs(path) && !except.holds(path))
     }
 
     /// Every member: the ones that the workspace names, and each package inside it that one of
