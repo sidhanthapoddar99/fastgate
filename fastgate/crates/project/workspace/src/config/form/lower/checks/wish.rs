@@ -190,7 +190,7 @@ pub(crate) fn of(
             continue;
         };
         let (mut paths, mut packages) = (Vec::new(), Vec::new());
-        if runner == Runner::Rustfmt
+        if (runner == Runner::Rustfmt || paths::reads_project(runner))
             && !settings.except.is_empty()
             && paths::of(model.facts, lane, (&root.value, runner), &settings.except).is_empty()
         {

@@ -329,6 +329,49 @@ fn a_typecheck_whose_files_are_all_left_out_by_except_is_no_check() {
 }
 
 #[test]
+fn a_typescript_typecheck_whose_files_are_all_left_out_by_except_is_no_check() {
+    let loaded = Project::new(&[
+        (
+            ".fastgate/languages/typescript.yaml",
+            "lint: false\nformat: false\ntypecheck:\n  except: ['scripts/*.ts']\n",
+        ),
+        (
+            ".fastgate/boundaries/ctl.yaml",
+            "paths: [scripts/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        (
+            ".fastgate/boundaries/web.yaml",
+            "paths: [web/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        ("scripts/a.ts", "export const a: number = 1;\n"),
+        ("scripts/README.md", "# scripts\n"),
+        ("scripts/tsconfig.json", "{}\n"),
+        (
+            "scripts/package.json",
+            r#"{"name":"scripts","devDependencies":{"typescript":"5.0.0"}}"#,
+        ),
+        ("web/b.ts", "export const b: number = 2;\n"),
+        ("web/tsconfig.json", "{}\n"),
+        (
+            "web/package.json",
+            r#"{"name":"web","devDependencies":{"typescript":"5.0.0"}}"#,
+        ),
+    ])
+    .loaded();
+    assert!(!loaded.config.checks.contains_key("ctl.typecheck"));
+    assert!(loaded.checks_for("typecheck", Some("ctl")).is_empty());
+    assert!(loaded.absent().iter().all(|a| a.boundary != "ctl"));
+    assert!(loaded.config.checks.contains_key("web.typecheck"));
+    assert!(
+        loaded
+            .config
+            .gate_without_paths
+            .waives(GateRung::Typecheck, "scripts/a.ts")
+            .is_some()
+    );
+}
+
+#[test]
 fn a_boundary_with_one_file_left_after_except_still_gets_its_check() {
     let ts = Project::new(&[
         (
@@ -373,18 +416,19 @@ fn a_boundary_with_one_file_left_after_except_still_gets_its_check() {
         ["scripts", "!scripts/skip.py"]
     );
 
-    // Where the tool's own project file decides the files (`tsc`, Clippy), `except` does not drop the check.
+    // A `tsc` boundary with one source file left after `except` still gets its type check.
     let tsc = Project::new(&[
         (
             ".fastgate/languages/typescript.yaml",
-            "lint: false\nformat: false\ntypecheck:\n  except: [web/**]\n",
+            "lint: false\nformat: false\ntypecheck:\n  except: [web/skip.ts]\n",
         ),
         (
             ".fastgate/boundaries/web.yaml",
             "paths: [web/**]\nlanguage: typescript\ntest: false\n",
         ),
         ("web/tsconfig.json", "{}\n"),
-        ("web/a.ts", "export const a = 1;\n"),
+        ("web/skip.ts", "export const a = 1;\n"),
+        ("web/keep.ts", "export const b = 2;\n"),
     ])
     .loaded();
     assert!(tsc.config.checks.contains_key("web.typecheck"));

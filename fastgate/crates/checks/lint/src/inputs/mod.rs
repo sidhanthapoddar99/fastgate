@@ -406,8 +406,15 @@ mod tests {
             let found = paths(&unit(tool, "", &[".", "!scripts"]), dir.path(), &files)
                 .expect("python sources");
             assert_eq!(found.given, ["app/main.py", "app/types.pyi"], "{tool:?}");
-            let empty = paths(&unit(tool, "", &[".", "!app", "!scripts"]), dir.path(), &files);
-            assert!(empty.is_err(), "{tool:?} must refuse when only non-Python files remain");
+            let empty = paths(
+                &unit(tool, "", &[".", "!app", "!scripts"]),
+                dir.path(),
+                &files,
+            );
+            assert!(
+                empty.is_err(),
+                "{tool:?} must refuse when only non-Python files remain"
+            );
         }
         // Listing tools keep `given` empty when `!` turns an entry into a glob, so they never
         // hand non-language files directly on argv.

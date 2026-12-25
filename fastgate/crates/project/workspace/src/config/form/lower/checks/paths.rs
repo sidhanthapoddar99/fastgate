@@ -22,6 +22,9 @@ fn endings(runner: Runner) -> Option<&'static [&'static str]> {
         Runner::Oxlint => Some(&[
             "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "vue", "svelte", "astro",
         ]),
+        Runner::Tsc | Runner::BunCheck => {
+            Some(&["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"])
+        }
         Runner::Rustfmt => Some(&["rs"]),
         _ => None,
     }

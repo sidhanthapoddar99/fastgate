@@ -5,6 +5,7 @@
 Fixed
 
 - Python type checks (`mypy`, `ty`) with `except` now pass only Python source files (`.py`, `.pyi`) on the command line instead of non-Python files such as `README.md` or `uv.lock`.
+- Project-file type checks (`tsc`, `bun-check`) are no longer created for a boundary whose source files are all excluded by `except`.
 
 ## 0.9.1
 
