@@ -146,6 +146,13 @@ pub(super) struct Found {
 }
 
 impl Run<'_> {
+    /// The reuse mode of `target`: its own `reuse`, or the project's.
+    pub(super) fn target_reuse(&self, target: &str) -> Reuse {
+        let own = self.loaded.project.target.get(target);
+        let own = own.and_then(|at| at.value.reuse.as_ref());
+        own.map_or(self.loaded.config.reuse, |at| at.value)
+    }
+
     /// Looks for a pass of `target`: that of the whole target, which may answer a part, and then
     /// that of what the run makes. Of each, one that the target built alone comes before one that
     /// this checkout made with the target's group, whose build its folder holds, but where the run's
@@ -162,9 +169,7 @@ impl Run<'_> {
         let filtered = self.filters.on(target).is_some();
         let narrowed = filtered || self.scoped.contains_key(target);
         let (mut refused, mut own) = (None, None);
-        let own_reuse = self.loaded.project.target.get(target);
-        let own_reuse = own_reuse.and_then(|at| at.value.reuse.as_ref());
-        let reuse = own_reuse.map_or(self.loaded.config.reuse, |at| at.value);
+        let reuse = self.target_reuse(target);
         let whole = keys.whole.iter().map(|builds| (builds, true));
         for (builds, whole) in whole.chain([(&keys.own, false)]) {
             if !whole && narrowed && reuse == Reuse::Whole {

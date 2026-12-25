@@ -123,6 +123,8 @@ fn a_run_prunes_only_its_projects_passes_to_nine_tenths_of_the_limit() {
 fn zero_room_prunes_the_pass_just_published_after_reporting_its_result() {
     let f = Fixture::new();
     f.limit(0);
+    // Tests ordinary-v2 post-publish pruning with max-pass-bytes: 0; the run graph has its own retention.
+    f.sample.run_graph("beside");
     crate::common::commit(f.sample.dir.path(), "test project");
     for _ in 0..2 {
         let (doc, out) = f.sample.json(&["run", "--cache"]);

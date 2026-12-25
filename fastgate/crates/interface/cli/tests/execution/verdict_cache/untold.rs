@@ -159,6 +159,10 @@ fn a_pass_that_was_wrong_ends_the_results_from_before_it_and_not_the_next_one() 
     for args in [&[][..], &["--cache-shadow"]] {
         for told in [true, false] {
             let project = suite();
+            if !told {
+                // Tests beside mode sampling via old passes while the graph cannot be opened.
+                project.sample.run_graph("beside");
+            }
             project.write("data/input.txt", "two");
             run(&project, &[], 0);
             for name in ["more", "draw"] {
@@ -262,6 +266,8 @@ fn a_clean_up_makes_no_other_target_run() {
     ];
     for (what, clean_up) in ways {
         let project = two_suites();
+        // Tests beside mode: pruning ordinary-v2 passes makes passes rerun while the graph would reuse.
+        project.sample.run_graph("beside");
         run(&project, &[OTHER], 0);
         // The oldest goes first: the pass of the check, and then one that makes the room.
         let old = |path: &Path, hours: u64| {

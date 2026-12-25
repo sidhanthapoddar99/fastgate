@@ -176,6 +176,8 @@ fn an_edit_during_the_wait_reaches_what_still_runs_and_a_reused_check() {
 #[test]
 fn a_pass_that_another_checkout_stores_during_the_wait_is_reused_after_it() {
     let fixture = Fixture::new();
+    // Hides and restores the ordinary-v2 pass file alone; the run graph still holds the green.
+    fixture.sample.run_graph("beside");
     fixture.commit_inputs();
     fixture.prime();
     let other = tempfile::tempdir().unwrap();

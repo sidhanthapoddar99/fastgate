@@ -74,8 +74,8 @@ impl Run<'_> {
             return;
         }
         let work = self.graph_work(target, choice);
-        // It was asked when it decided.
-        if self.graph_decides() {
+        // It was already asked when it decided; a worker applying a handoff asks now.
+        if self.graph_decides() && self.graph.asked.contains_key(target) {
             match passes {
                 Passes::Match(_) => self.graph.matched.insert(target.to_owned(), work),
                 Passes::Run => self.graph.matched.remove(target),
@@ -134,7 +134,18 @@ impl Run<'_> {
     /// The replies to what this run asked, by target.
     pub(in crate::verdict_cache) fn graph_replies(&mut self) -> BTreeMap<String, Reply> {
         if self.graph_decides() {
-            return std::mem::take(&mut self.graph.replied);
+            let mut replies = std::mem::take(&mut self.graph.replied);
+            let needs_more = self
+                .graph
+                .asked
+                .keys()
+                .any(|target| !replies.contains_key(target));
+            if needs_more && let Some(beside) = self.graph_beside() {
+                for (target, reply) in beside.replies() {
+                    replies.entry(target).or_insert(reply);
+                }
+            }
+            return replies;
         }
         match self.graph_beside() {
             Some(beside) if !self.graph.asked.is_empty() => beside.replies(),

@@ -391,6 +391,12 @@ impl Run<'_> {
     fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
         let mut observed = std::mem::take(&mut pending.watch).observed()?;
         self.leave_to_others(&target.name, pending, &mut observed);
+        // A recipe output is already counted by the recipe's fact when read unchanged;
+        // if modified during the test itself, it stays in `observed.changed` so FG6038 names it.
+        {
+            let made = self.counts_made(&target.name);
+            observed.stable.retain(|path| !made(path));
+        }
         if target.status != TargetStatus::Passed {
             let opened = observed.stable.iter().chain(&observed.changed);
             pending.unread |= self.beside(target, pending, opened).is_some();
@@ -406,10 +412,6 @@ impl Run<'_> {
         };
         let root = pending.before.files.root();
         let mut done = {
-            let made = self.counts_made(&target.name);
-            // A recipe output is already counted by the recipe's fact when read unchanged;
-            // if modified during the test itself, it stays in `observed.changed` so FG6038 names it.
-            observed.stable.retain(|path| !made(path));
             let view = observed::View {
                 redactor: self.redactor(),
                 root,

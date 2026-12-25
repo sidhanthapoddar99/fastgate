@@ -105,7 +105,7 @@ impl Run<'_> {
         let target = looked.target.as_str();
         let own = self.asked(target);
         let is_part = own != Asked::All;
-        let keeps_parts = self.loaded.config.reuse != Reuse::Whole;
+        let keeps_parts = self.target_reuse(target) != Reuse::Whole;
         let asked = [
             (Asked::All, true, is_part),
             (own, false, !is_part || keeps_parts),
