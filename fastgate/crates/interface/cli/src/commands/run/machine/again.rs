@@ -97,16 +97,24 @@ impl Work<'_> {
         dir: &Folder,
         leaves: Vec<String>,
         (held, stands): (Option<&fastgate_queue::Lease>, Stands),
+        placement: Option<fastgate_run::placement::Placement>,
     ) -> BTreeMap<String, Moved> {
         let Some(args) = self.reuse.filter(|_| !leaves.is_empty()) else {
             return BTreeMap::new();
         };
         let lease = held.map(|lease| lease.env()).unwrap_or_default();
-        self.deciding(home, dir, args, held, |verdicts, config, languages| {
-            let since = since(self.answered, self.run_id);
-            let place = (self.loaded.root.as_path(), config, languages);
-            moved(leaves, (&lease, stands), place, (verdicts, since))
-        })
+        self.deciding_placed(
+            home,
+            dir,
+            args,
+            held,
+            placement,
+            |verdicts, config, languages| {
+                let since = since(self.answered, self.run_id);
+                let place = (self.loaded.root.as_path(), config, languages);
+                moved(leaves, (&lease, stands), place, (verdicts, since))
+            },
+        )
     }
 }
 
@@ -142,7 +150,13 @@ impl Work<'_> {
             .map(str::to_owned)
             .collect();
         match self.looking_from(home) {
-            Some(dir) => self.moved(home, &dir, leaves, (None, stands)),
+            Some(dir) => self.moved(
+                home,
+                &dir,
+                leaves,
+                (None, stands),
+                super::builds::disk_only(home, self),
+            ),
             None => leaves
                 .into_iter()
                 .map(|name| (name, Moved::default()))

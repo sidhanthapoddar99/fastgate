@@ -334,7 +334,8 @@ impl Driver<'_, '_> {
         let ids: Vec<JobId> = reused.map(|(id, _)| id.clone()).collect();
         let leaves = ids.iter().map(|id| id.run_name().to_owned()).collect();
         let held = (Some(self.lease), Stands::Inside);
-        let moved = self.work.moved(self.home, dir, leaves, held);
+        let placement = Some(super::super::super::placement(&batch.builds));
+        let moved = self.work.moved(self.home, dir, leaves, held, placement);
         for id in ids {
             if let Some(moved) = moved.get(id.run_name()) {
                 let why = Failure(vec![again::refusal(id.run_name(), moved)]);

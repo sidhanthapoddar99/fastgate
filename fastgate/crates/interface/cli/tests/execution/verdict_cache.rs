@@ -51,6 +51,7 @@ mod rooted;
 mod run_graph;
 mod runners;
 mod rust;
+mod rust_held;
 mod shadow;
 mod shadow_builds;
 mod shared_part;
