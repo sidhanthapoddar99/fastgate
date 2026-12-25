@@ -1,7 +1,9 @@
 //! `paths` of a boundary as one question: the order counts, and the last glob that matches says
 //! whether a file belongs to it, as in a `.gitignore`.
 
-use crate::init::tree::within;
+use super::Facts;
+use super::suffix::can_match_ext;
+use crate::init::tree::{join, within};
 use crate::select::matcher::project_glob;
 use globset::{Glob, GlobMatcher};
 use std::cell::OnceCell;
@@ -149,6 +151,51 @@ impl Globs {
         let last = self.globs.iter().rev();
         let mut last = last.filter(|(_, glob)| glob.holds(path));
         last.next().is_some_and(|(takes, _)| *takes)
+    }
+
+    /// The literal folders of positive globs that can match a `.rs` file.
+    pub(crate) fn rust_bases(&self, facts: &Facts<'_>) -> Vec<String> {
+        let mut folders = Vec::new();
+        for (i, (takes, one)) in self.globs.iter().enumerate() {
+            if !*takes {
+                continue;
+            }
+            let folder = match &one.rest {
+                Rest::Nothing if one.head.ends_with(".rs") && self.holds(&one.head) => {
+                    Some(base(&one.head).path)
+                }
+                Rest::All
+                    if !self.is_file_below(i, &one.head, facts)
+                        && (self.holds(&join(&one.head, "__fg.rs"))
+                            || self.holds(&join(&one.head, "__fg/__fg.rs"))) =>
+                {
+                    Some(one.head.clone())
+                }
+                Rest::Pattern(glob, _) if can_match_ext(glob.glob(), ".rs") => {
+                    Some(base(glob.glob()).path)
+                }
+                _ => None,
+            };
+            if let Some(folder) = folder
+                && !folders.contains(&folder)
+            {
+                folders.push(folder);
+            }
+        }
+        folders
+    }
+
+    /// Whether `self.globs[i]` is the synthetic `<file>/**` pair added after a literal file path.
+    fn is_file_below(&self, i: usize, head: &str, facts: &Facts<'_>) -> bool {
+        if facts.is_file(head) {
+            return true;
+        }
+        i > 0
+            && matches!(
+                &self.globs[i - 1],
+                (true, One { head: prev, rest: Rest::Nothing }) if prev == head
+            )
+            && !facts.holds_any(head)
     }
 }
 

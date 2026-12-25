@@ -7,6 +7,7 @@ mod cargo;
 mod globs;
 mod names;
 mod roots;
+mod suffix;
 mod tools;
 mod typescript;
 

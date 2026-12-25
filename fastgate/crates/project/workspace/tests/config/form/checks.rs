@@ -440,3 +440,33 @@ fn a_boundary_with_one_file_left_after_except_still_gets_its_check() {
     .loaded();
     assert!(clippy.config.checks.contains_key("api.lint"));
 }
+
+#[test]
+fn a_data_file_in_another_crate_selects_the_boundary_without_pulling_that_crate_into_clippy() {
+    use fastgate_workspace::select::{Changes, Rung, for_rung, select};
+
+    let loaded = workspace(&[
+        ("core/data/schema.json", "{}\n"),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**, core/data/schema.json, core/assets/*.json]\ntest: false\n",
+        ),
+    ])
+    .loaded();
+    assert_eq!(
+        loaded.config.checks["api.lint"].unit.args,
+        ["--package=api"]
+    );
+    let changes = Changes {
+        paths: vec!["core/data/schema.json".into()],
+        ..Changes::default()
+    };
+    let plan = for_rung(
+        &loaded.compiled,
+        select(&loaded.compiled, &changes).expect("select"),
+        Rung::Lint,
+    )
+    .expect("rung");
+    let names: Vec<_> = plan.run_names().collect();
+    assert_eq!(names, ["api.lint"]);
+}
