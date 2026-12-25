@@ -83,6 +83,8 @@ When something that a block reads changes while the block runs, the checks go on
 
 Every file that it made, by its content, for each check and block that names it, and for each check behind a recipe that waits for it. So nobody needs `reads` for these files, also when Git ignores them. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count. A link into `node_modules` or another tool's cache counts by where it leads.
 
+When a recipe changes and makes a check run again, `fastgate why`, reports, `fastgate analyze reuse`, and `fastgate improve` name `recipe <name>` (never `toolchain`). On Linux, when none of the in-place modified files was opened or compiled from (and no service reads the recipe's files), fastgate records one finding per recipe across all affected groups, replays a candidate `reads:` line over the kept runs (or advises trimming the recipe if the copy's top folder was listed), and surfaces it at the end of runs losing over 10 s, in `fastgate improve`, and in `fastgate analyze reuse`. After pasting a `reads:` line, edit a file the tests need and verify they run.
+
 ## What you have to name in `reads`
 
 **These count by themselves,** by their content: the code that `language` or `packages` finds, and each word of a command or of `env` that names a file or a folder of the project. Of a folder every file counts that Git does not ignore, and a script brings the scripts that it sources or starts. A data file that Git ignores doesn't count by its name alone: for `run: [cp, made/data, out/copy]` write `reads: [made/data]`.

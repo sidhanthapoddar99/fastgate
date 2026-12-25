@@ -10,11 +10,7 @@ fn files(paths: &[&str]) -> Files {
     }
 }
 
-fn base_check<'a>(
-    current: &'a Files,
-    diff: &'a MadeDiff,
-    watch: &'a MadeWatch,
-) -> RecipeCheck<'a> {
+fn base_check<'a>(current: &'a Files, diff: &'a MadeDiff, watch: &'a MadeWatch) -> RecipeCheck<'a> {
     RecipeCheck {
         recipe: "stage",
         current,

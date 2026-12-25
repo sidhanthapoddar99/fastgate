@@ -17,7 +17,7 @@ mod why_ran;
 
 pub(crate) use asked::own_args;
 pub(crate) use proofs::{Leaf, leaves};
-pub(crate) use run_end::line as run_end_line;
+pub(crate) use run_end::{line as run_end_line, unopened_lines as run_unopened_lines};
 pub(crate) use rungs::{Listed as InReport, Rung};
 pub(crate) use saved::LastSave;
 
@@ -142,6 +142,9 @@ impl Costs {
         doc["widths"] = json!(self.command.widths);
         if let Some(end) = self.end_set_by() {
             doc["end_set_by"] = end;
+        }
+        if let Some(unopened) = self.unopened_recipes() {
+            doc["unopened_recipes"] = unopened;
         }
     }
 

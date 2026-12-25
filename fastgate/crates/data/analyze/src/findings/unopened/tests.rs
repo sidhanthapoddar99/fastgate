@@ -1,4 +1,5 @@
 use super::*;
+use crate::Rule;
 use crate::findings::findings;
 use fastgate_analytics::commands::{Busy, Cases, Held, Parts, Phases, Waits};
 use fastgate_analytics::local_time::Day;
@@ -100,47 +101,54 @@ fn proven_rc(recipe: &str, opened: &str, changed: &str) -> RecipeCause {
     }
 }
 
+fn two_group_run(id: &str, started_ms: i64, changed: &str) -> Command {
+    let mut run = test_cmd(id, started_ms, secs(20));
+    run.targets = vec![
+        with_recipe_cause(
+            test_target("app.a", 0, 20),
+            proven_rc("stage", "copy/a", changed),
+        ),
+        with_recipe_cause(
+            test_target("app.b", 0, 15),
+            proven_rc("stage", "copy/b", changed),
+        ),
+        test_target("app.needed", 0, 5),
+    ];
+    run
+}
+
 #[test]
 fn groups_two_targets_into_one_finding_with_reads_lines_and_replay_wording() {
-    let mut r1 = test_cmd("r1", 1_000, secs(20));
-    r1.targets = vec![
-        with_recipe_cause(
-            test_target("app.a", 0, 20),
-            proven_rc("stage", "copy/a", "copy/other/x.txt"),
-        ),
-        with_recipe_cause(
-            test_target("app.b", 0, 15),
-            proven_rc("stage", "copy/b", "copy/other/x.txt"),
-        ),
-        test_target("app.needed", 0, 5),
-    ];
-    let mut r2 = test_cmd("r2", 2_000, secs(20));
-    r2.targets = vec![
-        with_recipe_cause(
-            test_target("app.a", 0, 20),
-            proven_rc("stage", "copy/a", "copy/other/y.txt"),
-        ),
-        with_recipe_cause(
-            test_target("app.b", 0, 15),
-            proven_rc("stage", "copy/b", "copy/other/y.txt"),
-        ),
-        test_target("app.needed", 0, 5),
-    ];
+    let r1 = two_group_run("r1", 1_000, "copy/other/x.txt");
+    let r2 = two_group_run("r2", 2_000, "copy/other/y.txt");
     let runs = [&r1, &r2];
     let list = causes(&runs);
     assert_eq!(list.len(), 1, "{list:?}");
     let c = &list[0];
-    assert_eq!(c.recipe, "stage");
-    assert_eq!(c.targets.len(), 2);
-    assert_eq!(c.wall_ms, 30_000);
-    assert_eq!(c.replay_runs, 2);
-    assert_eq!(c.replay_kept, 2);
-    assert_eq!(c.replay_saved_ms, 30_000);
-    assert!(c.recommendation.contains("reads: ['copy/a/**']"), "{}", c.recommendation);
-    assert!(c.recommendation.contains("reads: ['copy/b/**']"), "{}", c.recommendation);
-    assert!(c.recommendation.contains("in the 2 kept runs this line would have saved"), "{}", c.recommendation);
-    assert!(c.recommendation.contains("Change a file that the tests need and see them run."), "{}", c.recommendation);
-    assert!(!c.recommendation.to_lowercase().contains("safe"), "{}", c.recommendation);
+    assert_eq!(
+        (
+            c.recipe.as_str(),
+            c.targets.len(),
+            c.wall_ms,
+            c.replay_runs,
+            c.replay_kept,
+            c.replay_saved_ms,
+        ),
+        ("stage", 2, 30_000, 2, 2, 30_000)
+    );
+    for needle in [
+        "reads: ['copy/a/**']",
+        "reads: ['copy/b/**']",
+        "in the 2 kept runs this line would have saved",
+        "Change a file that the tests need and see them run.",
+    ] {
+        assert!(c.recommendation.contains(needle), "{}", c.recommendation);
+    }
+    assert!(
+        !c.recommendation.to_lowercase().contains("safe"),
+        "{}",
+        c.recommendation
+    );
 
     let days: [Day; 0] = [];
     let found = findings(&runs, &days, 10);
@@ -192,8 +200,16 @@ fn listed_top_folder_and_unknown_build_keep_finding_without_reads_line() {
         list[0].targets[0].advice,
         TargetAdvice::TrimRecipe { .. }
     ));
-    assert!(list[0].recommendation.contains("copy less"), "{}", list[0].recommendation);
-    assert!(!list[0].recommendation.contains("reads: ["), "{}", list[0].recommendation);
+    assert!(
+        list[0].recommendation.contains("copy less"),
+        "{}",
+        list[0].recommendation
+    );
+    assert!(
+        !list[0].recommendation.contains("reads: ["),
+        "{}",
+        list[0].recommendation
+    );
 
     let mut no_build = proven_rc("stage", "copy/a", "copy/other/x.txt");
     no_build.build_known = false;
@@ -205,7 +221,11 @@ fn listed_top_folder_and_unknown_build_keep_finding_without_reads_line() {
         list[0].targets[0].advice,
         TargetAdvice::NoLine { .. }
     ));
-    assert!(!list[0].recommendation.contains("reads: ["), "{}", list[0].recommendation);
+    assert!(
+        !list[0].recommendation.contains("reads: ["),
+        "{}",
+        list[0].recommendation
+    );
 }
 
 #[test]

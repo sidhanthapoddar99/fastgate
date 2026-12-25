@@ -53,11 +53,7 @@ pub(super) fn drain(
 }
 
 /// Drains all queued events from a non-blocking inotify descriptor without waiting.
-pub(super) fn drain_now(
-    inotify: impl AsFd,
-    buffer: &mut [MaybeUninit<u8>],
-    table: &mut Table,
-) {
+pub(super) fn drain_now(inotify: impl AsFd, buffer: &mut [MaybeUninit<u8>], table: &mut Table) {
     if let Err(error) = read_ready(inotify, buffer, table) {
         table.lose(format!("reading events failed: {error}"));
     }

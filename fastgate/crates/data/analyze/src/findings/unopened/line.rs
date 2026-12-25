@@ -3,7 +3,6 @@
 
 use super::critical_path_saved;
 use fastgate_analytics::commands::Command;
-use fastgate_base::format::duration;
 use fastgate_base::rerun_cause::{RecipeCause, collapse_dirs, is_ancestor};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,7 +74,8 @@ pub(super) fn evaluate<'a>(
 ) -> ReplaySummary {
     let mut candidates: BTreeMap<&str, Candidate> = BTreeMap::new();
     let mut per_target: BTreeMap<String, TargetAdvice> = BTreeMap::new();
-    let mut trim_targets: Vec<&str> = Vec::new();
+    let mut top_listed_targets: Vec<&str> = Vec::new();
+    let mut wide_targets: Vec<&str> = Vec::new();
     let mut no_build_targets: Vec<&str> = Vec::new();
 
     for &target in proven_targets {
@@ -84,7 +84,7 @@ pub(super) fn evaluate<'a>(
             Ok(cand) => {
                 let reused = obs.iter().filter(|o| cand.would_reuse(o.cause)).count();
                 if reused == 0 {
-                    trim_targets.push(target);
+                    wide_targets.push(target);
                     per_target.insert(
                         target.to_owned(),
                         TargetAdvice::TrimRecipe {
@@ -107,7 +107,7 @@ pub(super) fn evaluate<'a>(
                 }
             }
             Err(AdviceReason::TopFolderListed) => {
-                trim_targets.push(target);
+                top_listed_targets.push(target);
                 per_target.insert(
                     target.to_owned(),
                     TargetAdvice::TrimRecipe {
@@ -134,10 +134,11 @@ pub(super) fn evaluate<'a>(
 
     let (replay_runs, replay_kept, replay_saved_ms) =
         replay_critical_path(recipe, &candidates, all_runs);
-    let recommendation = format_recommendation(
+    let recommendation = super::finding::recommendation(
         recipe,
         &per_target,
-        &trim_targets,
+        &top_listed_targets,
+        &wide_targets,
         &no_build_targets,
         (replay_runs, replay_kept, replay_saved_ms),
     );
@@ -190,27 +191,13 @@ fn build_candidate(recipe: &str, obs: &[Obs<'_>]) -> Result<Candidate, AdviceRea
     let mut patterns: Vec<String> = Vec::with_capacity(root_files.len() + dirs.len());
     patterns.extend(root_files.iter().cloned());
     patterns.extend(dirs.iter().map(|dir| format!("{dir}/**")));
-    let line = format_reads_yaml(&patterns);
+    let line = super::finding::reads_yaml(&patterns);
     Ok(Candidate {
         dirs,
         root_files,
         patterns,
         line,
     })
-}
-
-fn format_reads_yaml(patterns: &[String]) -> String {
-    let items: Vec<String> = patterns
-        .iter()
-        .map(|p| {
-            if p.contains(['*', '?', '[', '{', ' ', ':', '#', '\'']) {
-                format!("'{}'", p.replace('\'', "''"))
-            } else {
-                p.clone()
-            }
-        })
-        .collect();
-    format!("reads: [{}]", items.join(", "))
 }
 
 fn replay_critical_path(
@@ -253,45 +240,4 @@ fn replay_critical_path(
     }
     let saved_ms = u64::try_from(saved_total.as_millis()).unwrap_or(u64::MAX);
     (saved_runs, kept_runs, saved_ms)
-}
-
-fn format_recommendation(
-    recipe: &str,
-    per_target: &BTreeMap<String, TargetAdvice>,
-    trim_targets: &[&str],
-    no_build_targets: &[&str],
-    (replay_runs, replay_kept, replay_saved_ms): (usize, usize, u64),
-) -> String {
-    let mut parts = Vec::new();
-    let reads_lines: Vec<String> = per_target
-        .iter()
-        .filter_map(|(target, adv)| match adv {
-            TargetAdvice::Reads { line, .. } => Some(format!("{target}: {line}")),
-            _ => None,
-        })
-        .collect();
-    if !reads_lines.is_empty() {
-        let saved = duration(replay_saved_ms);
-        parts.push(format!(
-            "Try {}; in the {} kept {} this line would have saved about {} ({} reused). Change a file that the tests need and see them run.",
-            reads_lines.join("; "),
-            replay_kept,
-            if replay_kept == 1 { "run" } else { "runs" },
-            saved,
-            replay_runs,
-        ));
-    }
-    if !trim_targets.is_empty() {
-        parts.push(format!(
-            "No narrower `reads:` line for {} because the top folder of recipe `{recipe}` was listed; have recipe `{recipe}` copy less.",
-            trim_targets.join(", ")
-        ));
-    }
-    if !no_build_targets.is_empty() {
-        parts.push(format!(
-            "No `reads:` line shown for {} because build inputs are not recorded for that runner.",
-            no_build_targets.join(", ")
-        ));
-    }
-    parts.join(" ")
 }

@@ -171,16 +171,8 @@ fn a_block_runs_again_only_when_what_it_builds_on_or_what_it_made_moved() {
     assert_eq!(due[0], ("a".into(), "`in` changed".into()));
     assert_eq!(due[1].1, "`a`, which it waits for, runs first");
     assert_eq!(project.make(), ["a"]);
-    let same = project.with(None, |blocks| blocks.last_diff("a", &Moment::default()));
-    assert_eq!(same, None, "identical output leaves no diff");
     project.write("in", "other\n");
     assert_eq!(project.make(), ["a", "b"]);
-    let diff = project
-        .with(None, |blocks| blocks.last_diff("a", &Moment::default()))
-        .expect("diff recorded");
-    assert_eq!(diff.modified, vec!["a.out"]);
-    assert_eq!(diff.modified_count, 1);
-    assert_eq!(diff.added_or_removed, 0);
     assert_eq!(
         std::fs::read_to_string(project.path("b.out")).unwrap(),
         "other\n"
@@ -202,6 +194,29 @@ fn a_block_runs_again_only_when_what_it_builds_on_or_what_it_made_moved() {
         NONE,
         "once for one grant"
     );
+}
+
+#[test]
+fn a_block_records_made_diff_only_when_its_output_changes() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let project = chain();
+    assert_eq!(project.make(), ["a", "b", "other"]);
+    // Same first line -> identical output -> no diff recorded.
+    project.write("in", "one\nmore\n");
+    assert_eq!(project.make(), ["a"]);
+    let same = project.with(None, |blocks| blocks.last_diff("a", &Moment::default()));
+    assert_eq!(same, None, "identical output leaves no diff");
+    // Different first line -> modified output recorded in last_diff.
+    project.write("in", "other\n");
+    assert_eq!(project.make(), ["a", "b"]);
+    let diff = project
+        .with(None, |blocks| blocks.last_diff("a", &Moment::default()))
+        .expect("diff recorded");
+    assert_eq!(diff.modified, vec!["a.out"]);
+    assert_eq!(diff.modified_count, 1);
+    assert_eq!(diff.added_or_removed, 0);
 }
 
 #[test]

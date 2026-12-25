@@ -427,7 +427,12 @@ fn fact_parts(
                 } else {
                     any_plain = true;
                     feed(&mut plain_tools, b"fact", name.as_bytes());
-                    recipe::value(&mut plain_tools, b"value", std::ffi::OsStr::new(value), root);
+                    recipe::value(
+                        &mut plain_tools,
+                        b"value",
+                        std::ffi::OsStr::new(value),
+                        root,
+                    );
                 }
             }
         }

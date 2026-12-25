@@ -62,6 +62,12 @@ impl Progress {
 }
 
 /// One block's run as it ended, with what it depended on before.
+struct Starting {
+    before: Result<Arc<Evidence>, String>,
+    prior_made: Option<Files>,
+    open: Open,
+}
+
 struct Done {
     name: String,
     before: Result<Arc<Evidence>, String>,
@@ -105,8 +111,11 @@ impl Blocks<'_> {
                     && let Some(name) = self.next(&progress)
                 {
                     progress.waiting.remove(&name);
-                    let Some((before, prior_made, open)) =
-                        self.start(&name, (making, moment), &mut progress)
+                    let Some(Starting {
+                        before,
+                        prior_made,
+                        open,
+                    }) = self.start(&name, (making, moment), &mut progress)
                     else {
                         tells(&name, Told::Stays);
                         continue;
@@ -162,7 +171,7 @@ impl Blocks<'_> {
         name: &str,
         (making, moment): (&Making<'_>, &Moment),
         progress: &mut Progress,
-    ) -> Option<(Result<Arc<Evidence>, String>, Option<Files>, Open)> {
+    ) -> Option<Starting> {
         let record = self.record(name, moment);
         let failed = self.behind(name, progress);
         if let Some(failure) = failed.or_else(|| self.failed(record.as_deref())) {
@@ -176,7 +185,11 @@ impl Blocks<'_> {
             .map(|rec| rec.made.clone());
         let before = self.before(name, record.as_deref(), moment);
         let open = self.begin(name, making.dir.path(), moment);
-        Some((before, prior_made, open))
+        Some(Starting {
+            before,
+            prior_made,
+            open,
+        })
     }
 
     /// A block that waits for nothing that is still to come.

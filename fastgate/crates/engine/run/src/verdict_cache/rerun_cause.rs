@@ -1,6 +1,7 @@
 //! Compares a recipe's output diff against what a fresh target opened, listed, or compiled from,
 //! recording a bounded [`RerunCause`] on the target's verdict note when a recipe caused the rerun.
 
+mod collect;
 #[cfg(test)]
 mod tests;
 
@@ -8,16 +9,11 @@ use super::{Run, boundary::MadeWatch};
 use crate::recipes::{Files, MadeDiff};
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
-use fastgate_base::path::slashes;
+use collect::{compiled_in_recipe, recipe_top_folders, service_reads_recipe, target_build_known};
 use fastgate_base::rerun_cause::{
     MAX_CHANGED_NAMES, RecipeCause, RerunCause, fold_dirs, fold_files, is_ancestor, parent_dir,
 };
-use fastgate_reuse::compiled::CompiledDigest;
-use fastgate_workspace::config::{Loaded, Run as TargetRun, RunKind};
-use fastgate_workspace::select::Pattern;
-use fastgate_workspace::select::chosen::taken;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 /// Inputs gathered for one recipe comparison before folding into [`RecipeCause`].
 struct RecipeCheck<'a> {
@@ -40,7 +36,11 @@ impl Run<'_> {
     /// recipe differed since the target's previous run. Does nothing on reused or non-recipe runs.
     pub(super) fn record_rerun_cause(&mut self, target: &TargetReport) {
         let watch = self.made_watch.remove(&target.name);
-        if !eligible_for_cause(target, self.filters.on(&target.name).is_some(), self.scoped.contains_key(&target.name)) {
+        if !eligible_for_cause(
+            target,
+            self.filters.on(&target.name).is_some(),
+            self.scoped.contains_key(&target.name),
+        ) {
             return;
         }
         let Some((_, note)) = self.decisions.get(&target.name) else {
@@ -211,7 +211,8 @@ fn is_top_listed(
 ) -> bool {
     let watched = watch.is_some_and(|w| {
         top_folders.iter().any(|top| {
-            w.listed.contains(top) || (!top.is_empty() && w.listed.iter().any(|l| is_ancestor(l, top)))
+            w.listed.contains(top)
+                || (!top.is_empty() && w.listed.iter().any(|l| is_ancestor(l, top)))
         })
     });
     watched || top_folders.iter().any(|top| built_dirs.contains(top))
@@ -225,128 +226,4 @@ fn all_changed_watched(watch: Option<&MadeWatch>, changed: &[String]) -> bool {
                 .iter()
                 .all(|path| w.watched_dirs.contains(parent_dir(path)))
     })
-}
-
-/// Whether compiled build inputs are known for this target (or it is not a compiled build).
-fn target_build_known(run: &TargetRun, target: &TargetReport) -> bool {
-    let compiled_ok = || {
-        target
-            .compiled_inputs
-            .as_ref()
-            .is_some_and(|c| c.refusal.is_none())
-    };
-    match &run.kind {
-        RunKind::Rust(_) => compiled_ok(),
-        RunKind::Suite(suite) if suite.tool.builds() => compiled_ok(),
-        RunKind::Go(_) | RunKind::Parts(_) => false,
-        RunKind::Suite(_) | RunKind::Command { .. } | RunKind::PerFile(_) => target
-            .compiled_inputs
-            .as_ref()
-            .is_none_or(|c| c.refusal.is_none()),
-    }
-}
-
-/// Compiler-reported (`BuiltFrom`) files and watched directories inside `current`.
-fn compiled_in_recipe(
-    root: &Path,
-    canonical_root: Option<&Path>,
-    target: &TargetReport,
-    current: &Files,
-    top_folders: &[String],
-) -> (BTreeSet<String>, BTreeSet<String>) {
-    let mut files = BTreeSet::new();
-    let mut dirs = BTreeSet::new();
-    let Some(compiled) = target
-        .compiled_inputs
-        .as_ref()
-        .filter(|c| c.refusal.is_none())
-    else {
-        return (files, dirs);
-    };
-    for (path, digest) in &compiled.files {
-        let Some(rel) = relative_to_root(root, canonical_root, path) else {
-            continue;
-        };
-        match digest {
-            CompiledDigest::Dir if top_folders.iter().any(|top| is_ancestor(top, &rel)) => {
-                dirs.insert(rel);
-            }
-            CompiledDigest::Dir => {}
-            _ if current.each.contains_key(&rel) => {
-                files.insert(rel);
-            }
-            _ => {}
-        }
-    }
-    (files, dirs)
-}
-
-fn relative_to_root(root: &Path, canonical_root: Option<&Path>, path: &Path) -> Option<String> {
-    if let Ok(rel) = path.strip_prefix(root) {
-        return slashes(rel);
-    }
-    if let Some(canon) = canonical_root {
-        if let Ok(rel) = path.strip_prefix(canon) {
-            return slashes(rel);
-        }
-        if let Ok(resolved) = fastgate_base::path::canonical(path)
-            && let Ok(rel) = resolved.strip_prefix(canon)
-        {
-            return slashes(rel);
-        }
-    }
-    (!path.is_absolute()).then(|| slashes(path)).flatten()
-}
-
-/// Top-level output folders written by a recipe's `writes:` patterns.
-fn recipe_top_folders(root: &Path, writes: &[Pattern]) -> Vec<String> {
-    let mut tops = BTreeSet::new();
-    for pattern in taken(writes) {
-        let prefix: Vec<&str> = pattern
-            .glob
-            .split('/')
-            .take_while(|seg| !seg.contains(['*', '?', '[', '{']))
-            .collect();
-        let joined = prefix.join("/");
-        let folder = if joined.is_empty() {
-            String::new()
-        } else if pattern.glob.contains(['*', '?', '[', '{']) || root.join(&joined).is_dir() {
-            joined
-        } else {
-            parent_dir(&joined).to_owned()
-        };
-        tops.insert(folder);
-    }
-    tops.into_iter().collect()
-}
-
-/// True when any service used by `run` reads files made by the recipe (or declares no `reads`).
-fn service_reads_recipe(
-    loaded: &Loaded,
-    run: &TargetRun,
-    current: &Files,
-    top_folders: &[String],
-) -> bool {
-    for svc in loaded.resource_closure(&run.resources) {
-        let Some(res) = loaded.project.resource.get(&svc).map(|s| &s.value) else {
-            return true;
-        };
-        if !res.says_reads() || current.named(&res.input_patterns(&loaded.root)) {
-            return true;
-        }
-        let mentions_made = res.commands().any(|cmd| {
-            cmd.run.value.iter().any(|arg| {
-                let norm = arg.trim_start_matches("./");
-                let path = PathBuf::from(norm);
-                let norm = slashes(&path).unwrap_or_else(|| norm.to_owned());
-                top_folders
-                    .iter()
-                    .any(|top| !top.is_empty() && is_ancestor(top, &norm))
-            })
-        });
-        if mentions_made {
-            return true;
-        }
-    }
-    false
 }

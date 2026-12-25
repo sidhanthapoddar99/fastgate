@@ -4,6 +4,7 @@
 
 Added
 
+- **Recipe rerun causes and candidate `reads:` lines:** when a recipe's output changes, `fastgate why`, reports, `fastgate analyze reuse`, and `fastgate improve` now name `recipe <name>` instead of `toolchain` on all platforms (carrying per-recipe hashes beside pass keys so existing 0.9.1 passes stay valid). On Linux, when a recipe modifies files in place and none of the changed files was opened or compiled from (and no service reads the recipe's files), fastgate records compact per-target facts (<= 64 KiB), groups them into one finding per recipe with critical-path cost, synthesizes a candidate `reads:` line covering opened, listed, and compiled (`BuiltFrom`) inputs (or advises copying less when the copy's top folder was listed), dry-run replays it on kept runs, and shows it at the end of runs losing over 10 s, in `fastgate improve`, and in `fastgate analyze reuse`.
 - `alone: true` on `lint`, `format`, `typecheck` and `also` entries runs that check in a tool call of its own instead of sharing one with other boundaries (for example when another crate in the same call would switch on features this crate must not see). Normal value: `false`.
 
 Fixed

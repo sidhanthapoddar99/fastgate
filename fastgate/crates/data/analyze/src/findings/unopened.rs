@@ -3,11 +3,12 @@
 //! Aggregates across all affected groups of a project by cause (recipe name), never once per
 //! group. Measures critical-path wall time per run so parallel groups are never double-counted.
 
+mod finding;
 mod line;
 
 pub use line::TargetAdvice;
 
-use super::{Claim, Found, Next, Part, Rule, Sure, count, id, said};
+use super::{Claim, Found, Part};
 use crate::numbers::{millis, own_time, past_wait};
 use crate::story::alone_at_the_end;
 use fastgate_analytics::commands::{Command, TargetCost};
@@ -117,7 +118,7 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     collect(runs)
         .into_iter()
         .filter(|(_, acc)| acc.proven_runs > 0)
-        .map(|(recipe, acc)| build_finding(project, recipe, acc, runs))
+        .map(|(recipe, acc)| finding::build(project, recipe, acc, runs))
         .collect()
 }
 
@@ -130,7 +131,10 @@ fn collect<'a>(runs: &[&'a Command]) -> BTreeMap<&'a str, Acc<'a>> {
                 continue;
             };
             for rc in &cause.recipes {
-                in_run.entry(rc.recipe.as_str()).or_default().push((target, rc));
+                in_run
+                    .entry(rc.recipe.as_str())
+                    .or_default()
+                    .push((target, rc));
             }
         }
         for (recipe, entries) in in_run {
@@ -168,7 +172,8 @@ fn record_run<'a>(
     if let Some(name) = first_proven {
         acc.latest_run = Some((run, name));
     }
-    if alone_at_the_end(run).is_some_and(|(last, _)| proven_targets.contains(last.target.as_str())) {
+    if alone_at_the_end(run).is_some_and(|(last, _)| proven_targets.contains(last.target.as_str()))
+    {
         acc.set_end_runs += 1;
     }
     let saved = critical_path_saved(run, &proven_targets);
@@ -249,9 +254,12 @@ fn to_cause(project: &str, recipe: &str, acc: &Acc<'_>, runs: &[&Command]) -> Un
             proven_runs: t.proven,
             total_runs: t.total,
             target_ms: millis(t.time),
-            advice: replay.per_target.remove(*name).unwrap_or(TargetAdvice::NoLine {
-                why: "no suggestion available".to_owned(),
-            }),
+            advice: replay
+                .per_target
+                .remove(*name)
+                .unwrap_or(TargetAdvice::NoLine {
+                    why: "no suggestion available".to_owned(),
+                }),
         })
         .collect();
     targets.sort_by(|a, b| {
@@ -274,93 +282,6 @@ fn to_cause(project: &str, recipe: &str, acc: &Acc<'_>, runs: &[&Command]) -> Un
         replay_saved_ms: replay.replay_saved_ms,
         recommendation: replay.recommendation,
     }
-}
-
-fn build_finding<'a>(
-    project: &str,
-    recipe: &'a str,
-    acc: Acc<'a>,
-    runs: &[&'a Command],
-) -> Found<'a> {
-    let summary = to_cause(project, recipe, &acc, runs);
-    let group_names = format_groups(&summary.targets);
-    let groups_label = count(summary.targets.len(), "group");
-    let title = format!("recipe {recipe}: {groups_label} ({group_names}) ran again on unopened files");
-    let recipe_owned = recipe.to_owned();
-    let proven = summary.proven_runs;
-    let total = summary.total_runs;
-    let names_for_msg = group_names.clone();
-    let rec_for_msg = summary.recommendation.clone();
-    let message = Box::new(move |time: &str| {
-        let base = format!(
-            "recipe `{recipe_owned}` made {names_for_msg} run again for {time}; in {proven} of {} none of the changed files was one that they opened",
-            count(total, "run")
-        );
-        if rec_for_msg.is_empty() {
-            base
-        } else {
-            format!("{base}. {rec_for_msg}")
-        }
-    });
-    let evidence = format_evidence(&summary);
-    let next = match acc.latest_run {
-        Some((run, target)) => Next::Why {
-            target: target.to_owned(),
-            run: id(run),
-        },
-        None => Next::Target {
-            project: project.to_owned(),
-            target: summary
-                .targets
-                .first()
-                .map_or_else(String::new, |t| t.target.clone()),
-        },
-    };
-    Found {
-        rule: Rule::UnopenedRecipe,
-        about: None,
-        claims: acc.claims,
-        title,
-        message,
-        evidence,
-        sure: Sure::AtMost,
-        why: format!(
-            "so much earlier the runs had ended if {group_names} had reused their passes when recipe `{recipe}` changed unopened files"
-        ),
-        next,
-    }
-}
-
-fn format_groups(targets: &[UnopenedTarget]) -> String {
-    let shown: Vec<&str> = targets.iter().take(4).map(|t| t.target.as_str()).collect();
-    if targets.len() > 4 {
-        format!("{}, +{} more", shown.join(", "), targets.len() - 4)
-    } else {
-        shown.join(", ")
-    }
-}
-
-fn format_evidence(summary: &UnopenedCause) -> String {
-    let mut parts = Vec::new();
-    let per_target: Vec<String> = summary
-        .targets
-        .iter()
-        .map(|t| format!("{} ({}/{})", t.target, t.proven_runs, t.total_runs))
-        .collect();
-    parts.push(format!("proven unopened: {}", per_target.join(", ")));
-    if summary.target_ms > summary.wall_ms {
-        parts.push(format!(
-            "combined group time: {}",
-            said(Duration::from_millis(summary.target_ms))
-        ));
-    }
-    if summary.set_end_runs > 0 {
-        parts.push(format!(
-            "set the end of {} of {} proven runs",
-            summary.set_end_runs, summary.proven_runs
-        ));
-    }
-    parts.join(". ")
 }
 
 #[cfg(test)]

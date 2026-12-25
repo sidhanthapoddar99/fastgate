@@ -90,7 +90,10 @@ impl RerunCause {
 
     /// Serializes this record, trimming large lists if needed so the output never
     /// exceeds [`MAX_CAUSE_BYTES`]. Returns `None` when empty or encoding fails.
-    pub fn to_bounded_json<E>(&self, encode: impl Fn(&Self) -> Result<String, E>) -> Option<String> {
+    pub fn to_bounded_json<E>(
+        &self,
+        encode: impl Fn(&Self) -> Result<String, E>,
+    ) -> Option<String> {
         if self.is_empty() {
             return None;
         }
@@ -243,7 +246,9 @@ mod tests {
             recipes: (0..4)
                 .map(|n| RecipeCause {
                     recipe: format!("copy-{n}"),
-                    changed: (0..20).map(|i| format!("copy/changed/file_{i:02}.rs")).collect(),
+                    changed: (0..20)
+                        .map(|i| format!("copy/changed/file_{i:02}.rs"))
+                        .collect(),
                     changed_count: 20,
                     opened_dirs: long_dirs.clone(),
                     listed_dirs: long_dirs.clone(),
@@ -259,7 +264,11 @@ mod tests {
         let raw = serde_json::to_string(&cause).unwrap();
         assert!(raw.len() > MAX_CAUSE_BYTES, "raw was {}", raw.len());
         let bounded = cause.to_bounded_json(serde_json::to_string).unwrap();
-        assert!(bounded.len() <= MAX_CAUSE_BYTES, "bounded was {}", bounded.len());
+        assert!(
+            bounded.len() <= MAX_CAUSE_BYTES,
+            "bounded was {}",
+            bounded.len()
+        );
         let parsed: RerunCause = serde_json::from_str(&bounded).unwrap();
         assert!(!parsed.recipes.is_empty());
     }
