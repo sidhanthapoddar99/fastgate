@@ -3,9 +3,10 @@
 
 use super::*;
 use crate::store::{
-    ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA,
-    STARTER_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
+    ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, RERUN_CAUSE_SCHEMA, SAVED_SCHEMA,
+    SHORT_ID_SCHEMA, STARTER_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
 };
+use fastgate_base::rerun_cause::{RecipeCause, RerunCause};
 use fastgate_base::widths::{Cores, Kind, Saw, Width, Widths};
 
 /// A run that waited, and one change that nobody looked at the queue for.
@@ -65,6 +66,19 @@ pub(super) fn told() -> Command {
         name: Some("HOME".into()),
         ..WhyRan::new(WhyRan::CHANGED)
     });
+    t.rerun_cause = Some(RerunCause {
+        recipes: vec![RecipeCause {
+            recipe: "stage".into(),
+            changed: vec!["stage/other.txt".into()],
+            changed_count: 1,
+            opened_dirs: vec!["stage/sub".into()],
+            unopened_proven: true,
+            build_known: true,
+            only_recipe_changed: true,
+            watch_complete: true,
+            ..Default::default()
+        }],
+    });
     c.targets.push(t);
     c
 }
@@ -110,6 +124,9 @@ pub(super) fn known_at(step: u32) -> Command {
     }
     if lacks(BUILDS_SCHEMA) {
         t.held = Held::default();
+    }
+    if lacks(RERUN_CAUSE_SCHEMA) {
+        t.rerun_cause = None;
     }
     c
 }

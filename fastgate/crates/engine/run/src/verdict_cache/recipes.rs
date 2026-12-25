@@ -22,7 +22,7 @@ pub(super) struct Batch<'a> {
     pub(super) blocks: Option<Blocks<'a>>,
     pub(super) contents: Contents,
     /// What the last look found.
-    moment: Moment,
+    pub(super) moment: Moment,
 }
 
 impl<'a> Batch<'a> {
@@ -137,6 +137,11 @@ pub(super) fn append(
             .extend(taken(&recipes.blocks[name].writes).cloned());
     }
     Ok(())
+}
+
+/// The files that `target` itself reads.
+pub(super) fn target_reads<'l>(loaded: &'l Loaded, target: &str) -> &'l [Pattern] {
+    reads(loaded, target)
 }
 
 /// The files that `target` itself reads.

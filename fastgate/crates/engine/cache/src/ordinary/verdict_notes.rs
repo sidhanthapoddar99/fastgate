@@ -56,6 +56,9 @@ pub struct VerdictNote {
     /// What the run graph would have done. `None` where nobody asked it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<compared::Compared>,
+    /// Compact record of recipe output changes vs opened files when a recipe changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rerun_cause: Option<fastgate_base::rerun_cause::RerunCause>,
     /// For a later look at the runs. A report shows it as the target's `proof`, and no note keeps
     /// it.
     #[serde(skip)]
@@ -136,23 +139,28 @@ struct Retained {
     parts: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     environment: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    facts: Option<BTreeMap<String, String>>,
 }
 
 impl Retained {
     fn changes(self, keys: &[&VerdictKey]) -> VerdictDiff {
-        let nearest = self.parts.and_then(|previous| {
+        let nearest = self.parts.as_ref().and_then(|previous| {
             let each = keys
                 .iter()
-                .map(|key| (differing(&key.parts, &previous), key));
+                .map(|key| (differing(&key.parts, previous), key));
             each.min_by_key(|(parts, _)| parts.len())
         });
-        let Some((parts, key)) = nearest else {
+        let Some((mut parts, key)) = nearest else {
             return VerdictDiff {
                 ignored_pass: self.ignored_pass,
                 why: self.note.why,
                 ..Default::default()
             };
         };
+        if let Some(previous) = &self.parts {
+            refine_toolchain(&mut parts, previous, self.facts.as_ref(), key);
+        }
         let environment = if parts.iter().any(|part| part == "environment") {
             let names = self
                 .environment
@@ -168,6 +176,45 @@ impl Retained {
             ignored_pass: self.ignored_pass,
             why: self.note.why,
         }
+    }
+}
+
+/// Replaces `"toolchain"` with the specific recipe or toolchain names that differed when per-fact
+/// hashes were recorded beside the key, preserving pass keys across versions.
+fn refine_toolchain(
+    parts: &mut Vec<String>,
+    previous: &BTreeMap<String, String>,
+    was_facts: Option<&BTreeMap<String, String>>,
+    key: &VerdictKey,
+) {
+    let Some(pos) = parts.iter().position(|part| part == "toolchain") else {
+        return;
+    };
+    let moved = match (was_facts, key.facts.is_empty()) {
+        (Some(was), false) => differing(&key.facts, was),
+        (Some(was), true) => {
+            let mut now = BTreeMap::new();
+            if let Some(tc) = key.parts.get("toolchain") {
+                now.insert("toolchain".to_owned(), tc.clone());
+            }
+            differing(&now, was)
+        }
+        (None, false) => {
+            if previous.get("toolchain") == key.facts.get("toolchain") {
+                key.facts
+                    .keys()
+                    .filter(|name| name.starts_with("recipe "))
+                    .cloned()
+                    .collect()
+            } else {
+                return;
+            }
+        }
+        (None, true) => return,
+    };
+    if !moved.is_empty() {
+        parts.remove(pos);
+        parts.extend(moved);
     }
 }
 
@@ -217,6 +264,13 @@ impl Results {
             .parts
     }
 
+    /// Per-recipe fact hashes recorded on the previous decision in this checkout, if any.
+    pub fn previous_facts(&self, root: &Path, target: &str) -> Option<BTreeMap<String, String>> {
+        read::<Retained>(&self.note_path(root, target))
+            .hint()?
+            .facts
+    }
+
     /// What changed since the last decision on `target` in this checkout. `None` when no decision is
     /// on record. `keys` are those of the target's builds, which differ only in their action: the
     /// one nearest to that decision counts, so another build of the same target is no change.
@@ -262,12 +316,13 @@ impl Results {
         note: VerdictNote,
     ) -> Result<(), Unkeyable> {
         let path = self.note_path(root, target);
-        let (parts, environment) = match key {
+        let (parts, environment, facts) = match key {
             Some(mut key) => {
                 key.parts.remove(CHOSEN);
-                (Some(key.parts), Some(key.environment))
+                let facts = (!key.facts.is_empty()).then_some(key.facts);
+                (Some(key.parts), Some(key.environment), facts)
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         // Another run can have stored a pass since this decision, so the name in the file stays.
         let _turn = self.turn(root).map_err(super::unavailable)?;
@@ -276,6 +331,7 @@ impl Results {
             note,
             parts,
             environment,
+            facts,
         })
         .map_err(super::unavailable)?;
         write_ordinary(&path, &data).map_err(super::unavailable)
@@ -344,6 +400,7 @@ mod tests {
                     unwatched: Vec::new(),
                     protected_unwatched: 0,
                     graph: None,
+                    rerun_cause: None,
                     told: Told::default(),
                 },
             )
@@ -414,6 +471,7 @@ mod tests {
             unwatched: Vec::new(),
             protected_unwatched: 0,
             graph: None,
+            rerun_cause: None,
             told: Told::default(),
         };
         let doc = serde_json::to_value(&unchanged).unwrap();
@@ -434,6 +492,7 @@ mod tests {
             unwatched: Vec::new(),
             protected_unwatched: 0,
             graph: None,
+            rerun_cause: None,
             told: Told::default(),
         };
         let doc = serde_json::to_value(&unknown).unwrap();
@@ -457,6 +516,7 @@ mod tests {
             unwatched: Vec::new(),
             protected_unwatched: 0,
             graph: None,
+            rerun_cause: None,
             told: Told::default(),
         };
         let doc = serde_json::to_value(&named).unwrap();
@@ -466,5 +526,58 @@ mod tests {
             parsed.changed_environment,
             ChangedEnvironment::Names(vec!["FOO".into()])
         );
+    }
+
+    #[test]
+    fn recipe_fact_changes_name_the_recipe_without_changing_key_bytes() {
+        let Fixture { root, store, .. } = &Fixture::new();
+        let root = root.path();
+        let scope = VerdictScope {
+            root,
+            common_git_dir: root,
+            project_prefix: "",
+        };
+        let make_key = |facts: &[(&str, &str)]| {
+            let owned: Vec<_> = facts
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            store.verdict_key(
+                scope,
+                "t",
+                KeyedRun {
+                    facts: &owned,
+                    ..Default::default()
+                },
+            )
+        };
+        let first = make_key(&[("rustc", "1.80"), ("recipe copy", "digest-1")]);
+        assert!(first.parts.contains_key("toolchain"));
+        assert!(!first.parts.contains_key("recipe copy"));
+        assert_eq!(
+            first.facts.get("recipe copy"),
+            Some(&store.fact_part_hex("digest-1"))
+        );
+        store
+            .keep_verdict_note(root, "t", Some(first), VerdictNote::default())
+            .expect("keep note");
+
+        let only_recipe = make_key(&[("rustc", "1.80"), ("recipe copy", "digest-2")]);
+        let diff = store.verdict_changes(root, "t", &[&only_recipe]).unwrap();
+        assert_eq!(diff.parts, vec!["recipe copy"]);
+
+        let both = make_key(&[("rustc", "1.81"), ("recipe copy", "digest-2")]);
+        let diff = store.verdict_changes(root, "t", &[&both]).unwrap();
+        assert_eq!(diff.parts, vec!["recipe copy", "toolchain"]);
+
+        let only_tool = make_key(&[("rustc", "1.81"), ("recipe copy", "digest-1")]);
+        let diff = store.verdict_changes(root, "t", &[&only_tool]).unwrap();
+        assert_eq!(diff.parts, vec!["toolchain"]);
+
+        let removed_recipe = make_key(&[("rustc", "1.80")]);
+        let diff = store
+            .verdict_changes(root, "t", &[&removed_recipe])
+            .unwrap();
+        assert_eq!(diff.parts, vec!["recipe copy"]);
     }
 }

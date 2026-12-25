@@ -30,7 +30,7 @@ use fastgate_store::{CaseKeys, Home, ProjectId};
 use fastgate_workspace::config::{Block, Config, Loaded};
 pub use make::{Making, Tells, Told};
 pub use moment::Moment;
-pub(crate) use record::Files;
+pub(crate) use record::{Files, MadeDiff};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;

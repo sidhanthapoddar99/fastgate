@@ -41,6 +41,7 @@
         },
         "widths": { "$ref": "envelope.json#/$defs/widths" },
         "end_set_by": { "$ref": "envelope.json#/$defs/end_set_by" },
+        "unopened_recipes": { "$ref": "envelope.json#/$defs/unopened_recipes" },
         "stopped": {
           "oneOf": [
             { "type": "null" },

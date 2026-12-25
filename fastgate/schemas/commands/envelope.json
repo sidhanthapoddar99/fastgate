@@ -214,6 +214,81 @@
         "text": { "type": "string", "description": "The same in words, as the result as text has it." }
       }
     },
+    "unopened_recipes": {
+      "type": "object",
+      "description": "Recipes proven to have triggered reruns on files that the affected groups never opened, costing over 10 s on this run's critical path. Absent otherwise.",
+      "additionalProperties": false,
+      "required": ["causes", "lines"],
+      "properties": {
+        "causes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/unopened_cause" }
+        },
+        "lines": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "unopened_cause": {
+      "type": "object",
+      "description": "One recipe proven to have caused one or more groups to run again when none of the changed files was opened.",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "recipe",
+        "targets",
+        "proven_runs",
+        "total_runs",
+        "wall_ms",
+        "target_ms",
+        "set_end_runs",
+        "replay_runs",
+        "replay_kept",
+        "replay_saved_ms",
+        "recommendation"
+      ],
+      "properties": {
+        "project": { "type": "string" },
+        "recipe": { "type": "string" },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target", "proven_runs", "total_runs", "target_ms", "advice"],
+            "properties": {
+              "target": { "type": "string" },
+              "proven_runs": { "type": "integer", "minimum": 0 },
+              "total_runs": { "type": "integer", "minimum": 0 },
+              "target_ms": { "type": "integer", "minimum": 0 },
+              "advice": {
+                "type": "object",
+                "required": ["kind"],
+                "properties": {
+                  "kind": { "enum": ["reads", "trim_recipe", "no_line"] },
+                  "patterns": { "type": "array", "items": { "type": "string" } },
+                  "line": { "type": "string" },
+                  "replay_reused": { "type": "integer", "minimum": 0 },
+                  "replay_total": { "type": "integer", "minimum": 0 },
+                  "why": { "type": "string" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "proven_runs": { "type": "integer", "minimum": 0 },
+        "total_runs": { "type": "integer", "minimum": 0 },
+        "wall_ms": { "type": "integer", "minimum": 0 },
+        "target_ms": { "type": "integer", "minimum": 0 },
+        "set_end_runs": { "type": "integer", "minimum": 0 },
+        "replay_runs": { "type": "integer", "minimum": 0 },
+        "replay_kept": { "type": "integer", "minimum": 0 },
+        "replay_saved_ms": { "type": "integer", "minimum": 0 },
+        "recommendation": { "type": "string" }
+      }
+    },
     "width": {
       "type": "object",
       "additionalProperties": false,
@@ -312,7 +387,7 @@
         "target": {"type": ["string", "null"], "description": "Null for a finding that is not about one target."},
         "kind": {"type": ["string", "null"], "description": "test, lint or typecheck, or gate for a suggestion about a unit of a gate whose kind is not known. Null without a target, and for a red cause."},
         "cause": {
-          "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", null],
+          "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", "unopened_recipe", null],
           "description": "What costs the time, as the rule of a finding of fastgate analyze. Null for a suggestion whose cause no rule has, such as one about output or memory."
         },
         "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "The most that one change of the entry wins, over the runs of the period. Null when no_time says why there is none."},
@@ -620,7 +695,41 @@
           "items": { "type": "string" },
           "description": "The first folders that Git ignores and whose files are not in the key of a target that declares no inputs."
         },
-        "graph": { "$ref": "#/$defs/compared" }
+        "graph": { "$ref": "#/$defs/compared" },
+        "rerun_cause": { "$ref": "#/$defs/rerun_cause" }
+      }
+    },
+    "rerun_cause": {
+      "type": "object",
+      "description": "Compact observation of recipe output changes versus files opened when a recipe caused a target to run again.",
+      "additionalProperties": false,
+      "properties": {
+        "recipes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["recipe"],
+            "additionalProperties": false,
+            "properties": {
+              "recipe": { "type": "string" },
+              "changed": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
+              "changed_count": { "type": "integer", "minimum": 0 },
+              "added_or_removed": { "type": "integer", "minimum": 0 },
+              "opened_dirs": { "type": "array", "items": { "type": "string" } },
+              "opened_root_files": { "type": "array", "items": { "type": "string" } },
+              "listed_dirs": { "type": "array", "items": { "type": "string" } },
+              "built_dirs": { "type": "array", "items": { "type": "string" } },
+              "built_root_files": { "type": "array", "items": { "type": "string" } },
+              "unopened_proven": { "type": "boolean" },
+              "top_folder_listed": { "type": "boolean" },
+              "build_known": { "type": "boolean" },
+              "service_reads_made": { "type": "boolean" },
+              "only_recipe_changed": { "type": "boolean" },
+              "watch_complete": { "type": "boolean" },
+              "has_reads": { "type": "boolean" }
+            }
+          }
+        }
       }
     },
     "compared": {

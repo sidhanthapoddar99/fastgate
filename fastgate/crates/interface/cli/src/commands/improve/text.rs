@@ -2,7 +2,7 @@
 
 use super::list::{Change, List, Row};
 use fastgate_analytics::insights::track;
-use fastgate_analyze::NoTime;
+use fastgate_analyze::{NoTime, Rule};
 use fastgate_base::format::duration;
 use fastgate_status::{ShownBy, Tracked};
 use std::fmt::Write as _;
@@ -59,6 +59,11 @@ const OLDER: &str = "older: its target got slower before the last 7 days. `fastg
 fn write(body: &mut String, list: &List, change: &Change, all: bool) {
     let time = time(change.time_ms, change.no_time);
     let _ = writeln!(body, "{time:>TIME$}  {}", change.title);
+    if change.cause == Some(Rule::UnopenedRecipe)
+        && let Some(msg) = &change.message
+    {
+        let _ = writeln!(body, "{:UNDER$}{msg}", "");
+    }
     if let Some(next) = &change.next {
         let _ = writeln!(body, "{:UNDER$}see more: {}", "", next.join(" "));
     }

@@ -190,6 +190,13 @@
               "type": "integer",
               "minimum": 0,
               "description": "How many there are, listed or not."
+            },
+            "unopened_recipes": {
+              "type": "array",
+              "description": "Recipes proven to have triggered reruns on files that the affected groups never opened.",
+              "items": {
+                "$ref": "envelope.json#/$defs/unopened_cause"
+              }
             }
           }
         }

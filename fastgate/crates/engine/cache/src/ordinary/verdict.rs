@@ -48,6 +48,10 @@ pub struct VerdictKey {
     pub parts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub environment: BTreeMap<String, String>,
+    /// Per-recipe digests and non-recipe toolchain digest, carried beside `parts` so recipe
+    /// changes name the recipe without altering pass keys. Empty when no recipe fact is present.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, String>,
 }
 
 impl VerdictKey {
@@ -155,6 +159,8 @@ pub struct KeyedInputs<'a> {
     parts: BTreeMap<String, String>,
     /// The hash of each variable by itself, which a note compares.
     environment: BTreeMap<String, String>,
+    /// Per-recipe and plain-toolchain hashes carried beside `parts` for note diffs.
+    facts: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy)]
@@ -260,8 +266,9 @@ impl Results {
             let digest = Sha256::new_with_prefix(digest);
             parts.insert(name.into(), part_hex(keys, digest));
         }
+        let mut named_facts = BTreeMap::new();
         if !facts.is_empty() {
-            fact_parts(&mut parts, keys, facts, root);
+            named_facts = fact_parts(&mut parts, keys, facts, root);
         }
         let mut platform = Sha256::new();
         let triple = env!("FASTGATE_CACHE_TARGET").as_bytes();
@@ -272,6 +279,7 @@ impl Results {
             root,
             parts,
             environment,
+            facts: named_facts,
         }
     }
 }
@@ -310,6 +318,7 @@ impl KeyedInputs<'_> {
             selector: String::new(),
             parts,
             environment: self.environment.clone(),
+            facts: self.facts.clone(),
         };
         let mut selector = Sha256::new();
         key.feed_whole(&mut selector);
@@ -383,15 +392,28 @@ fn input_parts(
         .collect()
 }
 
+impl Results {
+    /// The hash of one recipe's `value`, as `fact_parts` keeps it beside the key.
+    pub fn fact_part_hex(&self, value: &str) -> String {
+        part_hex(&self.keys, Sha256::new_with_prefix(value))
+    }
+}
+
 /// Keep service changes visible by name without changing other targets' key bytes.
+/// When any recipe fact is present, also returns per-recipe hashes plus the non-recipe
+/// toolchain hash beside `parts` so diffs name each recipe without moving pass keys.
 fn fact_parts(
     parts: &mut BTreeMap<String, String>,
     keys: &CaseKeys,
     facts: &[(String, String)],
     root: &Path,
-) {
+) -> BTreeMap<String, String> {
     let mut tools = Sha256::new();
     let mut any = false;
+    let has_recipe = facts.iter().any(|(name, _)| name.starts_with("recipe "));
+    let mut plain_tools = Sha256::new();
+    let mut any_plain = false;
+    let mut named = BTreeMap::new();
     for (name, value) in facts {
         if name.starts_with("resource ") {
             parts.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
@@ -399,11 +421,29 @@ fn fact_parts(
             any = true;
             feed(&mut tools, b"fact", name.as_bytes());
             recipe::value(&mut tools, b"value", std::ffi::OsStr::new(value), root);
+            if has_recipe {
+                if name.starts_with("recipe ") {
+                    named.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
+                } else {
+                    any_plain = true;
+                    feed(&mut plain_tools, b"fact", name.as_bytes());
+                    recipe::value(
+                        &mut plain_tools,
+                        b"value",
+                        std::ffi::OsStr::new(value),
+                        root,
+                    );
+                }
+            }
         }
     }
     if any {
         parts.insert("toolchain".into(), part_hex(keys, tools));
     }
+    if has_recipe && any_plain {
+        named.insert("toolchain".into(), part_hex(keys, plain_tools));
+    }
+    named
 }
 
 /// What an input of `kind` at `path` is to its target, where `configs` are the config files' paths as

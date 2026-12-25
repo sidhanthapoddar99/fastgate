@@ -2,6 +2,7 @@
 //! and a test counts the content of the files, never that a block ran.
 
 mod packages;
+mod rerun_cause;
 mod selected;
 mod unnamed;
 

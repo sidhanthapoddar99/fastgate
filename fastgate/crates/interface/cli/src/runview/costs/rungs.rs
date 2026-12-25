@@ -52,6 +52,7 @@ fn cost(rung: &Rung<'_>, stages: &Stages) -> TargetCost {
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        rerun_cause: None,
         placement: None,
         peak_bytes: None,
         average_bytes: None,

@@ -257,7 +257,7 @@ fn overflow_is_a_gap_and_earlier_results_stand() {
     put(&b, "b");
     settle(&[&a, &b]);
     let before = before_now();
-    let inotify = inotify::init(CreateFlags::CLOEXEC).unwrap();
+    let inotify = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).unwrap();
     let (mut table, mut gaps) = (Table::default(), Vec::new());
     let watched = Watched {
         roots: std::slice::from_ref(&root),
@@ -331,4 +331,130 @@ fn bound_precedes_arming_and_a_later_change_is_never_stable() {
     assert!(start <= observed.before && observed.before <= end);
     assert_eq!(observed.changed, set(&[&read_one]));
     assert!(observed.stable.is_empty());
+}
+
+#[test]
+fn listed_folders_are_seen_without_marking_file_opens_or_scratch() {
+    let (_dir, root) = root();
+    let (sub, other) = (root.join("sub"), root.join("other"));
+    let file = other.join("a.txt");
+    fs::create_dir(&sub).unwrap();
+    put(&file, "a");
+    settle(&[&file]);
+
+    let observer = arm(&root);
+    // Reading a file inside `other` must not mark `root` or `other` as listed.
+    read(&file);
+    // Listing `sub` must mark `sub` as listed, not `root` or `other`.
+    let _ = fs::read_dir(&sub).unwrap().count();
+    // Creating and listing a scratch folder during the run must not appear in `listed`.
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let _ = fs::read_dir(&scratch).unwrap().count();
+    let observed = observer.finish();
+
+    assert_eq!(observed.stable, set(&[&file]));
+    assert_eq!(observed.listed, set(&[&sub]));
+    assert!(observed.watched_dirs.contains(&root));
+    assert!(observed.watched_dirs.contains(&sub));
+    assert!(observed.watched_dirs.contains(&other));
+    quiet(&observed);
+
+    // Listing the root folder itself marks `root`.
+    let observer = arm(&root);
+    let _ = fs::read_dir(&root).unwrap().count();
+    let observed = observer.finish();
+    assert!(observed.listed.contains(&root));
+    quiet(&observed);
+}
+
+#[test]
+fn file_created_during_walk_after_its_folder_is_watched_still_lands_in_came() {
+    let (_dir, root) = root();
+    let (a, b) = (root.join("a"), root.join("b"));
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&b).unwrap();
+    let late = a.join("created_during_walk.txt");
+    let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).unwrap();
+    let watched = Watched {
+        roots: std::slice::from_ref(&root),
+        files: &[],
+        prune: &|_| false,
+        cache: None,
+    };
+    let mut table = Table::default();
+    let mut observed = Observed {
+        before: before_now(),
+        ..Observed::default()
+    };
+    let mut created = false;
+    super::walk::walk_with(
+        &fd,
+        &watched,
+        FOLDERS,
+        &mut table,
+        &mut observed.gaps,
+        &mut |visited| {
+            // Once `a` has been watched and listed, create a new file in `a` before the walk
+            // finishes, and read it immediately.
+            if visited == a && !created {
+                put(&late, "fresh");
+                read(&late);
+                created = true;
+            }
+        },
+    );
+    assert!(created, "hook ran for folder `a`");
+    table.conclude(&mut observed);
+    assert!(
+        observed.came.contains(&late) || observed.changed.contains(&late),
+        "late file must not slip past arming: {observed:?}"
+    );
+    assert!(
+        observed.listed.is_empty(),
+        "walk's own read_dir must not mark folders as listed: {:?}",
+        observed.listed
+    );
+    quiet(&observed);
+}
+
+#[test]
+fn file_replaced_with_directory_and_opened_is_reported_as_changed() {
+    let (_dir, root) = root();
+    let target = root.join("was_file");
+    put(&target, "old");
+    settle(&[&target]);
+    let observer = arm(&root);
+    fs::remove_file(&target).unwrap();
+    fs::create_dir(&target).unwrap();
+    let _ = fs::read_dir(&target).unwrap().count();
+    let observed = observer.finish();
+    assert_eq!(observed.changed, set(&[&target]));
+    assert!(observed.stable.is_empty());
+    quiet(&observed);
+}
+
+#[test]
+fn tree_at_folder_bound_does_not_overflow_queue_during_walk() {
+    let (_dir, root) = root();
+    // Create 64 branches x 64 leaves = 4,096 subfolders (+ root) right at FOLDERS.
+    for i in 0..64 {
+        let branch = root.join(format!("b{i:02}"));
+        fs::create_dir(&branch).unwrap();
+        for j in 0..63 {
+            fs::create_dir(branch.join(format!("d{j:02}"))).unwrap();
+        }
+    }
+    let observer = arm(&root);
+    let observed = observer.finish();
+    assert!(
+        !observed.gaps.iter().any(|g| matches!(g, Gap::Lost(_))),
+        "walk's own events must not overflow inotify queue: {:?}",
+        observed.gaps
+    );
+    assert!(
+        observed.listed.is_empty(),
+        "walk's own listing must not mark any folder listed: len={}",
+        observed.listed.len()
+    );
 }
