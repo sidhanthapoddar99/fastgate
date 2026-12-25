@@ -54,6 +54,9 @@ fn unread_globs(
     let mut out = Vec::new();
     for (name, target) in &model.targets {
         for (i, pattern) in target.reads.iter().enumerate() {
+            if pattern.glob.starts_with('!') {
+                continue;
+            }
             if !read.contains(&(name.as_str(), i)) && !made(name, pattern) {
                 out.push(
                     Diagnostic::warning(
