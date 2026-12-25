@@ -272,6 +272,7 @@ impl Plan {
         let mut env = env.clone();
         env.insert("TMPDIR".into(), vars.dir.ok_or(CHANGED)?.to_owned());
         let mut names = crate::verdict_cache::resource_names(root, spec, vars);
+        names.extend(crate::verdict_cache::ending_files(loaded, name)?);
         let private = crate::resource_command::private_area(root, home);
         if let Some(area) = &private {
             names.retain(|name| !name.starts_with(area));

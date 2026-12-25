@@ -352,6 +352,29 @@ pub(crate) fn service_folders(
         .collect())
 }
 
+/// What the commands that end the service `name` or one of its copies open: the scripts behind them
+/// and the folders that they name, from the project's main folder. They run when the checkout may
+/// have changed, in a copy of these files.
+pub(crate) fn ending_files(
+    loaded: &fastgate_workspace::config::Loaded,
+    name: &str,
+) -> Result<Vec<PathBuf>, String> {
+    let mut spec = loaded.project.resource[name].value.clone();
+    let Some(service) = &mut spec.service else {
+        return Ok(Vec::new());
+    };
+    // A path in a variable stays the one in the checkout.
+    service.env.clear();
+    if spec.release.is_none() && spec.stop.is_empty() {
+        return Ok(Vec::new());
+    }
+    (spec.identity, spec.start) = (None, Default::default());
+    (spec.prepare, spec.ready) = Default::default();
+    let mut files = service_folders(loaded, &spec)?;
+    files.extend(super::behind::scripts(loaded, &spec)?);
+    Ok(files)
+}
+
 impl Batch {
     pub(super) fn new(loaded: &fastgate_workspace::config::Loaded, home: &std::path::Path) -> Self {
         use fastgate_workspace::config::LayerKind;

@@ -11,7 +11,7 @@ mod prepare;
 mod proof;
 mod service;
 mod shared;
-pub use cleanup::{ends_with_its_service, forget_copy, recover_resource};
+pub use cleanup::{end_inside, ends_with_its_service, forget_copy, recover_resource};
 pub use copies::copies_on;
 pub use fault::ResourceFault;
 pub(super) use fault::blocked;
@@ -65,6 +65,16 @@ pub trait ResourceGrant: Journal + Sync {
         _cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(), String> {
         Err("generation owner unavailable".into())
+    }
+    /// Ends the older versions of a service that would stand where `_name` is to start now, inside
+    /// `_capture`, and says whether a run still uses one of them.
+    fn end_older(
+        &self,
+        _name: &str,
+        _capture: &Arc<Session>,
+        _stopped: &dyn Fn() -> bool,
+    ) -> Result<bool, ResourceFault> {
+        Ok(false)
     }
     fn request(&self, _: std::time::Duration) -> Result<(), ResourceFault> {
         Ok(())

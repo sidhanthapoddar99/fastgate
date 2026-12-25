@@ -5,6 +5,7 @@ use fastgate_queue::{CancelProbe, Lease};
 use fastgate_resources::{Entry, Journal, Owner};
 use fastgate_run::session::{GenerationGuard, ResourceGrant};
 pub(super) mod kept;
+mod older;
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 
@@ -220,6 +221,15 @@ impl ResourceGrant for Grant<'_> {
             |_| "could not wait for the prepared service".to_owned(),
         )
         .map(drop)
+    }
+
+    fn end_older(
+        &self,
+        name: &str,
+        capture: &std::sync::Arc<fastgate_exec::process::capture::Session>,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<bool, fastgate_run::session::ResourceFault> {
+        older::end(self, name, capture, stopped)
     }
 
     fn request(

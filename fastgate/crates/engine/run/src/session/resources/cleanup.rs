@@ -276,6 +276,20 @@ pub fn recover_resource(
     .map(drop)
 }
 
+/// Ends the service `entry` with the `capture` and the `check` of a run that starts its next
+/// version. The run's own grant pays, because it may have no room for another one below it.
+pub fn end_inside(
+    home: &Path,
+    entry: &Entry,
+    journal: &dyn Journal,
+    (capture, check): (&Session, &WorkCheck),
+) -> Result<(), ResourceFault> {
+    let ended = close(home, entry, journal, capture, Some(false), |_| {
+        Ok(check.clone())
+    });
+    ended.map(drop)
+}
+
 /// Gives back `entry`, and says whether its service was killed for memory.
 pub(super) fn retire(
     grant: &dyn ResourceGrant,

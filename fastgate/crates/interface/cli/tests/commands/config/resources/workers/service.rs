@@ -291,3 +291,4 @@ fn a_copy_that_cannot_be_shown_gone_is_told_with_its_reason() {
 mod groups;
 mod lives;
 mod named;
+mod place;
