@@ -12,11 +12,13 @@ pub(super) fn explicit(
     opened: &crate::commands::queue::project::Checkout,
     names: &[String],
     (changed, sight): (Option<&str>, Sight<'_>),
-) -> Result<Picked, Failure> {
+) -> Result<(Picked, Vec<String>), Failure> {
     let mut selected = Vec::new();
+    let mut typed = Vec::new();
     for name in names {
         if !loaded.project.boundary.contains_key(name) {
             selected.push(name.clone());
+            typed.push(name.clone());
             continue;
         }
         let old = selected.len();
@@ -36,8 +38,13 @@ pub(super) fn explicit(
         }
     }
     let scope = named(loaded, &selected)?;
+    let typed = if typed.is_empty() {
+        Vec::new()
+    } else {
+        named(loaded, &typed)?.targets
+    };
     let Some(base) = changed else {
-        return Ok(scope);
+        return Ok((scope, typed));
     };
     let made = crate::commands::plan::changed(
         loaded,
@@ -46,5 +53,5 @@ pub(super) fn explicit(
         opened.repo()?,
         (Some(&scope.targets), sight),
     )?;
-    Ok(from_changed(loaded, made))
+    Ok((from_changed(loaded, made), typed))
 }

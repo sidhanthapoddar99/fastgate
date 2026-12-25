@@ -330,7 +330,8 @@ impl Inputs {
             && !names.is_empty()
         {
             let mut picked = runview::named(loaded, names)?;
-            runview::covered::leave_out(loaded, &mut picked, names);
+            let typed = picked.targets.clone();
+            runview::covered::leave_out(loaded, &mut picked, &typed);
             return Ok(picked);
         }
         let names: Vec<_> = runview::automatic_tests(loaded).cloned().collect();

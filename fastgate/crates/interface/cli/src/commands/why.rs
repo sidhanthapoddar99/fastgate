@@ -70,8 +70,10 @@ fn command() -> Command {
 
 fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
-    let name = m.get_one::<String>("target").expect("required target");
+    let asked = m.get_one::<String>("target").expect("required target");
     let run = m.get_one::<String>("run");
+    let resolved = resolve_why_target(&loaded, asked, run.is_some())?;
+    let name = resolved.as_str();
     if run.is_none()
         && let Some(outcome) = unit(&loaded, name)?
     {
@@ -85,7 +87,6 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
             explain::recorded(&loaded.root, &project, run, name)
         }
         None => {
-            runview::named(&loaded, std::slice::from_ref(name))?;
             let opened = crate::commands::queue::project::Checkout::new(&loaded.root);
             let changed = m.get_one::<String>("changed").map(String::as_str);
             let pick = runview::choose(
@@ -120,6 +121,32 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("run_id", run)
         .field("explanation", target)
         .diagnostics(warnings))
+}
+
+fn resolve_why_target(
+    loaded: &fastgate_workspace::config::Loaded,
+    asked: &str,
+    recorded: bool,
+) -> Result<String, Failure> {
+    if loaded.config.checks.contains_key(asked) || loaded.config.runs.contains_key(asked) {
+        return Ok(asked.to_owned());
+    }
+    let known: Vec<String> = if recorded {
+        loaded.config.runs.keys().cloned().collect()
+    } else {
+        loaded
+            .config
+            .checks
+            .keys()
+            .chain(loaded.config.runs.keys())
+            .cloned()
+            .collect()
+    };
+    match runview::resolve_name(asked, &known) {
+        Ok(name) => Ok(name),
+        Err(_) if recorded => Ok(asked.to_owned()),
+        Err(fault) => Err(fault.into()),
+    }
 }
 
 /// The internal ID of the run that `asked` names, under which it left its explanation.

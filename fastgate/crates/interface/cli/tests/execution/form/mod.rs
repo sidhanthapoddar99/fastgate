@@ -28,6 +28,7 @@ mod service_copies;
 mod service_words;
 mod service_memory;
 mod settings;
+mod short_name;
 mod shown;
 mod two_lines;
 mod typescript;

@@ -57,10 +57,11 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches, target: &str) -> Result<Outcome, Fa
         }
     };
     let picked = crate::runview::named(&loaded, &[target.to_owned()])?;
+    let resolved = picked.targets[0].as_str();
     watchable(fastgate_reuse::observe::AVAILABLE)?;
     let (outcome, audits) = crate::commands::run::audit::run(ctx, m, &loaded, &picked)?;
     let ran = ran(outcome, &loaded, &mut diagnostics);
-    report(&loaded, target, ran, audits, diagnostics)
+    report(&loaded, resolved, ran, audits, diagnostics)
 }
 
 /// Refuses on a system that cannot watch file opens, where a report would list nothing.

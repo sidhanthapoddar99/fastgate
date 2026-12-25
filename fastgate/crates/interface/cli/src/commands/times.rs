@@ -67,10 +67,10 @@ fn command() -> Command {
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
-    let target = m.get_one::<String>("target").cloned();
-    if let Some(t) = &target {
-        runview::named(&loaded, std::slice::from_ref(t))?;
-    }
+    let target = match m.get_one::<String>("target") {
+        Some(t) => Some(runview::named(&loaded, std::slice::from_ref(t))?.targets.remove(0)),
+        None => None,
+    };
     let n = m.get_one::<usize>("slowest").copied().unwrap_or(20);
     let (project, reader) = runview::history(&loaded)?;
     let cases: Vec<CaseStats> = match reader {
