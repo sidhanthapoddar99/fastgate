@@ -2,7 +2,6 @@
 //! counts by `reads`, or all of it where the block names none.
 
 use super::{NONE, Project, target};
-use fastgate_base::test_git::git;
 
 const SCRIPT: &str = "import names\nopen('RAN', 'a').write('gen\\n')\n\
                       open('gen.out', 'w').write(names.FIRST)\n";
@@ -14,9 +13,7 @@ fn project(language: &str, command: &str, more: &str, files: &[(&str, &str)]) ->
     let boundary = format!("paths = ['**']\n{}", target("['gen']"));
     let mut files = files.to_vec();
     files.push((".fastgate/boundaries/all.toml", &boundary));
-    let project = Project::new(&recipe, &files);
-    git(&project.loaded.root, &["init", "--quiet"]);
-    project
+    Project::new(&recipe, &files)
 }
 
 fn python(more: &str) -> Project {

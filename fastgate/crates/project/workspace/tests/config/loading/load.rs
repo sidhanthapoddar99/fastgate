@@ -650,7 +650,7 @@ fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
         ),
         (
             "rust",
-            "command junit root paths launcher executable version project-file args parts per-file trimpath worker-urls-env",
+            "command junit root paths launcher executable version project-file parts per-file trimpath worker-urls-env",
         ),
         (
             "go",

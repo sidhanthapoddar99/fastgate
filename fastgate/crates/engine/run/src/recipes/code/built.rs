@@ -101,6 +101,8 @@ impl Blocks<'_> {
             case_wrap: Vec::new(),
             filter: None,
             case_prefixes: Vec::new(),
+            names: Default::default(),
+            flags: Vec::new(),
             run_ignored: Default::default(),
             parallel: true,
             data_readers: None,

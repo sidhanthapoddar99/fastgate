@@ -61,7 +61,8 @@ pub struct Checks {
     pub parallel: Option<Sourced<bool>>,
     /// Stop after the first red test. Normal: `true`.
     pub fail_fast: Option<Sourced<bool>>,
-    /// Which earlier passes count: `true`, `whole` for whole checks only, or `false` for none.
+    /// Which earlier passes count: `true`, `whole` for whole checks only, or `false` for none. A
+    /// boundary or a check can have another value, but none reuses a pass after `false` here.
     /// Normal: `true`.
     pub reuse: Option<Sourced<Reuse>>,
     /// Words that go before every program of a check, a recipe and a service, such as

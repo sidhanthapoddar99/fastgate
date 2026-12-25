@@ -67,9 +67,7 @@ fn asked<'a>(model: &mut Model<'_>, lanes: &'a [Lane<'a>]) -> Vec<Run<'a>> {
 /// so a type check of its own would do that twice.
 fn lint_of(run: &Run<'_>, runs: &[Run<'_>]) -> Option<usize> {
     let holds = |other: &Run<'_>| {
-        other.wish.kind == Kind::Lint
-            && run.wish.is_in_lint(&other.wish)
-            && run.is_part_of(other)
+        other.wish.kind == Kind::Lint && run.wish.is_in_lint(&other.wish) && run.is_part_of(other)
     };
     let types = run.wish.kind == Kind::Typecheck;
     types.then(|| runs.iter().position(holds)).flatten()

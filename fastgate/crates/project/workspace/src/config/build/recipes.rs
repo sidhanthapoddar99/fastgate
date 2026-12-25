@@ -2,6 +2,7 @@
 
 mod block;
 mod faults;
+mod forgotten;
 mod made;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ use crate::select::Pattern;
 use crate::select::matcher::PatternSet;
 pub use block::{Block, Filled, follows_scripts};
 use fastgate_diag::{Diagnostic, codes};
+pub(super) use forgotten::forgotten;
 pub(super) use made::made_from;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
@@ -104,13 +106,16 @@ pub(super) fn recipes_of(
 
 /// A warning for each block that does not say what it makes.
 pub(in crate::config) fn unnamed(file: &ProjectFile) -> Vec<Diagnostic> {
-    let silent = file
-        .recipe
-        .iter()
-        .filter(|(_, def)| def.value.writes.is_empty());
+    let silent = file.recipe.iter().filter(|(_, def)| {
+        def.value
+            .writes
+            .iter()
+            .all(|line| line.value.starts_with('!'))
+    });
     let warning = |(name, def): (&String, &Sourced<BlockDef>)| {
-        let why =
-            format!("the recipe `{name}` has no `writes`, so it runs each time a check needs it");
+        let why = format!(
+            "the recipe `{name}` has no `writes`, so it and each check behind it run every time"
+        );
         def.source.place(
             Diagnostic::warning(&codes::run::MAKES_NOTHING, why),
             &def.key,

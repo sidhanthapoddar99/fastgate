@@ -6,6 +6,7 @@ fn native_database_prefixes_must_survive_the_configured_filter() {
     let mut modules = prefixes::Modules::new(&paths);
     let choice = Choice {
         prefixes: &paths,
+        names: &Names::default(),
         configured_filter: Some("db_only"),
         mode: RunIgnored::Only,
         filter: None,

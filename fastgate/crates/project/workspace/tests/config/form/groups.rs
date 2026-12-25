@@ -102,7 +102,10 @@ fn a_line_that_names_a_service_reaches_the_checks_that_use_it() {
     assert!(keys("web.with").contains(&"B".to_owned()));
     let faults = project("{ B: \"{NOBODY}\" }").faults();
     assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(faults[0].contains("web.yaml:2") && faults[0].contains("{NOBODY}"), "{faults:?}");
+    assert!(
+        faults[0].contains("web.yaml:2") && faults[0].contains("{NOBODY}"),
+        "{faults:?}"
+    );
 }
 
 #[test]

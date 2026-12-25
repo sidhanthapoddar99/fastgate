@@ -15,7 +15,7 @@ pub(in crate::config::build) fn made_from(recipes: &Recipes, target: &str) -> Ve
     blocks.flat_map(of).collect()
 }
 
-fn of(block: &Block) -> Vec<Pattern> {
+pub(super) fn of(block: &Block) -> Vec<Pattern> {
     let pattern = |glob: String| Pattern {
         glob,
         source: block.source.clone(),
@@ -30,14 +30,19 @@ fn of(block: &Block) -> Vec<Pattern> {
         .collect()
 }
 
-/// The words of the commands that can be the path of a file, from the project's main folder.
+/// The words of the commands that can be the path of a file or a folder, from the project's main folder.
 fn named(block: &Block) -> impl Iterator<Item = String> {
-    let words = block.run.iter().chain(&block.cleanup).flatten();
-    let path = |word: &String| {
+    // The first word of a command is a program, unless it is written as a path.
+    let words = |words: &'_ Vec<String>| {
+        let first = usize::from(words.first().is_some_and(|word| !word.contains('/')));
+        words[first..].to_vec()
+    };
+    let words = block.run.iter().chain(&block.cleanup).flat_map(words);
+    let path = |word: String| {
         let plain =
-            !word.starts_with('-') && !word.contains(['{', '$', ' ', '=']) && !is_glob(word);
+            !word.starts_with('-') && !word.contains(['{', '$', ' ', '=']) && !is_glob(&word);
         let below = format!("{}/{word}", block.root);
-        (plain && word.contains(['.', '/']) && !word.starts_with('/'))
+        (plain && !word.starts_with('/'))
             .then(|| super::plain(below.trim_start_matches('/')).ok())
             .flatten()
             .filter(|path| !path.is_empty())
@@ -49,8 +54,8 @@ fn code(block: &Block) -> &'static [&'static str] {
     match block.language {
         // A package may hold any file, and only the tool knows the packages' folders.
         Some(Language::Rust | Language::Go) if !block.packages.is_empty() => &["**"],
-        // Any file may be the data of a script whose block names none.
-        Some(_) if block.packages.is_empty() && block.reads.is_empty() => &["**"],
+        // Any file may be what a block reads that names none.
+        _ if taken(&block.reads).next().is_none() => &["**"],
         Some(Language::Python) => &["**/*.py", "**/*.pyi"],
         Some(Language::TypeScript | Language::JavaScript) => &[
             "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}",

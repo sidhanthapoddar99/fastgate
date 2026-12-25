@@ -251,6 +251,8 @@ mod tests {
                     group: None,
                 },
                 case_prefixes: Vec::new(),
+                names: Default::default(),
+                flags: Vec::new(),
                 run_ignored: Default::default(),
                 parallel: true,
                 data_readers: None,

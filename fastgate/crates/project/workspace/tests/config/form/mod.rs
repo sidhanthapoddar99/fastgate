@@ -7,6 +7,7 @@ mod order;
 mod checks;
 mod groups;
 mod passes;
+mod names;
 mod request;
 #[cfg(feature = "schema")]
 mod schemas;

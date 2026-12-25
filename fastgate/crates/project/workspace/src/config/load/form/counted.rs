@@ -25,14 +25,15 @@ const NEVER: [&str; 8] = [
     "recipe",
 ];
 
-/// Settings that can stop a check, slow it down or put it behind another one, and never make it
-/// pass.
-const LIMITS: [&str; 6] = [
+/// Settings that can stop a check, slow it down, put it behind another one or make it run again,
+/// and never make it pass.
+const LIMITS: [&str; 7] = [
     "budget",
     "timeout",
     "parallel",
     "fail-fast",
     "after",
+    "reuse",
     "description",
 ];
 
@@ -115,7 +116,11 @@ impl Loaded {
             let texts = def.boundary.iter().chain(&def.reads).chain(&def.rewrites);
             found.extend(texts.map(|at| &at.source));
         }
-        for at in used.blocks.iter().filter_map(|name| project.recipe.get(name)) {
+        for at in used
+            .blocks
+            .iter()
+            .filter_map(|name| project.recipe.get(name))
+        {
             found.push(&at.source);
             let texts = at.value.reads.iter().chain(&at.value.writes);
             found.extend(texts.map(|at| &at.source));

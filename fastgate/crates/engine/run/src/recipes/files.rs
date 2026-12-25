@@ -43,20 +43,20 @@ pub(super) fn list(
     let Some(set) = Chosen::new(globs, "a recipe's files", &mut faults) else {
         return Err("a glob is not valid".into());
     };
-    let mut walk = Walk {
-        root,
-        set,
-        caches,
-        visited: 0,
-        above: Vec::new(),
-        found: BTreeSet::new(),
-    };
+    let mut walk = Walk::new(root, Some(set), caches);
     for start in taken(globs)
         .map(|glob| start(&glob.glob))
         .collect::<BTreeSet<_>>()
     {
         walk.enter(&start)?;
     }
+    Ok(walk.found)
+}
+
+/// The file `path`, or every file below that folder.
+pub(super) fn below(root: &Path, path: &str, caches: Caches) -> Result<BTreeSet<String>, String> {
+    let mut walk = Walk::new(root, None, caches);
+    walk.enter(path)?;
     Ok(walk.found)
 }
 
@@ -68,7 +68,8 @@ fn start(glob: &str) -> String {
 
 struct Walk<'a> {
     root: &'a Path,
-    set: Chosen,
+    /// The files that it takes, or every one.
+    set: Option<Chosen>,
     caches: Caches,
     visited: usize,
     /// The real folders on the way down, so a link that leads up ends the walk.
@@ -76,7 +77,18 @@ struct Walk<'a> {
     found: BTreeSet<String>,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    fn new(root: &'a Path, set: Option<Chosen>, caches: Caches) -> Self {
+        Self {
+            root,
+            set,
+            caches,
+            visited: 0,
+            above: Vec::new(),
+            found: BTreeSet::new(),
+        }
+    }
+
     fn enter(&mut self, path: &str) -> Result<(), String> {
         let full = self.root.join(path);
         let told = |why: std::io::Error| format!("`{path}` could not be read: {why}");
@@ -136,7 +148,7 @@ impl Walk<'_> {
     }
 
     fn add(&mut self, path: &str) {
-        if self.set.holds(path) {
+        if self.set.as_ref().is_none_or(|set| set.holds(path)) {
             self.found.insert(path.to_owned());
         }
     }

@@ -5,6 +5,7 @@ mod always;
 mod answered;
 mod apart;
 mod around;
+mod behind;
 mod boundary;
 mod build_folders;
 pub mod built_beside;
@@ -39,6 +40,8 @@ mod python;
 mod reach;
 mod recipes;
 mod resources;
+pub(crate) use behind::{Behind, checkout, git_state, service_files};
+pub use behind::{check_scripts, look, moved};
 pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
 pub(crate) use resources::{

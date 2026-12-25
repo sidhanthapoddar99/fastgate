@@ -92,7 +92,7 @@ pub(in crate::commands::native_check) fn check(
     let mut jobs = pick.jobs(loaded);
     jobs.retain(|job| !given(&shared, job));
     let made = recipes::make(loaded, &jobs, (scope, borrowed.ahead))?;
-    observed.with_made((loaded, repo, pick), made.files)?;
+    observed.with_made((loaded, repo, pick), (!made.steps.is_empty(), made.files))?;
     let shared = joined([shared, made.blocked]);
     jobs.retain(|job| !given(&shared, job));
     // Another rung's passes may have answered every unit already. A look that cannot answer every

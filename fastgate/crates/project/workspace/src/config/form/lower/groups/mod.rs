@@ -265,8 +265,8 @@ pub(super) fn wrap<'a>(
     }
 }
 
-/// `false` is a check that always runs. `whole` for one check alone has no place in the model yet.
-pub(super) fn reuse(model: &mut Model<'_>, out: &mut Out, levels: [&Option<Sourced<Reuse>>; 2]) {
+/// `false` is a check that always runs. The project's own `false` holds for every check.
+pub(super) fn reuse(model: &Model<'_>, out: &mut Out, levels: [&Option<Sourced<Reuse>>; 2]) {
     let Some(reuse) = first(levels) else {
         return;
     };
@@ -274,7 +274,7 @@ pub(super) fn reuse(model: &mut Model<'_>, out: &mut Out, levels: [&Option<Sourc
     match reuse.value {
         Reuse::Nothing => out.word(&["cache-inputs"], &place(reuse), "never"),
         other if usual.map(|at| at.value).unwrap_or_default() == other => {}
-        _ => model.later(reuse, "`reuse` with another value than the project's"),
+        _ => out.set(&["reuse"], Some(reuse)),
     }
 }
 

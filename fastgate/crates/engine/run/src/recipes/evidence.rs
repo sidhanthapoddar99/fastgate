@@ -94,29 +94,86 @@ impl Blocks<'_> {
         let block = self.block(name);
         let filled = self.filled(block)?;
         let settings = self.settings(block)?;
-        let mut stamps = Stamps::new(self.root, prior);
-        for program in self.programs(block, &filled)? {
-            stamps.take(program, InputKind::Executable)?;
-        }
         let same = prior.filter(|prior| prior.settings == settings);
-        let earlier = same.and_then(|prior| Some((prior, prior.code.as_ref()?)));
-        let holds = earlier.filter(|(prior, code)| stamps.hold(code, prior));
-        let code = self.code((block, &filled), holds.map(|(_, code)| code), moment)?;
-        let mut paths = files::list(self.root, &block.reads, Caches::Pass)?;
-        paths.extend(self.scripts(block, &filled));
-        paths.retain(|path| !self.makes(block, path));
-        let paths = paths.iter().map(|path| self.root.join(path));
-        let coded = code.iter().flat_map(|code| code.files.iter().cloned());
-        for path in paths.chain(coded) {
+        let (mut stamps, code) = self.found((block, &filled), same, moment)?;
+        for path in self.counted((block, &filled), &code)? {
             stamps.take(path, InputKind::Content)?;
         }
-        let digest = stamps.digest(&settings, code.as_ref())?;
+        for program in self.called(block, &filled, &code) {
+            stamps.take(program, InputKind::Executable)?;
+        }
+        let digest = stamps.digest(&settings, &code)?;
         Ok(Evidence {
             key: fastgate_base::hex::encode(self.keys.for_result(&digest)),
             settings,
             read: stamps.read,
             inputs: stamps.all.into_values().collect(),
-            code,
+            code: Some(code),
+        })
+    }
+
+    /// The block's programs and its code. The answer of `prior` stands when neither they nor the
+    /// files that it came from have changed.
+    fn found<'p>(
+        &'p self,
+        (block, filled): (&Block, &Filled),
+        prior: Option<&'p Record>,
+        moment: &Moment,
+    ) -> Result<(Stamps<'p>, Code), String> {
+        let mut stamps = Stamps::new(self.root, prior);
+        for program in self.programs(block, filled)? {
+            stamps.take(program, InputKind::Executable)?;
+        }
+        let earlier = prior.and_then(|prior| Some((prior, prior.code.as_ref()?)));
+        let holds = earlier.filter(|(prior, code)| stamps.hold(code, prior));
+        let code = self.code((block, filled), holds.map(|(_, code)| code), moment)?;
+        Ok((stamps, code))
+    }
+
+    /// Every file whose content counts for the block. The key is made of these, and a change of
+    /// one selects what waits for the block.
+    fn counted(
+        &self,
+        (block, filled): (&Block, &Filled),
+        code: &Code,
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let mut paths = files::list(self.root, &block.reads, Caches::Pass)?;
+        for named in self.named_by(block, filled) {
+            paths.extend(files::below(self.root, &named, Caches::Pass)?);
+        }
+        paths.retain(|path| !self.makes(block, path));
+        let paths = paths.iter().map(|path| self.root.join(path));
+        Ok(paths.chain(code.files.iter().cloned()).collect())
+    }
+
+    /// The first of `changed`, paths from the project's main folder, that counts for the block.
+    pub(super) fn moved_by<'c>(
+        &self,
+        name: &str,
+        changed: &'c [String],
+        moment: &Moment,
+    ) -> Option<&'c String> {
+        let block = self.block(name);
+        let mut changed = changed.iter().filter(|path| !self.makes(block, path));
+        let record = self.record(name);
+        let now = || {
+            let filled = self.filled(block)?;
+            let (_, code) = self.found((block, &filled), record.as_ref(), moment)?;
+            self.counted((block, &filled), &code)
+        };
+        // Nobody knows the inputs of a block that names none, or whose tools do not answer.
+        let Some(now) = now().ok().filter(|_| block.reads_unknown().is_none()) else {
+            return changed.next();
+        };
+        let before = record.iter().flat_map(|record| &record.inputs);
+        let before: BTreeSet<&Path> = before.map(|stamp| stamp.key().0).collect();
+        let once = block.selectors();
+        let once = Chosen::new(&once, "a recipe's inputs", &mut Vec::new());
+        changed.find(|path| {
+            let whole = self.root.join(path);
+            // What is gone is in no list of today.
+            let gone = || !whole.exists() && once.as_ref().is_some_and(|once| once.holds(path));
+            now.contains(&whole) || before.contains(Path::new(path)) || gone()
         })
     }
 
@@ -131,6 +188,11 @@ impl Blocks<'_> {
     /// computer's key gives it back.
     fn settings(&self, block: &Block) -> Result<String, String> {
         let after = block.after.iter().map(|name| {
+            if self.block(name).makes_unknown() {
+                return Err(format!(
+                    "`{name}`, which it waits for, has no `writes`, so nobody can tell what it made"
+                ));
+            }
             let record = self
                 .record(name)
                 .ok_or_else(|| format!("`{name}` has not run"))?;
@@ -165,6 +227,13 @@ impl Blocks<'_> {
 
     /// The files of the project that the commands name.
     pub(super) fn scripts(&self, block: &Block, filled: &Filled) -> BTreeSet<String> {
+        let mut named = self.named_by(block, filled);
+        named.retain(|path| self.root.join(path).is_file());
+        named
+    }
+
+    /// The files and folders of the project that the commands name, but never the whole project.
+    fn named_by(&self, block: &Block, filled: &Filled) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         for words in &filled.run {
             let calls = resource_calls(words).into_iter().flatten();
@@ -178,7 +247,7 @@ impl Blocks<'_> {
         found
     }
 
-    /// `word` of a command as a file of the project, when it is one.
+    /// `word` of a command as a file or folder of the project, when it is one.
     pub(super) fn named(&self, block: &Block, word: &str) -> Option<String> {
         if word.is_empty() || word.contains(['\0', '\n']) {
             return None;
@@ -193,20 +262,12 @@ impl Blocks<'_> {
             word.trim_start_matches('/')
         };
         let path = project_path(self.root, word)?;
-        self.root.join(&path).is_file().then_some(path)
+        let named = !path.is_empty() && self.root.join(&path).exists();
+        named.then_some(path)
     }
 
     /// The programs that the commands start, with what leads to each.
     fn programs(&self, block: &Block, filled: &Filled) -> Result<BTreeSet<PathBuf>, String> {
-        let env = self.environment(filled);
-        let folder = self.root.join(&block.root);
-        let effective: Vec<(OsString, OsString)> = env
-            .iter()
-            .map(|(name, value)| (name.into(), value.into()))
-            .collect();
-        let search = declared::search(&effective);
-        let ask = ask_managers(&folder, &env);
-        let until = Instant::now() + LIMIT;
         // What a block's tool starts itself, for the code of its language.
         let builders: &[&str] = match block.language.filter(|_| !block.packages.is_empty()) {
             Some(CodeLanguage::Rust) => &["cargo", "rustc"],
@@ -215,20 +276,61 @@ impl Blocks<'_> {
         };
         let builders = builders.iter().map(|name| (*name).to_owned());
         let mut names: BTreeSet<String> = builders.collect();
+        let folder = self.root.join(&block.root);
+        let search = declared::search(&pairs(&self.environment(filled)));
         for words in &filled.run {
             names.extend(words.first().cloned());
             // A shell text that hides which programs it starts still names its own shell.
             names.extend(inner_tools(&folder, &search, words).unwrap_or_default());
         }
         let mut paths = BTreeSet::new();
-        for name in names {
-            let chain = declared::interpreter_chain(&name, until, |name| {
-                declared::program(&folder, &search, name, &ask)
-            });
-            paths.extend(chain.map_err(|why| format!("`{name}`: {}", why.0))?);
-        }
+        self.chains(block, filled, &names, |chain| {
+            paths.extend(chain?);
+            Ok(())
+        })?;
         Ok(paths)
     }
+
+    /// The programs that its scripts call. A name that leads nowhere is a function of the script,
+    /// or a program that the script can do without.
+    fn called(&self, block: &Block, filled: &Filled, code: &Code) -> BTreeSet<PathBuf> {
+        let names = code.calls.iter().filter(|name| !name.contains(['/', '$']));
+        let mut paths = BTreeSet::new();
+        let found = self.chains(block, filled, &names.cloned().collect(), |chain| {
+            paths.extend(chain.unwrap_or_default());
+            Ok(())
+        });
+        found.map_or_else(|_| BTreeSet::new(), |()| paths)
+    }
+
+    /// Hands `take` each of `names` as the files that lead to its program, such as a version
+    /// manager's stand-in and what it stands for.
+    fn chains(
+        &self,
+        block: &Block,
+        filled: &Filled,
+        names: &BTreeSet<String>,
+        mut take: impl FnMut(Result<Vec<PathBuf>, String>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let env = self.environment(filled);
+        let folder = self.root.join(&block.root);
+        let search = declared::search(&pairs(&env));
+        let ask = ask_managers(&folder, &env);
+        let until = Instant::now() + LIMIT;
+        for name in names {
+            let chain = declared::interpreter_chain(name, until, |name| {
+                declared::program(&folder, &search, name, &ask)
+            });
+            let chain = chain.map(|chain| chain.into_iter().collect());
+            take(chain.map_err(|why| format!("`{name}`: {}", why.0)))?;
+        }
+        Ok(())
+    }
+}
+
+fn pairs(env: &BTreeMap<String, String>) -> Vec<(OsString, OsString)> {
+    let pairs = env.iter().map(|(name, value)| (name.into(), value.into()));
+    pairs.collect()
 }
 
 /// The inputs of one block at one moment, each looked at once.
@@ -251,14 +353,13 @@ impl<'a> Stamps<'a> {
     }
 
     /// The digest of all the files, of `settings`, and of what `code` holds that is no file.
-    fn digest(&self, settings: &str, code: Option<&Code>) -> Result<[u8; 32], String> {
+    fn digest(&self, settings: &str, code: &Code) -> Result<[u8; 32], String> {
         let mut hash = Sha256::new_with_prefix(b"fastgate recipe v1\0");
         hash.update(settings.as_bytes());
         for ((path, kind), stamp) in &self.all {
             hash.update(serde_json::to_vec(&(path, kind.name(), stamp.digest())).map_err(told)?);
         }
-        let facts = code.map(|code| &code.facts);
-        hash.update(serde_json::to_vec(&facts).map_err(told)?);
+        hash.update(serde_json::to_vec(&code.facts).map_err(told)?);
         Ok(hash.finalize().into())
     }
 

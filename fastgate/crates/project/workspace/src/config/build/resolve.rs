@@ -308,6 +308,7 @@ pub fn resolve(
             .made_from
             .extend(super::recipes::made_from(&recipes, name));
     }
+    super::recipes::forgotten(&recipes, &model.targets, &mut faults);
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
     let gate_without_paths = super::gate::without_paths(&file.gate, &gate_without, &mut faults);
     if !faults.is_empty() {

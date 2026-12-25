@@ -19,6 +19,7 @@ use fastgate_run::contract::{Filter, RunCtx};
 use fastgate_run::database::{Copy, Launched, Session, TargetDatabase};
 use fastgate_run::process::{Captured, NativeCase};
 use fastgate_workspace::config::project::RunIgnored;
+use fastgate_workspace::config::{Names, RunKind};
 use libtest::{case_summary, witness};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -48,6 +49,7 @@ pub(super) struct Inventory {
 pub(super) struct Choice<'f> {
     pub mode: RunIgnored,
     pub prefixes: &'f [String],
+    pub names: &'f Names,
     pub configured_filter: Option<&'f str>,
     pub filter: Option<&'f Filter>,
     /// The cases the project's skip list leaves out.
@@ -88,9 +90,22 @@ pub(super) fn discover(
 
 impl Choice<'_> {
     fn selects(self, modules: &mut prefixes::Modules<'_>, name: &str, ignored: bool) -> bool {
-        self.configured_filter
-            .is_none_or(|filter| name.contains(filter))
-            && modules.select(name, ignored, self.mode)
+        let filter = self.configured_filter;
+        // A module of which every test is left out has none.
+        if filter.is_some_and(|filter| !name.contains(filter)) || self.names.leaves_out(name) {
+            return false;
+        }
+        let module = modules.select(name, ignored, self.mode);
+        let module = (!self.prefixes.is_empty()).then_some(module);
+        self.names.select(name, module)
+    }
+}
+
+/// The words that the config gives each test program.
+fn flags<'a>(ctx: &RunCtx<'a>) -> &'a [String] {
+    match &ctx.run.kind {
+        RunKind::Rust(rust) => &rust.flags,
+        _ => &[],
     }
 }
 
@@ -227,6 +242,7 @@ fn list(
     if ignored {
         args.push("--ignored".into());
     }
+    args.extend_from_slice(flags(ctx));
     let launcher = ctx.launcher;
     let folder = launcher.native_case_folder(ctx.folder, "rust")?;
     // Listing runs the tests' own code, so it reaches no database when the target has one.
@@ -376,6 +392,7 @@ impl Case {
         if self.ignored {
             args.push("--include-ignored".into());
         }
+        args.extend_from_slice(flags(ctx));
         args.extend(["--".into(), self.name.clone()]);
         let mut environment = self.binary.env.clone();
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
