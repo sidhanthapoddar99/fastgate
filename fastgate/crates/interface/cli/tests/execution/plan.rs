@@ -422,3 +422,93 @@ fn resource_reasons_keep_deleted_inputs_and_names_from_shell_commands() {
         write(root, path);
     }
 }
+
+fn explain_fixture() -> Sample {
+    let sample = with_service(MAIL);
+    let root = sample.dir.path();
+    fs::create_dir_all(root.join(".fastgate/scripts")).unwrap();
+    fs::write(root.join(".fastgate/scripts/seed.sh"), "echo ok\n").unwrap();
+    sample.write(".fastignore", ".fastgate/**\n");
+    sample.write(
+        ".fastgate/recipes/seed.yaml",
+        "run: [sh, .fastgate/scripts/seed.sh]\nreads: []\nwrites: [seed.out]\n",
+    );
+    sample.write(
+        ".fastgate/boundaries/api.yaml",
+        "paths: ['**']\n\
+         custom:\n  \
+           client:\n    type: test\n    run: ['true']\n    reads: []\n    \
+             resources: [mail.server]\n    recipes: [seed]\n  \
+           other:\n    type: test\n    run: ['true']\n    reads: []\n",
+    );
+    sample.write(
+        ".fastgate/boundaries/web.yaml",
+        "paths: ['web/**']\ncustom:\n  unit: { type: test, run: ['true'], reads: [] }\n",
+    );
+    write(root, "web/a.ts");
+    common::commit(root, "multi and config explain");
+    sample
+}
+
+#[test]
+fn explain_takes_several_paths() {
+    let sample = explain_fixture();
+    let (doc, out) = sample.json(&[
+        "plan",
+        "--explain",
+        "web/a.ts",
+        ".fastgate/resources/mail.yaml",
+    ]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(doc["paths"].as_array().unwrap().len(), 2, "{doc:#}");
+    assert_eq!(
+        names(&doc, "targets"),
+        ["api.client", "api.other", "web.unit"],
+        "{doc:#}"
+    );
+    common::conforms(&sample, &["plan"], &doc);
+
+    let (doc2, out2) = sample.json(&[
+        "plan",
+        "--explain",
+        "web/a.ts",
+        "--explain",
+        ".fastgate/resources/mail.yaml",
+    ]);
+    assert_eq!(code(&out2), 0, "{doc2:#}");
+    assert_eq!(names(&doc2, "targets"), names(&doc, "targets"), "{doc2:#}");
+}
+
+#[test]
+fn explain_reports_fastgate_config_and_script_files() {
+    let sample = explain_fixture();
+    for (path, want_fate, want_targets) in [
+        (
+            ".fastgate/resources/mail.yaml",
+            Some("config"),
+            &["api.client"][..],
+        ),
+        (
+            ".fastgate/fastgate.yaml",
+            Some("config"),
+            &["api.client", "api.other", "web.unit"][..],
+        ),
+        (
+            ".fastgate/boundaries/web.yaml",
+            Some("config"),
+            &["web.unit"][..],
+        ),
+        (".fastgate/scripts/seed.sh", None, &["api.client"][..]),
+    ] {
+        let (doc, out) = sample.json(&["plan", "--explain", path]);
+        assert_eq!(code(&out), 0, "{path}: {doc:#}");
+        assert_eq!(doc["outcome"], "selected", "{path}: {doc:#}");
+        if let Some(fate) = want_fate {
+            assert_eq!(doc["paths"][0]["fate"], fate, "{path}: {doc:#}");
+        }
+        assert_eq!(names(&doc, "targets"), want_targets, "{path}: {doc:#}");
+        common::conforms(&sample, &["plan"], &doc);
+        let text = stdout(&sample.run(&["plan", "--explain", path]));
+        assert!(!text.contains("ignored"), "{path}: {text}");
+    }
+}

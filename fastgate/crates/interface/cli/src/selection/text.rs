@@ -166,6 +166,7 @@ pub(crate) fn trace(t: &PathTrace) -> String {
         Fate::Owned { rule: r, owner } => {
             let _ = writeln!(out, "  owner: {owner}, from {}", rule(r));
         }
+        Fate::Config => out.push_str("  fastgate config\n"),
         Fate::Ignored { rule: r } => {
             let _ = writeln!(out, "  ignored, by {}", rule(r));
         }
@@ -179,4 +180,20 @@ pub(crate) fn trace(t: &PathTrace) -> String {
         let _ = writeln!(out, "  read by {name} (`{}`)", p.glob);
     }
     out
+}
+
+/// One path's trace for `plan --explain`, noting when a non-boundary path such as a script in
+/// `.fastgate/` is counted by the selected checks instead of calling it ignored.
+pub(crate) fn explained_trace(t: &PathTrace, plan: &Plan) -> String {
+    let triggered = matches!(t.fate, Fate::Ignored { .. } | Fate::Unowned)
+        && t.readers.is_empty()
+        && plan
+            .run
+            .iter()
+            .flat_map(|p| &p.reasons)
+            .any(|r| r.path.as_deref() == Some(t.path.as_str()));
+    if triggered {
+        return format!("{}\n  counted by the checks that use it\n", t.path);
+    }
+    trace(t)
 }

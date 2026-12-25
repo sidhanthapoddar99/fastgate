@@ -13,8 +13,8 @@ use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Hidden;
 use fastgate_workspace::select::{
-    Changes, Compiled, Fate, PathTrace, Place, Plan, Rung, SelectionKind, Target, explain,
-    for_rung, full, select,
+    Changes, Compiled, Fate, PathTrace, Place, Plan, Rung, SelectionKind, Target, for_rung, full,
+    select,
 };
 use std::path::Path;
 
@@ -89,7 +89,9 @@ fn command() -> Command {
             Arg::new("explain")
                 .long("explain")
                 .value_name("PATH")
-                .help("Show what one path selects and why; a relative PATH is taken from the project root, and a path above it is outside the project"),
+                .num_args(1..)
+                .action(clap::ArgAction::Append)
+                .help("Show what one or more paths select and why; each relative PATH is taken from the project root, and a path above it is outside the project"),
         )
         .arg(
             Arg::new("rung")
@@ -148,9 +150,13 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let mut warnings = loaded.warnings.clone();
     let word = m.get_one::<String>("rung").map_or("test", String::as_str);
     let empty = !plannable(compiled, rung(m));
-    if let Some(path) = m.get_one::<String>("explain") {
-        let place = place(&loaded.root, path)?;
-        return Ok(explained(&loaded, path, &place, (rung(m), empty))?
+    if let Some(paths) = m.get_many::<String>("explain") {
+        let paths: Vec<String> = paths.cloned().collect();
+        let places: Vec<Place> = paths
+            .iter()
+            .map(|p| place(&loaded.root, p))
+            .collect::<Result<_, _>>()?;
+        return Ok(explained(&loaded, &paths, &places, (rung(m), empty))?
             .field("root", &loaded.root)
             .field("rung", m.get_one::<String>("rung"))
             .diagnostics(warnings));
@@ -439,31 +445,37 @@ fn with_unseen(
 
 fn explained(
     loaded: &Loaded,
-    path: &str,
-    place: &Place,
+    paths: &[String],
+    places: &[Place],
     (rung, empty): (Rung, bool),
 ) -> Result<Outcome, Failure> {
     let compiled = &loaded.compiled;
-    let plan = explain(compiled, place)?;
-    let changes = match place {
-        Place::Inside(path) => Changes {
-            paths: vec![path.clone()],
-            ..Changes::default()
-        },
-        Place::Outside(path) => Changes {
-            outside: vec![path.clone()],
-            ..Changes::default()
-        },
-    };
+    let mut changes = Changes::default();
+    for place in places {
+        match place {
+            Place::Inside(path) => changes.paths.push(path.clone()),
+            Place::Outside(path) => changes.outside.push(path.clone()),
+        }
+    }
+    let plan = select(compiled, &changes)?;
+    let repo = fastgate_workspace::git::Repo::open(&loaded.root).ok();
+    let inputs = selection::inputs::for_explained(loaded, repo.as_ref(), &changes);
     let plan = if rung == Rung::Test {
         plan
     } else {
-        fastgate_lang_rust::cargo::widen(loaded, &changes, None, plan, false)
+        let top = repo.as_ref().map(|r| r.top.as_path());
+        fastgate_lang_rust::cargo::widen(loaded, &changes, top, plan, false)
     };
-    let mut plan = for_rung(compiled, plan, rung)?;
-    if let Ok(repo) = fastgate_workspace::git::Repo::open(&loaded.root) {
+    let mut plan = fastgate_workspace::select::for_rung_with_inputs_and_configs(
+        compiled,
+        plan,
+        rung,
+        &inputs,
+        &Default::default(),
+    )?;
+    if let Some(repo) = &repo {
         let links = repo.tracked_links().unwrap_or_default();
-        let candidates = selection::unseen::Candidates::new(&repo, &links);
+        let candidates = selection::unseen::Candidates::new(repo, &links);
         let listed = selection::unseen::listed(loaded, &candidates, &changes);
         let (run, found) = ((rung, None), listed.reasons());
         plan = fastgate_workspace::select::with_unseen(compiled, plan, run, found, &listed.settled);
@@ -476,9 +488,15 @@ fn explained(
         None,
         || fastgate_workspace::git::Repo::open_kept(&loaded.root),
     )?);
-    let mut body = text::trace(&plan.paths[0]);
+    let mut body = String::new();
+    for trace in &plan.paths {
+        body.push_str(&text::explained_trace(trace, &plan));
+    }
     body.push('\n');
-    let header = format!("for `{path}` alone");
+    let header = match paths {
+        [one] => format!("for `{one}` alone"),
+        many => format!("for {} paths", many.len()),
+    };
     body.push_str(&planned(&times, &plan, &header, (rung, empty)));
     let mut o = Outcome::new().text(body).diagnostics(warnings);
     for (key, value) in json::plan(compiled, &times, &plan) {

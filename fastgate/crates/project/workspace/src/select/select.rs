@@ -159,12 +159,16 @@ pub fn trace(
         let owner = &compiled.model().rules[hit.rule].boundary;
         (rule_ref(hit), owner.clone())
     });
-    let fate = match (owners.next(), hits.first()) {
-        (Some((rule, owner)), _) => Fate::Owned { rule, owner },
-        (None, Some(hit)) => Fate::Ignored {
-            rule: rule_ref(hit),
-        },
-        (None, None) => Fate::Unowned,
+    let fate = if crate::config::is_config_file(std::path::Path::new(path)) {
+        Fate::Config
+    } else {
+        match (owners.next(), hits.first()) {
+            (Some((rule, owner)), _) => Fate::Owned { rule, owner },
+            (None, Some(hit)) => Fate::Ignored {
+                rule: rule_ref(hit),
+            },
+            (None, None) => Fate::Unowned,
+        }
     };
     Ok(PathTrace {
         path: path.to_string(),

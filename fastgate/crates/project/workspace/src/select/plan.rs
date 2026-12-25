@@ -163,6 +163,8 @@ pub struct Planned {
 pub enum Fate {
     /// The path belongs to the boundary `owner`.
     Owned { rule: RuleRef, owner: String },
+    /// The path is a fastgate config file; editing it selects the checks that use it.
+    Config,
     /// A boundary's paths hold the path, which counts nowhere. A target's `reads` may still select
     /// it.
     Ignored { rule: RuleRef },
