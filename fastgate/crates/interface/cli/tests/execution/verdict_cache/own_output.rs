@@ -1,7 +1,7 @@
 //! A run whose own output goes to a file of the checkout. That file differs in each run and is no
 //! change of the project. Any other file counts as always, and so does one that Git tracks.
 
-use super::whole::{COMMAND, NOTE, Project, RUST};
+use super::whole::{CARGO, CHECK, CUSTOM, NOTE, Project};
 use crate::common::{assert_moved, commit};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -71,7 +71,7 @@ impl Project {
 fn a_run_that_writes_its_output_into_the_project_is_answered_the_next_time() {
     for args in [&["run"][..], &["run", "--json"], &["gate", "--test-all"]] {
         for sent in [Sent::Out, Sent::Err, Sent::Both] {
-            let project = Project::command(COMMAND);
+            let project = Project::custom(CUSTOM);
             assert_eq!(
                 project.sending(args, sent, "out.txt"),
                 1,
@@ -97,9 +97,9 @@ fn a_run_that_writes_its_output_into_the_project_is_answered_the_next_time() {
 #[test]
 fn a_rust_target_and_a_folder_that_holds_only_the_output_are_answered_too() {
     for (project, to) in [
-        (Project::rust(RUST), "out.txt"),
-        (Project::rust(RUST), "logs/out.txt"),
-        (Project::command(COMMAND), "logs/out.txt"),
+        (Project::cargo(CARGO), "out.txt"),
+        (Project::cargo(CARGO), "logs/out.txt"),
+        (Project::custom(CUSTOM), "logs/out.txt"),
     ] {
         fs::create_dir_all(project.root().join("logs")).expect("a folder");
         assert_eq!(project.sending(&["run"], Sent::Both, to), 1, "{to}");
@@ -111,7 +111,7 @@ fn a_rust_target_and_a_folder_that_holds_only_the_output_are_answered_too() {
 
 #[test]
 fn the_output_of_another_command_and_a_persons_own_file_count() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     assert_eq!(project.sending(&["run"], Sent::Both, "out.txt"), 1);
     assert_eq!(
         project.sending(&["run"], Sent::Both, "more.txt"),
@@ -131,7 +131,7 @@ fn the_output_of_another_command_and_a_persons_own_file_count() {
 /// What a person wrote into the file before can be what a test reads.
 #[test]
 fn an_output_added_to_a_persons_own_file_counts() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.fresh("no pass yet");
     project.write("notes.txt", "a person's own");
     let notes = File::options()
@@ -150,29 +150,29 @@ fn an_output_added_to_a_persons_own_file_counts() {
 /// relies on it.
 #[test]
 fn an_output_that_git_tracks_counts() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write("out.txt", "committed");
     commit(project.root(), "a file that Git tracks");
     assert_eq!(project.sending(&["run"], Sent::Both, "out.txt"), 1);
     let report = project.fresh_once("out.txt holds the last run's output");
-    assert_moved(&report, "t", "files");
-    assert_eq!(project.picked(Some("out.txt")), ["t"]);
+    assert_moved(&report, CHECK, "files");
+    assert_eq!(project.picked(Some("out.txt")), [CHECK]);
 }
 
 #[test]
 fn a_run_over_a_change_picks_the_same_targets_wherever_its_output_goes() {
-    let config = format!(
-        "[boundary.data]\npaths = ['data/**']\n[boundary.other]\npaths = ['other/**', 'out.txt']\n{COMMAND}boundary = 'data'\n{}boundary = 'other'\n",
-        COMMAND.replace("target.t", "target.u")
-    );
-    let project = Project::command(&config);
+    let checks = |paths: &str| CUSTOM.replace("'**'", paths);
+    let project = Project::custom_with(&[
+        ("boundaries/data.yaml", &checks("'data/**'")),
+        ("boundaries/other.yaml", &checks("'other/**', out.txt")),
+    ]);
     assert_eq!(project.picked(None), Vec::<String>::new());
     assert_eq!(project.picked(Some("out.txt")), Vec::<String>::new());
     project.write("data/input.txt", "two");
-    assert_eq!(project.picked(Some("out.txt")), ["t"]);
+    assert_eq!(project.picked(Some("out.txt")), ["data.unit"]);
     assert_eq!(
         project.picked(None),
-        ["t", "u"],
+        ["data.unit", "other.unit"],
         "out.txt is now another command's"
     );
 }
@@ -180,7 +180,7 @@ fn a_run_over_a_change_picks_the_same_targets_wherever_its_output_goes() {
 /// The test sees neither the file nor a name that fastgate hands its own processes.
 #[test]
 fn no_test_is_told_of_the_file() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     let seen = "env | cut -d= -f1 | sort > 'GIT/names'\n";
     project.write("note", &format!("{NOTE}{seen}"));
     commit(project.root(), "note the names");

@@ -81,9 +81,9 @@ exit: Some(1)
 --- stdout
 lint changes from HEAD (<hex>)
 app/lint.py
-  1:1  error  F401  bad  (app-lint)
+  1:1  error  F401  bad  (scripts.lint)
 
-✗ app-lint  ruff 0.17.6: 1 error(s), 1 files, <n> ms
+✗ scripts.lint  ruff 0.17.6: 1 error(s), 1 files, <n> ms
 lint failed — 1 check(s): 0 passed, 1 failed, 0 not run; 1 error(s), 0 warning(s)
 --- stderr
 error[FG9001]: a native lint or format check failed
@@ -116,7 +116,7 @@ exit: Some(1)
   },
   "units": [
     {
-      "name": "app-lint",
+      "name": "scripts.lint",
       "tool": "ruff",
       "status": "failed",
       "version": "0.17.6",
@@ -169,7 +169,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate typecheck --changed HEAD~1
 exit: Some(0)
 --- stdout
 typecheck changes from HEAD~1 (<hex>)
-✓ app-types  tsc 7.0.2, 1 files, <n> ms
+✓ app.typecheck  tsc 7.0.2, 1 files, <n> ms
 typecheck passed — 1 check(s): 1 passed, 0 failed, 0 not run; 0 error(s), 0 warning(s)
 --- stderr
 
@@ -200,7 +200,7 @@ exit: Some(0)
   },
   "units": [
     {
-      "name": "app-types",
+      "name": "app.typecheck",
       "tool": "tsc",
       "status": "passed",
       "version": "7.0.2",
@@ -240,7 +240,7 @@ exit: Some(0)
     "wrong_greens": 0
   },
   "checkers": {
-    "app-types": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+    "app.typecheck": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
   },
   "lease": null,
   "threads": null,

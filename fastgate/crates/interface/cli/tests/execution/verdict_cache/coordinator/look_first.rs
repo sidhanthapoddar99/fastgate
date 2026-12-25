@@ -1,13 +1,15 @@
 //! A run looks at its stored passes before it asks the queue. While another run holds the whole
-//! machine, a run whose targets all have a pass ends at once and writes no ticket, and one with
+//! machine, a run whose checks all have a pass ends at once and writes no ticket, and one with
 //! some passes asks for what is left alone. What the first look settled stays settled, and speaks
 //! for the content of that moment. What it did not settle is looked up again after the wait.
 
 mod gates;
 mod metadata;
 
-use super::super::Fixture;
-use super::{NAMES, assert_only_ran, counted, executions, run_all, workspace};
+use super::super::{CHECK, Fixture};
+use super::{
+    CRATES, NAMES, assert_only_ran, counted, executions, run_all, workspace, workspace_with,
+};
 use crate::common::busy::{Busy, piped, tickets};
 use crate::common::{Sample, assert_json_exit, assert_reused, commit, target, write};
 use fastgate_base::test_wait::HUNG;
@@ -16,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 
-const RUN: [&str; 5] = ["run", "--json", "alpha", "beta", "gamma"];
+const RUN: [&str; 5] = ["run", "--json", NAMES[0], NAMES[1], NAMES[2]];
 
 /// Ends `run`, which must need no grant: the machine stays held while it runs.
 #[track_caller]
@@ -77,7 +79,7 @@ fn a_fully_reused_run_ends_while_another_run_holds_the_machine() {
 
     // The run is kept like any other.
     let run = report["run_id"].as_str().unwrap();
-    let why = ["why", "beta", "--run", run, "--json"];
+    let why = ["why", "beta.unit", "--run", run, "--json"];
     let why = assert_json_exit(&project.kept_command().args(why).output().unwrap(), 0);
     let note = &why["explanation"]["cache"];
     assert_eq!(note["state"], "reused", "{why}");
@@ -96,15 +98,18 @@ fn a_fully_reused_run_ends_while_another_run_holds_the_machine() {
 }
 
 #[test]
-fn a_run_asks_only_for_the_targets_that_no_pass_answers() {
+fn a_run_asks_only_for_the_checks_that_no_pass_answers() {
     let project = workspace();
     run_all(&project, &[]);
     edit(&project, "alpha", "edited");
     let busy = Busy::new(&project);
     let (run, ticket) = busy.waiting(&RUN, &[]);
-    let alone = ["run", "--json", "--no-cache", "alpha"];
+    let alone = ["run", "--json", "--no-cache", "alpha.unit"];
     let (alone, only_alpha) = busy.waiting(&alone, &[]);
-    assert_eq!(ticket["who"]["target"], "run:target:alpha:rust", "{ticket}");
+    assert_eq!(
+        ticket["who"]["target"], "run:target:alpha.unit:rust",
+        "{ticket}"
+    );
     for part in ["target", "ask"] {
         let (asked, expected) = (&ticket["who"][part], &only_alpha["who"][part]);
         assert_eq!(asked, expected, "{ticket}\n{only_alpha}");
@@ -114,14 +119,17 @@ fn a_run_asks_only_for_the_targets_that_no_pass_answers() {
     let before = 3;
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
     assert_json_exit(&alone.wait_with_output().unwrap(), 0);
-    assert_eq!(executions(&project)[before..], ["alpha", "alpha"]);
-    assert_reused(&report, &["beta", "gamma"]);
+    assert_eq!(executions(&project)[before..], ["alpha.unit", "alpha.unit"]);
+    assert_reused(&report, &["beta.unit", "gamma.unit"]);
     let names = report["targets"].as_array().unwrap().iter();
     assert!(names.map(|row| &row["name"]).eq(NAMES), "{report}");
-    assert!(target(&report, "alpha")["reused"].is_null(), "{report}");
+    assert!(
+        target(&report, "alpha.unit")["reused"].is_null(),
+        "{report}"
+    );
 
     // One that no pass answers asks for what a fresh one asks.
-    for name in NAMES {
+    for name in CRATES {
         edit(&project, name, "edited again");
     }
     let before = executions(&project).len();
@@ -139,7 +147,7 @@ fn a_run_asks_only_for_the_targets_that_no_pass_answers() {
 }
 
 #[test]
-fn an_edit_during_the_wait_reaches_what_still_runs_and_a_reused_target() {
+fn an_edit_during_the_wait_reaches_what_still_runs_and_a_reused_check() {
     let project = workspace();
     run_all(&project, &[]);
     edit(&project, "alpha", "edited");
@@ -149,15 +157,15 @@ fn an_edit_during_the_wait_reaches_what_still_runs_and_a_reused_target() {
     // Alpha and gamma run what is there. Beta was answered for the files as the first look read
     // them, which are gone when the others end, so the run does not count that pass and starts beta.
     edit(&project, "beta", "edited while the run waits");
-    let newest = counted("alpha").replace("b\"alpha\\n\"", "b\"newest\\n\"");
+    let newest = counted("alpha").replace("b\"alpha.unit\\n\"", "b\"newest\\n\"");
     fs::write(source(project.dir.path(), "alpha"), newest).unwrap();
     busy.free();
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
     let mut ran = executions(&project)[3..].to_vec();
-    assert_eq!(ran.pop().as_deref(), Some("beta"), "{report}");
+    assert_eq!(ran.pop().as_deref(), Some("beta.unit"), "{report}");
     ran.sort_unstable();
-    assert_eq!(ran, ["gamma", "newest"], "{report}");
-    assert!(target(&report, "beta")["reused"].is_null(), "{report}");
+    assert_eq!(ran, ["gamma.unit", "newest"], "{report}");
+    assert!(target(&report, "beta.unit")["reused"].is_null(), "{report}");
     let said = report["diagnostics"].as_array().unwrap();
     assert!(said.iter().any(|said| said["code"] == "FG6036"), "{report}");
     let before = executions(&project).len();
@@ -180,10 +188,10 @@ fn a_pass_that_another_checkout_stores_during_the_wait_is_reused_after_it() {
     // one machine cannot be both held and free for it.
     let home = fixture.sample.home.path().join("fastgate");
     let known = passes(&home);
-    let run = ["run", "--cache", "--json", "t"];
+    let run = ["run", "--cache", "--json", CHECK];
     let stored = fixture.command("one").current_dir(&slot).args(run).output();
     let stored = assert_json_exit(&stored.unwrap(), 0);
-    assert!(target(&stored, "t")["reused"].is_null(), "{stored}");
+    assert!(target(&stored, CHECK)["reused"].is_null(), "{stored}");
     let mut new = passes(&home);
     new.retain(|pass| !known.contains(pass));
     let [new] = new.as_slice() else {
@@ -197,21 +205,22 @@ fn a_pass_that_another_checkout_stores_during_the_wait_is_reused_after_it() {
     fs::copy(aside, new).unwrap();
     busy.free();
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
-    assert_reused(&report, &["t"]);
+    assert_reused(&report, &[CHECK]);
     assert_eq!(fixture.count(), 1, "{report}");
 }
 
 #[test]
-fn a_target_drawn_for_a_sample_by_the_first_look_runs_fresh_after_the_wait() {
-    let project = workspace();
+fn a_check_drawn_for_a_sample_by_the_first_look_runs_fresh_after_the_wait() {
+    // Gamma's profile is its own, so it builds alone in each run and one pass answers both.
+    let project = workspace_with(|name| match name {
+        "gamma" => "    build-type: release\n".to_owned(),
+        _ => String::new(),
+    });
     let marks = tempfile::tempdir().unwrap();
     let draw = marks.path().join("draw");
     let env = [("FG_TEST_DRAW_SAMPLES", draw.to_str().unwrap())];
     run_all(&project, &env);
-    // Beta alone is another build than beta in a group, so it has a pass of its own.
-    let one = ["run", "--json", "beta"];
-    let alone = project.kept_command().args(one).envs(env).output();
-    assert_json_exit(&alone.unwrap(), 0);
+    let one = ["run", "--json", "gamma.unit"];
     fs::write(&draw, "").unwrap();
     let busy = Busy::new(&project);
     let (all, _) = busy.waiting(&RUN, &env);
@@ -219,7 +228,7 @@ fn a_target_drawn_for_a_sample_by_the_first_look_runs_fresh_after_the_wait() {
     // Only the first look drew them: the worker's own decision would draw nothing now.
     fs::remove_file(&draw).unwrap();
     busy.free();
-    for (run, names) in [(all, NAMES.as_slice()), (one, &["beta"])] {
+    for (run, names) in [(all, NAMES.as_slice()), (one, &["gamma.unit"])] {
         let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
         for name in names {
             let row = target(&report, name);
@@ -231,33 +240,31 @@ fn a_target_drawn_for_a_sample_by_the_first_look_runs_fresh_after_the_wait() {
 
 /// Each command's key holds the word it declares, whatever the run as a whole was granted.
 #[test]
-fn command_targets_are_answered_before_the_queue_too() {
+fn commands_are_answered_before_the_queue_too() {
     let project = Sample::new();
     let root = project.dir.path();
     let junit = r#"<testsuite name="s"><testcase name="one" time="0"><properties><property name="fastgate.retries" value="0"/></properties></testcase></testsuite>"#;
     write(root, "report.xml", junit);
-    let target = |name: &str, parallel: bool| {
+    let check = |name: &str, parallel: bool| {
         format!(
-            "[target.{name}]\nrunner = 'command'\njunit = true\nparallel = {parallel}\n\
-             command = ['sh', '-c', 'cp report.xml \"$FASTGATE_JUNIT\"']\n\
-             cache-inputs = 'declared'\npath-independent = true\nreads = ['report.xml']\n"
+            "  {name}:\n    type: test\n    parallel: {parallel}\n    report: junit\n    \
+             run: [sh, -c, 'cp report.xml \"$FASTGATE_JUNIT\"']\n    reads: [report.xml]\n"
         )
     };
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(target("one", false) + &target("two", true)),
-    );
+    let copies = check("one", false) + &check("two", true);
+    let copies = format!("paths: ['**']\ncustom:\n{copies}");
+    project.config(&[("boundaries/copies.yaml", &copies)]);
     commit(root, "command fixture");
-    let words = ["run", "--cache", "--json", "one", "two"];
+    let names = ["copies.one", "copies.two"];
+    let words = ["run", "--cache", "--json", names[0], names[1]];
     let run = || assert_json_exit(&project.kept_command().args(words).output().unwrap(), 0);
     run();
-    assert_reused(&run(), &["one", "two"]);
+    assert_reused(&run(), &names);
     let busy = Busy::new(&project);
     let before = tickets(&project);
     let report = at_once(piped(project.kept_command().args(words)));
     assert_eq!(tickets(&project), before, "{report}");
-    assert_reused(&report, &["one", "two"]);
+    assert_reused(&report, &names);
     busy.free();
 }
 
@@ -287,8 +294,9 @@ fn a_run_inside_another_grant_still_asks_for_its_share() {
         count() - before
     };
     let alone = counted("true");
-    let nested = "env -u FASTGATE_LEASE \"$0\" run --json alpha beta gamma > \"$1\"";
-    assert_eq!(counted(nested), 2 * alone);
+    let names = NAMES.join(" ");
+    let nested = format!("env -u FASTGATE_LEASE \"$0\" run --json {names} > \"$1\"");
+    assert_eq!(counted(&nested), 2 * alone);
     let report: Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
     assert_reused(&report, &NAMES);
 }

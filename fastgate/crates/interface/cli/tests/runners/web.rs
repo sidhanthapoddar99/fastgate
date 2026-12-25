@@ -38,22 +38,31 @@ struct Project {
     bin: tempfile::TempDir,
 }
 
+/// The file of the boundary `app` with these `paths`. It ends with `groups`, a line for each group of
+/// tests, and what else the boundary has.
+fn boundary(paths: &str, groups: &str) -> String {
+    format!(
+        "language: typescript\npaths: [{paths}]\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n{groups}"
+    )
+}
+
+/// Every file of the checkout.
+const ALL: &str = "'**'";
+
 impl Project {
-    fn narrow(target: &str) -> Self {
-        Self::new(&format!(
-            "boundary='app'\n{target}\n[boundary.app]\npaths=['fastgate.toml']"
-        ))
+    /// One whose only check, `app.web`, has these keys. Its boundary holds the whole checkout.
+    fn new(keys: &str) -> Self {
+        Self::of(ALL, keys)
     }
 
-    fn new(target: &str) -> Self {
+    /// The same with other `paths` of the boundary.
+    fn of(paths: &str, keys: &str) -> Self {
         let sample = Sample::new();
         let bin = tempfile::tempdir().expect("a folder for the stand-in");
         for name in ["node", "bun"] {
             write_script(&bin.path().join(name), TOOL);
         }
-        let path = format!("{}:/usr/bin:/bin", bin.path().display());
-        let config = format!("[target.web]\nenv = {{ PATH = '{path}' }}\n{target}\n");
-        sample.write("fastgate.toml", &crate::common::bounded(config));
         sample.write(".gitignore", "node_modules\n.git-fixture-home/\n/logs/\n");
         sample.write("a.test.ts", "");
         for (name, version) in [("vitest", "5.1.2"), ("jest", "30.5.2")] {
@@ -61,6 +70,7 @@ impl Project {
             sample.write(&format!("node_modules/{name}/package.json"), &package);
         }
         let project = Self { sample, bin };
+        project.config(paths, &project.group("web", keys));
         project.ends(0, "");
         write(
             project.bin.path(),
@@ -68,6 +78,18 @@ impl Project {
             "bun test v1.4.5 (abc) 2x PARALLEL\n",
         );
         project
+    }
+
+    /// The line of the group `name` with these keys, whose tools are the stand-in.
+    fn group(&self, name: &str, keys: &str) -> String {
+        let bin = self.bin.path().display();
+        format!("  {name}: {{ env: {{ PATH: '{bin}:/usr/bin:/bin' }}, {keys} }}\n")
+    }
+
+    /// Writes the config anew, with one boundary.
+    fn config(&self, paths: &str, groups: &str) {
+        let app = boundary(paths, groups);
+        self.sample.config(&[("boundaries/app.yaml", &app)]);
     }
 
     /// What the stand-in prints to its error stream, and its exit.
@@ -92,7 +114,7 @@ impl Project {
     }
 
     fn run(&self, args: &[&str]) -> (Value, i32) {
-        let args = [&["run", "web"], args].concat();
+        let args = [&["run", "app.web"], args].concat();
         let (doc, out) = self.sample.json_env(&args, &[LIGHT_JOBS]);
         (doc, code(&out))
     }
@@ -119,9 +141,8 @@ fn says(doc: &Value, code: &str, text: &str) {
 
 #[test]
 fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
-    let project = Project::new(
-        "runner = 'vitest'\npaths = ['a']\nargs = ['--config=c.ts']\n[machine]\ncpu = '2'",
-    );
+    let project = Project::new("tool: vitest, files: [a.test.ts], flags: ['--config=c.ts']");
+    project.sample.machine("cpu=2");
     git_command(project.sample.dir.path(), &["add", "-A"])
         .status()
         .expect("git add");
@@ -149,7 +170,7 @@ fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
         args[0].ends_with("node_modules/vitest/./vitest.mjs"),
         "{args:?}"
     );
-    assert_eq!(args[1..3], ["run", "a"]);
+    assert_eq!(args[1..3], ["run", "a.test.ts"]);
     assert!(
         args[3].starts_with("--reporter=/") && args[3].ends_with("vitest.mjs"),
         "{args:?}"
@@ -174,7 +195,7 @@ fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
 
 #[test]
 fn jest_keeps_its_cache_in_the_home_and_writes_no_snapshot() {
-    let project = Project::new("runner = 'jest'\nparallel = false");
+    let project = Project::new("tool: jest, parallel: false");
     project.reports(&[&case("a", "passed", 1)]);
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 0, "{doc:#}");
@@ -203,7 +224,7 @@ fn jest_keeps_its_cache_in_the_home_and_writes_no_snapshot() {
 
 #[test]
 fn a_report_that_is_cut_off_or_disagrees_is_no_pass() {
-    let project = Project::new("runner = 'vitest'");
+    let project = Project::new("tool: vitest");
     project.reports(&[
         &case("a", "passed", 1),
         r#"{"t":"begin","file":"a.test.ts","name":"b"}"#,
@@ -242,7 +263,7 @@ fn a_report_that_is_cut_off_or_disagrees_is_no_pass() {
 
 #[test]
 fn a_run_killed_at_its_cap_keeps_the_case_that_ended() {
-    let project = Project::new("runner = 'vitest'\ntimeout = '5s'");
+    let project = Project::new("tool: vitest, limit: 5s");
     let begun = r#"{"t":"begin","file":"a.test.ts","name":"slow"}"#;
     project.reports(&[&case("a", "failed", 1), begun]);
     project.cut_after(3);
@@ -257,7 +278,7 @@ fn a_run_killed_at_its_cap_keeps_the_case_that_ended() {
 /// in Jest's own process fails when that ends.
 #[test]
 fn an_end_of_jest_itself_fails_only_what_ran_in_its_own_process() {
-    let project = Project::new("runner = 'jest'");
+    let project = Project::new("tool: jest");
     for (own, expected) in [(true, 1), (false, 3)] {
         let now = format!(r#"{{"t":"now","file":"a.test.ts","name":"dies","own":{own}}}"#);
         project.reports(&[&now]);
@@ -272,7 +293,7 @@ fn an_end_of_jest_itself_fails_only_what_ran_in_its_own_process() {
 
 #[test]
 fn an_error_outside_the_cases_and_a_second_try_are_red() {
-    let project = Project::new("runner = 'vitest'");
+    let project = Project::new("tool: vitest");
     let fault = r#"{"t":"fault","message":"Unhandled Rejection: nobody waits"}"#;
     project.reports(&[&case("a", "passed", 1), fault]);
     project.ends(1, "");
@@ -290,7 +311,7 @@ fn an_error_outside_the_cases_and_a_second_try_are_red() {
 
 #[test]
 fn a_filter_asks_the_tool_and_leaves_the_other_results_out() {
-    let project = Project::new("runner = 'vitest'\npaths = ['.']");
+    let project = Project::new("tool: vitest, files: ['**']");
     let (a, b) = (
         case("math > adds", "passed", 1),
         case("math > adds more", "skipped", 1),
@@ -323,7 +344,7 @@ fn a_filter_asks_the_tool_and_leaves_the_other_results_out() {
 
 #[test]
 fn a_run_without_a_passed_case_does_not_pass() {
-    let project = Project::new("runner = 'vitest'");
+    let project = Project::new("tool: vitest");
     project.reports(&[&case("a", "skipped", 1)]);
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 1, "{doc:#}");
@@ -337,7 +358,7 @@ fn a_run_without_a_passed_case_does_not_pass() {
 
 #[test]
 fn a_tool_that_is_not_installed_is_named_with_its_install_command() {
-    let project = Project::new("runner = 'vitest'");
+    let project = Project::new("tool: vitest");
     project.sample.write("pnpm-lock.yaml", "");
     std::fs::remove_dir_all(project.sample.dir.path().join("node_modules")).unwrap();
     let (doc, exit) = project.run(&[]);
@@ -346,27 +367,11 @@ fn a_tool_that_is_not_installed_is_named_with_its_install_command() {
     assert_eq!(doc["next_action"]["command"], "pnpm install", "{doc:#}");
 }
 
-#[test]
-fn a_targets_own_program_starts_behind_its_launcher() {
-    let project =
-        Project::new("runner = 'jest'\nexecutable = 'tools/jest'\nlauncher = ['node', 'x']");
-    project.sample.write("tools/jest", "");
-    project.reports(&[&case("a", "passed", 1)]);
-    let (doc, exit) = project.run(&[]);
-    assert_eq!(exit, 0, "{doc:#}");
-    let args = project.told("args");
-    let own = project.sample.dir.path().join("tools/jest");
-    assert_eq!(
-        args.lines().take(2).collect::<Vec<_>>(),
-        ["x", own.to_str().unwrap()]
-    );
-}
-
 /// The tool matches a pattern against no project, so a filter that only the project's name holds
-/// starts it, although the ID in the pass of the whole target holds the text.
+/// starts it, although the ID in the pass of the whole check holds the text.
 #[test]
 fn a_text_that_only_the_projects_name_holds_is_not_answered_from_the_whole_pass() {
-    let project = Project::narrow("runner = 'jest'\nparallel = false");
+    let project = Project::of("a.test.ts", "tool: jest, parallel: false");
     let root = project.sample.dir.path();
     for args in [&["add", "-A"][..], &["commit", "-qm", "web"]] {
         git_command(root, args).status().expect("git");

@@ -47,6 +47,9 @@ cat "$dir/stdout"
 exit "$(cat "$dir/exit")"
 "#;
 
+/// The file of the boundary `net`, whose one check is `net.unit`.
+const NET: &str = ".fastgate/boundaries/net.yaml";
+
 /// A solution with one test project, whose `dotnet` is the stand-in.
 struct Project {
     sample: Sample,
@@ -54,16 +57,20 @@ struct Project {
 }
 
 impl Project {
-    fn new(target: &str) -> Self {
+    /// `keys` are those of the group of tests.
+    fn new(keys: &str) -> Self {
         let sample = Sample::new();
         let bin = tempfile::tempdir().expect("a folder for the stand-in");
         write_script(&bin.path().join("dotnet"), TOOL);
         let path = format!("{}:/usr/bin:/bin", bin.path().display());
-        let config = format!(
-            "[cache]\nreuse = true\n[machine]\ncpu = '2'\n[target.net]\nrunner = 'dotnet'\n{target}\nenv = {{ PATH = \
-             '{path}' }}\n"
+        let net = format!(
+            "language: csharp\npaths: ['**']\nenv: {{ PATH: '{path}' }}\ntest: {{ unit: {{ {keys} }} }}\n"
         );
-        sample.write("fastgate.toml", &crate::common::bounded(config));
+        sample.config(&[
+            ("fastgate.yaml", "checks: { reuse: true }\n"),
+            ("boundaries/net.yaml", &net),
+        ]);
+        sample.machine("cpu=2");
         sample.write(".gitignore", "bin\nobj\n.git-fixture-home/\n/logs/\n");
         sample.write(
             "All.slnx",
@@ -137,7 +144,7 @@ impl Project {
     }
 
     fn run(&self, args: &[&str]) -> (Value, i32) {
-        let args = [&["run", "net", "--no-fail-fast"], args].concat();
+        let args = [&["run", "net.unit", "--no-fail-fast"], args].concat();
         let (doc, out) = self.sample.json_env(&args, &[LIGHT_JOBS]);
         (doc, code(&out))
     }
@@ -153,15 +160,12 @@ impl Project {
         std::fs::read_to_string(self.bin.path().join(name)).expect("the stand-in ran")
     }
 
-    /// Rewrites the project's config with `from` replaced by `to`.
+    /// Rewrites the boundary with `from` replaced by `to`.
     fn configure(&self, from: &str, to: &str) {
-        let file = self.sample.dir.path().join("fastgate.toml");
-        let config = crate::common::project_text(file).expect("a config");
+        let file = self.sample.dir.path().join(NET);
+        let config = std::fs::read_to_string(file).expect("the boundary");
         assert!(config.contains(from), "{config}");
-        self.sample.write(
-            "fastgate.toml",
-            &crate::common::bounded(config.replace(from, to)),
-        );
+        self.sample.write(NET, &config.replace(from, to));
     }
 
     /// The variable that the tests saw.
@@ -191,7 +195,7 @@ fn counts(doc: &Value) -> [u64; 3] {
 
 #[test]
 fn a_solution_runs_once_on_the_granted_width_with_servers_of_its_own() {
-    let project = Project::new("profile = 'Release'\nargs = ['--coverage']");
+    let project = Project::new("build-type: Release, flags: ['--coverage']");
     project.reports(
         "one",
         A,
@@ -244,12 +248,7 @@ fn a_compiler_server_that_nothing_could_stop_is_not_started() {
     let project = Project::new("");
     std::fs::remove_dir_all(project.bin.path().join("sdk/8.0.100/Roslyn")).unwrap();
     project.reports("one", A, &[("Adds", "Passed")]);
-    let config = crate::common::project_text(project.sample.dir.path().join("fastgate.toml"));
-    let own = "env = { DOTNET_PROCESSOR_COUNT = '7', ";
-    let config = config.unwrap().replace("env = { ", own);
-    project
-        .sample
-        .write("fastgate.toml", &crate::common::bounded(config));
+    project.configure("env: { ", "env: { DOTNET_PROCESSOR_COUNT: '7', ");
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(
@@ -259,11 +258,11 @@ fn a_compiler_server_that_nothing_could_stop_is_not_started() {
     assert_eq!(project.saw("SharedCompilationId"), None);
     assert_eq!(project.calls().len(), 2);
     let seen = project.saw("DOTNET_PROCESSOR_COUNT");
-    assert_eq!(seen.as_deref(), Some("7"), "the target's own value wins");
+    assert_eq!(seen.as_deref(), Some("7"), "the check's own value wins");
 }
 
 #[test]
-fn a_target_that_cannot_start_says_why() {
+fn a_check_that_cannot_start_says_why() {
     let project = Project::new("");
     project.tool("version-exit", "145");
     project.tool(

@@ -29,32 +29,20 @@ fn mise(at: &Path) {
     std::os::unix::fs::symlink(at.join("bin/mise"), at.join("shims/python3.99")).unwrap();
 }
 
-/// `plain` starts only `sh`, `itself` starts the program of mise, `named` lets a shell start it, and
-/// `stepped` has a step that starts it in an environment of its own.
-fn checkout() -> (Checkout, std::path::PathBuf) {
+/// The checks `names` of the project that `configure` writes, which gets the folder of the stand-ins
+/// too, and the folder of its mise.
+fn checkout(names: &[&str], configure: impl FnOnce(&Path, &str)) -> (Checkout, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path().join("mise");
     mise(&at);
     let root = dir.path().join("repo");
     fs::create_dir(&root).unwrap();
     let shims = at.join("shims").display().to_string();
-    let sh = "runner = 'command'\ncommand = ['sh', '-c', 'true']\n";
-    let config = format!(
-        "[boundary.all]\npaths = ['**']\n\
-         [step.make]\ncommand = ['{shims}/python3.99', 'true']\nenv = {{ MODE = 'step' }}\n\
-         [target.itself]\nboundary = 'all'\nrunner = 'command'\ncommand = ['python3.99', 'true']\n\
-         [target.named]\nboundary = 'all'\nrunner = 'command'\ncommand = ['sh', '-c', 'python3.99 true']\n\
-         [target.plain]\nboundary = 'all'\n{sh}\
-         [target.stepped]\nboundary = 'all'\n{sh}needs = ['make']\n"
-    );
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+    configure(&root, &shims);
     committed_checkout(&root);
     let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
     let checkout = Checkout {
-        names: ["itself", "named", "plain", "stepped"]
-            .map(str::to_owned)
-            .to_vec(),
+        names: names.iter().map(|name| (*name).to_owned()).collect(),
         home: Home::fixture(dir.path().join("home")),
         project: ProjectId::from_git_common_dir(&loaded.root.join(".git")),
         // The machine's own mise has no stand-in on this search path.
@@ -80,9 +68,8 @@ fn looked(c: &Checkout, names: &[&str]) -> BTreeMap<String, String> {
     found
 }
 
-#[test]
-fn a_key_is_the_same_alone_and_beside_a_target_that_mise_starts() {
-    let (c, at) = checkout();
+/// The checks of `c` that count what mise does, each alone and beside the others.
+fn counting((c, at): (Checkout, std::path::PathBuf)) -> Vec<String> {
     let names: Vec<&str> = c.names.iter().map(String::as_str).collect();
     let turned: Vec<&str> = names.iter().rev().copied().collect();
     let write = |folders: &[&str]| {
@@ -96,8 +83,36 @@ fn a_key_is_the_same_alone_and_beside_a_target_that_mise_starts() {
     // Another tool of mise's, which sets its own variables around each program that mise starts.
     write(&["env/bin", "three"]);
     let after = looked(&c, &names);
-    let moved: Vec<_> = (names.iter().copied())
-        .filter(|name| after[*name] != alone[*name])
-        .collect();
-    assert_eq!(moved, ["itself", "named", "stepped"]);
+    let moved = c.names.iter().filter(|name| after[*name] != alone[*name]);
+    moved.cloned().collect()
+}
+
+/// `plain` starts only `sh`, `itself` starts the program of mise, and `named` lets a shell start it.
+#[test]
+fn a_key_is_the_same_alone_and_beside_a_check_that_mise_starts() {
+    let all = "paths: ['**']\ncustom:\n  \
+               itself: { type: test, run: [python3.99, 'true'], reads: [] }\n  \
+               named: { type: test, run: [sh, -c, 'python3.99 true'], reads: [] }\n  \
+               plain: { type: test, run: [sh, -c, 'true'], reads: [] }\n";
+    let names = ["all.itself", "all.named", "all.plain"];
+    let found = checkout(&names, |root, _| {
+        test_project::write(root, &[("boundaries/all.yaml", all)]);
+    });
+    assert_eq!(counting(found), ["all.itself", "all.named"]);
+}
+
+/// `stepped` has a step that starts the program of mise in an environment of its own.
+#[test]
+fn a_target_counts_the_mise_of_its_step() {
+    let found = checkout(&["plain", "stepped"], |root, shims| {
+        let sh = "boundary = 'all'\nrunner = 'command'\ncommand = ['sh', '-c', 'true']\n";
+        let config = format!(
+            "[boundary.all]\npaths = ['**']\n\
+             [step.make]\ncommand = ['{shims}/python3.99', 'true']\nenv = {{ MODE = 'step' }}\n\
+             [target.plain]\n{sh}[target.stepped]\n{sh}needs = ['make']\n"
+        );
+        let file = root.join("fastgate.toml");
+        fastgate_workspace::config::migrate::write_test_project(file, config).unwrap();
+    });
+    assert_eq!(counting(found), ["stepped"]);
 }

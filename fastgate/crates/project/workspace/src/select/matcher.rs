@@ -260,7 +260,7 @@ mod tests {
     fn pat(glob: &str) -> Pattern {
         Pattern {
             glob: glob.into(),
-            source: Location::file("fastgate.toml"),
+            source: Location::file(".fastgate/boundaries/api.yaml"),
         }
     }
 

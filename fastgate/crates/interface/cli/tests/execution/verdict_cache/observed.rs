@@ -3,16 +3,17 @@
 //! one run from being stored. A file Git lists is never watched, because any program on the
 //! machine may read one during a run.
 
-use super::whole::{Project, why};
+use super::whole::{CHECK, Project, why};
 use crate::common::{commit, document, target};
 use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::fs;
 
-/// A lane of the note and `data`, beside the lane `other`.
-const LANE: &str = "[boundary.fixture]\npaths = ['note', 'data/**']\n\
-                    [boundary.other]\npaths = ['other/**']\n\
-                    [target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['sh', 'note']\n";
+/// The boundary `app` of the note and `data`. A line at the end belongs to its one check.
+const LANE: &str = "paths: [note, 'data/**']\ncustom:\n  unit:\n    type: test\n    \
+                    run: [sh, note]\n    reads: []\n";
+/// The lane beside it, whose files no check reads.
+const OTHER: (&str, &str) = ("boundaries/other.yaml", "paths: ['other/**']\n");
 
 /// Marks the run, then holds once at `ready` until `release` while `hold` is there.
 const HOLD: &str = "echo run >> 'GIT/ran'\n\
@@ -23,7 +24,7 @@ const HOLD: &str = "echo run >> 'GIT/ran'\n\
 /// `data/dist` and the single file `data/fixture.log`, which a lane's key leaves out by their
 /// names; a doc of the lane and a file of another lane are listed.
 fn lane(script: &str) -> Project {
-    let project = Project::command(LANE);
+    let project = Project::custom_with(&[("boundaries/app.yaml", LANE), OTHER]);
     project.write(".gitignore", "/target\n/data/dist/\n/data/fixture.log\n");
     for (path, text) in [
         ("data/dist/fixture.json", "A"),
@@ -87,8 +88,8 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
         assert!(!why(&report).contains("was stored"), "{file}: {report}");
         let warned = said(&report, "FG6038");
         assert_eq!(warned.len(), 1, "{file}: {report}");
-        let rewrites = format!("[target.t]\nrewrites = [\"{file}\"]");
-        assert!(warned[0].contains(&rewrites), "{rewrites}: {}", warned[0]);
+        let writes = format!("custom:\n  unit:\n    writes: [\"{file}\"]");
+        assert!(warned[0].contains(&writes), "{writes}: {}", warned[0]);
         super::whole::assert_hint(warned[0], file);
         project.write("data/input.txt", "one");
         project.reused("the pass of before stays");
@@ -97,20 +98,20 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
     }
 }
 
-/// The step makes the file that the test reads anew after each edit, so the run looks at it when the
-/// step is done. A write that comes later, while the test runs, still costs the pass.
+/// The recipe makes the file that the test reads anew after each edit, so the run looks at it when the
+/// recipe is done. A write that comes later, while the test runs, still costs the pass.
 #[test]
-fn a_file_that_the_step_makes_anew_and_the_test_reads_keeps_the_pass() {
-    let project = Project::command(&format!(
-        "{LANE}needs = ['make']\n[step.make]\ncommand = ['sh', '-c', \
-         'mkdir -p data/dist && cat data/input.txt > data/dist/made']\n\
-         inputs = ['data/input.txt']\noutputs = ['data/dist/**']\n"
-    ));
+fn a_file_that_the_recipe_makes_anew_and_the_test_reads_keeps_the_pass() {
+    let makes = "run:\n  - [sh, -c, 'mkdir -p data/dist && cat data/input.txt > data/dist/made']\n\
+                 reads: [data/input.txt]\nwrites: [data/dist/made]\n";
+    let app = format!("{LANE}    recipes: [make]\n");
+    let project =
+        Project::custom_with(&[("boundaries/app.yaml", &app), ("recipes/make.yaml", makes)]);
     project.write(".gitignore", "/target\n/data/dist/\n");
     project.write("data/dist/kept", "the folder is there before the first run");
     let script = format!("{HOLD}cat data/dist/made\nhold ready release\n");
     project.write("note", &script);
-    commit(project.root(), "a step before the test");
+    commit(project.root(), "a recipe before the test");
     project.fresh_once("the first run");
     for text in ["two", "three"] {
         project.write("data/input.txt", text);
@@ -129,12 +130,12 @@ fn a_file_that_the_step_makes_anew_and_the_test_reads_keeps_the_pass() {
 #[test]
 fn an_opened_ignored_file_is_in_the_evidence_of_a_pass_and_unknown_after_a_red_run() {
     let project = lane("cat data/dist/fixture.json\ntest ! -e 'GIT/fail'\n");
-    let proof = |report: &Value| target(report, "t")["proof"].clone();
+    let proof = |report: &Value| target(report, CHECK)["proof"].clone();
     project.write(".git/fail", "");
     let red = project
         .sample
         .kept_command()
-        .args(["run", "--json", "t"])
+        .args(["run", "--json", CHECK])
         .output();
     let (red, exit) = document(&red.expect("the binary runs"));
     assert_eq!(exit, 1, "{red}");
@@ -183,14 +184,15 @@ fn every_file_a_run_reads_and_writes_is_named_in_the_first_message() {
         assert_eq!(warned.len(), 1, "{report}");
         let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
         let line = format!(
-            "[target.t]\nrewrites = [\"data/seed.txt\", {}]\n",
+            "custom:\n  unit:\n    writes: [\"data/seed.txt\", {}]\n",
             quoted.join(", ")
         );
         assert!(warned[0].contains(&line), "{line}: {}", warned[0]);
         assert!(!why(&report).contains("was stored"), "{report}");
         if run == "the second run" {
-            let rewrites = line.lines().nth(1).expect("a line");
-            project.configure(&format!("{LANE}{rewrites}\n"));
+            let writes = line.lines().last().expect("a line");
+            let app = format!("{LANE}{writes}\n");
+            project.config(&[("boundaries/app.yaml", &app), OTHER]);
         }
     }
     let report = project.fresh("the line as it was printed");
@@ -347,7 +349,7 @@ fn a_hit_watches_nothing() {
     assert!(watched(&fresh), "a fresh run watches: {fresh}");
     let hit = project.reused("nothing changed");
     assert!(!watched(&hit), "{hit}");
-    assert!(target(&hit, "t")["cache"]["state"] == "reused", "{hit}");
+    assert!(target(&hit, CHECK)["cache"]["state"] == "reused", "{hit}");
 }
 
 /// A folder that holds a `CACHEDIR.TAG` beginning with the tag's signature is an output, whatever
@@ -385,34 +387,34 @@ fn a_cache_folder_marked_by_its_tag_is_never_watched() {
     }
 }
 
-/// Another Cargo of the run writes its mark into the build folder of a used boundary after the look
-/// at the ignored files and before the target starts, here in a step, so the watch covers the
-/// folder. Until then only fastgate's own guard is there. What Cargo keeps there for itself decides
-/// no test, and a change of it costs no pass. A program there can decide one, so the same change of
-/// a program stores no pass. The step names what it reads, so the watch alone answers for the folder.
+/// Another Cargo writes its mark into the build folder of a used boundary after the look at the
+/// ignored files, here as the check begins, so the watch covers the folder. Until then only a program
+/// and fastgate's own guard are there. What Cargo keeps there for itself decides no test, and a
+/// change of it costs no pass. A program there can decide one, so the same change of a program
+/// stores no pass.
 #[test]
 fn only_what_cargo_keeps_for_itself_may_change_in_a_build_folder() {
-    let uses = LANE.replacen("\n", "\nuses = ['kit']\n", 1);
-    let config = format!(
-        "{uses}needs = ['s']\n[boundary.kit]\npaths = ['kit/**']\n\
-         [step.s]\ncommand = ['sh', 'note', 'build']\ninputs = ['note']\n"
-    );
-    let build = "if [ \"$1\" = build ]; then mkdir -p kit/target/debug; \
-                 echo A > kit/target/.rustc_info.json; echo A > kit/target/debug/app; exit; fi\n";
+    let app = format!("uses: [kit]\n{LANE}");
+    let config = [
+        ("boundaries/app.yaml", app.as_str()),
+        ("boundaries/kit.yaml", "paths: ['kit/**']\n"),
+    ];
+    let mark_it = "echo A > kit/target/.rustc_info.json\n";
     for (file, keeps) in [(".rustc_info.json", true), ("debug/app", false)] {
         let file = format!("kit/target/{file}");
         let project = lane("");
         project.write(".gitignore", "/target\n/kit/target/\n");
         project.write("kit/code.txt", "code");
         project.write("kit/target/.fastgate-build-guard/u-1.rec", "{}");
+        project.write("kit/target/debug/app", "A");
         project.write(
             "note",
             &format!(
-                "{build}{HOLD}cat {file}\nhold ready release\ncat {file}\nhold read restored\n"
+                "{mark_it}{HOLD}cat {file}\nhold ready release\ncat {file}\nhold read restored\n"
             ),
         );
         commit(project.root(), "a used boundary with its own build folder");
-        project.configure(&config);
+        project.config(&config);
         let report = project.run_held(|project| {
             project.write(&file, "B");
             project.write(".git/release", "");
@@ -446,7 +448,7 @@ fn protected_ignored_reads_and_writes_have_no_path_or_config_suggestion() {
             .sample
             .kept_command()
             .env("GITHUB_TOKEN", token)
-            .args(["run", "--json", "t"])
+            .args(["run", "--json", CHECK])
             .output()
             .unwrap();
         let (report, exit) = crate::common::document(&out);
@@ -455,7 +457,7 @@ fn protected_ignored_reads_and_writes_have_no_path_or_config_suggestion() {
         assert_eq!(messages.len(), 1, "{report}");
         assert!(!report.to_string().contains(token));
         assert!(messages[0].contains("protected"), "{messages:?}");
-        for hint in [".fastignore", "include =", "rewrites ="] {
+        for hint in [".fastignore", "reads:", "writes:"] {
             assert!(!messages[0].contains(hint), "{messages:?}");
         }
     }
@@ -480,7 +482,7 @@ fn protected_ignored_learned_input_selects_without_disclosing_its_path() {
         assert!(!report.to_string().contains(token));
         report
     };
-    run(&["run", "t", "--json"]);
+    run(&["run", CHECK, "--json"]);
     project.write(&path, "two");
     let plan = run(&["plan", "--changed", "HEAD", "--json"]);
     assert!(plan.to_string().contains("ignored-moved"));
@@ -508,11 +510,14 @@ fn protected_ignored_name_from_an_earlier_read_cannot_reappear_after_removal() {
 
 #[test]
 fn a_watched_program_in_a_declared_target_dir_is_never_suggested_as_scratch() {
-    let config = format!(
-        "{LANE}\n[target.builder]\nboundary='other'\nrunner='rust'\nselection='opt-in'\ntarget-dir='data/dist'\n"
-    );
+    let builder = "language: rust\npaths: ['src/**', 'Cargo.*']\ntarget-dir: data/dist\n\
+                   lint: false\nformat: false\ntypecheck: false\ntest:\n  unit:\n    when: asked\n";
+    let config = [
+        ("boundaries/app.yaml", LANE),
+        ("boundaries/builder.yaml", builder),
+    ];
     for learned in [false, true] {
-        let p = Project::command(&config);
+        let p = Project::custom_with(&config);
         p.write(".gitignore", "/target\n/data/dist/\n");
         p.write("data/dist/tool.wasm", "a");
         p.write("note", &format!("{HOLD}cat data/dist/tool.wasm\nif test -e 'GIT/edit'; then echo new >> data/dist/tool.wasm; fi\n"));
@@ -528,7 +533,7 @@ fn a_watched_program_in_a_declared_target_dir_is_never_suggested_as_scratch() {
         assert_eq!(messages.len(), 1, "{report}");
         for text in [messages[0], why(&report)] {
             assert!(
-                text.contains("that `builder` names as `target-dir`"),
+                text.contains("that `builder.unit` names as `target-dir`"),
                 "{text}"
             );
             assert!(
@@ -536,7 +541,7 @@ fn a_watched_program_in_a_declared_target_dir_is_never_suggested_as_scratch() {
                 "{text}"
             );
             assert!(
-                !text.contains(".fastignore") && !text.contains("rewrites ="),
+                !text.contains(".fastignore") && !text.contains("writes:"),
                 "{text}"
             );
         }
@@ -564,7 +569,7 @@ fn a_learned_file_linked_elsewhere_leaves_the_plan_alone_and_an_edit_still_picks
     let project = lane("cat data/dist/*.bin > /dev/null\n");
     let path = "data/dist/package.bin";
     project.write(path, "one");
-    quiet_run(&project, &["run", "t", "--json"]);
+    quiet_run(&project, &["run", CHECK, "--json"]);
     assert!(!picks(&project));
     let file = project.root().join(path);
     fs::hard_link(&file, project.git.join("linked-package.bin")).unwrap();
@@ -590,7 +595,7 @@ fn a_run_settles_a_file_that_moved_with_its_content_so_the_next_plan_does_not_pi
     project.write(path, "one");
     // A plan reads a file again that was written right before the pass.
     std::thread::sleep(fastgate_base::fs::file::QUIET * 11 / 10);
-    quiet_run(&project, &["run", "t", "--json"]);
+    quiet_run(&project, &["run", CHECK, "--json"]);
     assert_eq!(project.ran(), 1);
     project.write(path, "one");
     assert!(picks(&project));

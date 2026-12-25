@@ -1,8 +1,8 @@
-//! A target's `wrap` starts once for each slot, and its cases inherit what it set. A wrap that
+//! The `wrap` of a check starts once for each slot, and its cases inherit what it set. A wrap that
 //! cannot carry a supervisor starts for each case.
 
-use super::{project, run, run_with};
-use crate::common::{SHORT_RETIREMENT, Sample, commit, write_project, write_script};
+use super::{project, run, run_with, unit};
+use crate::common::{SHORT_RETIREMENT, Sample, commit, write_script};
 use std::fs;
 
 const CASES: usize = 24;
@@ -48,15 +48,12 @@ fn wrapping(cases: &str, last: &str) -> Sample {
     let root = sample.dir.path();
     fs::write(root.join(".git/info/exclude"), "/starts*\n").unwrap();
     goes_on_with(&sample, last);
-    write_project(
-        root.join("fastgate.toml"),
-        format!(
-            "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '60s'\nwrap = ['./wrap.sh']\n\
-             [machine]\ncpu = '{SLOTS}'\n"
-        ),
-    )
-    .unwrap();
-    commit(root, "a wrapped target");
+    unit(
+        &sample,
+        "programs: [lib], case-limit: 60s, wrap: ['./wrap.sh']",
+    );
+    sample.machine(&format!("cpu={SLOTS}"));
+    commit(root, "a wrapped check");
     sample
 }
 
@@ -131,15 +128,11 @@ fn each_package_has_a_wrap_of_its_own() {
     fs::write(root.join("Cargo.lock"), lock).unwrap();
     let wrap = root.join("wrap.sh");
     write_script(&wrap, "#!/bin/sh\nPLACE=$(pwd -P) exec \"$@\"\n");
-    write_project(
-        root.join("fastgate.toml"),
-        format!(
-            "[target.rust]\nrunner = 'rust'\npackages = ['extra', 'fork-fixture']\n\
-             budget = '60s'\nwrap = ['{}']\n[machine]\ncpu = '{SLOTS}'\n",
-            wrap.display()
-        ),
-    )
-    .unwrap();
+    unit(
+        &sample,
+        &format!("case-limit: 60s, wrap: ['{}']", wrap.display()),
+    );
+    sample.machine(&format!("cpu={SLOTS}"));
     commit(root, "two packages");
     let result = run(&sample, 0);
     assert_eq!(result["cases"]["passed"], 12, "{result}");

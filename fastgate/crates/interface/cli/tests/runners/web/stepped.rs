@@ -28,6 +28,7 @@ fn stepped() -> Project {
          runner = 'bun'\n[target.plain]\nneeds = ['s']\nrunner = 'command'\ncommand = ['true']\n"
     );
     let sample = &project.sample;
+    std::fs::remove_dir_all(sample.dir.path().join(".fastgate")).expect("the other config goes");
     sample.write("fastgate.toml", &crate::common::bounded(&config));
     commit(sample.dir.path(), "a shared step");
     project

@@ -1,8 +1,42 @@
 //! The settings folder is selected before any machine config or includes are read.
 
 use crate::config::common::{Setup, TARGET};
+use crate::config::form::{Project, texts};
 use fastgate_workspace::config::LayerKind;
 use std::time::Duration;
+
+#[test]
+fn a_flag_wins_over_the_variable_and_both_over_the_home() {
+    let project = Project::new(&[
+        (".fastgate/boundaries/api.yaml", "paths: ['**']\n"),
+        ("three/fastgate.yaml", "checks: { case-limit: 3s }\n"),
+        ("four/fastgate.yaml", "checks: { case-limit: 4s }\n"),
+    ])
+    .home(&[(
+        "fastgate.yaml",
+        "checks: { case-limit: 5s, fail-fast: false }\n",
+    )]);
+    let env = [("FASTGATE_CONFIG_DIR", "three")];
+    let flag = [("config-dir", "four")];
+    for (env, flags, limit, fail_fast, source) in [
+        (&env[..], &flag[..], 4, true, "flag --config-dir"),
+        (&env[..], &[][..], 3, true, "env FASTGATE_CONFIG_DIR"),
+        (&[][..], &[][..], 5, false, "built-in default"),
+    ] {
+        let loaded = project.with(env, flags);
+        let loaded = loaded.unwrap_or_else(|faults| panic!("{:?}", texts(&faults)));
+        assert_eq!(loaded.config.budget, Duration::from_secs(limit), "{source}");
+        // A chosen folder stands in place of the home and adds nothing to it.
+        assert_eq!(loaded.config.fail_fast, fail_fast, "{source}");
+        let folder = loaded.machine_folder.expect("a settings folder");
+        assert!(folder.source.to_string().contains(source), "{folder:?}");
+    }
+    for name in ["missing", ".fastgate/boundaries"] {
+        let faults = project.with(&[], &[("config-dir", name)]).map(|_| ());
+        let faults = faults.expect_err("no settings there");
+        assert!(faults.iter().any(|d| d.code.id == "FG2027"), "{faults:?}");
+    }
+}
 
 #[test]
 fn the_settings_selector_resolves_every_direct_source_in_order() {

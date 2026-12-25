@@ -254,36 +254,25 @@ mod tests {
     use fastgate_base::fs::claimed::Claimed as Folder;
     use fastgate_run::verdict_cache;
     use fastgate_run::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus, verdict::Judged};
-    use fastgate_workspace::config::{Find, LoadOptions, Run, load, migrate};
+    use fastgate_workspace::config::{Find, LoadOptions, Run, load, test_project};
     use fastgate_workspace::git::Repo;
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
 
     static NARROWED: BTreeMap<String, Run> = BTreeMap::new();
 
-    const PROJECT: &str = r#"
-[boundary.all]
-paths = ['**']
-[target.capped]
-boundary = 'all'
-runner = 'command'
-command = ['true']
-parallel = true
-[target.own]
-boundary = 'all'
-runner = 'command'
-command = ['true']
-env.CARGO_BUILD_JOBS = '3'
-[target.files]
-boundary = 'all'
-runner = 'command'
-per-file = { command = ['true', '{file}'], files = ['src/*.rs'] }
-parallel = true
-[target.crate]
-boundary = 'all'
-runner = 'rust'
-packages = ['a']
-"#;
+    const BOUNDARY: &str = "\
+language: rust
+paths: ['**']
+lint: false
+format: false
+test:
+  crate: { packages: [a] }
+custom:
+  capped: { type: test, run: ['true'], reads: [], parallel: true }
+  own: { type: test, run: ['true'], reads: [], env: { CARGO_BUILD_JOBS: '3' } }
+  files: { type: test, run: ['true', '{file}'], each: ['src/*.rs'], reads: [], parallel: true }
+";
 
     /// So the coordinator can key a leaf without knowing the width its worker got.
     #[test]
@@ -291,7 +280,7 @@ packages = ['a']
         let dir = tempfile::tempdir().expect("a folder");
         let root = dir.path().join("repo");
         fs::create_dir_all(root.join("src")).expect("the sources");
-        migrate::write_test_project(root.join("fastgate.toml"), PROJECT).expect("the config");
+        test_project::write(&root, &[("boundaries/all.yaml", BOUNDARY)]);
         let manifest = "[package]\nname = 'a'\nversion = '0.1.0'\nedition = '2024'\n";
         fs::write(root.join("Cargo.toml"), manifest).expect("the manifest");
         let lock = "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n";
@@ -338,22 +327,25 @@ packages = ['a']
             let mut first = decisions();
             let one = first.decide_leaves(on(1), &BTreeSet::new());
             assert!(one.reused.is_empty(), "nothing is stored yet");
-            let targets = names.iter().filter(|name| *name != "crate").map(|name| {
-                let mut result = CaseResult::new(CaseId(name.clone()), Reported::Passed, None);
-                result.retries = Some(0);
-                let case = Judged {
-                    case_key: None,
-                    result,
-                    status: CaseStatus::Passed,
-                    why: None,
-                };
-                let log = logs.path().join(name);
-                let passed = TargetStatus::Passed;
-                session::TargetReport {
-                    cases: vec![case],
-                    ..session::TargetReport::unmeasured(name, passed, log, "fixture")
-                }
-            });
+            let targets = names
+                .iter()
+                .filter(|name| *name != "all.crate")
+                .map(|name| {
+                    let mut result = CaseResult::new(CaseId(name.clone()), Reported::Passed, None);
+                    result.retries = Some(0);
+                    let case = Judged {
+                        case_key: None,
+                        result,
+                        status: CaseStatus::Passed,
+                        why: None,
+                    };
+                    let log = logs.path().join(name);
+                    let passed = TargetStatus::Passed;
+                    session::TargetReport {
+                        cases: vec![case],
+                        ..session::TargetReport::unmeasured(name, passed, log, "fixture")
+                    }
+                });
             let report = super::super::look::reused_run(targets.collect());
             let stored = first.finish(&report, Ok(()));
             let seven = decisions().decide_leaves(on(7), &BTreeSet::new());
@@ -361,7 +353,12 @@ packages = ['a']
             assert_eq!(one.snapshots, seven.snapshots);
             assert_eq!(seven.snapshots.len(), names.len(), "each has a key");
             let reused: Vec<_> = seven.reused.keys().collect();
-            assert_eq!(reused, ["capped", "files", "own"], "{:?}", stored.notes);
+            assert_eq!(
+                reused,
+                ["all.capped", "all.files", "all.own"],
+                "{:?}",
+                stored.notes
+            );
         });
     }
 }

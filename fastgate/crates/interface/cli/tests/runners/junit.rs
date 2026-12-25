@@ -1,19 +1,26 @@
-//! A command target that writes a JUnit report: fastgate names the report's path for each run,
+//! A command that writes a JUnit report: fastgate names the report's path for each run,
 //! reads only that file, and takes nothing that is not a whole JUnit document as a report.
 
 use crate::common::{Sample, code, stdout};
 use serde_json::Value;
 
-/// Runs one command target whose shell script is `script`, and returns the run's document.
+/// Makes `app.j` the one check of the project: a command with these `keys`.
+fn command(s: &Sample, keys: &str) {
+    let boundary = format!("paths: ['**']\ncustom:\n  j: {{ type: test, {keys} }}\n");
+    s.config(&[("boundaries/app.yaml", &boundary)]);
+}
+
+/// Makes `app.j` a shell script that writes a report.
+fn reports(s: &Sample, script: &str) {
+    let script = Value::from(script);
+    let keys = format!("run: [sh, -c, {script}], report: junit, case-limit: 30s, limit: 30s");
+    command(s, &keys);
+}
+
+/// Runs the check `app.j` with the shell script `script`, and returns the run's document.
 fn run(s: &Sample, script: &str) -> (Value, i32) {
-    const JOB_BUDGET: &str = "30s";
-    let path = s.dir.path().join("junit.toml");
-    let text = format!(
-        "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\nbudget = \"{JOB_BUDGET}\"\ntimeout = \"{JOB_BUDGET}\"\n",
-        script.replace('\\', "\\\\").replace('"', "\\\"")
-    );
-    crate::common::write_project(&path, text).expect("write");
-    let out = s.run(&["run", "--config", path.to_str().expect("UTF-8"), "--json"]);
+    reports(s, script);
+    let out = s.run(&["run", "app.j", "--json"]);
     let doc: Value = serde_json::from_slice(&out.stdout).expect("run document");
     (doc, code(&out))
 }
@@ -93,8 +100,7 @@ fn repeated_junit_names_keep_distinct_case_positions_and_histories() {
     assert_eq!(red["cases"]["failed"], 1, "{red}");
     assert_eq!(red["failures"][0]["case"], "file route [#2]");
 
-    let config = s.dir.path().join("junit.toml");
-    let (history, out) = s.json(&["times", "j", "--config", config.to_str().expect("UTF-8")]);
+    let (history, out) = s.json(&["times", "app.j"]);
     assert_eq!(code(&out), 0, "{history}");
     let cases = history["cases"].as_array().expect("case histories");
     assert_eq!(cases.len(), 3, "{history}");
@@ -123,10 +129,13 @@ fn a_passing_case_with_no_time_cannot_be_judged_against_its_budget() {
 #[test]
 fn a_report_case_can_never_be_taken_for_the_whole_command() {
     let s = Sample::new();
-    // The report passes its one case, but the command failed: the target fails or is not run.
+    // The report passes its one case, but the command failed: the check fails or is not run.
     let (doc, exit) = run(
         &s,
-        &format!("{}; exit 1", report("<testcase name=\"j\" time=\"0.01\"/>")),
+        &format!(
+            "{}; exit 1",
+            report("<testcase name=\"app.j\" time=\"0.01\"/>")
+        ),
     );
     assert_eq!(
         exit, 3,
@@ -151,18 +160,12 @@ fn a_command_killed_after_writing_a_passing_report_is_never_green() {
 #[test]
 fn a_whole_command_and_a_reported_case_of_its_name_keep_separate_histories() {
     let s = Sample::new();
-    let whole = s.dir.path().join("whole.toml");
-    crate::common::write_project(
-        &whole,
-        "[target.j]\nrunner = \"command\"\ncommand = [\"true\"]\n",
-    )
-    .expect("write");
-    let whole = whole.to_str().expect("UTF-8");
-    let (doc, out) = s.json(&["run", "--config", whole]);
+    command(&s, "run: ['true']");
+    let (doc, out) = s.json(&["run", "app.j"]);
     assert_eq!(code(&out), 0, "{doc}");
-    let (doc, exit) = run(&s, &report("<testcase name=\"j\" time=\"0.01\"/>"));
+    let (doc, exit) = run(&s, &report("<testcase name=\"app.j\" time=\"0.01\"/>"));
     assert_eq!(exit, 0, "{doc}");
-    let (times, out) = s.json(&["times", "j", "--config", whole]);
+    let (times, out) = s.json(&["times", "app.j"]);
     assert_eq!(code(&out), 0, "{times}");
     let cases = times["cases"].as_array().expect("cases");
     assert_eq!(cases.len(), 2, "two histories, not one: {times}");
@@ -206,26 +209,8 @@ fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
     let cases: String = (0..4)
         .map(|i| format!("<testcase name=\"c{i}\"><failure message=\"boom {i}\"/></testcase>"))
         .collect();
-    let path = s.dir.path().join("many.toml");
-    let script = format!("{}; exit 1", report(&cases));
-    crate::common::write_project(
-        &path,
-        format!(
-            "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\n",
-            script.replace('\\', "\\\\").replace('"', "\\\"")
-        ),
-    )
-    .expect("write");
-    let out = s.run_env(
-        &[
-            "run",
-            "--config",
-            path.to_str().expect("UTF-8"),
-            "--max-output",
-            "5",
-        ],
-        &[],
-    );
+    reports(&s, &format!("{}; exit 1", report(&cases)));
+    let out = s.run(&["run", "app.j", "--max-output", "5"]);
     let text = stdout(&out);
     assert_eq!(code(&out), 1, "{text}");
     assert!(text.lines().count() <= 5, "{text}");

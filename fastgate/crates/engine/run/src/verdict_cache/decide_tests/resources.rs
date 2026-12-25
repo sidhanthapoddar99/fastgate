@@ -2,10 +2,7 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 
 fn fixture() -> Checkout {
-    let mut c = Checkout::new(
-        vec!["mail".into(), "copy".into(), "plain".into()],
-        |_| "note",
-    );
+    let mut c = Checkout::of_targets(&["mail", "copy", "plain"], "note");
     fs::create_dir_all(c.loaded.root.join(".fastgate/resources/team")).unwrap();
     c.write(
         ".fastgate/resources/team/inbox.yaml",

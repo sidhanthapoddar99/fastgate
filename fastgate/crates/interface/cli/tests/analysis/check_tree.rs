@@ -1,30 +1,24 @@
-//! The selection half of `fastgate check`: names, globs and the rules against the tracked files.
+//! The selection half of `fastgate check`: names, globs and the boundaries against the tracked files.
 
 use crate::common;
 use crate::common::{Sample, code};
 use std::fs;
 
-fn with_config(config: &str) -> Sample {
-    let s = Sample::new();
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
-    s
+/// A project with one boundary for every file.
+fn with_boundary(text: &str) -> Sample {
+    Sample::with_config(&[("boundaries/all.yaml", text)])
 }
 
-const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const BOUNDARY: &str = "paths: ['**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n";
 
 #[test]
 fn explicit_command_retry_flags_get_only_an_advisory_hint() {
-    let s = with_config(
-        r#"
-[target.enabled]
-runner = "command"
-command = ["pytest", "--reruns", "2"]
-junit = true
-
-[target.disabled]
-runner = "command"
-command = ["vitest", "run", "--retry=0"]
-"#,
+    let s = with_boundary(
+        "paths: ['**']
+custom:
+  enabled: { type: test, run: [pytest, --reruns, '2', '--junitxml={junit}'], reads: [], report: junit }
+  disabled: { type: test, run: [vitest, run, --retry=0], reads: [] }
+",
     );
     let (doc, out) = s.json(&["check"]);
     assert_eq!(code(&out), 0, "{doc:#}");
@@ -34,7 +28,7 @@ command = ["vitest", "run", "--retry=0"]
     assert_eq!(hints.len(), 1, "{doc:#}");
     let hint = hints[0];
     assert!(
-        hint.contains("`enabled`") && hint.contains("`--reruns`"),
+        hint.contains("`all.enabled`") && hint.contains("`--reruns`"),
         "{hint}"
     );
 }
@@ -58,7 +52,7 @@ fn hint_text(doc: &serde_json::Value) -> impl Iterator<Item = &str> {
 
 #[test]
 fn check_counts_unprintable_environment_names_without_disclosing_values() {
-    let sample = with_config(TARGET);
+    let sample = with_boundary(BOUNDARY);
     let (doc, out) = sample.json_env(
         &["check"],
         &[("FIXTURE-NONIDENTIFIER", "fixture-private-value")],
@@ -73,21 +67,21 @@ fn check_counts_unprintable_environment_names_without_disclosing_values() {
 }
 
 #[test]
-fn the_rules_are_measured_against_the_tracked_files() {
-    let s = with_config(&format!(
-        "[[rule]]\npaths = [\"gone/**\"]\nowner = \"t\"\n\n[[rule]]\npaths = [\"**\"]\nowner = \"t\"\n\n\
-         [[rule]]\npaths = [\"fastgate.toml\"]\nignore = true\n\n{TARGET}"
-    ));
+fn the_boundaries_are_measured_against_the_tracked_files() {
+    let gone = "paths: [gone/**]\n";
+    let files = [
+        ("boundaries/all.yaml", BOUNDARY),
+        ("boundaries/gone.yaml", gone),
+    ];
+    let s = Sample::with_config(&files);
     let (doc, out) = s.json(&["check"]);
     assert_eq!(code(&out), 0, "warnings only: {doc:#}");
-    let mut found = codes(&doc);
-    found.sort();
-    assert_eq!(found, ["FG4010", "FG4011"], "{doc:#}");
+    assert_eq!(codes(&doc), ["FG4010"], "{doc:#}");
 }
 
 #[test]
 fn outside_git_the_tree_half_could_not_run_and_never_passes() {
-    let s = with_config(TARGET);
+    let s = with_boundary(BOUNDARY);
     fs::remove_dir_all(s.dir.path().join(".git")).expect("no git");
     let (doc, out) = s.json(&["check"]);
     assert_eq!(code(&out), 2, "{doc:#}");
@@ -96,7 +90,12 @@ fn outside_git_the_tree_half_could_not_run_and_never_passes() {
 
 #[test]
 fn check_warns_for_the_local_file_in_a_linked_worktree_index() {
-    let sample = with_config(TARGET);
+    let files = [
+        ("boundaries/all.yaml", BOUNDARY),
+        (".gitignore", "local/\n"),
+    ];
+    let sample = Sample::with_config(&files);
+    common::commit(sample.dir.path(), "the config");
     let temp = tempfile::tempdir().expect("fixture");
     let checkout = temp.path().join("linked");
     common::git(
@@ -109,11 +108,8 @@ fn check_warns_for_the_local_file_in_a_linked_worktree_index() {
             "HEAD",
         ],
     );
-    fs::write(
-        checkout.join("fastgate.local.toml"),
-        "[defaults]\nbudget = \"4s\"\n",
-    )
-    .expect("local config");
+    let local = ".fastgate/local/fastgate.yaml";
+    common::write(&checkout, local, "checks: { case-limit: 4s }\n");
     let check = || {
         let out = sample.run_in(&checkout, &["check", "--json"], &[]);
         assert_eq!(code(&out), 0, "warnings allowed");
@@ -121,7 +117,7 @@ fn check_warns_for_the_local_file_in_a_linked_worktree_index() {
         codes(&doc)
     };
     assert!(!check().iter().any(|code| code == "FG2026"));
-    common::git(&checkout, &["add", "-f", "--", "fastgate.local.toml"]);
+    common::git(&checkout, &["add", "-f", "--", local]);
     assert!(check().iter().any(|code| code == "FG2026"));
 }
 
@@ -158,9 +154,7 @@ const INTEGRATION_LAYOUTS: &[(&str, &str)] = &[
 
 #[test]
 fn check_suggests_consolidating_tracked_integration_binaries() {
-    let sample = with_config(&format!(
-        "[[rule]]\npaths = [\"**\"]\nowner = \"t\"\n\n{TARGET}"
-    ));
+    let sample = with_boundary(BOUNDARY);
     let root = sample.dir.path();
     for &(path, content) in INTEGRATION_LAYOUTS {
         let file = root.join(path);

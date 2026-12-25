@@ -1,6 +1,7 @@
 //! Typechecks that their last pass answers, with tools that log each check and say what they read
 //! the way the pinned versions do.
 
+mod answers;
 mod bun;
 mod checker;
 mod first_look;
@@ -17,7 +18,7 @@ mod told;
 mod top;
 mod window;
 
-use crate::common::{Sample, commit, document, git, guard_off, stdout};
+use crate::common::{Sample, commit, document, git};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -73,46 +74,82 @@ log 'DEBUG Checking all files took 0.001s'
 printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"ty"}},"results":[]}]}\n'
 "#;
 
-const UNITS: [(&str, &str); 3] = [
-    (
-        "ts",
-        "runner = 'tsc'\nroot = 'web'\nexecutable = './tsc'\nversion = '7.0.2'\n\
-         project-file = 'tsconfig.json'\nreads = ['web/**']\n",
-    ),
-    (
-        "py",
-        "runner = 'mypy'\nroot = 'app'\npaths = ['a.py']\nexecutable = './mypy'\nversion = '2.4.1'\n\
-         reads = ['app/a.py']\n",
-    ),
-    (
-        "ty",
-        "runner = 'ty'\nroot = 'app'\npaths = ['b.py']\nexecutable = './ty'\nversion = '1.0.0'\n\
-         reads = ['app/b.py']\n",
-    ),
-];
+/// The files of the two languages. `run` gives the words that start a tool, such as `sh, ./tsc`, and
+/// `python` is the one that checks Python: `mypy` or `ty`.
+fn languages(python: &str, run: impl Fn(&str) -> String) -> [(&'static str, String); 2] {
+    let tool = |name: &str, version: &str| {
+        let run = run(name);
+        format!("tools: {{ typecheck: {{ name: {name}, version: {version}, run: [{run}] }} }}\n")
+    };
+    let version = if python == "ty" { "1.0.0" } else { "2.4.1" };
+    [
+        ("languages/typescript.yaml", tool("tsc", "7.0.2")),
+        ("languages/python.yaml", tool(python, version)),
+    ]
+}
+
+fn by_sh(tool: &str) -> String {
+    format!("sh, ./{tool}")
+}
+
+/// A boundary whose one check is its type check, from the folder `root`.
+fn boundary(language: &str, root: &str, paths: &str) -> String {
+    format!(
+        "language: {language}\nroot: {root}\npaths: ['{paths}']\nlint: false\nformat: false\n\
+         test: false\n"
+    )
+}
+
+/// The type checks of a project by the names of their boundaries, which are the words for a
+/// command too. A language has one tool, so mypy and ty each have a project.
+const ALL: [&str; 2] = ["ts", "py"];
+
+/// What a document calls the check of the boundary `unit`.
+fn check_of(unit: &str) -> String {
+    format!("{unit}.typecheck")
+}
 
 struct Project {
     sample: Sample,
+    /// The boundary of the Python code: `py`, which mypy checks, or `ty`.
+    python: &'static str,
     /// Variables that each command gets.
     env: Vec<(&'static str, PathBuf)>,
 }
 
 impl Project {
+    /// A project with the checks of [`ALL`].
     fn new() -> Self {
-        let sample = Sample::new();
-        let unit = |(name, text): &(&str, &str)| {
-            format!("[target.{name}]\nrung = 'typecheck'\nlauncher = ['sh']\n{text}")
-        };
-        let units: String = UNITS.iter().map(unit).collect();
-        let config = format!(
-            "[gate]\nwithout = ['lint']\n{units}[boundary.lane-tests]\npaths = ['notes.md']\ninclude = ['notes.md']\n[target.tests]\nrunner = 'command'\ncommand = ['true']\nboundary = 'lane-tests'\n"
-        );
+        Self::of("py", "mypy", "app/a.py")
+    }
+
+    /// The same with ty in place of mypy: its checks are `ts` and `ty`.
+    fn with_ty() -> Self {
+        Self::of("ty", "ty", "app/b.py")
+    }
+
+    fn of(python: &'static str, tool: &str, source: &str) -> Self {
+        let [typescript, tool] = languages(tool, by_sh);
+        let named = format!("boundaries/{python}.yaml");
+        let notes = "paths: [notes.md]\ncustom:\n  \
+                     tests: { type: test, run: ['true'], reads: [] }\n";
+        let sample = Sample::with_config(&[
+            ("fastgate.yaml", "gate: { without: [lint] }\n"),
+            (typescript.0, &typescript.1),
+            (tool.0, &tool.1),
+            (
+                "boundaries/ts.yaml",
+                &boundary("typescript", "web", "web/**"),
+            ),
+            (&named, &boundary("python", "app", source)),
+            ("boundaries/notes.yaml", notes),
+        ]);
         let project = Self {
             sample,
+            python,
             env: Vec::new(),
         };
         for (file, text) in [
-            ("fastgate.toml", crate::common::bounded(&config).as_str()),
             ("web/tsc", TSC),
             ("web/tsconfig.json", "{}\n"),
             ("web/a.ts", "export {}\n"),
@@ -126,12 +163,16 @@ impl Project {
         ] {
             project.write(file, text);
         }
-        commit(project.root(), "three typecheckers");
+        commit(project.root(), "two typecheckers");
         // Only a change gives a unit work.
         project.write("web/a.ts", "export const a = 1\n");
         project.write("app/a.py", "a = 2\n");
         project.write("app/b.py", "b = 2\n");
         project
+    }
+
+    fn units(&self) -> [&'static str; 2] {
+        ["ts", self.python]
     }
 
     fn root(&self) -> &Path {
@@ -224,10 +265,10 @@ impl Project {
     /// One green check of all units, in which the tools of `ran` start and passes answer the others.
     #[track_caller]
     fn all(&self, ran: &[&str], why: &str) -> Value {
-        let before = ALL.map(|unit| self.checks(unit));
+        let before = self.units().map(|unit| self.checks(unit));
         let (doc, exit) = document(&self.run(&["typecheck", "--json"]));
         assert_eq!(exit, 0, "{why}: {doc}");
-        for (unit, before) in ALL.into_iter().zip(before) {
+        for (unit, before) in self.units().into_iter().zip(before) {
             let fresh = ran.contains(&unit);
             let shown = format!("{unit}, {why}: {} {}", row(&doc, unit), doc["diagnostics"]);
             let started = self.checks(unit) - before;
@@ -245,193 +286,9 @@ impl Project {
     }
 }
 
-const ALL: [&str; 3] = ["ts", "py", "ty"];
-
 /// What `doc` says of `unit`.
 fn row<'a>(doc: &'a Value, unit: &str) -> &'a Value {
     let rows = doc["units"].as_array().expect("units");
-    let row = rows.iter().find(|row| row["name"] == unit);
+    let row = rows.iter().find(|row| row["name"] == check_of(unit));
     row.unwrap_or_else(|| panic!("no unit {unit}: {doc}"))
-}
-
-#[test]
-fn an_unchanged_check_is_answered_by_its_last_pass_and_says_so() {
-    let project = Project::new();
-    let first = project.all(&ALL, "the first check");
-    let second = project.all(&[], "nothing changed");
-    crate::common::conforms(&project.sample, &["typecheck"], &second);
-    for unit in ALL {
-        let (was, now) = (row(&first, unit), row(&second, unit));
-        assert!(now["reused"]["origin"].is_string(), "{second}");
-        for key in ["status", "version", "files", "checked", "findings"] {
-            assert_eq!(was[key], now[key], "{key}: {second}");
-        }
-        assert_eq!(now["cache"]["state"], "reused", "{second}");
-    }
-    let text = stdout(&project.run(&["typecheck"]));
-    assert_eq!(text.matches("reused from ").count(), ALL.len(), "{text}");
-}
-
-#[test]
-fn a_switch_that_turns_reuse_off_runs_the_tool() {
-    let project = Project::new();
-    project.settled("ts", "reuse is on");
-    let config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!("[cache]\nreuse = false\n{config}")),
-    );
-    for _ in 0..2 {
-        project.fresh("ts", "`[cache] reuse = false`");
-    }
-    // A unit's `declared` promises nothing about what its tool opens.
-    let declared = config.replace(
-        "runner = 'tsc'\n",
-        "runner = 'tsc'\ncache-inputs = 'declared'\n",
-    );
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(declared.replace("reads = ['web/**']", "reads = ['web/tsc']")),
-    );
-    project.write("web/tsc", &format!("{TSC}\n"));
-    project.settled("ts", "`cache-inputs = \"declared\"`");
-    project.write("web/a.ts", "export const a = 2\n");
-    project.settled("ts", "a file that the unit does not name");
-    let never = config.replace(
-        "runner = 'tsc'\n",
-        "runner = 'tsc'\ncache-inputs = 'never'\n",
-    );
-    project.write("fastgate.toml", &crate::common::bounded(never));
-    for _ in 0..2 {
-        project.fresh("ts", "`cache-inputs = \"never\"`");
-    }
-}
-
-/// Every command here ends with an error, because its files moved. What counts is the next one.
-#[test]
-fn a_file_that_moved_while_the_tool_ran_leaves_no_pass() {
-    let project = Project::new();
-    let moving = |unit: &str, during: &str| {
-        project.write(".git/during", during);
-        let (doc, exit) = project.check(unit);
-        assert_eq!(exit, 3, "{doc}");
-        project.write(".git/during", "true\n");
-    };
-    moving("ts", "echo '// two' >> ../web/a.ts\n");
-    project.write("web/a.ts", "export const a = 1\n");
-    project.fresh("ts", "its source was another one");
-    project.write("web/a.ts", "export const a = 2\n");
-    moving("ts", "echo > ../new.ts\n");
-    fs::remove_file(project.root().join("new.ts")).unwrap();
-    project.fresh("ts", "a name was there");
-    // The check itself watches no installed package. Only the key holds them.
-    let lock = "node_modules/.package-lock.json";
-    project.write(lock, "{}\n");
-    moving("ts", &format!("echo '{{ }}' > ../{lock}\n"));
-    project.write(lock, "{}\n");
-    project.fresh("ts", "the packages were other ones");
-}
-
-#[test]
-fn a_check_that_found_anything_leaves_no_pass() {
-    let project = Project::new();
-    project.write(".git/note", "");
-    for _ in 0..2 {
-        let doc = project.fresh("py", "a person reads the note again");
-        assert_eq!(doc["units"][0]["findings"][0]["level"], "note", "{doc}");
-    }
-    project.write(".git/fail", "");
-    for _ in 0..2 {
-        let before = project.checks("ts");
-        let (doc, exit) = project.check("ts");
-        assert_eq!((exit, project.checks("ts")), (1, before + 1), "{doc}");
-    }
-}
-
-/// The key cannot hold `.git/fail`, so a pass is there when the fresh check fails. ty finds nothing,
-/// so its own pass stays.
-#[test]
-fn no_cache_runs_each_unit_fresh_and_a_finding_takes_its_pass() {
-    let project = Project::new();
-    let no_cache = || {
-        let before = ALL.map(|unit| project.checks(unit));
-        let (doc, exit) = document(&project.run(&["typecheck", "--no-cache", "--json"]));
-        let ran = ALL.map(|unit| project.checks(unit));
-        assert_eq!(ran, before.map(|checks| checks + 1), "{doc}");
-        for unit in ALL {
-            assert!(row(&doc, unit)["reused"].is_null(), "{doc}");
-        }
-        exit
-    };
-    project.all(&ALL, "the first check");
-    assert_eq!(no_cache(), 0);
-    project.all(&[], "a clean fresh check says nothing against the pass");
-    let config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
-    for cached in ["# two\n", "[python.typecheck.mypy]\nincremental = true\n"] {
-        project.write(
-            "fastgate.toml",
-            &crate::common::bounded(format!("{config}{cached}")),
-        );
-        project.all(&ALL, "this config");
-        project.all(&[], "this config");
-        project.write(".git/fail", "");
-        assert_eq!(no_cache(), 1);
-        fs::remove_file(project.root().join(".git/fail")).unwrap();
-        project.all(&["ts", "py"], "their passes are gone");
-        project.all(&[], "their new passes");
-    }
-}
-
-/// The key cannot hold `.git/fail`, so the pass is wrong, and only a sample can find that out.
-#[test]
-fn a_pass_drawn_for_a_sample_runs_fresh_and_a_wrong_one_is_deleted() {
-    let mut project = Project::new();
-    let marks = tempfile::tempdir().unwrap();
-    let draw = marks.path().join("draw");
-    project.env.push(("FG_TEST_DRAW_SAMPLES", draw.clone()));
-    project.settled("ts", "no sample is drawn");
-    fs::write(&draw, "").unwrap();
-    let doc = project.fresh("ts", "a sample is drawn");
-    assert_eq!(doc["units"][0]["cache"]["state"], "sampled", "{doc}");
-    project.write(".git/fail", "");
-    let (doc, exit) = project.check("ts");
-    assert_eq!(exit, 1, "{doc}");
-    let said = doc["diagnostics"].as_array().expect("diagnostics").iter();
-    let mut said = said.filter(|said| said["code"] == "FG6037");
-    let cause = said.next().and_then(|said| said["cause"].as_str());
-    assert!(
-        cause.is_some_and(|cause| cause.contains("`ts` ran fresh")),
-        "{doc}"
-    );
-    fs::remove_file(&draw).unwrap();
-    let (doc, exit) = project.check("ts");
-    assert_eq!(exit, 1, "the pass is gone: {doc}");
-}
-
-#[test]
-fn a_gate_answers_its_typecheck_and_covers_the_changed_files_with_it() {
-    if guard_off() {
-        return;
-    }
-    let project = Project::new();
-    let gate = |args: &[&str]| {
-        let out = project.run(&[&["gate", "--changed"], args].concat());
-        (stdout(&out), out.status.code())
-    };
-    let (text, exit) = gate(&[]);
-    assert_eq!(exit, Some(0), "{text}");
-    let ran = ALL.map(|unit| project.checks(unit));
-    let (text, exit) = gate(&[]);
-    assert_eq!(exit, Some(0), "{text}");
-    assert_eq!(ALL.map(|unit| project.checks(unit)), ran, "{text}");
-    for part in ["ts reused from ", "reused from the last pass, nothing ran"] {
-        assert!(text.contains(part), "{part}: {text}");
-    }
-    let (text, exit) = gate(&["--no-cache"]);
-    assert_eq!(exit, Some(0), "{text}");
-    assert_eq!(
-        ALL.map(|unit| project.checks(unit)),
-        ran.map(|n| n + 1),
-        "{text}"
-    );
 }

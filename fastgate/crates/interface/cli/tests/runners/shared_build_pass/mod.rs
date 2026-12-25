@@ -1,20 +1,19 @@
-//! A target that used another target's shared Cargo build during a run never rebuilds because of
-//! an edit; instead it stores its pass only when its inputs at worker start match the
-//! coordinator's starting snapshot and the builder's compiler matches. Otherwise it stores no
-//! pass and the run emits one warning naming the affected targets.
+//! Checks of one run that share a Cargo build, and what each may store of its pass.
 
+mod before_build;
 mod behind_step;
 mod cold_build;
 mod edges;
 mod guards;
 mod kept_passes;
 mod new_machine;
-mod no_step_parts;
 mod review_cases;
+mod stale;
 
 use super::rust_group::{calls, logged, recording};
+use super::rust_pool::boundary;
 use crate::common::cargo::{generate_lockfile, write_workspace};
-use crate::common::{Sample, code, commit, document, machine_of, stderr, stdout, target, write};
+use crate::common::{Sample, code, commit, document, fixture, stderr, stdout, target, write};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -24,12 +23,21 @@ pub(super) const LEAF2_ASSERT_3: &str =
     "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n";
 pub(super) const WARNING_CODE: &str = "FG6034";
 
-pub(super) const ONE_THREAD: &str = "[machine]\ncpu = '1'\n";
-pub(super) const DECLARED: &str = "cache-inputs = 'declared'\n";
+/// The checks of [`Checkout::two_leaves`].
+pub(super) const LEAVES: [&str; 2] = ["rust.leaf", "rust.leaf2"];
 /// The end of the manifest of a crate that uses `mathlib`.
 pub(super) const USES_MATHLIB: &str = "[dependencies]\nmathlib = { path = '../mathlib' }\n";
 
-/// A target for the library of each of the crates `names`, with `settings`.
+/// The usual setting of a target behind a step.
+pub(super) const DECLARED: &str = "cache-inputs = 'declared'\n";
+
+/// A group for the library of each of the crates `names`, with these `keys` behind a comma.
+pub(super) fn groups(names: &[&str], keys: &str) -> String {
+    let group = |name| format!("{name}: {{ packages: [{name}], programs: [lib]{keys} }}\n");
+    names.iter().map(group).collect()
+}
+
+/// A target for the library of each of the crates `names`, with `settings`, for the tests of a step.
 pub(super) fn targets(names: &[&str], settings: &str) -> String {
     names
         .iter()
@@ -50,16 +58,31 @@ pub(super) struct Checkout {
 }
 
 impl Checkout {
-    /// A workspace of `crates`, as [`write_workspace`] takes them. `prepare` adds to it before
-    /// the commit.
+    /// A workspace of `crates`, as [`write_workspace`] takes them, with these groups of tests.
+    /// `prepare` adds to it before the commit.
     pub(super) fn new(
+        groups: &str,
+        crates: &[(&str, &str, &str)],
+        prepare: impl FnOnce(&Path),
+    ) -> Self {
+        let sample = Sample::new();
+        sample.config(&[("boundaries/rust.yaml", &boundary(groups))]);
+        Self::of(sample, crates, prepare)
+    }
+
+    /// The same with a `config` that has a `[step]`.
+    pub(super) fn stepped(
         config: &str,
         crates: &[(&str, &str, &str)],
         prepare: impl FnOnce(&Path),
     ) -> Self {
         let sample = Sample::new();
+        sample.write("fastgate.toml", &crate::common::bounded(config));
+        Self::of(sample, crates, prepare)
+    }
+
+    fn of(sample: Sample, crates: &[(&str, &str, &str)], prepare: impl FnOnce(&Path)) -> Self {
         let root = sample.dir.path().to_owned();
-        write(&root, "fastgate.toml", &crate::common::bounded(config));
         write(&root, ".gitignore", "/target\n");
         write_workspace(&root, crates);
         prepare(&root);
@@ -68,14 +91,15 @@ impl Checkout {
         Self::at(sample, root)
     }
 
-    /// `leaf` and then `leaf2`, with these library sources, and the `mathlib` they use.
-    pub(super) fn two_leaves(config: &str, leaf: &str, leaf2: &str) -> Self {
-        let crates = [
-            ("mathlib", "", PASS_3),
-            ("leaf", USES_MATHLIB, leaf),
-            ("leaf2", USES_MATHLIB, leaf2),
-        ];
-        Self::new(config, &crates, |_| {})
+    /// The checks [`LEAVES`], with these library sources and `keys`, and the `mathlib` they use.
+    pub(super) fn two_leaves(keys: &str, leaf: &str, leaf2: &str) -> Self {
+        Self::new(&two_groups(keys), &two_crates(leaf, leaf2), |_| {})
+    }
+
+    /// The same checkout, whose runs have one thread.
+    pub(super) fn one_thread(self) -> Self {
+        self.sample.machine("cpu=1");
+        self
     }
 
     pub(super) fn at(sample: Sample, dir: PathBuf) -> Self {
@@ -90,18 +114,17 @@ impl Checkout {
     }
 
     fn command(&self, words: &[&str]) -> std::process::Command {
-        let mut cmd = self.sample.kept_command();
-        // The config may lie below the sample's folder, and with it the machine that it names.
-        cmd.current_dir(&self.dir)
-            .envs(machine_of(&self.dir))
-            .env("PATH", &self.path)
+        // The project may lie below the sample's folder.
+        let home = self.sample.home.path().join("fastgate");
+        let mut cmd = fixture::command_in(&self.dir, &home, &self.sample.runtime());
+        cmd.env("PATH", &self.path)
             .arg("run")
             .args(words)
             .arg("--no-fail-fast");
         cmd
     }
 
-    /// Runs `fastgate run` with `words`, its targets and any flags.
+    /// Runs `fastgate run` with `words`, its checks and any flags.
     pub(super) fn run(&self, words: &[&str]) -> (Value, i32) {
         self.run_env(words, &[])
     }
@@ -132,7 +155,7 @@ impl Checkout {
     /// 1. The run keeps the tests' own passing exit code (0) and does NOT rebuild mid-run.
     /// 2. The next run of the same selection must rebuild and fail on `leaf2` — never reusing a
     ///    stored false pass under the group key.
-    /// 3. The first run stores no pass for `leaf2` and says so: in the target's own note when the
+    /// 3. The first run stores no pass for `leaf2` and says so: in the check's own note when the
     ///    edit came after it had started, else in the run's one warning.
     pub(super) fn assert_not_stored(
         &self,
@@ -144,7 +167,7 @@ impl Checkout {
             "first run keeps the tests' own exit code: {first_doc}"
         );
         assert_eq!(
-            target(first_doc, "leaf2")["status"],
+            target(first_doc, "rust.leaf2")["status"],
             "passed",
             "{first_doc}"
         );
@@ -161,12 +184,12 @@ impl Checkout {
             "follow-up run of {selection:?} must rebuild and fail, never reusing a false pass: {second_doc}"
         );
         assert_ne!(
-            target(&second_doc, "leaf2")["status"],
+            target(&second_doc, "rust.leaf2")["status"],
             "passed",
             "leaf2 must not pass on follow-up run (not reuse a false pass): {second_doc}"
         );
         assert!(
-            target(&second_doc, "leaf2")["reused"].is_null(),
+            target(&second_doc, "rust.leaf2")["reused"].is_null(),
             "leaf2 must not reuse a stored pass: {second_doc}"
         );
         let builds = self.builds();
@@ -174,7 +197,7 @@ impl Checkout {
             builds.len() >= 2,
             "follow-up run must call Cargo to rebuild: {builds:?}"
         );
-        let note = target(first_doc, "leaf2")["cache"]["why"]
+        let note = target(first_doc, "rust.leaf2")["cache"]["why"]
             .as_str()
             .unwrap_or_default();
         assert!(
@@ -182,14 +205,23 @@ impl Checkout {
             "leaf2 must not store a pass: {first_doc}"
         );
         if !note.contains("changed during the command") {
-            assert_one_stale_warning(first_doc, &["leaf2"]);
+            assert_one_stale_warning(first_doc, &["rust.leaf2"]);
         }
     }
 }
 
-/// The targets `leaf` and then `leaf2`, with `settings`, in a run of one thread.
-pub(super) fn two_targets(settings: &str) -> String {
-    format!("{ONE_THREAD}{}", targets(&["leaf", "leaf2"], settings))
+/// The groups behind [`LEAVES`].
+pub(super) fn two_groups(keys: &str) -> String {
+    groups(&["leaf", "leaf2"], keys)
+}
+
+/// The crates `leaf` and `leaf2`, and the `mathlib` they use.
+pub(super) fn two_crates<'a>(leaf: &'a str, leaf2: &'a str) -> [(&'a str, &'a str, &'a str); 3] {
+    [
+        ("mathlib", "", PASS_3),
+        ("leaf", USES_MATHLIB, leaf),
+        ("leaf2", USES_MATHLIB, leaf2),
+    ]
 }
 
 /// Runs `action_body` once in `leaf`'s test, keeping the once-marker inside ignored `target/` so
@@ -229,7 +261,7 @@ pub(super) fn assert_one_stale_warning(doc: &Value, expected_targets: &[&str]) {
     for name in expected_targets {
         assert!(
             cause.contains(name),
-            "warning must name target `{name}`: {warning}"
+            "warning must name the check `{name}`: {warning}"
         );
     }
 }
@@ -252,145 +284,4 @@ pub(super) fn stale_cause(doc: &Value) -> &str {
     let mut list = doc["diagnostics"].as_array().expect("diagnostics").iter();
     let warning = list.find(|d| d["code"] == WARNING_CODE).expect("a warning");
     warning["cause"].as_str().unwrap_or("")
-}
-
-const EDIT_MATHLIB: &str =
-    r#"std::fs::write(root.join("mathlib/src/lib.rs"), "pub fn value() -> i32 { 4 }\n").unwrap();"#;
-
-#[test]
-fn queued_target_warns_stores_no_pass_and_next_run_fails() {
-    let leaf = leaf_test_running_once(EDIT_MATHLIB);
-    let checkout = Checkout::two_leaves(&two_targets(DECLARED), &leaf, LEAF2_ASSERT_3);
-    let first = checkout.run(&["leaf", "leaf2", "--why"]);
-    checkout.assert_not_stored(&["leaf", "leaf2"], &first);
-    let doc = first.0;
-    let why = target(&doc, "leaf2")["cache"]["why"].as_str().unwrap_or("");
-    assert!(
-        why.contains("files changed") && !why.contains("compiler"),
-        "file edit must report files changed, not compiler: {doc}"
-    );
-    let cause = stale_cause(&doc);
-    assert!(
-        cause.contains("files changed") && !cause.contains("compiler"),
-        "file edit FG6034 must say files changed, not compiler: {cause}"
-    );
-}
-
-#[test]
-fn warning_appears_once_in_plain_text_and_names_all_affected_targets() {
-    let names = ["leaf", "leaf2", "leaf3"];
-    let config = format!("{ONE_THREAD}{}", targets(&names, DECLARED));
-    let leaf = leaf_test_running_once(EDIT_MATHLIB);
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("leaf", USES_MATHLIB, &*leaf),
-        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
-        ("leaf3", USES_MATHLIB, LEAF2_ASSERT_3),
-    ];
-    let checkout = Checkout::new(&config, &crates, |_| {});
-    let (exit, out, err) = checkout.run_text(&names);
-    assert_eq!(
-        exit, 0,
-        "text run keeps tests' exit code: out={out}\nstderr={err}"
-    );
-    let combined = format!("{out}\n{err}");
-    assert_eq!(
-        combined.matches(WARNING_CODE).count(),
-        1,
-        "expected exactly one {WARNING_CODE} warning in text mode:\nstdout={out}\nstderr={err}"
-    );
-    assert!(
-        combined.contains("leaf2") && combined.contains("leaf3"),
-        "text warning must name both affected targets:\nstdout={out}\nstderr={err}"
-    );
-    let (second_doc, second_exit) = checkout.run(&names);
-    assert_eq!(second_exit, 1, "follow-up run must fail: {second_doc}");
-    for name in ["leaf2", "leaf3"] {
-        let row = target(&second_doc, name);
-        assert_eq!(row["status"], "failed", "{second_doc}");
-        assert!(row["reused"].is_null(), "{second_doc}");
-    }
-}
-
-#[test]
-fn target_after_step_stores_no_pass_and_next_run_fails() {
-    let settings = format!("needs = ['prep']\n{DECLARED}");
-    let config = format!(
-        "[step.prep]\ncommand = ['true']\ninputs = ['Cargo.toml']\n{}",
-        targets(&["leaf", "leaf2"], &settings)
-    );
-    let leaf = leaf_test_running_once(EDIT_MATHLIB);
-    let checkout = Checkout::two_leaves(&config, &leaf, LEAF2_ASSERT_3);
-
-    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(checkout.builds().len(), 1, "{doc}");
-    // The shared step ends before both consumers start. `leaf` edits `mathlib` in its own test, so
-    // it never stores a pass. `leaf2` runs beside it and may build, test and store its pass before
-    // the edit, keyed on the `mathlib` it built; that pass matches no later checkout.
-    let why = target(&doc, "leaf")["cache"]["why"].as_str().unwrap();
-    assert!(!why.contains("was stored"), "{doc}");
-    let (second_doc, second_exit) = checkout.run(&["leaf", "leaf2"]);
-    assert_eq!(
-        second_exit, 1,
-        "follow-up run of leaf2 must rebuild and fail: {second_doc}"
-    );
-    for name in ["leaf", "leaf2"] {
-        let row = target(&second_doc, name);
-        assert_eq!(row["status"], "failed", "{second_doc}");
-        assert!(row["reused"].is_null(), "{second_doc}");
-    }
-}
-
-#[test]
-fn edit_during_cargo_build_warns_stores_no_pass_and_next_run_fails() {
-    let names = ["leaf", "leaf2", "trailer"];
-    let config = format!("{ONE_THREAD}{}", targets(&names, DECLARED));
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("leaf", USES_MATHLIB, LEAF2_ASSERT_3),
-        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
-        (
-            "trailer",
-            "[build-dependencies]\nmathlib = { path = '../mathlib' }\n",
-            "#[test]\nfn witness() {}\n",
-        ),
-    ];
-    let build = format!(
-        r#"fn main() {{
-    assert_eq!(mathlib::value(), 3);
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let once = root.join("target/.fastgate-midbuild-edit");
-    if !once.exists() {{
-        let _ = std::fs::create_dir_all(once.parent().unwrap());
-        std::fs::write(&once, "1").unwrap();
-        std::fs::write(root.join("mathlib/src/lib.rs"), {FAIL_4:?}).unwrap();
-    }}
-}}
-"#
-    );
-    let checkout = Checkout::new(&config, &crates, |root| {
-        write(root, "trailer/build.rs", &build);
-    });
-    checkout.assert_not_stored(&names, &checkout.run(&names));
-}
-
-#[test]
-fn new_file_before_second_target_stores_no_pass_and_next_run_fails() {
-    let leaf = leaf_test_running_once(
-        r##"
-        let tests = root.join("leaf2/tests");
-        std::fs::create_dir_all(&tests).unwrap();
-        std::fs::write(tests.join("added.rs"), "#[test]\nfn added_fails() { panic!(\"added\"); }\n").unwrap();
-        "##,
-    );
-    let config = two_targets(DECLARED).replace("lib = true\n", "");
-    let checkout = Checkout::two_leaves(&config, &leaf, LEAF2_ASSERT_3);
-    let selection = ["leaf", "leaf2"];
-    let first = checkout.run(&selection);
-    checkout.assert_not_stored(&selection, &first);
-    // The file is a new test target, so the check of the target list refuses the pass before the
-    // check of the shared build would.
-    let why = target(&first.0, "leaf2")["cache"]["why"].to_string();
-    assert!(why.contains("their test targets changed"), "{}", first.0);
 }

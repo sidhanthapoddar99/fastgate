@@ -316,19 +316,24 @@ const WALK_PHASES: [&str; 11] = [
 
 #[test]
 fn cold_parts_have_no_recipient_for_either_worker_handoff() {
-    let fixture = Fixture::new();
-    let mut project =
-        String::from("[target.group]\nrunner = 'parts'\nparts = ['alpha','beta','gamma']\n");
-    for name in NAMES {
-        project.push_str(&format!(
-            "[target.{name}]\nrunner = 'rust'\nselection = 'opt-in'\npackages = ['{name}']\nlib = true\n"
-        ));
+    // Three projects of one boundary, so its group has a part for each.
+    let sample = Sample::with_config(&[(
+        "boundaries/all.yaml",
+        "language: rust\npaths: [alpha/**, beta/**, gamma/**]\nlint: false\nformat: false\n\
+         typecheck: false\ntest: { unit: { programs: [lib] } }\n",
+    )]);
+    let root = sample.dir.path();
+    for name in PACKAGES {
+        let source = format!("#[test]\nfn ok_{name}() {{}}\n");
+        write_crate(root, name, "[workspace]\n", &source);
+        generate_lockfile(&root.join(name));
     }
-    let root = fixture.sample.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), project).unwrap();
-    commit(root, "one parts target");
+    sample.write(".gitignore", "target\n");
+    commit(root, "one group of three projects");
+    let fixture = Fixture { sample };
     let cold = fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
-    assert_eq!(target(&cold, "group")["parts"].as_array().unwrap().len(), 3);
+    let parts = target(&cold, "all.unit")["parts"].as_array();
+    assert_eq!(parts.unwrap().len(), 3, "{cold}");
     assert!(has_stage(&cold, "coordinator_reuse"));
     let writes: Vec<_> = ["cache_export_metadata", "cache_export_before"]
         .into_iter()

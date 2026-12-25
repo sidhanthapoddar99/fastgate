@@ -12,10 +12,14 @@ fn checkout_fixture() -> tempfile::TempDir {
     tempfile::tempdir_in(root).unwrap()
 }
 
+/// A project with this one-file config, because only that form has `cache-inputs`.
 fn project(config: &str, ignored: &str) -> Fixture {
-    let mut fixture = Fixture::in_repo(checkout_fixture(), "", "default", None);
-    fastgate_workspace::config::migrate::write_test_project(&fixture.project.file, config).unwrap();
-    fs::write(fixture.project.root.join(".gitignore"), ignored).unwrap();
+    let mut fixture = Fixture::in_repo(checkout_fixture(), "", "always", None);
+    let root = &fixture.project.root;
+    fs::remove_dir_all(root.join(".fastgate")).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
+        .unwrap();
+    fs::write(root.join(".gitignore"), ignored).unwrap();
     fixture.project = load(&LoadOptions::files_only(Find::Upward(
         fixture.project.root.clone(),
     )))

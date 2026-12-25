@@ -78,7 +78,7 @@ pub struct ConfigRow {
     pub key: String,
     /// The value as JSON text, with secrets masked.
     pub value: String,
-    /// Where it came from, such as `fastgate.toml:4:1` or `built-in default`.
+    /// Where it came from, such as `.fastgate/fastgate.yaml:4:1` or `built-in default`.
     pub source: String,
     /// How many lower layers it overrides.
     pub overrides: u32,

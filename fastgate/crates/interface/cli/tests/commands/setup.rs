@@ -16,9 +16,11 @@ fn an_agent_is_never_asked_and_gets_its_next_steps() {
     let agent = s.home.path().join("claude");
     write_script(&agent, "#!/bin/sh\n\"$@\"\nexit $?\n");
     let ours = s.kept_command();
-    // The settings that every fixture writes are those of an older fastgate.
+    // Every fixture writes settings, and this home has none.
     let home = s.home.path().join("fastgate");
-    std::fs::remove_file(home.join("fastgate.toml")).expect("the fixture's settings");
+    for settings in ["fastgate.toml", "fastgate.yaml"] {
+        let _ = std::fs::remove_file(home.join(settings));
+    }
     let mut command = std::process::Command::new(&agent);
     command.arg(ours.get_program()).args(["setup", "--welcome"]);
     for (name, value) in ours.get_envs() {

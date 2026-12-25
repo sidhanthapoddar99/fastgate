@@ -19,6 +19,8 @@ pub mod plain;
 pub mod secret;
 pub mod session_environment;
 pub mod spot;
+#[cfg(any(test, feature = "test-project"))]
+pub mod test_project;
 pub mod tree;
 pub mod view;
 

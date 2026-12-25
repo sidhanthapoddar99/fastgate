@@ -44,6 +44,12 @@ fn two_toolchains() -> tempfile::TempDir {
     home
 }
 
+/// The command `name` of the boundary, which runs `script`.
+fn custom(name: &str, script: &str) -> String {
+    let script = script.replace('\'', "''");
+    format!("custom: {{ {name}: {{ type: test, run: [sh, -c, '{script}'], reads: [] }} }}\n")
+}
+
 /// A shell with the toolchains of `rustup` that chose `chosen`.
 fn shell<'a>(rustup: &'a Path, chosen: &'a str) -> [(&'a str, &'a str); 3] {
     [
@@ -80,8 +86,8 @@ fn set_aside(doc: &Value, chose: &str) {
 /// warns of it.
 #[test]
 fn clippy_leaves_the_folder_of_tests_that_another_compiler_builds() {
-    let rust = format!("{RUST}env = {{ RUSTUP_TOOLCHAIN = \"other\" }}\n");
-    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let tests = "test: { unit: { env: { RUSTUP_TOOLCHAIN: other } } }\n";
+    let (sample, rustup) = (workspace(true, tests, &[""]), two_toolchains());
     let env = shell(rustup.path(), "1.100.1");
     for _ in 0..2 {
         assert!(told(&run(&sample, &TESTS, &env)).is_empty());
@@ -100,7 +106,7 @@ fn the_pinned_compiler_wins_over_the_shells() {
         shell(rustup.path(), "1.100.1"),
     );
     let unnamed = shell(rustup.path(), "");
-    let unit = ["run", "unit"];
+    let unit = ["run", "sources.unit"];
     let doc = run(&sample, &unit, &other);
     set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
     let line = "env: { RUSTUP_TOOLCHAIN: \"other\" }";
@@ -150,7 +156,7 @@ fn the_pinned_compiler_wins_over_the_shells() {
         let doc = run(&sample, &unit, &env);
         assert_eq!(doc["targets"][0]["reused"].is_object(), reused, "{doc}");
         set_aside(&doc, "`RUSTC=");
-        assert!(told(&doc)[0].contains("`unit`"), "{doc}");
+        assert!(told(&doc)[0].contains("`sources.unit`"), "{doc}");
     }
 }
 
@@ -159,24 +165,33 @@ fn the_pinned_compiler_wins_over_the_shells() {
 /// is the pinned one there too.
 #[test]
 fn the_pinned_compiler_answers_outside_the_checkout_too() {
-    let command = "[target.outside]\nboundary = \"sources\"\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"cd / && rustc -vV | grep -q '^release: 1.100.1$'\"]\n";
-    let rust = format!("{RUST}{command}");
-    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let asks = "cd / && rustc -vV | grep -q '^release: 1.100.1$'";
+    let tests = format!("{RUST}{}", custom("outside", asks));
+    let (sample, rustup) = (workspace(true, &tests, &[""]), two_toolchains());
     let default = "version = \"12\"\ndefault_toolchain = \"other\"\n[overrides]\n";
     fs::write(rustup.path().join("settings.toml"), default).unwrap();
     for chosen in ["1.100.1", "other"] {
         let env = shell(rustup.path(), chosen);
-        run(&sample, &["run", "outside", "--no-cache"], &env);
+        run(&sample, &["run", "sources.outside", "--no-cache"], &env);
     }
 }
 
-/// A target of `parts` starts no Cargo itself, and its Rust parts do.
+/// A group of tests with code in two workspaces starts no Cargo itself, and its parts do.
 #[test]
 fn a_run_of_parts_names_the_compiler_it_set_aside() {
-    let whole = "[target.whole]\nboundary = \"sources\"\nrunner = \"parts\"\nparts = [\"unit\"]\n";
-    let rust = format!("{RUST}selection = \"opt-in\"\n{whole}");
-    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
-    let doc = run(&sample, &["run", "whole"], &shell(rustup.path(), "other"));
+    let (sample, rustup) = (workspace(true, RUST, &[]), two_toolchains());
+    // A Cargo project of its own is a part of its own.
+    let manifest = "[package]\nname = \"apart\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n";
+    sample.write("apart/Cargo.toml", manifest);
+    sample.write("apart/src/lib.rs", "#[test]\nfn holds() {}\n");
+    common::fixture::lock(&sample.dir.path().join("apart"), "apart");
+    let both = format!(
+        "language: rust\npaths: [leaf/**, apart/**]\nlint: false\nformat: false\n\
+         typecheck: false\n{RUST}"
+    );
+    sample.config(&[("boundaries/sources.yaml", &both)]);
+    let env = shell(rustup.path(), "other");
+    let doc = run(&sample, &["run", "sources.unit"], &env);
     set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
 }
 
@@ -265,12 +280,10 @@ fn the_pinned_compiler_wins_over_a_version_managers_shim() {
 /// like one of the pinned release.
 #[test]
 fn a_run_says_that_its_compiler_is_not_known() {
-    let command = format!(
-        "{}command = [\"cargo\", \"test\", \"--offline\"]\n",
-        RUST.replace("\"rust\"", "\"command\"")
-    );
-    for rust in [RUST, &command] {
-        let (sample, rustup) = (workspace(true, rust, &[""]), two_toolchains());
+    let command =
+        "test: false\ncustom: { unit: { type: test, run: [cargo, test, --offline], reads: [] } }\n";
+    for tests in [RUST, command] {
+        let (sample, rustup) = (workspace(true, tests, &[""]), two_toolchains());
         let log = rustup.path().join("log");
         // Cargo gets an answer from the shim, and fastgate does not.
         let (_shims, search, _) = shims(&failing(&log, "! ps -o comm= -p $PPID | grep -q cargo"));
@@ -284,7 +297,7 @@ fn a_run_says_that_its_compiler_is_not_known() {
         assert!(started_cargo(&log), "{doc}");
         let told = told(&doc);
         assert_eq!(told.len(), 1, "{doc}");
-        for part in ["not known", "`unit`", "pins 1.100.1"] {
+        for part in ["not known", "`sources.unit`", "pins 1.100.1"] {
             assert!(told[0].contains(part), "{part}: {told:?}");
         }
     }
@@ -295,32 +308,35 @@ fn a_run_says_that_its_compiler_is_not_known() {
 /// pinned release, so a wrap that names none says something only in a shell that chose another one.
 #[test]
 fn a_wrap_is_told_by_the_compiler_it_names_or_else_by_the_shells_choice() {
-    let target = |name: &str| RUST.replace("target.unit", &format!("target.{name}"));
-    let rust = format!(
-        "{RUST}wrap = [\"env\", \"OF_A_TEST=1\"]\n{}wrap = [\"env\", \"RUSTUP_TOOLCHAIN=other\"]\n{}",
-        target("named"),
-        target("plain")
-    );
-    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let tests = "test:\n  unit: { wrap: [env, OF_A_TEST=1] }\n  \
+                 named: { wrap: [env, RUSTUP_TOOLCHAIN=other] }\n  plain: {}\n";
+    let (sample, rustup) = (workspace(true, tests, &[""]), two_toolchains());
     for chosen in ["", "other"] {
-        let doc = run(&sample, &["run", "named"], &shell(rustup.path(), chosen));
+        let doc = run(
+            &sample,
+            &["run", "sources.named"],
+            &shell(rustup.path(), chosen),
+        );
         let told = told(&doc);
         assert_eq!(told.len(), 1, "{doc}");
-        for part in ["the `wrap` of `named` names Rust other", "pins 1.100.1"] {
+        for part in [
+            "the `wrap` of `sources.named` names Rust other",
+            "pins 1.100.1",
+        ] {
             assert!(told[0].contains(part), "{part}: {told:?}");
         }
     }
 
-    let unit = ["run", "unit"];
+    let unit = ["run", "sources.unit"];
     let doc = run(&sample, &unit, &shell(rustup.path(), ""));
     assert!(told(&doc).is_empty(), "{doc}");
     let env = shell(rustup.path(), "other");
     let doc = run(&sample, &unit, &env);
-    let not_known = "not known which Rust builds `unit`, because its `wrap`";
+    let not_known = "not known which Rust builds `sources.unit`, because its `wrap`";
     assert_eq!(told(&doc).len(), 1, "{doc}");
     assert!(told(&doc)[0].contains(not_known), "{doc}");
     // The variables do reach the target beside it.
-    let doc = run(&sample, &["run", "unit", "plain"], &env);
+    let doc = run(&sample, &["run", "sources.unit", "sources.plain"], &env);
     let told = told(&doc);
     assert_eq!(told.len(), 2, "{doc}");
     assert!(told[0].contains("ran in place of"), "{doc}");
@@ -331,20 +347,29 @@ fn a_wrap_is_told_by_the_compiler_it_names_or_else_by_the_shells_choice() {
 /// names the release. A shell that names none keeps that.
 #[test]
 fn a_missing_pinned_release_is_left_to_the_toolchain_file() {
-    let command = "[target.named]\nboundary = \"sources\"\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", 'test -z \"$RUSTUP_TOOLCHAIN\"']\n";
-    let rust = format!("{RUST}{command}");
-    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let tests = format!("{RUST}{}", custom("named", "test -z \"$RUSTUP_TOOLCHAIN\""));
+    let (sample, rustup) = (workspace(true, &tests, &[""]), two_toolchains());
     uninstall(rustup.path());
-    run(&sample, &["run", "named"], &shell(rustup.path(), ""));
+    run(
+        &sample,
+        &["run", "sources.named"],
+        &shell(rustup.path(), ""),
+    );
 }
 
 /// A project that tests several releases lets the shell choose, in its own config.
 #[test]
 fn the_shells_compiler_counts_when_the_project_passes_its_variable() {
-    let rust = format!("{RUST}[cache]\npass-env = [\"RUSTUP_TOOLCHAIN\"]\n");
-    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let keeps = "checks: { variables: { keep: [RUSTUP_TOOLCHAIN] } }\n";
+    sample.write(".fastgate/fastgate.yaml", keeps);
+    common::commit(sample.dir.path(), "the shell chooses");
     for (chosen, reused) in [("other", false), ("1.100.1", false), ("other", true)] {
-        let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), chosen));
+        let doc = run(
+            &sample,
+            &["run", "sources.unit"],
+            &shell(rustup.path(), chosen),
+        );
         assert!(told(&doc).is_empty(), "{doc}");
         assert_eq!(
             doc["targets"][0]["reused"].is_object(),
@@ -389,7 +414,7 @@ fn a_missing_pinned_release_stops_the_run_and_is_never_said_to_have_run() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
     uninstall(rustup.path());
     let run = |env: &[(&str, &str)]| {
-        run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], env)
+        run_native_json_in(&sample, sample.dir.path(), &["run", "sources.unit"], env)
     };
     let (rc, doc) = run(&shell(rustup.path(), "other"));
     assert_eq!(rc, 3, "{doc}");
@@ -445,7 +470,7 @@ fn a_pinned_day_counts_like_a_pinned_release() {
             fs::rename(&path, toolchains.join(name)).unwrap();
         }
     }
-    let unit = ["run", "unit"];
+    let unit = ["run", "sources.unit"];
     set_aside(
         &run(&sample, &unit, &shell(rustup.path(), "other")),
         "=other`",
@@ -459,12 +484,7 @@ fn a_pinned_day_counts_like_a_pinned_release() {
 #[test]
 fn a_shell_that_names_another_compiler_costs_one_restart() {
     let (sample, rustup) = (workspace(true, RUST, &[]), two_toolchains());
-    let root = sample.dir.path();
-    fs::remove_dir_all(root.join(".fastgate")).unwrap();
-    fs::remove_file(root.join("fastgate.toml")).unwrap();
     sample.write(".fastgate/fastgate.yaml", "min-version: 0.9.0\n");
-    let sources = "language: rust\npaths: ['**', '!outside/**']\nlint: false\nformat: false\ntypecheck: false\n";
-    sample.write(".fastgate/boundaries/sources.yaml", sources);
     for chosen in ["other", ""] {
         let mut env = shell(rustup.path(), chosen).to_vec();
         env.push(("SHLVL", "2"));
@@ -501,9 +521,9 @@ fn a_pin_costs_an_unchanged_run_one_question() {
         }
         let mut env = shell(rustup.path(), if pinned { "" } else { "1.100.1" }).to_vec();
         env.push(("PATH", search.to_str().unwrap()));
-        run(&sample, &["run", "unit"], &env);
+        run(&sample, &["run", "sources.unit"], &env);
         fs::write(&asked, "").unwrap();
-        let doc = run(&sample, &["run", "unit"], &env);
+        let doc = run(&sample, &["run", "sources.unit"], &env);
         assert!(doc["targets"][0]["reused"].is_object(), "{doc}");
         fs::read_to_string(&asked).unwrap().lines().count()
     });
@@ -514,19 +534,18 @@ fn a_pin_costs_an_unchanged_run_one_question() {
 /// choose another compiler, and the result says so.
 #[test]
 fn a_target_that_builds_with_another_compiler_is_named_although_the_pin_holds() {
-    let rust =
-        format!("{RUST}cwd = \"leaf\"\n[target.all]\nboundary = \"sources\"\nrunner = \"rust\"\n");
-    let (sample, rustup) = (workspace(true, &rust, &[]), two_toolchains());
+    let tests = "test: { unit: { root: leaf }, all: {} }\n";
+    let (sample, rustup) = (workspace(true, tests, &[]), two_toolchains());
     let rustc = rustup.path().join("toolchains/other/bin/rustc");
     let dir = sample.dir.path().join("leaf/.cargo");
     fs::create_dir(&dir).unwrap();
     let text = format!("[build]\nrustc = \"{}\"\n", rustc.display());
     fs::write(dir.join("config.toml"), text).unwrap();
-    let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), ""));
+    let doc = run(&sample, &["run", "sources.unit"], &shell(rustup.path(), ""));
     let told = told(&doc);
     assert_eq!(told.len(), 1, "{doc}");
     assert!(
-        told[0].contains(OTHER) && told[0].contains("`unit`"),
+        told[0].contains(OTHER) && told[0].contains("`sources.unit`"),
         "{doc}"
     );
 }

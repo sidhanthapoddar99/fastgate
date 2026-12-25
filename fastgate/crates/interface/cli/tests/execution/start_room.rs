@@ -9,28 +9,21 @@ use std::time::{Duration, Instant};
 
 const LACK: &str = "below the memory floor of";
 
-/// Targets whose `command` starts only after their step, which ends when the test says so.
-fn project(s: &Sample, targets: &[&str], command: &[&str]) {
-    let step = r#"
-[step.held]
-command = ["sh", "-c", "touch held; until [ -e go ]; do sleep 0.02; done"]
-"#;
-    let target = |name: &&str| {
-        format!(
-            r#"
-[target.{name}]
-runner = "command"
-needs = ["held"]
-command = {command:?}
-timeout = "4s"
-"#
-        )
+/// A recipe that ends when the test says so, see [`held`]. It says nothing of what it makes, so it
+/// runs every time.
+pub(super) const HELD: (&str, &str) = (
+    "recipes/held.yaml",
+    "run: [sh, -c, 'touch held; until [ -e go ]; do sleep 0.02; done']\n",
+);
+
+/// The checks `names` of the boundary `all`, whose `command` starts only after their recipe.
+fn project(s: &Sample, names: &[&str], command: &[&str]) {
+    let check = |name: &&str| {
+        format!("  {name}: {{ type: test, run: {command:?}, recipes: [held], limit: 4s }}\n")
     };
-    let targets: String = targets.iter().map(target).collect();
-    s.write(
-        "fastgate.toml",
-        &common::bounded(&(step.to_owned() + &targets)),
-    );
+    let checks: String = names.iter().map(check).collect();
+    let all = format!("paths: ['**']\ncustom:\n{checks}");
+    s.config(&[HELD, ("boundaries/all.yaml", &all)]);
 }
 
 /// Starts a run of the project, and holds it before its command starts until [`go`] is called.
@@ -38,7 +31,7 @@ timeout = "4s"
 pub(super) fn held(s: &Sample, args: &[&str]) -> (std::process::Child, String) {
     let run = busy::piped(s.command().args(args).envs([FIXED_QUEUE]));
     let mark = s.dir.path().join("held");
-    until("the step runs", || mark.exists());
+    until("the recipe runs", || mark.exists());
     (run, s.running_lease())
 }
 
@@ -69,7 +62,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     assert!(waits.as_str().unwrap().contains(LACK), "{waits}");
     let told = common::stdout(&s.run_env(&["queue"], &[FIXED_QUEUE]));
     assert!(
-        told.contains("slow waits for room to start a command: "),
+        told.contains("all.slow waits for room to start a command: "),
         "{told}"
     );
     // The queue tells a wait of a second. Together with these and the command's own two seconds, this
@@ -81,7 +74,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
     assert_eq!(code(&out), 0, "{doc}");
     common::conforms(&s, &["run"], &doc);
-    let target = common::target(&doc, "slow");
+    let target = common::target(&doc, "all.slow");
     let wait = &target["start_wait"];
     assert!(
         wait["why"].as_str().is_some_and(|why| why.contains(LACK)),
@@ -114,19 +107,23 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     );
     let log = std::fs::read_to_string(doc["log"]["path"].as_str().unwrap()).unwrap();
     let live = log
-        .matches("slow waits for room to start a command: ")
+        .matches("all.slow waits for room to start a command: ")
         .count();
     assert!(
         live >= 2,
         "once by itself and once with the progress: {log}"
     );
-    assert_eq!(log.matches(&format!("slow: {said}")).count(), 1, "{log}");
+    assert_eq!(
+        log.matches(&format!("all.slow: {said}")).count(),
+        1,
+        "{log}"
+    );
 }
 
-/// Targets that run side by side have a worker each. The run waits before it starts one, so no
+/// Checks that run side by side have a worker each. The run waits before it starts one, so no
 /// worker can tell that wait.
 #[test]
-fn a_worker_that_waits_for_room_is_told_at_its_target() {
+fn a_worker_that_waits_for_room_is_told_at_its_check() {
     let s = Sample::new();
     project(&s, &["one", "two"], &["true"]);
     let (run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
@@ -141,11 +138,20 @@ fn a_worker_that_waits_for_room_is_told_at_its_target() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
     assert_eq!(code(&out), 0, "{doc}");
     common::conforms(&s, &["run"], &doc);
-    for name in ["one", "two"] {
+    for name in ["all.one", "all.two"] {
         let wait = &common::target(&doc, name)["start_wait"];
         assert!(wait["waited_ms"].as_u64() >= Some(1_000), "{doc}");
         assert!(wait["why"].as_str().unwrap().contains(LACK), "{doc}");
     }
+}
+
+/// Sets the disk floor of the sample's machine.
+fn set_floor(s: &Sample, floor: &str) {
+    let home = s.home.path().join("fastgate");
+    // The usual settings of a sample, which this file takes the place of.
+    let _ = std::fs::remove_file(home.join("fastgate.toml"));
+    let text = format!("reserve:\n  disk-floor: {floor}\n");
+    std::fs::write(home.join("fastgate.yaml"), text).expect("a floor");
 }
 
 /// A sample whose disks have as many bytes left as this file says, once it exists.
@@ -153,11 +159,7 @@ fn a_worker_that_waits_for_room_is_told_at_its_target() {
 /// it counts for the real disk until the file exists.
 fn on_a_disk() -> (Sample, std::path::PathBuf) {
     let s = Sample::new();
-    std::fs::write(
-        s.home.path().join("fastgate/fastgate.toml"),
-        "[reserve]\ndisk-floor = '3%'\n",
-    )
-    .expect("a floor");
+    set_floor(&s, "3%");
     let left = s.dir.path().join("left");
     (s, left)
 }
@@ -174,7 +176,7 @@ fn a_run_starts_no_command_on_a_full_disk() {
         .env("FG_TEST_DISK_LEFT", &left);
     let run = busy::piped(&mut run);
     let mark = s.dir.path().join("held");
-    until("the step runs", || mark.exists());
+    until("the recipe runs", || mark.exists());
     s.write("left", "1048576");
     // What was read before counts for a second.
     std::thread::sleep(Duration::from_millis(1_100));
@@ -183,7 +185,7 @@ fn a_run_starts_no_command_on_a_full_disk() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
     assert_eq!(code(&out), 3, "{doc}");
     common::conforms(&s, &["run"], &doc);
-    let target = common::target(&doc, "one");
+    let target = common::target(&doc, "all.one");
     assert_eq!(target["status"], "not_run", "{target}");
     assert!(target["start_wait"].is_null(), "it waited: {target}");
     let said = target["diagnostics"].to_string() + &doc["diagnostics"].to_string();
@@ -217,8 +219,11 @@ fn case() {{
     let package = "[package]\nname = 'fills'\nversion = '0.1.0'\nedition = '2024'\n";
     s.write("Cargo.toml", package);
     fixture::lock(s.dir.path(), "fills");
-    let target = "[target.fills]\nrunner = \"rust\"\nlib = true\nparallel = false\n";
-    s.write("fastgate.toml", &common::bounded(target));
+    s.config(&[(
+        "boundaries/fills.yaml",
+        "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+         test: { unit: { programs: [lib], parallel: false } }\n",
+    )]);
     let mut run = s.command();
     run.args(["run", "--json"])
         .envs(fixture::tool_homes())
@@ -229,10 +234,14 @@ fn case() {{
     assert!(left.exists(), "the first case ran: {doc}");
     assert!(!second.exists(), "{doc}");
     assert_eq!(code(&out), 3, "{doc}");
-    let said = common::target(&doc, "fills")["diagnostics"].to_string();
+    let said = common::target(&doc, "fills.unit")["diagnostics"].to_string();
     let said = said + &doc["diagnostics"].to_string();
     assert_eq!(said.matches("\"FG8037\"").count(), 1, "{doc}");
-    assert_eq!(common::target(&doc, "fills")["cases"]["passed"], 1, "{doc}");
+    assert_eq!(
+        common::target(&doc, "fills.unit")["cases"]["passed"],
+        1,
+        "{doc}"
+    );
 }
 
 /// Its workers have yet to claim what they write to, but the run has its threads.
@@ -246,7 +255,7 @@ fn a_run_whose_workers_start_below_the_disk_floor_goes_on() {
         .env("FG_TEST_DISK_LEFT", &left);
     let run = busy::piped(&mut run);
     let mark = s.dir.path().join("held");
-    until("the step runs", || mark.exists());
+    until("the recipe runs", || mark.exists());
     // Below the floor of 3 GiB, and above what a command needs.
     s.write("left", "2147483648");
     go(&s);
@@ -280,11 +289,11 @@ fn a_run_inside_another_starts_no_command_when_a_disk_of_its_own_is_full() {
     let (s, left) = on_a_disk();
     let second = s.home.path().join("second");
     std::fs::create_dir(&second).expect("a second disk");
-    let target = format!(
-        "[target.one]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\n\
-         env = {{ CARGO_TARGET_DIR = {second:?} }}\n"
+    let all = format!(
+        "paths: ['**']\ncustom:\n  one:\n    type: test\n    run: [touch, ran]\n    \
+         env: {{ CARGO_TARGET_DIR: {second:?} }}\n"
     );
-    s.write("fastgate.toml", &common::bounded(&target));
+    s.config(&[("boundaries/all.yaml", &all)]);
     let inner = "printf '1048576 %s' \"$2\" > left; exec \"$1\" run --json";
     let mut outer = s.command();
     outer
@@ -306,9 +315,9 @@ fn a_run_inside_another_starts_no_command_when_a_disk_of_its_own_is_full() {
 #[test]
 fn a_short_run_says_what_it_left_on_a_disk() {
     let (s, left) = on_a_disk();
-    let target = "[target.fills]\nrunner = \"command\"\n\
-                  command = [\"sh\", \"-c\", \"echo 1073741824 > left\"]\n";
-    s.write("fastgate.toml", &common::bounded(target));
+    let fills = "paths: ['**']\ncustom:\n  \
+                 fills: { type: test, run: [sh, -c, echo 1073741824 > left] }\n";
+    s.config(&[("boundaries/all.yaml", fills)]);
     let mut run = s.command();
     run.args(["run", "--json"])
         .envs([FIXED_QUEUE])
@@ -326,11 +335,7 @@ fn a_short_run_says_what_it_left_on_a_disk() {
 #[test]
 fn a_run_goes_on_below_the_disk_floor_and_says_so_once() {
     let s = Sample::new();
-    std::fs::write(
-        s.home.path().join("fastgate/fastgate.toml"),
-        "[reserve]\ndisk-floor = '1KiB'\n",
-    )
-    .expect("a floor");
+    set_floor(&s, "1KiB");
     project(&s, &["one", "two"], &["true"]);
     let (run, lease) = held(&s, &["run", "--json"]);
     // The sample lies in memory, so the run gets the machine's own disk, and a floor that only an
@@ -350,7 +355,7 @@ fn a_run_goes_on_below_the_disk_floor_and_says_so_once() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
     assert_eq!(code(&out), 0, "{doc}");
     common::conforms(&s, &["run"], &doc);
-    for name in ["one", "two"] {
+    for name in ["all.one", "all.two"] {
         assert!(
             common::target(&doc, name).get("start_wait").is_none(),
             "{doc}"

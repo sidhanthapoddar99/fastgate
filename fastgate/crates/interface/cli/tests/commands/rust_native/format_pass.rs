@@ -11,7 +11,10 @@ fn format(sample: &Sample, exit: i32) -> Value {
     let doc = report(sample, &["gate", "--all"], exit);
     let units = doc["rungs"][0]["details"]["units"].as_array();
     let mut units = units.unwrap_or_else(|| panic!("{doc:#}")).iter();
-    units.find(|unit| unit["name"] == "format").unwrap().clone()
+    units
+        .find(|unit| unit["name"] == "app.format")
+        .unwrap()
+        .clone()
 }
 
 /// A green gate, and one that the pass of the first answers.
@@ -67,7 +70,7 @@ fn a_finding_in_the_changed_files_takes_the_pass_of_the_whole_unit() {
     sample.write("src/child.rs", "pub fn child() {}\n// changed\n");
     settled(&sample, "the first gate");
     fs::write(sample.dir.path().join(".git/format-fails"), "").unwrap();
-    let doc = report(&sample, &["lint", "format"], 1);
+    let doc = report(&sample, &["lint", "app.format"], 1);
     assert_eq!(doc["units"][0]["status"], "failed", "{doc:#}");
     let unit = format(&sample, 1);
     assert_eq!(unit["status"], "failed", "{unit:#}");

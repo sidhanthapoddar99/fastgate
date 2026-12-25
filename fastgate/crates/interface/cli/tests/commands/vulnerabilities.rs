@@ -247,10 +247,11 @@ fn a_run_ends_with_one_line_while_a_slow_refresh_goes_on() {
 #[test]
 fn a_machine_that_checks_nothing_says_so_and_never_says_safe() {
     let (sample, osv, address) = project();
-    let global = sample.home.path().join("fastgate/fastgate.toml");
-    let text = std::fs::read_to_string(&global).unwrap_or_default();
-    let off = format!("{text}\n[vulnerabilities]\nenabled = false\n");
-    std::fs::write(global, off).expect("written");
+    let home = sample.home.path().join("fastgate");
+    let off = "reserve: { disk-floor: 0KiB }\nvulnerabilities: { enabled: false }\n";
+    std::fs::write(home.join("fastgate.yaml"), off).expect("the settings");
+    // Settings of an older fastgate beside them only cost a warning.
+    let _ = std::fs::remove_file(home.join("fastgate.toml"));
     let (doc, out) = sample.json(COMMAND);
     assert_eq!(code(&out), 3, "{doc:#}");
     conforms(&sample, COMMAND, &doc);

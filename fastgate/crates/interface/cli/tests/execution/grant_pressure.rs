@@ -12,29 +12,24 @@ pub(super) fn sample() -> Sample {
     sample_beside("true")
 }
 
+/// The boundary of the sample, with `work`, which may use several threads, and `peer`.
+pub(super) fn checks(parallel: bool, peer: &str) -> String {
+    let work = format!("run: [python3, payload.py], limit: 30s, parallel: {parallel}");
+    format!(
+        "\
+paths: ['**']
+custom:
+  work: {{ type: test, {work}, reads: [] }}
+  peer: {{ type: test, run: [sh, -c, '{peer}'], reads: [] }}
+"
+    )
+}
+
 /// The sample whose second target runs `peer` beside the first one.
 fn sample_beside(peer: &str) -> Sample {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&[("boundaries/api.yaml", &checks(false, peer))]);
+    sample.machine("memory=384MiB");
     let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            r#"
-[machine]
-memory = "384MiB"
-
-[target.work]
-runner = "command"
-command = ["python3", "payload.py"]
-timeout = "30s"
-
-[target.peer]
-runner = "command"
-command = ["sh", "-c", "{peer}"]
-"#
-        ),
-    )
-    .unwrap();
     fs::write(
         root.join("quiet-oom.sh"),
         include_str!("../../../../engine/queue/tests/fixtures/quiet_oom.sh"),
@@ -107,7 +102,7 @@ with Path("allocated").open("a") as receipt:
 
 fn warm_sample() -> Sample {
     let sample = sample();
-    let (doc, out) = sample.json(&["run", "work", "peer"]);
+    let (doc, out) = sample.json(&["run", "api.work", "api.peer"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(grants(&sample), [(COLD, "max".into())]);
     sample
@@ -130,7 +125,7 @@ fn measurements(path: &std::path::Path) -> Vec<Measured> {
 }
 
 fn work_history(sample: &Sample) -> PathBuf {
-    workload_history(sample, "run_target_work_")
+    workload_history(sample, "run_target_api.work_")
 }
 
 fn workload_history(sample: &Sample, prefix: &str) -> PathBuf {
@@ -163,7 +158,7 @@ fn command_memory_limit_is_independent_of_matching_width_history() {
     assert_eq!(command_grant(&sample, false, "", 1024), 512 * MIB);
     assert_eq!(command_grant(&sample, true, "", 1024), 512 * MIB);
     assert_eq!(
-        command_grant(&sample, false, "env.CARGO_BUILD_JOBS = '2'", 1024),
+        command_grant(&sample, false, "    env: { CARGO_BUILD_JOBS: '2' }\n", 1024),
         512 * MIB
     );
     assert_eq!(command_grant(&sample, false, "", 640), 512 * MIB);
@@ -180,22 +175,16 @@ echo "$FASTGATE_LEASE_MEMORY" > granted-memory
 printf '%s\n' '<testsuite name="bun"><testcase name="first" time="0.001"/><testcase name="second" time="0.001"/></testsuite>' > "$FASTGATE_JUNIT"
 "#;
     fs::write(sample.dir.path().join("junit-fixture"), script).unwrap();
-    let config = r#"
-[machine]
-memory = "1024MiB"
-[target.work]
-runner = "command"
-parallel = true
-junit = true
-command = ["sh", "-ec", "exec sh junit-fixture"]
-"#;
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
-    let (cold, code) = run_command(&sample, "work");
+    let work = "type: test, run: [sh, -ec, exec sh junit-fixture], reads: [], report: junit";
+    let api = format!("paths: ['**']\ncustom: {{ work: {{ {work}, parallel: true }} }}\n");
+    sample.config(&[("boundaries/api.yaml", &api)]);
+    sample.machine("memory=1024MiB");
+    let (cold, code) = run_command(&sample, "api.work");
     assert_eq!(code, 0, "{cold}");
     assert_eq!(cold["cases"]["passed"], 2, "{cold}");
     assert_eq!(granted_memory(&sample), 512 * MIB);
     seed_peak(&sample);
-    let (warm, code) = run_command(&sample, "work");
+    let (warm, code) = run_command(&sample, "api.work");
     assert_eq!(code, 0, "{warm}");
     assert_eq!(warm["cases"]["passed"], 2, "{warm}");
     assert_eq!(granted_memory(&sample), 512 * MIB);
@@ -217,25 +206,20 @@ fn an_independently_charged_child_keeps_its_parent_bounded_cap() {
     let sample = crate::queue::sample();
     assert_eq!(command_grant(&sample, false, "", 1024), 512 * MIB);
     seed_peak(&sample);
-    let path = sample.dir.path().join("fastgate.toml");
-    let config = crate::common::project_text(&path)
-        .unwrap()
-        .replace("1024MiB", "640MiB");
     let bin = env!("CARGO_BIN_EXE_fastgate");
-    crate::common::write_project(
-        path,
-        format!(
-            r#"{config}
-[target.outer]
-runner = "command"
-parallel = true
-command = ["sh", "-ec", 'exec "$1" run work --json > nested.json', "fixture", {bin:?}]
+    let outer = format!(
+        r#"  outer:
+    type: test
+    run: [sh, -ec, 'exec "$1" run api.work --json > nested.json', fixture, {bin:?}]
+    reads: []
+    parallel: true
 "#
-        ),
-    )
-    .unwrap();
+    );
+    let api = command_checks(false, "") + &outer;
+    sample.config(&[("boundaries/api.yaml", &api)]);
+    sample.machine("memory=640MiB");
     fs::remove_file(sample.dir.path().join("granted-memory")).unwrap();
-    let (outer, code) = run_command(&sample, "outer");
+    let (outer, code) = run_command(&sample, "api.outer");
     let nested: Value =
         serde_json::from_slice(&fs::read(sample.dir.path().join("nested.json")).unwrap()).unwrap();
     assert_eq!(code, 0, "outer {outer}\nnested {nested}");
@@ -253,22 +237,25 @@ fn seed_peak(sample: &Sample) {
     fs::write(path, serde_json::to_vec(&history).unwrap()).unwrap();
 }
 
-fn command_grant(sample: &Sample, parallel: bool, tool_override: &str, cap_mib: u64) -> u64 {
-    let root = sample.dir.path();
-    let config = format!(
-        r#"
-[machine]
-memory = "{cap_mib}MiB"
+/// A boundary with the check `work`, which writes down the memory that it got. `more` are other
+/// options of it.
+fn command_checks(parallel: bool, more: &str) -> String {
+    format!(
+        r#"paths: ['**']
+custom:
+  work:
+    type: test
+    run: [sh, -ec, 'echo "$FASTGATE_LEASE_MEMORY" > granted-memory']
+    reads: []
+    parallel: {parallel}
+{more}"#
+    )
+}
 
-[target.work]
-runner = "command"
-parallel = {parallel}
-command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_MEMORY" > granted-memory']
-{tool_override}
-"#
-    );
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
-    let (doc, code) = run_command(sample, "work");
+fn command_grant(sample: &Sample, parallel: bool, more: &str, cap_mib: u64) -> u64 {
+    sample.config(&[("boundaries/api.yaml", &command_checks(parallel, more))]);
+    sample.machine(&format!("memory={cap_mib}MiB"));
+    let (doc, code) = run_command(sample, "api.work");
     assert_eq!(code, 0, "{doc}");
     granted_memory(sample)
 }
@@ -303,7 +290,7 @@ fn a_warm_job_can_use_more_than_its_earlier_run_in_one_execution() {
     assert_eq!(measurements(&history).len(), 1);
     // Use more than the earlier run while leaving room for the peer, interpreter and tmpfs marker.
     fs::write(sample.dir.path().join("asked"), "272").unwrap();
-    let (doc, out) = sample.json(&["run", "work", "peer"]);
+    let (doc, out) = sample.json(&["run", "api.work", "api.peer"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert!(!sample.dir.path().join("quiet-kill").exists(), "{doc}");
@@ -325,7 +312,7 @@ fn a_job_that_exceeds_its_cold_cap_is_unjudged_without_another_execution() {
     let sample = sample();
     fs::write(sample.dir.path().join("asked"), "420").unwrap();
     // The run may stop the job before its wrapper has seen the kill, so only the report counts.
-    let (doc, out) = sample.json(&["run", "work"]);
+    let (doc, out) = sample.json(&["run", "api.work"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(
         doc["diagnostics"]
@@ -353,7 +340,7 @@ fn a_run_ends_as_soon_as_it_ran_out_of_memory() {
     let sample = sample_beside("touch began; sleep 90; touch ended");
     let root = sample.dir.path();
     fs::write(root.join("asked"), "420").unwrap();
-    let (doc, out) = sample.json(&["run", "work", "peer"]);
+    let (doc, out) = sample.json(&["run", "api.work", "api.peer"]);
     assert_eq!(code(&out), 3, "{doc}");
     let codes = doc["diagnostics"].as_array().expect("diagnostics");
     assert!(codes.iter().any(|item| item["code"] == "FG8024"), "{doc}");

@@ -62,7 +62,7 @@ impl Source {
     }
 }
 
-/// `fastgate.toml:3:7`, `env FASTGATE_TIER`, `flag --tier`, `built-in default`.
+/// `.fastgate/fastgate.yaml:3:7`, `env FASTGATE_LIMIT`, `flag --limit`, `built-in default`.
 impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -134,22 +134,22 @@ mod tests {
     #[test]
     fn display_names_each_kind() {
         let file = Source::File {
-            file: "fastgate.toml".into(),
+            file: ".fastgate/fastgate.yaml".into(),
             line: 3,
             column: 7,
         };
-        assert_eq!(file.to_string(), "fastgate.toml:3:7");
+        assert_eq!(file.to_string(), ".fastgate/fastgate.yaml:3:7");
         assert_eq!(
             Source::Env {
-                var: "FASTGATE_TIER".into()
+                var: "FASTGATE_LIMIT".into()
             }
             .to_string(),
-            "env FASTGATE_TIER"
+            "env FASTGATE_LIMIT"
         );
         assert_eq!(Source::Default.to_string(), "built-in default");
         assert_eq!(
-            file.location("defaults.tier").and_then(|l| l.key),
-            Some("defaults.tier".into())
+            file.location("checks.limit").and_then(|l| l.key),
+            Some("checks.limit".into())
         );
     }
 }

@@ -347,8 +347,9 @@ fn command_schema(command: &Value, path: &str, sample: &Sample) -> Option<jsonsc
 fn init_sample() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    std::fs::remove_file(root.join("fastgate.toml")).expect("fixture has no gate config yet");
-    std::fs::remove_dir_all(root.join(".fastgate")).expect("nor a boundary");
+    // Only one of the two is there.
+    let _ = std::fs::remove_file(root.join("fastgate.toml"));
+    let _ = std::fs::remove_dir_all(root.join(".fastgate"));
     std::fs::write(root.join("pyproject.toml"), "[tool.pytest]\n").expect("manifest");
     std::fs::write(root.join("test_a.py"), "\n").expect("test file");
     sample
@@ -488,12 +489,13 @@ fn version_is_a_document_in_every_spelling() {
 
 #[test]
 fn a_run_with_failures_passes_its_schema() {
-    let s = Sample::new();
-    let path = s.dir.path().join("fails.toml");
-    let text = "[target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n\n\
-                [target.worse]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n";
-    crate::common::write_project(&path, text).expect("write");
-    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
+    let s = Sample::with_config(&[(
+        "boundaries/api.yaml",
+        "paths: ['**']\ncustom:\n  \
+         bad: { type: test, run: [sh, -c, echo broken; exit 4], reads: [] }\n  \
+         worse: { type: test, run: [sh, -c, echo broken; exit 4], reads: [] }\n",
+    )]);
+    let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 1);
     assert!(!doc["failures"].as_array().expect("failures").is_empty());
     check(&validator(&bundled("run.json")), &doc, "run with failures");

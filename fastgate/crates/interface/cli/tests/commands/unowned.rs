@@ -8,11 +8,7 @@ const STRICT: &str = "gate: { without: [lint, typecheck] }\nstrict: [unowned-cod
 
 /// A project with one boundary, and a table from before the word that belongs to none.
 fn project(main: &str) -> Sample {
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    std::fs::remove_file(root.join("fastgate.toml")).expect("the old config");
-    std::fs::remove_dir_all(root.join(".fastgate")).expect("the old folder");
-    std::fs::create_dir_all(root.join(".fastgate/boundaries")).expect("a folder");
+    let sample = Sample::with_config(&[]);
     for (file, text) in [
         (MAIN, main),
         (".fastignore", "/scratch/\n"),
@@ -26,13 +22,19 @@ fn project(main: &str) -> Sample {
     ] {
         sample.write(file, text);
     }
-    commit(root, "the config");
+    commit(sample.dir.path(), "the config");
     sample
 }
 
 fn told(sample: &Sample, args: &[&str]) -> (Value, i32) {
     let mut command = sample.kept_command();
-    document(&command.args(args).arg("--json").output().expect("fastgate starts"))
+    document(
+        &command
+            .args(args)
+            .arg("--json")
+            .output()
+            .expect("fastgate starts"),
+    )
 }
 
 /// The fault of the files that no boundary has, wherever the report holds it.
@@ -62,7 +64,12 @@ fn a_change_with_a_file_that_no_boundary_has_makes_the_gate_red() {
     let sample = project(STRICT);
     sample.write("web/input", "second");
     // Each of these has its place, or none is needed.
-    for file in ["notes.md", "docs/a.txt", "scratch/a.py", ".fastgate/scripts/a.sh"] {
+    for file in [
+        "notes.md",
+        "docs/a.txt",
+        "scratch/a.py",
+        ".fastgate/scripts/a.sh",
+    ] {
         sample.write(file, "second");
     }
     std::fs::remove_file(sample.dir.path().join("old/gone.csv")).expect("a file");
@@ -81,7 +88,14 @@ fn a_change_with_a_file_that_no_boundary_has_makes_the_gate_red() {
     ] {
         assert!(fault.contains(says), "{says}: {fault}");
     }
-    for file in ["gone.csv", "notes.md", "docs/a.txt", "scratch", "scripts", "web/input"] {
+    for file in [
+        "gone.csv",
+        "notes.md",
+        "docs/a.txt",
+        "scratch",
+        "scripts",
+        "web/input",
+    ] {
         assert!(!fault.contains(file), "{file}: {fault}");
     }
     // A run answers for its tests alone.
@@ -96,14 +110,20 @@ fn a_file_from_before_the_change_is_told_by_check_and_by_a_gate_of_all_files() {
     for args in [&["check"][..], &["gate", "--all"]] {
         let (doc, exit) = told(&sample, args);
         let fault = fault(&doc).unwrap_or_else(|| panic!("{args:?}: {doc}"));
-        assert!(exit != 0 && fault.contains("`old/gone.csv`, `old/table.csv`"), "{args:?}: {fault}");
+        assert!(
+            exit != 0 && fault.contains("`old/gone.csv`, `old/table.csv`"),
+            "{args:?}: {fault}"
+        );
     }
     for at in 0..10 {
         sample.write(&format!("old/{at}.csv"), "");
     }
     sample.write("old/table.csv", "second");
     let (doc, _) = told(&sample, &["gate"]);
-    assert!(fault(&doc).is_some_and(|text| text.contains("`old/9.csv`, and 1 more")), "{doc}");
+    assert!(
+        fault(&doc).is_some_and(|text| text.contains("`old/9.csv`, and 1 more")),
+        "{doc}"
+    );
 }
 
 /// A new file is just when a person forgets the boundary, so it counts before Git tracks it. One
@@ -112,7 +132,14 @@ fn a_file_from_before_the_change_is_told_by_check_and_by_a_gate_of_all_files() {
 fn a_new_code_file_counts_like_a_tracked_one() {
     let sample = project(STRICT);
     for file in [".gitignore", "tools/new.py", "scratch/b.py", "made/c.py"] {
-        sample.write(file, if file == ".gitignore" { "made\n" } else { "second" });
+        sample.write(
+            file,
+            if file == ".gitignore" {
+                "made\n"
+            } else {
+                "second"
+            },
+        );
     }
     let only_new = |text: &str| {
         text.contains("tools/new.py") && !text.contains("scratch/") && !text.contains("made/")
@@ -153,7 +180,10 @@ fn the_settings_of_a_test_tool_have_an_owner() {
     for named in [fault(&strict), noted(&quiet)] {
         let named = named.unwrap_or_else(|| panic!("nothing is named: {strict} {quiet}"));
         assert!(named.contains("`tools/conftest.py`"), "{named}");
-        assert!(!named.contains("`conftest.py`") && !named.contains("pytest.ini"), "{named}");
+        assert!(
+            !named.contains("`conftest.py`") && !named.contains("pytest.ini"),
+            "{named}"
+        );
     }
 }
 
@@ -162,8 +192,17 @@ fn the_settings_of_a_test_tool_have_an_owner() {
 #[test]
 fn a_file_that_needs_no_boundary_is_not_named() {
     let sample = project(STRICT);
-    let none = [".gitignore", ".gitattributes", ".editorconfig", "web2/.gitkeep", "LICENSE"];
-    for file in none.into_iter().chain([".mise.toml", "uv.lock", "tools/uv.lock"]) {
+    let none = [
+        ".gitignore",
+        ".gitattributes",
+        ".editorconfig",
+        "web2/.gitkeep",
+        "LICENSE",
+    ];
+    for file in none
+        .into_iter()
+        .chain([".mise.toml", "uv.lock", "tools/uv.lock"])
+    {
         sample.write(file, "");
     }
     for args in [&["check"][..], &["gate", "--all"]] {

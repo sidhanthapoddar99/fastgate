@@ -1,20 +1,10 @@
 //! The code of a block whose commands start a script: what the script imports counts, and data
 //! counts by `reads`, or all of it where the block names none.
 
-use super::{NONE, Project, target};
+use super::{NONE, Project};
 
 const SCRIPT: &str = "import names\nopen('RAN', 'a').write('gen\\n')\n\
                       open('gen.out', 'w').write(names.FIRST)\n";
-
-fn project(language: &str, command: &str, more: &str, files: &[(&str, &str)]) -> Project {
-    let recipe = format!(
-        "[recipe.gen]\nlanguage = '{language}'\nrun = [{command}]\nwrites = ['gen.out']\n{more}\n"
-    );
-    let boundary = format!("paths = ['**']\n{}", target("['gen']"));
-    let mut files = files.to_vec();
-    files.push((".fastgate/boundaries/all.toml", &boundary));
-    Project::new(&recipe, &files)
-}
 
 fn python(more: &str) -> Project {
     let files = [
@@ -24,7 +14,9 @@ fn python(more: &str) -> Project {
         ("data.json", "1\n"),
         ("notes.md", "1\n"),
     ];
-    let project = project("python", "['python3', 'tools/gen.py']", more, &files);
+    let recipe =
+        format!("language: python\nrun: [python3, tools/gen.py]\nwrites: [gen.out]\n{more}\n");
+    let project = Project::new(&[("gen", recipe)], "gen", &files);
     let ran = project.dir.path().join("ran");
     let script = SCRIPT.replace("RAN", ran.to_str().unwrap());
     project.write("tools/gen.py", &script);
@@ -36,7 +28,7 @@ fn a_script_counts_with_all_that_it_imports() {
     if crate::test_process::reran() {
         return;
     }
-    let project = python("reads = ['data.json']");
+    let project = python("reads: [data.json]");
     assert_eq!(project.make(), ["gen"]);
     assert_eq!(project.make(), NONE);
     project.write("tools/names.py", "FIRST = 'two'\n");
@@ -83,6 +75,6 @@ fn a_script_whose_imports_are_computed_counts_all_code_but_for_the_code_that_rea
         project.write("tools/other.py", "OTHER = 2\n");
         project.make()
     };
-    assert_eq!(again("reads = ['data.json']"), ["gen"]);
-    assert_eq!(again("reads = ['tools/names.py']"), NONE);
+    assert_eq!(again("reads: [data.json]"), ["gen"]);
+    assert_eq!(again("reads: [tools/names.py]"), NONE);
 }

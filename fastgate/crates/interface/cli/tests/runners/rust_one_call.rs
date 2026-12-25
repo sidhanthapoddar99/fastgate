@@ -1,8 +1,9 @@
-//! Real Cargo builds the Rust targets of one workspace in one call even when they set their own
-//! features and target kinds, each target still sees its own features and runs only its own tests,
+//! Real Cargo builds the Rust tests of one workspace in one call even when the groups set their own
+//! features and programs, each check still sees its own features and runs only its own tests,
 //! and a pass is reused only by a build made the same way.
 
 use super::rust_group::{SLOW_BUILD, calls, packages, recording, run};
+use super::rust_pool::boundary;
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{Sample, assert_reused, document, target, write};
 use serde_json::Value;
@@ -12,25 +13,12 @@ use std::path::Path;
 /// `alpha` tests its library with its own feature `probe`; `beta` its library and integration
 /// test, with no features; `gamma` its library, binary and integration test with its feature
 /// `fast`.
-const TARGETS: &str = "
-[target.alpha]
-runner = 'rust'
-packages = ['alpha']
-features = ['probe']
-lib = true
-[target.beta]
-runner = 'rust'
-packages = ['beta']
-lib = true
-tests = true
-[target.gamma]
-runner = 'rust'
-packages = ['gamma']
-features = ['fast']
-lib = true
-bins = true
-tests = true
+const GROUPS: &str = "\
+alpha: { packages: [alpha], features: [probe], programs: [lib] }
+beta: { packages: [beta], programs: [lib, tests] }
+gamma: { packages: [gamma], features: [fast], programs: [lib, bins, tests] }
 ";
+const ALL: [&str; 4] = ["rust.alpha", "rust.beta", "rust.gamma", "--no-cache"];
 
 /// `alpha` expects its own `probe` on and `dep`'s `extra` on exactly when `expect-extra` exists.
 const ALPHA: &str = r#"#[test]
@@ -41,14 +29,17 @@ fn features() {
 }
 "#;
 
-/// A committed workspace of three tested crates whose targets each add `extra` to their table.
-/// `beta` turns on `dep`'s `extra`, so `alpha` sees it only when it builds with its group;
-/// `gamma`'s `fast` turns on `dep`'s `more`.
-fn workspace(extra: &str) -> Sample {
+/// Writes the boundary `rust` with these groups of tests.
+fn groups(sample: &Sample, groups: &str) {
+    sample.config(&[("boundaries/rust.yaml", &boundary(groups))]);
+}
+
+/// A committed workspace of three tested crates with a check each. `beta` turns on `dep`'s `extra`,
+/// so `alpha` sees it only when the three build together; `gamma`'s `fast` turns on `dep`'s `more`.
+fn workspace() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    let targets = TARGETS.replace("runner = 'rust'\n", &format!("runner = 'rust'\n{extra}"));
-    write(root, "fastgate.toml", &crate::common::bounded(targets));
+    groups(&sample, GROUPS);
     let crates = [
         (
             "dep",
@@ -109,12 +100,12 @@ fn passed(doc: &Value, name: &str, cases: u64) {
 }
 
 #[test]
-fn targets_with_their_own_features_and_kinds_build_in_one_cargo_call() {
-    let sample = workspace("");
+fn checks_with_their_own_features_and_programs_build_in_one_cargo_call() {
+    let sample = workspace();
     expect_extra(&sample);
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta", "gamma", "--no-cache"], &path);
+    let (doc, exit) = run(&sample, &ALL, &path);
     assert_eq!(exit, 0, "{doc}");
     let calls = calls(tools.path());
     assert_eq!(calls.len(), 1, "{calls:?}");
@@ -123,14 +114,14 @@ fn targets_with_their_own_features_and_kinds_build_in_one_cargo_call() {
         calls[0].ends_with("--features alpha/probe,gamma/fast --lib --bins --tests"),
         "{calls:?}"
     );
-    passed(&doc, "alpha", 1);
-    passed(&doc, "beta", 2);
-    passed(&doc, "gamma", 3);
-    for name in ["alpha", "beta", "gamma"] {
+    passed(&doc, "rust.alpha", 1);
+    passed(&doc, "rust.beta", 2);
+    passed(&doc, "rust.gamma", 3);
+    for name in &ALL[..3] {
         assert_eq!(target(&doc, name)["rust_build"], "group", "{doc}");
     }
-    // The one target that ran Cargo counts the build; the run's build time includes it.
-    let built: Vec<u64> = ["alpha", "beta", "gamma"]
+    // The one check that ran Cargo counts the build; the run's build time includes it.
+    let built: Vec<u64> = ALL[..3]
         .iter()
         .filter_map(|name| target(&doc, name)["phases"]["build_ms"].as_u64())
         .filter(|ms| *ms > 0)
@@ -143,8 +134,8 @@ fn targets_with_their_own_features_and_kinds_build_in_one_cargo_call() {
 }
 
 #[test]
-fn kinds_that_would_give_a_member_a_test_it_does_not_run_stay_apart() {
-    let sample = workspace("");
+fn programs_that_would_give_a_member_a_test_it_does_not_run_stay_apart() {
+    let sample = workspace();
     let root = sample.dir.path();
     // An integration test alpha does not run.
     write(
@@ -155,7 +146,7 @@ fn kinds_that_would_give_a_member_a_test_it_does_not_run_stay_apart() {
     commit(root);
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta", "gamma", "--no-cache"], &path);
+    let (doc, exit) = run(&sample, &ALL, &path);
     assert_eq!(exit, 0, "{doc}");
     let calls = calls(tools.path());
     let alpha: Vec<&String> = calls
@@ -166,18 +157,18 @@ fn kinds_that_would_give_a_member_a_test_it_does_not_run_stay_apart() {
     assert_eq!(packages(alpha[0]), ["alpha"], "{calls:?}");
     assert!(
         alpha[0].ends_with("--features alpha/probe --lib"),
-        "alpha's own kinds alone: {calls:?}"
+        "alpha's own programs alone: {calls:?}"
     );
-    passed(&doc, "alpha", 1);
-    passed(&doc, "beta", 2);
-    passed(&doc, "gamma", 3);
+    passed(&doc, "rust.alpha", 1);
+    passed(&doc, "rust.beta", 2);
+    passed(&doc, "rust.gamma", 3);
 }
 
 /// `gamma` is not selected and does not compile. `beta` turns on `dep`'s `extra` in the group, so
 /// `alpha` tells whether it was built alone, as the report says.
 #[test]
 fn a_broken_member_leaves_the_others_green_through_their_own_builds() {
-    let sample = workspace("");
+    let sample = workspace();
     let root = sample.dir.path();
     fs::write(root.join("gamma/src/lib.rs"), "invalid Rust code").expect("break");
     fs::write(root.join("alpha/build.rs"), SLOW_BUILD).expect("hold alpha back");
@@ -189,7 +180,7 @@ fn a_broken_member_leaves_the_others_green_through_their_own_builds() {
     commit(root);
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta", "--no-cache"], &path);
+    let (doc, exit) = run(&sample, &["rust.alpha", "rust.beta", "--no-cache"], &path);
     assert_eq!(exit, 0, "{doc}");
     let calls = calls(tools.path());
     assert_eq!(packages(&calls[0]), ["alpha", "beta", "gamma"], "{calls:?}");
@@ -205,14 +196,14 @@ fn a_broken_member_leaves_the_others_green_through_their_own_builds() {
         .collect();
     assert_eq!(alone.len(), 1, "alpha built alone: {calls:?}");
     assert!(alone[0].contains("--features probe"), "{calls:?}");
-    passed(&doc, "alpha", 1);
-    assert_eq!(target(&doc, "alpha")["rust_build"], "alone", "{doc}");
-    passed(&doc, "beta", 2);
+    passed(&doc, "rust.alpha", 1);
+    assert_eq!(target(&doc, "rust.alpha")["rust_build"], "alone", "{doc}");
+    passed(&doc, "rust.beta", 2);
     // The group's build may have reached `beta` before it stopped.
     let built_alone = calls[1..].iter().any(|call| packages(call) == ["beta"]);
     let expected = if built_alone { "alone" } else { "group" };
     assert_eq!(
-        target(&doc, "beta")["rust_build"],
+        target(&doc, "rust.beta")["rust_build"],
         expected,
         "{calls:?}\n{doc}"
     );
@@ -222,22 +213,16 @@ fn a_broken_member_leaves_the_others_green_through_their_own_builds() {
 /// `alpha`'s `probe` on, and `alpha-plain` would pass on a feature it never asked for; so `alpha`
 /// builds alone and `alpha-plain` fails as its own build does.
 #[test]
-fn a_target_without_features_never_runs_on_another_targets_features_of_its_package() {
-    let sample = workspace("");
+fn a_check_without_features_never_runs_on_anothers_features_of_its_package() {
+    let sample = workspace();
     let root = sample.dir.path();
-    let config = crate::common::project_text(root.join("fastgate.toml")).expect("config");
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            "{config}[target.alpha-plain]\nrunner = 'rust'\npackages = ['alpha']\nlib = true\n"
-        ),
-    )
-    .expect("a plain target of alpha");
+    let plain = "alpha-plain: { packages: [alpha], programs: [lib] }";
+    groups(&sample, &format!("{GROUPS}{plain}"));
     commit(root);
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
-    let targets = ["alpha", "alpha-plain", "beta", "gamma", "--no-cache"];
-    let (doc, exit) = run(&sample, &targets, &path);
+    let words = [&["rust.alpha-plain"], &ALL[..]].concat();
+    let (doc, exit) = run(&sample, &words, &path);
     assert_eq!(exit, 1, "{doc}");
     let calls = calls(tools.path());
     assert!(
@@ -250,28 +235,35 @@ fn a_target_without_features_never_runs_on_another_targets_features_of_its_packa
         .collect();
     assert_eq!(group.len(), 1, "{calls:?}");
     assert!(group[0].contains("--features gamma/fast"), "{calls:?}");
-    passed(&doc, "alpha", 1);
-    assert_eq!(target(&doc, "alpha")["rust_build"], "alone", "{doc}");
-    assert_eq!(target(&doc, "alpha-plain")["status"], "failed", "{doc}");
-    assert_eq!(target(&doc, "alpha-plain")["rust_build"], "group", "{doc}");
-    passed(&doc, "beta", 2);
-    passed(&doc, "gamma", 3);
+    passed(&doc, "rust.alpha", 1);
+    assert_eq!(target(&doc, "rust.alpha")["rust_build"], "alone", "{doc}");
+    assert_eq!(
+        target(&doc, "rust.alpha-plain")["status"],
+        "failed",
+        "{doc}"
+    );
+    assert_eq!(
+        target(&doc, "rust.alpha-plain")["rust_build"],
+        "group",
+        "{doc}"
+    );
+    passed(&doc, "rust.beta", 2);
+    passed(&doc, "rust.gamma", 3);
 }
 
 /// `b`'s feature `bx` turns on `a`'s `y`, which does not compile. The group's call carries `bx`
 /// even when only `a` and `c` are selected, so `a` must not fail for it: it builds alone and
 /// passes.
 #[test]
-fn a_package_that_breaks_only_with_another_targets_feature_builds_alone() {
+fn a_package_that_breaks_only_with_another_checks_feature_builds_alone() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.a]\nrunner = 'rust'\npackages = ['a']\nlib = true\n\
-         [target.b]\nrunner = 'rust'\npackages = ['b']\nfeatures = ['bx']\nlib = true\n\
-         [target.c]\nrunner = 'rust'\npackages = ['c']\nlib = true\n",
-    )
-    .expect("config");
+    groups(
+        &sample,
+        "a: { packages: [a], programs: [lib] }\n\
+         b: { packages: [b], features: [bx], programs: [lib] }\n\
+         c: { packages: [c], programs: [lib] }",
+    );
     write_workspace(
         root,
         &[
@@ -292,7 +284,7 @@ fn a_package_that_breaks_only_with_another_targets_feature_builds_alone() {
     lock_and_commit(root);
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
-    let (doc, exit) = run(&sample, &["a", "c", "--no-cache"], &path);
+    let (doc, exit) = run(&sample, &["rust.a", "rust.c", "--no-cache"], &path);
     assert_eq!(exit, 0, "{doc}");
     let calls = calls(tools.path());
     assert_eq!(packages(&calls[0]), ["a", "b", "c"], "{calls:?}");
@@ -302,18 +294,18 @@ fn a_package_that_breaks_only_with_another_targets_feature_builds_alone() {
         .filter(|call| packages(call) == ["a"])
         .collect();
     assert_eq!(alone.len(), 1, "a built alone: {calls:?}");
-    passed(&doc, "a", 1);
-    assert_eq!(target(&doc, "a")["rust_build"], "alone", "{doc}");
-    passed(&doc, "c", 1);
+    passed(&doc, "rust.a", 1);
+    assert_eq!(target(&doc, "rust.a")["rust_build"], "alone", "{doc}");
+    passed(&doc, "rust.c", 1);
 }
 
-/// Runs `fastgate run` with `targets` in `sample`, so a reused pass sees the same environment in
+/// Runs `fastgate run` with `checks` in `sample`, so a reused pass sees the same environment in
 /// every run.
-fn run_shared(sample: &Sample, targets: &[&str]) -> Value {
+fn run_shared(sample: &Sample, checks: &[&str]) -> Value {
     let out = sample
         .kept_command()
         .arg("run")
-        .args(targets)
+        .args(checks)
         .args(["--json", "--no-fail-fast"])
         .output()
         .expect("run");
@@ -322,31 +314,24 @@ fn run_shared(sample: &Sample, targets: &[&str]) -> Value {
     doc
 }
 
-/// Runs `targets` once, which builds them and stores the passes a later run can match, then waits
+/// Runs `checks` once, which builds them and stores the passes a later run can match, then waits
 /// so the next run's look at the inputs comes well after this run's.
-fn warm(sample: &Sample, targets: &[&str]) -> Value {
-    let doc = run_shared(sample, targets);
+fn warm(sample: &Sample, checks: &[&str]) -> Value {
+    let doc = run_shared(sample, checks);
     std::thread::sleep(std::time::Duration::from_secs(2));
     doc
 }
 
-/// `solo` tests `dep` in its own output folder, so it never builds with `alpha`'s group. Every
+/// `solo` tests `dep` in its own output folder, so it never builds with the other checks. Every
 /// run below selects it, so every run has the same shape and the same environment, and only the
 /// build `alpha` gets can tell its passes apart.
-const SOLO: &str =
-    "[target.solo]\nrunner = 'rust'\npackages = ['dep']\ntarget-dir = 'target-solo'\n";
+const SOLO: &str = "solo: { packages: [dep], target-dir: target-solo }";
 
-/// The workspace with every target declaring its inputs, so passes are kept and reused, and with
-/// `solo`. `alpha` beside `solo` always builds alone, also where the folder holds its group's build.
+/// The workspace with `solo` beside its other checks.
 fn cached() -> Sample {
-    let sample = workspace("cache-inputs = 'declared'\n");
+    let sample = workspace();
     let root = sample.dir.path();
-    let config = crate::common::project_text(root.join("fastgate.toml")).expect("config");
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!("[rust]\none-target = 'alone'\n{config}{SOLO}cache-inputs = 'declared'\n"),
-    )
-    .expect("solo");
+    groups(&sample, &format!("{GROUPS}{SOLO}"));
     let dep = fs::read_to_string(root.join("dep/src/lib.rs")).expect("dep");
     fs::write(
         root.join("dep/src/lib.rs"),
@@ -358,30 +343,25 @@ fn cached() -> Sample {
     sample
 }
 
-/// `alpha` alone has `dep`'s `extra` off, and its group's call turns it on. Neither build's pass is
-/// ever reused by the other one.
+/// `alpha` alone has `dep`'s `extra` off, and the call for all three turns it on, so the pass of the
+/// first build says nothing of the second one.
 #[test]
 fn a_pass_is_never_reused_by_a_build_made_another_way() {
     let sample = cached();
-    let (alone, group) = (&["alpha", "solo"][..], &["alpha", "beta", "solo"][..]);
-    for (own, build, other, others) in [
-        (alone, "alone", group, "group"),
-        (group, "group", alone, "alone"),
-    ] {
-        if build == "group" {
-            expect_extra(&sample);
-            commit(sample.dir.path());
-        }
-        let first = warm(&sample, own);
-        passed(&first, "alpha", 1);
-        assert_eq!(target(&first, "alpha")["rust_build"], build, "{first}");
-        assert_reused(&run_shared(&sample, own), &["alpha"]);
-        let next = run_shared(&sample, other);
-        // `solo` reuses its pass, so the environment is the same and only `alpha`'s build differs.
-        assert_reused(&next, &["solo"]);
-        let alpha = target(&next, "alpha");
-        assert_eq!(alpha["cache"]["state"], "fresh", "{others}: {next}");
-        assert_eq!(alpha["status"], "failed", "{next}");
-        assert_eq!(alpha["rust_build"], others, "{next}");
-    }
+    let alone = ["rust.alpha", "rust.solo"];
+    let first = warm(&sample, &alone);
+    passed(&first, "rust.alpha", 1);
+    assert_eq!(
+        target(&first, "rust.alpha")["rust_build"],
+        "alone",
+        "{first}"
+    );
+    assert_reused(&run_shared(&sample, &alone), &["rust.alpha"]);
+    let next = run_shared(&sample, &["rust.alpha", "rust.beta", "rust.solo"]);
+    // `solo` reuses its pass, so the environment is the same and only `alpha`'s build differs.
+    assert_reused(&next, &["rust.solo"]);
+    let alpha = target(&next, "rust.alpha");
+    assert_eq!(alpha["cache"]["state"], "fresh", "{next}");
+    assert_eq!(alpha["status"], "failed", "{next}");
+    assert_eq!(alpha["rust_build"], "group", "{next}");
 }

@@ -33,7 +33,7 @@ fn fresh() -> Sample {
 
 /// Takes away the config that every fixture starts with.
 fn without_config(sample: &Sample) {
-    fs::remove_file(sample.dir.path().join(OLD)).unwrap();
+    let _ = fs::remove_file(sample.dir.path().join(OLD));
     let _ = fs::remove_dir_all(sample.dir.path().join(".fastgate"));
 }
 

@@ -1,5 +1,5 @@
-//! The project a run belongs to: its ID, which the queue takes turns by. A git repository with no
-//! fastgate.toml is a project too.
+//! The project a run belongs to: its ID, which the queue takes turns by. A git repository
+//! without a config is a project too.
 
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
@@ -90,7 +90,7 @@ impl Checkout {
     }
 }
 
-/// Whether loading failed only because no fastgate.toml was found.
+/// Whether loading failed only because the folder has no config.
 fn no_config(faults: &[Diagnostic]) -> bool {
     !faults.is_empty()
         && faults
@@ -98,7 +98,7 @@ fn no_config(faults: &[Diagnostic]) -> bool {
             .all(|d| d.code.id == config_code::NOT_FOUND.id)
 }
 
-/// A git repository with no fastgate.toml: the queue serves any command, so its project is the
+/// A git repository without a config: the queue serves any command, so its project is the
 /// repository, named by its git common folder.
 fn bare(cwd: &std::path::Path) -> Result<Project, Failure> {
     let repo = fastgate_workspace::git::Repo::open(cwd)?;

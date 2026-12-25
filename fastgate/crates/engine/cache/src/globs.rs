@@ -162,7 +162,7 @@ pub(crate) mod tests {
     pub(crate) fn globs(globs: &[&str]) -> Vec<Pattern> {
         globs
             .iter()
-            .map(|glob| Pattern::in_file((*glob).to_owned(), std::path::Path::new("fastgate.toml")))
+            .map(|glob| Pattern::in_file((*glob).to_owned(), std::path::Path::new("api.yaml")))
             .collect()
     }
 }

@@ -2,28 +2,19 @@
 
 use crate::common;
 use crate::common::{Sample, code, commit, git, git_command, stdout, write};
+use fastgate_workspace::config::test_project;
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-const TARGETS: &str = r#"[target.consumer]
-runner = "command"
-command = ["sh", "-c", "cat value > proof"]
-selection = "affected"
-[target.other]
-runner = "command"
-command = ["touch", "other-proof"]
-[target.manual]
-runner = "command"
-command = ["false"]
-selection = "opt-in"
-[target.lint]
-rung = "lint"
-runner = "command"
-command = ["true"]
-reads = ["*.py"]
-"#;
+/// One boundary of the whole project, with a check for each way to be selected. More options of
+/// `main.consumer`, the last one, can stand behind it.
+const CHECKS: &str = "paths: ['**']\ncustom:\n  \
+    style: { type: lint, run: ['true'], reads: ['*.py'] }\n  \
+    other: { type: test, run: [touch, other-proof] }\n  \
+    manual: { type: test, run: ['false'], when: asked }\n  \
+    consumer:\n    type: test\n    run: [sh, -c, cat value > proof]\n    when: change\n";
 
 fn require_targets(plan: &Value, path: &str, names: &[&str]) {
     let targets = plan["targets"].as_array().expect("planned targets");
@@ -49,48 +40,44 @@ fn retarget(path: &Path, to: &str) {
     symlink(to, path).unwrap();
 }
 
+/// A recipe is a link to one of two files, and only one of them has a value for `FROM`.
 #[test]
-fn a_retarget_collapsing_two_fixed_includes_selects_both_automatic_targets() {
-    let sample = Sample::new();
+fn a_retargeted_config_file_selects_both_automatic_checks() {
+    let file = ".fastgate/recipes/place.yaml";
+    let checks = format!("{CHECKS}    recipes: [place]\n");
+    let sample = Sample::with_config(&[("boundaries/main.yaml", &checks)]);
     let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            "[project]\ninclude = [\"a.toml\", \"z.toml\"]\n{}\n\
-             [step.place]\ncommand = [\"sh\", \"-c\", \"cp ${{FROM:-plain}} value\"]\n\
-             [[rule]]\npaths = [\"z.toml\"]\nignore = true\n",
-            TARGETS.replace(
-                "cat value > proof\"]",
-                "cat value > proof\"]\nneeds = [\"place\"]"
-            )
-        ),
-    )
-    .unwrap();
-    fs::write(root.join(".gitignore"), "/value\n").unwrap();
-    fs::write(root.join("plain"), "no override").unwrap();
-    fs::write(root.join("special"), "override").unwrap();
-    fs::write(root.join("a.toml"), "# empty include\n").unwrap();
-    let step = "[step.place]\nenv = { FROM = \"special\" }\n";
-    write(root, "b.toml", step);
-    let link = root.join("z.toml");
-    symlink("b.toml", &link).unwrap();
-    commit(root, "two fixed includes");
+    let place = "run: [sh, -c, 'cp ${{FROM:-plain}} value']\nreads: [plain, special]\n\
+                 writes: [value]\n";
+    write(root, ".gitignore", "/value\n");
+    write(root, "plain", "no override");
+    write(root, "special", "override");
+    write(root, "a.yaml", place);
+    write(
+        root,
+        "b.yaml",
+        &format!("{place}env: {{ FROM: special }}\n"),
+    );
+    let link = root.join(file);
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    symlink("../../b.yaml", &link).unwrap();
+    commit(root, "a recipe behind a link");
 
-    let (run, out) = sample.json(&["run", "consumer"]);
+    let (run, out) = sample.json(&["run", "main.consumer"]);
     assert_eq!(code(&out), 0, "{run}");
     let old_proof = root.join("proof");
     assert_eq!(fs::read_to_string(&old_proof).unwrap(), "override");
     fs::remove_file(old_proof).unwrap();
 
-    retarget(&link, "a.toml");
+    retarget(&link, "../../a.yaml");
     let (plan, out) = sample.json(&["plan", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{plan}");
-    require_targets(&plan, "z.toml", &["consumer", "other"]);
+    require_targets(&plan, file, &["main.consumer", "main.other"]);
     let text = sample.run(&["plan", "--changed", "HEAD"]);
-    assert!(stdout(&text).contains("z.toml: a tracked symlink changed"));
+    assert!(stdout(&text).contains(&format!("{file}: a tracked symlink changed")));
     let (lint, out) = sample.json(&["plan", "--changed", "HEAD", "--rung", "lint"]);
     assert_eq!(code(&out), 0, "{lint}");
-    require_targets(&lint, "z.toml", &["lint"]);
+    require_targets(&lint, file, &["main.style"]);
     let (run, out) = sample.json(&["run", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{run}");
     assert_eq!(
@@ -102,21 +89,13 @@ fn a_retarget_collapsing_two_fixed_includes_selects_both_automatic_targets() {
 
 #[test]
 fn retargeting_an_in_tree_working_directory_selects_its_consumer() {
-    let sample = Sample::new();
+    let checks = "paths: ['**']\ncustom:\n  consumer:\n    type: test\n    root: pivot\n    \
+                  run: [sh, -c, cat value > ../proof]\n    when: change\n";
+    let sample = Sample::with_config(&[
+        ("boundaries/main.yaml", checks),
+        (".fastignore", "/pivot\n"),
+    ]);
     let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        r#"[target.consumer]
-runner = "command"
-command = ["sh", "-c", "cat value > ../proof"]
-selection = "affected"
-cwd = "pivot"
-[[rule]]
-paths = ["pivot"]
-ignore = true
-"#,
-    )
-    .unwrap();
     for name in ["old", "new"] {
         fs::create_dir(root.join(name)).unwrap();
         fs::write(root.join(name).join("value"), name).unwrap();
@@ -131,7 +110,7 @@ ignore = true
     retarget(&pivot, "new");
     let (plan, out) = sample.json(&["plan", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{plan}");
-    require_targets(&plan, "pivot", &["consumer"]);
+    require_targets(&plan, "pivot", &["main.consumer"]);
     let (run, out) = sample.json(&["run", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{run}");
     assert_eq!(fs::read_to_string(root.join("proof")).unwrap(), "new");
@@ -142,70 +121,57 @@ fn adding_retyping_and_removing_a_link_outside_the_project_widen_selection() {
     let sample = Sample::new();
     let root = sample.dir.path();
     let project = root.join("project");
-    fs::create_dir(&project).unwrap();
-    crate::common::write_project(
-        project.join("fastgate.toml"),
-        "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"affected\"\n",
-    )
-    .unwrap();
+    let checks = "paths: ['**']\ncustom:\n  t: { type: test, run: ['true'], when: change }\n";
+    test_project::write(&project, &[("boundaries/main.yaml", checks)]);
     git(root, &["add", "project"]);
     git(root, &["commit", "-qm", "nested project"]);
     let path = "pivot\n";
     let link = root.join(path);
-    symlink("fastgate.toml", &link).unwrap();
+    symlink("absent", &link).unwrap();
     git(root, &["add", "--", path]);
     fs::remove_file(&link).unwrap();
     let plan = |base| {
         let out = sample.run_in(&project, &["plan", "--changed", base, "--json"], &[]);
         let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(code(&out), 0, "{plan}");
-        require_targets(&plan, path, &["t"]);
+        require_targets(&plan, path, &["main.t"]);
     };
     plan("HEAD");
-    symlink("fastgate.toml", &link).unwrap();
+    symlink("absent", &link).unwrap();
     git(root, &["commit", "-qm", "add link"]);
     fs::remove_file(&link).unwrap();
     // Git can treat an ordinary file containing the old link text as an unchanged link.
     git(root, &["config", "core.symlinks", "false"]);
-    fs::write(&link, "fastgate.toml").unwrap();
+    fs::write(&link, "absent").unwrap();
     plan("HEAD");
     fs::remove_file(&link).unwrap();
     git(root, &["commit", "-qam", "remove link"]);
     plan("HEAD~1");
 }
 
-const HIDDEN: &str = r#"[boundary.input]
-paths = ["a 'hidden' file"]
-[boundary.unrelated]
-paths = ["other/**"]
-[target.consumer]
-boundary = "input"
-runner = "command"
-command = ["grep", "-qx", "good", "a 'hidden' file"]
-selection = "affected"
-[target.other]
-boundary = "unrelated"
-runner = "command"
-command = ["true"]
-[target.manual]
-boundary = "unrelated"
-runner = "command"
-command = ["false"]
-selection = "opt-in"
+const HIDDEN: &str = r#"
+paths: ["a 'hidden' file"]
+custom:
+  consumer: { type: test, run: [grep, -qx, good, "a 'hidden' file"], when: change }
 "#;
+const UNRELATED: &str = "paths: [other/**]\ncustom:\n  \
+    other: { type: test, run: ['true'] }\n  \
+    manual: { type: test, run: ['false'], when: asked }\n";
 
 /// Git's diff cannot see an edit behind an assume-unchanged or skip-worktree flag, as in a sparse
 /// checkout. A changed-only run warns, names the flag and how to clear it, and selects every
 /// automatic target: also an affected-only one that owns the hidden file, never an opt-in one.
 #[test]
 fn hidden_index_flags_warn_and_select_every_automatic_target() {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&[
+        ("boundaries/input.yaml", HIDDEN),
+        ("boundaries/unrelated.yaml", UNRELATED),
+    ]);
     let root = sample.dir.path();
     let path = "a 'hidden' file";
     let hidden = root.join(path);
-    crate::common::write_test_project(root.join("fastgate.toml"), HIDDEN).unwrap();
     fs::write(&hidden, "good\n").unwrap();
-    git(root, &["add", "--", "fastgate.toml", ".fastgate", path]);
+    git(root, &["add", "--", ".fastgate", path]);
     git(root, &["commit", "-qm", "tracked file"]);
     let warned = |doc: &Value, flags: &[&str]| {
         let clear = flags
@@ -241,13 +207,17 @@ fn hidden_index_flags_warn_and_select_every_automatic_target() {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["consumer", "other"], "{plan}");
+        assert_eq!(names, ["input.consumer", "unrelated.other"], "{plan}");
         for target in targets {
             assert_eq!(target["reasons"][0]["kind"], "hidden-index-entry", "{plan}");
             assert_eq!(target["reasons"][0]["path"], path, "{plan}");
         }
         let (run, out) = sample.json(&["run", "--changed", "HEAD"]);
-        assert_eq!(code(&out), 1, "the hidden edit breaks `consumer`: {run}");
+        assert_eq!(
+            code(&out),
+            1,
+            "the hidden edit breaks `input.consumer`: {run}"
+        );
         warned(&run, flags);
         for flag in flags {
             git(root, &["update-index", &format!("--no-{flag}"), "--", path]);
@@ -267,15 +237,12 @@ fn hidden_index_flags_warn_and_select_every_automatic_target() {
 
 #[test]
 fn changed_plan_and_run_refuse_unmerged_paths_even_when_the_link_is_absent() {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&[
+        ("boundaries/main.yaml", CHECKS),
+        (".fastignore", "/pivot\n/other.txt\n"),
+    ]);
     let root = sample.dir.path();
-    let config = root.join("fastgate.toml");
-    crate::common::write_project(
-        &config,
-        format!("{TARGETS}\n[[rule]]\npaths = [\"pivot\", \"other.txt\"]\nignore = true\n"),
-    )
-    .unwrap();
-    git(root, &["add", "fastgate.toml", ".fastgate"]);
+    git(root, &["add", ".fastgate", ".fastignore"]);
     git(
         root,
         &["commit", "-qm", "ignore both conflict paths for selection"],

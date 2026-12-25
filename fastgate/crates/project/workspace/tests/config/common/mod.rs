@@ -5,11 +5,10 @@
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::migrate::convert_test_project;
 use fastgate_workspace::config::{
-    Find, FlagValue, LoadOptions, Loaded, RunKind, Source, TestProfile, load,
+    Find, FlagValue, LoadOptions, Loaded, RunKind, TestProfile, load,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
 pub(super) const TARGET: &str = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
@@ -114,26 +113,6 @@ impl Setup {
     ) -> Result<Loaded, Vec<Diagnostic>> {
         load(&self.options(env, flags))
     }
-}
-
-pub(super) fn budget_source(l: &Loaded) -> String {
-    l.tree
-        .at(&["test", "budget"])
-        .map_or_else(|| Source::Default.to_string(), |n| n.source.to_string())
-}
-
-/// Loads and checks the budget in force and where it came from.
-pub(super) fn assert_budget(
-    s: &Setup,
-    env: &[(&str, &str)],
-    flags: &[(&str, &str)],
-    secs: u64,
-    source: &str,
-) {
-    let l = s.load(env, flags).expect("loads");
-    assert_eq!(l.config.budget, Duration::from_secs(secs), "from {source}");
-    let got = budget_source(&l);
-    assert!(got.ends_with(source), "{got} is not {source}");
 }
 
 /// The test profile of the Rust target `target`.

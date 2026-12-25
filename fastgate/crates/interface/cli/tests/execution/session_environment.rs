@@ -1,6 +1,7 @@
 mod git_local;
 #[cfg(unix)]
 mod hidden_path;
+mod noise;
 mod overrides;
 mod reuse;
 mod starter;
@@ -10,24 +11,31 @@ use crate::common::{LIGHT_JOBS, Sample, code, stdout};
 
 #[test]
 fn stripped_names_are_absent_in_prepare_and_run() {
-    let sample = fixture(
-        r#"[cache]
-strip-session-env = ["PROJECT_SESSION"]
-[step.verify]
-command = ["/bin/sh", "-c", 'test -z "${HC_TERMINAL_ID+x}${PROJECT_SESSION+x}" && test "$INVOCATION_ID" = step']
-env = { INVOCATION_ID = "step" }
-inputs = ["input.txt"]
-[boundary.lane-t]
-paths = ["input.txt"]
-[target.t]
-runner = "command"
-needs = ["verify"]
-cache-inputs = "declared"
-boundary = 'lane-t'
-command = ["/bin/sh", "-c", 'test "$HC_TERMINAL_ID" = explicit && test "$INVOCATION_ID" = target && test -z "${OSC7577_TOKEN+x}${__MISE_SESSION+x}${PROJECT_SESSION+x}"']
-env = { HC_TERMINAL_ID = "explicit", INVOCATION_ID = "target" }
+    let sample = fixture(&[
+        (
+            "fastgate.yaml",
+            "checks: { variables: { remove: [PROJECT_SESSION] } }\n",
+        ),
+        (
+            "recipes/verify.yaml",
+            r#"run: [/bin/sh, -c, 'test -z "${{HC_TERMINAL_ID+x}}${{PROJECT_SESSION+x}}" && test "$INVOCATION_ID" = recipe']
+env: { INVOCATION_ID: recipe }
+reads: [input.txt]
 "#,
-    );
+        ),
+        (
+            "boundaries/lane.yaml",
+            r#"paths: [input.txt]
+custom:
+  t:
+    type: test
+    run: [/bin/sh, -c, 'test "$HC_TERMINAL_ID" = explicit && test "$INVOCATION_ID" = target && test -z "${{OSC7577_TOKEN+x}}${{__MISE_SESSION+x}}${{PROJECT_SESSION+x}}"']
+    reads: []
+    recipes: [verify]
+    env: { HC_TERMINAL_ID: explicit, INVOCATION_ID: target }
+"#,
+        ),
+    ]);
     let out = sample.run_env(
         &["check"],
         &[("HC_TERMINAL_ID", "hidden"), ("TEST_RESULT", "hidden")],
@@ -37,7 +45,7 @@ env = { HC_TERMINAL_ID = "explicit", INVOCATION_ID = "target" }
     assert!(!stdout(&out).contains("TEST_RESULT"), "{}", stdout(&out));
     assert!(!stdout(&out).contains("hidden"), "{}", stdout(&out));
     let (doc, out) = sample.json_env(
-        &["run", "t"],
+        &["run", "lane.t"],
         &[
             LIGHT_JOBS,
             ("PROJECT_SESSION", "parent"),
@@ -50,17 +58,22 @@ env = { HC_TERMINAL_ID = "explicit", INVOCATION_ID = "target" }
 
 #[test]
 fn inherited_shell_depth_and_unit_invocation_are_removed_from_the_workload() {
-    let sample = fixture(
-        r#"[target.t]
-runner = "command"
-command = ["/bin/sh", "-c", '''
-test "${SHLVL:-0}" -lt 8 || { echo inherited-shell-depth; exit 1; }
-test -z "${INVOCATION_ID+x}" || { echo inherited-or-generated-invocation; exit 1; }
-''']
+    let sample = fixture(&[(
+        "boundaries/lane.yaml",
+        r#"paths: [input.txt]
+custom:
+  t:
+    type: test
+    run:
+      - /bin/sh
+      - -c
+      - |
+        test "${{SHLVL:-0}}" -lt 8 || {{ echo inherited-shell-depth; exit 1; }}
+        test -z "${{INVOCATION_ID+x}}" || {{ echo inherited-or-generated-invocation; exit 1; }}
 "#,
-    );
+    )]);
     let (doc, out) = sample.json_env(
-        &["run", "t"],
+        &["run", "lane.t"],
         &[
             LIGHT_JOBS,
             ("SHLVL", "8"),
@@ -78,12 +91,13 @@ test -z "${INVOCATION_ID+x}" || { echo inherited-or-generated-invocation; exit 1
 
 #[test]
 fn fastgate_starts_from_paths_containing_equals_and_space() {
-    let sample = fixture(
-        r#"[target.t]
-runner = "command"
-command = ["/bin/sh", "-c", 'test -z "${INVOCATION_ID+x}"']
+    let sample = fixture(&[(
+        "boundaries/lane.yaml",
+        r#"paths: [input.txt]
+custom:
+  t: { type: test, run: [/bin/sh, -c, 'test -z "${{INVOCATION_ID+x}}"'] }
 "#,
-    );
+    )]);
     let bin_root = tempfile::tempdir().unwrap();
     let home = sample.home.path().join("fastgate");
     for folder in ["a=b", "a b"] {
@@ -113,7 +127,7 @@ command = ["/bin/sh", "-c", 'test -z "${INVOCATION_ID+x}"']
         }
         let out = cmd
             .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
-            .args(["run", "--json", "--no-cache", "t"])
+            .args(["run", "--json", "--no-cache", "lane.t"])
             .output()
             .unwrap();
         assert_eq!(
@@ -126,9 +140,8 @@ command = ["/bin/sh", "-c", 'test -z "${INVOCATION_ID+x}"']
     }
 }
 
-fn fixture(config: &str) -> Sample {
-    let sample = Sample::new();
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
-    std::fs::write(sample.dir.path().join("input.txt"), "test input").unwrap();
+fn fixture(files: &[(&str, &str)]) -> Sample {
+    let sample = Sample::with_config(files);
+    sample.write("input.txt", "test input");
     sample
 }

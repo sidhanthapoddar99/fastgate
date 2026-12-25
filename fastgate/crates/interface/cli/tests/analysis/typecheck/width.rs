@@ -1,4 +1,4 @@
-use super::{Sample, TSC, code, fixture, fs, git, units};
+use super::{Sample, TSC, WEB, code, fixture, fs, git, units};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -68,7 +68,7 @@ queue = Path(os.environ["FASTGATE_PRIVATE_QUEUE"]) / "fastgate/queue"
 
 def start(index):
     with (receipts / f"child-{index}.json").open("w") as output:
-        return subprocess.Popen([binary, "typecheck", "web-types", "--json"],
+        return subprocess.Popen([binary, "typecheck", "web.typecheck", "--json"],
             cwd=projects[index], env=env, stdout=output)
 
 def native_records(folder):
@@ -119,7 +119,7 @@ fn four_nested_typechecks_start_together_and_retire_cleanly() {
         configure_child(child, 2);
     }
     configure_parent(&parent, &children);
-    let (doc, out) = parent.json_env(&["run", "outer"], &[PARENT_MEMORY]);
+    let (doc, out) = parent.json_env(&["run", "outer.children"], &[PARENT_MEMORY]);
     let children = child_reports(&parent, 4);
     assert_eq!(code(&out), 0, "{doc}\n{children:?}");
     let witness = fs::read(parent.home.path().join("overlap.json")).unwrap();
@@ -135,7 +135,7 @@ fn four_nested_typechecks_start_together_and_retire_cleanly() {
     let store = crate::common::interrupt::active_store(&parent.runtime().join("fastgate/queue"));
     for child in children {
         assert_eq!(child["exit_code"], 0, "{child}");
-        assert_eq!(units(&child), ["web-types"], "{child}");
+        assert_eq!(units(&child), [WEB], "{child}");
         assert_eq!(child["units"][0]["status"], "passed", "{child}");
         assert_eq!(child["units"][0]["checked"], 2, "{child}");
         assert_eq!(child["threads"], 1, "{child}");
@@ -162,7 +162,7 @@ fn a_lone_nested_compile_keeps_the_grant_even_with_spare_cpu() {
     let child = fixture();
     configure_child(&child, 256);
     configure_parent(&parent, std::slice::from_ref(&child));
-    let (doc, out) = parent.json_env(&["run", "outer"], &[PARENT_MEMORY]);
+    let (doc, out) = parent.json_env(&["run", "outer.children"], &[PARENT_MEMORY]);
     let reports = child_reports(&parent, 1);
     let report = &reports[0];
     assert_eq!(code(&out), 0, "{doc}\n{report}");
@@ -213,8 +213,6 @@ const PARENT_MEMORY: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "20480");
 
 fn configure_parent(parent: &Sample, children: &[Sample]) {
     let root = parent.dir.path();
-    let reserve = crate::queue::GLOBAL.replace("99%", "0%");
-    fs::write(parent.home.path().join("fastgate/fastgate.toml"), reserve).unwrap();
     fs::write(root.join("drive.py"), PARENT).unwrap();
     let bin = serde_json::json!(env!("CARGO_BIN_EXE_fastgate"));
     let receipts = serde_json::json!(parent.home.path());
@@ -223,20 +221,12 @@ fn configure_parent(parent: &Sample, children: &[Sample]) {
         .map(|child| serde_json::json!(child.dir.path()).to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    let config = format!(
-        r#"
-[machine]
-memory = "20GiB"
-cpu = "4"
-
-[target.outer]
-runner = "command"
-parallel = true
-command = ["python3", "drive.py", {bin}, {receipts}, {projects}]
-timeout = "60s"
-"#
+    let outer = format!(
+        "paths: ['**']\ncustom:\n  children:\n    type: test\n    parallel: true\n    \
+         limit: 60s\n    run: [python3, drive.py, {bin}, {receipts}, {projects}]\n"
     );
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    parent.config(&[("boundaries/outer.yaml", &outer)]);
+    parent.machine("cpu=4 memory=20GiB");
 }
 
 fn child_reports(parent: &Sample, count: usize) -> Vec<Value> {

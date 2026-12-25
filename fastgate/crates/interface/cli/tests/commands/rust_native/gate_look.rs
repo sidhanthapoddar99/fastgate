@@ -1,8 +1,9 @@
 //! A gate that stored passes answer on every rung ends before it asks the queue. The look can say
 //! that all is green or nothing at all: whatever else it meets goes to the worker.
 
-use super::{CONFIG, Sample, Value, fs, project, report, report_with_env};
-use crate::analysis::gate::command_units::unit_at;
+use super::{
+    MAIN, NO_FORMAT, Sample, TYPES, UNIT, Value, app, fs, project, report, report_with_env,
+};
 use crate::analysis::gate::worker::{edit_at, git_calls, recording_git};
 use crate::common::busy::{Busy, piped, tickets};
 use crate::common::{LIGHT_JOBS, assert_json_exit, commit, conforms, interrupt::output_within};
@@ -17,14 +18,38 @@ const COMMANDS: [(usize, &str, &str); 3] = [
     (3, "layout", "check"),
 ];
 
-/// Native and command units on every rung, and `more` after them.
-pub(super) fn every_rung(more: &str) -> String {
-    let units = COMMANDS.map(|(_, name, rung)| unit_at(name, rung, &format!("notes/{name}.txt")));
-    format!("{CONFIG}{}{more}", units.concat())
+/// The files of a config: each name below `.fastgate/`, and its text.
+pub(super) type Config = Vec<(String, String)>;
+
+/// A boundary of the file `notes/<name>.txt` with a check of `kind`, `<name>.note`, that passes
+/// while that file says `ok`.
+fn note(name: &str, kind: &str) -> (String, String) {
+    let text = format!(
+        "paths: [notes/{name}.txt]\ncustom:\n  note: {{ type: {kind}, \
+         run: [/bin/sh, -c, 'test \"$(cat notes/{name}.txt)\" = ok'], reads: [] }}\n"
+    );
+    (format!("boundaries/{name}.yaml"), text)
+}
+
+/// The boundary `app` with these parts, and the settings of the project.
+fn native(parts: &[&str]) -> Config {
+    vec![
+        ("fastgate.yaml".to_owned(), MAIN.to_owned()),
+        ("boundaries/app.yaml".to_owned(), app(parts)),
+    ]
+}
+
+/// Native and command checks on every rung, and `more` checks in the boundary `style`.
+pub(super) fn every_rung(more: &str) -> Config {
+    let mut config = native(&[TYPES, UNIT]);
+    config.extend(COMMANDS.map(|(_, name, rung)| note(name, rung)));
+    let style = config.iter_mut().find(|(file, _)| file.contains("style"));
+    style.expect("the boundary").1.push_str(more);
+    config
 }
 
 /// A commit with this config and these files, which no gate has seen.
-pub(super) fn sample_as(config: String, files: &[(&str, &str)]) -> Sample {
+pub(super) fn sample_as(config: &Config, files: &[(&str, &str)]) -> Sample {
     let sample = project();
     let root = sample.dir.path();
     for (_, name, _) in COMMANDS {
@@ -33,13 +58,17 @@ pub(super) fn sample_as(config: String, files: &[(&str, &str)]) -> Sample {
     for (path, text) in files {
         sample.write(path, text);
     }
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    let config: Vec<_> = config
+        .iter()
+        .map(|(name, text)| (&**name, &**text))
+        .collect();
+    sample.config(&config);
     commit(root, "a unit of each kind");
     sample
 }
 
 /// [`sample_as`], after a gate that stored the pass of each unit.
-fn stored_as(config: String) -> Sample {
+fn stored_as(config: &Config) -> Sample {
     let sample = sample_as(config, &[]);
     let doc = report(&sample, &["gate", "--all"], 0);
     assert!(doc["lease"].is_string(), "{doc:#}");
@@ -66,7 +95,7 @@ fn command(doc: &Value, rung: usize) -> &Value {
 
 #[test]
 fn an_unchanged_gate_ends_while_another_run_holds_the_machine() {
-    let sample = stored_as(every_rung(""));
+    let sample = stored_as(&every_rung(""));
     // The environment of the held run, which its keys hold.
     let first = kept(&sample, &GATE).output();
     assert_json_exit(&first.unwrap(), 0);
@@ -82,7 +111,7 @@ fn an_unchanged_gate_ends_while_another_run_holds_the_machine() {
     assert!(rungs.iter().all(|rung| rung["status"] == "passed"));
     for (rung, name, _) in COMMANDS {
         let command = command(&doc, rung);
-        assert_eq!(command["name"], name, "{doc:#}");
+        assert_eq!(command["name"], format!("{name}.note"), "{doc:#}");
         assert!(!command["reused"].is_null(), "{doc:#}");
     }
 
@@ -95,16 +124,12 @@ fn an_unchanged_gate_ends_while_another_run_holds_the_machine() {
     assert!(doc["lease"].is_string(), "{doc:#}");
 }
 
-/// The fixture's config with a test target that only an edit of `notes/layout.txt` reaches.
-fn config_with_test_apart() -> String {
-    let (config, _) = CONFIG.split_once("[target.format]").unwrap();
-    let config = config
-        .replace(
-            "command = [\"true\"]\nboundary = 'lane-test'",
-            "command = [\"true\"]\nboundary = 'other'",
-        )
-        .replace("follows = [\"test\"]", "boundary = 'lane-test'");
-    format!("{config}\n[boundary.other]\npaths = ['notes/layout.txt']\n")
+/// The fixture's config with a test that only an edit of `notes/layout.txt` reaches.
+fn config_with_test_apart() -> Config {
+    let mut config = native(&[NO_FORMAT, TYPES]);
+    let other = format!("paths: [notes/layout.txt]\n{UNIT}");
+    config.push(("boundaries/other.yaml".to_owned(), other));
+    config
 }
 
 /// The folders that the rungs of every gate left in the logs, one for each run of theirs.
@@ -121,9 +146,9 @@ fn rung_runs(sample: &Sample) -> usize {
 /// leaves no run behind.
 #[test]
 fn a_look_that_ends_at_the_last_rung_records_no_run() {
-    let style = unit_at("style", "lint", "notes/style.txt");
-    let shapes = unit_at("shapes", "check", "notes/shapes.txt");
-    let sample = stored_as(config_with_test_apart() + &style + &shapes);
+    let mut config = config_with_test_apart();
+    config.extend([note("style", "lint"), note("shapes", "check")]);
+    let sample = stored_as(&config);
     let gate = |edited: &[&str]| {
         for name in edited {
             let path = sample.dir.path().join(name);
@@ -147,15 +172,15 @@ fn a_look_that_ends_at_the_last_rung_records_no_run() {
 #[test]
 fn a_unit_drawn_for_a_sample_by_the_gates_look_runs_fresh_after_the_wait() {
     let config = config_with_test_apart();
-    let style = unit_at("style", "lint", "notes/style.txt");
+    let style = vec![note("style", "lint")];
     let native = |doc: &Value| doc["rungs"][0]["details"]["units"][0]["cache"]["state"].clone();
     let commands = |doc: &Value| command(doc, 0)["cache"]["state"].clone();
-    let cases: [(String, &str, State); 2] = [
+    let cases: [(Config, &str, State); 2] = [
         (config.clone(), "src/child.rs", native),
-        (config + &style, "notes/style.txt", commands),
+        ([config, style].concat(), "notes/style.txt", commands),
     ];
     for (config, edited, state) in cases {
-        let sample = stored_as(config);
+        let sample = stored_as(&config);
         let text = fs::read_to_string(sample.dir.path().join(edited)).unwrap();
         sample.write(edited, &format!("{text}\n"));
         let marks = tempfile::tempdir().unwrap();
@@ -180,7 +205,7 @@ fn a_unit_drawn_for_a_sample_by_the_gates_look_runs_fresh_after_the_wait() {
 /// compares the files, and no gate that could still have seen it is green.
 #[test]
 fn an_edit_at_any_moment_of_the_look_is_never_a_green_gate() {
-    let sample = stored_as(every_rung(""));
+    let sample = stored_as(&every_rung(""));
     let calls = tempfile::tempdir().unwrap();
     let path = recording_git(calls.path());
     let env = [("PATH", path.as_str())];

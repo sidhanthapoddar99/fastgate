@@ -5,7 +5,7 @@ use crate::verdict_cache::preparation::{Evidence, Revisions, Seal};
 use crate::verdict_cache::snapshot;
 
 pub(super) fn consumers() -> Checkout {
-    let mut checkout = Checkout::new(vec!["native".into(), "web".into()], |_| "seed");
+    let mut checkout = Checkout::of_targets(&["native", "web"], "seed");
     // These are input lookups only. Give the scripts a local interpreter
     // path even on hosts where the shell is not installed.
     let bin = checkout.dir.path().join("bin");

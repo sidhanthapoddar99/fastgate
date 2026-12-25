@@ -57,19 +57,16 @@ fn a_command_stopped_on_an_over_full_machine_is_unjudged() {
     assert_eq!(doc["machine"]["load_max"], 2.0, "{doc}");
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(doc["verdict"]["state"], "could_not_run", "{doc}");
-    assert!(crate::common::assert_timeout(&doc, code(&out), "slow"));
+    assert!(crate::common::assert_timeout(&doc, code(&out), "all.slow"));
 }
 
 fn stopped_at_cap(load: &str, env: &[(&str, &str)]) -> (serde_json::Value, std::process::Output) {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[target.slow]\nrunner = \"command\"\ncommand = [\"sleep\", \"60\"]\nbudget = \"1s\"\n",
-        ),
-    );
+    let sample = Sample::with_config(&[(
+        "boundaries/all.yaml",
+        "paths: ['**']\ncustom:\n  slow: { type: test, run: [sleep, '60'], case-limit: 1s }\n",
+    )]);
     let env = [env, &[("FG_TEST_LOAD_PER_CPU", load)]].concat();
-    sample.json_env(&["run", "slow"], &env)
+    sample.json_env(&["run", "all.slow"], &env)
 }
 
 /// Drain a live writer through the same monitor the CLI uses. The writer's alarm

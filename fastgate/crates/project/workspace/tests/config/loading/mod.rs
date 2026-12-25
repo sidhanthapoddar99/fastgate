@@ -14,6 +14,8 @@ mod other_languages;
 mod path_independence;
 mod per_file;
 mod precedence;
+mod release;
+mod retention;
 mod rewrites;
 mod rust_overrides;
 mod set_overrides;

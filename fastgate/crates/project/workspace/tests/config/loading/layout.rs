@@ -1,4 +1,4 @@
-//! Layout, deprecation (`FG2033`), collisions (`FG2034`), `min-version` (`FG2035`, `FG2060`),
+//! Layout, deprecation (`FG2033`), collisions (`FG2034`), `min-version` (`FG2060`),
 //! `[testing]` alias, and per-key file-role (`FG2018`) tests.
 
 use crate::config::common::*;
@@ -119,47 +119,6 @@ fn testing_is_a_silent_alias_of_test() {
     assert_eq!(l.config.budget, Duration::from_secs(9));
     assert!(!l.config.fail_fast);
     assert!(l.warnings.is_empty(), "{:?}", l.warnings);
-}
-
-#[test]
-fn min_version_stops_before_unknown_keys_and_checks_format_and_role() {
-    let future =
-        format!("[general]\nmin-version = \"0.2.0\"\n[future-section]\nunknown = 1\n{TARGET}");
-    let s = Setup::new(&[("fastgate.toml", &future)], &[]);
-    let mut opts = s.options(&[], &[]);
-    opts.running_version = Some("0.1.214".into());
-    let err = load(&opts).expect_err("older binary must stop");
-    assert_eq!(err.len(), 1, "stopped before unknown keys: {err:?}");
-    assert_eq!(err[0].code.id, "FG2035");
-    assert!(err[0].cause.contains("0.2.0"));
-    assert!(err[0].cause.contains("0.1.214"));
-
-    // Equal or newer version passes (without the unknown section).
-    let ok_cfg = format!("[general]\nmin-version = \"9.1.214\"\n{TARGET}");
-    let s_ok = Setup::new(&[("fastgate.toml", &ok_cfg)], &[]);
-    let mut opts = s_ok.options(&[], &[]);
-    opts.running_version = Some("9.1.214".into());
-    assert!(load(&opts).is_ok());
-
-    // Malformed min-version fails with FG2013.
-    let bad = format!("[general]\nmin-version = \"0.2\"\n{TARGET}");
-    let s_bad = Setup::new(&[("fastgate.toml", &bad)], &[]);
-    let err = s_bad.load(&[], &[]).expect_err("bad semver");
-    assert_eq!(err[0].code.id, "FG2013", "{err:?}");
-
-    // min-version in local or global is refused with FG2018.
-    let s_local = Setup::new(
-        &[
-            ("fastgate.toml", TARGET),
-            (
-                "fastgate.local.toml",
-                "[general]\nmin-version = \"0.1.0\"\n",
-            ),
-        ],
-        &[],
-    );
-    let err = s_local.load(&[], &[]).expect_err("min-version in local");
-    assert_eq!(err[0].code.id, "FG2018", "{err:?}");
 }
 
 #[test]

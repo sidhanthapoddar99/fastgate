@@ -1,7 +1,7 @@
 //! What ends a result of the run graph although nobody told the graph of it. The marks beside the
 //! passes tell of it, and the graph must then answer as little as they do.
 
-use super::whole::{COMMAND, NOTE, Project};
+use super::whole::{CHECK, CUSTOM, NOTE, Project, own};
 use crate::common::{digest, document, target};
 use serde_json::Value;
 use std::fs;
@@ -14,18 +14,20 @@ const ENDED: &str = "a failure or a start since its result, or an end of all res
 /// A suite that is red while `GIT/red` is there, and has one case more while `GIT/more` is there. Its
 /// pass and its row in the graph both answer.
 fn suite() -> Project {
-    suite_beside("")
+    suite_beside("", "")
 }
 
-/// The same with `others` in the configuration too.
-fn suite_beside(others: &str) -> Project {
+/// The same with `others` as further checks, and with `machine` in the settings of the machine.
+fn suite_beside(others: &str, machine: &str) -> Project {
     const SCRIPT: &str = "red=''; more=''\n\
         [ ! -e 'GIT/red' ] || red='<failure/>'\n\
         [ ! -e 'GIT/more' ] || more='<testcase classname=\"c\" name=\"b\" time=\"0\"/>'\n\
         a=\"<testcase classname='c' name='a' time='0'>$red</testcase>\"\n\
         echo \"<testsuite>$a$more</testsuite>\" > \"$FASTGATE_JUNIT\"\n\
         [ -z \"$red\" ]\n";
-    let project = Project::command(&format!("{COMMAND}junit = true\n{others}"));
+    let project = Project::custom(&format!("{CUSTOM}    report: junit\n{others}"));
+    let (settings, before) = settings(&project);
+    fs::write(settings, before + machine).expect("the config");
     project.write("note", &format!("{NOTE}{SCRIPT}"));
     run(&project, &[], 0);
     assert_eq!(compared(&run(&project, &[], 0)).0, "both_reuse");
@@ -42,7 +44,7 @@ pub(super) fn run(project: &Project, args: &[&str], exit: i32) -> Value {
 pub(super) fn run_at(home: &Path, project: &Project, args: &[&str], exit: i32) -> Value {
     let mut command = project.sample.kept_command();
     command.envs(project.capacity).env("FASTGATE_HOME", home);
-    command.args(["run", "--json", "t"]).args(args);
+    command.args(["run", "--json", project.check]).args(args);
     command.env("FG_TEST_DRAW_SAMPLES", project.git.join("draw"));
     let (report, ended) = document(&command.output().expect("the binary runs"));
     assert_eq!(ended, exit, "{report}");
@@ -51,17 +53,28 @@ pub(super) fn run_at(home: &Path, project: &Project, args: &[&str], exit: i32) -
 
 /// What the graph would have done, and why.
 pub(super) fn compared(report: &Value) -> (String, String) {
-    compared_of(report, "t")
+    compared_in(own(report))
 }
 
 fn compared_of(report: &Value, name: &str) -> (String, String) {
-    let graph = &target(report, name)["cache"]["graph"];
+    compared_in(target(report, name))
+}
+
+fn compared_in(row: &Value) -> (String, String) {
+    let graph = &row["cache"]["graph"];
     let text = |field: &str| graph[field].as_str().unwrap_or_default().to_owned();
     (text("result"), text("why"))
 }
 
 pub(super) fn home(project: &Project) -> PathBuf {
     project.sample.home.path().join("fastgate")
+}
+
+/// The file of the machine's settings, and what it says.
+fn settings(project: &Project) -> (PathBuf, String) {
+    let file = home(project).join("fastgate.yaml");
+    let text = fs::read_to_string(&file).expect("the config");
+    (file, text)
 }
 
 /// Does `work` while no graph can be opened, so only the passes learn of it.
@@ -77,7 +90,7 @@ fn untold(project: &Project, work: impl FnOnce()) {
 fn red(project: &Project) {
     project.write(".git/red", "");
     let report = run(project, &["--no-cache"], 1);
-    assert_eq!(target(&report, "t")["status"], "failed", "{report}");
+    assert_eq!(target(&report, CHECK)["status"], "failed", "{report}");
     fs::remove_file(project.git.join("red")).expect("removed");
 }
 
@@ -113,7 +126,7 @@ fn a_red_that_the_graph_was_not_told_of_ends_its_older_green() {
         let project = suite();
         end(&project);
         let next = run(&project, &[], 0);
-        assert!(target(&next, "t")["reused"].is_null(), "{what}: {next}");
+        assert!(target(&next, CHECK)["reused"].is_null(), "{what}: {next}");
         let both_run = ("both_run".to_owned(), ENDED.to_owned());
         assert_eq!(compared(&next), both_run, "{what}: {next}");
         let last = run(&project, &[], 0);
@@ -126,13 +139,12 @@ fn a_red_that_the_graph_was_not_told_of_ends_its_older_green() {
 #[test]
 fn a_red_while_the_graph_was_off_counts_for_the_graph_as_it_does_for_the_passes() {
     let project = suite();
-    let config = home(&project).join("fastgate.toml");
-    let before = fs::read_to_string(&config).expect("the config");
-    fs::write(&config, format!("{before}\n[cache]\nrun-graph = 'off'\n")).expect("the config");
+    let (config, before) = settings(&project);
+    fs::write(&config, format!("{before}run-graph: 'off'\n")).expect("the config");
     red(&project);
     fs::write(&config, before).expect("the config");
     let next = run(&project, &[], 0);
-    let same = match target(&next, "t")["reused"].is_null() {
+    let same = match target(&next, CHECK)["reused"].is_null() {
         true => "both_run",
         false => "both_reuse",
     };
@@ -175,29 +187,34 @@ fn a_pass_that_was_wrong_ends_the_results_from_before_it_and_not_the_next_one() 
     }
 }
 
-/// Another suite over the same files, and room for the passes of both.
-const BESIDE: &str = "[target.u]\nrunner = 'command'\ncommand = ['sh', 'note']\njunit = true\n\
-                      [retention]\nmax-pass-bytes = 200000\n";
+/// Another suite over the same files.
+const OTHER: &str = "app.other";
 
-/// The files of the passes of `t` and nothing else.
-fn passes_of_t(project: &Project) -> Vec<PathBuf> {
+/// The check, [`OTHER`] beside it, and room for the passes of both.
+fn two_suites() -> Project {
+    let other = "  other:\n    type: test\n    run: [sh, note]\n    reads: []\n    report: junit\n";
+    suite_beside(other, "retention:\n  max-pass-bytes: 200000\n")
+}
+
+/// The files of the passes of the check and nothing else.
+fn passes_of_it(project: &Project) -> Vec<PathBuf> {
     let store = fs::read_dir(passes(project)).expect("the store");
     let files = store.map(|entry| entry.expect("a file").path());
     let is_one = |path: &PathBuf| {
         let name = path.file_name().expect("a name").to_string_lossy();
         let text = || String::from_utf8_lossy(&fs::read(path).expect("read")).into_owned();
-        name.starts_with("pass-") && text().contains("\"target\":\"t\"")
+        name.starts_with("pass-") && text().contains(&format!("\"target\":\"{CHECK}\""))
     };
     files.filter(is_one).collect()
 }
 
-/// What fastgate 0.7 leaves of `t` when a fresh run contradicts one of its passes, as `doubted`, or
+/// What fastgate 0.7 leaves of the check when a fresh run contradicts one of its passes, as `doubted`, or
 /// when its files moved, as `moved`: no pass, one file beside them and no mark.
 fn taken_back_by_an_older_version(project: &Project, kind: &str) {
-    for pass in passes_of_t(project) {
+    for pass in passes_of_it(project) {
         fs::remove_file(pass).expect("removed");
     }
-    let file = passes(project).join(format!("{kind}-{}", digest(b"t")));
+    let file = passes(project).join(format!("{kind}-{}", digest(CHECK.as_bytes())));
     let new = file.with_extension("new");
     fs::write(&new, "").expect("written");
     fs::rename(new, file).expect("in its place");
@@ -208,14 +225,14 @@ fn taken_back_by_an_older_version(project: &Project, kind: &str) {
 #[test]
 fn an_older_version_that_deletes_all_passes_of_a_target_ends_its_results() {
     for kind in ["doubted", "moved"] {
-        let project = suite_beside(BESIDE);
-        run(&project, &["u"], 0);
+        let project = two_suites();
+        run(&project, &[OTHER], 0);
         for time in ["once", "a month later"] {
             taken_back_by_an_older_version(&project, kind);
-            let next = run(&project, &["u"], 0);
+            let next = run(&project, &[OTHER], 0);
             let both_run = ("both_run".to_owned(), ENDED.to_owned());
             assert_eq!(compared(&next), both_run, "{kind} {time}: {next}");
-            assert_eq!(compared_of(&next, "u").0, "both_reuse", "{kind}: {next}");
+            assert_eq!(compared_of(&next, OTHER).0, "both_reuse", "{kind}: {next}");
             let last = run(&project, &[], 0);
             assert_eq!(compared(&last).0, "both_reuse", "{kind} {time}: {last}");
         }
@@ -235,7 +252,7 @@ fn a_clean_up_makes_no_other_target_run() {
     type Way = fn(&Project);
     let ways: [(&str, Way); 2] = [
         ("for room, after a run", |project| {
-            run(project, &["u"], 0);
+            run(project, &[OTHER], 0);
         }),
         ("by a person", |project| {
             let mut command = project.sample.kept_command();
@@ -244,9 +261,9 @@ fn a_clean_up_makes_no_other_target_run() {
         }),
     ];
     for (what, clean_up) in ways {
-        let project = suite_beside(BESIDE);
-        run(&project, &["u"], 0);
-        // The oldest goes first: the pass of `t`, and then one that makes the room.
+        let project = two_suites();
+        run(&project, &[OTHER], 0);
+        // The oldest goes first: the pass of the check, and then one that makes the room.
         let old = |path: &Path, hours: u64| {
             let then = SystemTime::now() - Duration::from_secs(hours * 3600);
             let file = fs::File::options().append(true).open(path).expect("open");
@@ -255,17 +272,17 @@ fn a_clean_up_makes_no_other_target_run() {
         let large = passes(&project).join(format!("pass-{}.json", "a".repeat(64)));
         fs::write(&large, vec![b' '; 199_000]).expect("written");
         old(&large, 1);
-        let of_t = passes_of_t(&project);
-        assert!(!of_t.is_empty(), "{what}");
-        for pass in of_t {
+        let passed = passes_of_it(&project);
+        assert!(!passed.is_empty(), "{what}");
+        for pass in passed {
             old(&pass, 2);
         }
         fs::write(passes(&project).join(".passes.size"), "damaged").expect("written");
         clean_up(&project);
-        assert_eq!(passes_of_t(&project), Vec::<PathBuf>::new(), "{what}");
-        let next = run(&project, &["u"], 0);
-        assert!(target(&next, "t")["reused"].is_null(), "{what}: {next}");
+        assert_eq!(passes_of_it(&project), Vec::<PathBuf>::new(), "{what}");
+        let next = run(&project, &[OTHER], 0);
+        assert!(target(&next, CHECK)["reused"].is_null(), "{what}: {next}");
         assert_eq!(compared(&next).0, "only_graph_reuses", "{what}: {next}");
-        assert_eq!(compared_of(&next, "u").0, "both_reuse", "{what}: {next}");
+        assert_eq!(compared_of(&next, OTHER).0, "both_reuse", "{what}: {next}");
     }
 }

@@ -11,20 +11,27 @@ mod parts;
 mod records;
 mod spelled;
 
-use super::whole::Project;
+use super::whole::{CARGO, CHECK, CUSTOM, Project};
 use crate::common::{commit, document};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-/// A lane whose boundary names `data/dist/named.json`, whose target reads `data/fixture.log`, and
-/// whose test also opens `data/dist/fixture.json`, which nothing names. Git ignores all three.
-const LANE: &str = "[boundary.fixture]\npaths = ['note', 'data/**']\ninclude = ['data/dist/named.json']\n\
-                    [target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['sh', 'note']\n\
-                    reads = ['data/fixture.log']\n";
+/// The boundary `app` of the files `paths`, whose check runs the script `note`.
+fn command_of(paths: &str) -> String {
+    CUSTOM.replace("'**'", paths)
+}
 
+/// The boundary `app` of the files `paths`, whose check runs the tests of a Rust library.
+fn library_of(paths: &str) -> String {
+    CARGO.replace("'**'", paths)
+}
+
+/// A lane whose boundary reads `data/dist/named.json`, whose check reads `data/fixture.log`, and
+/// whose test also opens `data/dist/fixture.json`, which nothing names. Git ignores all three.
 fn lane() -> Project {
-    let project = Project::command(LANE);
+    let own = command_of("note, data/**").replace("reads: []", "reads: [data/fixture.log]");
+    let project = Project::custom(&format!("reads: [data/dist/named.json]\n{own}"));
     project.write(".gitignore", "/target\n/data/dist/\n/data/fixture.log\n");
     for path in [
         "data/dist/named.json",
@@ -88,9 +95,8 @@ fn an_edit_to_an_ignored_file_the_pass_counts_selects_the_target() {
 /// What a pass counts is no note, so it outlives the notes beside it.
 #[test]
 fn lost_notes_leave_no_edit_unseen() {
-    // With no declared read or include, only the record of the pass names the file.
-    let lane = LANE.replace("reads = ['data/fixture.log']", "");
-    let project = Project::command(&lane.replace("include = ['data/dist/named.json']\n", ""));
+    // With no declared read, only the record of the pass names the file.
+    let project = Project::custom(&command_of("note, data/**"));
     project.write(".gitignore", "/data/dist/\n");
     project.write("data/dist/fixture.json", "A");
     project.write(
@@ -128,17 +134,17 @@ fn planned(project: &Project) -> (Value, i32) {
     document(&out.expect("the binary runs"))
 }
 
-/// The kinds of the reasons the plan gives to run `t`, none when it does not run it.
+/// The kinds of the reasons the plan gives to run the check, none when it does not run it.
 fn kinds(plan: &Value) -> Vec<String> {
     let targets = plan["targets"].as_array().into_iter().flatten();
-    let t = targets.filter(|target| target["name"] == "t");
-    let reasons = t.flat_map(|target| target["reasons"].as_array().into_iter().flatten());
+    let own = targets.filter(|target| target["name"] == CHECK);
+    let reasons = own.flat_map(|target| target["reasons"].as_array().into_iter().flatten());
     let kinds = reasons.filter_map(|reason| reason["kind"].as_str());
     kinds.map(str::to_owned).collect()
 }
 
-/// After an edit Git shows, the plan of only what changed gives `t` the reasons `expected`, and a
-/// run of only what changed starts its test once for each.
+/// After an edit Git shows, the plan of only what changed gives the check the reasons `expected`,
+/// and a run of only what changed starts its test once for each.
 #[track_caller]
 fn selects(project: &Project, edit: impl FnOnce(&Project), expected: &[&str]) {
     edit(project);
@@ -154,10 +160,7 @@ fn selects(project: &Project, edit: impl FnOnce(&Project), expected: &[&str]) {
 /// Docs no target owns, and a lane whose test reads `lane/docs/guide.md`, which a link Git lists
 /// makes the doc `docs/guide.md` when `linked`.
 fn behind_a_link(linked: bool) -> Project {
-    let project = Project::command(
-        "[boundary.lane]\npaths = ['note', 'lane/**']\n[[rule]]\npaths = ['docs/**']\nignore = true\n\
-         [target.t]\nboundary = 'lane'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
-    );
+    let project = Project::custom(&command_of("note, lane/**"));
     project.write("docs/guide.md", "one\n");
     project.write("lane/own.txt", "one\n");
     let read = "cat lane/docs/guide.md 2>/dev/null || true\n";
@@ -181,27 +184,6 @@ fn an_edit_behind_a_link_the_pass_counts_selects_the_target() {
     selects(&project, gone, &["ignored-linked"]);
 }
 
-/// A new link that the config says is no change still leads the pass to files that can change.
-#[test]
-fn an_edit_behind_an_untracked_link_that_is_no_change_selects_the_target() {
-    let project = Project::command(
-        "[selection]\nignore-untracked = ['lane/new/**']\n\
-         [boundary.lane]\npaths = ['note', 'lane/**']\n\
-         [target.t]\nboundary = 'lane'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
-    );
-    project.write("away/data.txt", "one\n");
-    project.write("lane/own.txt", "one\n");
-    commit(project.root(), "a file outside the lane");
-    fs::create_dir(project.root().join("lane/new")).expect("a folder");
-    let link = project.root().join("lane/new/data.txt");
-    std::os::unix::fs::symlink("../../away/data.txt", link).expect("a link");
-    project.fresh_once("the first run");
-    let (plan, _) = planned(&project);
-    assert!(kinds(&plan).is_empty(), "nothing changed: {plan}");
-    let edit = |p: &Project| p.write("away/data.txt", "two\n");
-    selects(&project, edit, &["ignored-linked"]);
-}
-
 #[test]
 fn a_target_with_no_link_and_no_whole_reach_is_not_looked_up() {
     let project = behind_a_link(false);
@@ -217,11 +199,8 @@ const WHOLE_REACH: &str = "/// ```\n/// use std::include_str as fixture;\n/// as
 
 #[test]
 fn an_edit_in_the_reach_of_a_pass_that_counts_all_of_it_selects_the_target() {
-    let project = Project::rust(
-        "[boundary.lane]\npaths = ['Cargo.toml', 'Cargo.lock', 'src/**', 'docs/**']\n\
-         [[rule]]\npaths = ['**/*.md']\nignore = true\n\
-         [target.t]\nboundary = 'lane'\nrunner = 'rust'\nbudget = '60s'\n",
-    );
+    let lane = library_of("Cargo.toml, Cargo.lock, src/**, docs/**");
+    let project = Project::cargo(&lane.replace("programs: [lib]", "case-limit: 60s"));
     project.write("src/lib.rs", WHOLE_REACH);
     project.write("docs/example.txt", "ok\n");
     project.write("docs/notes.md", "one\n");

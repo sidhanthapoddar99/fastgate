@@ -299,15 +299,12 @@ fn a_home_that_kept_nothing_has_an_answer_and_no_run() {
 
 #[test]
 fn a_run_still_on_disk_names_its_report_its_log_and_why_a_target_ran_again() {
-    let sample = Sample::new();
-    write(
-        sample.dir.path(),
-        "fastgate.toml",
-        "[boundary.api]\npaths = ['src/**']\n[target.t]\nboundary = 'api'\nrunner = 'command'\n\
-         command = ['false']\n",
-    );
+    let sample = Sample::with_config(&[(
+        "boundaries/api.yaml",
+        "paths: [src/**]\ncustom:\n  words: { type: test, run: ['false'], reads: [] }\n",
+    )]);
     write(sample.dir.path(), "src/a.txt", "one");
-    let (run, out) = sample.json(&["run", "t"]);
+    let (run, out) = sample.json(&["run", "api.words"]);
     assert_eq!(code(&out), 1, "{run}");
     let id = run["short_id"].as_str().expect("an ID");
     let doc = analyze(&sample, &["run", id]);
@@ -317,9 +314,10 @@ fn a_run_still_on_disk_names_its_report_its_log_and_why_a_target_ran_again() {
         let path = doc["kept"][file].as_str().expect(file);
         assert!(Path::new(path).is_file(), "{file}: {path}");
     }
-    assert_eq!(doc["kept"]["again"][0]["target"], "t", "{:#}", doc["kept"]);
+    let again = &doc["kept"]["again"][0];
+    assert_eq!(again["target"], "api.words", "{:#}", doc["kept"]);
     let why = run["targets"][0]["cache"]["why"].clone();
-    assert_eq!(doc["kept"]["again"][0]["why"], why);
+    assert_eq!(again["why"], why);
     let text = stdout(&sample.run(&["analyze", "run", id]));
     assert!(text.contains("What failed, 1 cause"), "{text}");
 }

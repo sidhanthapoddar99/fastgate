@@ -1,5 +1,6 @@
 //! Stable Cargo doctest selection through the new Rust runner.
 
+use super::rust_pool::boundary;
 use crate::common::{Sample, code, fixture, stdout};
 use std::fs;
 
@@ -40,11 +41,10 @@ fn doctest_only_uses_stable_rustdoc_and_applies_the_cli_filter() {
         "version = 4\n\n[[package]]\nname = 'rustdoc-fixture'\nversion = '0.1.0'\n",
     )
     .unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.docs]\nrunner = 'rust'\ndoc = true\nfilter = 'ordinary'\nbudget = '2s'\n",
-    )
-    .unwrap();
+    groups(
+        &sample,
+        "docs: { programs: [doc], only: [ordinary], case-limit: 2s }",
+    );
     fs::write(root.join("src/lib.rs"), LIBRARY).unwrap();
     fs::write(
         root.join("build.rs"),
@@ -56,7 +56,7 @@ fn doctest_only_uses_stable_rustdoc_and_applies_the_cli_filter() {
     .unwrap();
     let home = sample.home.path().join("fastgate");
     let run = |selection: &[&str]| {
-        let mut args = vec!["run", "docs", "--json"];
+        let mut args = vec!["run", "rust.docs", "--json"];
         args.extend_from_slice(selection);
         let output = fixture::run(root, &home, &args, &[("RUST_TEST_NOCAPTURE", "1")]);
         let json: serde_json::Value = serde_json::from_slice(&output.stdout)
@@ -90,6 +90,11 @@ fn doctest_only_uses_stable_rustdoc_and_applies_the_cli_filter() {
         );
         assert!(!log.contains("Doc-tests"), "{log}");
     }
+}
+
+/// Writes the boundary `rust` with these groups of tests.
+fn groups(sample: &Sample, groups: &str) {
+    sample.config(&[("boundaries/rust.yaml", &boundary(groups))]);
 }
 
 /// A workspace whose packages `a` and `b` need `shared` with other features, so a call for one of
@@ -127,10 +132,7 @@ fn workspace() -> Sample {
         "Cargo.toml",
         "[workspace]\nresolver = '3'\nmembers = ['a', 'b', 'quiet', 'shared']\n",
     );
-    write(
-        "fastgate.toml",
-        &crate::common::bounded("[target.all]\nrunner = 'rust'\nbudget = '20s'\n"),
-    );
+    groups(&sample, "all: { case-limit: 20s }");
     // One path on every package's own lines, so only the package tells the cases apart.
     write("README.md", "```\nassert!(true);\n```\n");
     let library = |doctest: &str, body: &str| {
@@ -154,12 +156,12 @@ fn workspace() -> Sample {
     sample
 }
 
-/// The exit code, the document and the target's log of a run over `sample`.
+/// The exit code, the document and the check's log of a run over `sample`.
 fn run_all(sample: &Sample, env: &[(&str, &str)]) -> (i32, serde_json::Value, String) {
     run_with(sample, &["run", "--json"], env)
 }
 
-/// The same for a run with these arguments, with the log of its first target.
+/// The same for a run with these arguments, with the log of its first check.
 fn run_with(
     sample: &Sample,
     args: &[&str],
@@ -190,7 +192,7 @@ fn one_call_runs_every_packages_doctests_and_builds_no_package_again() {
     );
     assert_eq!(log.matches(OPENS).count(), 3, "{log}");
     assert!(log.contains("\"fresh\":true"), "{log}");
-    // Nothing needs the library of `quiet`, so the target's build made only its test binary. It is
+    // Nothing needs the library of `quiet`, so the check's build made only its test binary. It is
     // the one thing the call still builds.
     let mut built = log.lines().filter(|line| line.contains("\"fresh\":false"));
     assert!(built.all(|line| line.contains("/quiet#")), "{log}");
@@ -218,11 +220,11 @@ fn a_failing_doctest_hides_no_other_package() {
 /// Adds `text` to the file at `path` of `sample`.
 fn add(sample: &Sample, name: &str, text: &str) {
     let path = sample.dir.path().join(name);
-    let whole = crate::common::project_text(&path).unwrap_or_default();
+    let whole = fs::read_to_string(&path).unwrap_or_default();
     sample.write(name, &(whole + text));
 }
 
-/// What says that a target's doctests did not run.
+/// What says that a check's doctests did not run.
 const NOT_RUN: &str = "the target's doctests did not run, because its tests did not build";
 
 /// The workspace with a test of package `a` that does not compile.
@@ -237,7 +239,7 @@ fn broken() -> Sample {
 }
 
 #[test]
-fn tests_that_do_not_build_end_the_target_before_any_doctest() {
+fn tests_that_do_not_build_end_the_check_before_any_doctest() {
     let sample = broken();
     for args in [&["run", "--json"][..], &["run", "--json", "--no-fail-fast"]] {
         let (exit, json, log) = run_with(&sample, args, &[]);
@@ -260,12 +262,11 @@ fn tests_that_do_not_build_end_the_target_before_any_doctest() {
 }
 
 #[test]
-fn a_failed_build_leaves_the_doctests_of_another_target_alone() {
+fn a_failed_build_leaves_the_doctests_of_another_check_alone() {
     let sample = broken();
-    add(
+    groups(
         &sample,
-        "fastgate.toml",
-        "packages = ['a']\n[target.good]\nboundary = 'fixture'\nrunner = 'rust'\nbudget = '20s'\npackages = ['b']\n",
+        "all: { packages: [a], case-limit: 20s }\ngood: { packages: [b], case-limit: 20s }",
     );
     let args = ["run", "--json", "--no-fail-fast"];
     let (exit, json, log) = run_with(&sample, &args, &[]);
@@ -274,7 +275,7 @@ fn a_failed_build_leaves_the_doctests_of_another_target_alone() {
     assert_eq!(broken["status"], "failed", "{json}");
     assert_eq!(broken["cases"]["passed"], 0, "{json}");
     assert!(!log.contains("Doc-tests"), "{log}");
-    // A failed build stops what the run's other targets have not finished, so `good` may not have
+    // A failed build stops what the run's other checks have not finished, so `good` may not have
     // run. When it did, its doctests did too.
     match good["status"].as_str() {
         Some("passed") => assert_eq!(good["cases"]["passed"], 3, "{json}"),

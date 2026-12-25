@@ -2,6 +2,7 @@
 //! account home, as the installer puts it, with the queue, scratch and RAM folders inside the
 //! test's own folder, so nothing of the real account is read or removed.
 
+use fastgate_workspace::config::test_project;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -105,12 +106,8 @@ fn lay_out(t: &Installed) -> Layout {
     let home = t.at("home/.fastgate");
     assert!(home.join("VERSION").is_file());
     let project = t.at("home/project");
-    std::fs::create_dir_all(project.join(".fastgate/boundaries")).expect("project");
-    fastgate_workspace::config::migrate::write_test_project(
-        project.join("fastgate.toml"),
-        "[project]\nid = \"p\"\n",
-    )
-    .expect("config");
+    test_project::write(&project, &[("fastgate.yaml", "id: p\n")]);
+    std::fs::create_dir(project.join(".fastgate/boundaries")).expect("project");
     std::fs::create_dir_all(t.at("runtime/fastgate/queue")).expect("queue folder");
     let scratch = [
         t.at("scratch/fastgate/scratch"),
@@ -182,7 +179,7 @@ fn yes_removes_all_it_listed(t: &Installed, l: &Layout) {
 
 fn what_is_not_fastgates_stays(t: &Installed, l: &Layout) {
     assert!(
-        l.project.join("fastgate.toml").is_file(),
+        l.project.join(".fastgate/fastgate.yaml").is_file(),
         "a project's files stay"
     );
     assert!(l.project.join(".fastgate/boundaries").is_dir());

@@ -592,7 +592,7 @@ mod tests {
         use fastgate_diag::Location;
         use fastgate_workspace::select::{Model, Pattern};
 
-        let source = Location::file("fastgate.toml");
+        let source = Location::file(".fastgate/boundaries/web.yaml");
         let unit = Target {
             rung: Rung::Lint,
             selection: SelectionKind::OptIn,

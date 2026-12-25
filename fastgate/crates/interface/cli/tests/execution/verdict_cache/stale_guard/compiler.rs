@@ -7,7 +7,9 @@
 //! - A wrapper that moves a link above a source right after the compiler read it leaves no record
 //!   either.
 
-use super::{FAILING_LIB, PASSING_LIB, commit_workspace, run_leaf, workspace};
+use super::{
+    FAILING_LIB, LEAF, LEAF_TESTS, PASSING_LIB, commit_workspace, configure, run_leaf, workspace,
+};
 use crate::common::cargo::{write_crate, write_workspace};
 use crate::common::{Sample, target, write_script};
 use crate::execution::verdict_cache::rust::run_targets;
@@ -78,32 +80,26 @@ fn rustc_wrapper_changing_compiler_behind_same_script_is_caught_and_converges() 
         ),
     ];
     write_workspace(root, &crates);
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\nenv = {{ RUSTC = '{}' }}\n",
-            wrapper.display()
-        ),
-    )
-    .unwrap();
+    let env = format!("env: {{ RUSTC: '{}' }}", wrapper.display());
+    configure(&project, "leaf", &format!("{LEAF_TESTS}, {env}"));
     commit_workspace(root);
 
     // Run 1 with mode=good: passes and records compiler = "...wrapper-mode: good".
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "run 1 should pass under good compiler: {r1}");
-    assert!(target(&r1, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r1, LEAF).get("stale_build_guard").is_none());
 
     // Switch underlying compiler mode to `bad` WITHOUT touching the wrapper script's mtime,
     // so Cargo's cached `.rustc_info.json` believes the compiler is unchanged.
     fs::write(&mode_file, "bad\n").unwrap();
 
     // Run 2 must catch the compiler change via the unit record, rebuild, and fail.
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "swapped compiler behind unchanged wrapper path must fail: {r2}"
     );
-    let guard = &target(&r2, "leaf")["stale_build_guard"];
+    let guard = &target(&r2, LEAF)["stale_build_guard"];
     assert_eq!(guard["retried"], Value::Bool(true), "{r2}");
     assert!(
         guard["files"]
@@ -113,10 +109,10 @@ fn rustc_wrapper_changing_compiler_behind_same_script_is_caught_and_converges() 
     );
 
     // Run 3 unchanged under `bad`: still fails cleanly with zero guard retries (no thrashing).
-    let (rc3, r3) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc3, r3) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc3, 1, "{r3}");
     assert!(
-        target(&r3, "leaf").get("stale_build_guard").is_none(),
+        target(&r3, LEAF).get("stale_build_guard").is_none(),
         "repeat run under bad compiler should not thrash: {r3}"
     );
 }
@@ -183,30 +179,24 @@ fn rustc_wrapper_swapping_during_build_and_back_leaves_no_stale_pass() {
             mode_file.to_str().unwrap()
         ),
     );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\nenv = {{ RUSTC = '{}' }}\n",
-            wrapper.display()
-        ),
-    )
-    .unwrap();
+    let env = format!("env: {{ RUSTC: '{}' }}", wrapper.display());
+    configure(&project, "leaf", &format!("{LEAF_TESTS}, {env}"));
     commit_workspace(root);
 
     // Run 1: Cargo built with `good` while fastgate saw `bad`, then test flipped back to `bad`.
     // Must store no pass and must not record `bad` onto `good`'s compiled units.
-    let (rc1, r1) = run_targets(&project, &["--why"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--why"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "run 1 built with good: {r1}");
 
     // Run 2 (mode is back to `bad`): Cargo's `.rustc_info.json` still has `good` and calls units
     // fresh, so the guard must rebuild them under `bad` and fail (never reusing a stale pass).
-    let (rc2, r2) = run_targets(&project, &["--why"], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--why"], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "run 2 after A->B->A compiler swap must rebuild and fail: {r2}"
     );
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );

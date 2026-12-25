@@ -1,7 +1,7 @@
 //! A run over a change that holds only Go source lets a package that starts programs rest, when Go
-//! has its result. It proves less than a run of every package, so it stores no pass of the target.
+//! has its result. It proves less than a run of every package, so it stores no pass of the check.
 
-use super::{CONFIG, project};
+use super::{GO, OLD, old_project, project};
 use crate::common::{Sample, commit, document, target, write};
 use serde_json::Value;
 use std::fs;
@@ -26,20 +26,27 @@ func TestServes(t *testing.T) {
 "#;
 const CHANGED: &[&str] = &["--changed", "HEAD"];
 
+/// The test beside the package `server`.
+const QUIET: &str = "package fixture\nimport \"testing\"\nfunc TestQuiet(t *testing.T) {}\n";
+
 struct Server {
     sample: Sample,
+    /// The name of the check that runs the module.
+    check: &'static str,
     edits: usize,
 }
 
 impl Server {
     /// A module with the package `server`, whose test is `test`, and one that it is not built
     /// from. The tests passed once, and their files are committed.
-    fn new(config: &str, test: &str) -> Self {
-        let sample =
-            project("package fixture\nimport \"testing\"\nfunc TestQuiet(t *testing.T) {}\n");
+    fn new(test: &str) -> Self {
+        Self::of(project(QUIET), "go.unit", test)
+    }
+
+    /// The same packages in the module of `sample`, whose tests are the check `check`.
+    fn of(sample: Sample, check: &'static str, test: &str) -> Self {
         let dir = sample.dir.path();
         fs::remove_dir_all(dir.join(".fastgate-settings")).expect("removed");
-        crate::common::write_project(dir.join("fastgate.toml"), config).expect("config");
         for (path, text) in [
             ("server/server_test.go", test),
             ("server/data.txt", "good"),
@@ -48,7 +55,11 @@ impl Server {
         ] {
             write(dir, path, text);
         }
-        let mut server = Self { sample, edits: 0 };
+        let mut server = Self {
+            sample,
+            check,
+            edits: 0,
+        };
         server.edit_other();
         commit(server.sample.dir.path(), "a package that starts programs");
         server.rested(&[], 0);
@@ -74,11 +85,11 @@ impl Server {
         doc
     }
 
-    /// Runs the target and gives whether the package rested.
+    /// Runs the check and gives whether the package rested.
     #[track_caller]
     fn rested(&self, args: &[&str], exit: i32) -> bool {
         let doc = self.run(args, exit);
-        let go = target(&doc, "go");
+        let go = target(&doc, self.check);
         assert!(go["reused"].is_null(), "{doc}");
         let why = go["cache"]["why"].as_str().unwrap_or_default();
         let rested = why.contains("1 of its packages that can start programs rested");
@@ -95,7 +106,9 @@ impl Server {
             .status();
         assert!(status.expect("run fastgate").success());
         let doc: Value = serde_json::from_slice(&fs::read(&path).expect("read")).expect("a report");
-        let why = target(&doc, "go")["cache"]["why"].as_str().expect("a note");
+        let why = target(&doc, self.check)["cache"]["why"]
+            .as_str()
+            .expect("a note");
         assert!(why.contains("can start programs rested"), "{why}");
         fs::remove_file(path).expect("removed");
     }
@@ -119,7 +132,7 @@ impl Server {
 
 #[test]
 fn source_that_the_package_is_not_built_from_lets_it_rest_only_over_a_change() {
-    let mut server = Server::new(CONFIG, SERVER);
+    let mut server = Server::new(SERVER);
     server.edit_other();
     assert!(server.rested(CHANGED, 0));
     assert!(server.rested(CHANGED, 0), "the first run stored no pass");
@@ -134,14 +147,14 @@ fn source_that_the_package_is_not_built_from_lets_it_rest_only_over_a_change() {
     assert!(server.rested(CHANGED, 1), "the edited package ran");
 
     // The quiet package can replay from Go's own cache. The server must run, and then the pass of
-    // the whole target answers a run over a change too.
+    // the whole check answers a run over a change too.
     server.edit_other();
     let fresh = server.run(&[], 0);
-    let why = target(&fresh, "go")["cache"]["why"].as_str().unwrap();
+    let why = target(&fresh, "go.unit")["cache"]["why"].as_str().unwrap();
     assert!(why.contains("pass was stored"), "{fresh}");
     for args in [&[][..], CHANGED] {
         let doc = server.run(args, 0);
-        assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+        assert!(!target(&doc, "go.unit")["reused"].is_null(), "{doc}");
     }
     server.edit_other();
     assert!(!server.rested(&["--changed", "HEAD", "--no-cache"], 0));
@@ -155,8 +168,8 @@ fn source_that_the_package_is_not_built_from_lets_it_rest_only_over_a_change() {
 
 #[test]
 fn a_change_that_is_not_known_in_full_runs_the_package() {
-    let config = format!("[selection]\nignore-untracked = ['scratch/**']\n{CONFIG}");
-    let mut server = Server::new(&config, SERVER);
+    let config = format!("[selection]\nignore-untracked = ['scratch/**']\n{OLD}");
+    let mut server = Server::of(old_project(QUIET, &config), "go", SERVER);
     server.edit_other();
     server.write("scratch/x.txt", "left out of the change");
     assert!(!server.rested(CHANGED, 0));
@@ -165,36 +178,39 @@ fn a_change_that_is_not_known_in_full_runs_the_package() {
     assert!(server.rested(CHANGED, 0));
 }
 
-/// Git does not show the file, and the pass of another target does. So the change holds more than
-/// Go source, whichever target the run names.
+/// Git does not show the file, and the pass of another check does. So the change holds more than
+/// Go source, whichever check the run names.
 #[test]
-fn an_ignored_file_that_another_target_opened_runs_the_package() {
-    let go = "[boundary.module]\npaths = ['go.mod', '**/*.go', 'server/**']\n\
-              [target.go]\nboundary = 'module'\n";
-    let note = "[boundary.notes]\npaths = ['notes/**']\n[target.note]\nboundary = 'notes'\n\
-                runner = 'command'\ncommand = ['sh', '-c', 'cat notes/dist/a.txt || true']\n";
-    let config = CONFIG.replace("[target.go]\n", go) + note;
-    let mut server = Server::new(&config, SERVER);
+fn an_ignored_file_that_another_check_opened_runs_the_package() {
+    let go = GO.replace("['**']", "[go.mod, '**/*.go', 'server/**']");
+    let notes = "paths: ['notes/**']\ncustom:\n  note:\n    type: test\n    \
+                 run: [sh, -c, 'cat notes/dist/a.txt || true']\n    reads: []\n";
+    let sample = project(QUIET);
+    sample.config(&[
+        ("boundaries/go.yaml", &go),
+        ("boundaries/notes.yaml", notes),
+    ]);
+    let mut server = Server::of(sample, "go.unit", SERVER);
     server.write(".gitignore", "/notes/dist/\n");
     server.write("notes/dist/a.txt", "one");
     commit(server.sample.dir.path(), "an ignored folder");
-    let first = server.run(&["note"], 0);
-    let why = target(&first, "note")["cache"]["why"].as_str();
+    let first = server.run(&["notes.note"], 0);
+    let why = target(&first, "notes.note")["cache"]["why"].as_str();
     assert!(why.unwrap_or_default().contains("was stored"), "{why:?}");
-    // The named run comes first: side by side, the file would count for both targets.
-    for args in [&["go", "--changed", "HEAD"][..], CHANGED] {
+    // The named run comes first: side by side, the file would count for both checks.
+    for args in [&["go.unit", "--changed", "HEAD"][..], CHANGED] {
         server.edit_other();
         assert!(server.rested(args, 0), "{args:?}: nothing else moved");
         server.edit_other();
         server.write("notes/dist/a.txt", &format!("{} edits", server.edits));
         assert!(!server.rested(args, 0), "{args:?}: the ignored file moved");
-        server.run(&["note"], 0);
+        server.run(&["notes.note"], 0);
     }
 }
 
 #[test]
 fn a_file_that_go_does_not_see_runs_the_package_while_the_change_holds_it() {
-    let mut server = Server::new(CONFIG, SERVER);
+    let mut server = Server::new(SERVER);
     server.write("server/testdata/sample.go", "evil");
     server.edit_other();
     assert!(
@@ -229,7 +245,7 @@ func TestBuilds(t *testing.T) {
     if out, err := exec.Command("go", "build", "../_built").CombinedOutput(); err != nil { t.Fatal(string(out)) }
 }
 "#;
-    let server = Server::new(CONFIG, builds);
+    let server = Server::new(builds);
     server.write(
         "_built/built.go",
         "package built\nconst Good int = \"evil\"\n",
@@ -242,7 +258,7 @@ func TestBuilds(t *testing.T) {
 fn a_package_without_a_case_never_rests() {
     let empty = SERVER.replace("func TestServes", "func serves");
     let empty = empty.replace("os.Exit(m.Run())", "serves(nil); os.Exit(m.Run())");
-    let mut server = Server::new(CONFIG, &empty);
+    let mut server = Server::new(&empty);
     server.write("server/data.txt", "evil");
     commit(
         server.sample.dir.path(),

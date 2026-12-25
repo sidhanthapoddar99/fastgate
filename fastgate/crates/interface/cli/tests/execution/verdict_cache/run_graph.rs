@@ -2,7 +2,7 @@
 //! the file. The passes decide alone, so each case looks at what the graph would have done.
 
 use super::untold::{compared, home, run, run_at};
-use super::whole::{COMMAND, Project};
+use super::whole::{CHECK, CUSTOM, Project};
 use crate::common::interrupt::kill_every_fastgate;
 use crate::common::{FIXED_QUEUE, SHORT_RETIREMENT, document, target};
 use serde_json::{Value, json};
@@ -28,15 +28,15 @@ fn counted(project: &Project, why: &str) -> Option<Value> {
 }
 
 /// The green of another run, which began while the killed one still ran, answers no more. The next one
-/// does, so the target is compared again.
+/// does, so the check is compared again.
 #[test]
 fn a_killed_run_takes_the_older_green_away_and_the_next_run_is_compared_again() {
-    let machine = "[machine]\ncpu = '4'\nmemory = '2GiB'\n";
-    let mut project = Project::command(&format!("{machine}{COMMAND}threads = 1\n"));
+    let mut project = Project::custom(&format!("{CUSTOM}    parallel: false\n"));
+    project.sample.machine("cpu=4 memory=2GiB");
     project.capacity = Some(FIXED_QUEUE);
     project.write(".git/hold", "");
     let mut held = project.sample.kept_command();
-    held.envs(project.capacity).args(["run", "t"]);
+    held.envs(project.capacity).args(["run", CHECK]);
     held.env("FG_TEST_DRAW_SAMPLES", project.git.join("draw"));
     let said_by_it = project.sample.home.path().join("held");
     let out = fs::File::create(&said_by_it).expect("a file");
@@ -52,7 +52,7 @@ fn a_killed_run_takes_the_older_green_away_and_the_next_run_is_compared_again() 
     fs::remove_file(project.git.join("hold")).expect("removed");
     for reused in [false, true] {
         let beside = run(&project, &[], 0);
-        let cache = &target(&beside, "t")["reused"];
+        let cache = &target(&beside, CHECK)["reused"];
         assert_eq!(!cache.is_null(), reused, "{beside}");
         assert_eq!(
             compared(&beside),
@@ -76,7 +76,7 @@ fn a_killed_run_takes_the_older_green_away_and_the_next_run_is_compared_again() 
 /// It may still write what the test rests on.
 #[test]
 fn a_run_whose_program_goes_on_after_it_leaves_no_result() {
-    let mut project = Project::command(COMMAND);
+    let mut project = Project::custom(CUSTOM);
     project.capacity = Some(SHORT_RETIREMENT);
     let note = fs::read_to_string(project.root().join("note")).expect("the script");
     let goes_on = "[ ! -e 'GIT/child' ] || (setsid sleep 60 > /dev/null 2>&1 &)\n";
@@ -117,7 +117,7 @@ fn lines(folder: &Path) -> Vec<String> {
     found
 }
 
-/// A way to break a graph, what the next run says of the target, and in how many lines.
+/// A way to break a graph, what the next run says of the check, and in how many lines.
 type Way = (&'static str, fn(&Path), (&'static str, &'static str), usize);
 
 const WAYS: [Way; 3] = [
@@ -153,7 +153,7 @@ const WAYS: [Way; 3] = [
 #[test]
 fn a_broken_or_missing_graph_costs_its_own_project_the_history_and_nobody_a_run() {
     for (what, breaks, (result, why), told) in WAYS {
-        let (project, other) = (Project::command(COMMAND), Project::command(COMMAND));
+        let (project, other) = (Project::custom(CUSTOM), Project::custom(CUSTOM));
         let home = home(&project);
         for of in [&project, &other] {
             run_at(&home, of, &[], 0);
@@ -161,7 +161,7 @@ fn a_broken_or_missing_graph_costs_its_own_project_the_history_and_nobody_a_run(
         let graph = graph_of(&home, &project);
         breaks(&graph);
         let next = run_at(&home, &project, &[], 0);
-        assert!(!target(&next, "t")["reused"].is_null(), "{what}: {next}");
+        assert!(!target(&next, CHECK)["reused"].is_null(), "{what}: {next}");
         let logs = home.join("logs");
         assert_eq!(lines(&logs).len(), told, "{what}: {:?}", lines(&logs));
         let beside = run_at(&home, &other, &[], 0);

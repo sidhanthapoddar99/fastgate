@@ -1,7 +1,6 @@
 use super::*;
 use fastgate_graph::{Graph, NewName, Piece, Print, RunGraph};
-use fastgate_workspace::config::migrate::write_test_project;
-use fastgate_workspace::config::{Find, LoadOptions, load};
+use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
@@ -149,9 +148,8 @@ fn a_checkout_whose_path_is_no_text_is_cleaned_once() {
     fs::write(named.join("src/lib.rs"), "").expect("its library");
     let manifest = "[package]\nname = 'a'\nversion = '0.1.0'\nedition = '2024'\n";
     fs::write(named.join("Cargo.toml"), manifest).expect("its manifest");
-    let config =
-        "[boundary.all]\npaths = ['**']\n[target.app]\nboundary = 'all'\nrunner = 'rust'\n";
-    write_test_project(named.join("fastgate.toml"), config).expect("its config");
+    let tests = "language: rust\npaths: ['**']\ntest: { unit: {} }\n";
+    test_project::write(&named, &[("boundaries/all.yaml", tests)]);
     let loaded = load(&LoadOptions::files_only(Find::Upward(named))).expect("a project");
     let runs: Vec<Run> = loaded.config.runs.values().cloned().collect();
     let after = after(&dir.path().join("home"), &root, runs);

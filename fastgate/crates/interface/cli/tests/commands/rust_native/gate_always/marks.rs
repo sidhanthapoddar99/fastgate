@@ -1,6 +1,6 @@
 //! The pass of a unit that always runs answers only for the unit's last start, whatever ended it.
 
-use super::{Always, fs, kept};
+use super::{Always, Beside, PROBE, SCAN, fs, kept};
 use crate::common::busy::{Busy, piped, tickets};
 use crate::common::interrupt::{interrupt_when, output_within};
 use crate::common::{assert_json_exit, git};
@@ -50,8 +50,8 @@ fn worktree(root: &Path) -> (tempfile::TempDir, PathBuf) {
 }
 
 const RUNS: [&[&str]; 3] = [
-    &["run", "scan", "probe", "--json"],
-    &["run", "scan", "probe", "--no-cache", "--json"],
+    &["run", SCAN, PROBE, "--json"],
+    &["run", SCAN, PROBE, "--no-cache", "--json"],
     &["gate", "--all", "--no-cache", "--json"],
 ];
 
@@ -113,7 +113,7 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
     // The first run holds the queue, so the other one gets a queue of its own.
     let queue = tempfile::tempdir().unwrap();
     // What a gate starts for its units.
-    let run = ["run", "scan", "probe", "--no-fail-fast", "--json"];
+    let run = ["run", SCAN, PROBE, "--no-fail-fast", "--json"];
     let gates = [&run[..], &["--keeps-always"]].concat();
     let beside: [Option<(&Path, i32)>; 3] = [None, Some((&other, 1)), Some((root, 0))];
     for between in beside {
@@ -145,44 +145,59 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
     }
 }
 
-/// A step that the units need, and that fails while the folder outside holds `broken`.
-const STEP: &str =
-    "\n[step.made]\ncommand = ['/bin/sh', '-c', 'test ! -e {at}/broken']\ninputs = []\n";
+/// The script of the recipe, which makes a file that Git ignores.
+const MAKES: &str = "echo made > private/made.txt\n";
+
+/// Both units need a recipe that runs the script `ask.sh`.
+fn needing_a_recipe() -> Always {
+    Always::beside(&Beside {
+        lines: MAKES,
+        recipe: Some("run: [/bin/sh, ask.sh]\nreads: [ask.sh]\nwrites: [private/made.txt]\n"),
+        ..Beside::default()
+    })
+}
+
+impl Always {
+    /// Runs `act` while the recipe's script is broken. Afterwards every file is as it was, so only
+    /// what ran meanwhile can end a pass.
+    fn while_broken(&self, act: impl FnOnce()) {
+        self.write("ask.sh", "exit 1\n");
+        act();
+        self.write("ask.sh", MAKES);
+    }
+}
 
 #[test]
-fn a_step_that_failed_ends_every_pass_that_needs_it() {
-    let always = Always::needing("needs = ['made']\n", STEP, ("", ""));
-    let broken = always.outside.path().join("broken");
+fn a_recipe_that_failed_ends_every_pass_that_needs_it() {
+    let always = needing_a_recipe();
     for args in RUNS {
-        let before = always.runs();
         always.gate(0);
-        assert_eq!(always.runs(), before, "the passes answer before {args:?}");
-        fs::write(&broken, "").unwrap();
-        always.json(args, 3);
-        fs::remove_file(&broken).unwrap();
+        always.while_broken(|| ());
+        always.at_once(&format!("the passes answer before {args:?}"));
+        let before = always.runs();
+        always.while_broken(|| drop(always.json(args, 3)));
         let after = always.runs();
-        assert_eq!(after, before, "the step keeps the units from starting");
-        always.runs_again(&format!("the step had failed in {args:?}"));
+        assert_eq!(after, before, "the recipe keeps the units from starting");
+        always.runs_again(&format!("the recipe had failed in {args:?}"));
     }
 }
 
 /// The unit that the run selected gets a new pass, so the gate starts both only when the other one,
 /// which the run did not select, has lost its own.
 #[test]
-fn a_step_that_failed_ends_the_pass_of_a_unit_that_the_run_did_not_select() {
-    let always = Always::needing("needs = ['made']\n", STEP, ("", ""));
-    let broken = always.outside.path().join("broken");
-    let probe = ["run", "probe", "--keeps-always", "--json"];
+fn a_recipe_that_failed_ends_the_pass_of_a_unit_that_the_run_did_not_select() {
+    let always = needing_a_recipe();
+    let probe = ["run", PROBE, "--keeps-always", "--json"];
     for breaks in [false, true] {
-        if breaks {
-            fs::write(&broken, "").unwrap();
-            always.json(&["run", "probe", "--json"], 3);
-            fs::remove_file(&broken).unwrap();
-        }
+        always.while_broken(|| {
+            if breaks {
+                always.json(&["run", PROBE, "--json"], 3);
+            }
+        });
         always.json(&probe, 0);
         match breaks {
             false => drop(always.at_once("both units have a pass")),
-            true => always.runs_again("the step of the other unit had failed"),
+            true => always.runs_again("the recipe of the other unit had failed"),
         }
     }
 }

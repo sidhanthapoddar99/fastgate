@@ -1,40 +1,36 @@
 //! `fastgate plan` with explicit paths and with changes from a real Git repository.
 
+use super::parts::roots::split;
 use crate::common;
 use crate::common::{Sample, code, git, stdout};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-const CONFIG: &str = r#"
-[selection]
-ignore-untracked = ["Binary/**"]
+/// Two boundaries with a check each. Both use `lib`, which has none, and `api.unit` reads a file that
+/// is ignored for everybody else.
+const CONFIG: &[(&str, &str)] = &[
+    ("fastgate.yaml", "id: fixture\n"),
+    ("boundaries/lib.yaml", "paths: [lib/**]\n"),
+    (
+        "boundaries/api.yaml",
+        "paths: [api/**]\nuses: [lib]\n\
+         custom: { unit: { type: test, run: ['true'], reads: [docs/api.md] } }\n",
+    ),
+    ("boundaries/web.yaml", WEB),
+    (".fastignore", "**/README.md\ndocs/**\n"),
+];
+const WEB: &str = "paths: [web/**]\nuses: [lib]\n\
+                   custom: { unit: { type: test, run: ['true'], reads: [] } }\n";
 
-[[rule]]
-paths = ["**/README.md", "docs/**"]
-ignore = true
-
-[[rule]]
-paths = ["lib/**"]
-owner = "lib"
-
+/// A rule of its own beside a boundary.
+const RULE: &str = r#"
 [[rule]]
 paths = ["web/layout/**"]
 owner = "layout"
 
-[group.lib]
-reaches = ["api", "web"]
-
 [group.layout]
-selects = ["web-focus"]
-
-[boundary.lane-api]
-paths = ["api/**"]
-[target.api]
-runner = "command"
-command = ["true"]
-boundary = 'lane-api'
-reads = ["docs/api.md"]
+selects = ["web"]
 
 [boundary.lane-web]
 paths = ["web/**"]
@@ -42,13 +38,6 @@ paths = ["web/**"]
 runner = "command"
 command = ["true"]
 boundary = 'lane-web'
-
-[target.web-focus]
-boundary = 'lane-web'
-runner = "command"
-command = ["true"]
-selection = "affected"
-covered-by = ["web"]
 "#;
 
 fn write(dir: &Path, path: &str) {
@@ -59,7 +48,8 @@ fn write(dir: &Path, path: &str) {
 
 /// An explicit project ID lets the plan read timing history without consulting Git.
 fn project_without_git() -> Sample {
-    let sample = Sample::without_repo(CONFIG);
+    let sample = Sample::without_repo("");
+    sample.config(CONFIG);
     write_sources(sample.dir.path());
     sample
 }
@@ -78,9 +68,8 @@ fn write_sources(dir: &Path) {
 
 /// The sample with this file's config and a few sources committed on `main`, HEAD on `work`.
 fn project() -> Sample {
-    let s = Sample::new();
+    let s = Sample::with_config(CONFIG);
     let dir = s.dir.path();
-    crate::common::write_project(dir.join("fastgate.toml"), CONFIG).expect("config");
     write_sources(dir);
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", "project"]);
@@ -103,7 +92,7 @@ fn without_a_change_set_the_plan_is_every_default_target() {
     let (doc, out) = s.json(&["plan"]);
     assert_eq!(code(&out), 0);
     assert_eq!(doc["outcome"], "full-run");
-    assert_eq!(names(&doc, "targets"), ["api", "web"]);
+    assert_eq!(names(&doc, "targets"), ["api.unit", "web.unit"]);
     assert_eq!(doc["targets"][0]["tier"], "fast");
     assert_eq!(doc["targets"][0]["last_time"], Value::Null);
     assert_eq!(doc["skipped_untracked"], Value::Null);
@@ -117,16 +106,15 @@ fn a_plan_of_mixed_changes_gives_each_target_its_reasons_in_json_and_text() {
     let dir = s.dir.path();
     fs::write(dir.join("lib/a.rs"), "changed").expect("an edit");
     fs::write(dir.join("web/layout/d.ts"), "changed").expect("an edit");
-    // A rule ignores `docs/**`, but `api` reads this file.
+    // `.fastignore` has `docs/**`, but `api.unit` reads this file.
     write(dir, "docs/api.md");
-    write(dir, "Binary/setup.exe");
     write(dir, "api/two words.py");
     let (doc, out) = s.json(&["plan", "--changed", "main"]);
     assert_eq!(code(&out), 0, "{doc:#}");
     assert_eq!(doc["outcome"], "selected");
     assert!(doc["base"].as_str().is_some_and(|b| b.len() == 40));
     assert_eq!(doc["paths"].as_array().expect("paths").len(), 4, "{doc:#}");
-    assert_eq!(names(&doc, "targets"), ["api", "web"]);
+    assert_eq!(names(&doc, "targets"), ["api.unit", "web.unit"]);
     let reasons = doc["targets"][0]["reasons"].as_array().expect("reasons");
     assert!(
         reasons
@@ -138,22 +126,17 @@ fn a_plan_of_mixed_changes_gives_each_target_its_reasons_in_json_and_text() {
     let shown = ["path", "owner", "via"].map(|key| &reason[key]);
     assert_eq!(
         serde_json::json!([shown, reason["rule"]["glob"]]),
-        serde_json::json!([["lib/a.rs", "lib", ["web"]], "lib/**"])
+        serde_json::json!([["lib/a.rs", "lib", ["web", "web.unit"]], "lib/**"])
     );
-    // The explicit group and the web boundary both contribute reasons.
+    // The used boundary and the check's own both contribute reasons.
     assert_eq!(
         doc["targets"][1]["paths"],
         serde_json::json!(["lib/a.rs", "web/layout/d.ts"])
     );
-    assert_eq!(names(&doc, "covered"), ["web-focus"]);
-    assert_eq!(doc["covered"][0]["covered_by"], "web");
-    assert_eq!(doc["skipped_untracked"], 1);
     assert_eq!(
         doc["next"][0], "fastgate plan --explain 'api/two words.py'",
         "a path a shell would split is quoted"
     );
-    let text = stdout(&s.run(&["plan", "--changed", "main"]));
-    assert!(text.contains("1 untracked path(s) left out"), "{text}");
 }
 
 #[test]
@@ -182,7 +165,8 @@ fn a_docs_only_change_and_no_change_say_what_a_run_would_exit() {
 
 #[test]
 fn explain_shows_the_rule_the_lost_rules_and_the_targets() {
-    let s = project_without_git();
+    let s = Sample::without_repo(RULE);
+    write_sources(s.dir.path());
     let (doc, out) = s.json(&["plan", "--explain", "web/layout/d.ts"]);
     assert_eq!(code(&out), 0);
     let path = &doc["paths"][0];
@@ -210,7 +194,7 @@ fn explaining_a_path_outside_the_project_reaches_no_target() {
     let root = s.dir.path().canonicalize().expect("a root");
     let inside = root.join("web/layout/d.ts");
     let (doc, _) = s.json(&["plan", "--explain", inside.to_str().expect("UTF-8")]);
-    assert_eq!(doc["paths"][0]["owner"], "lane-web");
+    assert_eq!(doc["paths"][0]["owner"], "web");
 }
 
 #[test]
@@ -224,14 +208,11 @@ fn a_bad_ref_exits_2() {
 #[test]
 fn an_invalid_model_exits_2_before_any_selection() {
     let s = project_without_git();
-    let bad = CONFIG.replace(
-        "reaches = [\"api\", \"web\"]",
-        "reaches = [\"api\", \"ghost\"]",
-    );
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), bad).expect("config");
+    let bad = WEB.replace("[lib]", "[lib, ghost]");
+    s.write(".fastgate/boundaries/web.yaml", &bad);
     let (doc, out) = s.json(&["plan"]);
     assert_eq!(code(&out), 2);
-    assert_eq!(doc["diagnostics"][0]["code"], "FG4002");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG2047");
 }
 
 #[test]
@@ -253,7 +234,7 @@ fn the_follow_up_for_a_project_below_the_git_root_climbs_out_for_an_outside_path
     let s = project();
     let dir = s.dir.path();
     fs::create_dir_all(dir.join("sub")).expect("a folder");
-    for part in ["fastgate.toml", ".fastgate"] {
+    for part in [".fastgate", ".fastignore"] {
         fs::rename(dir.join(part), dir.join("sub").join(part)).expect("a move");
     }
     git(dir, &["add", "-A"]);
@@ -305,44 +286,40 @@ fn a_kind_of_check_that_the_project_does_not_have_leaves_nothing_to_check() {
 /// A suite that runs only by name is named, so nobody takes the plan for all there is.
 #[test]
 fn a_plan_names_the_targets_that_run_only_by_name() {
-    let sample = Sample::new();
-    let target = |name: &str, more: &str| {
-        format!(
-            "[target.{name}]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n{more}"
-        )
-    };
-    let parts = "[target.all]\nrunner = 'parts'\nparts = ['piece']\n";
-    let main = target("unit", "") + &target("piece", "selection = 'opt-in'\n") + parts;
     let suites: String = (0..10)
         .map(|n| {
-            target(
-                &format!("suite-{n}"),
-                &format!("selection = 'opt-in'\ndescription = 'Suite {n}'\n"),
-            )
+            let suite = "type: test, run: ['true'], reads: [], when: asked";
+            format!("  suite-{n}: {{ {suite}, description: Suite {n} }}\n")
         })
         .collect();
-    let whole = crate::common::bounded(main + &suites);
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), whole).unwrap();
-    let (doc, out) = sample.json(&["plan"]);
-    assert_eq!(code(&out), 0, "{doc:#}");
+    let unit = "  unit: { type: test, run: ['true'], reads: [] }\n";
+    let api = format!("paths: [api/**]\ncustom:\n{unit}{suites}");
+    let parts = [("a", "true"), ("b", "true")];
+    let sample = split(&parts, &[("boundaries/api.yaml", &api)]);
+    let plan = |args: &[&str]| {
+        let out = sample.kept_command().arg("plan").args(args).output();
+        out.expect("the binary runs")
+    };
+    let (doc, exit) = common::document(&plan(&["--json"]));
+    assert_eq!(exit, 0, "{doc:#}");
     common::conforms(&sample, &["plan"], &doc);
     let planned = doc["targets"].as_array().unwrap().iter();
     let planned: Vec<_> = planned
         .map(|target| target["name"].as_str().unwrap())
         .collect();
-    assert_eq!(planned, ["all", "unit"]);
+    assert_eq!(planned, ["api.unit", "split.mix"]);
     let left = doc["opt_in"].as_array().unwrap();
     assert_eq!(
         left.len(),
         10,
         "a part that its parent runs is not left out"
     );
-    assert_eq!(left[0]["name"], "suite-0");
+    assert_eq!(left[0]["name"], "api.suite-0");
     assert_eq!(left[0]["description"], "Suite 0");
-    let said = stdout(&sample.run(&["plan"]));
+    let said = stdout(&plan(&[]));
     assert!(
         said.contains(
-            "\n10 with `when: asked`, run only by name or with `fastgate run --all`:\n  suite-0 "
+            "\n10 with `when: asked`, run only by name or with `fastgate run --all`:\n  api.suite-0 "
         ),
         "{said}"
     );
@@ -353,8 +330,7 @@ fn a_plan_names_the_targets_that_run_only_by_name() {
         "{said}"
     );
 
-    let out = sample.run(&["plan", "--json", "--explain", "README.md"]);
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let (doc, _) = common::document(&plan(&["--json", "--explain", "README.md"]));
     assert!(doc["opt_in"].is_null(), "{doc:#}");
 }
 

@@ -1,83 +1,19 @@
-//! A clean run keeps every pass it proved, with parts and in a serial run too; a workspace with
-//! member globs shares its metadata; and the warning about a change during the run comes only to a
-//! target whose build may be older than its inputs, and names the files.
+//! A clean run keeps every pass it proved, in a serial run too; a workspace with member globs shares
+//! its metadata; and the warning about a change during the run comes only to a check whose build may
+//! be older than its inputs, and names the files.
 
 use super::{
-    Checkout, DECLARED, LEAF2_ASSERT_3, ONE_THREAD, PASS_3, USES_MATHLIB, assert_no_stale_warning,
-    assert_one_stale_warning, stale_cause, targets,
+    Checkout, DECLARED, LEAF2_ASSERT_3, PASS_3, USES_MATHLIB, assert_no_stale_warning,
+    assert_one_stale_warning, groups, stale_cause, targets,
 };
 use crate::common::cargo::write_crate;
 use crate::common::{assert_reused, target, write};
 
+/// Whoever builds for the group must name its compiler for the others. Their cases start as soon as
+/// Cargo ends, and the question must not end them.
 #[test]
-fn part_building_for_group_lets_plain_targets_store_every_pass() {
-    let config = "
-[machine]
-cpu = '1'
-[target.a1]
-runner = 'rust'
-packages = ['a']
-lib = true
-selection = 'opt-in'
-[target.b1]
-runner = 'rust'
-packages = ['b']
-lib = true
-selection = 'opt-in'
-[target.aa]
-runner = 'parts'
-parts = ['a1', 'b1']
-[target.c]
-runner = 'rust'
-packages = ['c']
-lib = true
-cache-inputs = 'declared'
-[target.d]
-runner = 'rust'
-packages = ['a']
-lib = true
-cache-inputs = 'declared'
-";
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("a", USES_MATHLIB, LEAF2_ASSERT_3),
-        ("b", USES_MATHLIB, LEAF2_ASSERT_3),
-        ("c", USES_MATHLIB, LEAF2_ASSERT_3),
-    ];
-    let checkout = Checkout::new(config, &crates, |_| {});
-    let (doc, exit) = checkout.run(&["aa", "c", "d", "--why"]);
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(checkout.builds().len(), 1, "{doc}");
-    assert_no_stale_warning(&doc);
-
-    let mut stored = 0;
-    for name in ["c", "d"] {
-        let why = target(&doc, name)["cache"]["why"].as_str().unwrap_or("");
-        if why.contains("a verified pass was stored") {
-            stored += 1;
-        }
-    }
-    assert_eq!(
-        stored, 2,
-        "both plain targets sharing the part's group build must store their passes: {doc}"
-    );
-
-    let (second, second_exit) = checkout.run(&["aa", "c", "d", "--why"]);
-    assert_eq!(second_exit, 0, "{second}");
-    assert_reused(&second, &["c", "d"]);
-}
-
-/// Three of the four targets may build for the group and store nothing themselves, so whoever
-/// builds must name its compiler for the fourth. Their cases start as soon as Cargo ends, and the
-/// question must not end them.
-#[test]
-fn naming_the_compiler_for_another_target_leaves_running_cases_alone() {
-    let names = ["a", "b", "c", "d"];
-    let config = format!(
-        "[machine]\ncpu = '4'\n{}{}",
-        targets(&names[..3], ""),
-        targets(&names[3..], DECLARED)
-    );
+fn naming_the_compiler_for_another_check_leaves_running_cases_alone() {
+    let names = ["rust.a", "rust.b", "rust.c", "rust.d"];
     let slow =
         "#[test]\nfn waits() { std::thread::sleep(std::time::Duration::from_millis(600)); }\n";
     let crates = [
@@ -87,14 +23,17 @@ fn naming_the_compiler_for_another_target_leaves_running_cases_alone() {
         ("c", USES_MATHLIB, slow),
         ("d", USES_MATHLIB, LEAF2_ASSERT_3),
     ];
-    let checkout = Checkout::new(&config, &crates, |_| {});
-    let (doc, exit) = checkout.run(&["a", "b", "c", "d", "--why"]);
+    let checkout = Checkout::new(&groups(&["a", "b", "c", "d"], ""), &crates, |_| {});
+    checkout.sample.machine("cpu=4");
+    let (doc, exit) = checkout.run(&[&names[..], &["--why"]].concat());
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(checkout.builds().len(), 1, "{doc}");
     for name in names {
         assert_eq!(target(&doc, name)["cases"]["passed"], 1, "{doc}");
     }
-    let note = target(&doc, "d")["cache"]["why"].as_str().unwrap_or("");
+    let note = target(&doc, "rust.d")["cache"]["why"]
+        .as_str()
+        .unwrap_or("");
     assert!(note.contains("a verified pass was stored"), "{doc}");
 }
 
@@ -103,7 +42,7 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
     let names: Vec<String> = (1..=6).map(|i| format!("t{i:02}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let config = format!(
-        "{ONE_THREAD}[step.prep]\ncommand = ['true']\noutputs = ['generated/**']\n{}{}",
+        "[step.prep]\ncommand = ['true']\noutputs = ['generated/**']\n{}{}",
         targets(&names[..2], &format!("needs = ['prep']\n{DECLARED}")),
         targets(&names[2..], DECLARED)
     );
@@ -113,7 +52,7 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
             .iter()
             .map(|name| (*name, USES_MATHLIB, LEAF2_ASSERT_3)),
     );
-    let checkout = Checkout::new(&config, &crates, |_| {});
+    let checkout = Checkout::stepped(&config, &crates, |_| {}).one_thread();
     let args = [&["--why"], &*names].concat();
 
     let (first, exit1) = checkout.run(&args);
@@ -156,8 +95,7 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
 #[test]
 fn a_workspace_with_member_globs_asks_for_its_metadata_once() {
     let names = ["t01", "t02", "t03"];
-    let config = format!("{ONE_THREAD}{}", targets(&names, ""));
-    let checkout = Checkout::new(&config, &[], |root| {
+    let checkout = Checkout::new(&groups(&names, ""), &[], |root| {
         write(
             root,
             "Cargo.toml",
@@ -166,38 +104,39 @@ fn a_workspace_with_member_globs_asks_for_its_metadata_once() {
         for name in names {
             write_crate(root, &format!("crates/{name}"), "", "#[test]\nfn ok() {}\n");
         }
-    });
-    let (doc, exit) = checkout.run(&["t01", "t02", "t03", "--no-cache"]);
+    })
+    .one_thread();
+    let (doc, exit) = checkout.run(&["rust.t01", "rust.t02", "rust.t03", "--no-cache"]);
     assert_eq!(exit, 0, "{doc}");
     let meta = checkout.metadata();
     assert_eq!(
         meta.len(),
         1,
-        "single-component glob workspace must share cargo metadata across all targets: {meta:?}"
+        "single-component glob workspace must share cargo metadata across all checks: {meta:?}"
     );
 }
 
 #[test]
 fn own_crate_writes_skip_fg6034_while_shared_crate_writes_name_up_to_three_files() {
-    // Part A: each target writes only inside its own crate -> NO FG6034 warning.
+    // Part A: each check writes only inside its own crate -> NO FG6034 warning.
     let names = ["a", "b", "c"];
-    let config = format!("{ONE_THREAD}{}", targets(&names, DECLARED));
     let workspace = |tests: [&str; 3]| {
         let mut crates = vec![("mathlib", "", PASS_3)];
         crates.extend(std::iter::zip(names, tests).map(|(name, test)| (name, USES_MATHLIB, test)));
-        Checkout::new(&config, &crates, |_| {})
+        Checkout::new(&groups(&names, ""), &crates, |_| {}).one_thread()
     };
+    let words = ["rust.a", "rust.b", "rust.c", "--why"];
     let own_write = r#"#[test]
 fn witness() {
     assert_eq!(mathlib::value(), 3);
     std::fs::write("out.txt", "x").unwrap();
 }
 "#;
-    let (doc, exit) = workspace([own_write; 3]).run(&["a", "b", "c", "--why"]);
+    let (doc, exit) = workspace([own_write; 3]).run(&words);
     assert_eq!(exit, 0, "{doc}");
     assert_no_stale_warning(&doc);
 
-    // Part B: target `a` writes four files into shared `mathlib` -> `b` and `c` get ONE FG6034
+    // Part B: `a` writes four files into shared `mathlib` -> `b` and `c` get ONE FG6034
     // naming up to three changed files and the actionable advice.
     let shared_write = r#"#[test]
 fn witness() {
@@ -209,9 +148,9 @@ fn witness() {
 }
 "#;
     let checkout = workspace([shared_write, LEAF2_ASSERT_3, LEAF2_ASSERT_3]);
-    let (doc2, exit2) = checkout.run(&["a", "b", "c", "--why"]);
+    let (doc2, exit2) = checkout.run(&words);
     assert_eq!(exit2, 0, "{doc2}");
-    assert_one_stale_warning(&doc2, &["b", "c"]);
+    assert_one_stale_warning(&doc2, &["rust.b", "rust.c"]);
     let cause = stale_cause(&doc2);
     for file in ["mathlib/out1.txt", "mathlib/out2.txt", "mathlib/out3.txt"] {
         assert!(

@@ -1,13 +1,23 @@
 //! Session-variable stripping, fixed locale, environment miss names, and strict mode.
 
+use super::noise::NOISE_NAMES;
 use crate::common::{Sample, assert_reused, code, commit, document, fixture, stdout};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-pub(super) const RUST_TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
-cache-inputs = 'declared'\n";
+/// The check of [`app`].
+pub(super) const UNIT: &str = "app.unit";
+
+/// The boundary of the fixture's package. Its check is the unit tests, with `more` as another option
+/// of theirs.
+pub(super) fn app(more: &str) -> String {
+    format!(
+        "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+         case-limit: 30s\ntest:\n  unit:\n    programs: [lib]\n    {more}\n"
+    )
+}
 
 /// A test that counts its run and leaves its environment for [`Project::seen`].
 pub(super) const PROBE: &str = r#"#[test]
@@ -41,152 +51,18 @@ pub(super) fn env_dump(path: &Path) -> BTreeMap<String, String> {
     map
 }
 
-const NOISE_NAMES: &[&str] = &[
-    // Existing built-in names
-    "HC_SCOPE",
-    "HC_TERMINAL_ID",
-    "HC_TERMINAL_SOCKET",
-    "OSC7577_TOKEN",
-    "ITERM_SESSION_ID",
-    "KITTY_WINDOW_ID",
-    "TERM_SESSION_ID",
-    "TMUX",
-    "TMUX_PANE",
-    "WEZTERM_PANE",
-    "WT_SESSION",
-    "WINDOWID",
-    "ALACRITTY_LOG",
-    "ALACRITTY_SOCKET",
-    "ALACRITTY_WINDOW_ID",
-    "KITTY_LISTEN_ON",
-    "KITTY_PID",
-    "KITTY_PUBLIC_KEY",
-    "KONSOLE_DBUS_SERVICE",
-    "KONSOLE_DBUS_SESSION",
-    "KONSOLE_DBUS_WINDOW",
-    "KONSOLE_VERSION",
-    "SHELL_SESSION_ID",
-    "GNOME_TERMINAL_SCREEN",
-    "GNOME_TERMINAL_SERVICE",
-    "VTE_VERSION",
-    "COLORFGBG",
-    "TERMINATOR_DBUS_NAME",
-    "TERMINATOR_DBUS_PATH",
-    "TERMINATOR_UUID",
-    "TILIX_ID",
-    "WEZTERM_UNIX_SOCKET",
-    "WT_PROFILE_ID",
-    "STY",
-    "ZELLIJ",
-    "ZELLIJ_PANE_ID",
-    "ZELLIJ_SESSION_NAME",
-    "TERMINAL_EMULATOR",
-    "VSCODE_GIT_ASKPASS_EXTRA_ARGS",
-    "VSCODE_GIT_ASKPASS_MAIN",
-    "VSCODE_GIT_ASKPASS_NODE",
-    "VSCODE_GIT_IPC_HANDLE",
-    "VSCODE_INJECTION",
-    "VSCODE_IPC_HOOK_CLI",
-    "OLDPWD",
-    "SHLVL",
-    "_P9K_SSH_TTY",
-    "__MISE_SESSION",
-    "__MISE_ZSH_ACTIVATE_PATH",
-    "__MISE_DIFF",
-    "__MISE_ORIG_PATH",
-    "__MISE_ZSH_CHPWD_RAN",
-    "__MISE_ZSH_PRECMD_RUN",
-    // Agent and herdr sessions
-    "CLAUDECODE",
-    "AI_AGENT",
-    "CLAUDE_CODE_SESSION_ID",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_PID",
-    "CLAUDE_EFFORT",
-    "CLAUDE_CONFIG_DIR",
-    "CLAUDE_PLUGIN_DATA",
-    "CLAUDE_PLUGIN_ROOT",
-    "CLAUDE_PROJECT_DIR",
-    "AGY_CLI_DISABLE_AUTO_UPDATE",
-    "GEMINI_CLI",
-    "CODEX_THREAD_ID",
-    "CODEX_SHELL",
-    "CSWAP_ACCOUNT",
-    "CSWAP_GUARD",
-    // Desktop and login
-    "LaunchInstanceID",
-    "SECURITYSESSIONID",
-    "__CFBundleIdentifier",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "DESKTOP_SESSION",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
-    "XAUTHORITY",
-    "XDG_SEAT",
-    "XDG_VTNR",
-    "GDMSESSION",
-    "GNOME_DESKTOP_SESSION_ID",
-    "GNOME_SETUP_DISPLAY",
-    "GPG_AGENT_INFO",
-    "SSH_AUTH_SOCK",
-    "SSH_CLIENT",
-    "SSH_CONNECTION",
-    "SSH_TTY",
-    "QT_ACCESSIBILITY",
-    "QT_IM_MODULE",
-    "QT_IM_MODULES",
-    "GTK_MODULES",
-    "XMODIFIERS",
-    "XDG_SESSION_CLASS",
-    "XDG_SESSION_DESKTOP",
-    "XDG_SESSION_EXTRA_DEVICE_ACCESS",
-    "XDG_SESSION_ID",
-    "XDG_SESSION_PATH",
-    "XDG_SESSION_TYPE",
-    // Terminal and shell
-    "TERM",
-    "TERM_PROGRAM",
-    "TERM_PROGRAM_VERSION",
-    "COLORTERM",
-    "LS_COLORS",
-    "LSCOLORS",
-    "LESS",
-    "PAGER",
-    "PWD",
-    "ZSH",
-    "P9K_SSH",
-    "P9K_TTY",
-    "_P9K_TTY",
-    "MISE_SHELL",
-    // systemd unit and invocation metadata
-    "INVOCATION_ID",
-    "MANAGERPID",
-    "MANAGERPIDFDID",
-    "LISTEN_FDS",
-    "LISTEN_PID",
-    "LISTEN_PIDFDID",
-    "LISTEN_FDNAMES",
-    "NOTIFY_SOCKET",
-    "WATCHDOG_PID",
-    "WATCHDOG_USEC",
-    "SYSTEMD_EXEC_PID",
-    "JOURNAL_STREAM",
-    "MEMORY_PRESSURE_WATCH",
-    "MEMORY_PRESSURE_WRITE",
-    "CPU_PRESSURE_WATCH",
-    "CPU_PRESSURE_WRITE",
-    "IO_PRESSURE_WATCH",
-    "IO_PRESSURE_WRITE",
-    // Wrappers
-    "GATE_LID",
-];
-
 pub(super) struct Project {
     pub(super) sample: Sample,
 }
 
 impl Project {
-    pub(super) fn new(config: &str, source: &str) -> Self {
+    /// The package with these `checks` for the project, and [`app`] or another boundary.
+    pub(super) fn new(checks: &str, app: &str, source: &str) -> Self {
+        let config = [("fastgate.yaml", checks), ("boundaries/app.yaml", app)];
+        Self::of(&config, source)
+    }
+
+    pub(super) fn of(config: &[(&str, &str)], source: &str) -> Self {
         let sample = Sample::new();
         let dir = sample.dir.path();
         fs::create_dir(dir.join("src")).unwrap();
@@ -198,7 +74,7 @@ impl Project {
         fs::write(dir.join("src/lib.rs"), source).unwrap();
         fs::write(dir.join(".gitignore"), "/target\n").unwrap();
         fixture::lock(dir, "session-env-fixture");
-        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
+        sample.config(config);
         commit(dir, "session env fixture");
         Self { sample }
     }
@@ -230,8 +106,8 @@ impl Project {
     /// Checks what the last [`PROBE`] read for each variable, `None` for one that was unset.
     #[track_caller]
     pub(super) fn assert_seen(&self, expected: &[(&str, Option<&str>)]) {
-        let config =
-            crate::common::project_text(self.sample.dir.path().join("fastgate.toml")).unwrap();
+        let config = self.sample.dir.path().join(".fastgate/fastgate.yaml");
+        let config = fs::read_to_string(config).unwrap();
         for (name, value) in expected {
             assert_eq!(self.seen(name).as_deref(), *value, "{name} with {config}");
         }
@@ -294,28 +170,25 @@ fn assert_saw_only_the_projects(project: &Project, noise: &str, own: &str) {
 
 /// What a session, a terminal, a login, a systemd unit and a locale set reaches no test and changes
 /// no key. Every other variable does both, and the report names it without its value. A value that
-/// the target sets itself wins.
+/// the check sets itself wins.
 #[test]
 fn a_test_sees_and_counts_every_variable_but_noise_and_the_locale() {
-    let config = format!(
-        "{RUST_TARGET}\n[target.explicit]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
-         cache-inputs = 'declared'\n\
-         env = {{ CLAUDECODE = 'from-target', LC_ALL = 'C', MEMORY_PRESSURE_WATCH = 'first' }}\n"
-    );
-    let project = Project::new(&config, PROBE);
+    let explicit = "  explicit:\n    programs: [lib]\n    env: { CLAUDECODE: from-target, LC_ALL: C, \
+                    MEMORY_PRESSURE_WATCH: first }\n";
+    let project = Project::new("", &(app("") + explicit), PROBE);
     let one = shell("shell-one", "en_US.UTF-8", "secret-alpha");
-    let (exit, first) = project.run_target("rust", &[], &one);
+    let (exit, first) = project.run_target(UNIT, &[], &one);
     assert_eq!((exit, project.count()), (0, 1), "{first}");
     assert_saw_only_the_projects(&project, "shell-one", "secret-alpha");
 
     let two = shell("shell-two", "fr_FR.UTF-8", "secret-alpha");
-    project.assert_reuses_origin("rust", &two, first["run_id"].as_str().unwrap());
-    let (exit, fresh) = project.run_target("rust", &["--no-cache"], &two);
+    project.assert_reuses_origin(UNIT, &two, first["run_id"].as_str().unwrap());
+    let (exit, fresh) = project.run_target(UNIT, &["--no-cache"], &two);
     assert_eq!((exit, project.count()), (0, 2), "{fresh}");
     assert_saw_only_the_projects(&project, "shell-two", "secret-alpha");
 
     let changed = shell("shell-two", "fr_FR.UTF-8", "secret-beta");
-    let (exit, second) = project.run_target("rust", &[], &changed);
+    let (exit, second) = project.run_target(UNIT, &[], &changed);
     assert_eq!((exit, project.count()), (0, 3), "{second}");
     assert_saw_only_the_projects(&project, "shell-two", "secret-beta");
     let target = &second["targets"][0];
@@ -330,18 +203,18 @@ fn a_test_sees_and_counts_every_variable_but_noise_and_the_locale() {
     assert!(why.contains("FIXTURE_CUSTOM_INPUT"), "{second}");
     assert!(!why.contains("secret-"), "{second}");
 
-    let out = project.invoke(&["why", "rust", "--json"], &[]);
+    let out = project.invoke(&["why", UNIT, "--json"], &[]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let why: Value = serde_json::from_slice(&out.stdout).unwrap();
     let told = &why["explanation"]["cache"]["changed_environment"];
     assert_eq!(told, &names, "{why}");
-    let out = project.invoke(&["why", "rust"], &[]);
+    let out = project.invoke(&["why", UNIT], &[]);
     let text = stdout(&out);
     assert_eq!(code(&out), 0, "{text}");
     assert!(text.contains("FIXTURE_CUSTOM_INPUT"), "{text}");
     assert!(!text.contains("secret-"), "{text}");
 
-    let (exit, report) = project.run_target("explicit", &["--no-cache"], &one);
+    let (exit, report) = project.run_target("app.explicit", &["--no-cache"], &one);
     assert_eq!(exit, 0, "{report}");
     project.assert_seen(&[
         ("CLAUDECODE", Some("from-target")),
@@ -354,10 +227,8 @@ fn a_test_sees_and_counts_every_variable_but_noise_and_the_locale() {
 /// loader's path and the terminal's. None of them changes the key.
 #[test]
 fn strict_mode_passes_only_declared_names_and_tool_list() {
-    let config = format!(
-        "[cache]\nenv-mode = 'strict'\npass-env = ['ALLOWED_PASS']\n\n{RUST_TARGET}env = {{ DECLARED_VAR = 'from-config' }}\n"
-    );
-    let project = Project::new(&config, PROBE);
+    let checks = "checks: { variables: { mode: strict, keep: [ALLOWED_PASS] } }\n";
+    let project = Project::new(checks, &app("env: { DECLARED_VAR: from-config }"), PROBE);
     let shell = |allowed, other| {
         let left_out = [
             "AMBIENT_EXTRA",
@@ -387,15 +258,15 @@ fn strict_mode_passes_only_declared_names_and_tool_list() {
         }
     };
 
-    let (exit, first) = project.run_target("rust", &[], &shell("pass-one", "/noise-one"));
+    let (exit, first) = project.run_target(UNIT, &[], &shell("pass-one", "/noise-one"));
     assert_eq!((exit, project.count()), (0, 1), "{first}");
     assert_declared_only("pass-one", "/noise-one");
 
     let origin = first["run_id"].as_str().unwrap();
-    project.assert_reuses_origin("rust", &shell("pass-one", "/noise-two"), origin);
+    project.assert_reuses_origin(UNIT, &shell("pass-one", "/noise-two"), origin);
 
-    // Changing a pass-env variable misses, runs fresh with the new value, and names it.
-    let (exit, changed) = project.run_target("rust", &[], &shell("pass-two", "/noise-two"));
+    // Changing a kept variable misses, runs fresh with the new value, and names it.
+    let (exit, changed) = project.run_target(UNIT, &[], &shell("pass-two", "/noise-two"));
     assert_eq!((exit, project.count()), (0, 2), "{changed}");
     assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
     assert_declared_only("pass-two", "/noise-two");

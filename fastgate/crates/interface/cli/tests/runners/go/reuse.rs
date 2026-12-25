@@ -1,6 +1,6 @@
-//! When a whole Go target reuses its pass, so `go test` does not start at all.
+//! When a whole Go check reuses its pass, so `go test` does not start at all.
 
-use super::{CONFIG, project};
+use super::{GO, config, project};
 use crate::common::manager::Manager;
 use crate::common::{Sample, commit, document, git, target, write};
 use serde_json::Value;
@@ -18,10 +18,10 @@ func TestGood(t *testing.T) {
 }
 "#;
 
-fn reusing(config: &str) -> Sample {
+fn reusing(boundary: &str) -> Sample {
     let sample = project(TEST);
     let dir = sample.dir.path();
-    write(dir, "fastgate.toml", &crate::common::bounded(config));
+    config(&sample, boundary);
     // The template's ignored settings are in the main checkout alone, so it would differ.
     fs::remove_dir_all(dir.join(".fastgate-settings")).expect("removed");
     write(dir, ".gitignore", "/dist/\n");
@@ -31,7 +31,7 @@ fn reusing(config: &str) -> Sample {
     sample
 }
 
-/// Whether the run in `dir` reused the target's pass, which must end with `exit`.
+/// Whether the run in `dir` reused the check's pass, which must end with `exit`.
 #[track_caller]
 fn reused(sample: &Sample, dir: &Path, exit: i32) -> (bool, Value) {
     let mut command = sample.kept_command();
@@ -41,19 +41,19 @@ fn reused(sample: &Sample, dir: &Path, exit: i32) -> (bool, Value) {
     let out = command
         .env("GOCACHE", crate::common::go_seed::cache(sample.home.path()))
         .current_dir(dir)
-        .args(["run", "go", "--json"])
+        .args(["run", "go.unit", "--json"])
         .output();
     let (doc, code) = document(&out.expect("run fastgate"));
     assert_eq!(code, exit, "{doc}");
-    (!target(&doc, "go")["reused"].is_null(), doc)
+    (!target(&doc, "go.unit")["reused"].is_null(), doc)
 }
 
-/// The starter's look at the stored passes keys a Go target as its worker would, so an unchanged
+/// The starter's look at the stored passes keys a Go check as its worker would, so an unchanged
 /// module ends before the queue: it writes no ticket and takes no width. Go's own saved results see
 /// neither a file that only a child process opens nor one that Git ignores.
 #[test]
 fn an_unchanged_module_reuses_its_pass_in_every_worktree_until_a_file_it_reads_changes() {
-    let sample = reusing(CONFIG);
+    let sample = reusing(GO);
     let dir = sample.dir.path();
     let (first, doc) = reused(&sample, dir, 0);
     assert!(!first, "{doc}");
@@ -62,7 +62,7 @@ fn an_unchanged_module_reuses_its_pass_in_every_worktree_until_a_file_it_reads_c
     let (second, doc) = reused(&sample, dir, 0);
     assert!(second, "{doc}");
     let after = fs::read_to_string(&seq).expect("the queue's numbers");
-    assert_eq!(after, before, "the look left the target to a worker: {doc}");
+    assert_eq!(after, before, "the look left the check to a worker: {doc}");
     assert_eq!(doc["width"], 0, "{doc}");
 
     let beside = tempfile::tempdir().expect("a folder");
@@ -85,7 +85,7 @@ fn an_unchanged_module_reuses_its_pass_in_every_worktree_until_a_file_it_reads_c
 
 #[test]
 fn a_module_outside_the_checkout_runs_fresh_with_its_reason() {
-    let sample = reusing(CONFIG);
+    let sample = reusing(GO);
     let dir = sample.dir.path();
     let beside = tempfile::tempdir().expect("a folder");
     write(
@@ -106,7 +106,7 @@ fn a_module_outside_the_checkout_runs_fresh_with_its_reason() {
     for _ in 0..2 {
         let (found, doc) = reused(&sample, dir, 0);
         assert!(!found, "{doc}");
-        let why = target(&doc, "go")["cache"]["why"].to_string();
+        let why = target(&doc, "go.unit")["cache"]["why"].to_string();
         assert!(why.contains("outside the"), "{why}");
     }
 }
@@ -123,11 +123,7 @@ fn a_recorded_file_changed_with_its_size_and_time_kept_is_not_answered_by_go() {
          if err != nil || string(text) != \"good\" { t.Fatal(err, string(text)) }\n}\n",
     );
     let dir = sample.dir.path();
-    let named = CONFIG.replace(
-        "parallel = true",
-        "parallel = true\nreads = ['fixtures/data.txt']",
-    );
-    write(dir, "fastgate.toml", &crate::common::bounded(named));
+    config(&sample, &format!("{GO}reads: [fixtures/data.txt]\n"));
     fs::remove_dir_all(dir.join(".fastgate-settings")).expect("removed");
     write(dir, ".gitignore", "/fixtures/\n");
     write(dir, "fixtures/data.txt", "good");
@@ -144,7 +140,7 @@ fn a_recorded_file_changed_with_its_size_and_time_kept_is_not_answered_by_go() {
     keep(&data);
     let (found, doc) = reused(&sample, dir, 0);
     assert!(!found, "{doc}");
-    let why = target(&doc, "go")["cache"]["why"].to_string();
+    let why = target(&doc, "go.unit")["cache"]["why"].to_string();
     assert!(why.contains("was stored"), "{doc}");
     fs::write(&data, "evil").expect("other bytes");
     keep(&data);
@@ -154,10 +150,10 @@ fn a_recorded_file_changed_with_its_size_and_time_kept_is_not_answered_by_go() {
 
 /// The questions to Go answer the same, and only the settings of the `wrap` say another value.
 #[test]
-fn another_value_that_the_wrap_sets_runs_the_target_again() {
+fn another_value_that_the_wrap_sets_runs_the_check_again() {
     let manager = Manager::new("FLAVOUR=one");
-    let wrap = format!("runner = 'go'\n{}\n", manager.wrap());
-    let sample = reusing(&CONFIG.replace("runner = 'go'\n", &wrap));
+    let program = manager.dir().join("manager");
+    let sample = reusing(&format!("{GO}wrap: ['{}']\n", program.display()));
     let dir = sample.dir.path();
     assert!(!reused(&sample, dir, 0).0);
     let (second, doc) = reused(&sample, dir, 0);

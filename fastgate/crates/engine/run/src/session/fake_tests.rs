@@ -10,7 +10,7 @@ use crate::verdict::TargetStatus;
 use fastgate_exec::capabilities::Measure;
 use fastgate_exec::isolation::fake::{Driver, Profile, SELECT_ENV};
 use fastgate_exec::producer::FAKE_PEAK;
-use fastgate_workspace::config::{Find, LoadOptions};
+use fastgate_workspace::config::{Find, LoadOptions, test_project};
 use std::sync::Mutex;
 
 /// Marks a child process of this test binary that runs one scenario.
@@ -87,38 +87,47 @@ fn say(what: String) {
     SAID.lock().expect("no test panics here").push(what);
 }
 
-/// Runs `targets` of the project `config` describes under `driver`'s fake, with the guard the
-/// imitated platform holds: required, except where a process group cannot turn swap off.
-fn run_project(driver: &Driver, config: &str, targets: &[&str]) -> Report {
-    let root = tempfile::tempdir().expect("a project");
-    run_in(driver, root.path(), config, targets, None)
+/// Writes the config of the project at `root`, whose boundary `suite` has these `checks`, each a
+/// line of its `custom`.
+fn configure(root: &Path, checks: &str) {
+    let suite = format!("paths: ['**']\ncustom:\n{checks}");
+    test_project::write(root, &[("boundaries/suite.yaml", &suite)]);
 }
 
-/// Runs `targets` of the project at `root` that `config` describes, with `file_cases` as the
-/// verified inventory of each per-file target.
+/// Writes a config with words that only the old one has.
+fn configure_old(root: &Path, config: &str) {
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
+        .expect("the config");
+}
+
+/// Runs `targets` of a project with these `checks` under `driver`'s fake, with the guard the
+/// imitated platform holds: required, except where a process group cannot turn swap off.
+fn run_project(driver: &Driver, checks: &str, targets: &[&str]) -> Report {
+    let root = tempfile::tempdir().expect("a project");
+    configure(root.path(), checks);
+    run_in(driver, root.path(), targets, None)
+}
+
+/// Runs `targets` of the project at `root`, with `file_cases` as the verified inventory of each one
+/// that runs once for each file.
 fn run_in(
     driver: &Driver,
     root: &Path,
-    config: &str,
     targets: &[&str],
     file_cases: Option<&BTreeMap<String, crate::command::per_file::Plan>>,
 ) -> Report {
     let alone = (&Languages::new(), &Alone as &dyn Machine);
-    run_with(driver, root, config, targets, file_cases, alone).0
+    run_with(driver, root, targets, file_cases, alone).0
 }
 
 /// [`run_in`] with these languages on this machine, and the folder that holds the run's logs.
 fn run_with(
     driver: &Driver,
     root: &Path,
-    config: &str,
     targets: &[&str],
     file_cases: Option<&BTreeMap<String, crate::command::per_file::Plan>>,
     (languages, machine): (&Languages<'_>, &dyn Machine),
 ) -> (Report, tempfile::TempDir) {
-    let text = format!("[boundary.suite]\npaths = ['**']\n{config}");
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), text)
-        .expect("the config");
     let config =
         fastgate_workspace::config::load(&LoadOptions::files_only(Find::Upward(root.into())))
             .expect("the fixture config is valid")
@@ -174,10 +183,13 @@ fn run_with(
     (report, runs)
 }
 
+/// A line of `custom` with the shell command `name`.
+fn custom(name: &str, script: &str) -> String {
+    format!("  {name}: {{ type: test, run: [/bin/sh, -c, '{script}'] }}\n")
+}
+
 fn one_target(script: &str) -> String {
-    format!(
-        "[target.one]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', '{script}']\n"
-    )
+    custom("one", script)
 }
 
 fn says(target: &TargetReport, words: &str) -> bool {
@@ -190,7 +202,7 @@ fn one_target_passes_and_reports_what_its_platform_measures() {
     let Some(driver) = selected() else {
         return each(name, &PROFILES);
     };
-    let report = run_project(&driver, &one_target("echo ok"), &["one"]);
+    let report = run_project(&driver, &one_target("echo ok"), &["suite.one"]);
     let [target] = &report.targets[..] else {
         panic!("one target ran");
     };
@@ -212,9 +224,12 @@ fn a_failed_step_ends_the_older_passes_before_anyone_is_told() {
     let Some(driver) = selected() else {
         return each(name, &PROFILES);
     };
-    let step = "needs = ['s']\n[step.s]\ncommand = ['/bin/sh', '-c', 'exit 1']\n";
-    let config = format!("{}{step}", one_target("true"));
-    run_project(&driver, &config, &["one"]);
+    let root = tempfile::tempdir().expect("a project");
+    let config = "[boundary.suite]\npaths = ['**']\n[target.one]\nboundary = 'suite'\n\
+                  runner = 'command'\ncommand = ['true']\nneeds = ['s']\n\
+                  [step.s]\ncommand = ['/bin/sh', '-c', 'exit 1']\n";
+    configure_old(root.path(), config);
+    run_in(&driver, root.path(), &["one"], None);
     let said = SAID.lock().expect("no test panics here");
     let red = "Red { since: None } [\"one\"]";
     assert_eq!(said[..2], [red, "s false"], "{said:?}");
@@ -229,7 +244,7 @@ fn a_target_killed_at_its_cap_does_not_pass() {
             &["fake:linux-systemd,cap-kill", "fake:macos,policed-over"],
         );
     };
-    let report = run_project(&driver, &one_target("sleep 5; echo late"), &["one"]);
+    let report = run_project(&driver, &one_target("sleep 5; echo late"), &["suite.one"]);
     let [target] = &report.targets[..] else {
         panic!("one target ran");
     };
@@ -246,7 +261,7 @@ fn leftovers_after_a_target_are_retired_and_the_target_does_not_pass() {
     let report = run_project(
         &driver,
         &one_target("sleep 30 >/dev/null 2>&1 & echo ok"),
-        &["one"],
+        &["suite.one"],
     );
     let [target] = &report.targets[..] else {
         panic!("one target ran");
@@ -269,11 +284,8 @@ fn an_unknown_retirement_blocks_every_later_launch() {
             ],
         );
     };
-    let config = format!(
-        "{}[target.two]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'echo ok']\n",
-        one_target("echo ok")
-    );
-    let report = run_project(&driver, &config, &["one", "two"]);
+    let config = one_target("echo ok") + &custom("two", "echo ok");
+    let report = run_project(&driver, &config, &["suite.one", "suite.two"]);
     assert!(owned::launches_blocked());
     assert!(
         report
@@ -295,7 +307,7 @@ fn a_process_that_leaves_its_session_is_flagged() {
     let Some(driver) = selected() else {
         return each(name, &["fake:macos,escape-one"]);
     };
-    let report = run_project(&driver, &one_target("echo ok"), &["one"]);
+    let report = run_project(&driver, &one_target("echo ok"), &["suite.one"]);
     let [target] = &report.targets[..] else {
         panic!("one target ran");
     };
@@ -304,8 +316,8 @@ fn a_process_that_leaves_its_session_is_flagged() {
 }
 
 #[test]
-fn each_file_of_a_per_file_target_runs_in_a_case_unit_nested_in_one_target_unit() {
-    let name = "session::fake_tests::each_file_of_a_per_file_target_runs_in_a_case_unit_nested_in_one_target_unit";
+fn each_file_of_a_check_runs_in_a_case_unit_nested_in_the_unit_of_the_check() {
+    let name = "session::fake_tests::each_file_of_a_check_runs_in_a_case_unit_nested_in_the_unit_of_the_check";
     let Some(driver) = selected() else {
         return each(name, &["fake:windows", "fake:macos"]);
     };
@@ -317,17 +329,18 @@ fn each_file_of_a_per_file_target_runs_in_a_case_unit_nested_in_one_target_unit(
     for file in files {
         std::fs::write(root.path().join(file), "pass\n").expect("a spec");
     }
-    let config = format!(
-        "[target.files]\nboundary = 'suite'\nrunner = 'command'\nper-file = {{ files = ['specs/*.spec'], command = \
-         ['/bin/sh', '-c', 'printf \"%s\\n\" \"${}\" >> {}', 'case', '{{file}}'] }}\n",
+    let files_check = format!(
+        "  files: {{ type: test, each: ['specs/*.spec'], \
+         run: [/bin/sh, -c, 'printf \"%s\\n\" \"${}\" >> {}', case, '{{file}}'] }}\n",
         fastgate_exec::isolation::fake::scan::TAG,
         tags.display()
     );
+    configure(root.path(), &files_check);
     let plan = crate::command::per_file::Plan {
         files: files.map(str::to_owned).to_vec(),
     };
-    let file_cases = BTreeMap::from([("files".to_owned(), plan)]);
-    run_in(&driver, root.path(), &config, &["files"], Some(&file_cases));
+    let file_cases = BTreeMap::from([("suite.files".to_owned(), plan)]);
+    run_in(&driver, root.path(), &["suite.files"], Some(&file_cases));
     let chains: Vec<Vec<u64>> = std::fs::read_to_string(&tags)
         .expect("each case wrote the units it ran in")
         .lines()
@@ -393,22 +406,101 @@ impl crate::language::Language for Adds {
     }
 }
 
-/// Each child prints the secrets of the process, of a step, of its own and another target and of
-/// an argument, and those that only its own launch was given. The parts are named as two of the
-/// secrets, because the log of their parent holds their names.
+const SHOW: &str = r#"cat known; echo "lease: $LEASE_TOKEN"; echo "limit: $LIMIT_TOKEN"; echo "prepare: $PREPARE_TOKEN""#;
+
+/// The logs of a run whose children each print a file, which says every secret in `known`, and
+/// what only their own launch was given.
+struct Hidden {
+    known: &'static [&'static str],
+    runs: tempfile::TempDir,
+}
+
+impl Hidden {
+    /// Runs `targets` of the project that `configure` writes. `files` is the one of them that runs
+    /// once for each file.
+    fn run(
+        driver: &Driver,
+        known: &'static [&'static str],
+        configure: impl FnOnce(&Path),
+        (targets, files): (&[&str], Option<&str>),
+    ) -> Self {
+        let root = tempfile::tempdir().expect("a project");
+        configure(root.path());
+        let text: String = known
+            .iter()
+            .map(|by| format!("{by}: sealed-by-{by}\n"))
+            .collect();
+        for (file, text) in [("known", text.as_str()), ("a.spec", "")] {
+            std::fs::write(root.path().join(file), text).expect("a file");
+        }
+        let plan = crate::command::per_file::Plan {
+            files: vec!["a.spec".into()],
+        };
+        let file_cases = files.map(|files| BTreeMap::from([(files.to_owned(), plan)]));
+        let adds = Adds([("LEASE_TOKEN".into(), "sealed-by-lease".into())]);
+        let languages = Languages::new().with(&adds);
+        let on = (&languages, &adds as &dyn Machine);
+        let (_, runs) = run_with(driver, root.path(), targets, file_cases.as_ref(), on);
+        Self { known, runs }
+    }
+
+    fn log(&self, name: &str) -> String {
+        let text = std::fs::read_to_string(self.runs.path().join("run").join(name)).expect(name);
+        assert!(!text.contains("sealed-by-"), "{name}: {text}");
+        text
+    }
+
+    /// Asserts that the log `name` hides each secret of the run and those `of_launch`.
+    fn holds(&self, name: &str, of_launch: &[&str]) {
+        let text = self.log(name);
+        for by in self.known.iter().chain(of_launch) {
+            let line = format!("{by}: [redacted]\n");
+            assert!(text.contains(&line), "{line} is not in {name}: {text}");
+        }
+    }
+}
+
+/// The run knows the secrets of the process, of a recipe, of its own check and of another one, also
+/// in an argument.
 #[test]
 fn every_log_hides_the_secrets_of_the_run_and_those_added_to_its_own_launch() {
     let name = "session::fake_tests::every_log_hides_the_secrets_of_the_run_and_those_added_to_its_own_launch";
     let Some(driver) = selected() else {
         return each(name, &["fake:linux-systemd"]);
     };
-    let root = tempfile::tempdir().expect("a project");
-    let of_run = ["process", "step", "target", "other", "url"];
-    let known = of_run.map(|by| format!("{by}: sealed-by-{by}\n")).concat();
-    for (file, text) in [("known", known.as_str()), ("a.spec", "")] {
-        std::fs::write(root.path().join(file), text).expect("a file");
-    }
+    let suite = format!(
+        "paths: ['**']\ncustom:\n  \
+         one: {{ type: test, run: [/bin/sh, -c, '{SHOW}'], env: {{ ONE_TOKEN: sealed-by-target }} }}\n  \
+         other: {{ type: test, when: asked, run: [echo, 'https://u:sealed-by-url@h.invalid'], \
+         env: {{ OTHER_TOKEN: sealed-by-other }} }}\n  \
+         files: {{ type: test, each: ['*.spec'], run: [/bin/sh, -c, '{SHOW}', case, '{{file}}'] }}\n"
+    );
+    let recipe = "run: ['true']\nwrites: [made]\nenv: { RECIPE_TOKEN: sealed-by-recipe }\n";
+    let config = [
+        ("boundaries/suite.yaml", &*suite),
+        ("recipes/make.yaml", recipe),
+    ];
+    let hidden = Hidden::run(
+        &driver,
+        &["process", "recipe", "target", "other", "url"],
+        |root| test_project::write(root, &config),
+        (&["suite.one", "suite.files"], Some("suite.files")),
+    );
+    hidden.holds("suite.files.log", &["lease", "limit"]);
+    hidden.holds("suite.one.log", &["lease", "limit", "prepare"]);
+}
+
+/// The parts are named as two of the secrets, because the log of their parent holds their names.
+#[test]
+fn the_logs_of_a_step_and_of_the_parts_of_a_target_hide_the_secrets_too() {
+    let name =
+        "session::fake_tests::the_logs_of_a_step_and_of_the_parts_of_a_target_hide_the_secrets_too";
+    let Some(driver) = selected() else {
+        return each(name, &["fake:linux-systemd"]);
+    };
     let config = r#"
+        [boundary.suite]
+        paths = ['**']
         [step.make]
         command = ['/bin/sh', '-c', 'SHOW']
         env = { STEP_TOKEN = 'sealed-by-step' }
@@ -416,69 +508,35 @@ fn every_log_hides_the_secrets_of_the_run_and_those_added_to_its_own_launch() {
         boundary = 'suite'
         needs = ['make']
         runner = 'command'
-        command = ['/bin/sh', '-c', 'SHOW']
+        command = ['true']
         env = { ONE_TOKEN = 'sealed-by-target' }
         [target.sealed-by-process]
         selection = 'opt-in'
         boundary = 'suite'
         runner = 'command'
         command = ['/bin/sh', '-c', 'SHOW']
-        env = { PART_TOKEN = 'sealed-by-other' }
         [target.sealed-by-target]
         selection = 'opt-in'
         boundary = 'suite'
         runner = 'command'
-        command = ['/bin/sh', '-c', 'SHOW; : https://u:sealed-by-url@h.invalid']
+        command = ['/bin/sh', '-c', 'SHOW']
         [target.parent]
         boundary = 'suite'
         runner = 'parts'
         parts = ['sealed-by-process', 'sealed-by-target']
-        [target.files]
-        boundary = 'suite'
-        runner = 'command'
-        per-file = { files = ['*.spec'], command = ['/bin/sh', '-c', 'SHOW', 'case', '{file}'] }
     "#
-    .replace(
-        "SHOW",
-        r#"cat known; echo "lease: $LEASE_TOKEN"; echo "limit: $LIMIT_TOKEN"; echo "prepare: $PREPARE_TOKEN""#,
-    );
-    let plan = crate::command::per_file::Plan {
-        files: vec!["a.spec".into()],
-    };
-    let file_cases = BTreeMap::from([("files".to_owned(), plan)]);
-    let adds = Adds([("LEASE_TOKEN".into(), "sealed-by-lease".into())]);
-    let languages = Languages::new().with(&adds);
-    let targets = ["one", "parent", "files"];
-    let on = (&languages, &adds as &dyn Machine);
-    let (_, runs) = run_with(
+    .replace("SHOW", SHOW);
+    let hidden = Hidden::run(
         &driver,
-        root.path(),
-        &config,
-        &targets,
-        Some(&file_cases),
-        on,
+        &["process", "step", "target"],
+        |root| configure_old(root, &config),
+        (&["one", "parent"], None),
     );
-    let log = |name: &str| {
-        let text = std::fs::read_to_string(runs.path().join("run").join(name)).expect(name);
-        assert!(!text.contains("sealed-by-"), "{name}: {text}");
-        text
-    };
-    let hidden = |name: &str, of_launch: &[&str]| {
-        let text = log(name);
-        for by in of_run.iter().chain(of_launch) {
-            let line = format!("{by}: [redacted]\n");
-            assert!(text.contains(&line), "{line} is not in {name}: {text}");
-        }
-    };
-    hidden("step.make.log", &["lease"]);
-    hidden("files.log", &["lease", "limit"]);
-    hidden("one.log", &["lease", "limit", "prepare"]);
+    hidden.holds("step.make.log", &["lease"]);
     for part in ["sealed-by-process", "sealed-by-target"] {
-        hidden(
-            &format!("parent/{part}.log"),
-            &["lease", "limit", "prepare"],
-        );
+        let log = format!("parent/{part}.log");
+        hidden.holds(&log, &["lease", "limit", "prepare"]);
     }
     let parts = "part [redacted]: passed\n".repeat(2);
-    assert_eq!(log("parent.log"), parts);
+    assert_eq!(hidden.log("parent.log"), parts);
 }

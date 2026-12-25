@@ -5,7 +5,7 @@ use std::{fs, path::Path, process::Command};
 mod admission;
 mod calls;
 mod command_selection;
-pub(crate) mod command_units;
+mod command_units;
 mod coverage;
 mod delta;
 mod exact;
@@ -27,49 +27,47 @@ mod waited;
 mod waivers;
 pub(crate) mod worker;
 
-const CONFIG: &str = r#"
-# tsc, so a Bun on the machine never checks in its place.
-[typescript.typecheck]
-checker = "tsc"
+/// The boundaries of the fixture: `app` has the types and the test, and `scripts` the lint.
+const APP: &str = ".fastgate/boundaries/app.yaml";
+const SCRIPTS: &str = ".fastgate/boundaries/scripts.yaml";
 
-[machine]
-memory = "1GiB"
-cpu = "2"
+/// tsc has a name here, so a Bun on the machine never checks in its place.
+const TYPESCRIPT: &str = "tools: { typecheck: { name: tsc, version: 7.0.2, run: [sh, ./tsc] } }\n";
+const PYTHON: &str = "tools: { lint: { name: ruff, version: 0.17.6, run: [sh, ./ruff] } }\n";
+const LINTED: &str = "language: python\npaths: [app/lint.py]\nroot: app\ntypecheck: false\n";
 
-[boundary.lane-app-tests]
-paths = ["verdict.txt", "app/**"]
-[target.app-tests]
-runner = "command"
-command = ["/bin/sh", "-c", "test \"$(cat verdict.txt)\" = pass"]
-cache-inputs = "declared"
-boundary = 'lane-app-tests'
+/// What `app.tests` runs.
+const PASSES: &str = r#"test "$(cat verdict.txt)" = pass"#;
 
-[target.app-lint]
-boundary = 'lane-app-tests'
-runner = "ruff"
-rung = "lint"
-root = "app"
-paths = ["lint.py"]
-launcher = ["sh"]
-executable = "./ruff"
-version = "0.17.6"
-follows = ["app-tests"]
+/// The boundary `app`, whose test runs `command`. The test stands last, so more text can go on with
+/// its options, with other commands or with options of the boundary.
+fn app_with(command: &str) -> String {
+    let command = word(command);
+    format!(
+        "language: typescript\npaths: [verdict.txt, app/**]\nroot: app\nlint: false\nformat: false\n\
+         custom:\n  tests:\n    type: test\n    run: [/bin/sh, -c, {command}]\n    reads: []\n"
+    )
+}
 
-[target.app-types]
-boundary = 'lane-app-tests'
-runner = "tsc"
-rung = "typecheck"
-root = "app"
-version = "7.0.2"
-executable = "./tsc"
-launcher = ["sh"]
-follows = ["app-tests"]
-cache-inputs = "declared"
-project-file = "tsconfig.json"
-"#;
+/// A shell command as one word of `run`, where braces hold a name unless there are two.
+fn word(command: &str) -> String {
+    let command = command.replace('\'', "''");
+    let command = command.replace('{', "{{").replace('}', "}}");
+    format!("'{command}'")
+}
 
 pub(crate) fn fixture() -> Sample {
-    configure(Sample::new())
+    let app = app_with(PASSES);
+    let sample = Sample::with_config(&[
+        ("languages/typescript.yaml", TYPESCRIPT),
+        ("languages/python.yaml", PYTHON),
+        ("boundaries/app.yaml", &app),
+        ("boundaries/scripts.yaml", LINTED),
+    ]);
+    sample.machine("cpu=2 memory=1GiB");
+    with_tools(&sample);
+    commit(sample.dir.path(), "configure gate ladder");
+    sample
 }
 
 /// The fake tools can run in a linked worktree, where `.git` is a file.
@@ -88,14 +86,14 @@ pub(crate) fn fixture_for_linked_worktree() -> Sample {
     sample
 }
 
-fn configure(sample: Sample) -> Sample {
+/// The code of the fixture, and the tools that look at it.
+fn with_tools(sample: &Sample) {
     let root = sample.dir.path();
     fs::create_dir(root.join("app")).unwrap();
     let ruff = include_str!("../../../../checks/lint/tests/fakes/ruff.sh")
         .replace(">> calls.log", ">> ../.git/ruff.calls");
     for (path, value) in [
-        ("fastgate.toml", CONFIG),
-        ("app/ruff", &ruff),
+        ("app/ruff", ruff.as_str()),
         ("app/tsc", super::native_inputs::TSC),
         ("app/lint.py", "value = 1\n"),
         ("app/a.ts", "export const value = 1;\n"),
@@ -104,8 +102,6 @@ fn configure(sample: Sample) -> Sample {
     ] {
         crate::common::write(root, path, value);
     }
-    commit(root, "configure gate ladder");
-    sample
 }
 
 fn gate(sample: &Sample, args: &[&str], expected: i32) -> Value {
@@ -134,10 +130,6 @@ fn statuses(doc: &Value) -> Vec<&str> {
 
 fn fifo(path: &Path) {
     assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
-}
-
-fn with_test_command(command: &str) -> String {
-    CONFIG.replace("test \\\"$(cat verdict.txt)\\\" = pass", command)
 }
 
 #[test]
@@ -184,9 +176,8 @@ fn a_test_failure_blocks_check_but_overlapping_boundaries_pass() {
     let doc = gate(&sample, &["--all"], 1);
     assert_eq!(statuses(&doc), ["passed", "passed", "failed", "not-run"]);
     fs::write(root.join("verdict.txt"), "pass\n").unwrap();
-    let path = root.join("fastgate.toml");
-    let config = crate::common::project_text(&path).unwrap();
-    crate::common::write_project(path, format!("{config}\n[boundary.lane-overlap]\npaths = ['app/a.ts']\n[target.overlap]\nrunner = 'command'\ncommand = ['true']\nboundary = 'lane-overlap'\n")).unwrap();
+    let overlap = "paths: [app/a.ts]\ncustom:\n  ok: { type: test, run: ['true'] }\n";
+    sample.write(".fastgate/boundaries/overlap.yaml", overlap);
     let doc = gate(&sample, &["--all"], 0);
     assert_eq!(statuses(&doc), ["passed"; 4]);
 }
@@ -229,10 +220,8 @@ fn a_gate_reuses_the_passes_of_the_gate_before_the_commit_of_the_same_tree() {
         targets.iter().map(state).collect()
     };
     gate(&sample, &["--all"], 0);
-    let config = sample.dir.path().join("fastgate.toml");
-    let held = crate::common::project_text(&config).unwrap();
-    let edited = format!("{held}\n[boundary.manuals]\npaths = [\"manuals/**\"]\n");
-    sample.write("fastgate.toml", &edited);
+    let edited = app_with(PASSES).replace("app/**]", "app/**, manuals/**]");
+    sample.write(APP, &edited);
     let draft = gate(&sample, &["--all"], 0);
     assert_eq!(states(&draft), ["fresh"], "{draft}");
     commit(sample.dir.path(), "exactly the gated tree");

@@ -18,7 +18,9 @@ fn build(root: &Path) {
 fn inputs(request: &Request<'_>, at: &Listing<'_>) -> RunInputs {
     let mut inputs = collect_shared_verdict(request, &Derived::default(), at, deadline()).unwrap();
     let outputs = at.outputs(request).unwrap();
-    inputs.scope_to_boundary(request, "t", &outputs).unwrap();
+    inputs
+        .scope_to_boundary(request, asked(request), &outputs)
+        .unwrap();
     inputs
 }
 

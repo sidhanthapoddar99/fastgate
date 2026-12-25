@@ -1,30 +1,22 @@
 //! End-to-end fixture tests reading real `cargo -v` rustc invocations to verify per-crate
-//! `[rust.test.profile]`, `.dependencies`, `.package.<name>`, `"project"` pass/group sharing,
-//! `CARGO_INCREMENTAL`, `FG2037`, `FG2039`, and `[rust.lint]`/`[rust.typecheck]` check hints.
+//! `profile` with its `dependencies` and `package` tables, `project` pass/group sharing,
+//! `CARGO_INCREMENTAL`, `FG2037`, `FG2039`, and the `check` hints about `lint` and `typecheck`.
 
+use super::rust_pool::boundary;
 use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::recorder::{Recorder, crate_lines, flag_value, opt_level as opt_level_of};
 use crate::common::{
-    Sample, assert_reused, code, document, fixture, stderr, stdout, target, write,
+    Sample, assert_reused, code, document, fixture, stderr, stdout, write,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const BASE_TARGETS: &str = "
-[target.a]
-runner = 'rust'
-packages = ['own-a']
-lib = true
-cache-inputs = 'declared'
-
-[target.b]
-runner = 'rust'
-packages = ['own-b']
-lib = true
-cache-inputs = 'declared'
-";
+const LANGUAGE: &str = "languages/rust.yaml";
+const A: &str = "a: { packages: [own-a], programs: [lib] }";
+const B: &str = "b: { packages: [own-b], programs: [lib] }";
+const BOTH: [&str; 2] = ["rust.a", "rust.b"];
 
 struct OverrideWorkspace {
     sample: Sample,
@@ -32,8 +24,9 @@ struct OverrideWorkspace {
 }
 
 impl OverrideWorkspace {
-    fn new(profiles: &str, project_extra: &str, global_extra: &str) -> Self {
-        Self::with_crates(project_extra, global_extra, |root| {
+    /// `profiles` stand in Cargo's manifest, and `profile` is the one of fastgate's own config.
+    fn new(profiles: &str, profile: &str) -> Self {
+        Self::with_crates(profile, |root| {
             write(
                 root,
                 "Cargo.toml",
@@ -46,30 +39,23 @@ impl OverrideWorkspace {
         })
     }
 
-    fn with_crates(
-        project_extra: &str,
-        global_extra: &str,
-        write_crates: impl FnOnce(&Path),
-    ) -> Self {
-        let sample = Sample::new();
+    fn with_crates(profile: &str, write_crates: impl FnOnce(&Path)) -> Self {
+        let sample = Sample::with_config(&[
+            ("boundaries/rust.yaml", &boundary(&format!("{A}\n{B}"))),
+            (LANGUAGE, &format!("profile: {profile}\n")),
+        ]);
         let root = sample.dir.path();
-        write(
-            root,
-            "fastgate.toml",
-            &crate::common::bounded(format!("{project_extra}\n{BASE_TARGETS}")),
-        );
         write_crates(root);
         generate_lockfile(root);
         crate::common::commit(root, "the workspace and its build profile");
         let cargo = Recorder::new();
-        let workspace = Self { sample, cargo };
-        workspace.set_global(global_extra);
-        workspace
+        Self { sample, cargo }
     }
 
-    fn set_global(&self, global_extra: &str) {
-        let config = format!("{}\n{global_extra}", fixture::DISK_RESERVE);
-        write(self.sample.home.path(), "fastgate/fastgate.toml", &config);
+    /// Gives this checkout alone a `profile`, over the one that is committed.
+    fn set_local(&self, profile: &str) {
+        let file = format!(".fastgate/local/{LANGUAGE}");
+        self.sample.write(&file, &format!("profile: {profile}\n"));
     }
 
     fn run(&self, words: &[&str], env: &[(&str, &str)]) -> std::process::Output {
@@ -91,8 +77,8 @@ impl OverrideWorkspace {
 
     /// Checks that a run with `setting` reuses both stored passes.
     fn assert_reused_with(&self, setting: &str) {
-        let doc = self.run_ok(&["--set", setting, "a", "b"], &[]);
-        assert_reused(&doc, &["a", "b"]);
+        let doc = self.run_ok(&["--set", setting, BOTH[0], BOTH[1]], &[]);
+        assert_reused(&doc, &BOTH);
     }
 }
 
@@ -152,10 +138,9 @@ fn own_crate_opt_level_keeps_named_project_crate_and_wildcard_deps() {
         "[profile.dev.build-override]\nopt-level = 3\n\
          [profile.dev.package.'*']\nopt-level = 1\n\
          [profile.dev.package.'own-b:0.1.0']\nopt-level = 1\n",
-        "",
-        "[rust.test.profile]\nopt-level = 0\n",
+        "{ opt-level: 0 }",
     );
-    ws.run_ok(&["a", "b"], &[]);
+    ws.run_ok(&BOTH, &[]);
     let lines = ws.cargo.rustc_lines();
     for line in crate_lines(&lines, "own_a") {
         assert_eq!(opt_level_of(line), "0", "unnamed own-a: {line}");
@@ -182,8 +167,8 @@ fn own_crate_opt_level_keeps_named_project_crate_and_wildcard_deps() {
 
 #[test]
 fn own_crate_opt_level_without_wildcard_leaves_deps_at_cargo_default() {
-    let ws = OverrideWorkspace::new("", "", "[rust.test.profile]\nopt-level = 1\n");
-    ws.run_ok(&["a"], &[]);
+    let ws = OverrideWorkspace::new("", "{ opt-level: 1 }");
+    ws.run_ok(&["rust.a"], &[]);
     let lines = ws.cargo.rustc_lines();
     for line in crate_lines(&lines, "own_a") {
         assert_eq!(opt_level_of(line), "1", "own-a: {line}");
@@ -201,10 +186,9 @@ fn dependencies_table_overrides_target_deps_and_preserves_build_override_and_pro
     // crates (including transitive proc-macro deps), while target deps get 2 and cgu=4.
     let ws = OverrideWorkspace::new(
         "[profile.dev.build-override]\nopt-level = 3\n",
-        "",
-        "[rust.test.profile.dependencies]\nopt-level = 2\ncodegen-units = 4\n",
+        "{ dependencies: { opt-level: 2, codegen-units: 4 } }",
     );
-    ws.run_ok(&["a", "b"], &[]);
+    ws.run_ok(&BOTH, &[]);
     let lines = ws.cargo.rustc_lines();
     assert_crates_opt_and_cgu(&lines, &["dep", "dup"], "2", Some("4"));
     assert!(
@@ -224,10 +208,9 @@ fn dependencies_table_overrides_target_deps_and_preserves_build_override_and_pro
 fn dependencies_table_beats_project_wildcard_without_touching_host_deps() {
     let ws_star = OverrideWorkspace::new(
         "[profile.dev.package.'*']\nopt-level = 1\n",
-        "",
-        "[rust.test.profile.dependencies]\nopt-level = 2\n",
+        "{ dependencies: { opt-level: 2 } }",
     );
-    ws_star.run_ok(&["a", "b"], &[]);
+    ws_star.run_ok(&BOTH, &[]);
     let star_lines = ws_star.cargo.rustc_lines();
     assert_crates_opt_and_cgu(&star_lines, &["dep", "dup"], "2", None);
     assert_crates_opt_and_cgu(&star_lines, &["bdep", "pm", "pm_sub"], "1", None);
@@ -259,11 +242,9 @@ fn assert_crates_opt_and_cgu(
 fn package_table_reuses_longer_selector_and_targets_one_or_both_versions() {
     let ws = OverrideWorkspace::new(
         "[profile.dev.package.'own-b:0.1.0']\nopt-level = 1\n",
-        "[rust.test.profile.package.own-b]\nopt-level = 0\n\
-         [rust.test.profile.package.'dup@0.1.0']\nopt-level = 2\n",
-        "",
+        "{ package: { own-b: { opt-level: 0 }, dup@0.1.0: { opt-level: 2 } } }",
     );
-    ws.run_ok(&["a", "b"], &[]);
+    ws.run_ok(&BOTH, &[]);
     let lines = ws.cargo.rustc_lines();
     for line in crate_lines(&lines, "own_b") {
         assert_eq!(
@@ -286,15 +267,14 @@ fn package_table_reuses_longer_selector_and_targets_one_or_both_versions() {
 }
 
 #[test]
-fn global_debug_zero_reaches_own_deps_and_named_crates_alike() {
+fn debug_zero_reaches_own_deps_and_named_crates_alike() {
     let ws = OverrideWorkspace::new(
         "[profile.dev.build-override]\nopt-level = 3\ndebug = 2\n\
          [profile.dev.package.'*']\nopt-level = 1\ndebug = 2\n\
          [profile.dev.package.'own-b:0.1.0']\nopt-level = 1\ndebug = 2\n",
-        "",
-        "[rust.test.profile]\ndebug = 0\n",
+        "{ debug: 0 }",
     );
-    ws.run_ok(&["a", "b"], &[]);
+    ws.run_ok(&BOTH, &[]);
     let lines = ws.cargo.rustc_lines();
     for target_crate in ["own_a", "own_b", "dep", "dup"] {
         let found = crate_lines(&lines, target_crate);
@@ -308,8 +288,8 @@ fn global_debug_zero_reaches_own_deps_and_named_crates_alike() {
     assert_eq!(opt_level_of(bdep[0]), "1");
 }
 
-fn new_cacheable_workspace(project_extra: &str, global_extra: &str) -> OverrideWorkspace {
-    OverrideWorkspace::with_crates(project_extra, global_extra, |root| {
+fn new_cacheable_workspace(profile: &str) -> OverrideWorkspace {
+    OverrideWorkspace::with_crates(profile, |root| {
         write(
             root,
             "Cargo.toml",
@@ -366,10 +346,9 @@ fn builtin_debug_zero_strips_own_and_deps_without_split_debuginfo_work() {
          [profile.dev.package.'*']\nopt-level = 1\ndebug = 2\nsplit-debuginfo = 'unpacked'\n\
          [profile.dev.package.'own-b:0.1.0']\nopt-level = 1\ndebug = 2\n\
          [profile.test]\nsplit-debuginfo = 'packed'\n",
-        "",
-        "",
+        "{}",
     );
-    ws.run_ok(&["a", "b"], &[]);
+    ws.run_ok(&BOTH, &[]);
     let lines = ws.cargo.rustc_lines();
     for target_crate in ["own_a", "own_b", "dep", "dup"] {
         let found = crate_lines(&lines, target_crate);
@@ -410,8 +389,8 @@ fn builtin_debug_zero_strips_own_and_deps_without_split_debuginfo_work() {
 fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
     // Run 1: explicit debug = "project" over built-in default (passes NO --config, keeps Cargo's
     // native debuginfo=2, and stores verified passes for `a` and `b`).
-    let ws = new_cacheable_workspace("[rust.test.profile]\ndebug = \"project\"\n", "");
-    let r1 = ws.run_ok(&["a", "b"], &[]);
+    let ws = new_cacheable_workspace("{ debug: project }");
+    let r1 = ws.run_ok(&BOTH, &[]);
     assert!(
         !ws.cargo.build().join("config.toml").exists(),
         "debug = project passes no --config"
@@ -430,24 +409,16 @@ fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
         "{r1}"
     );
 
-    // Run 2 (same checkout): the global config is another file now, so its pass is a new one,
-    // although --set debug=project undoes global debug = 0. The next run reuses that pass.
-    ws.set_global("[rust.test.profile]\ndebug = 0\n");
-    let setting = "rust.test.profile.debug=project";
-    let r2 = ws.run_ok(&["--set", setting, "a", "b"], &[]);
-    for name in ["a", "b"] {
-        let changed = &target(&r2, name)["cache"]["changed"];
-        assert_eq!(*changed, serde_json::json!(["configuration"]), "{r2}");
-    }
-    ws.assert_reused_with(setting);
+    // Run 2 (same checkout): `--set` undoes what the checkout's own file says, so the build is the
+    // same one, and only the value counts.
+    ws.set_local("{ debug: 0 }");
+    ws.assert_reused_with("languages.rust.profile.debug=project");
 
-    // Run 3 (fresh workspace): global debug = 0 + project debug = "project" builds identically
+    // Run 3 (fresh workspace): the checkout's own `project` over a committed 0 builds identically
     // with no --config and shares a build group.
-    let ws3 = new_cacheable_workspace(
-        "[rust.test.profile]\ndebug = \"project\"\n",
-        "[rust.test.profile]\ndebug = 0\n",
-    );
-    let r3 = ws3.run_ok(&["a", "b"], &[]);
+    let ws3 = new_cacheable_workspace("{ debug: 0 }");
+    ws3.set_local("{ debug: project }");
+    let r3 = ws3.run_ok(&BOTH, &[]);
     assert!(
         !ws3.cargo.build().join("config.toml").exists(),
         "debug = project must pass no --config"
@@ -466,31 +437,30 @@ fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
     );
 }
 
+/// A setting that the config names counts for the pass, also where it says the normal value. The
+/// build is the same one, so Cargo compiles nothing again.
 #[test]
-fn builtin_debug_zero_shares_stored_pass_with_explicit_debug_zero() {
-    let ws = new_cacheable_workspace("", "");
-    ws.run_ok(&["a", "b"], &[]);
-    let flags = collect_crate_flags(&ws.cargo.rustc_lines(), &["own_a", "own_b", "dep"]);
+fn builtin_debug_zero_is_the_build_of_an_explicit_debug_zero() {
+    let ws = new_cacheable_workspace("{}");
+    ws.run_ok(&BOTH, &[]);
+    let built = ws.cargo.rustc_lines();
+    let flags = collect_crate_flags(&built, &["own_a", "own_b", "dep"]);
     assert!(
         flags.values().flatten().all(|v| v.contains("dbg=0")),
         "expected built-in debug=0 on all crates: {flags:?}"
     );
 
-    ws.assert_reused_with("rust.test.profile.debug=none");
+    let named = ["--set", "languages.rust.profile.debug=none"];
+    let doc = ws.run_ok(&[named, BOTH].concat(), &[]);
+    assert_eq!(ws.cargo.calls("build").len(), 2, "{doc}");
+    assert_eq!(ws.cargo.rustc_lines(), built, "{doc}");
 }
 
 #[test]
 fn builtin_debug_zero_keeps_panic_location_and_drops_backtrace_line_numbers() {
-    let sample = Sample::new();
+    let fail = "fail: { packages: [boom], programs: [lib], env: { RUST_BACKTRACE: '1' } }";
+    let sample = Sample::with_config(&[("boundaries/rust.yaml", &boundary(fail))]);
     let root = sample.dir.path();
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[target.fail]\nrunner = 'rust'\npackages = ['boom']\nlib = true\n\
-         [target.fail.env]\nRUST_BACKTRACE = '1'\n",
-        ),
-    );
     write(
         root,
         "Cargo.toml",
@@ -520,15 +490,15 @@ fn builtin_debug_zero_keeps_panic_location_and_drops_backtrace_line_numbers() {
         "run",
         "--json",
         "--set",
-        "rust.test.profile.debug=project",
-        "fail",
+        "languages.rust.profile.debug=project",
+        "rust.fail",
     ]);
     assert!(before_loc.contains("src/lib.rs:3"), "{before_loc}");
     assert!(before_log.contains("stack backtrace:"), "{before_log}");
     assert!(before_log.contains("at ./src/lib.rs:"), "{before_log}");
 
     // After: built-in debug = 0 keeps the panic's own file:line, drops backtrace source lines.
-    let (after_loc, after_log) = run_fail(&["run", "--json", "fail"]);
+    let (after_loc, after_log) = run_fail(&["run", "--json", "rust.fail"]);
     assert!(after_loc.contains("src/lib.rs:3"), "{after_loc}");
     assert!(after_log.contains("boom from inner"), "{after_log}");
     assert!(after_log.contains("stack backtrace:"), "{after_log}");
@@ -542,16 +512,16 @@ fn builtin_debug_zero_keeps_panic_location_and_drops_backtrace_line_numbers() {
         "run",
         "--json",
         "--set",
-        "rust.test.profile.debug=line-tables-only",
-        "fail",
+        "languages.rust.profile.debug=line-tables-only",
+        "rust.fail",
     ]);
     assert!(restored_log.contains("at ./src/lib.rs:"), "{restored_log}");
 }
 
 #[test]
-fn incremental_false_sets_cargo_incremental_unless_target_env_sets_it() {
-    let ws = OverrideWorkspace::new("", "", "[rust.test.profile]\nincremental = false\n");
-    ws.run_ok(&["a"], &[("CARGO_INCREMENTAL", "1")]);
+fn incremental_false_sets_cargo_incremental_unless_the_groups_env_sets_it() {
+    let ws = OverrideWorkspace::new("", "{ incremental: false }");
+    ws.run_ok(&["rust.a"], &[("CARGO_INCREMENTAL", "1")]);
     let build = ws.cargo.build();
     assert_eq!(
         fs::read_to_string(build.join("cargo_incremental"))
@@ -561,55 +531,42 @@ fn incremental_false_sets_cargo_incremental_unless_target_env_sets_it() {
         "fastgate incremental=false must beat inherited CARGO_INCREMENTAL=1"
     );
 
-    // Target's own env wins over [rust.test.profile] incremental = false.
-    let ws2 = OverrideWorkspace::new(
-        "",
-        "[target.a.env]\nCARGO_INCREMENTAL = \"1\"\n",
-        "[rust.test.profile]\nincremental = false\n",
-    );
-    ws2.run_ok(&["a"], &[]);
+    // The group's own env wins over it.
+    let ws2 = OverrideWorkspace::new("", "{ incremental: false }");
+    let own = "a: { packages: [own-a], programs: [lib], env: { CARGO_INCREMENTAL: '1' } }";
+    let file = ".fastgate/boundaries/rust.yaml";
+    ws2.sample.write(file, &boundary(&format!("{own}\n{B}")));
+    ws2.run_ok(&["rust.a"], &[]);
     let build2 = ws2.cargo.build();
     assert_eq!(
         fs::read_to_string(build2.join("cargo_incremental"))
             .unwrap()
             .trim(),
         "1",
-        "target env CARGO_INCREMENTAL must win"
+        "the group's CARGO_INCREMENTAL must win"
     );
 }
 
 #[test]
-fn unknown_package_in_project_or_local_fails_with_fg2039_while_global_is_ignored() {
+fn unknown_package_in_project_or_local_fails_with_fg2039() {
     // Project typo -> FG2039 with suggestion.
-    let ws_proj =
-        OverrideWorkspace::new("", "[rust.test.profile.package.depp]\nopt-level = 0\n", "");
-    let out = ws_proj.run(&["a"], &[]);
+    let ws_proj = OverrideWorkspace::new("", "{ package: { depp: { opt-level: 0 } } }");
+    let out = ws_proj.run(&["rust.a"], &[]);
     assert_ne!(code(&out), 0, "{}", stdout(&out));
     let text = format!("{}{}", stdout(&out), stderr(&out));
     assert!(text.contains("FG2039"), "{text}");
     assert!(text.contains("did you mean `dep`"), "{text}");
-    assert!(text.contains("fastgate.toml"), "{text}");
+    assert!(text.contains(".fastgate/languages/rust.yaml"), "{text}");
 
-    // Local typo -> FG2039 pointing at fastgate.local.toml.
-    let ws_local = OverrideWorkspace::new("", "", "");
-    write(
-        ws_local.sample.dir.path(),
-        "fastgate.local.toml",
-        "[rust.test.profile.package.unknown-xyz]\ndebug = 0\n",
-    );
-    let out = ws_local.run(&["a"], &[]);
+    // Local typo -> FG2039 pointing at the checkout's own file.
+    let ws_local = OverrideWorkspace::new("", "{}");
+    ws_local.set_local("{ package: { unknown-xyz: { debug: 0 } } }");
+    let out = ws_local.run(&["rust.a"], &[]);
     assert_ne!(code(&out), 0, "{}", stdout(&out));
     let text = format!("{}{}", stdout(&out), stderr(&out));
     assert!(text.contains("FG2039"), "{text}");
-    assert!(text.contains("fastgate.local.toml"), "{text}");
-
-    // Global unknown crate -> ignored, run passes.
-    let ws_global = OverrideWorkspace::new(
-        "",
-        "",
-        "[rust.test.profile.package.some-other-repo-crate]\nopt-level = 0\n",
-    );
-    ws_global.run_ok(&["a"], &[]);
+    let file = ".fastgate/local/languages/rust.yaml";
+    assert!(text.contains(file), "{text}");
 }
 
 /// Checkouts that build into one folder replace each other's programs. The check says so, and it is
@@ -624,8 +581,8 @@ fn check_names_a_cargo_target_folder_outside_the_checkout() {
     let elsewhere = sample.home.path().join("shared-target");
     let home = sample.home.path().join("home");
     let hints = |target_dir: &str| {
-        let config = format!("[target.unit]\nrunner = 'rust'\n{target_dir}");
-        write(root, "fastgate.toml", &crate::common::bounded(&config));
+        let rust = boundary(&format!("unit: {{ {target_dir} }}"));
+        sample.config(&[("boundaries/rust.yaml", &rust)]);
         let (doc, exit) = fixture::run_json(root, &home, &["check", "--json"], &[]);
         assert_eq!(exit, 0, "{doc}");
         let hints = doc["hints"].as_array().cloned().unwrap_or_default();
@@ -635,13 +592,13 @@ fn check_names_a_cargo_target_folder_outside_the_checkout() {
         };
         hints.iter().filter(ours).cloned().collect::<Vec<_>>()
     };
-    let found = hints(&format!("target-dir = '{}'\n", elsewhere.display()));
+    let found = hints(&format!("target-dir: {}", elsewhere.display()));
     let [hint] = &found[..] else {
         panic!("one hint: {found:?}")
     };
-    let start = format!("target `unit` builds into `{}`", elsewhere.display());
+    let start = format!("target `rust.unit` builds into `{}`", elsewhere.display());
     assert!(hint.as_str().unwrap().starts_with(&start), "{hint}");
-    assert!(hints("target-dir = 'target/unit'\n").is_empty());
+    assert!(hints("target-dir: target/unit").is_empty());
     assert!(hints("").is_empty(), "the default layout is quiet");
 }
 
@@ -649,50 +606,25 @@ fn check_names_a_cargo_target_folder_outside_the_checkout() {
 fn check_warns_when_lint_and_typecheck_clippy_scope_options_differ() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    let cfg_mismatch = "\
-[rust.lint]
-all-targets = true
-[rust.typecheck]
-all-targets = false
-[target.lint-rust]
-rung = 'lint'
-runner = 'clippy'
-version = '0.1.90'
-reads = ['**/*.rs']
-[target.types-rust]
-rung = 'typecheck'
-runner = 'clippy'
-version = '0.1.90'
-reads = ['**/*.rs']
-";
-    write(root, "fastgate.toml", &crate::common::bounded(cfg_mismatch));
+    write_crate(root, "app", "", "");
+    let rust = |checks: &str| {
+        let rust = format!("language: rust\npaths: [app/**]\nformat: false\ntest: false\n{checks}");
+        sample.config(&[("boundaries/rust.yaml", &rust)]);
+    };
+    rust("lint: { all-targets: true }\ntypecheck: { all-targets: false }\n");
     let home = sample.home.path().join("home");
     let (doc, exit) = fixture::run_json(root, &home, &["check", "--json"], &[]);
     assert_eq!(exit, 0, "{doc}");
     let hints = doc["hints"].as_array().expect("hints array");
     assert!(
         hints.iter().any(|h| h.as_str().is_some_and(
-            |s| s.contains("`types-rust` runs its own Clippy beside lint unit `lint-rust`")
+            |s| s.contains("`rust.typecheck` runs its own Clippy beside lint unit `rust.lint`")
         )),
         "{doc}"
     );
 
-    // When both agree (via [rust]), no mismatch hint appears.
-    let cfg_same = "\
-[rust]
-all-targets = false
-[target.lint-rust]
-rung = 'lint'
-runner = 'clippy'
-version = '0.1.90'
-reads = ['**/*.rs']
-[target.types-rust]
-rung = 'typecheck'
-runner = 'clippy'
-version = '0.1.90'
-reads = ['**/*.rs']
-";
-    write(root, "fastgate.toml", &crate::common::bounded(cfg_same));
+    // When both agree, no mismatch hint appears.
+    rust("lint: { all-targets: false }\ntypecheck: { all-targets: false }\n");
     let (doc2, exit2) = fixture::run_json(root, &home, &["check", "--json"], &[]);
     assert_eq!(exit2, 0, "{doc2}");
     let hints2 = doc2["hints"].as_array();

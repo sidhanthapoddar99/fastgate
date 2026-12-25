@@ -6,7 +6,7 @@ mod made;
 mod red;
 mod review;
 
-use super::project::{CONFIG, Project, passes};
+use super::project::{OLD as CONFIG, Project, passes};
 use std::fs;
 
 /// Two test programs that link one static library and take one object of it each, so an edit to
@@ -44,6 +44,7 @@ impl Programs {
     pub(super) fn new(table: Option<&str>) -> Option<Self> {
         let (a, b) = (test("a"), test("b"));
         let mut files = vec![
+            ("fastgate.toml", CONFIG),
             ("CMakeLists.txt", LISTS),
             ("part_a.c", "int part_a(void) { return 1; }\n"),
             ("part_b.c", "int part_b(void) { return 1; }\n"),

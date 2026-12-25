@@ -1,6 +1,7 @@
 //! What a command leaves in the history: one row for the command, its targets' costs and the
 //! causes of its failures, equal to what its report printed.
 
+use super::{UNIT, checks};
 use crate::common::{Sample, code, commit, stderr, stdout};
 use serde_json::Value;
 use std::fs;
@@ -18,20 +19,19 @@ fn rows(sample: &Sample, sql: &str) -> Vec<String> {
     rows.map(|row| row.expect("a text row")).collect()
 }
 
-fn config(sample: &Sample, text: &str) {
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), text).expect("config");
-}
+/// What a check that passes says of itself.
+const PASSES: &str = "type: test, run: ['true'], reads: []";
 
 /// One target fails, two are cancelled for it, and one could never run.
 #[test]
 fn only_a_target_with_a_fault_of_its_own_is_kept_as_a_failure() {
     let sample = Sample::new();
-    let slow = "runner = 'command'\ncommand = ['sh', '-c', 'sleep 30']\n";
-    config(
+    let slow = "type: test, run: [sh, -c, sleep 30], reads: []";
+    checks(
         &sample,
         &format!(
-            "[target.bad]\nrunner = 'command'\ncommand = ['sh', '-c', 'sleep 0.3; exit 1']\n\
-             [target.slow-a]\n{slow}[target.slow-b]\n{slow}"
+            "  bad: {{ type: test, run: [sh, -c, sleep 0.3; exit 1], reads: [] }}\n  \
+             slow-a: {{ {slow} }}\n  slow-b: {{ {slow} }}\n"
         ),
     );
     let (doc, out) = sample.json(&["run", "--json"]);
@@ -40,22 +40,22 @@ fn only_a_target_with_a_fault_of_its_own_is_kept_as_a_failure() {
         JOIN failure_cause c USING (cause_key)";
     assert_eq!(
         rows(&sample, failures),
-        ["bad|failed|the command exited 1"],
+        ["api.bad|failed|the command exited 1"],
         "{doc}"
     );
-    config(
+    let gone = "type: test, run: [no-such-program-x], reads: []";
+    checks(
         &sample,
-        "[target.good]\nrunner = 'command'\ncommand = ['true']\n\
-         [target.gone]\nrunner = 'command'\ncommand = ['no-such-program-x']\n",
+        &format!("  good: {{ {PASSES} }}\n  gone: {{ {gone} }}\n"),
     );
     let (doc, out) = sample.json(&["run", "--json", "--no-fail-fast"]);
     assert_eq!(code(&out), 3, "{doc}");
-    let kept = rows(&sample, &format!("{failures} WHERE f.target <> 'bad'"));
+    let kept = rows(&sample, &format!("{failures} WHERE f.target <> 'api.bad'"));
     let [gone] = kept.as_slice() else {
         panic!("{kept:?}: {doc}");
     };
     assert!(
-        gone.starts_with("gone|not_run|`no-such-program-x` could not be executed"),
+        gone.starts_with("api.gone|not_run|`no-such-program-x` could not be executed"),
         "{gone}"
     );
 }
@@ -63,12 +63,13 @@ fn only_a_target_with_a_fault_of_its_own_is_kept_as_a_failure() {
 #[test]
 fn a_runs_row_holds_the_numbers_its_report_printed() {
     let sample = Sample::new();
-    config(
+    let bad = "type: test, run: [sh, -c, echo boom; exit 1], reads: []";
+    checks(
         &sample,
-        "[target.good]\nrunner = 'command'\ncommand = ['true']\n\
-         [target.bad]\nrunner = 'command'\ncommand = ['sh', '-c', 'echo boom; exit 1']\n",
+        &format!("  good: {{ {PASSES} }}\n  bad: {{ {bad} }}\n"),
     );
-    let (doc, out) = sample.json(&["run", "--json", "--no-fail-fast", "good", "bad"]);
+    let both = ["api.good", "api.bad"];
+    let (doc, out) = sample.json(&[&["run", "--json", "--no-fail-fast"], &both[..]].concat());
     assert_eq!(code(&out), 1, "{doc}");
     let whole = doc["verdict"]["elapsed_ms"].as_u64().expect("elapsed");
     assert_eq!(
@@ -116,14 +117,14 @@ fn a_runs_row_holds_the_numbers_its_report_printed() {
             &sample,
             "SELECT target || '|' || status FROM command_failure"
         ),
-        ["bad|failed"]
+        ["api.bad|failed"]
     );
     assert_eq!(
         rows(
             &sample,
             "SELECT target || '|' || runs || '|' || failed FROM day_total ORDER BY target"
         ),
-        ["bad|1|1", "good|1|0"]
+        ["api.bad|1|1", "api.good|1|0"]
     );
     the_document_says_the_same(&sample, &doc);
 }
@@ -162,7 +163,7 @@ fn the_document_says_the_same(sample: &Sample, report: &Value) {
     assert_eq!(Some(parts.iter().sum()), run["whole_ms"].as_u64());
     each_target_agrees(run, report);
     assert_eq!(commands["causes"][0]["now"], "failing");
-    assert_eq!(commands["causes"][0]["target"], "bad");
+    assert_eq!(commands["causes"][0]["target"], "api.bad");
     assert_eq!(commands["days"][0]["failed"], 1);
     // The day keeps its times as counts per bucket, each about 2 % wide and told as its middle.
     let [time] = commands["days"][0]["whole"]
@@ -189,11 +190,13 @@ fn the_document_says_the_same(sample: &Sample, report: &Value) {
 #[test]
 fn a_run_with_a_broken_config_is_kept_under_the_project_it_had() {
     let sample = Sample::new();
-    let good = "[project]\nid = 'named'\n[target.t]\nrunner = 'command'\ncommand = ['true']\n";
-    config(&sample, good);
-    assert_eq!(code(&sample.run(&["run", "t"])), 0);
-    config(&sample, &format!("{good}colour = 'red'\n"));
-    assert_eq!(code(&sample.run(&["run", "t"])), 2);
+    let good = format!("paths: ['**']\ncustom:\n{UNIT}");
+    let named = ("fastgate.yaml", "id: named\n");
+    sample.config(&[named, ("boundaries/api.yaml", &good)]);
+    assert_eq!(code(&sample.run(&["run", "api.unit"])), 0);
+    let broken = format!("{good}colour: red\n");
+    sample.config(&[named, ("boundaries/api.yaml", &broken)]);
+    assert_eq!(code(&sample.run(&["run", "api.unit"])), 2);
     // A command line the parser refuses never was a run.
     assert_eq!(code(&sample.run(&["run", "--no-such-flag"])), 2);
     assert_eq!(
@@ -211,7 +214,7 @@ fn a_run_with_a_broken_config_is_kept_under_the_project_it_had() {
     assert!(
         causes.len() == 1
             && causes[0].starts_with("not_run|")
-            && causes[0].contains(".fastgate/boundaries/fixture.toml:6")
+            && causes[0].contains(".fastgate/boundaries/api.yaml:4")
             && causes[0].contains("colour"),
         "{causes:?}"
     );
@@ -220,12 +223,13 @@ fn a_run_with_a_broken_config_is_kept_under_the_project_it_had() {
 #[test]
 fn a_secret_a_failing_test_prints_never_reaches_the_history() {
     let sample = Sample::new();
-    config(
+    let prints = "run: [sh, -c, 'echo \"token $API_TOKEN\"; exit 1']";
+    checks(
         &sample,
-        "[target.t]\nrunner = 'command'\ncommand = ['sh', '-c', 'echo \"token $API_TOKEN\"; exit 1']\n",
+        &format!("  unit: {{ type: test, {prints}, reads: [] }}\n"),
     );
     let secret = "s3cr3t-value-9f31";
-    let out = sample.run_env(&["run", "t"], &[("API_TOKEN", secret)]);
+    let out = sample.run_env(&["run", "api.unit"], &[("API_TOKEN", secret)]);
     assert_eq!(code(&out), 1);
     let home = sample.home.path().join("fastgate");
     for entry in fs::read_dir(home).expect("home").flatten() {
@@ -243,18 +247,15 @@ fn a_run_keeps_how_it_was_asked_for_and_the_memory_it_got() {
         return;
     }
     let sample = Sample::new();
-    config(
-        &sample,
-        "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
-    );
+    checks(&sample, UNIT);
     let secret = "s3cr3t-value-9f31";
     let env = [("API_TOKEN", secret)];
-    let out = sample.run_env(&["run", "t", "--agent", "--budget", "50s"], &env);
+    let out = sample.run_env(&["run", "api.unit", "--agent", "--budget", "50s"], &env);
     assert_eq!(code(&out), 0, "{out:?}");
     let asked = "SELECT args FROM command_run ORDER BY rowid DESC LIMIT 1";
     assert_eq!(
         rows(&sample, asked),
-        [r#"["t","--agent","--budget","50s"]"#]
+        [r#"["api.unit","--agent","--budget","50s"]"#]
     );
     let granted = "SELECT (grant_bytes > 0) || '|' || (grant_threads > 0) FROM command_run
          ORDER BY rowid DESC LIMIT 1";
@@ -264,17 +265,17 @@ fn a_run_keeps_how_it_was_asked_for_and_the_memory_it_got() {
     assert_eq!(run["args"][1], "--agent", "{run}");
     assert!(run["grant_bytes"].is_u64(), "{run}");
     assert!(run["grant_threads"].is_u64(), "{run}");
-    sample.run_env(&["run", "t", "--filter", secret], &env);
-    assert_eq!(rows(&sample, asked), [r#"["t","--filter","[redacted]"]"#]);
+    sample.run_env(&["run", "api.unit", "--filter", secret], &env);
+    let filtered = r#"["api.unit","--filter","[redacted]"]"#;
+    assert_eq!(rows(&sample, asked), [filtered]);
 }
 
 #[test]
 fn a_run_of_several_filters_keeps_each_of_them() {
     let sample = Sample::new();
-    config(
+    checks(
         &sample,
-        "[target.alpha]\nrunner = 'command'\ncommand = ['true']\n\n\
-         [target.beta]\nrunner = 'command'\ncommand = ['true']\n",
+        &format!("  alpha: {{ {PASSES} }}\n  beta: {{ {PASSES} }}\n"),
     );
     let out = sample.run(&["run", "--filter", "alpha", "--filter", "beta"]);
     assert_eq!(code(&out), 0, "{out:?}");
@@ -289,17 +290,13 @@ fn a_run_of_several_filters_keeps_each_of_them() {
 #[test]
 fn a_secret_in_a_refused_override_never_reaches_the_history() {
     let sample = Sample::new();
-    config(
-        &sample,
-        "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
-    );
-    sample.run_env(&["run", "t"], &[]);
+    checks(&sample, UNIT);
+    sample.run_env(&["run", "api.unit"], &[]);
     for set in [
-        "target.t.env.API_TOKEN=s3cr3t-value-9f31",
-        "target.t.env={API_TOKEN=\"s3cr3t-value-9f31\", X=\"1\"}",
-        "target.t.env={API_TOKEN=\"s3cr3t-value-9f31\"",
+        "apx.env.API_TOKEN=s3cr3t-value-9f31",
+        "api.env[0]=s3cr3t-value-9f31",
     ] {
-        let out = sample.run_env(&["run", "t", "--set", set], &[]);
+        let out = sample.run_env(&["run", "api.unit", "--set", set], &[]);
         assert_eq!(code(&out), 2, "{out:?}");
         let said = format!("{}{}", stdout(&out), stderr(&out));
         assert!(!said.contains("s3cr3t"), "{said}");
@@ -336,7 +333,7 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
         [
             "check|check",
             "lint|lint",
-            "test|app-tests",
+            "test|app.tests",
             "typecheck|typecheck"
         ]
     );
@@ -385,7 +382,7 @@ fn a_reused_pass_is_kept_apart_with_the_time_of_the_run_that_earned_it() {
          JOIN command_target t ON t.target = r.target \
          ORDER BY r.target",
     );
-    assert_eq!(reused, ["alpha|1", "beta|1", "gamma|1"]);
+    assert_eq!(reused, ["alpha.unit|1", "beta.unit|1", "gamma.unit|1"]);
     let built = rows(
         &fixture.sample,
         "SELECT DISTINCT CAST(built_ns > 0 AS TEXT) FROM command_run WHERE id IN \
@@ -394,7 +391,7 @@ fn a_reused_pass_is_kept_apart_with_the_time_of_the_run_that_earned_it() {
     assert_eq!(built, ["1"], "the first run built its targets");
     assert_eq!(
         rows(&fixture.sample, DAY),
-        ["alpha|1|1", "beta|1|1", "gamma|1|1"]
+        ["alpha.unit|1|1", "beta.unit|1|1", "gamma.unit|1|1"]
     );
 }
 
@@ -405,7 +402,7 @@ fn a_pass_run_again_as_a_sample_is_a_run_and_saved_nothing() {
     assert_eq!(rows(&fixture.sample, saved), ["0"]);
     assert_eq!(
         rows(&fixture.sample, DAY),
-        ["alpha|2|0", "beta|2|0", "gamma|2|0"]
+        ["alpha.unit|2|0", "beta.unit|2|0", "gamma.unit|2|0"]
     );
 }
 
@@ -413,10 +410,8 @@ fn a_pass_run_again_as_a_sample_is_a_run_and_saved_nothing() {
 fn a_kept_cause_shows_no_secret_of_the_failure_it_came_from() {
     let secret = "s3cr3t-value-123";
     let sample = Sample::new();
-    config(
-        &sample,
-        "[target.t]\nrunner = 'command'\njunit = true\ncommand = ['sh', 'leaks.sh']\n",
-    );
+    let unit = "  unit: { type: test, run: [sh, leaks.sh], reads: [], report: junit }\n";
+    checks(&sample, unit);
     let script = r#"cat > "$FASTGATE_JUNIT" <<END
 <testsuites><testsuite name="s"><testcase classname="s" name="case $API_TOKEN" time="0.01">
 <failure message="token $API_TOKEN">panicked at src/$API_TOKEN.rs:3:4:
@@ -425,7 +420,7 @@ END
 exit 1
 "#;
     fs::write(sample.dir.path().join("leaks.sh"), script).expect("script");
-    let (doc, out) = sample.json_env(&["run", "t"], &[("API_TOKEN", secret)]);
+    let (doc, out) = sample.json_env(&["run", "api.unit"], &[("API_TOKEN", secret)]);
     assert_eq!(code(&out), 1, "{doc}");
     let kept = rows(
         &sample,
@@ -442,10 +437,8 @@ exit 1
 #[test]
 fn a_run_keeps_its_uncommitted_files_and_when_the_newest_was_saved() {
     let sample = Sample::new();
-    config(
-        &sample,
-        "[target.good]\nrunner = 'command'\ncommand = ['sleep', '1']\n",
-    );
+    let good = "  good: { type: test, run: [sleep, '1'], reads: [] }\n";
+    checks(&sample, good);
     commit(sample.dir.path(), "all");
     let saved = "SELECT ifnull(started_ms - saved_ms, 'none') || '' FROM command_run \
                  ORDER BY started_ms DESC LIMIT 1";
@@ -469,10 +462,8 @@ fn a_run_keeps_its_uncommitted_files_and_when_the_newest_was_saved() {
 #[test]
 fn a_run_keeps_why_each_target_ran() {
     let sample = Sample::new();
-    config(
-        &sample,
-        "[target.t]\nrunner = 'command'\njunit = true\ncommand = ['sh', 'one.sh']\n",
-    );
+    let unit = "  unit: { type: test, run: [sh, one.sh], reads: [], report: junit }\n";
+    checks(&sample, unit);
     let script = r#"echo '<testsuites><testsuite name="s"><testcase classname="s" name="one" time="0.01"/></testsuite></testsuites>' > "$FASTGATE_JUNIT""#;
     fs::write(sample.dir.path().join("one.sh"), script).expect("script");
     fs::write(sample.dir.path().join("read.txt"), "one").expect("a file");
@@ -484,12 +475,12 @@ fn a_run_keeps_why_each_target_ran() {
                    ORDER BY rowid DESC LIMIT 1";
         (rows(&sample, why).remove(0), doc)
     };
-    let (first, doc) = last(&["run", "t"]);
+    let (first, doc) = last(&["run", "api.unit"]);
     assert_eq!(first, "first|", "{doc}");
     fs::write(sample.dir.path().join("read.txt"), "two").expect("a file");
-    let (changed, doc) = last(&["run", "t"]);
+    let (changed, doc) = last(&["run", "api.unit"]);
     assert_eq!(changed, "changed|files", "{doc}");
-    let (asked, doc) = last(&["run", "t", "--no-cache"]);
+    let (asked, doc) = last(&["run", "api.unit", "--no-cache"]);
     assert_eq!(
         asked, "none|",
         "it looked for no pass, and its words say so: {doc}"

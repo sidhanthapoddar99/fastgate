@@ -244,8 +244,8 @@ fn the_runs_listed_are_the_projects_a_view_asks_for_read_at_once() {
 fn the_view_lists_as_many_runs_as_the_setting_says_and_a_one_shot_document_its_own() {
     let home = tempfile::tempdir().expect("temp");
     store_with(home.path(), &[("p1", "p")]);
-    let global = home.path().join("fastgate.toml");
-    std::fs::write(&global, "[retention]\nlisted-runs = 200\n").expect("the global config");
+    let global = home.path().join("fastgate.yaml");
+    std::fs::write(&global, "retention:\n  listed-runs: 200\n").expect("the global config");
     let limit = |runs: Runs| {
         let mut g = Gatherer::new(Setup {
             home: Ok(home.path().to_owned()),

@@ -10,8 +10,7 @@ const COMMAND: &str = "runner='command'\ncommand=['sh','check']";
 /// The targets `a` and `b` behind the step, and `lone` that does not need it, each with the
 /// settings `runner`. All count `gen`, which Git ignores and the step says it makes.
 fn checkout(runner: &str) -> Checkout {
-    let names = ["a", "b", "lone"].map(str::to_owned).to_vec();
-    let mut c = Checkout::new(names, |_| "seed");
+    let mut c = Checkout::of_targets(&["a", "b", "lone"], "seed");
     // The looks start no program, so any file stands for the interpreter.
     fs::hard_link(c.program("rustc"), c.program("sh")).unwrap();
     let root = c.loaded.root.clone();

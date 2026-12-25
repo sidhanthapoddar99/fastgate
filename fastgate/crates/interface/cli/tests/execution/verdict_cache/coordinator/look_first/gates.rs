@@ -34,8 +34,11 @@ fn a_gate_looks_first_too() {
     busy.free();
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
     let details = &report["rungs"][2]["details"];
-    assert_reused(details, &["beta", "gamma"]);
-    assert!(target(details, "alpha")["reused"].is_null(), "{report}");
+    assert_reused(details, &["beta.unit", "gamma.unit"]);
+    assert!(
+        target(details, "alpha.unit")["reused"].is_null(),
+        "{report}"
+    );
     assert!(report["lease"].is_string(), "{report}");
 }
 
@@ -73,8 +76,8 @@ fn a_gate_that_waited_chooses_again_from_the_files_as_they_are() {
     busy.free();
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
     let details = &report["rungs"][2]["details"];
-    assert_reused(details, &["gamma"]);
-    for edited in ["alpha", "beta"] {
+    assert_reused(details, &["gamma.unit"]);
+    for edited in ["alpha.unit", "beta.unit"] {
         assert!(target(details, edited)["reused"].is_null(), "{report}");
     }
     assert_eq!(report["lease"], ticket["run"], "{report}");
@@ -104,7 +107,7 @@ fn a_gate_that_chooses_again_says_why_to_the_one_who_watches() {
     assert_eq!(said[1], again, "{text}");
 }
 
-/// The config that the gate waited with is no more, and the new one leaves a target out.
+/// The config that the gate waited with is no more, and the new one leaves a check out.
 #[test]
 fn a_gate_that_waited_goes_by_the_config_as_it_is() {
     let project = workspace();
@@ -114,11 +117,10 @@ fn a_gate_that_waited_goes_by_the_config_as_it_is() {
     edit(&project, "beta", "edited");
     let busy = Busy::new(&project);
     let (run, _) = busy.waiting(&["gate", "--test-all", "--json"], &env);
-    let config = project.dir.path().join("fastgate.toml");
-    let text = crate::common::project_text(&config).unwrap();
-    assert!(text.contains("[target.beta]\n"), "{text}");
-    let text = text.replace("[target.beta]\n", "[target.beta]\nselection = \"opt-in\"\n");
-    crate::common::write_test_project(&config, text).unwrap();
+    let beta = project.dir.path().join(".fastgate/boundaries/beta.yaml");
+    let text = fs::read_to_string(&beta).unwrap();
+    assert!(text.ends_with("  unit:\n    programs: [lib]\n"), "{text}");
+    fs::write(&beta, format!("{text}    when: asked\n")).unwrap();
     busy.free();
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
     let ran = |name: &str| {
@@ -127,13 +129,13 @@ fn a_gate_that_waited_goes_by_the_config_as_it_is() {
             .filter(|ran| *ran == name)
             .count()
     };
-    assert_eq!((ran("alpha"), ran("beta")), (2, 1), "{report}");
+    assert_eq!((ran("alpha.unit"), ran("beta.unit")), (2, 1), "{report}");
 }
 
-/// The new file is no input of any target, so every stored pass still stands on the files as they
+/// The new file is no input of any check, so every stored pass still stands on the files as they
 /// are, and the gate that the passes answered stays green.
 #[test]
-fn a_file_that_no_target_reads_may_come_while_the_gate_looks() {
+fn a_file_that_no_check_reads_may_come_while_the_gate_looks() {
     let project = workspace_with(beta_edits);
     let tools = tempfile::tempdir().unwrap();
     let new = project.dir.path().join("notes.txt");

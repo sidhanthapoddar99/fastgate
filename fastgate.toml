@@ -13,6 +13,7 @@ min-version = "0.5.2" # the oldest fastgate that checks this repo: turns for Rus
 [cache]
 env-mode = "strict"
 pass-env = [
+  "FG_GRAPH_SEEDS",
   "FG_PYTEST_PYTHON",
   "FG_RETRY_VITEST_MODULES",
   "XDG_RUNTIME_DIR", # where the user manager of systemd answers

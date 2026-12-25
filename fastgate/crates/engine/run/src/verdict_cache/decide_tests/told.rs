@@ -11,7 +11,7 @@ use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use fastgate_workspace::config::{Reuse, keys::target::CacheInputs};
 use sha2::{Digest, Sha256};
 
-/// What a run asks of the target `t`.
+/// What a run asks of the check `t.unit`.
 #[derive(Clone, Copy)]
 pub(super) enum Asks {
     All,
@@ -19,7 +19,7 @@ pub(super) enum Asks {
     Filter,
 }
 
-/// Two targets, and a file outside the checkout that the build of `t` reads.
+/// Two checks, and a file outside the checkout that the build of `t.unit` reads.
 pub(super) struct Case {
     pub(super) checkout: Checkout,
     pub(super) read: std::path::PathBuf,
@@ -41,9 +41,9 @@ impl Case {
         }
     }
 
-    /// The report of `t`, green, with what its build read.
+    /// The report of `t.unit`, green, with what its build read.
     pub(super) fn green(&self) -> TargetReport {
-        let mut report = passing_report(&["t"]).targets.remove(0);
+        let mut report = passing_report(&["t.unit"]).targets.remove(0);
         let bytes = fs::read(&self.read).unwrap();
         let read = CompiledDigest::File(Sha256::digest(bytes).into());
         report.compiled_inputs = Some(CompiledInputs {
@@ -60,7 +60,7 @@ impl Case {
         report
     }
 
-    /// What a run of `t` that `asks` tells, which ends as `report` says unless a pass answers it.
+    /// What a run of `t.unit` that `asks` tells, which ends as `report` says unless a pass answers it.
     /// `meanwhile` happens while it runs.
     pub(super) fn told(
         &self,
@@ -82,14 +82,14 @@ impl Case {
         self.noted((asks, None), report, meanwhile)
     }
 
-    /// The note of a run that starts `t` to check the pass that matches, as `checks` has it.
+    /// The note of a run that starts `t.unit` to check the pass that matches, as `checks` has it.
     pub(super) fn sampled(
         &self,
         checks: Checks,
         report: impl FnOnce() -> TargetReport,
     ) -> VerdictNote {
         let start = |run: &mut Run<'_>| {
-            run.mark("t", crate::verdict_cache::Mark::Start);
+            run.mark("t.unit", crate::verdict_cache::Mark::Start);
         };
         self.noted((Asks::All, Some(checks)), report, start)
     }
@@ -123,16 +123,16 @@ impl Case {
             run.checks = checks;
         }
         let names = &c.names[..1];
-        let reused = run.decide_all(&c.asked(names)).reused.remove("t");
+        let reused = run.decide_all(&c.asked(names)).reused.remove("t.unit");
         meanwhile(&mut run);
         let mut target = report();
         target.reused = reused.map(|(pass, _)| pass);
         let report = Report {
             targets: vec![target],
             diagnostics: self.says.take(),
-            ..passing_report(&["t"])
+            ..passing_report(&["t.unit"])
         };
-        run.finish(&report, Ok(())).notes.remove("t").unwrap()
+        run.finish(&report, Ok(())).notes.remove("t.unit").unwrap()
     }
 
     pub(super) fn ended(&self, asks: Asks, report: TargetReport) -> (VerdictState, Told) {
@@ -166,7 +166,7 @@ fn the_work_is_the_same_whatever_was_asked_and_whatever_ended_before() {
 fn a_target_that_always_runs_tells_nothing_of_its_work() {
     let mut case = Case::new();
     let project = &mut case.checkout.loaded.project;
-    let target = project.target.get_mut("t").unwrap();
+    let target = project.target.get_mut("t.unit").unwrap();
     target.value.cache_inputs = CacheInputs::Never;
     let (_, told) = case.ended(Asks::All, case.green());
     assert_eq!(told.work, None);
@@ -221,7 +221,7 @@ fn what_nobody_can_name_is_not_known() {
     };
     let (_, told) = case.ended(Asks::All, no_case());
     assert_eq!(told.evidence, None, "nothing says that it was built");
-    let opened = |run: &mut Run<'_>| run.pending.get_mut("t").unwrap().unread = true;
+    let opened = |run: &mut Run<'_>| run.pending.get_mut("t.unit").unwrap().unread = true;
     let (_, told) = case.told(Asks::All, || case.red(), opened);
     assert_eq!(told.evidence, None, "a red run reads no opened file");
     let edit = |_: &mut Run<'_>| case.checkout.write("read.txt", "moved\n");
@@ -244,8 +244,8 @@ fn a_green_run_tells_what_became_of_its_pass_and_why() {
         "{why}"
     );
     let refuse = |run: &mut Run<'_>| {
-        run.forget("t");
-        run.refuse("t", "it has no key");
+        run.forget("t.unit");
+        run.refuse("t.unit", "it has no key");
     };
     let (_, told) = case.told(Asks::All, || case.green(), refuse);
     assert_eq!((told.work, told.evidence), (None, None));

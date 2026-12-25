@@ -5,19 +5,18 @@
 mod linked;
 
 use crate::common::{Sample, conforms, document, git, stdout};
+use fastgate_workspace::config::test_project;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const CONFIG: &str = r#"
-[boundary.lane-note]
-paths = ["note.txt"]
-[target.note]
-runner = "command"
-command = ["sh", "-c", "grep -q good note.txt"]
-boundary = 'lane-note'
-"#;
+/// The config of a project whose one check reads one note.
+const CONFIG: &[(&str, &str)] = &[(
+    "boundaries/lane.yaml",
+    "paths: [note.txt]\n\
+     custom: { note: { type: test, run: [sh, -c, grep -q good note.txt], reads: [] } }\n",
+)];
 
 /// A repository in a folder with a space in its name, its worktree on the branch `feature`, and an
 /// unrelated folder to start from.
@@ -37,7 +36,7 @@ impl Places {
         let away = top.join("away");
         fs::create_dir_all(repo.join("deep/er")).expect("folders");
         fs::create_dir(&away).expect("a folder");
-        crate::common::write_project(repo.join("fastgate.toml"), CONFIG).expect("a config");
+        test_project::write(&repo, CONFIG);
         fs::write(repo.join("note.txt"), "good\n").expect("a file");
         fs::write(repo.join("deep/er/file"), "\n").expect("a file");
         git(&repo, &["init", "-q", "-b", "main"]);
@@ -99,7 +98,7 @@ fn a_run_from_another_folder_is_the_run_after_cd() {
     for form in [
         &["--dir=../my repo", "run"][..],
         &["-C", "../my repo/deep/er", "run"],
-        &["run", "note", "-C../my repo"],
+        &["run", "lane.note", "-C../my repo"],
     ] {
         let doc = p.json(&p.away, form, 0);
         assert!(reused(&doc), "{form:?}, a pass from inside: {doc}");
@@ -109,10 +108,11 @@ fn a_run_from_another_folder_is_the_run_after_cd() {
 #[test]
 fn a_relative_path_counts_from_the_new_folder() {
     let p = Places::new();
-    crate::common::write_test_project(p.repo.join("deep/fastgate.toml"), CONFIG).unwrap();
+    test_project::write(&p.repo.join("deep"), CONFIG);
     fs::write(p.repo.join("deep/note.txt"), "good\n").unwrap();
     let args = ["run", "--dir", "../my repo", "--config"];
-    let doc = p.json(&p.away, &[&args[..], &["deep/fastgate.toml"]].concat(), 0);
+    let config = "deep/.fastgate/fastgate.yaml";
+    let doc = p.json(&p.away, &[&args[..], &[config]].concat(), 0);
     assert_eq!(doc["root"], p.repo.join("deep").to_str().unwrap());
 }
 

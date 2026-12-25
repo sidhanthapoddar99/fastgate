@@ -25,11 +25,15 @@ struct Project(Sample);
 impl Project {
     /// `ignored` are the lines of `.gitignore`.
     fn new(ignored: &str) -> Self {
-        let sample = Sample::new();
+        let sample = Sample::with_config(&[
+            (
+                "fastgate.yaml",
+                "checks:\n  variables:\n    keep: [FLAVOUR]\n",
+            ),
+            ("recipes/numbers.yaml", RECIPE),
+            ("boundaries/app.yaml", BOUNDARY),
+        ]);
         let dir = sample.dir.path();
-        // The template's own config has the form of before.
-        std::fs::remove_dir_all(dir.join(".fastgate")).expect("removed");
-        let _ = std::fs::remove_file(dir.join("fastgate.toml"));
         let used = "pub fn number() -> u32 {\n    1\n}\n";
         let crates = [
             ("app", "", APP),
@@ -46,12 +50,6 @@ impl Project {
             ("seed/made", &SCRIPT.replace("GIT", &notes)),
             ("rust-toolchain.toml", PIN),
             (".gitignore", ignored),
-            (
-                ".fastgate/fastgate.yaml",
-                "checks:\n  variables:\n    keep: [FLAVOUR]\n",
-            ),
-            (".fastgate/recipes/numbers.yaml", RECIPE),
-            (".fastgate/boundaries/app.yaml", BOUNDARY),
         ] {
             sample.write(path, text);
         }

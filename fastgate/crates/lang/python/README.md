@@ -43,7 +43,7 @@ A file that passes only on its second look is green with a warning, and no pass 
 
 ## Tests
 
-Unit tests sit beside the code (`cargo test -p fastgate-lang-python`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/pytest.rs`. They drive a real pytest and need `FG_PYTEST_PYTHON`, a Python with pytest and pytest-xdist, so plain runs skip them.
+Unit tests sit beside the code (`cargo test -p fastgate-lang-python`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/pytest.rs`. They drive a real pytest and need `FG_PYTEST_PYTHON`, a Python with pytest and pytest-xdist, so plain runs skip them. `scripts/release/live-tests.sh runners::pytest` installs the pinned one and runs them.
 
 ## PostgreSQL for xdist
 

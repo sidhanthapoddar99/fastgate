@@ -1,7 +1,7 @@
-//! The one reuse in a hundred that a run checks, for a target whose runner names some cases anew at
+//! The one reuse in a hundred that a run checks, for a check whose runner names some cases anew at
 //! each start: by where a value lies in memory, or by the order of a set.
 
-use super::whole::{COMMAND, NOTE, Project};
+use super::whole::{CHECK, CUSTOM, NOTE, Project};
 use crate::common::{document, target};
 use serde_json::Value;
 use std::fs;
@@ -15,12 +15,12 @@ const FIRST: [&str; 3] = [
 /// A suite that is green with the cases `FIRST`, and then runs once more to check that pass with
 /// the cases `then`, whose last one ends as `last` says.
 fn checked(then: &[&str], last: &str, exit: i32) -> (Project, Value) {
-    let project = Project::command(&format!("{COMMAND}junit = true\n"));
+    let project = Project::custom(&format!("{CUSTOM}    report: junit\n"));
     let script = "cat 'GIT/report' > \"$FASTGATE_JUNIT\"\n[ ! -e 'GIT/red' ]\n";
     project.write("note", &format!("{NOTE}{script}"));
     report(&project, &FIRST, "");
     run(&project, 0);
-    assert!(!target(&run(&project, 0), "t")["reused"].is_null());
+    assert!(!target(&run(&project, 0), CHECK)["reused"].is_null());
     report(&project, then, last);
     if exit != 0 {
         project.write(".git/red", "");
@@ -28,7 +28,7 @@ fn checked(then: &[&str], last: &str, exit: i32) -> (Project, Value) {
     let draw = project.git.join("draw");
     fs::write(&draw, "").expect("a mark");
     let said = run(&project, exit);
-    assert_eq!(target(&said, "t")["cache"]["state"], "sampled", "{said}");
+    assert_eq!(target(&said, CHECK)["cache"]["state"], "sampled", "{said}");
     fs::remove_file(draw).expect("the mark");
     (project, said)
 }
@@ -44,7 +44,7 @@ fn report(project: &Project, cases: &[&str], last: &str) {
 
 fn run(project: &Project, exit: i32) -> Value {
     let mut command = project.sample.kept_command();
-    command.args(["run", "--json", "t"]);
+    command.args(["run", "--json", CHECK]);
     let out = command
         .env("FG_TEST_DRAW_SAMPLES", project.git.join("draw"))
         .output();
@@ -64,7 +64,7 @@ fn a_pass_whose_names_moved_by_themselves_holds() {
     let told = said["diagnostics"].to_string();
     assert!(!told.contains("FG6037"), "{said}");
     let next = run(&project, 0);
-    assert!(!target(&next, "t")["reused"].is_null(), "{next}");
+    assert!(!target(&next, CHECK)["reused"].is_null(), "{next}");
 }
 
 #[test]
@@ -81,6 +81,6 @@ fn a_case_that_is_missing_another_one_or_red_ends_the_pass() {
         let told = said["diagnostics"].to_string();
         assert!(told.contains("FG6037"), "{then:?} {last}: {said}");
         let next = run(&project, exit);
-        assert!(target(&next, "t")["reused"].is_null(), "{next}");
+        assert!(target(&next, CHECK)["reused"].is_null(), "{next}");
     }
 }

@@ -54,7 +54,7 @@ pub(crate) fn machine_of(dir: &Path) -> Option<(&'static str, String)> {
             .filter(|(file, _)| file.parent() == Some(dir));
         here.filter_map(|(_, text)| without_machine(text).1).next()
     };
-    let machine = dir.ancestors().find_map(named)?;
+    let machine = super::form::machine(dir).or_else(|| dir.ancestors().find_map(named))?;
     Some((fastgate_queue::TEST_MACHINE_ENV, machine))
 }
 

@@ -229,6 +229,7 @@ fn the_new_form_asks_for_the_same_checks() {
         "rustfmt" => "format.fastgate".to_owned(),
         "script-tests" => "scripts.script".to_owned(),
         "repo-contract" => "tree.repo-contract".to_owned(),
+        "live-tests" => "live.tools".to_owned(),
         tests => tests.replace("-tests", ".unit"),
     };
     let mut met = BTreeSet::new();

@@ -8,6 +8,7 @@ mod enter;
 #[cfg(feature = "schema")]
 mod explain;
 mod groups;
+mod ignored;
 mod left_out;
 mod limits;
 mod order;
@@ -29,16 +30,16 @@ use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Loaded, load};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const MAIN: &str = ".fastgate/fastgate.yaml";
+pub(super) const MAIN: &str = ".fastgate/fastgate.yaml";
 
 /// A project folder and a home folder with these files. An empty main file comes by itself.
-struct Project {
-    root: tempfile::TempDir,
-    home: tempfile::TempDir,
+pub(super) struct Project {
+    pub root: tempfile::TempDir,
+    pub home: tempfile::TempDir,
 }
 
 impl Project {
-    fn new(files: &[(&str, &str)]) -> Self {
+    pub(super) fn new(files: &[(&str, &str)]) -> Self {
         let project = Self {
             root: tempfile::tempdir().expect("a folder"),
             home: tempfile::tempdir().expect("a folder"),
@@ -48,12 +49,12 @@ impl Project {
         project
     }
 
-    fn home(self, files: &[(&str, &str)]) -> Self {
+    pub(super) fn home(self, files: &[(&str, &str)]) -> Self {
         write(self.home.path(), files);
         self
     }
 
-    fn options(&self) -> LoadOptions {
+    pub(super) fn options(&self) -> LoadOptions {
         LoadOptions {
             find: Find::Upward(self.root.path().into()),
             home: Some(self.home.path().into()),
@@ -63,11 +64,11 @@ impl Project {
         }
     }
 
-    fn load(&self) -> Result<Loaded, Vec<Diagnostic>> {
+    pub(super) fn load(&self) -> Result<Loaded, Vec<Diagnostic>> {
         load(&self.options())
     }
 
-    fn set(&self, values: &[&str]) -> Result<Loaded, Vec<Diagnostic>> {
+    pub(super) fn set(&self, values: &[&str]) -> Result<Loaded, Vec<Diagnostic>> {
         let flags = values.iter().map(|value| FlagValue::set(*value)).collect();
         load(&LoadOptions {
             flags,
@@ -75,18 +76,33 @@ impl Project {
         })
     }
 
+    /// Loads with these variables and these flags, each flag by the key it sets.
+    pub(super) fn with(
+        &self,
+        env: &[(&str, &str)],
+        flags: &[(&str, &str)],
+    ) -> Result<Loaded, Vec<Diagnostic>> {
+        let env = env.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
+        let flags = flags.iter().map(|(key, value)| FlagValue::option(*key, *value));
+        load(&LoadOptions {
+            env: env.collect(),
+            flags: flags.collect(),
+            ..self.options()
+        })
+    }
+
     /// The loaded project. The faults show when it does not load.
-    fn loaded(&self) -> Loaded {
+    pub(super) fn loaded(&self) -> Loaded {
         self.load()
             .unwrap_or_else(|faults| panic!("{}", texts(&faults).join("\n")))
     }
 
-    fn faults(&self) -> Vec<String> {
+    pub(super) fn faults(&self) -> Vec<String> {
         texts(&self.load().map(|_| ()).expect_err("the project loads"))
     }
 }
 
-fn write(folder: &Path, files: &[(&str, &str)]) {
+pub(super) fn write(folder: &Path, files: &[(&str, &str)]) {
     for (name, text) in files {
         let path = folder.join(name);
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
@@ -96,7 +112,7 @@ fn write(folder: &Path, files: &[(&str, &str)]) {
 
 /// Each fault as `<file>:<line>: <why>` with its notes, so a test sees that it stands at the right
 /// place and what it says to do.
-fn texts(faults: &[Diagnostic]) -> Vec<String> {
+pub(super) fn texts(faults: &[Diagnostic]) -> Vec<String> {
     let text = |fault: &Diagnostic| {
         let at = fault.location.as_ref().map_or(String::new(), |at| {
             let line = at.line.unwrap_or_default();
@@ -110,7 +126,7 @@ fn texts(faults: &[Diagnostic]) -> Vec<String> {
     faults.iter().map(text).collect()
 }
 
-fn names(loaded: &Loaded) -> Vec<&str> {
+pub(super) fn names(loaded: &Loaded) -> Vec<&str> {
     let targets = loaded.config.model.targets.keys();
     let checks = loaded.config.checks.keys();
     let mut names: Vec<&str> = targets.chain(checks).map(String::as_str).collect();

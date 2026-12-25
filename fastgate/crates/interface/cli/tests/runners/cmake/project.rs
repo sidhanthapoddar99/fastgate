@@ -6,19 +6,27 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A target that shares no compiles, so the compiler is asked for every file a build compiles.
-pub(super) const CONFIG: &str = "
+/// The boundary `c`, whose tests are the check `c.unit`.
+pub(super) const C: &str = "\
+language: c
+paths: ['**']
+case-limit: 20s
+test: { unit: {} }
+";
+
+/// The language's file of a project that shares no compiles, so the compiler is asked for every
+/// file a build compiles.
+pub(super) const ALONE: &str = "share-compiles: false\n";
+
+/// The one of a project that says nothing of it: worktrees share compiled files.
+pub(super) const SHARED: &str = "";
+
+/// [`C`] and [`ALONE`] in the form of `fastgate.toml`, for what only that form has.
+pub(super) const OLD: &str = "
 [target.c]
 runner = 'cmake'
 budget = '20s'
 share-compiles = false
-";
-
-/// The same target as fastgate runs it unless it says otherwise: worktrees share compiled files.
-pub(super) const SHARED: &str = "
-[target.c]
-runner = 'cmake'
-budget = '20s'
 ";
 
 pub(super) const CXX_LISTS: &str = "
@@ -31,6 +39,19 @@ target_link_libraries(limit_test limit)
 add_test(NAME limit COMMAND limit_test)
 ";
 
+const CXX: [(&str, &str); 4] = [
+    ("CMakeLists.txt", CXX_LISTS),
+    ("limit.h", "#define LIMIT 10\nint limit();\n"),
+    (
+        "limit.cpp",
+        "#include \"limit.h\"\nint limit() { return LIMIT; }\n",
+    ),
+    (
+        "limit_test.cpp",
+        "#include \"limit.h\"\nint main() { return limit() == 10 ? 0 : 1; }\n",
+    ),
+];
+
 /// A project in a fresh repository, with a compiler that notes each of its calls.
 pub(super) struct Project {
     pub sample: Sample,
@@ -40,11 +61,17 @@ pub(super) struct Project {
 impl Project {
     /// `None` when this machine cannot build C and C++ with CMake.
     pub(super) fn new(files: &[(&str, &str)]) -> Option<Self> {
-        Self::in_folder(&std::env::temp_dir(), files)
+        Self::made(&std::env::temp_dir(), ALONE, files)
     }
 
-    /// A project whose checkout lies in `parent`.
-    pub(super) fn in_folder(parent: &Path, files: &[(&str, &str)]) -> Option<Self> {
+    /// One whose language's file is `language`.
+    pub(super) fn with_language(language: &str, files: &[(&str, &str)]) -> Option<Self> {
+        Self::made(&std::env::temp_dir(), language, files)
+    }
+
+    /// One whose checkout lies in `parent`. With a `fastgate.toml` among the files it has that
+    /// config alone.
+    fn made(parent: &Path, language: &str, files: &[(&str, &str)]) -> Option<Self> {
         for tool in ["cmake", "ctest", "cc", "c++"] {
             let works = Command::new(tool).arg("--version").output();
             if !works.is_ok_and(|out| out.status.success()) {
@@ -66,7 +93,9 @@ impl Project {
             .args(["home", "init"])
             .output();
         assert!(made.expect("run fastgate").status.success());
-        project.write("fastgate.toml", &crate::common::bounded(CONFIG));
+        if files.iter().all(|(name, _)| *name != "fastgate.toml") {
+            project.config(C, language);
+        }
         for (name, text) in files {
             if *name == "fastgate.toml" {
                 crate::common::write_project(project.sample.dir.path().join(name), text)
@@ -84,19 +113,20 @@ impl Project {
     }
 
     pub(super) fn cxx_in(parent: &Path) -> Option<Self> {
-        let files = [
-            ("CMakeLists.txt", CXX_LISTS),
-            ("limit.h", "#define LIMIT 10\nint limit();\n"),
-            (
-                "limit.cpp",
-                "#include \"limit.h\"\nint limit() { return LIMIT; }\n",
-            ),
-            (
-                "limit_test.cpp",
-                "#include \"limit.h\"\nint main() { return limit() == 10 ? 0 : 1; }\n",
-            ),
-        ];
-        Self::in_folder(parent, &files)
+        Self::made(parent, ALONE, &CXX)
+    }
+
+    /// [`Project::cxx`] with the config [`OLD`].
+    pub(super) fn old_cxx() -> Option<Self> {
+        Self::new(&[&CXX[..], &[("fastgate.toml", OLD)]].concat())
+    }
+
+    /// Writes the boundary `c` and the language's file as the whole config.
+    pub(super) fn config(&self, boundary: &str, language: &str) {
+        self.sample.config(&[
+            ("boundaries/c.yaml", boundary),
+            ("languages/c.yaml", language),
+        ]);
     }
 
     pub(super) fn write(&self, name: &str, text: &str) {

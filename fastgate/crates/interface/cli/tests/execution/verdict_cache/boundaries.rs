@@ -5,30 +5,33 @@ use serde_json::Value;
 
 mod written;
 
+const FRONT: &str = ".fastgate/boundaries/front.yaml";
+const UI: &str = "front.ui";
+const BACK: &str = "\
+paths: ['api/**', 'overlap/**']
+custom:
+  server: { type: test, run: [cat, api/input], reads: [] }
+";
+
+/// The boundary whose check `ui` runs `command`, a list, with `line` as one more of the check.
+fn front(command: &str, line: &str) -> String {
+    format!(
+        "paths: ['web/**', 'admin/**', 'overlap/**']\nuses: [shared]\ncustom:\n  ui:\n    \
+         type: test\n    run: {command}\n    reads: []\n    {line}\n"
+    )
+}
+
+/// The project whose check `ui` reads `file`.
 fn project(file: &str) -> Sample {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &format!(
-            r#"
-[boundary.front]
-paths = ["web/**", "admin/**", "overlap/**"]
-uses = ["shared"]
-[boundary.back]
-paths = ["api/**", "overlap/**"]
-[boundary.shared]
-paths = ["lib/**"]
-[target.ui]
-boundary = "front"
-runner = "command"
-command = ["cat", "{file}"]
-[target.server]
-boundary = "back"
-runner = "command"
-command = ["cat", "api/input"]
-"#
-        ),
-    );
+    project_with(&front(&format!("[cat, {file}]"), ""))
+}
+
+fn project_with(front: &str) -> Sample {
+    let sample = Sample::with_config(&[
+        ("boundaries/front.yaml", front),
+        ("boundaries/back.yaml", BACK),
+        ("boundaries/shared.yaml", "paths: ['lib/**']\n"),
+    ]);
     for path in [
         "api/input",
         "web/input",
@@ -48,7 +51,7 @@ command = ["cat", "api/input"]
 fn run(sample: &Sample, expected: &str) -> Value {
     let out = sample
         .kept_command()
-        .args(["run", "--json", "--cache", "ui"])
+        .args(["run", "--json", "--cache", UI])
         .output()
         .unwrap();
     let (doc, exit) = document(&out);
@@ -182,22 +185,21 @@ fn a_file_named_like_fastgates_own_counts_like_any_other() {
 #[test]
 fn a_draft_boundary_stores_a_pass_that_only_its_own_commit_reuses() {
     let sample = project("web/input");
-    let config = sample.dir.path().join("fastgate.toml");
-    let original = crate::common::project_text(&config).unwrap();
-    let narrowed = original.replace("\"web/**\", \"admin/**\"", "\"web/**\"");
+    let original = std::fs::read_to_string(sample.dir.path().join(FRONT)).unwrap();
+    let narrowed = original.replace("'web/**', 'admin/**'", "'web/**'");
     assert_ne!(narrowed, original);
-    sample.write("fastgate.toml", &narrowed);
+    sample.write(FRONT, &narrowed);
     let doc = run(&sample, "fresh");
     let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
     assert!(
         why.contains("commit") && why.contains("was stored"),
         "{doc}"
     );
-    sample.write("fastgate.toml", &original);
+    sample.write(FRONT, &original);
     // `admin/input` counts here and did not count in the draft, so the draft's pass is no match.
     run(&sample, "fresh");
     run(&sample, "reused");
-    sample.write("fastgate.toml", &narrowed);
+    sample.write(FRONT, &narrowed);
     run(&sample, "fresh");
     commit(sample.dir.path(), "a reviewed narrower boundary");
     run(&sample, "reused");
@@ -213,7 +215,7 @@ fn boundary_veto_reports_hidden_index_flags_even_on_a_pre_admission_hit() {
     for state in ["fresh", "reused"] {
         let out = sample
             .kept_command()
-            .args(["run", "--json", "--cache", "ui", "--changed", "HEAD"])
+            .args(["run", "--json", "--cache", UI, "--changed", "HEAD"])
             .output()
             .unwrap();
         let (doc, exit) = document(&out);
@@ -341,7 +343,7 @@ fn detects_restored_times(sample: &Sample, path: &str) {
     std::fs::remove_file(file).unwrap();
     let output = sample
         .kept_command()
-        .args(["run", "--json", "--cache", "ui"])
+        .args(["run", "--json", "--cache", UI])
         .output()
         .unwrap();
     let (report, exit) = document(&output);
@@ -421,7 +423,7 @@ fn a_changed_tracked_file_under_an_ignored_folder_name_selects_its_lane() {
     );
     run(&sample, "reused");
     sample.write("web/vendor/a.js", "second");
-    assert_eq!(changed_targets(&sample).0, ["ui"]);
+    assert_eq!(changed_targets(&sample).0, [UI]);
     run(&sample, "reused");
 }
 
@@ -449,20 +451,19 @@ fn committed_converted_declarations_reuse_until_the_loaded_bytes_change() {
                 ],
             );
         }
-        let file = ".fastgate/boundaries/front.toml";
-        sample.write(".gitattributes", &format!("{file} {filter}\n"));
-        let path = root.join(file);
+        sample.write(".gitattributes", &format!("{FRONT} {filter}\n"));
+        let path = root.join(FRONT);
         let content = std::fs::read_to_string(&path).unwrap();
-        sample.write(file, &format!("# checked\n{content}"));
+        sample.write(FRONT, &format!("# checked\n{content}"));
         commit(root, "convert on checkout");
         std::fs::remove_file(&path).unwrap();
-        git(root, &["checkout", "HEAD", "--", file]);
+        git(root, &["checkout", "HEAD", "--", FRONT]);
         let checked = std::fs::read_to_string(&path).unwrap();
         assert!(checked.contains("\r\n") || checked.contains("# local"));
         run(&sample, "fresh");
         run(&sample, "reused");
-        sample.write(file, &format!("{checked}# changed\n"));
-        git(root, &["add", "fastgate.toml", ".fastgate"]);
+        sample.write(FRONT, &format!("{checked}# changed\n"));
+        git(root, &["add", ".fastgate"]);
         for _ in 0..2 {
             let report = run(&sample, "fresh");
             assert!(

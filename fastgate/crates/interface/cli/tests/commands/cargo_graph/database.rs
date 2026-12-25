@@ -2,7 +2,7 @@
 //! on the database, and a plain target in the same change keeps the scope its own files give it.
 
 use super::json_with;
-use super::scope::{scoped_workspace, scoped_workspace_in};
+use super::scope::scoped_crates;
 use crate::common::{LIGHT_JOBS, Sample, commit, fixture, write};
 use fastgate_db::test_fixture::Fixture;
 
@@ -10,7 +10,7 @@ use fastgate_db::test_fixture::Fixture;
 /// boundary. `plain` adds paths to the plain target's boundary.
 fn project(guard: &Fixture, plain: &str) -> (Sample, String, std::path::PathBuf) {
     let home = tempfile::tempdir_in(guard.path()).expect("fixture home");
-    let sample = scoped_workspace_in(Sample::with_home(home));
+    let sample = scoped_crates(Sample::with_home(home));
     let root = sample.dir.path();
     write(root, "db/seed.sql", "-- one\n");
     let config = format!(
@@ -84,7 +84,7 @@ fn a_database_file_the_plain_target_owns_still_widens_it() {
 /// Two targets on database `a`, one on `b`, a plain target, and a command target that owns the
 /// two databases' folders, each in a boundary of its own. Each database keeps a second file.
 fn two_databases() -> Sample {
-    let sample = scoped_workspace();
+    let sample = scoped_crates(Sample::new());
     let root = sample.dir.path();
     for file in ["a/1.sql", "a/2.sql", "b/1.sql"] {
         write(root, file, "-- one\n");
@@ -162,7 +162,7 @@ fn an_ignored_seed_selects_the_target_that_counts_ignored_files() {
 
 /// A project with a new seed that Git ignores, whose target `api` says `counts`.
 fn ignored_seed(counts: &str) -> Sample {
-    let sample = scoped_workspace();
+    let sample = scoped_crates(Sample::new());
     let root = sample.dir.path();
     write(root, ".gitignore", "db/local.sql\n");
     write(root, "db/1.sql", "-- one\n");

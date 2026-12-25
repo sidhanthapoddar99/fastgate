@@ -125,6 +125,7 @@ pub(crate) fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
 /// [`command`] with its queue and scratch in `runtime`.
 pub(crate) fn command_in(dir: &Path, home: &Path, runtime: &Path) -> Command {
     configure_home(home);
+    super::form::home_beside(dir, home);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastgate"));
     cmd.current_dir(dir);
     for (k, _) in std::env::vars_os() {

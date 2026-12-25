@@ -8,7 +8,7 @@ use std::ffi::OsString;
 /// `alpha` with an edit of a later time than any question to Cargo. No answer stands for such a new
 /// file, so each process of a run asks again.
 fn edited() -> Project {
-    let project = Project::new(CONFIG);
+    let project = Project::new(APP);
     project.edit("alpha", "edited");
     let source = fs::File::options()
         .write(true)

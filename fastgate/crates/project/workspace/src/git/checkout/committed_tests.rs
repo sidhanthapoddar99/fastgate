@@ -14,15 +14,12 @@ fn git(dir: &Path, args: &[&str]) {
 fn committed_file_is_the_project_blob_in_head_even_with_pending_edits() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("app[1]");
-    fs::create_dir_all(project.join(".fastgate")).unwrap();
-    let name = ".fastgate/reads.toml";
+    fs::create_dir_all(project.join(".fastgate/boundaries")).unwrap();
+    let main = ".fastgate/fastgate.yaml";
+    let name = ".fastgate/boundaries/api.yaml";
     let table = project.join(name);
-    let names = [
-        name.to_owned(),
-        "fastgate.toml".to_owned(),
-        "absent".to_owned(),
-    ];
-    crate::config::migrate::write_test_project(project.join("fastgate.toml"), "other\n").unwrap();
+    let names = [name, main, "absent"].map(str::to_owned);
+    fs::write(project.join(main), "other\n").unwrap();
     git(dir.path(), &["init", "-q"]);
     fs::write(&table, "old\n").unwrap();
     let repo = Repo::open_with(&project, &Inherited::default()).unwrap();
@@ -32,7 +29,7 @@ fn committed_file_is_the_project_blob_in_head_even_with_pending_edits() {
     git(&project, &["commit", "-qm", "initial"]);
     let original = repo.committed_blobs(&names).unwrap();
     assert_eq!(original.len(), 2);
-    assert_ne!(original[name], original["fastgate.toml"]);
+    assert_ne!(original[name], original[main]);
     fs::write(&table, "staged\n").unwrap();
     git(&project, &["add", "."]);
     fs::write(&table, "changed\n").unwrap();
@@ -46,8 +43,8 @@ fn committed_file_is_the_project_blob_in_head_even_with_pending_edits() {
             .is_empty()
     );
     for bad in [
-        ".fastgate/./reads.toml",
-        "../app[1]/.fastgate/reads.toml",
+        ".fastgate/./boundaries/api.yaml",
+        "../app[1]/.fastgate/boundaries/api.yaml",
         "docs/.env/.fastignore",
         "docs/.env.local",
         ".cswap/.fastignore",
@@ -60,7 +57,7 @@ fn committed_file_is_the_project_blob_in_head_even_with_pending_edits() {
 fn a_folder_with_the_name_of_a_secret_holds_ordinary_files() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("token-api");
-    let names = ["docs/api-key/.fastignore", "private/reads.toml"].map(str::to_owned);
+    let names = ["docs/api-key/.fastignore", "private/api.yaml"].map(str::to_owned);
     for name in &names {
         let file = project.join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -97,7 +94,7 @@ fn committed_layers_share_checkout_conversion_with_a_project_prefix() {
     fs::create_dir_all(&project).unwrap();
     git(dir.path(), &["init", "-q"]);
     git(dir.path(), &["config", "core.autocrlf", "true"]);
-    let names = ["fastgate.toml".to_owned(), "extra layer.toml".to_owned()];
+    let names = ["fastgate.yaml", "extra layer.yaml"].map(str::to_owned);
     for name in &names {
         fs::write(project.join(name), format!("# {name}\n")).unwrap();
     }
@@ -108,11 +105,11 @@ fn committed_layers_share_checkout_conversion_with_a_project_prefix() {
     let mut layers = std::collections::BTreeMap::from([
         (
             names[0].clone(),
-            (ids[&names[0]].clone(), b"# fastgate.toml\r\n".as_slice()),
+            (ids[&names[0]].clone(), b"# fastgate.yaml\r\n".as_slice()),
         ),
         (
             names[1].clone(),
-            (ids[&names[1]].clone(), b"# extra layer.toml\r\n".as_slice()),
+            (ids[&names[1]].clone(), b"# extra layer.yaml\r\n".as_slice()),
         ),
     ]);
     assert_eq!(

@@ -126,84 +126,105 @@ pub(super) fn reads_external(config: &Config, target: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
+    use std::path::Path;
 
     const COMMAND: &str = "runner = \"command\"\ncommand = [\"true\"]\n";
 
-    /// A config whose target `t` holds `body`, with `rest` after it.
-    fn loaded(body: &str, rest: &str) -> Loaded {
+    fn at(configure: impl FnOnce(&Path)) -> Loaded {
         let dir = tempfile::tempdir().unwrap();
         for folder in [".git", "models"] {
             std::fs::create_dir(dir.path().join(folder)).unwrap();
         }
-        let text = format!(
-            "[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\n{body}{rest}"
-        );
-        fastgate_workspace::config::migrate::write_test_project(
-            dir.path().join("fastgate.toml"),
-            text,
-        )
-        .unwrap();
+        configure(dir.path());
         load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap()
     }
 
-    fn why(body: &str, rest: &str) -> Option<String> {
-        refusal(&loaded(body, rest), "t", Always::Runs).map(|reason| reason.why)
+    /// The boundary `suite` with these lines.
+    fn loaded(lines: &str) -> Loaded {
+        let suite = format!("paths: ['**']\n{lines}");
+        let made = "run: [make]\nreads: [a]\nwrites: [b]\n";
+        let files = [
+            ("boundaries/suite.yaml", &*suite),
+            ("recipes/made.yaml", made),
+        ];
+        at(|root| test_project::write(root, &files))
+    }
+
+    /// The target `t` with the lines `body`, and `rest` after it, of a config with words that only
+    /// the old one has.
+    fn old(body: &str, rest: &str) -> Loaded {
+        let text = format!(
+            "[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\n{body}{rest}"
+        );
+        let write = fastgate_workspace::config::migrate::write_test_project;
+        at(|root| write(root.join("fastgate.toml"), text).unwrap())
+    }
+
+    fn why(loaded: &Loaded) -> Option<String> {
+        let (name, _) = loaded.config.runs.first_key_value().expect("a check");
+        refusal(loaded, name, Always::Runs).map(|reason| reason.why)
+    }
+
+    /// The boundary's one command, which reads nothing but the boundary's files.
+    fn custom(more: &str) -> String {
+        format!("custom: {{ t: {{ type: test, reads: [], {more} }} }}\n")
     }
 
     #[test]
     fn every_runner_may_reuse_a_pass_whatever_stands_around_it() {
-        let step = "[step.s]\ncommand = [\"make\"]\ninputs = [\"a\"]\n";
-        for (body, rest) in [
-            (COMMAND.to_owned(), ""),
-            (format!("{COMMAND}junit = true\n"), ""),
-            (format!("{COMMAND}wrap = [\"env\"]\n"), ""),
-            (format!("{COMMAND}needs = [\"s\"]\n"), step),
-            (format!("{COMMAND}path-independent = false\n"), ""),
-            ("runner = \"go\"\npackages = [\"./...\"]\n".into(), ""),
-            (
-                "runner = \"command\"\nper-file = { command = [\"sh\", \"{file}\"], files = [\"a/*\"] }\n".into(),
-                "",
-            ),
+        for lines in [
+            custom("run: ['true']"),
+            custom("run: ['true'], report: junit"),
+            custom("run: ['true'], wrap: [env]"),
+            custom("run: ['true'], recipes: [made]"),
+            custom("run: [sh, '{file}'], each: ['a/*']"),
+            "language: go\ntest: { t: { packages: [./...] } }\n".to_owned(),
         ] {
-            for inputs in ["", "cache-inputs = \"declared\"\n"] {
-                assert_eq!(why(&format!("{body}{inputs}"), rest), None, "{body}{inputs}");
-            }
+            assert_eq!(why(&loaded(&lines)), None, "{lines}");
+        }
+        let step = "needs = [\"s\"]\n[step.s]\ncommand = [\"make\"]\ninputs = [\"a\"]\n";
+        assert_eq!(why(&old(COMMAND, step)), None, "a step");
+    }
+
+    #[test]
+    fn a_check_that_nothing_vouches_for_always_runs() {
+        for lines in [
+            custom("run: ['true'], reuse: false"),
+            // Nobody says what it opens.
+            "custom: { t: { type: test, run: ['true'] } }\n".to_owned(),
+        ] {
+            let why = why(&loaded(&lines)).unwrap_or_default();
+            assert!(why.contains("`reuse: false`"), "{lines}: {why:?}");
         }
     }
 
     #[test]
     fn a_target_that_reaches_outside_its_key_always_runs() {
         let external = "[external.m]\nroot = \"models\"\ntargets = [\"t\"]\n";
-        let rust = "runner = \"rust\"\npackages = [\"a\"]\n";
+        let rust = "runner = \"rust\"\npackages = [\"a\"]\ncase-wrap = [\"env\"]\n";
         for (body, rest, part) in [
-            (
-                format!("{COMMAND}cache-inputs = \"never\"\n"),
-                "",
-                "`reuse: false`",
-            ),
-            (COMMAND.to_owned(), external, "external tree"),
-            (format!("{rust}case-wrap = [\"env\"]\n"), "", "`case-wrap`"),
+            (COMMAND, external, "external tree"),
+            (rust, "", "`case-wrap`"),
         ] {
-            let why = why(&body, rest).unwrap_or_default();
+            let why = why(&old(body, rest)).unwrap_or_default();
             assert!(why.contains(part), "{body}: {why:?}");
         }
     }
 
     #[test]
     fn a_missing_store_cannot_hide_settings_that_require_fresh_tests() {
-        let step = "[step.service]\ncommand = ['true']\n";
-        for setting in [
-            "cache-inputs = 'never'",
-            "container-images = ['db:1']",
-            "needs = ['service']",
-        ] {
-            let target = loaded(&format!("runner = 'go'\n{setting}\n"), step);
-            assert!(
-                tool_replay(&target.config, "t", None, None) == ToolReplay::Off,
-                "{setting}"
-            );
+        let replays = |loaded: &Loaded| {
+            let (name, _) = loaded.config.runs.first_key_value().expect("a check");
+            tool_replay(&loaded.config, name, None, None)
+        };
+        for setting in ["reuse: false", "container-images: ['db:1']"] {
+            let lines = format!("language: go\ntest: {{ t: {{ {setting} }} }}\n");
+            assert!(replays(&loaded(&lines)) == ToolReplay::Off, "{setting}");
         }
+        let step = "[step.service]\ncommand = ['true']\n";
+        let behind = old("runner = 'go'\nneeds = ['service']\n", step);
+        assert!(replays(&behind) == ToolReplay::Off, "a step");
     }
 
     #[test]
@@ -216,7 +237,7 @@ mod tests {
             format!("{rust}wrap = [\"env\"]\n"),
             format!("{rust}database = \"main\"\n"),
         ] {
-            assert_eq!(why(&body, database), None, "{body}");
+            assert_eq!(why(&old(&body, database)), None, "{body}");
         }
     }
 }

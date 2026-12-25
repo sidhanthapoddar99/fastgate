@@ -1,6 +1,6 @@
 //! What a person or an agent reads when Cargo could not build the tests.
 
-use super::project;
+use super::{project, unit};
 use crate::common::{self, Sample, commit, fixture};
 use std::fs;
 
@@ -10,7 +10,7 @@ fn plain(sample: &Sample) -> (i32, String) {
     let out = fixture::run(
         sample.dir.path(),
         &home,
-        &["run", "rust"],
+        &["run", "rust.unit"],
         &[common::LIGHT_JOBS],
     );
     (common::code(&out), common::stdout(&out))
@@ -45,13 +45,7 @@ fn a_project_without_a_lockfile_is_told_how_to_make_one() {
 #[test]
 fn a_package_that_is_not_there_is_named_by_cargo() {
     let sample = project("#[test]\nfn t() {}\n");
-    let config = sample.dir.path().join("fastgate.toml");
-    let text = crate::common::project_text(&config).unwrap();
-    crate::common::write_project(
-        &config,
-        text.replace("lib = true", "packages = ['fork-fixtur']"),
-    )
-    .unwrap();
+    unit(&sample, "packages: [fork-fixtur]");
     let (code, text) = plain(&sample);
     assert_eq!(code, 3, "{text}");
     assert!(
@@ -85,8 +79,6 @@ fn a_place_in_a_nested_workspace_starts_at_the_projects_root() {
     for name in ["Cargo.toml", "Cargo.lock", "src"] {
         fs::rename(root.join(name), root.join("core").join(name)).unwrap();
     }
-    let config = "[target.rust]\nrunner = 'rust'\nlib = true\nmanifest = 'core/Cargo.toml'\n";
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let (code, text) = plain(&sample);
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("\nnext: fix core/src/lib.rs:3:5\n"), "{text}");
@@ -95,7 +87,7 @@ fn a_place_in_a_nested_workspace_starts_at_the_projects_root() {
     assert_eq!(code, 1, "{text}");
     let place = "\nnext: fix core/src/lib.rs:1:17\n";
     assert!(text.contains(place), "{text}");
-    // The manifest of a member is no guide to the workspace's folder. The lockfile is.
+    // The package can lie below the folder of its workspace.
     fs::create_dir_all(root.join("core/member/src")).unwrap();
     fs::rename(
         root.join("core/src/lib.rs"),
@@ -109,8 +101,6 @@ fn a_place_in_a_nested_workspace_starts_at_the_projects_root() {
     .unwrap();
     let members = "[workspace]\nmembers = ['member']\nresolver = '3'\n";
     fs::write(root.join("core/Cargo.toml"), members).unwrap();
-    let config = config.replace("core/Cargo", "core/member/Cargo");
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let (code, text) = plain(&sample);
     assert_eq!(code, 1, "{text}");
     let place = "\nnext: fix core/member/src/lib.rs:1:17\n";
@@ -140,7 +130,7 @@ fn a_pinned_toolchain_that_is_not_installed_is_named_and_never_fetched() {
     let path = std::env::var("PATH").unwrap_or_default();
     let (mut command, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
     command
-        .args(["run", "rust"])
+        .args(["run", "rust.unit"])
         .env_remove("RUSTUP_TOOLCHAIN")
         .env("PATH", format!("{}:{path}", proxies.display()))
         .env("RUSTUP_HOME", rustup.path())

@@ -48,33 +48,6 @@ fn a_runner_path_can_leave_the_project_only_through_a_declared_external_root() {
 }
 
 #[test]
-fn variables_and_named_home_syntax_do_not_become_filesystem_or_selection_paths() {
-    for value in ["$HOME/work", "~other/work"] {
-        let p = Setup::new(
-            &[("fastgate.toml", &format!("{TARGET}cwd = {value:?}\n"))],
-            &[],
-        );
-        let faults = p.load(&[], &[]).expect_err("bad path");
-        assert!(faults.iter().any(|d| {
-            d.location.as_ref().and_then(|l| l.key.as_deref()) == Some("target.t.cwd")
-        }));
-    }
-    for value in [
-        "~/outside/**",
-        "/outside/**",
-        "../outside/**",
-        "$HOME/outside/**",
-    ] {
-        let p = Setup::new(
-            &[("fastgate.toml", &format!("{TARGET}reads = [{value:?}]\n"))],
-            &[],
-        );
-        let faults = p.load(&[], &[]).expect_err("bad selection input");
-        assert!(faults.iter().any(|d| d.code.id == "FG4001"));
-    }
-}
-
-#[test]
 fn step_paths_keep_internal_globs_relative_and_shared_globs_absolute() {
     let external = tempfile::tempdir().expect("outside");
     let root = external.path().to_str().unwrap();
@@ -98,49 +71,6 @@ fn step_paths_keep_internal_globs_relative_and_shared_globs_absolute() {
         prep.outputs[0].glob,
         format!("{}/generated/**", slashes(external.path()))
     );
-}
-
-#[test]
-fn a_literal_relative_path_can_name_an_external_file_directly() {
-    let p = Setup::new(
-        &[
-            (
-                "sub/.fastgate/boundaries/lane.toml",
-                "paths = ['**']\n[target.t]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n",
-            ),
-            ("sub/fastgate.toml", ""),
-        ],
-        &[],
-    );
-    write(p.project.path(), &[("Cargo.toml", "[workspace]\n")]);
-    let options = fastgate_workspace::config::LoadOptions::files_only(
-        fastgate_workspace::config::Find::Upward(p.project.path().join("sub")),
-    );
-    let loaded =
-        fastgate_workspace::config::load(&options).expect("a directly named external manifest");
-    let RunKind::Rust(settings) = &loaded.config.runs["t"].kind else {
-        panic!("Rust")
-    };
-    assert_eq!(
-        settings.build.manifest,
-        p.project.path().join("Cargo.toml").to_str().unwrap()
-    );
-}
-
-#[test]
-fn a_rust_target_directory_can_be_the_project_root() {
-    let p = Setup::new(
-        &[(
-            "fastgate.toml",
-            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"rust\"\ntarget-dir = \".\"\n",
-        )],
-        &[],
-    );
-    let loaded = p.load(&[], &[]).expect("project root is a directory");
-    let RunKind::Rust(settings) = &loaded.config.runs["t"].kind else {
-        panic!("Rust")
-    };
-    assert_eq!(settings.build.target_dir.as_deref(), Some("."));
 }
 
 #[cfg(unix)]

@@ -9,17 +9,23 @@ use std::fs;
 /// that the pass of the run before is there for the units that an edit does not reach.
 #[test]
 fn a_file_counts_by_its_name_for_all_and_by_its_content_for_the_tools_that_open_it() {
-    let project = Project::new();
+    for project in [Project::new(), Project::with_ty()] {
+        each_file_counts(&project);
+    }
+}
+
+fn each_file_counts(project: &Project) {
     let root = project.root();
-    project.all(&ALL, "the first check");
+    let all = project.units();
+    let (typescript, python) = all.split_at(1);
+    project.all(&all, "the first check");
     for file in ["web/other.mts", "app/other.py", "app/stubs/a.pyi"] {
         project.write(file, "");
     }
     project.write("data.json", "{}\n");
     project.write("app/py.typed", "");
     project.write("notes.txt", "");
-    project.all(&ALL, "new files");
-    let (typescript, python) = (&["ts"][..], &["py", "ty"][..]);
+    project.all(&all, "new files");
     for (file, ran) in [
         ("web/other.mts", typescript),
         ("app/other.py", python),
@@ -35,11 +41,11 @@ fn a_file_counts_by_its_name_for_all_and_by_its_content_for_the_tools_that_open_
     }
     let (notes, words) = (root.join("notes.txt"), root.join("words.txt"));
     fs::rename(&notes, &words).unwrap();
-    project.all(&ALL, "a renamed file");
+    project.all(&all, "a renamed file");
     fs::rename(&words, &notes).unwrap();
     project.all(&[], "the files are as they were");
     fs::remove_file(&notes).unwrap();
-    project.all(&ALL, "a removed file");
+    project.all(&all, "a removed file");
     project.all(&[], "nothing changed");
 }
 
@@ -81,68 +87,72 @@ fn installed_packages_count_for_the_tool_that_reads_them() {
     project.all(&ALL, "the first check");
     lock("2.0.0");
     project.all(&["ts"], "another npm package");
+    for project in [project, Project::with_ty()] {
+        python_packages_count(&project);
+    }
+}
+
+fn python_packages_count(project: &Project) {
     let python = ".venv/lib/python3.13/site-packages";
+    project.run(&["typecheck"]);
     project.write(".venv/pyvenv.cfg", "version = 3.13.0\n");
     for version in ["1.0", "2.0"] {
         let _ = fs::remove_dir_all(project.root().join(python));
         let record = format!("a-{version}.dist-info/RECORD,,\na.py,sha256={version},1\n");
         project.write(&format!("{python}/a-{version}.dist-info/RECORD"), &record);
         project.write(&format!("{python}/a.py"), "a = 1\n");
-        project.all(&["py", "ty"], "another Python package");
+        project.all(&[project.python], "another Python package");
     }
     project.all(&[], "nothing changed");
 }
 
 #[test]
 fn the_tool_its_words_and_its_configs_count() {
-    let project = Project::new();
-    project.all(&ALL, "the first check");
+    let mypy = Project::new();
+    each_program_and_config_counts(&mypy, "app/mypy", "app/mypy.ini");
+    // No file says what a flag sets.
+    let flag = ["--set", "languages.python.mypy-incremental=true"];
+    let out = mypy.run(&["typecheck", "py", flag[0], flag[1], "--json"]);
+    let (doc, exit) = document(&out);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(doc["units"][0]["reused"].is_null(), "other words: {doc}");
+    each_program_and_config_counts(&Project::with_ty(), "app/ty", "app/ty.toml");
+}
+
+fn each_program_and_config_counts(project: &Project, program: &str, config: &str) {
+    let all = project.units();
+    project.all(&all, "the first check");
     let edit = |file: &str, unit: &str| {
         let text = fs::read_to_string(project.root().join(file)).unwrap();
         project.write(file, &format!("{text}\n"));
         project.all(&[unit], file);
     };
-    for (unit, program) in [("ts", "web/tsc"), ("py", "app/mypy"), ("ty", "app/ty")] {
-        edit(program, unit);
-    }
+    edit("web/tsc", "ts");
+    edit(program, project.python);
     // TypeScript takes a config of any kind, which its inventory of sources does not hold.
     project.write("web/tsconfig.json", r#"{"extends":"./base.txt"}"#);
     project.write("web/base.txt", "{}");
     project.write("web/base.json", "{}");
-    project.write("app/mypy.ini", "");
-    project.write("app/ty.toml", "");
-    project.all(&ALL, "new config files");
-    for (unit, config) in [
-        ("ts", "web/base.txt"),
-        ("py", "app/mypy.ini"),
-        ("ty", "app/ty.toml"),
-    ] {
-        edit(config, unit);
-    }
+    project.write(config, "");
+    project.all(&all, "new config files");
+    edit("web/base.txt", "ts");
+    edit(config, project.python);
     project.all(&[], "nothing changed");
-    // No file says what a flag sets.
-    let flag = ["--set", "python.typecheck.mypy.incremental=true"];
-    let out = project.run(&["typecheck", "py", flag[0], flag[1], "--json"]);
-    let (doc, exit) = crate::common::document(&out);
-    assert_eq!(exit, 0, "{doc}");
-    assert!(doc["units"][0]["reused"].is_null(), "other words: {doc}");
 }
 
 #[test]
 fn a_worktree_of_the_same_commit_shares_the_pass() {
-    let project = Project::new();
-    let root = project.root();
-    git(root, &["commit", "-qam", "the change"]);
-    let places = tempfile::tempdir().unwrap();
-    for (name, answered) in [("one", false), ("two", true)] {
-        let place = places.path().join(name);
-        project.worktree(&place);
-        for unit in ALL {
-            assert_eq!(
-                project.answered_in(&place, unit),
-                answered,
-                "{unit} in {name}"
-            );
+    for project in [Project::new(), Project::with_ty()] {
+        let root = project.root();
+        git(root, &["commit", "-qam", "the change"]);
+        let places = tempfile::tempdir().unwrap();
+        for (name, answered) in [("one", false), ("two", true)] {
+            let place = places.path().join(name);
+            project.worktree(&place);
+            for unit in project.units() {
+                let taken = project.answered_in(&place, unit);
+                assert_eq!(taken, answered, "{unit} in {name}");
+            }
         }
     }
 }
@@ -175,7 +185,7 @@ fn a_broken_config_elsewhere_stops_no_unit_and_still_counts() {
 /// counts even while it is absent: one that appears while ty checks leaves no pass.
 #[test]
 fn an_ignore_file_that_appears_while_ty_checks_a_linked_worktree_leaves_no_pass() {
-    let project = Project::new();
+    let project = Project::with_ty();
     let linked = tempfile::tempdir().unwrap();
     let place = linked.path().join("linked");
     project.worktree(&place);
