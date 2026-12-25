@@ -101,6 +101,7 @@ impl Run<'_> {
             work,
             evidence,
             marks: choice.marks_in(self.store.era_at_first()),
+            checkout: None,
         };
         let built = built(target, choice);
         let pass = compared::key_of(&built, (&choice.key, choice.grouped.as_ref()));

@@ -102,7 +102,7 @@ impl TellsRed {
 impl Run<'_> {
     /// The way to the graph, for a run that may write into it.
     fn graph_beside(&self) -> Option<&Beside> {
-        if self.audit || self.selecting {
+        if self.audit || (self.selecting && self.graph.rule() != RunGraph::Decide) {
             return None;
         }
         self.graph.beside.get_or_init(|| self.open_graph()).as_ref()
@@ -124,6 +124,7 @@ impl Run<'_> {
             holder.as_deref().unwrap_or(self.invocation),
         );
         let redactor = self.redactor().clone();
+        let selecting = self.selecting;
         let opens = move |of| {
             let place = Place {
                 project: &project,
@@ -131,7 +132,7 @@ impl Run<'_> {
                 prefix: &prefix,
             };
             // One that is there counts as used, also when a run only asks it.
-            if of == Folder::IfThere && !place.folder(&home).is_dir() {
+            if (selecting || of == Folder::IfThere) && !place.folder(&home).is_dir() {
                 return Ok(None);
             }
             let folder = place.make(&home).map_err(|why| why.to_string())?;

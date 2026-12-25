@@ -21,6 +21,7 @@ mod environment;
 mod filtered;
 mod first_here;
 mod git_calls;
+mod graph_paths;
 #[cfg(unix)]
 mod hidden;
 mod holes;

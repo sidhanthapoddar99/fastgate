@@ -106,6 +106,8 @@ impl Run<'_> {
                 marks,
                 files: Files::new(self.graph_root(), Arc::clone(stamps)),
                 purpose: Purpose::Compares,
+                here_only: false,
+                max_age: None,
             });
             self.side(looked, matches!(passes, Passes::Match(_)))
         };

@@ -31,8 +31,7 @@ pub(in crate::verdict_cache) struct ByGraph {
 impl Run<'_> {
     /// Whether the graph decides what this run starts.
     pub(in crate::verdict_cache) fn graph_decides(&self) -> bool {
-        let passes_alone = self.shadow.is_some() || self.audit || self.selecting;
-        !passes_alone && self.graph.rule() == RunGraph::Decide
+        !self.audit && self.graph.rule() == RunGraph::Decide
     }
 
     /// The decision on the target of `looked`: what the graph says where it decides, and else `found`,
@@ -159,6 +158,8 @@ impl Run<'_> {
                 true => Purpose::Confirms,
                 false => Purpose::Decides,
             },
+            here_only: self.selecting,
+            max_age: None,
         }
     }
 
@@ -211,7 +212,7 @@ impl Run<'_> {
 
     /// Keeps the stamps of the files that the graph's results rest on, for the next run.
     pub(in crate::verdict_cache) fn graph_learned(&self) {
-        if self.graph_decides() {
+        if self.graph_decides() && !self.selecting {
             self.graph.read.store(&self.store, self.graph_root());
         }
     }
