@@ -44,7 +44,7 @@ pub(super) fn selected<'a>(
 ) -> Result<Selected, Failure> {
     if !super::has_units(kind, loaded) {
         return Err(failure(format!(
-            "the config declares no {} unit",
+            "the config has no {} check",
             kind.label()
         )));
     }

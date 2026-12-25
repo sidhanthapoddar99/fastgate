@@ -1,28 +1,60 @@
-//! The code that no tool looks at although nobody wrote so: its boundary has no lint or no type
-//! check, because the project has no such tool. No check can tell of it, so the gate and a lone
-//! check do.
+//! The code that no tool looks at although nobody wrote so: its boundary has no lint, format or
+//! type check, because the project has no such tool. No check can tell of it, so the gate and a
+//! lone check do.
 
 use super::{Kind, coverage};
 use fastgate_workspace::boundary::{Tracking, is_code};
 use fastgate_workspace::check::Language;
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::{Fate, Pattern, SelectionKind, trace};
+use fastgate_workspace::select::{Fate, Pattern, Rung, SelectionKind, trace};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 /// The most boundaries of one kind of check that the line names before it counts the rest.
 const SHOWN: usize = 5;
 
-/// The boundaries without a lint, and those without a type check.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(in crate::commands) struct NoTool([BTreeSet<String>; 2]);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Lint = 0,
+    Format = 1,
+    Typecheck = 2,
+}
 
-const KINDS: [Kind; 2] = [Kind::Lint, Kind::Typecheck];
+impl Slot {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Lint => "lint",
+            Self::Format => "format",
+            Self::Typecheck => "typecheck",
+        }
+    }
+
+    const fn rung(self) -> Rung {
+        match self {
+            Self::Lint => Rung::Lint,
+            Self::Format => Rung::Format,
+            Self::Typecheck => Rung::Typecheck,
+        }
+    }
+
+    const fn kind(self) -> Kind {
+        match self {
+            Self::Lint | Self::Format => Kind::Lint,
+            Self::Typecheck => Kind::Typecheck,
+        }
+    }
+}
+
+const SLOTS: [Slot; 3] = [Slot::Lint, Slot::Format, Slot::Typecheck];
+
+/// The boundaries without a lint, those without a format check, and those without a type check.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(in crate::commands) struct NoTool([BTreeSet<String>; 3]);
 
 impl NoTool {
     /// Every boundary that has none.
     pub(in crate::commands) fn everywhere(loaded: &Loaded) -> Self {
-        Self(KINDS.map(|kind| absent(loaded, kind).map(str::to_owned).collect()))
+        Self(SLOTS.map(|slot| absent(loaded, slot.rung()).map(str::to_owned).collect()))
     }
 
     /// The boundaries that have none and hold code among `files`.
@@ -37,16 +69,16 @@ impl NoTool {
         }
         for (path, tracking) in files {
             let mut owners = None;
-            for kind in KINDS {
-                if !counts(loaded, kind, path) {
+            for slot in SLOTS {
+                if !counts(loaded, slot.kind(), path) {
                     continue;
                 }
                 let owners = owners.get_or_insert_with(|| owners_of(loaded, path, tracking));
-                let every = kind.of(&every.0);
-                let mut asked = asked(loaded, kind, owners).peekable();
+                let every = &every.0[slot as usize];
+                let mut asked = asked(loaded, slot.rung(), owners).peekable();
                 if asked.peek().is_some() && asked.all(|owner| every.contains(owner)) {
                     let named = owners.iter().filter(|owner| every.contains(*owner));
-                    found.0[kind as usize].extend(named.cloned());
+                    found.0[slot as usize].extend(named.cloned());
                 }
             }
         }
@@ -55,9 +87,9 @@ impl NoTool {
 
     /// The same for one kind of check alone.
     pub(super) fn only(mut self, kind: Kind) -> Self {
-        for other in KINDS {
-            if other != kind {
-                self.0[other as usize].clear();
+        for slot in SLOTS {
+            if slot.kind() != kind {
+                self.0[slot as usize].clear();
             }
         }
         self
@@ -69,8 +101,8 @@ impl NoTool {
 
     /// Whether it names a boundary for the check called `name`.
     pub(in crate::commands) fn names(&self, name: &str) -> bool {
-        let of = |kind: &Kind| kind.name() == name && !kind.of(&self.0).is_empty();
-        KINDS.iter().any(of)
+        let of = |slot: &Slot| slot.name() == name && !self.0[*slot as usize].is_empty();
+        SLOTS.iter().any(of)
     }
 
     /// One line for all of them, or nothing.
@@ -79,20 +111,20 @@ impl NoTool {
     }
 
     fn line(&self) -> Option<String> {
-        let of = |kind: Kind| {
-            let boundaries = kind.of(&self.0);
-            (!boundaries.is_empty()).then(|| format!("{} of {}", kind.name(), listed(boundaries)))
+        let of = |slot: Slot| {
+            let boundaries = &self.0[slot as usize];
+            (!boundaries.is_empty()).then(|| format!("{} of {}", slot.name(), listed(boundaries)))
         };
-        let said: Vec<String> = KINDS.into_iter().filter_map(of).collect();
+        let said: Vec<String> = SLOTS.into_iter().filter_map(of).collect();
         (!said.is_empty()).then(|| format!("no tool in the project: {}", said.join("; ")))
     }
 
     pub(in crate::commands) fn document(&self) -> Value {
-        let of = |kind: Kind| {
-            let boundaries = kind.of(&self.0).iter();
-            boundaries.map(move |boundary| json!({"check": kind.name(), "boundary": boundary}))
+        let of = |slot: Slot| {
+            let boundaries = self.0[slot as usize].iter();
+            boundaries.map(move |boundary| json!({"check": slot.name(), "boundary": boundary}))
         };
-        let checks: Vec<Value> = KINDS.into_iter().flat_map(of).collect();
+        let checks: Vec<Value> = SLOTS.into_iter().flat_map(of).collect();
         json!({"checks": checks, "line": self.line()})
     }
 }
@@ -116,11 +148,12 @@ pub(super) fn explains(loaded: &Loaded, kind: Kind, path: &str, left_out: &Patte
     if !is_of_a_boundary(loaded, left_out) {
         return false;
     }
+    let rung = kind.unit_rung();
     let owners = owners_of(loaded, path, Tracking::Untracked);
     let own = |owner: &String| {
-        absent(loaded, kind).any(|name| name == owner) || has_command(loaded, kind, owner)
+        absent(loaded, rung).any(|name| name == owner) || has_command(loaded, rung, owner)
     };
-    let mut asked = asked(loaded, kind, &owners).peekable();
+    let mut asked = asked(loaded, rung, &owners).peekable();
     asked.peek().is_some() && asked.all(own)
 }
 
@@ -128,12 +161,12 @@ pub(super) fn explains(loaded: &Loaded, kind: Kind, path: &str, left_out: &Patte
 /// that of the browser tests in the folder of an app, has none unless a command does it.
 fn asked<'a>(
     loaded: &'a Loaded,
-    kind: Kind,
+    rung: Rung,
     owners: &'a [String],
 ) -> impl Iterator<Item = &'a String> {
     owners
         .iter()
-        .filter(move |owner| loaded.has_language(owner) || has_command(loaded, kind, owner))
+        .filter(move |owner| loaded.has_language(owner) || has_command(loaded, rung, owner))
 }
 
 /// Whether the glob stands in the `paths` of a boundary. A boundary without a check leaves those out.
@@ -142,17 +175,17 @@ pub(in crate::commands) fn is_of_a_boundary(loaded: &Loaded, glob: &Pattern) -> 
     rules.any(|rule| rule.paths.contains(glob))
 }
 
-fn absent(loaded: &Loaded, kind: Kind) -> impl Iterator<Item = &str> {
+fn absent(loaded: &Loaded, rung: Rung) -> impl Iterator<Item = &str> {
     let every = loaded.absent().iter();
-    let of = every.filter(move |absent| absent.rung == kind.unit_rung());
+    let of = every.filter(move |absent| absent.rung == rung);
     of.map(|absent| absent.boundary.as_str())
 }
 
 /// Whether the gate starts a command of the project that does this check for the boundary.
-fn has_command(loaded: &Loaded, kind: Kind, boundary: &str) -> bool {
+fn has_command(loaded: &Loaded, rung: Rung, boundary: &str) -> bool {
     loaded.config.model.targets.iter().any(|(name, target)| {
         let own = || loaded.project.target.get(name)?.value.boundary.as_ref();
-        target.rung == kind.unit_rung()
+        target.rung == rung
             && target.selection != SelectionKind::OptIn
             && !loaded.config.checks.contains_key(name)
             && own().is_some_and(|own| own.value == boundary)
@@ -185,21 +218,27 @@ fn owners_of(loaded: &Loaded, path: &str, tracking: Tracking) -> Vec<String> {
 mod tests {
     use super::{Kind, NoTool};
 
-    fn of(lint: usize, types: usize) -> NoTool {
+    fn of(lint: usize, format: usize, types: usize) -> NoTool {
         let named = |n| (1..=n).map(|at| format!("b{at}")).collect();
-        NoTool([named(lint), named(types)])
+        NoTool([named(lint), named(format), named(types)])
     }
 
     #[test]
     fn one_line_names_each_kind_with_its_boundaries_and_counts_the_rest() {
-        assert_eq!(of(0, 0).text(), "");
-        assert_eq!(of(1, 0).text(), "no tool in the project: lint of b1\n");
+        assert_eq!(of(0, 0, 0).text(), "");
+        assert_eq!(of(1, 0, 0).text(), "no tool in the project: lint of b1\n");
         assert_eq!(
-            of(7, 2).text(),
-            "no tool in the project: lint of b1, b2, b3, b4, b5 and 2 more; typecheck of b1, b2\n"
+            of(7, 1, 2).text(),
+            "no tool in the project: lint of b1, b2, b3, b4, b5 and 2 more; format of b1; \
+             typecheck of b1, b2\n"
         );
-        let types = of(1, 1).only(Kind::Typecheck);
+        let types = of(1, 1, 1).only(Kind::Typecheck);
         assert_eq!(types.text(), "no tool in the project: typecheck of b1\n");
-        assert!(types.names("typecheck") && !types.names("lint"));
+        assert!(types.names("typecheck") && !types.names("lint") && !types.names("format"));
+        let lint = of(1, 1, 1).only(Kind::Lint);
+        assert_eq!(
+            lint.text(),
+            "no tool in the project: lint of b1; format of b1\n"
+        );
     }
 }

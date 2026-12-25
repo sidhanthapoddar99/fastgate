@@ -257,14 +257,14 @@ fn outcome(
     pick: &pick::Pick,
     results: &[UnitResult],
     skipped: &[String],
-    credit: &[&UnitResult],
+    borrowed: (&[&UnitResult], &[String]),
 ) -> Judged {
     let kind = pick.kind;
     let coverage::Decision {
         uncovered,
         credited,
         waived,
-    } = coverage::decide(loaded, pick, results, credit);
+    } = coverage::decide(loaded, pick, results, borrowed);
     let no_work = results.is_empty() && credited.is_empty() && uncovered.is_none();
     let summary = Summary::of(results);
     let exit = match summary.exit() {

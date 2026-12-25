@@ -294,18 +294,30 @@ pub(in crate::commands) fn full(
 /// Refuses a config with no unit of `kind`, native or command, that a change or a full run can
 /// select, and no unit on another rung of the gate that lends to it.
 pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Result<(), Failure> {
-    if loaded.config.model.targets.iter().any(|(name, target)| {
-        on_rung(kind, loaded, name)
-            && target.selection != fastgate_workspace::select::SelectionKind::OptIn
-    }) || coverage::has_lender(kind, loaded)
-    {
-        Ok(())
-    } else {
-        Err(failure(format!(
-            "the config declares no default or affected {} unit",
-            kind.label()
-        )))
+    let mut any = false;
+    for (name, target) in &loaded.config.model.targets {
+        if on_rung(kind, loaded, name) {
+            any = true;
+            if target.selection != fastgate_workspace::select::SelectionKind::OptIn {
+                return Ok(());
+            }
+        }
     }
+    if coverage::has_lender(kind, loaded) {
+        return Ok(());
+    }
+    let why = if any {
+        format!(
+            "every {} check is opt-in, so none runs automatically",
+            kind.label()
+        )
+    } else {
+        format!(
+            "the config has no {} check that runs automatically",
+            kind.label()
+        )
+    };
+    Err(failure(why))
 }
 
 /// The gate rung's answer when the config has no unit for it, or `None` when it has one, also one
@@ -332,7 +344,7 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
         return None;
     }
     let why = format!(
-        "the config has no {} unit, so nothing was checked; add one, or write `gate: {{ without: [{}] }}` in `.fastgate/fastgate.yaml` when the project has none on purpose",
+        "the config has no {} check, so nothing was checked; add one, or write `gate: {{ without: [{}] }}` in `.fastgate/fastgate.yaml` when the project has none on purpose",
         kind.label(),
         rung.name()
     );

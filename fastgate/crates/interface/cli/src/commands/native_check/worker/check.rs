@@ -44,6 +44,8 @@ pub(in crate::commands::native_check) struct Borrowed<'a> {
     /// they checked and nothing else: every unit of this rung still runs. The rung reads them
     /// where the earlier rung keeps them, and copies none.
     pub credit: Vec<&'a UnitResult>,
+    /// Lint checks that would have answered for this rung had they passed, and did not.
+    pub unmet_lenders: Vec<String>,
     /// Whether the gate's other native rung follows. Its recipes run first then, because this rung
     /// may read what they make.
     pub ahead: bool,
@@ -147,7 +149,7 @@ pub(in crate::commands::native_check) fn check(
             pick,
             &units,
             skipped,
-            &borrowed.credit,
+            (&borrowed.credit, &borrowed.unmet_lenders),
         );
         let mut report = lease_report(judged.outcome, scope.lease).diagnostics(settled.warnings);
         if !made.steps.is_empty() {

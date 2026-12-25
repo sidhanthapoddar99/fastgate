@@ -166,14 +166,15 @@ fn a_gate_names_the_changed_code_that_no_tool_looked_at() {
 
     sample.write("web/src/a.ts", "export const a = ;\n");
     let text = said(&sample, &["gate"]);
-    let line = format!("{LINE}lint of web; typecheck of web\n");
+    let line = format!("{LINE}lint of web; format of web; typecheck of web\n");
     assert_eq!(text.matches(&line).count(), 1, "{text}");
     for word in ["intentionally", "gate.without"] {
         assert!(!text.contains(word), "{word}: {text}");
     }
     let (doc, _) = told(&sample, &["gate"]);
-    let both = ["lint", "typecheck"].map(|check| json!({"check": check, "boundary": "web"}));
-    let told = json!({"checks": both, "line": line.trim_end()});
+    let all_three =
+        ["lint", "format", "typecheck"].map(|check| json!({"check": check, "boundary": "web"}));
+    let told = json!({"checks": all_three, "line": line.trim_end()});
     assert_eq!(doc["without_tool"], told, "{doc:#}");
     // Not every computer has ruff and mypy, which `api` needs now, so the exit says nothing here.
     let all = sample.kept_command().args(["gate", "--all"]).output();
@@ -187,14 +188,16 @@ fn a_gate_of_a_project_without_any_tool_names_all_of_its_code() {
     let plain = ("api/pyproject.toml", "[project]\nname = \"api\"\n");
     let sample = project(&[plain]);
     let text = said(&sample, &["gate", "--all"]);
-    let line = format!("{LINE}lint of api, web; typecheck of api, web\n");
+    let line = format!("{LINE}lint of api, web; format of web; typecheck of api, web\n");
     assert!(text.contains(&line), "{text}");
     assert!(text.contains("fastgate gate passed (exit 0)"), "{text}");
 
     sample.write("web/src/a.ts", "export const a = 2;\n");
     let text = said(&sample, &["gate"]);
     assert!(
-        text.contains(&format!("{LINE}lint of web; typecheck of web\n")),
+        text.contains(&format!(
+            "{LINE}lint of web; format of web; typecheck of web\n"
+        )),
         "{text}"
     );
 }
@@ -227,13 +230,23 @@ fn a_gate_says_that_code_is_unchecked_on_purpose_only_where_a_person_wrote_it() 
 /// The command looked at the code, so the gate has nothing to say of it.
 #[test]
 fn a_gate_is_silent_where_a_command_of_the_project_does_the_check() {
-    let own = "  l: { type: lint, run: [cat, web/src/a.ts] }\n  t: { type: typecheck, run: [cat, web/src/a.ts] }\n";
+    let own = "  l: { type: lint, run: [cat, web/src/a.ts] }\n  f: { type: format, run: [cat, web/src/a.ts] }\n  t: { type: typecheck, run: [cat, web/src/a.ts] }\n";
     let sample = project(&[(WEB, &web(own))]);
     sample.write("web/src/a.ts", "export const a = 2;\n");
     let text = said(&sample, &["gate"]);
     for word in [LINE, "intentionally", "without lint", "without typecheck"] {
         assert!(!text.contains(word), "{word}: {text}");
     }
+
+    // Without the format command, the gate names the missing format tool alone.
+    let no_fmt = "  l: { type: lint, run: [cat, web/src/a.ts] }\n  t: { type: typecheck, run: [cat, web/src/a.ts] }\n";
+    let sample = project(&[(WEB, &web(no_fmt))]);
+    sample.write("web/src/a.ts", "export const a = 2;\n");
+    let text = said(&sample, &["gate"]);
+    assert!(
+        text.contains(&format!("{LINE}format of web\n")),
+        "{text}"
+    );
 }
 
 /// The second boundary only starts the browser tests, and says nothing of a lint.
@@ -246,7 +259,7 @@ fn a_boundary_without_a_language_does_not_hide_what_is_missing() {
     ]);
     sample.write("web/e2e/a.ts", "export const a = 2;\n");
     let text = said(&sample, &["gate"]);
-    let line = format!("{LINE}lint of web; typecheck of web\n");
+    let line = format!("{LINE}lint of web; format of web; typecheck of web\n");
     assert!(text.contains(&line), "{text}");
     assert!(!text.contains("intentionally"), "{text}");
 }
@@ -256,7 +269,10 @@ fn a_lone_lint_names_the_code_that_it_did_not_look_at() {
     let sample = project(&[]);
     sample.write("web/src/a.ts", "export const a = 2;\n");
     let text = said(&sample, &["lint"]);
-    assert!(text.ends_with(&format!("{LINE}lint of web\n")), "{text}");
+    assert!(
+        text.ends_with(&format!("{LINE}lint of web; format of web\n")),
+        "{text}"
+    );
     let (doc, _) = told(&sample, &["typecheck"]);
     assert_eq!(
         doc["without_tool"]["checks"],

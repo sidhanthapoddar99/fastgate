@@ -261,3 +261,24 @@ fn typecheck_is_answered_by_the_lint_that_does_it() {
     lint(&["typecheck", "api"], 1);
     report(&sample, &["typecheck", "web"], 2);
 }
+
+#[test]
+fn when_clippy_is_missing_typecheck_does_not_claim_the_config_has_no_typecheck_check() {
+    let sample = lint_clippy_with("");
+    let bin = sample
+        .home
+        .path()
+        .join(".rustup/toolchains/1.100.1-test-fixture/bin");
+    fs::remove_file(bin.join("cargo-clippy")).unwrap();
+    fs::remove_file(bin.join("clippy-driver")).unwrap();
+    let doc = report(&sample, &["gate", "--all"], 3);
+    let rung = typecheck(&doc);
+    assert_eq!(rung["status"], "could-not-run", "{doc:#}");
+    let diagnostics = rung["details"]["diagnostics"].to_string();
+    assert!(!diagnostics.contains("FG9014"), "{rung:#}");
+    assert!(!diagnostics.contains("the config has no"), "{rung:#}");
+    assert!(
+        diagnostics.contains("clippy") && diagnostics.contains("did not pass"),
+        "{rung:#}"
+    );
+}

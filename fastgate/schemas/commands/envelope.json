@@ -496,7 +496,7 @@
           "items": {
             "type": "object",
             "properties": {
-              "check": { "enum": ["lint", "typecheck"] },
+              "check": { "enum": ["lint", "format", "typecheck"] },
               "boundary": { "type": "string" }
             },
             "required": ["check", "boundary"],

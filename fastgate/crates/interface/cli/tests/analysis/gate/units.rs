@@ -62,6 +62,10 @@ fn a_gate_without_units_cannot_pass_and_names_the_missing_rungs() {
                 .contains("`gate: { without: ["),
             "{said}"
         );
+        assert!(
+            !said["cause"].as_str().unwrap().contains(" unit"),
+            "{said}"
+        );
     }
 
     // The tests still decide when they fail.
@@ -151,4 +155,27 @@ fn a_clean_tree_is_green_and_a_config_with_no_rung_to_run_is_not() {
         let doc = gate(&sample, &[mode], 3);
         assert_eq!(statuses(&doc)[..2], ["no-work", "no-work"], "{doc}");
     }
+}
+
+#[test]
+fn opt_in_only_lint_checks_do_not_claim_none_is_declared() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    let config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
+    let config = config.replace(
+        "[target.app-lint]",
+        "[target.app-lint]\nselection = 'opt-in'",
+    );
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    git(root, &["commit", "-qam", "opt-in lint only"]);
+    let doc = gate(&sample, &["--all"], 3);
+    let cause = doc["rungs"][0]["details"]["diagnostics"][0]["cause"]
+        .as_str()
+        .unwrap();
+    assert!(!cause.contains("declares"), "{cause}");
+    assert!(!cause.contains("unit"), "{cause}");
+    assert!(cause.contains("opt-in"), "{cause}");
 }

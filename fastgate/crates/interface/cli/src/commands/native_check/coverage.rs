@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 mod tests;
+mod text;
+
+pub(super) use text::stand_in_text;
+pub(in crate::commands) use text::{credit_text, waived_text};
 
 pub(super) fn required(
     kind: Kind,
@@ -175,7 +179,7 @@ pub(super) fn decide(
     loaded: &Loaded,
     pick: &Pick,
     results: &[UnitResult],
-    credit: &[&UnitResult],
+    (credit, unmet_lenders): (&[&UnitResult], &[String]),
 ) -> Decision {
     let own: Vec<_> = results.iter().map(|unit| Claim::of(loaded, unit)).collect();
     let carried: Vec<_> = credit.iter().map(|unit| Claim::of(loaded, unit)).collect();
@@ -209,21 +213,10 @@ pub(super) fn decide(
         }
     }
     let mut uncovered = rule(pick.kind, &owed, &all);
-    if pick.borrows_whole() {
-        let passed = carried
-            .iter()
-            .filter(|claim| claim.status == Status::Passed);
-        credited.extend(passed.map(|claim| (claim.name.to_owned(), Vec::new())));
-        if credited.is_empty() {
-            uncovered = Some(Diagnostic::error(
-                &lint::NO_CHECK_CONFIG,
-                format!(
-                    "the config has no {} unit, and no unit that ran on another rung of this gate \
-                     answers for it",
-                    pick.kind.label()
-                ),
-            ));
-        }
+    if pick.borrows_whole()
+        && let Some(fault) = borrow_whole(pick.kind, &carried, unmet_lenders, &mut credited)
+    {
+        uncovered = Some(fault);
     }
     Decision {
         uncovered,
@@ -232,59 +225,35 @@ pub(super) fn decide(
     }
 }
 
-/// One line for what a rung left unchecked on purpose, or nothing when it left nothing out.
-/// Names and paths print on one line.
-pub(in crate::commands) fn waived_text(kind: &str, waived: &[Waived]) -> String {
-    use crate::runview::verdict::single_line;
-    const SHOWN: usize = 3;
-    if waived.is_empty() {
-        return String::new();
+/// Whole-rung credit from another rung, or the diagnostic when no pass could be borrowed.
+fn borrow_whole(
+    kind: Kind,
+    carried: &[Claim<'_>],
+    unmet_lenders: &[String],
+    credited: &mut BTreeMap<String, Vec<String>>,
+) -> Option<Diagnostic> {
+    let passed = carried
+        .iter()
+        .filter(|claim| claim.status == Status::Passed);
+    credited.extend(passed.map(|claim| (claim.name.to_owned(), Vec::new())));
+    if !unmet_lenders.is_empty() {
+        return Some(Diagnostic::error(
+            &lint::UNCOVERED_SOURCE,
+            format!(
+                "{} could not borrow a pass from {}, which did not pass on the lint rung",
+                kind.label(),
+                unmet_lenders.join(", ")
+            ),
+        ));
     }
-    let shown: Vec<_> = (waived.iter().take(SHOWN))
-        .map(|w| format!("{} via {}", single_line(&w.path), single_line(&w.rule)))
-        .collect();
-    let mut what = shown.join(", ");
-    if waived.len() > SHOWN {
-        what.push_str(&format!(" and {} more", waived.len() - SHOWN));
-    }
-    format!(
-        "  {kind} · intentionally unchecked {} ({what})\n",
-        waived.len()
-    )
-}
-
-/// One line per unit of another rung that a lone command ran, because it does this rung's work too.
-pub(super) fn stand_in_text(kind: Kind, loaded: &Loaded, results: &[UnitResult]) -> String {
-    use crate::runview::verdict::single_line;
-    let names = results.iter().map(UnitResult::name);
-    names
-        .filter(|name| lends(loaded, name, kind))
-        .map(|name| format!("  `{}` does the {} too\n", single_line(name), kind.name()))
-        .collect()
-}
-
-/// One line per borrowed unit: what the rung took from it. Names and paths print on one line.
-pub(in crate::commands) fn credit_text(
-    kind: &str,
-    credited: &BTreeMap<String, Vec<String>>,
-) -> String {
-    use crate::runview::verdict::single_line;
-    use std::fmt::Write as _;
-    const SHOWN: usize = 3;
-    let mut text = String::new();
-    for (unit, paths) in credited {
-        let mut what = match paths.len() {
-            0 => "every module it checked".to_owned(),
-            _ => {
-                let shown: Vec<_> = paths.iter().take(SHOWN).map(|p| single_line(p)).collect();
-                shown.join(", ")
-            }
-        };
-        if paths.len() > SHOWN {
-            let _ = write!(what, " and {} more", paths.len() - SHOWN);
-        }
-        let unit = single_line(unit);
-        let _ = writeln!(text, "  {kind} took `{unit}`'s pass for {what}");
-    }
-    text
+    credited.is_empty().then(|| {
+        Diagnostic::error(
+            &lint::NO_CHECK_CONFIG,
+            format!(
+                "the config has no {} check, and no check that ran on another rung of this gate \
+                 answers for it",
+                kind.label()
+            ),
+        )
+    })
 }

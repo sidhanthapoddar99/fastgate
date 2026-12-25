@@ -38,7 +38,15 @@ pub(in crate::commands) fn borrowed_rung(
     };
     borrowed.ahead = pick.kind == Kind::Lint;
     let (mut report, credited, proved) = if no_work {
-        let judged = outcome(false, reference, loaded, pick, &[], &[], &borrowed.credit);
+        let judged = outcome(
+            false,
+            reference,
+            loaded,
+            pick,
+            &[],
+            &[],
+            (&borrowed.credit, &borrowed.unmet_lenders),
+        );
         (judged.outcome, judged.credited, None)
     } else {
         let looked = worker::check(

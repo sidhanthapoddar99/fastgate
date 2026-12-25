@@ -148,8 +148,22 @@ impl<'a> SharedClippy<'a> {
     /// whole run with no typecheck unit, every lint pass. The caller confirms the evidence again
     /// at the end of the rung, before it keeps a pass that used it.
     pub(super) fn typecheck(&self, loaded: &Loaded, repo: &Repo, pick: &Pick) -> Borrowed<'_> {
+        let unmet_lenders: Vec<String> = self
+            .providers
+            .iter()
+            .filter(|name| {
+                !self
+                    .evidence
+                    .as_ref()
+                    .is_some_and(|e| e.units.iter().any(|u| u.name() == **name))
+            })
+            .map(|name| (*name).to_owned())
+            .collect();
         let Some(evidence) = &self.evidence else {
-            return Borrowed::default();
+            return Borrowed {
+                unmet_lenders,
+                ..Borrowed::default()
+            };
         };
         let credit = evidence
             .units
@@ -172,6 +186,7 @@ impl<'a> SharedClippy<'a> {
         Borrowed {
             aliases,
             credit,
+            unmet_lenders,
             ..Borrowed::default()
         }
     }
