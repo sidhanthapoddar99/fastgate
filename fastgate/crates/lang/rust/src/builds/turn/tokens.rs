@@ -9,6 +9,7 @@
 //! Only on Linux can a program open the pipe by its path for both reading and writing, which never
 //! waits for another end. Elsewhere a build keeps the jobs it starts with.
 
+use fastgate_queue::run_table::{Feed, Pipe};
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -20,11 +21,26 @@ pub(super) struct Tokens {
     path: PathBuf,
 }
 
-/// The pipe of one build, open. It holds its tokens only while someone has it open.
+/// Feeds the build of a run through the pipe in the folder of the run's table.
 #[derive(Debug)]
-pub(super) struct Pipe {
-    pub(super) path: PathBuf,
-    _open: File,
+pub(super) struct Jobserver;
+
+impl Feed for Jobserver {
+    fn make(&self, folder: &Path, tokens: u32) -> io::Result<Pipe> {
+        Tokens::of(folder).make(tokens)
+    }
+
+    fn add(&self, folder: &Path, tokens: u32) -> io::Result<()> {
+        Tokens::of(folder).add(tokens)
+    }
+
+    fn take(&self, folder: &Path, tokens: u32) -> io::Result<u32> {
+        Tokens::of(folder).take(tokens)
+    }
+
+    fn remove(&self, folder: &Path) {
+        Tokens::of(folder).remove();
+    }
 }
 
 impl Tokens {
@@ -42,7 +58,7 @@ impl Tokens {
         put(&open, tokens)?;
         Ok(Pipe {
             path: self.path.clone(),
-            _open: open,
+            open,
         })
     }
 

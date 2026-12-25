@@ -1,6 +1,6 @@
 //! Dispatch the checkers, longest first, while keeping the report in selection order.
 
-pub(super) mod lanes;
+pub(super) mod shares;
 
 use super::retained::Retained;
 use fastgate_analytics::Store;
@@ -9,8 +9,8 @@ use fastgate_diag::Diagnostic;
 use fastgate_diag::findings::UnitResult;
 use fastgate_lint::Job;
 use fastgate_store::{Home, ProjectId};
+use shares::{Need, Share, Shared};
 use std::cmp::Reverse;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -21,14 +21,14 @@ pub(in super::super) struct Scheduled {
     pub fresh_work: bool,
 }
 
-/// Each result is charged to `retained` before the run keeps it. `places` says where each job builds,
-/// for those that may run beside another one. `check` gets a job and its lane.
+/// Each result is charged to `retained` before the run keeps it. `needs` says what each job takes of
+/// what they share. `check` gets a job and its share.
 pub(super) fn run(
     jobs: &[Job<'_>],
     (home, project): (&Home, &ProjectId),
     retained: &mut Retained,
-    places: &[Option<PathBuf>],
-    check: impl Fn(&Job<'_>, usize) -> Option<UnitResult> + Sync,
+    (needs, shared): (&[Need], Shared),
+    check: impl Fn(&Job<'_>, Share) -> Option<UnitResult> + Sync,
 ) -> Scheduled {
     let mut warnings = Vec::new();
     let history = durations(home, project.as_str(), jobs).unwrap_or_else(|why| {
@@ -39,9 +39,9 @@ pub(super) fn run(
         vec![None; jobs.len()]
     });
     let kept = Mutex::new((retained, vec![None; jobs.len()], Vec::new(), 0));
-    lanes::run(order(&history), places, |index, lane| {
+    shares::run(order(&history), needs, shared, |index, share| {
         let job = &jobs[index];
-        let result = check(job, lane);
+        let result = check(job, share);
         let (retained, outcomes, timings, ran) = &mut *lock(&kept);
         let result = result.map(|unit| retained.keep(unit));
         if let Some(unit) = &result
@@ -49,7 +49,7 @@ pub(super) fn run(
         {
             *ran += 1;
             // The time of a unit that yielded says little, so it never replaces a known one.
-            if lane == lanes::FIRST || history[index].is_none() {
+            if !share.yields || history[index].is_none() {
                 timings.push((job.unit.name.as_str(), unit.millis));
             }
         }
@@ -177,12 +177,22 @@ mod tests {
             })
             .collect();
         let mut retained = Retained::new();
-        let places = vec![None; jobs.len()];
+        let need = |unit: &Unit| Need {
+            takes: fastgate_lint::tools::takes(unit.tool),
+            folder: None,
+        };
+        let needs: Vec<_> = units.iter().map(need).collect();
+        let shared = Shared {
+            threads: 4,
+            memory: 8 << 30,
+            apart: true,
+            low: true,
+        };
         let scheduled = run(
             &jobs,
             (&home, &project),
             &mut retained,
-            &places,
+            (&needs, shared),
             |job, _| Some(failed(job, 10_000)),
         );
         let kept: usize = scheduled

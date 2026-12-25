@@ -1,6 +1,5 @@
-//! A ready hit settles without a worker unless a peer needs the same recipe.
-//! Those consumers wait for their steps, then check their passes in their
-//! workers. A target drawn for a verification sample always runs fresh.
+//! A ready target that reuses its pass settles without a worker. One drawn for a verification
+//! sample always runs fresh.
 
 use super::super::super::again;
 use super::super::{Failure, Home, Work, fault, reports};
@@ -8,19 +7,19 @@ use super::{Batch, Driver, Settled};
 use crate::commands::run::machine::look::reused_run;
 use crate::commands::run::{Stands, leaf_evidence, reuse};
 use crate::frame::events::seen::{Ended, Seen};
-use crate::frame::worker::{JobEvidence, Look};
+use crate::frame::worker::Look;
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::language::Languages;
 use fastgate_run::session::graph::State;
 use fastgate_run::session::{self, TargetReport};
-use fastgate_run::verdict_cache::{self, Notes, preparation::NO_LOOK};
+use fastgate_run::verdict_cache::{self, Notes};
 use fastgate_workspace::config::{Config, JobId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Parts and workers that prepare their inputs take a fresh look.
-pub(super) fn accepts_handoff(config: &Config, id: &JobId) -> bool {
-    matches!(id, JobId::Target(name) if config.runs[name].needs.is_empty())
+/// The worker of a part takes a look of its own.
+pub(super) fn accepts_handoff(id: &JobId) -> bool {
+    matches!(id, JobId::Target(_))
 }
 
 impl Settled {
@@ -63,34 +62,18 @@ impl Driver<'_, '_> {
         let decide = |verdicts: Option<Verdicts<'_>>,
                       planned: &Config,
                       languages: &Languages<'_>| {
-            // Seed one missing row per cacheable consumer before any Git
-            // query can fail. A snapshot replaces this row, with its reason if it fails.
-            for id in batch.graph.nodes() {
-                if batch.graph.state(id) == Some(State::Ready)
-                    && super::prepare::needs_steps(planned, id)
-                    && verdicts
-                        .as_ref()
-                        .is_none_or(|v| v.requires_preparation(id.run_name()))
-                {
-                    batch
-                        .baseline
-                        .insert(id.run_name().to_owned(), Err(NO_LOOK.into()));
-                }
-            }
+            // Bound again, so they may borrow what lives no longer than this look.
             let mut verdicts = verdicts;
             if let Some(verdicts) = &mut verdicts {
                 verdicts.tells_tools(Box::new(|why| self.publish(None, Seen::Tool { why })));
             }
             match verdicts {
                 Some(mut verdicts) if looks_only => {
-                    verdicts.capture_preparation();
-                    let (asked, _) = self.leaves(batch, planned, languages, &verdicts);
+                    let asked = self.leaves(batch, planned, languages, &verdicts);
                     if !asked.is_empty() {
                         let look = Look::begins();
-                        let snapshots = verdicts.starting_parts(asked);
+                        let snapshots = verdicts.starting_looks(&asked);
                         batch.starts.extend(look.starts(snapshots, &mut verdicts));
-                        batch.writes = verdicts.builds(|_| true);
-                        verdicts.add_preparation(&mut batch.baseline);
                     }
                     Ok(())
                 }
@@ -125,7 +108,6 @@ impl Work<'_> {
                 fresh: false,
                 only_go_source: false,
                 funding: None,
-                databases: None,
                 teller: None,
             });
         crate::languages::of_project((self.loaded, home, self.project), running, |languages| {
@@ -149,8 +131,7 @@ impl Driver<'_, '_> {
         dir: &Folder,
         (planned, languages, mut verdicts): (&Config, &Languages<'_>, verdict_cache::Run<'_>),
     ) -> Result<(), Failure> {
-        verdicts.capture_preparation();
-        let (asked, multiple) = self.leaves(batch, planned, languages, &verdicts);
+        let asked = self.leaves(batch, planned, languages, &verdicts);
         if asked.is_empty() {
             return Ok(());
         }
@@ -161,12 +142,9 @@ impl Driver<'_, '_> {
         }
         verdicts.draw_test_samples();
         let mut recipients = BTreeSet::new();
-        for (name, ..) in asked.iter().filter(|_| first) {
+        for (name, _) in asked.iter().filter(|_| first) {
             let id = JobId::Target(name.clone());
-            if !multiple.contains(name)
-                && batch.graph.state(&id) == Some(State::Ready)
-                && accepts_handoff(planned, &id)
-            {
+            if batch.graph.state(&id) == Some(State::Ready) && accepts_handoff(&id) {
                 recipients.insert(name.clone());
             }
         }
@@ -176,19 +154,15 @@ impl Driver<'_, '_> {
             verdicts.record_shared_metadata();
         }
         let look = Look::begins();
-        let decided = verdicts.decide_leaves(asked, &multiple);
+        let decided = verdicts.decide_leaves(&asked);
         batch.sampled.extend(decided.sampled);
         let starts = look.starts(decided.snapshots, &mut verdicts);
         batch.starts.extend(starts);
-        verdicts.add_preparation(&mut batch.baseline);
         let reports = self.ready_reports(planned, dir, &mut verdicts, decided.reused);
         for (id, _) in &reports {
             recipients.remove(id.run_name());
         }
-        // One that reuses its pass builds nothing.
-        let settled: BTreeSet<_> = reports.iter().map(|(id, _)| id.run_name()).collect();
         if first {
-            batch.writes = verdicts.builds(|name| !settled.contains(name));
             batch.handoff = Handoff::export(self.lease, &verdicts, &recipients);
         }
         batch.waited.learn(&verdicts.waited());
@@ -199,8 +173,7 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    /// Hold every hit whose recipe has any miss, including an unavailable
-    /// log. Only its worker can accept it against the post-step tree.
+    /// The report of each leaf that reuses a pass. One whose log cannot be written runs.
     fn ready_reports(
         &self,
         config: &Config,
@@ -208,7 +181,6 @@ impl Driver<'_, '_> {
         verdicts: &mut verdict_cache::Run<'_>,
         hits: BTreeMap<String, verdict_cache::Reused>,
     ) -> Vec<(JobId, TargetReport)> {
-        let mut pending = BTreeSet::new();
         let mut reports = Vec::new();
         let leaves = self
             .work
@@ -219,76 +191,48 @@ impl Driver<'_, '_> {
         for leaf in leaves {
             let name = leaf.id.run_name();
             // Two selected parents can run one part, and the pass answers for both.
-            if let Some((pass, skipped)) = hits.get(name).cloned() {
-                if let Some(report) = session::reused_report(dir, name, pass, skipped) {
-                    reports.push((leaf, report));
-                    continue;
-                }
-                verdicts.forget(name);
-            }
-            if !leaf.prepares.is_empty() {
-                pending.insert(&leaf.prepares);
+            let Some((pass, skipped)) = hits.get(name).cloned() else {
+                continue;
+            };
+            match session::reused_report(dir, name, pass, skipped) {
+                Some(report) => reports.push((leaf.id.clone(), report)),
+                None => verdicts.forget(name),
             }
         }
         reports
-            .into_iter()
-            .filter_map(|(leaf, report)| {
-                if pending.contains(&leaf.prepares) {
-                    verdicts.forget(leaf.id.run_name());
-                    None
-                } else {
-                    Some((leaf.id.clone(), report))
-                }
-            })
-            .collect()
     }
 
-    /// What to look up, and the parts that two selected parents run after different steps. The
-    /// store has one pass by name, so those are left to the workers.
+    /// The ready leaves to look up, each once, because the store has one pass by name.
     fn leaves(
         &self,
         batch: &Batch,
         config: &Config,
         languages: &Languages<'_>,
         verdicts: &verdict_cache::Run<'_>,
-    ) -> (Vec<verdict_cache::Asked>, BTreeSet<String>) {
-        let mut ready = BTreeMap::new();
-        let mut multiple = BTreeSet::new();
-        for id in batch
+    ) -> Vec<verdict_cache::Asked> {
+        let ready = batch
             .graph
             .nodes()
-            .filter(|id| batch.graph.state(id) == Some(State::Ready) && batch.recipes.looks_at(id))
-        {
-            let (name, above) = again::leaf(config, id);
-            // The recipe still needs a baseline even when the store cannot
-            // identify this part uniquely. Match check_steps' prepared parent.
-            if ready.get(&name).is_some_and(|other| *other != above) {
-                multiple.insert(name.clone());
-                if !super::prepare::needs_steps(config, id) {
-                    continue;
-                }
-            }
-            ready.insert(name, above);
-        }
+            .filter(|id| batch.graph.state(id) == Some(State::Ready) && batch.recipes.looks_at(id));
+        let names: BTreeSet<&str> = ready.map(JobId::run_name).collect();
         let lease = (&self.lease.env()[..], Stands::Inside);
         let place = (config, languages);
-        let asked = self.work.asked(ready.into_iter(), lease, place, verdicts);
-        (asked, multiple)
+        self.work.asked(names.into_iter(), lease, place, verdicts)
     }
 }
 
 impl Work<'_> {
     /// Each of `leaves` of the planned `config` that may reuse a pass, as its worker would key it.
-    pub(in crate::commands::run::machine) fn asked(
+    pub(in crate::commands::run::machine) fn asked<'n>(
         &self,
-        leaves: impl Iterator<Item = again::Leaf>,
+        leaves: impl Iterator<Item = &'n str>,
         lease: (&[(String, String)], Stands),
         (config, languages): (&Config, &Languages<'_>),
         verdicts: &verdict_cache::Run<'_>,
     ) -> Vec<verdict_cache::Asked> {
         let place = (self.loaded.root.as_path(), config, languages);
-        let may = |(name, _): &again::Leaf| {
-            let run = config.runs.get(name);
+        let may = |name: &&str| {
+            let run = config.runs.get(*name);
             run.is_some_and(|run| session::may_reuse(name, run, verdicts))
         };
         let leaves = leaves.filter(may);
@@ -320,7 +264,6 @@ impl Driver<'_, '_> {
 
     pub(super) fn publish_retired(&self, batch: &mut Batch, dir: &Folder) {
         let Some(args) = self.work.reuse else { return };
-        let config = &self.work.loaded.config;
         let pending: Vec<_> = batch
             .results
             .iter_mut()
@@ -328,11 +271,8 @@ impl Driver<'_, '_> {
                 let Settled::Judged(packet) = result else {
                     return None;
                 };
-                let Some(JobEvidence::Leaf(evidence)) = &mut packet.worker.evidence else {
-                    return None;
-                };
-                let proof = evidence.deferred.take()?;
-                (packet.exit == 0).then(|| (again::leaf(config, id), proof))
+                let proof = packet.worker.evidence.as_mut()?.deferred.take()?;
+                (packet.exit == 0).then(|| (id.run_name().to_owned(), proof))
             })
             .collect();
         if pending.is_empty()
@@ -355,7 +295,7 @@ impl Driver<'_, '_> {
                 let jobs = pending
                     .into_iter()
                     .filter_map(|(leaf, proof)| {
-                        Some((again::keyed_leaf(leaf, lease, place)?, proof))
+                        Some((again::keyed_leaf(&leaf, lease, place)?, proof))
                     })
                     .collect();
                 verdicts.publish_retired(jobs);
@@ -363,25 +303,17 @@ impl Driver<'_, '_> {
         );
     }
 
-    /// Takes back each reused pass whose target's files a worker or a recipe of the run changed, or that ended
-    /// while the run waited for its grant.
+    /// Takes back each reused pass whose target's files a worker or a recipe of the run changed, or
+    /// that ended while the run waited for its grant.
     pub(super) fn take_back_moved(&self, batch: &mut Batch, dir: &Folder) {
         let ran = !batch.spans.is_empty() || batch.recipes.any();
         let idle = !ran && !self.work.waited_with_answers();
         if idle || batch.interrupted {
             return;
         }
-        let config = &self.work.loaded.config;
-        let reused = batch.results.iter().filter_map(|(id, result)| {
-            let Settled::Judged(packet) = result else {
-                return None;
-            };
-            let told = packet.worker.leaf();
-            let after_steps = told.and_then(|leaf| leaf.after_steps.clone());
-            let leaf = (again::leaf(config, id), after_steps);
-            result.reused().then(|| (id.clone(), leaf))
-        });
-        let (ids, leaves): (Vec<JobId>, _) = reused.unzip();
+        let reused = batch.results.iter().filter(|(_, result)| result.reused());
+        let ids: Vec<JobId> = reused.map(|(id, _)| id.clone()).collect();
+        let leaves = ids.iter().map(|id| id.run_name().to_owned()).collect();
         let held = (Some(self.lease), Stands::Inside);
         let moved = self.work.moved(self.home, dir, leaves, held);
         for id in ids {

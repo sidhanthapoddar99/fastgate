@@ -65,11 +65,10 @@ enum Route {
 use Route::{Covers, Follows, PartOf, Runs};
 
 /// The kinds of path that can select a unit. A database is one too, which needs a server.
-const KINDS: [&str; 5] = ["boundary", "rule", "reads", "rewrites", "step"];
+const KINDS: [&str; 4] = ["boundary", "rule", "reads", "rewrites"];
 
 /// Every chain that the config allows, for a part runs no parts itself, but for two targets that run
-/// one part: each unit here has a step of its own, so a run that asks for both starts the part each
-/// time.
+/// one part, which have tests of their own.
 fn chains() -> Vec<Vec<Route>> {
     let every = [Covers, Follows, PartOf, Runs];
     let mut chains: Vec<Vec<Route>> = vec![Vec::new()];
@@ -130,16 +129,12 @@ fn config(units: &[Unit], config: &mut String) {
         line(format!(
             "[boundary.{name}-files]\npaths = ['{name}/boundary/**']"
         ));
-        line(format!("[step.{name}]\ncommand = ['true']"));
-        line(format!("inputs = ['{name}/step/a.txt']"));
         if !unit.check {
             line(format!(
                 "[[rule]]\npaths = ['{name}/rule/**']\nowner = '{name}'"
             ));
         }
-        line(format!(
-            "[target.{name}]\nboundary = '{name}-files'\nneeds = ['{name}']"
-        ));
+        line(format!("[target.{name}]\nboundary = '{name}-files'"));
         line(format!(
             "reads = ['{name}/reads/a.txt']\nrewrites = ['{name}/rewrites/a.txt']"
         ));
@@ -286,15 +281,15 @@ fn every_kind_on_every_route_selects_what_it_starts_again(at: usize, least: usiz
 
 #[test]
 fn every_kind_in_the_first_unit_of_every_route_selects_what_it_starts_again() {
-    every_kind_on_every_route_selects_what_it_starts_again(0, 74);
+    every_kind_on_every_route_selects_what_it_starts_again(0, 56);
 }
 
 #[test]
 fn every_kind_in_the_second_unit_of_every_route_selects_what_it_starts_again() {
-    every_kind_on_every_route_selects_what_it_starts_again(1, 77);
+    every_kind_on_every_route_selects_what_it_starts_again(1, 60);
 }
 
 #[test]
 fn every_kind_in_the_third_unit_of_every_route_selects_what_it_starts_again() {
-    every_kind_on_every_route_selects_what_it_starts_again(2, 65);
+    every_kind_on_every_route_selects_what_it_starts_again(2, 52);
 }

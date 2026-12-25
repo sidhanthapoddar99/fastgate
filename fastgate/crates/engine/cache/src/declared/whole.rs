@@ -6,19 +6,18 @@ mod created;
 mod found;
 mod handoff;
 mod kept;
+mod kept_outputs;
 mod left_out;
 mod linked;
 mod made;
 mod once;
 mod projected;
 mod scope;
-mod unlike;
 
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
 use crate::files::ignored::{Counted, Entries, Ignored, Through, Wanted, Where};
-use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
 use crate::input::InputStamp;
 pub use created::Created;
@@ -38,7 +37,6 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-pub use unlike::Unlike;
 
 /// Links to folders of the checkout, each with the folder it leads to, relative to its top.
 type Links = Vec<(PathBuf, PathBuf)>;
@@ -51,7 +49,6 @@ type Lanes = (String, Vec<String>, Vec<Pattern>);
 #[derive(Default)]
 pub(super) struct Shared {
     kept: OnceLock<Result<Arc<Kept>, Unkeyable>>,
-    directories: Arc<Directories>,
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
     ignored: Once<(Wanted, Option<Lanes>), Result<Arc<Ignored>, Unkeyable>>,
@@ -128,8 +125,8 @@ pub struct Outputs {
 /// The whole checkout as one target's key holds it.
 pub struct Whole {
     kept: Arc<Kept>,
-    preparation: Option<(Arc<Directories>, Arc<Entries>)>,
-    parent_scope: Option<Box<super::Scopes>>,
+    /// Whether a target's boundary narrowed the files, and not a check tool's own list.
+    scoped: bool,
     /// The listed files that count by a stamp of their own, relative to the checkout's top.
     stamped: BTreeSet<PathBuf>,
     made: Made,
@@ -145,33 +142,6 @@ pub struct Whole {
     behind: Vec<PathBuf>,
     /// When the look must be done, for a file that a scoped look did not read.
     until: Instant,
-}
-
-impl super::RunInputs {
-    /// Consumers of one immutable input set use the same directory observations.
-    pub fn shared_preparation(&self) -> Result<Arc<Preparation>, Unkeyable> {
-        self.proof
-            .get_or_init(|| self.preparation().map(Arc::new))
-            .clone()
-    }
-
-    /// Capture file and directory revisions for one side of shared preparation.
-    /// A handed-off look cannot provide current directory observations.
-    pub fn preparation(&self) -> Result<Preparation, Unkeyable> {
-        let whole = &self.whole;
-        let (folders, entries) = whole
-            .preparation
-            .as_ref()
-            .ok_or_else(|| refusal("shared preparation requires a fresh checkout inventory"))?;
-        folders.capture(
-            &whole.kept.files,
-            entries,
-            &whole.ignored,
-            (|path| whole.opens(path), whole.parent_scope.as_deref()),
-            &self.stamps,
-            whole.until,
-        )
-    }
 }
 
 impl Whole {
@@ -203,12 +173,8 @@ impl Whole {
         Ok(Self {
             opens,
             reach_all: false,
-            parent_scope: None,
+            scoped: false,
             stamped,
-            preparation: Some((
-                Arc::clone(&listing.whole.directories),
-                entries(listing, until)?,
-            )),
             kept,
             made: Made::of(request, listing)?,
             links,
@@ -296,8 +262,8 @@ impl Whole {
     }
 
     /// `outputs` is there after a fresh run, which may add an ignored output and may have written
-    /// the files its config says it writes again, if they hold what they held. A step's output may
-    /// hold what it held after a hit's two looks too. Every other input stays as it was. A file
+    /// the files its config says it writes again, if they hold what they held. What a build makes
+    /// may hold what it held after a hit's two looks too. Every other input stays as it was. A file
     /// that changed wins over one put back, and a refusal for files put back names them all.
     pub(super) fn verify_unchanged(
         &self,
@@ -384,8 +350,8 @@ impl Whole {
         own.is_ok_and(|own| self.made.target_writes(own))
     }
 
-    /// Whether the config says that a step writes the file of `stamp`.
-    pub(super) fn step_writes(&self, stamp: &InputStamp) -> bool {
+    /// Whether the target's own build writes the file of `stamp`.
+    pub(super) fn build_writes(&self, stamp: &InputStamp) -> bool {
         let path = self.stamped_at(stamp);
         path.is_ok_and(|path| self.made.may_write(&path, false))
     }
@@ -423,21 +389,6 @@ impl Whole {
         }
         hash.update(self.ignored.revisions());
         hash.update(self.listed_revisions());
-    }
-
-    /// [`Whole::feed_state`] without the ignored files and folders that `leaves_out` accepts.
-    pub(super) fn feed_beside(&self, hash: &mut Sha256, leaves_out: &dyn Fn(&Path) -> bool) {
-        hash.update(self.files());
-        self.ignored.feed_beside(hash, leaves_out);
-        hash.update(self.listed_revisions());
-    }
-
-    pub(super) fn ignored_beside(&self, leaves_out: &dyn Fn(&Path) -> bool) -> [u8; 32] {
-        self.ignored.content_beside(leaves_out)
-    }
-
-    pub(super) fn loosely_ignored(&self, path: &Path) -> bool {
-        self.ignored.loose(path)
     }
 
     fn listed_revisions(&self) -> [u8; 32] {
@@ -493,11 +444,11 @@ impl Whole {
                 }
             }
         }
-        // A step that makes its files again moves the folders that hold them. Whether anything else
+        // A build that makes its files again moves the folders that hold them. Whether anything else
         // moved those after it is for [`RunInputs::verify_outputs_kept`] to say.
         let top = self.kept.files.root();
         let mut folders = self.ignored.moved_read_parents(now);
-        if folders.any(|folder| !publishing || !self.made.steps_make_in(top, folder)) {
+        if folders.any(|folder| !publishing || !self.made.build_makes_in(top, folder)) {
             return Err(moved_folder());
         }
         self.sort_created(created, out);
@@ -536,7 +487,7 @@ impl Whole {
     pub(super) fn written_since(&self, since: (i64, i64)) -> bool {
         let files = &self.kept.files;
         // The key of a tool's check holds the name of every file, and a new file is a new name.
-        let names = self.opens.is_some() && self.parent_scope.is_none();
+        let names = self.opens.is_some() && !self.scoped;
         let written = files.written_since(moment(since));
         written.iter().any(|path| names || self.opens(path))
             || self.ignored_since(since, |_| true).is_some()
@@ -614,17 +565,6 @@ fn boundary(request: &Request<'_>, name: &str) -> Result<String, Unkeyable> {
         .and_then(|t| t.value.boundary.as_ref())
         .map(|b| b.value.clone())
         .ok_or_else(|| refusal("no boundary for the requested target"))
-}
-
-/// The ignored files that `request` counts in the whole checkout, whatever its boundary leaves out,
-/// without the rest of its inputs.
-pub fn only_ignored(
-    request: &Request<'_>,
-    listing: &Listing<'_>,
-    until: Instant,
-) -> Result<Arc<Ignored>, Unkeyable> {
-    let wanted = wanted(request, listing, (Vec::new(), &linked(listing)), until)?;
-    ignored(listing, None, wanted, until)
 }
 
 /// The ignored state as `wanted` asks for it, within the boundary of the target `own` or in the

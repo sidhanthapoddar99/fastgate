@@ -6,17 +6,6 @@ use super::*;
 /// left would end it halfway if it did not wait for it.
 #[test]
 fn each_rust_test_has_a_copy_of_its_own() {
-    const RUST: &str = "\
-language: rust
-paths: [src/**, Cargo.toml, Cargo.lock]
-lint: false
-format: false
-typecheck: false
-test:
-  unit:
-    resources: [database.fake: { refresh: each-test }]
-    env: { LOG: 'ROOT', FULL: '{DATABASE_URL}?schema=a' }
-";
     let one = "#[test] fn NAME() { super::check() }\n";
     let tests: String = (0..6)
         .map(|n| one.replace("NAME", &format!("t{n}")))
@@ -34,29 +23,8 @@ fn check() {{
 mod tests {{ {tests} }}
 "#
     );
-    let cargo = "[package]\nname='served'\nversion='0.1.0'\nedition='2024'\n";
-    let files = [
-        ("src/lib.rs", source.as_str()),
-        ("Cargo.toml", cargo),
-        (".gitignore", "/target\n"),
-    ];
-    project(RUST, &files, |p, state, env| {
-        common::fixture::lock(p.dir.path(), "served");
-        common::commit(p.dir.path(), "a lock file");
-        let homes = common::fixture::tool_homes();
-        let toolchain = std::env::var("RUSTUP_TOOLCHAIN").ok();
-        let mut env = env.to_vec();
-        env.push(("FG_TEST_SHORT_RETIREMENT", "1"));
-        env.extend(
-            homes
-                .iter()
-                .map(|(name, path)| (*name, path.to_str().unwrap())),
-        );
-        env.extend(
-            toolchain
-                .iter()
-                .map(|name| ("RUSTUP_TOOLCHAIN", name.as_str())),
-        );
+    rust_project(&source, |p, state, env| {
+        let env = [env, &[("FG_TEST_SHORT_RETIREMENT", "1")]].concat();
         std::fs::write(state.join("slow-drop"), "").unwrap();
         let run = ["run", "api.unit", "--json"];
         let (doc, out) = p.json(&run, &env);
@@ -68,6 +36,49 @@ mod tests {{ {tests} }}
         assert_eq!(copies(state), Vec::<String>::new());
         let (doc, _) = p.json(&run, &env);
         common::assert_reused(&doc, &["api.unit"]);
+    });
+}
+
+/// The machine can never run the test, so nothing starts a service for it.
+#[test]
+fn a_group_that_the_runs_memory_cannot_fund_starts_no_service() {
+    if common::guard_off() {
+        return;
+    }
+    rust_project("#[test] fn never() {}\n", |p, state, env| {
+        let machine = (fastgate_queue::TEST_MACHINE_ENV, "memory=1400MiB");
+        let env = [env, &[machine]].concat();
+        let (doc, out) = p.json(&["run", "api.unit", "--json"], &env);
+        assert_eq!(common::code(&out), 3, "{doc:#}");
+        let said_why = doc.to_string().contains("cannot fund one Rust case");
+        assert!(said_why, "{doc:#}");
+        assert_eq!(said(state, "start"), Vec::<String>::new(), "{doc:#}");
+    });
+}
+
+/// A crate of this source, whose tests each want a copy of the service.
+pub(super) fn rust_project(source: &str, check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
+    const RUST: &str = "\
+language: rust
+paths: [src/**, Cargo.toml, Cargo.lock]
+lint: false
+format: false
+typecheck: false
+test:
+  unit:
+    resources: [database.fake: { refresh: each-test }]
+    env: { LOG: 'ROOT', FULL: '{DATABASE_URL}?schema=a' }
+";
+    let cargo = "[package]\nname='served'\nversion='0.1.0'\nedition='2024'\n";
+    let files = [
+        ("src/lib.rs", source),
+        ("Cargo.toml", cargo),
+        (".gitignore", "/target\n"),
+    ];
+    project(RUST, &files, |p, state, env| {
+        common::fixture::lock(p.dir.path(), "served");
+        common::commit(p.dir.path(), "a lock file");
+        with_cargo(env, |env| check(p, state, env));
     });
 }
 

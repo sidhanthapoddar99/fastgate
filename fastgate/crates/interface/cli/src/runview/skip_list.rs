@@ -15,7 +15,7 @@ const MOST: usize = 5;
 /// run that keeps to some cases it says those of them alone.
 pub(super) fn document(target: &TargetReport, runs: &BTreeMap<String, Run>) -> Option<Value> {
     let mut skipped: Vec<SkipEntry> = target.skip_list.skipped.clone();
-    for (leaf, _, pass) in target.reused_leaves(&[]) {
+    for (leaf, pass) in target.reused_leaves() {
         let kept = |entry: &&SkipEntry| {
             let chosen = pass.chosen.as_ref();
             chosen.is_none_or(|chosen| chosen.left_out.contains(&entry.case))

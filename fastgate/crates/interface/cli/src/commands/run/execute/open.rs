@@ -141,7 +141,9 @@ impl<'a> Plan<'a> {
             let [target] = targets.as_slice() else {
                 return None;
             };
-            machine::lone_width(work.loaded, target)
+            // Any other target can use all that the run gets.
+            let kind = &work.loaded.config.runs[target].kind;
+            kind.one_thread().then_some(1)
         });
         let lease = queue.retain_outputs(lease, checkout)?;
         let mut reserved = machine::Reserved::new(

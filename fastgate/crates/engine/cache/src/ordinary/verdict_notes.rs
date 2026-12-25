@@ -6,10 +6,8 @@ pub mod compared;
 pub mod compiled;
 pub mod counted;
 pub mod ignored;
-mod preparation;
 mod told;
 
-pub use preparation::{PreparationChange, PreparationOutcome, Unverified};
 pub use told::Told;
 
 use super::verdict::CHOSEN;
@@ -42,8 +40,6 @@ pub struct VerdictNote {
     pub compared_with: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_ignored: Option<ignored::Changes>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preparation: Option<PreparationChange>,
     /// What the runner found of the tests that keep passes of their own, one line each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<String>,
@@ -346,7 +342,6 @@ mod tests {
                     why: "first".into(),
                     changed: Vec::new(),
                     changed_ignored: None,
-                    preparation: None,
                     ignored_pass: None,
                     last_why: String::new(),
                     changed_environment: ChangedEnvironment::Unchanged,
@@ -423,7 +418,6 @@ mod tests {
             why: "hit".into(),
             changed: Vec::new(),
             changed_ignored: None,
-            preparation: None,
             ignored_pass: None,
             last_why: String::new(),
             changed_environment: ChangedEnvironment::Unchanged,
@@ -446,7 +440,6 @@ mod tests {
             why: "miss".into(),
             changed: vec!["environment".into()],
             changed_ignored: None,
-            preparation: None,
             ignored_pass: None,
             last_why: String::new(),
             changed_environment: ChangedEnvironment::Unknown,
@@ -472,7 +465,6 @@ mod tests {
             why: "miss".into(),
             changed: vec!["environment".into()],
             changed_ignored: None,
-            preparation: None,
             ignored_pass: None,
             last_why: String::new(),
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),

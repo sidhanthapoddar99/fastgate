@@ -1,6 +1,6 @@
 //! Exercise the built-in Rust runner through the CLI.
 
-use crate::common::{self, Sample, commit, fixture, write_script};
+use crate::common::{self, Sample, commit, fixture};
 use serde_json::Value;
 use std::fs;
 
@@ -199,65 +199,34 @@ budget = '30s'
     assert_eq!(result["targets"][0]["cases"]["passed"], 1);
 }
 
-#[cfg(unix)]
-#[test]
-fn the_case_wrapper_runs_once_for_each_case_and_skips_discovery() {
-    let sample = project(
-        "#[test] fn a() {}
-#[test] fn b() {}",
-    );
-    let root = sample.dir.path();
-    let wrapper = root.join("case-wrapper");
-    write_script(
-        &wrapper,
-        "#!/bin/sh
-printf 'case\\n' >> case-launches
-exec \"$@\"
-",
-    );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!("{TARGET}case-wrap = ['./case-wrapper']\n"),
-    )
-    .unwrap();
-
-    let result = run(&sample, 0);
-    assert_eq!(result["cases"]["passed"], 2, "{result}");
-    assert_eq!(
-        fs::read_to_string(root.join("case-launches")).unwrap(),
-        "case\ncase\n",
-    );
+/// A harness that reads no `--logfile`, as it prints what libtest would.
+const SILENT: &str = r#"fn main() {
+    let words: Vec<String> = std::env::args().collect();
+    let asks = |word: &str| words.iter().any(|given| given == word);
+    if asks("--list") {
+        if !asks("--ignored") { println!("passes: test"); }
+        return;
+    }
+    println!("\nrunning 1 test\ntest passes ... ok\n");
+    println!("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n");
 }
+"#;
 
-#[cfg(unix)]
 #[test]
 fn a_missing_libtest_witness_is_could_not_run_even_when_the_harness_exits_zero() {
-    let sample = project("#[test] fn passes() {}");
+    let sample = project("");
     let root = sample.dir.path();
-    let wrapper = root.join("without-verdict-witness");
-    write_script(
-        &wrapper,
-        r#"#!/bin/sh
-remaining=$#
-while [ "$remaining" -gt 0 ]; do
-    if [ "$1" = --logfile ]; then
-        shift 2
-        remaining=$((remaining - 2))
-    else
-        word=$1
-        shift
-        set -- "$@" "$word"
-        remaining=$((remaining - 1))
-    fi
-done
-exec "$@"
-"#,
-    );
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(root.join("tests/silent.rs"), SILENT).unwrap();
+    let mut manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    manifest.push_str("[[test]]\nname = 'silent'\nharness = false\n");
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
     crate::common::write_project(
         root.join("fastgate.toml"),
-        format!("{TARGET}case-wrap = ['./without-verdict-witness']\n"),
+        "[target.rust]\nrunner = 'rust'\ntests = true\nbudget = '30s'\n",
     )
     .unwrap();
+    commit(root, "a harness of its own");
 
     let report = run(&sample, 3);
     assert_eq!(report["cases"]["passed"], 0, "{report}");

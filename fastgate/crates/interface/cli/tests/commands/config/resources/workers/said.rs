@@ -1,11 +1,13 @@
-//! What a failed resource command printed reaches the reader and the target's log, without secrets.
+//! What a failed command of a service printed reaches the reader and the check's log, without the
+//! secrets.
+use super::service::fixture;
 use super::*;
 
 /// Prints more than is shown, on both streams, then the reason with every secret it knows.
-const NOISE: &str = r#"i=0; while [ $i -lt 40 ]; do echo "line-$i."; i=$((i+1)); done
+const NOISY: &str = r#"i=0; while [ $i -lt 40 ]; do echo "line-$i."; i=$((i+1)); done
 echo "token $API_TOKEN" >&2
-if [ -n "${FASTGATE_ENV-}" ]; then
-    echo "FOUND_TOKEN=found-in-the-output-file" > "$FASTGATE_ENV"
+if test "${FASTGATE_ENV-/dev/null}" != /dev/null; then
+    echo "FOUND_TOKEN=found-in-the-output-file" >> "$FASTGATE_ENV"
     echo "found found-in-the-output-file"
 fi
 echo "url postgres://app:url-password@db/x"
@@ -14,26 +16,63 @@ echo "bare ${bare%@db*}"
 echo "the cause: port in use" >&2
 exit 3
 "#;
+const NOISE: &str = "[sh, noisy.sh, 'redis://app:argument-password@db']";
 
-const NOISY: &str = "  - run: [sh, .fastgate/resources/scripts/noisy.sh, 'redis://app:argument-password@db']\n    env: {API_TOKEN: hidden-token-1}\n";
-
-const QUIET: &str = "  - run: ['true']\n";
-
-fn with_noise(recipe: &str, check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
-    with_fixture(recipe, |p, log, env| {
-        let path = ".fastgate/resources/scripts/noisy.sh";
-        common::write(p.dir.path(), path, NOISE);
-        common::commit(p.dir.path(), "noisy command");
-        check(p, log, env);
+/// A service whose commands are quiet, but for `noisy`. A `refresh` that writes nothing made no copy,
+/// so it writes a word.
+fn with_noise(noisy: &str, check: impl FnOnce(&Project, &Path, Env)) {
+    let quiet = "    run: ['true']\n    ready: ['true']\n    \
+                 refresh:\n      run: [sh, -c, 'echo MADE=1 >> \"$FASTGATE_ENV\"']\n      \
+                 cleanup: ['true']\n    cleanup: ['true']\n";
+    let line = |key: &str| match noisy.strip_prefix("refresh.") {
+        Some(own) => key.starts_with(&format!("      {own}: ")),
+        None => key.starts_with(&format!("    {noisy}: ")),
+    };
+    let lines = quiet.lines().map(|at| match at.split_once(": ") {
+        Some((key, _)) if line(at) => format!("{key}: {NOISE}\n"),
+        _ => format!("{at}\n"),
     });
+    let service = format!(
+        "env: {{ API_TOKEN: hidden-token-1 }}\nservices:\n  noise:\n    reads: [noisy.sh]\n    \
+         env: {{ PLAIN: word }}\n    export: [PLAIN]\n{}",
+        lines.collect::<String>()
+    );
+    with_files(&noisy_files(&service), check);
 }
 
+/// The check notes that it ran.
+fn noisy_files(service: &str) -> [(&str, &str); 3] {
+    const CHECK: &str = "\
+paths: [client.sh]
+custom:
+  a:
+    type: test
+    run: [sh, -c, 'echo test >> ROOT/ran']
+    limit: 20s
+    reads: []
+    resources: [team.noise: { refresh: true }]
+";
+    [
+        (".fastgate/resources/team.yaml", service),
+        (".fastgate/boundaries/api.yaml", CHECK),
+        ("noisy.sh", NOISY),
+    ]
+}
+
+const RUN: &[&str] = &["run", "api.a", "--no-cache", "--json"];
+
+/// Has the check take the service as it is, because one with a program in the background belongs to
+/// the whole run.
+fn as_it_is(p: &Project) {
+    let api = ".fastgate/boundaries/api.yaml";
+    edit(p, api, "team.noise: { refresh: true }", "team.noise");
+}
+
+#[track_caller]
 fn reason(text: &str) {
     assert!(text.contains("the cause: port in use"), "{text}");
-    assert!(
-        text.contains("line-39.") && !text.contains("line-3."),
-        "{text}"
-    );
+    let last = text.contains("line-39.") && !text.contains("line-3.");
+    assert!(last, "the last lines, and not all of them: {text}");
     for secret in [
         "hidden-token-1",
         "found-in-the-output",
@@ -44,165 +83,125 @@ fn reason(text: &str) {
     }
 }
 
-/// Runs `a` as a tool: the document and the target's log each hold the reason, and the test ran only
-/// when `ran`.
-fn told(recipe: &str, ran: bool) {
-    told_then(recipe, ran, |_, _| ());
+/// The document, the check's log and a person's screen hold the reason, whichever command it was.
+#[test]
+fn a_failed_command_of_a_service_shows_what_it_printed() {
+    for (noisy, ran) in [
+        ("run", false),
+        ("refresh.run", false),
+        ("refresh.cleanup", true),
+    ] {
+        with_noise(noisy, |p, state, env| {
+            let (doc, out) = p.json(RUN, env);
+            assert!(!out.status.success(), "{noisy}: {doc:#}");
+            assert_eq!(state.join("ran").exists(), ran, "{noisy}: {doc:#}");
+            reason(&doc["diagnostics"].to_string());
+            reason(&log_of(&doc));
+            let out = p.run(&["run", "api.a", "--no-cache"], env);
+            reason(&format!("{}{}", common::stdout(&out), stderr(&out)));
+        });
+    }
 }
 
-fn told_then(recipe: &str, ran: bool, then: impl FnOnce(&Project, &[(&str, &str)])) {
-    with_noise(recipe, |p, log, env| {
-        let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
-        assert!(!out.status.success(), "{doc:#}");
-        assert_eq!(log.exists(), ran, "{doc:#}");
+/// Each test takes a copy by itself, and its check tells once what went wrong with one.
+#[test]
+fn a_failed_copy_of_one_test_shows_what_was_printed() {
+    const API: &str = ".fastgate/boundaries/api.yaml";
+    for noisy in ["refresh.run", "refresh.cleanup"] {
+        with_noise(noisy, |p, _, env| {
+            common::write(p.dir.path(), "cases/one.txt", "one");
+            edit(
+                p,
+                API,
+                "ran']",
+                "ran', sh, '{file}']\n    each: [cases/*.txt]",
+            );
+            edit(p, API, "refresh: true", "refresh: each-test");
+            let doc = failed(p, RUN, env);
+            reason(&doc["diagnostics"].to_string());
+            reason(&log_of(&doc));
+        });
+    }
+}
+
+#[test]
+fn a_failed_end_of_a_service_shows_what_it_printed_in_a_collection() {
+    with_noise("cleanup", |p, _, env| {
+        passed(p, RUN, env);
+        let doc = failed(p, GC, env);
         reason(&doc["diagnostics"].to_string());
-        let kept = doc["targets"][0]["log"].as_str().expect("a log");
-        reason(&fs::read_to_string(kept).expect("the log exists"));
-        then(p, env);
     });
-}
-
-/// A run of `recipe`, which publishes nothing, ends as `passes` says, and a later collection fails
-/// on the noisy command and says why.
-fn told_by_collection(recipe: &str, passes: bool) {
-    with_noise(recipe, |p, _, env| {
-        common::write(p.dir.path(), "client.sh", "true\n");
-        common::commit(p.dir.path(), "a client that needs no values");
-        let out = p.run(&["run", "a", "--no-cache"], env);
-        assert_eq!(out.status.success(), passes, "{}", stderr(&out));
-        let (doc, out) = p.json(&["resources", "gc", "--json"], env);
-        assert!(!out.status.success(), "{doc:#}");
-        reason(&doc["diagnostics"].to_string());
-    });
-}
-
-fn with(step: &str) -> String {
-    PRIVATE.replace(&format!("{step}:\n"), &format!("{step}:\n{NOISY}"))
-}
-
-/// A person's screen shows what the document holds, whichever step it was.
-#[test]
-fn a_failed_start_ready_or_prepare_shows_what_it_printed() {
-    told_then(&with("start"), false, |p, env| {
-        let out = p.run(&["run", "a", "--no-cache"], env);
-        let shown = String::from_utf8_lossy(&out.stdout);
-        reason(&format!("{shown}{}", stderr(&out)));
-    });
-    told(&with("ready"), false);
-    let prepare = format!("prepare:\n{NOISY}start:\n");
-    told(&PRIVATE.replace("start:\n", &prepare), false);
-}
-
-#[test]
-fn a_shared_service_that_fails_shows_what_it_printed() {
-    told(&format!("share: run\n{}", with("start")), false);
-}
-
-#[test]
-fn a_failed_stop_shows_what_it_printed_after_the_test_and_in_a_collection() {
-    let recipe = PRIVATE.replace("stop: []\n", &format!("stop:\n{NOISY}"));
-    told(&recipe, true);
-    let open = format!("inputs: []\nstart:\n{QUIET}stop:\n{NOISY}");
-    told_by_collection(&open, false);
 }
 
 #[test]
 fn a_server_that_exits_early_shows_what_it_printed() {
-    let start = NOISY.replace("    env", "    background: true\n    env");
-    let ready = "ready:\n  - run: [python3, -c, 'import signal; signal.pause()']\n";
-    told(
-        &format!("inputs: []\nstart:\n{start}{ready}stop: []\n"),
-        false,
+    // Nobody waits for what a program in the background writes for the tests.
+    let only_noise = NOISE.replace("[sh, ", "[env, -u, FASTGATE_ENV, sh, ");
+    let service = format!(
+        "env: {{ API_TOKEN: hidden-token-1 }}\nservices:\n  noise:\n    \
+         run:\n      - {{ run: {only_noise}, background: true }}\n    \
+         ready: [sleep, '15']\n    env: {{ PLAIN: word }}\n    export: [PLAIN]\n"
     );
-}
-
-#[test]
-fn a_server_that_never_stops_printing_still_serves_its_test() {
-    let recipe = r#"inputs: []
-start:
-  - run: [mkfifo, "{dir}/startup"]
-  - run: [sh, -c, 'touch "$FASTGATE_DIR/data"; echo up > "$FASTGATE_DIR/startup"; exec yes']
-    background: true
-ready:
-  - run: [sh, -c, 'read up < "$FASTGATE_DIR/startup"; printf "PRIVATE_FILE=%s/data\nPRIVATE_TOKEN=token\n" "$FASTGATE_DIR" > "$FASTGATE_ENV"']
-stop: []
-"#;
-    with_fixture(recipe, |p, log, env| {
-        let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
-        assert!(out.status.success() && log.exists(), "{doc:#}");
+    with_files(&noisy_files(&service), |p, state, env| {
+        as_it_is(p);
+        let doc = failed(p, RUN, env);
+        assert!(!state.join("ran").exists(), "{doc:#}");
+        let told = doc["diagnostics"].to_string();
+        reason(&told);
+        assert!(told.contains("exited early"), "{told}");
+        reason(&log_of(&doc));
     });
 }
 
+/// The time ends a healthy server as well, which is not the reason that nothing got ready.
 #[test]
-fn a_failed_identity_shows_what_it_printed_when_a_command_needs_it() {
-    let probe =
-        "  run: [sh, .fastgate/resources/scripts/noisy.sh]\n  env: {API_TOKEN: hidden-token-1}\n";
-    told(
-        &PRIVATE.replace("  run: [printf, 'version-1']\n", probe),
-        false,
-    );
-}
-
-#[test]
-fn a_failed_warm_preparation_or_release_shows_what_it_printed() {
-    let warm = |prepare: &str, release: &str| {
-        format!(
-            "inputs: []\nprepare:\n{prepare}release:\n{release}start:\n{QUIET}ready:\n{QUIET}stop: []\n"
-        )
-    };
-    told(&warm(NOISY, QUIET), false);
-    told_by_collection(&warm(QUIET, NOISY), true);
+fn a_command_that_waits_past_the_time_is_named_and_not_its_server() {
+    let service = "env: { API_TOKEN: hidden-token-1 }\nservices:\n  noise:\n    \
+                   run:\n      - { run: [sleep, '600'], background: true }\n    \
+                   ready: [sh, waits.sh, 'redis://app:argument-password@db']\n    \
+                   env: { PLAIN: word }\n    export: [PLAIN]\n";
+    let waits = [("waits.sh", "sh noisy.sh \"$1\" || exec sleep 30\n")];
+    let files = [&noisy_files(service)[..], &waits].concat();
+    with_files(&files, |p, state, env| {
+        as_it_is(p);
+        let api = ".fastgate/boundaries/api.yaml";
+        edit(p, api, "limit: 20s", "limit: 6s");
+        let doc = failed(p, RUN, env);
+        assert!(!state.join("ran").exists(), "{doc:#}");
+        let told = doc["diagnostics"].to_string();
+        reason(&told);
+        assert!(told.contains("resource command failed at"), "{told}");
+        assert!(!told.contains("exited early"), "{told}");
+    });
 }
 
 /// The run hides what it saw published. A later collection cannot know the value, so it says that
 /// it leaves the output out.
 #[test]
-fn a_stop_never_shows_a_secret_the_resource_published() {
-    let stop = "stop:\n  - run: [sh, -c, 'echo \"gave secret-resource-test\"; echo \"still up\"; exit 1']\n";
-    with_fixture(&PRIVATE.replace("stop: []\n", stop), |p, log, env| {
-        let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
-        assert!(!out.status.success() && log.exists(), "{doc:#}");
-        let kept = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
-        for text in [doc["diagnostics"].to_string(), kept] {
-            assert!(text.contains("still up"), "{text}");
-            assert!(!text.contains("secret-resource-test"), "{text}");
+fn an_end_never_shows_a_secret_that_the_service_gave() {
+    fixture(|p, state, env| {
+        let gives = "    echo \"SAID=by-run\" >> \"$FASTGATE_ENV\"\n";
+        let more =
+            format!("{gives}    echo \"MADE_TOKEN=secret-of-the-service\" >> \"$FASTGATE_ENV\"\n");
+        edit(p, "service.sh", gives, &more);
+        let refuses = "    test ! -f \"$EVENTS/refuse\" || {\n        \
+                       echo \"gave ${MADE_TOKEN-secret-of-the-service}\"; echo 'still up'; exit 1\n    }\n";
+        for word in ["drop)\n", "remove)\n"] {
+            edit(p, "service.sh", word, &format!("{word}{refuses}"));
         }
-        let (doc, out) = p.json(&["resources", "gc", "--json"], env);
-        assert!(!out.status.success(), "{doc:#}");
+        mark(state, "refuse");
+        let doc = failed(p, &["run", "api.own", "--no-cache", "--json"], env);
+        assert_eq!(said(state, "test").len(), 1, "the check itself ran");
+        for text in [doc["diagnostics"].to_string(), log_of(&doc)] {
+            assert!(text.contains("still up"), "{text}");
+            assert!(!text.contains("secret-of-the-service"), "{text}");
+        }
+        let doc = failed(p, GC, env);
         let text = doc["diagnostics"].to_string();
         assert!(text.contains("may hold a secret"), "{text}");
-        assert!(!text.contains("secret-resource-test"), "{text}");
-    });
-}
-
-/// The deadline ends a healthy server as well, which is not the reason that nothing got ready.
-#[test]
-fn a_command_that_waits_past_the_deadline_is_named_and_not_its_server() {
-    let recipe = r#"inputs: []
-start:
-  - run: [python3, -c, 'import signal; signal.pause()']
-    background: true
-ready:
-  - run: [sh, -c, 'echo "waiting for port 1"; exec sleep 30']
-stop: []
-"#;
-    with_fixture(recipe, |p, log, env| {
-        let path = p.dir.path().join(".fastgate/boundaries/api.toml");
-        let text = fs::read_to_string(&path).unwrap();
-        fs::write(
-            &path,
-            text.replace("[target.a]", "[target.a]\ntimeout='8s'"),
-        )
-        .unwrap();
-        common::commit(p.dir.path(), "short deadline");
-        let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
-        assert!(!out.status.success() && !log.exists(), "{doc:#}");
-        let text = doc["diagnostics"].to_string();
-        assert!(
-            text.contains("resource command failed at") && text.contains("waiting for port 1"),
-            "{text}"
-        );
-        assert!(!text.contains("exited early"), "{text}");
+        assert!(!text.contains("secret-of-the-service"), "{text}");
+        unmark(state, "refuse");
+        passed(p, GC, env);
     });
 }
 
@@ -210,93 +209,11 @@ stop: []
 /// recorded whether a secret was among them.
 #[test]
 fn a_collection_after_a_killed_start_leaves_the_output_out() {
-    let recipe = format!("inputs: []\nstart:\n{QUIET}stop:\n{NOISY}");
-    with_noise(&recipe, |p, _, env| {
-        assert!(!p.run(&["run", "a", "--no-cache"], env).status.success());
-        let plan = record(p.home.path()).expect("the stop is still owed");
-        fs::write(plan.with_file_name("data").join("output-0"), "A=b\n").unwrap();
-        let (doc, out) = p.json(&["resources", "gc", "--json"], env);
-        assert!(!out.status.success(), "{doc:#}");
-        let text = doc["diagnostics"].to_string();
+    with_noise("cleanup", |p, _, env| {
+        passed(p, RUN, env);
+        fs::write(folder(p).join("data/output-run"), "A=b\n").unwrap();
+        let text = failed(p, GC, env)["diagnostics"].to_string();
         assert!(text.contains("may hold a secret"), "{text}");
         assert!(!text.contains("the cause: port in use"), "{text}");
     });
-}
-
-fn record(folder: &Path) -> Option<std::path::PathBuf> {
-    fs::read_dir(folder).ok()?.flatten().find_map(|entry| {
-        let path = entry.path();
-        match entry.file_type().ok()?.is_dir() {
-            true => record(&path),
-            false => (entry.file_name() == "stop.json").then_some(path),
-        }
-    })
-}
-
-#[test]
-fn a_failed_private_case_keeps_the_cause_and_hides_its_published_value() {
-    let publish = "  - run: [sh, -c, 'echo CASE_TOKEN=secret-resource-test > \"$FASTGATE_ENV\"']\n";
-    let fail = "  - run: [sh, -c, 'echo \"gave secret-resource-test\"; echo \"copy $FASTGATE_CASE unavailable\" >&2; exit 1']\n";
-    for step in ["ready", "stop"] {
-        let mut recipe = PRIVATE.replace("start:\n", &format!("start:\n{publish}"));
-        recipe = if step == "ready" {
-            recipe.replace("ready:\n", &format!("ready:\n{fail}"))
-        } else {
-            recipe.replace("stop: []\n", &format!("stop:\n{fail}"))
-        };
-        with_fixture(&recipe, |p, _, env| {
-            common::write(
-                p.dir.path(),
-                ".fastgate/boundaries/api.toml",
-                &format!(
-                    "paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=false\n{}",
-                    native::FILES
-                ),
-            );
-            common::write(p.dir.path(), "cases/one.txt", "one");
-            common::write(p.dir.path(), "client.sh", "test -f \"$PRIVATE_FILE\"\n");
-            common::commit(p.dir.path(), "one failing resource per file");
-            let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
-            assert!(!out.status.success());
-            let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
-            let mut texts = vec![doc["diagnostics"].to_string(), log];
-            if step == "ready" {
-                let screen = p.run(&["run", "a", "--no-cache"], env);
-                let shown = String::from_utf8_lossy(&screen.stdout);
-                texts.push(format!("{shown}{}", stderr(&screen)));
-            }
-            for text in texts {
-                assert!(
-                    text.contains("copy cases/one.txt unavailable"),
-                    "{step}: {text}"
-                );
-                assert!(!text.contains("secret-resource-test"), "{step}: {text}");
-            }
-        });
-    }
-}
-
-#[test]
-fn an_early_private_server_exit_is_logged_once_for_the_case() {
-    let start = NOISY.replace("    env", "    background: true\n    env");
-    let ready = "ready:\n  - run: [python3, -c, 'import signal; signal.pause()']\n";
-    with_noise(
-        &format!("inputs: []\nstart:\n{start}{ready}stop: []\n"),
-        |p, _, env| {
-            common::write(
-                p.dir.path(),
-                ".fastgate/boundaries/api.toml",
-                &format!(
-                    "paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=false\n{}",
-                    native::FILES
-                ),
-            );
-            common::write(p.dir.path(), "cases/one.txt", "one");
-            common::commit(p.dir.path(), "server exits during private setup");
-            let (doc, out) = p.json(&["run", "a", "--json"], env);
-            assert!(!out.status.success());
-            let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
-            assert_eq!(log.matches("the cause: port in use").count(), 1, "{log}");
-        },
-    );
 }

@@ -116,6 +116,31 @@ read as that limit. fastgate no longer reads `[share]`: a run may use the whole 
     next: Some("fastgate config migrate"),
 };
 
+const NO_WORKER_ROOM: Code = Code {
+    id: "FG7023",
+    exit: ExitClass::CouldNotRun,
+    title: "the servers of a pytest suite's workers do not fit in the run",
+    explain: "Retired. fastgate no longer reports this code, and its id is never given to another \
+problem. Before it retired it meant this:\n\nA pytest suite whose workers each had a server of their \
+own needed all of its smallest set at once, before its first case started: two servers with their \
+memory, or the `min` of its resource file's `copies`. That was more memory than the run could ever \
+have, so nothing was started. A run gives no worker a server of its own any more. Its checks share \
+one running service, which can make a fresh copy for each test.",
+    next: Some("fastgate queue"),
+};
+
+const MAY_NOT_FIT: Code = Code {
+    id: "FG6046",
+    exit: ExitClass::Failed,
+    title: "a file changed between a run's recipes and its targets",
+    explain: "Retired. fastgate no longer reports this code, and its id is never given to another \
+problem. Before it retired it meant this:\n\nA step that several targets shared read or made a file, \
+or may have, and then somebody changed the file before the targets that needed the step started. \
+Their results might not fit the files, so no pass was stored for them. A recipe took the place of \
+such a step: it names what it reads, and what it made is kept for the files that it was made from.",
+    next: Some("fastgate run"),
+};
+
 pub(crate) const ALL: &[&Code] = &[
     &BUILDS_SWEEP,
     &OWNS_OVERLAP,
@@ -127,4 +152,6 @@ pub(crate) const ALL: &[&Code] = &[
     &ADMISSION_EXPIRED,
     &SHARE_CLAMPED,
     &MEMORY_THROTTLED,
+    &NO_WORKER_ROOM,
+    &MAY_NOT_FIT,
 ];

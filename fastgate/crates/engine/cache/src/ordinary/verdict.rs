@@ -1,7 +1,7 @@
 //! A portable verdict uses one immutable selector per input state.
 
 use super::steady_names::steady_name;
-use super::{PassCounts, Results, checkout_id, feed, ignored, recipe};
+use super::{PassCounts, Results, checkout_id, feed, recipe};
 use crate::Unkeyable;
 use crate::declared::Whole;
 use crate::graph::Role;
@@ -408,7 +408,7 @@ fn fact_parts(
     let mut tools = Sha256::new();
     let mut any = false;
     for (name, value) in facts {
-        if name.starts_with("resource ") || name == ignored::STEPS {
+        if name.starts_with("resource ") {
             parts.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
         } else {
             any = true;

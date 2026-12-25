@@ -3,6 +3,7 @@
 
 use super::{Digests, Entries, Files, Kind, Stop, Walk, missing_parent, refused, slashes};
 use crate::files::stamp::Stamp;
+use crate::files::untracked::untracked_folders;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,6 @@ impl Walk<'_> {
         for dir in Path::new(&name).ancestors() {
             // The checkout itself is the fixed anchor. A new top-level
             // output only matters here if this read can match at the root.
-            // Shared preparation separately observes the checkout root.
             if dir.as_os_str().is_empty() && !name.is_empty() {
                 break;
             }
@@ -58,14 +58,8 @@ impl Walk<'_> {
         }
         let mut dirs = self.listed_parents(files, entries, roots)?;
         let enter = |p: &Path| candidate(p) || roots.iter().any(|base| base.starts_with(p));
-        crate::files::preparation::untracked_folders(
-            files,
-            entries,
-            self.look.until,
-            enter,
-            &mut dirs,
-        )
-        .map_err(|_| refused(".", "could not verify the folders of a declared read"))?;
+        untracked_folders(files, entries, self.look.until, enter, &mut dirs)
+            .ok_or_else(|| refused(".", "could not verify the folders of a declared read"))?;
         for dir in dirs {
             self.check_time(".")?;
             if candidate(&dir) {

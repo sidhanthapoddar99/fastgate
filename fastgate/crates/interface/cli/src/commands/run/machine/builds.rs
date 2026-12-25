@@ -93,10 +93,7 @@ pub(super) fn first_build(home: &Home, work: &Work<'_>, lane: &BuildLane) -> Opt
     let mut runs = names.flat_map(|name| config.execution_names(name));
     let only_builds = runs.all(|name| {
         let run = config.runs.get(name);
-        run.is_some_and(|run| {
-            let builds = native(run) || matches!(run.kind, RunKind::Parts(_));
-            builds && run.needs.is_empty()
-        })
+        run.is_some_and(|run| native(run) || matches!(run.kind, RunKind::Parts(_)))
     });
     // A run that may build in RAM claims a folder there, or learns why it gets none.
     if !only_builds || matches!(lane, Some(Ok(_))) || ram_budget(home.root()).is_ok() {
@@ -173,13 +170,7 @@ fn claim(
         return Err("this run has no guarded native Cargo target".into());
     }
     let budget = ram_budget(home)?;
-    let protected = plan
-        .and_then(WorkerPlan::databases)
-        .map_or(0, |db| db.protected);
-    lease.ram_builds(
-        budget,
-        spare(lease.runner_memory(), super::is_gate(lease), protected)?,
-    )
+    lease.ram_builds(budget, spare(lease.runner_memory(), super::is_gate(lease))?)
 }
 
 /// The RAM the machine's owner gave to build folders, or why there is none.
@@ -202,12 +193,8 @@ fn ram_budget(home: &Path) -> Result<u64, String> {
 
 /// What a grant can spare for build files. They are charged to it, so half stays with the
 /// compilers and the tests, and a gate, which sizes its tests by its grant, keeps room for one.
-fn spare(grant: u64, gate: bool, protected: u64) -> Result<u64, String> {
-    let kept = if gate {
-        protected.max(CASE_BYTES)
-    } else {
-        protected
-    };
+fn spare(grant: u64, gate: bool) -> Result<u64, String> {
+    let kept = if gate { CASE_BYTES } else { 0 };
     let spare = (grant / 2).min(grant.saturating_sub(kept));
     if spare < LEAST {
         return Err("the grant has no memory to spare for a RAM build folder".into());
@@ -229,17 +216,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_cold_ram_build_cannot_spend_the_mixed_pool_allowance() {
-        let gib = 1 << 30;
-        assert!(spare(11 * gib, true, 11 * gib).is_err());
-    }
-
-    #[test]
     fn a_gate_keeps_room_for_a_test_beside_its_build_files() {
         let gib = 1 << 30;
-        assert_eq!(spare(8 * gib, true, 0), Ok(4 * gib));
-        assert_eq!(spare(2 * gib, true, 0), Ok(gib / 2));
-        assert!(spare(CASE_BYTES, true, 0).is_err());
-        assert_eq!(spare(CASE_BYTES, false, 0), Ok(CASE_BYTES / 2));
+        assert_eq!(spare(8 * gib, true), Ok(4 * gib));
+        assert_eq!(spare(2 * gib, true), Ok(gib / 2));
+        assert!(spare(CASE_BYTES, true).is_err());
+        assert_eq!(spare(CASE_BYTES, false), Ok(CASE_BYTES / 2));
     }
 }

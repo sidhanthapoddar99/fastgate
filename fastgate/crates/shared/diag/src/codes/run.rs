@@ -208,7 +208,7 @@ pub const SERIAL_PARTS: Code = Code {
     id: "FG6015",
     exit: ExitClass::CouldNotRun,
     title: "the selection uses the serial run",
-    explain: "Targets and parts share one run when preparation or shared resources require it.",
+    explain: "Targets and parts share one run when shared resources require it.",
     next: Some("fastgate config show"),
 };
 
@@ -348,21 +348,6 @@ with `mise exec --`. The warning never changes the exit code.",
     next: Some("rustup show active-toolchain"),
 };
 
-pub const MAY_NOT_FIT: Code = Code {
-    id: "FG6046",
-    exit: ExitClass::Failed,
-    title: "a file changed between a run's recipes and its targets",
-    explain: "A recipe read or made a file, or may have, and then somebody changed the file before \
-the targets that need the recipe started. The targets ran with what the recipe made from the old \
-file, so their results may not fit the files as they are now. No pass was stored for them. Run \
-again to test the current files. If a recipe itself writes the file, name it in the recipe's \
-`writes`. If another target writes it, such as a program in Cargo's target folder, name what each \
-recipe reads in its `reads`: a recipe without them may have read every file, or looked for one \
-that is new. If no test reads the file, add it to `.fastignore`. The warning never changes the \
-exit code.",
-    next: Some("fastgate run"),
-};
-
 pub const PASS_NOT_WITHDRAWN: Code = Code {
     id: "FG6047",
     exit: ExitClass::CouldNotRun,
@@ -423,7 +408,6 @@ pub const ALL: &[&Code] = &[
     &PROJECT_DRIVER,
     &BUN_EXTRA_ARGS,
     &OTHER_COMPILER,
-    &MAY_NOT_FIT,
     &PASS_NOT_WITHDRAWN,
     &MAKES_NOTHING,
 ];

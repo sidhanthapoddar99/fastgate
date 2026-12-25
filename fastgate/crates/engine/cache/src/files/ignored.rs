@@ -63,7 +63,7 @@ pub struct Wanted {
     /// Ignored files and folders that a rewrite names. They count also where an excluded
     /// name lies on the way.
     pub also: Vec<Pattern>,
-    /// What the target or one of its steps says it reads. A pattern reaches into no folder of a
+    /// What the target says it reads. A pattern reaches into no folder of a
     /// known kind that it does not spell out, and neither into one that `.fastignore` names.
     pub reads: Vec<Pattern>,
     /// The listed files among them that the config does not name for the target itself, relative to
@@ -75,7 +75,7 @@ pub struct Wanted {
     pub through: Through,
     /// Folders that count whole wherever they lie, relative to the checkout's top.
     pub whole: Vec<PathBuf>,
-    /// What the steps before the target write. Their inputs stand for it, so it does not count.
+    /// What the target's build makes. Its inputs stand for it, so it does not count.
     pub made: Vec<Pattern>,
     /// The absolute folders that the target's tools write, which may not exist yet. They do not
     /// count.
@@ -119,18 +119,14 @@ pub enum Where {
 }
 
 pub struct Ignored {
-    pub(super) installed: Digests,
-    // Directories visited by this look, including those with no retained file.
-    pub(super) visited: Vec<String>,
+    installed: Digests,
     files: Digests,
     /// The revision of everything above, which also shows a change that was undone.
-    pub(super) revisions: Digests,
+    revisions: Digests,
     /// Directory revisions for declared reads, compared only within a run.
-    pub(super) read_parents: Digests,
+    read_parents: Digests,
     /// Only the final look classifies new entries. Handed-off starts never publish outputs.
     reads: Option<(PathBuf, crate::globs::GlobScope)>,
-    /// The files that a command names. A handed-off start does not know them.
-    scripts: Option<BTreeSet<PathBuf>>,
     /// The ignored folders that were looked into.
     folders: Vec<String>,
     /// Those that count by what was installed there.
@@ -189,12 +185,10 @@ impl Ignored {
     pub(crate) fn from_handoff(handoff: IgnoredHandoff) -> Self {
         Self {
             installed: handoff.installed,
-            visited: Vec::new(),
             files: handoff.files,
             revisions: handoff.revisions,
             read_parents: handoff.read_parents,
             reads: None,
-            scripts: None,
             folders: handoff.folders,
             packages: handoff.packages,
             homes: handoff.homes,
@@ -323,55 +317,19 @@ impl Ignored {
         &self.files
     }
 
-    /// The digest of what only one of this look and `known` counts, or both count with another
-    /// content.
-    pub fn beyond(&self, known: &Self) -> [u8; 32] {
-        let mut hash = Sha256::new();
-        for (one, other) in [
-            (&self.installed, &known.installed),
-            (&known.installed, &self.installed),
-            (&self.files, &known.files),
-            (&known.files, &self.files),
-        ] {
-            let own = one
-                .iter()
-                .filter(|(path, held)| other.get(*path) != Some(held));
-            hash.update(digest(own));
-        }
-        hash.finalize().into()
-    }
-
     /// The digest of the build output, the loose files and the folders that can be empty.
     pub fn files(&self) -> [u8; 32] {
         digest(&self.files)
     }
 
     /// The digest of every counted file's revision. It never holds in another checkout. The
-    /// folders of declared reads are not in it: two looks compare it after the steps ended or
-    /// across processes, when these file rows already hold every file a read reaches, while a
+    /// folders of declared reads are not in it: two looks compare it across processes, where these
+    /// file rows already hold every file a read reaches, while a
     /// folder's stamp moves with any new name in it, such as a build folder a tool makes beside a
     /// manifest, and the set of folders with an empty one below a `**` read. A look that brackets
-    /// a command compares the folders' stamps with [`Self::moved_read_parents`], and the steps' own
-    /// proof keeps them too.
+    /// a command compares the folders' stamps with [`Self::moved_read_parents`].
     pub fn revisions(&self) -> [u8; 32] {
         digest(&self.revisions)
-    }
-
-    /// Feeds everything that the key holds of the ignored files, and their revisions, into `hash`,
-    /// but not the paths that `leaves_out` accepts.
-    pub(crate) fn feed_beside(&self, hash: &mut Sha256, leaves_out: &dyn Fn(&Path) -> bool) {
-        for rows in [&self.installed, &self.files, &self.revisions] {
-            // A folder that counts by its name ends in `/`.
-            let left = |path: &str| leaves_out(Path::new(path.trim_end_matches('/')));
-            hash.update(digest(rows.iter().filter(|(path, _)| !left(path))));
-        }
-    }
-
-    /// The digest of what the ignored files hold, whoever wrote them again, but not of the paths that
-    /// `leaves_out` accepts.
-    pub(crate) fn content_beside(&self, leaves_out: &dyn Fn(&Path) -> bool) -> [u8; 32] {
-        let rows = self.installed.iter().chain(&self.files);
-        digest(rows.filter(|(path, _)| !leaves_out(Path::new(path.trim_end_matches('/')))))
     }
 
     /// The digest of the stamp of every folder of a declared read, or `None` with no such folder.
@@ -497,7 +455,7 @@ fn collect(
         cover,
     };
     drop(_timer);
-    let (mut read, cover) = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
+    let mut read = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
     for (name, chain) in chains {
         chain.bind(&name, &mut read)?;
     }
@@ -514,9 +472,7 @@ fn collect(
     Ok(Ignored {
         read_parents,
         reads: Some(globs.into_reads()),
-        scripts: Some(wanted.scripts.iter().cloned().collect()),
         installed: packages.content,
-        visited: cover.listed,
         files: read.files,
         revisions,
         folders: looked,

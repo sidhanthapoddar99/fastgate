@@ -4,9 +4,6 @@
 mod resolve;
 mod session;
 mod status;
-mod target;
-
-pub(crate) use target::Databases;
 
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use clap::ArgMatches;
@@ -49,9 +46,9 @@ pub(crate) fn known_databases(home: &Home, loaded: &Loaded) -> Vec<insights::Dat
             Some((name, (image, fastgate_db::server::version(&db, image)?)))
         })
         .collect();
-    let runs = loaded.config.runs.iter();
-    runs.filter_map(|(target, run)| {
-        let (image, version) = known.get(run.database.as_ref()?)?;
+    let targets = loaded.project.target.iter();
+    targets.filter_map(|(target, def)| {
+        let (image, version) = known.get(&def.value.database.as_ref()?.value)?;
         Some(insights::Database {
             target: target.clone(),
             image: (*image).clone(),
@@ -59,23 +56,6 @@ pub(crate) fn known_databases(home: &Home, loaded: &Loaded) -> Vec<insights::Dat
         })
     })
     .collect()
-}
-
-pub(super) fn shard(loaded: &Loaded) -> fastgate_diag::Result<u64> {
-    fastgate_db::Database::shard_memory(&loaded.global_db().memory)
-}
-
-/// The starter still holds the queue grant even if the worker died.
-pub(super) fn finish_workers(lease: &fastgate_queue::Lease) -> Result<(), Failure> {
-    let home = Home::open(&fastgate_store::locate()?)?;
-    let db = home.path(Area::Db);
-    if lease.external_memory() != 0 {
-        fastgate_db::gc::finish_workers(&db, lease, maintain_borrower)?;
-    }
-    match fastgate_db::gc::finish_sessions(&db, lease, maintain_borrower) {
-        failures if failures.is_empty() => Ok(()),
-        failures => Err(failures.into()),
-    }
 }
 
 #[cfg(test)]

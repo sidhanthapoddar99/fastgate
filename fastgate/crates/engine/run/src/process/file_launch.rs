@@ -1,7 +1,6 @@
 //! The target's common log and the retirement check shared by its file launches.
 
-use super::{Launcher, redact::Redactor, scope};
-use crate::database::Copy;
+use super::{Copy, Launcher, redact::Redactor, scope};
 use crate::machine::Share;
 use crate::running::Running;
 use fastgate_base::fs::claimed::{Claimed as Folder, Passing};
@@ -299,7 +298,7 @@ pub struct NativeCase<'a> {
     pub extra_env: &'a [(String, String)],
     /// Some of `extra_env` are for this case alone, such as the address of its own server.
     pub own_values: bool,
-    /// The database copy the case runs on: it gets the copy's variables and none of the target's
+    /// The service copy the case runs on: it gets the copy's variables and none of the target's
     /// others that lead to a database.
     pub copy: Option<&'a Copy>,
     pub cap: std::time::Duration,

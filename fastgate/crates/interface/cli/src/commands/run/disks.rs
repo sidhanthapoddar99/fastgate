@@ -38,7 +38,6 @@ fn add_selection(
     {
         add_run(loaded, run, paths)?;
         add_recipes(loaded, name, paths);
-        add_steps(loaded, &run.needs, paths);
         if let RunKind::Parts(parts) = &run.kind {
             add_selection(loaded, parts, paths)?;
         }
@@ -53,13 +52,7 @@ pub(super) fn job(loaded: &Loaded, job: &TargetJob) -> Result<Vec<PathBuf>, Fail
         Diagnostic::error(&code::CANNOT_START, format!("unknown job target `{name}`"))
     })?;
     add_run(loaded, run, &mut paths)?;
-    add_steps(loaded, &run.needs, &mut paths);
     add_recipes(loaded, name, &mut paths);
-    if job.part.is_some()
-        && let Some(parent) = loaded.config.runs.get(&job.target)
-    {
-        add_steps(loaded, &parent.needs, &mut paths);
-    }
     Ok(paths)
 }
 
@@ -87,22 +80,5 @@ fn add_recipes(loaded: &Loaded, target: &str, paths: &mut Vec<PathBuf>) {
     for name in recipes.needed([target]) {
         let writes = taken(&recipes.blocks[name].writes);
         paths.extend(writes.map(|output| loaded.root.join(&output.glob)));
-    }
-}
-
-fn add_steps(loaded: &Loaded, names: &[String], paths: &mut Vec<PathBuf>) {
-    for step in names
-        .iter()
-        .filter_map(|name| loaded.config.steps.get(name))
-    {
-        paths.extend(
-            step.outputs
-                .iter()
-                .map(|output| loaded.root.join(&output.glob)),
-        );
-        paths.extend(fastgate_lang_rust::builds::output_env(
-            &loaded.root,
-            |key| step.env.get(key).map(std::ffi::OsString::from),
-        ));
     }
 }

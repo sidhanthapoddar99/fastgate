@@ -79,13 +79,6 @@ impl Session {
         Ok(session)
     }
 
-    pub fn resource_folder(
-        &self,
-        run: &crate::scratch::Scratch,
-    ) -> std::io::Result<tempfile::TempDir> {
-        run.producer()
-    }
-
     /// The session's private folder, when it is in memory, which nothing shows here.
     pub fn memory(&self) -> Option<&Path> {
         None

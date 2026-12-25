@@ -15,12 +15,12 @@ mod named;
 mod opens;
 mod owners;
 mod pool;
-pub(crate) mod preparation;
 mod project;
 mod scan;
 mod seen;
 mod stamp;
 mod store;
+mod untracked;
 
 pub use changes::Changed;
 pub use git::HEAD_LOG;

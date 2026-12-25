@@ -1,0 +1,181 @@
+//! The launches of a run: its cases, their lists and what runs beside them, each on one slot.
+
+use super::{Answer, Busy, Lack, More, Next, Room, Table};
+use std::cmp::Reverse;
+
+/// A whole core, in the unit of [`Busy`].
+const CORE: u32 = 100;
+
+/// The guests that a run has at most, for so many of its slots. When the suites beside them wake and
+/// use every core, on that share of the cores a second process waits. From a half on, the machine
+/// counts as over-full, and a test over its time limit is then no failure. Guests alone stay below.
+const GUESTS: (u32, u32) = (3, 8);
+
+impl Table {
+    pub(super) fn case(
+        &mut self,
+        member: &str,
+        (place, next): (u32, Next),
+        (each, job): (u64, Option<u64>),
+    ) -> Result<Answer, String> {
+        if self.allowance.charge(each) > self.allowance.memory {
+            let each = each >> 20;
+            return Err(format!(
+                "the run's memory cannot fund a launch of {each} MiB"
+            ));
+        }
+        // Whoever gets a slot holds back nobody.
+        self.waits_no_more(member, place);
+        if next != Next::Listing && self.held.contains(member) {
+            return Ok(Answer::Wait(Lack::Threads));
+        }
+        let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
+        let mut now = self.free(true);
+        now.bytes = self.allowance.memory.saturating_add(self.lent);
+        now.bytes = now.bytes.saturating_sub(self.held(true).bytes);
+        let beyond = now.slots == 0 && job.is_none() && self.may_go_beyond(next);
+        now.slots += u32::from(beyond);
+        // A process counts for less than it takes only so that no thread of the run stays idle, and
+        // a case beyond the threads has none.
+        let charge = |each| match beyond {
+            true => each,
+            false => self.allowance.charge(each),
+        };
+        let bytes = charge(each);
+        let turn = self.turn_of(member, place, next);
+        let first = !self.waiting.iter().any(|(place, (member, next, each))| {
+            let earlier = self.turn_of(member, *place, *next) > turn;
+            earlier && fits(now, charge(*each)) && !(beyond && self.sits_out(*next))
+        });
+        if self.keeper().is_some() || !first || !fits(now, bytes) {
+            self.waiting.insert(place, (member.to_owned(), next, each));
+            return Ok(Answer::Wait(match now.slots {
+                0 => Lack::Threads,
+                _ => Lack::Memory,
+            }));
+        }
+        let job = job.map(|each| self.allowance.charge(each));
+        let job = job.filter(|bytes| fits(now, *bytes));
+        let bytes = job.unwrap_or(bytes);
+        let again = failed(next).into();
+        let held = self.cases.entry(member.to_owned()).or_default();
+        held.slots += 1;
+        held.bytes += bytes;
+        held.again += again;
+        self.beyond += u32::from(beyond);
+        Ok(Answer::Granted(Room {
+            slots: 1,
+            bytes,
+            jobs: job.is_some().into(),
+            again,
+            guest: beyond && !self.only_cases(),
+        }))
+    }
+
+    /// Whether the launch `next` may start although every slot is held. While the run has more cases
+    /// than threads because it lost some, it has to give those back first.
+    fn may_go_beyond(&self, next: Next) -> bool {
+        let held = self.held(true);
+        let more = self.more.is_some_and(|more| held.slots < more.slots);
+        let own = held.slots == self.slots.saturating_add(self.beyond);
+        more && own && self.has_room_beyond() && held.again == 0 && !failed(next)
+    }
+
+    /// Whether one more case may run beyond the slots: beside other work than cases only a few.
+    fn has_room_beyond(&self) -> bool {
+        let (some, of) = GUESTS;
+        self.only_cases() || self.beyond < self.slots.saturating_mul(some) / of
+    }
+
+    /// Whether the waiting `next` keeps no guest back: it needs a slot of its own, and the end of no
+    /// case can give it one, because other work holds them all.
+    fn sits_out(&self, next: Next) -> bool {
+        failed(next) && self.free(false).slots == 0
+    }
+
+    /// Whether nothing but cases holds a slot.
+    fn only_cases(&self) -> bool {
+        self.held(false).slots == 0
+    }
+
+    /// Lets one more case than runs now start until `until`, when a case waits although a whole core
+    /// was idle. Both the run and the machine must have left one: the run of its own threads, and the
+    /// machine of those that all runs share, which are fewer than a run that is alone can borrow.
+    /// Otherwise, and when a look measured nothing, no more start beyond the slots, and those that
+    /// did run on. Answers whether the cores are idle.
+    pub(super) fn looked(&mut self, busy: Option<Busy>, until: u64) -> bool {
+        let one_of =
+            |threads: u32, busy: u32| busy.saturating_add(CORE) <= threads.saturating_mul(CORE);
+        let idle = busy.is_some_and(|busy| {
+            let shared = busy.usual.max(self.slots);
+            one_of(self.slots, busy.run) && one_of(shared, busy.machine)
+        });
+        let held = self.held(true).slots;
+        let waits = held >= self.slots && !self.waiting.is_empty() && self.has_room_beyond();
+        self.more = (idle && waits).then_some(More {
+            slots: held + 1,
+            until,
+        });
+        idle
+    }
+
+    /// The loan that the run's work could use, as the answer's bytes: what it holds beyond the run's
+    /// own memory, and on `idle` cores what the next case lacks that waits for nothing else.
+    pub(super) fn borrows(&self, idle: bool) -> Answer {
+        let held = self.held(true);
+        let first = |(place, (member, next, _)): &(&u32, &(String, Next, u64))| {
+            self.turn_of(member, **place, *next)
+        };
+        let starts = idle && self.keeper().is_none();
+        let could = |(_, (_, next, _)): &(&u32, &(String, Next, u64))| !self.sits_out(*next);
+        let waits = self.waiting.iter().filter(|waits| starts && could(waits));
+        let waits = waits.max_by_key(first);
+        let next = waits.map_or(0, |(_, (_, next, each))| match held.slots < self.slots {
+            true => self.allowance.charge(*each),
+            false if self.may_go_beyond(*next) => *each,
+            false => 0,
+        });
+        let bytes = held.bytes.saturating_add(next);
+        Answer::Granted(Room {
+            bytes: bytes.saturating_sub(self.allowance.memory),
+            ..Room::default()
+        })
+    }
+
+    /// Where a target stands among those that wait for a slot. The greatest is first.
+    fn turn_of(&self, member: &str, place: u32, next: Next) -> impl Ord + use<> {
+        let runs = self.cases.get(member).map_or(0, |room| room.slots);
+        (next, Reverse(runs), Reverse(place))
+    }
+
+    pub(super) fn case_ended(&mut self, member: &str, room: Room) -> Result<(), String> {
+        let fault = || format!("{} bytes came back that nothing held", room.bytes);
+        let held = self.cases.get_mut(member).ok_or_else(fault)?;
+        held.bytes = held.bytes.checked_sub(room.bytes).ok_or_else(fault)?;
+        held.again = held.again.checked_sub(room.again).ok_or_else(fault)?;
+        held.slots -= 1;
+        if held.slots == 0 {
+            let left = self.cases.remove(member).map_or(0, |room| room.bytes);
+            if left > 0 {
+                return Err(format!("{left} bytes of ended launches did not come back"));
+            }
+        }
+        self.within();
+        Ok(())
+    }
+
+    pub(super) fn waits_no_more(&mut self, member: &str, place: u32) {
+        if self
+            .waiting
+            .get(&place)
+            .is_some_and(|(who, ..)| who == member)
+        {
+            self.waiting.remove(&place);
+        }
+    }
+}
+
+/// Whether `next` is a case that failed the last time, so this run repeats it.
+fn failed(next: Next) -> bool {
+    matches!(next, Next::Case { failed: true, .. })
+}

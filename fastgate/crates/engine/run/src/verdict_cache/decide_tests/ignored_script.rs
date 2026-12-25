@@ -7,21 +7,18 @@ use super::*;
 fn checkout(target: &str) -> Checkout {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("repo");
-    for folder in ["app", "build/made", "build/suite"] {
+    for folder in ["app", "build/suite"] {
         fs::create_dir_all(root.join(folder)).unwrap();
     }
     let config = format!(
         "[boundary.app]\npaths = ['app/**', 'fastgate.toml', '.gitignore']\n\
-         [target.t]\nboundary = 'app'\nrunner = 'command'\n{target}\n\
-         [step.make]\ncommand = ['sh', 'app/make.sh']\ninputs = ['app/make.sh']\n\
-         outputs = ['build/made']\n"
+         [target.t]\nboundary = 'app'\nrunner = 'command'\n{target}\n"
     );
     fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
         .unwrap();
     for (path, text) in [
         (".gitignore", "/build/\n"),
-        ("app/make.sh", "exit 0\n"),
-        ("build/made/t.sh", "exit 0\n"),
+        ("app/keep.sh", "exit 0\n"),
         ("build/suite/t.sh", "exit 0\n"),
         ("build/suite/other.sh", "exit 0\n"),
     ] {
@@ -61,16 +58,8 @@ fn a_script_the_command_names_in_an_ignored_folder_counts() {
         "command = ['sh', 'build/suite/t.sh']",
         "command = ['sh', 't.sh']\ncwd = 'build/suite'",
         "command = ['env', 'A=1', 'sh', './build/suite/t.sh']",
-        "command = ['sh', 'build/suite/t.sh']\nneeds = ['make']",
     ] {
         assert!(!reuses_after(target, "build/suite/t.sh"), "{target}");
         assert!(reuses_after(target, "build/suite/other.sh"), "{target}");
     }
-}
-
-#[test]
-fn a_script_that_a_step_makes_is_known_by_what_the_step_reads() {
-    let target = "command = ['sh', 'build/made/t.sh']\nneeds = ['make']";
-    assert!(reuses_after(target, "build/made/t.sh"));
-    assert!(!reuses_after(target, "app/make.sh"));
 }

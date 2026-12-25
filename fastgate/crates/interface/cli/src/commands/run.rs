@@ -8,7 +8,7 @@ use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
-use crate::frame::worker::{JobEvidence, LeafEvidence, LeafWork, Start, Task};
+use crate::frame::worker::{LeafEvidence, LeafWork, Start};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
@@ -16,7 +16,7 @@ use fastgate_base::env::{GUARD_ENV, PYTEST_PRELOAD_ENV};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::Guard;
-use fastgate_run::contract::Filter;
+use fastgate_run::contract::{Filter, Slots};
 use fastgate_run::recipes::{Blocks, Moment};
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
@@ -37,6 +37,7 @@ pub(super) use machine::forecast::{Raise, Stopped, used_all};
 pub(crate) use reuse::Stands;
 mod checkout;
 pub(crate) mod session_environment;
+mod slots;
 use fastgate_run::session::{self, Report, Request};
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -493,21 +494,6 @@ pub(super) fn stale_shared_warning(
     Diagnostic::warning(&code::SHARED_BUILD_CHANGED, cause)
 }
 
-fn worker_evidence(
-    outcome: Outcome,
-    assigned: Option<(&crate::frame::TargetJob, &Task)>,
-    report: &Report,
-    found: Found,
-) -> Outcome {
-    match assigned {
-        Some((_, Task::Steps(_))) => {
-            outcome.job_evidence(report.prepared.clone().map(JobEvidence::Steps))
-        }
-        Some((job, Task::Leaf(_))) => leaf_evidence(outcome, job.part.as_deref(), report, found),
-        None => outcome,
-    }
-}
-
 /// The pass that a leaf's worker leaves to its coordinator, and the shared build it found stale.
 type Found = (
     Option<fastgate_run::verdict_cache::DeferredPass>,
@@ -529,9 +515,7 @@ fn leaf_evidence(
         [session::PartReport::Result { reason, .. }] => *reason,
         _ => None,
     };
-    let mut reused = target.reused_leaves(&[]);
-    outcome.job_evidence(Some(JobEvidence::Leaf(LeafEvidence {
-        after_steps: reused.find_map(|(.., pass)| pass.after_steps.clone()),
+    outcome.job_evidence(LeafEvidence {
         reason,
         deferred,
         filter_missed: target.filter_missed,
@@ -539,7 +523,7 @@ fn leaf_evidence(
         cases: part.map_or_else(Vec::new, |_| record::case_rows(report)),
         listed: part.map_or_else(Vec::new, |_| crate::runview::listed::of(report)),
         stale_shared_build,
-    })))
+    })
 }
 
 fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {
@@ -574,18 +558,27 @@ struct Started<'a> {
     scratch: &'a fastgate_exec::scratch::Scratch,
     machine: &'a machine::Reserved,
     job: Option<&'a crate::frame::TargetJob>,
-    /// What the worker of `job` runs.
-    task: Option<&'a Task>,
-    databases: Option<&'a crate::frame::worker::DatabaseWork>,
+    /// What this process was handed for its leaf, when it is the worker of one.
+    leaf: Option<&'a LeafWork>,
     args: &'a ArgMatches,
     /// Whether the run reuses nothing.
     fresh: bool,
 }
 
 impl Started<'_> {
-    /// What this process was handed for its leaf, when it is the worker of one.
-    fn leaf(&self) -> Option<&LeafWork> {
-        self.task.and_then(Task::leaf)
+    /// The threads that the coordinator took for the leaf of this worker. Those of a Rust target are
+    /// not among them, because each of its cases takes its own.
+    fn slots(&self) -> Option<slots::Held<'_>> {
+        let job = self.job?;
+        self.leaf.filter(|leaf| leaf.build.is_none())?;
+        let run = self.work.loaded.config.runs.get(job.leaf())?;
+        let place = fastgate_queue::run_table::Place {
+            run: self.invocation_folder,
+            memory: self.scratch.memory(),
+        };
+        let own = (job.run.as_str(), job.threads);
+        let each = crate::languages::case_bytes(run);
+        Some(slots::Held::new(own, (place, job.allowance), each))
     }
 
     /// The notes of the whole run that this process works for.
@@ -629,16 +622,15 @@ fn targets(
         allowance,
     };
     let funding = match run.job {
-        Some(job) => run.leaf().and_then(|leaf| leaf.funding(job)),
+        Some(job) => run.leaf.and_then(|leaf| leaf.funding(job)),
         None => Some(alone()),
     };
     let running = crate::languages::Running {
-        shared: run.leaf().and_then(|leaf| leaf.shared.as_ref()),
+        shared: run.leaf.and_then(|leaf| leaf.shared.as_ref()),
         fresh: run.fresh,
         only_go_source: work.picked.only_go_source,
         funding,
         lease: run.machine.lease(),
-        databases: run.databases,
         teller: run.machine.teller(),
     };
     let project = (work.loaded, run.home, work.project);
@@ -654,9 +646,6 @@ fn run_targets(
     diags: &mut Vec<Diagnostic>,
     languages: &fastgate_run::language::Languages<'_>,
 ) -> Result<TargetResults, Failure> {
-    if let Some(Task::Steps(steps)) = run.task {
-        return shared_steps(run, guard, (progress, diags), (languages, steps));
-    }
     let work = &run.work;
     // The coordinator of a leaf's worker made them for the whole run.
     let made = match run.job {
@@ -683,7 +672,7 @@ fn run_targets(
     let progress = std::cell::RefCell::new(progress);
     let close = || progress.borrow_mut().case_failed();
 
-    let leaf = run.leaf();
+    let leaf = run.leaf;
     let file_cases = per_file::for_run(work.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
@@ -697,6 +686,7 @@ fn run_targets(
     let blocks = Blocks::open(work.loaded, store, languages);
     let looked = Moment::default();
     let targets = config.graph.in_turn(&picked.targets);
+    let slots = run.slots();
     let req = Request {
         config,
         targets: &targets,
@@ -704,10 +694,10 @@ fn run_targets(
         scoped: &keyed.scoped,
         priorities: &priorities,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
-        prepared: leaf.and_then(|leaf| leaf.prepared.as_ref()),
         shares_passes: leaf.is_some_and(|leaf| leaf.shares_passes),
         fail_fast: work.fail_fast,
         close_on_failure: leaf.map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
+        slots: slots.as_ref().map(|slots| slots as &dyn Slots),
         hears: &hears,
         recipes: blocks.as_ref().map(|blocks| (blocks, &looked)),
         ..run.request(guard, languages, &builds, &mark)
@@ -727,14 +717,10 @@ fn run_targets(
         && let (Some(job), Some(leaf)) = (run.job, leaf)
     {
         verdicts.part_of(job.coordinator.run.as_str());
-        if let Some(part) = &job.part {
-            verdicts.check_part_owners(part, &job.selection);
-        }
         if leaf.sample {
             verdicts.sample_every_match();
         }
-        let told = (job.leaf(), leaf.prepared.is_some());
-        Start::tell(leaf.start.as_ref(), told, verdicts);
+        Start::tell(leaf.start.as_ref(), job.leaf(), verdicts);
         verdicts.waited_before(&leaf.waited);
         if let Some(metadata) = leaf.shared_metadata.as_ref().and_then(load_shared_metadata) {
             verdicts.with_shared_metadata(metadata);
@@ -795,7 +781,7 @@ fn run_targets(
             )
         };
         let found = (&mut report, &mut finished.notes);
-        machine::again::check(config, found, work.waited_with_answers(), look);
+        machine::again::check(found, work.waited_with_answers(), look);
     }
 
     let timing = if req.part.is_some() || keys.is_none() {
@@ -881,39 +867,18 @@ impl Started<'_> {
             machine: self.machine,
             case_key: &|_| None,
             scratch: self.scratch,
-            prepared: None,
             build_cache,
             shares_passes: false,
             queue_job: self.job.is_some(),
             guard,
             fail_fast: false,
             close_on_failure: None,
+            slots: None,
             hears: &|_| {},
             recipes: None,
             mark,
         }
     }
-}
-
-/// Runs the shared steps `steps` in this worker, for every leaf of its run that needs them. Its
-/// leaf only names the selection it verified, so no target runs, and no history row is kept.
-fn shared_steps(
-    run: &Started<'_>,
-    guard: Guard,
-    (progress, diags): (&mut Progress, &mut Vec<Diagnostic>),
-    (languages, steps): (
-        &fastgate_run::language::Languages<'_>,
-        &crate::frame::worker::SharedSteps,
-    ),
-) -> Result<TargetResults, Failure> {
-    let keyed = run.keyed(languages);
-    let mark = |names: &[&str], mark| keyed.mark(run, names, mark);
-    let builds = run.machine.build_cache();
-    let req = run.request(guard, languages, &builds, &mark);
-    let kept = (steps.staging.clone(), steps.fresh);
-    let report = session::prepare(&req, &steps.recipe, kept, &mut |e| progress.event(e))?;
-    diags.extend(keyed.said());
-    Ok((report, None, Default::default()))
 }
 
 /// The history row of `report`, a run with ID `id` that started at `started` on `commit`.
@@ -975,9 +940,9 @@ fn filter_of(m: &ArgMatches) -> Option<Filter> {
     })
 }
 
-/// Why no pass of the run may be stored, if one of its targets or steps says a process was killed
+/// Why no pass of the run may be stored, if one of its targets or recipes says a process was killed
 /// for memory: a test can pass with a killed child, and the kill a worker of the run saw is in its
-/// target's faults, or its step's reason, even after the unit it saw it in is gone.
+/// target's faults, or its recipe's reason, even after the unit it saw it in is gone.
 fn no_memory_kill(report: &session::Report) -> Result<(), String> {
     let targets = report.targets.iter().flat_map(|target| {
         target
@@ -1029,7 +994,7 @@ fn report_directory(
     home: &Home,
     project: &ProjectId,
     run_id: &str,
-    worker: Option<(&crate::frame::TargetJob, &Task)>,
+    worker: Option<&crate::frame::TargetJob>,
 ) -> Result<(Folder, Option<Folder>), Failure> {
     if let Some(worker) = worker {
         let (runs, _) = home.project_dir(Area::Logs, project)?;
@@ -1042,19 +1007,15 @@ fn report_directory(
 fn worker_log_folder(
     runs: &std::path::Path,
     run_id: &str,
-    (worker, task): (&crate::frame::TargetJob, &Task),
+    worker: &crate::frame::TargetJob,
 ) -> Result<(Folder, Option<Folder>), String> {
-    use crate::frame::LogDirectory;
-    let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = worker.logs;
+    let crate::frame::LogDirectory(identity) = worker.logs;
     let root = Folder::reopen_claim(&runs.join(worker.coordinator.run.as_str()), identity)?;
-    let child = match (worker.logs, &worker.part) {
-        // The shared steps log beside the coordinator's own, where a leaf they block points.
-        _ if task.leaf().is_none() => return Ok((root, None)),
-        (LogDirectory::GraphJob(_), _) => format!("job-{run_id}"),
-        (_, Some(part)) => format!("part-{run_id}-{part}"),
-        (_, None) => return Ok((root, None)),
+    let Some(part) = &worker.part else {
+        return Ok((root, None));
     };
-    root.claim_child(&child).map(|child| (child, Some(root)))
+    let child = root.claim_child(&format!("part-{run_id}-{part}"))?;
+    Ok((child, Some(root)))
 }
 
 /// A run ID no other run takes: the start time in milliseconds and this process's ID. Nothing reads
@@ -1169,50 +1130,40 @@ mod run_dir_tests {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod disk_paths_tests {
     use super::*;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
 
     #[test]
-    fn a_required_step_adds_its_own_output_destination() {
+    fn a_recipe_behind_a_check_adds_what_it_writes() {
         let checkout = tempfile::tempdir().expect("project");
-        let volume = tempfile::tempdir_in("/dev/shm").expect("step output");
-        let declared = volume.path().join("declared-output");
-        let path = checkout.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(
-            &path,
-            format!(
-                r#"
-[step.prep]
-command = ["true"]
-env = {{ CARGO_BUILD_BUILD_DIR = {:?} }}
-outputs = [{:?}]
-
-[external.output]
-root = {:?}
-targets = ["main"]
-
-[boundary.fixture]
-paths = ['**']
-[target.main]
-boundary = 'fixture'
-runner = "command"
-command = ["true"]
-needs = ["prep"]
-"#,
-                volume.path(),
-                declared,
-                volume.path()
+        let config = checkout.path().join(".fastgate");
+        for (path, text) in [
+            ("fastgate.yaml", ""),
+            (
+                "recipes/seed.yaml",
+                "run: ['true']\nreads: []\nwrites: [seeds/first]\n",
             ),
-        )
-        .expect("project input");
-        let opts = fastgate_workspace::config::LoadOptions::files_only(
-            fastgate_workspace::config::Find::File(path),
-        );
-        let project = fastgate_workspace::config::load(&opts).expect("project loaded");
-        let output = disks::selection(&project, &["main".into()]).expect("disk paths");
-        assert!(output.contains(&volume.path().to_path_buf()));
-        assert!(output.contains(&declared));
-        assert!(output.contains(&project.root));
+            (
+                "recipes/prep.yaml",
+                "run: ['true']\nreads: []\nwrites: [made/output]\nrecipes: [seed]\n",
+            ),
+            (
+                "boundaries/app.yaml",
+                "paths: ['**']\ncustom:\n  main: { type: test, reads: [], run: ['true'], \
+                 recipes: [prep] }\n",
+            ),
+        ] {
+            let path = config.join(path);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+            std::fs::write(path, text).expect("project input");
+        }
+        let file = Find::File(config.join("fastgate.yaml"));
+        let project = load(&LoadOptions::files_only(file)).expect("project loaded");
+        let output = disks::selection(&project, &["app.main".into()]).expect("disk paths");
+        for path in ["seeds/first", "made/output", ""] {
+            assert!(output.contains(&project.root.join(path)), "{path}");
+        }
     }
 }

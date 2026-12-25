@@ -7,6 +7,7 @@ use super::{
     queue_fault, request, serial_width, supervised, with_handoff_waits,
 };
 use crate::commands::cache::daily::make_room;
+use crate::commands::resources::funding;
 use crate::commands::run::{Stands, disks};
 use fastgate_lang_rust::builds::lane::Held;
 use fastgate_queue::{Finished, history::WorkloadHistory, launch::Interrupt};
@@ -20,7 +21,6 @@ struct Starter<'a> {
     home: &'a Home,
     queue: &'a Queue,
     work: &'a Work<'a>,
-    runner: u64,
 }
 
 pub(super) type BuildLane = Option<Result<Held, String>>;
@@ -40,10 +40,9 @@ pub(super) fn run(
     work: &Work<'_>,
     mut warnings: Vec<Diagnostic>,
 ) -> Result<Outcome, Failure> {
-    let graph = launch_graph(work, &mut warnings)?;
+    let graph = launch_graph(work, &mut warnings);
     let queue = scoped_queue(ctx, queue, work, graph.is_some(), &mut warnings)?;
-    let mut starter = Starter {
-        runner: 0,
+    let starter = Starter {
         ctx,
         home,
         work,
@@ -90,7 +89,7 @@ fn scoped_queue(
 
 impl Starter<'_> {
     fn size(
-        &mut self,
+        &self,
         graph: Option<Graph<RunId>>,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<(Request, Role, Option<WorkloadHistory>), Failure> {
@@ -108,12 +107,10 @@ impl Starter<'_> {
         if let Some(why) = why {
             self.ctx.admission.asks_memory_because(&request.run, why);
         }
-        self.runner = crate::commands::db::workers::require_room(
+        funding::require_room(
             work.loaded,
             &work.picked.targets,
             work.filter,
-            false,
-            history.as_ref(),
             &mut request,
             queue,
         )?;
@@ -236,16 +233,14 @@ impl Starter<'_> {
         look::tell(ctx, work, &answered);
 
         let _setup = fastgate_base::trace::span("run_setup");
+        funding::reserve(
+            work.loaded,
+            &work.picked.targets,
+            work.filter,
+            &mut grant.lease,
+        )?;
         let plan = WorkerPlan::Run {
             targets: work.selection.to_vec(),
-            databases: crate::commands::db::workers::reserve(
-                work.loaded,
-                &work.picked.targets,
-                work.filter,
-                false,
-                self.runner,
-                &mut grant.lease,
-            )?,
             coordinator: None,
             borrows: false,
             lane: grant.lane.as_ref().map(|lane| {

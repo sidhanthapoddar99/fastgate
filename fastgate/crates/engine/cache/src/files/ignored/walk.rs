@@ -356,13 +356,13 @@ impl<'a> Walk<'a> {
 
     /// Whether the one answer says that `path` is an output that no read of the config lifts. A
     /// read that spells the folder out lifts a name or a tag, and one that names an
-    /// excluded folder lifts that. Nothing lifts what a step writes.
+    /// excluded folder lifts that. Nothing lifts what a build writes.
     pub(super) fn output(&self, path: &str) -> bool {
         self.proof(path, true).is_some()
     }
 
-    /// Whether `proof` says that `path` is an output. What a step makes stays out of the key, and
-    /// the watch sees whether a test reads it. A folder of which a step makes everything stands for
+    /// Whether `proof` says that `path` is an output. What a build makes stays out of the key, and
+    /// the watch sees whether a test reads it. A folder of which it makes everything stands for
     /// all that lies in it, because there may be very many. A host that has no watch asks of each
     /// name whether a glob matches it, so it gets them all.
     pub(super) fn left_to_watch(&mut self, path: &str, proof: Option<Proof>) -> bool {

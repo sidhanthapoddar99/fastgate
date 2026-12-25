@@ -70,15 +70,12 @@ pub(super) struct Reach {
     pub(super) programs: BTreeSet<String>,
     pub(super) declarations: BTreeSet<(String, String)>,
     pub(super) data_files: BTreeSet<PathBuf>,
-    /// The scripts that the words of each command name and that Git does not list, by the place
-    /// of the command, relative to the checkout's top. Nothing in them was followed.
-    pub(super) unlisted: BTreeSet<(usize, PathBuf)>,
+    /// The scripts that the words of a command name and that Git does not list, relative to the
+    /// checkout's top. Nothing in them was followed.
+    pub(super) unlisted: BTreeSet<PathBuf>,
     declared_paths: BTreeSet<PathBuf>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
-    /// The words and engines that each command reached, by its place among the commands, so a
-    /// check that asks a tool asks it only in the context of the commands that reach it.
-    by_command: BTreeMap<usize, (BTreeSet<String>, BTreeSet<&'static str>)>,
 }
 
 #[derive(Default)]
@@ -209,19 +206,12 @@ pub(super) fn reach<'a, 'e: 'a>(
     files: &'a dyn Checkout,
     allowed: Allowed,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
-    preparation: Option<&mut Option<Unkeyable>>,
 ) -> Result<Reach, Unkeyable> {
     let reader = walk(sources, files, allowed, commands);
-    if !reader.reasons.is_empty() {
-        let why = reader.explain();
-        // Shared steps still need the file proof of an always-fresh
-        // command. Return its veto before any pass lookup is possible.
-        let Some(refusal) = preparation else {
-            return Err(why);
-        };
-        refusal.get_or_insert(why);
+    match reader.reasons.is_empty() {
+        true => Ok(reader.found),
+        false => Err(reader.explain()),
     }
-    Ok(reader.found)
 }
 
 /// As [`reach`] for commands that run before a check. They make or start something, so one of them
@@ -322,7 +312,7 @@ impl Reader<'_> {
         }
         self.judge(&line);
         self.follow(&line);
-        self.found.saw(line.entry, line.words);
+        self.found.words.extend(line.words);
         true
     }
 
@@ -384,7 +374,7 @@ impl Reader<'_> {
                 return;
             }
             self.candidates(&line, &line.words, Origin::Arguments);
-            self.found.saw(line.entry, line.words.drain(..skip));
+            self.found.words.extend(line.words.drain(..skip));
             for word in &mut line.words {
                 if word.contains('$') {
                     *word = expand(word, self.envs[line.entry]);
@@ -542,34 +532,6 @@ impl Reader<'_> {
 }
 
 impl Reach {
-    /// The words and engines that the commands `of` picks reached, and nothing else. It keeps
-    /// them per command, so a second pick narrows the first.
-    pub(super) fn reached_by(&self, of: impl Fn(usize) -> bool) -> Self {
-        let mut reached = Self::default();
-        for (entry, (words, engines)) in self.by_command.iter().filter(|(entry, _)| of(**entry)) {
-            reached.saw(*entry, words.iter().cloned());
-            for engine in engines {
-                reached.starts(*entry, engine);
-            }
-        }
-        reached
-    }
-
-    /// Records that the command at `entry` reached `words`.
-    fn saw(&mut self, entry: usize, words: impl IntoIterator<Item = String>) {
-        let by_command = &mut self.by_command.entry(entry).or_default().0;
-        for word in words {
-            by_command.insert(word.clone());
-            self.words.insert(word);
-        }
-    }
-
-    /// Records that the command at `entry` starts the container engine `engine`.
-    fn starts(&mut self, entry: usize, engine: &'static str) {
-        self.by_command.entry(entry).or_default().1.insert(engine);
-        self.engines.insert(engine);
-    }
-
     pub(super) fn data_note(&self) -> String {
         self.declarations
             .iter()

@@ -5,11 +5,11 @@
 //! The kernel names no reader, so a file another program opened while the target ran shows up
 //! too. Only what existed when the target started and was opened while it ran is seen.
 
-use super::watch::{Moment, Plan, Watch, ordinary_routes};
+use super::watch::{Watch, ordinary_routes};
 use super::{Claims, Pending, Run};
 use crate::process::redact::Redactor;
 use crate::session::{Report, TargetReport};
-use crate::verdict_cache::{Finished, around};
+use crate::verdict_cache::Finished;
 use fastgate_base::ignored::build_state;
 use fastgate_cache::files::ignored::{cargo_left, cargo_sources};
 use fastgate_cache::{Unkeyable, declared::Listing, files::Files, outputs::Outputs};
@@ -100,24 +100,6 @@ impl Audit {
             }
         }
         found
-    }
-}
-
-/// What the audit of a target sees of its steps. Each has a watch of its own, because fastgate reads
-/// files too between them.
-#[derive(Default)]
-pub(in crate::verdict_cache) struct Steps {
-    plan: Option<Plan>,
-    now: Watch,
-    opened: BTreeSet<PathBuf>,
-    gaps: Vec<Gap>,
-}
-
-impl Steps {
-    /// Adds what they opened to what their target did.
-    fn join(&mut self, observed: &mut Observed) {
-        observed.changed.append(&mut self.opened);
-        observed.gaps.append(&mut self.gaps);
     }
 }
 
@@ -238,36 +220,6 @@ impl Run<'_> {
         pending.watch = Watch::plan_wide(&before.files, &before.outputs);
     }
 
-    /// From here on, each step runs for `target` alone. A pass rests on what they read as well.
-    pub(crate) fn audit_steps_of(&mut self, target: &str) {
-        if self.audit
-            && let Some(Watch::Planned(plan)) = self.watch_for(target)
-        {
-            let plan = plan.clone();
-            self.stepped.plan = Some(plan);
-        }
-    }
-
-    pub(crate) fn step_starts(&mut self) {
-        if let Some(plan) = &self.stepped.plan {
-            self.stepped.now = Watch::Planned(plan.clone());
-            self.stepped.now.advance(Moment::Start);
-        }
-    }
-
-    pub(crate) fn step_ends(&mut self) {
-        let Some(seen) = std::mem::take(&mut self.stepped.now).observed() else {
-            return;
-        };
-        self.stepped.opened.extend(seen.stable);
-        self.stepped.opened.extend(seen.changed);
-        // A step makes files, so a folder that changed is no gap. One that cannot be watched is a
-        // gap of the target's own watch too.
-        let gaps = seen.gaps.into_iter();
-        let gaps = gaps.filter(|gap| !matches!(gap, Gap::Folder { .. }));
-        self.stepped.gaps.extend(gaps);
-    }
-
     /// Plan after lookup so refusals before and during snapshotting share one wide watch
     /// per leaf. A refused leaf never needs a key or a tool query for the audit.
     pub(crate) fn plan_unkeyed(&mut self, mut leaves: Vec<&str>) {
@@ -333,10 +285,9 @@ impl Run<'_> {
             let (_, note) = self.decisions.get(name)?;
             return Some(Audit::unwatched(name, self.redactor().apply(&note.why)));
         };
-        let Some(mut observed) = std::mem::take(&mut pending.watch).observed() else {
+        let Some(observed) = std::mem::take(&mut pending.watch).observed() else {
             return Some(Audit::unwatched(name, "the target did not start"));
         };
-        self.stepped.join(&mut observed);
         let claims = match self.claims(target, &pending) {
             Ok(claims) => claims,
             Err(why) => {
@@ -352,10 +303,9 @@ impl Run<'_> {
 
     fn without_key(&mut self, target: &TargetReport, watch: Watch) -> Audit {
         let name = &target.name;
-        let Some(mut observed) = watch.observed() else {
+        let Some(observed) = watch.observed() else {
             return Audit::unwatched(name, "the target did not start");
         };
-        self.stepped.join(&mut observed);
         // Compiler evidence stands on its own. For everything else, retain
         // the open without inventing a missing input or a config suggestion.
         let compiled = super::compiled(&self.loaded.root, target).ok();
@@ -400,15 +350,10 @@ impl Run<'_> {
             &pending.before.outputs,
             std::mem::take(&mut observed.marked),
         );
-        // The steps make their outputs anew before each run, so nobody has to count one.
-        let config = &self.loaded.config;
-        let above = self.above.get(name).map_or(&[][..], Vec::as_slice);
-        let steps = around::steps(config, above, &config.runs[name]);
-        let makes = self.step_makes(name);
         let made = self.counts_made(name);
         // A build that says what it read answers for its own programs. Else the key does, as for a
-        // command that calls Cargo or a step that may.
-        let alone = steps.is_empty() && !claims.compiled.is_empty();
+        // command that calls Cargo.
+        let alone = !claims.compiled.is_empty();
         let source = |path: &Path| match alone {
             true => claims.compiled.contains(path),
             false => claims.holds(path),
@@ -424,7 +369,6 @@ impl Run<'_> {
                 claims.holds(path)
                     || self.excluded_read(path) && !program(path)
                     || build_state(path)
-                    || makes(path)
                     || made(path)
                     || cargo_sources(path, source) == Some(true)
             },

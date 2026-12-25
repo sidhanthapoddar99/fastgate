@@ -49,15 +49,14 @@ impl Run<'_> {
     }
 
     /// How many of the `learned` files, paths from `top`, nobody named, and the first of them. The
-    /// `outputs` of a step and the `writes` of a recipe name a file already.
+    /// `writes` of a recipe name a file already.
     pub(super) fn unnamed(
         &self,
         target: &str,
         (top, learned): (&Path, &[PathBuf]),
     ) -> (usize, Option<PathBuf>) {
-        let steps = self.step_makes(target);
         let made = self.loaded.config.recipes.made(target);
-        let named = |path: &Path| steps(path) || self.own(path).is_some_and(|own| made.holds(&own));
+        let named = |path: &Path| self.own(path).is_some_and(|own| made.holds(&own));
         let mut unnamed = learned.iter().filter(|path| !named(&top.join(path)));
         (unnamed.clone().count(), unnamed.next().cloned())
     }

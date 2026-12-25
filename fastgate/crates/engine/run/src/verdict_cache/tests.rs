@@ -94,7 +94,6 @@ pub(super) fn passing_report(names: &[impl AsRef<str>]) -> Report {
         seen: Default::default(),
         diagnostics: Vec::new(),
         stopped: None,
-        prepared: None,
     }
 }
 

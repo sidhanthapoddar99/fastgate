@@ -2,81 +2,24 @@
 //! ended, and one that waits for none starts at once: the key of a target holds what they made, so
 //! nobody looks for its pass before.
 
+mod awaited;
+
 use super::{
-    AtomicBool, Batch, Driver, Failure, Ordering, WorkerEvent, fault, mpsc, output_fault, prepare,
-    services, thread,
+    AtomicBool, Batch, Driver, Failure, Ordering, WorkerEvent, fault, mpsc, output_fault, services,
+    thread,
 };
 use crate::commands::recipes::{Due, Kitchen, shown};
 use crate::frame::events::seen::Seen;
+pub(super) use awaited::Awaited;
+use awaited::parts;
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_queue::run_table::Suite;
 use fastgate_run::recipes::Told;
 use fastgate_run::session::{StepReport, run_redactor};
 use fastgate_workspace::config::JobId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-
-/// The leaves that wait for recipes which run beside the others.
-#[derive(Default)]
-pub(super) struct Awaited {
-    /// The recipes that each leaf still waits for.
-    open: BTreeMap<JobId, BTreeSet<String>>,
-    /// The leaves whose recipes have all ended, until somebody looks for their passes.
-    free: BTreeSet<JobId>,
-    /// Every leaf that waited.
-    all: BTreeSet<JobId>,
-    /// How many recipes have not ended yet.
-    left: usize,
-}
-
-impl Awaited {
-    /// Whether the leaf may not start yet.
-    pub(super) fn holds(&self, id: &JobId) -> bool {
-        self.open.contains_key(id) || self.free.contains(id)
-    }
-
-    /// Whether the leaf had to wait for a recipe, so nothing that was found before counts for it.
-    pub(super) fn waited(&self, id: &JobId) -> bool {
-        self.all.contains(id)
-    }
-
-    /// Whether recipes ran beside the leaves.
-    pub(super) fn any(&self) -> bool {
-        !self.all.is_empty()
-    }
-
-    /// Whether the look for passes that comes now is for the leaf: the first one takes all that wait
-    /// for nothing, and a later one those that have just become free.
-    pub(super) fn looks_at(&self, id: &JobId) -> bool {
-        match self.free.is_empty() {
-            true => !self.open.contains_key(id),
-            false => self.free.contains(id),
-        }
-    }
-
-    /// Whether the look for passes that comes now is not the run's first.
-    pub(super) fn looks_later(&self) -> bool {
-        !self.free.is_empty()
-    }
-
-    /// What waits for the last one starts once all threads are back, a moment later. Otherwise it
-    /// would have the few that are free now for as long as it runs.
-    fn ended(&mut self, recipe: &str) {
-        self.left = self.left.saturating_sub(1);
-        if self.left == 0 {
-            return;
-        }
-        let free = self.open.extract_if(.., |_, recipes| {
-            recipes.remove(recipe);
-            recipes.is_empty()
-        });
-        self.free.extend(free.map(|(id, _)| id));
-    }
-
-    fn all_ended(&mut self) {
-        self.free.extend(std::mem::take(&mut self.open).into_keys());
-    }
-}
 
 /// How the recipes ended that ran beside the leaves.
 pub(super) type Cooked = Result<Vec<StepReport>, Failure>;
@@ -99,11 +42,7 @@ impl Driver<'_, '_> {
         if due.is_empty() {
             return Ok(None);
         }
-        let config = &work.loaded.config;
-        let beside = self.parallel
-            && self.width > 1
-            && !left.iter().any(|id| prepare::needs_steps(config, id));
-        if beside {
+        if self.parallel && self.width > 1 {
             let mut waits = due.awaited(work.loaded, names());
             if waits.len() < left.len() {
                 let open = left.iter().filter_map(|id| {
@@ -114,8 +53,8 @@ impl Driver<'_, '_> {
                 batch.recipes = Awaited {
                     all: open.keys().cloned().collect(),
                     left: due.count(),
-                    free: BTreeSet::new(),
                     open,
+                    ..Awaited::default()
                 };
                 return Ok(Some(due));
             }
@@ -128,7 +67,8 @@ impl Driver<'_, '_> {
     }
 
     /// Starts the recipes on a thread of their own. They hold half of the run's threads, rounded
-    /// down, because a suite starts on no less than half beside work whose end nobody knows.
+    /// down, because a suite starts on no less than half beside work whose end nobody knows. Each
+    /// recipe may use as many as that, and its part of them goes back as soon as it has ended.
     pub(super) fn cook_beside<'scope, 'env>(
         &'env self,
         scope: &'scope thread::Scope<'scope, 'env>,
@@ -137,8 +77,7 @@ impl Driver<'_, '_> {
         (send, abort): (mpsc::Sender<WorkerEvent>, &'env AtomicBool),
     ) -> Result<(), Failure> {
         let (run, width) = (RunId::generate(), batch.width / 2);
-        self.fund_steps(batch, run.as_str(), width)?;
-        batch.preparing = Some((width, run.clone()));
+        Self::fund_recipes(batch, &run, width)?;
         let cook = move || {
             let stopped = || self.stop_for(&run) || abort.load(Ordering::Acquire);
             let tells = |name: &str, told| {
@@ -147,7 +86,10 @@ impl Driver<'_, '_> {
                     let _ = send.send(WorkerEvent::Made(name.to_owned()));
                 }
             };
-            let cook = || self.kitchen((dir, width), &stopped, |kitchen| kitchen.cook(due, &tells));
+            let cook = || {
+                panic_for_test();
+                self.kitchen((dir, width), &stopped, |kitchen| kitchen.cook(due, &tells))
+            };
             let ended = catch_unwind(AssertUnwindSafe(cook));
             let ended = ended.unwrap_or_else(|_| Err(fault("the recipes' supervisor panicked")));
             let _ = send.send(WorkerEvent::Cooked(Box::new(ended)));
@@ -156,18 +98,41 @@ impl Driver<'_, '_> {
         started.map(drop).map_err(output_fault)
     }
 
-    /// A recipe ended or stays as it is. Behind one that failed, a leaf's own worker says so.
-    pub(super) fn recipe_ended(batch: &mut Batch, recipe: &str) {
-        batch.recipes.ended(recipe);
+    /// Takes the threads of the recipes of `run`, in [`parts`]. They start before every target, so
+    /// the threads are free.
+    fn fund_recipes(batch: &mut Batch, run: &RunId, width: u32) -> Result<(), Failure> {
+        for (at, slots) in parts(width, batch.recipes.left).enumerate() {
+            let name = format!("{run}.{at}");
+            let part = Suite {
+                place: 0,
+                slots,
+                processes: 0,
+                each: 0,
+                passes: false,
+            };
+            let begun = batch.suites.begin(&name, part).map_err(fault)?;
+            begun.map_err(|_| fault("the shared recipes found the run's threads in use"))?;
+            batch.recipes.parts.push(name);
+        }
+        Ok(())
     }
 
-    /// All recipes have ended, so their threads are free. An error leaves these held, because a
-    /// process of a recipe may live on.
+    /// A recipe ended or stays as it is, so its part of the threads goes back. Behind one that
+    /// failed, a leaf's own worker says so.
+    pub(super) fn recipe_ended(batch: &mut Batch, recipe: &str) -> Result<(), Failure> {
+        match batch.recipes.ended(recipe) {
+            Some(part) => batch.suites.end(&part, None).map_err(fault),
+            None => Ok(()),
+        }
+    }
+
+    /// All recipes have ended, so the rest of their threads is free. An error leaves these held,
+    /// because a process of a recipe may live on.
     pub(super) fn recipes_ended(batch: &mut Batch, ended: Cooked) -> Result<(), Failure> {
-        let held = batch.preparing.take();
+        let parts = std::mem::take(&mut batch.recipes.parts);
         add(batch, &ended?);
-        if let Some((_, run)) = held {
-            batch.suites.end(run.as_str(), None).map_err(fault)?;
+        for part in parts {
+            batch.suites.end(&part, None).map_err(fault)?;
         }
         batch.recipes.all_ended();
         Ok(())
@@ -217,34 +182,17 @@ impl Driver<'_, '_> {
     }
 }
 
+/// Panics in a test build's run that asks for it, so a test can prove that a panic in the recipes'
+/// supervisor still ends the run.
+fn panic_for_test() {
+    if std::env::var_os("FG_TEST_RUNTIME").is_some()
+        && std::env::var_os("FG_TEST_PANIC_IN_RECIPES").is_some()
+    {
+        panic!("the test asked the recipes' supervisor to panic");
+    }
+}
+
 fn add(batch: &mut Batch, ran: &[StepReport]) {
     let reports = ran.iter().map(crate::runview::output::step);
     batch.steps.extend(reports);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_waits_for_the_last_recipe_starts_once_its_threads_are_back() {
-        let id = |name: &str| JobId::Target(name.into());
-        let waits = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
-        let mut awaited = Awaited {
-            open: [(id("one"), waits(&["a"])), (id("both"), waits(&["a", "b"]))].into(),
-            all: [id("one"), id("both")].into(),
-            left: 2,
-            free: BTreeSet::new(),
-        };
-        assert!(awaited.looks_at(&id("other")) && !awaited.looks_at(&id("one")));
-        awaited.ended("a");
-        assert!(awaited.looks_at(&id("one")) && !awaited.looks_at(&id("both")));
-        assert!(!awaited.looks_at(&id("other")), "it was looked at before");
-        awaited.free.clear();
-        assert!(!awaited.holds(&id("one")) && awaited.holds(&id("both")));
-        awaited.ended("b");
-        assert!(!awaited.looks_later());
-        awaited.all_ended();
-        assert!(awaited.looks_at(&id("both")));
-    }
 }

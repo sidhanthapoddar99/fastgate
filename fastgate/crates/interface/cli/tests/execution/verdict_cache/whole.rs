@@ -321,22 +321,6 @@ fn a_private_file_is_keyed_without_being_opened() {
     project.fresh_once("the file cannot be opened");
 }
 
-/// A step that a target needs does not start when the target's pass is reused, and it needs no
-/// `inputs`, because the key holds the whole checkout.
-#[test]
-fn a_step_starts_only_for_a_miss_and_need_not_say_what_it_reads() {
-    let step = "needs = ['s']\n[step.s]\ncommand = ['sh', 'step']\n";
-    let project = Project::command(&format!("{COMMAND}{step}"));
-    project.write("step", "echo run >> 'GIT/steps'\n");
-    let steps =
-        || fs::read_to_string(project.git.join("steps")).map_or(0, |text| text.lines().count());
-    project.fresh_once("the first run");
-    assert_eq!(steps(), 1);
-    project.write("step", "echo run >> 'GIT/steps'\n# edited\n");
-    project.fresh_once("the step's script changed");
-    assert_eq!(steps(), 2);
-}
-
 /// A narrower boundary keeps its pass across an edit outside it. The old boundary still sees it.
 #[test]
 fn a_pass_of_a_smaller_boundary_does_not_answer_for_a_larger_one() {
@@ -407,21 +391,6 @@ fn a_new_file_outside_the_projects_folder_keeps_the_pass() {
     project.write("app/new.txt", "one");
     runs(1, "a file inside the project's folder");
     runs(0, "nothing changed since");
-}
-
-/// A step writes its outputs on each run, so an output that Git lists counts by its content.
-#[test]
-fn a_listed_file_that_a_step_writes_again_stops_no_reuse() {
-    let step = "needs = ['s']\n[step.s]\ncommand = ['sh', 'step']\noutputs = ['made.txt']\n";
-    let project = Project::command(&format!("{COMMAND}{step}"));
-    project.write("step", "cat made.in > made.txt\n");
-    project.write("made.in", "one");
-    project.fresh("the step makes the file");
-    project.fresh_once("the step writes the same content");
-    project.write("made.in", "two");
-    let report = project.fresh("the step writes other content");
-    assert!(why(&report).contains("`made.txt`"), "{report}");
-    project.fresh_once("and then the same again");
 }
 
 /// What this is all for: a large tree that did not change is answered without reading its files.

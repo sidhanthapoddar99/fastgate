@@ -3,13 +3,13 @@ use crate::commands::resources::Grant;
 use fastgate_resources::{Journal, Pin};
 use fastgate_run::session::ResourceGrant;
 #[test]
-fn warm_copy_places_stay_pinned_until_their_owning_receipts_retire() {
-    let (dir, loaded, mut queue) = fixture("per-worker", 2, 3);
+fn a_kept_service_stays_pinned_until_the_receipts_of_its_runs_retire() {
+    let (dir, loaded, mut queue) = fixture("per-worker");
     if !Store::uses_private_fixture() {
         let key = fastgate_base::env::PRIVATE_QUEUE_ENV;
         assert!(std::env::var_os(key).is_none());
         let status=std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact","commands::resources::funding::tests::warm::pins::warm_copy_places_stay_pinned_until_their_owning_receipts_retire","--nocapture"])
+            .args(["--exact","commands::resources::funding::tests::warm::pins::a_kept_service_stays_pinned_until_the_receipts_of_its_runs_retire","--nocapture"])
             .env(key,dir.path()).status().unwrap();
         assert!(status.success());
         return;
@@ -26,14 +26,13 @@ fn warm_copy_places_stay_pinned_until_their_owning_receipts_retire() {
     })
     .unwrap();
     let project = fastgate_store::ProjectId::explicit("p").unwrap();
-    let grant = Grant::new(&loaded, &home, &project, Some((&lease, None)));
+    let grant = Grant::new(&loaded, &home, &project, Some(&lease));
     let (recorded, b) = leave_pin(&grant, id);
     let receipt = recorded.encode().unwrap();
-    let mut third = request(&loaded, &queue, "third", &["a"]);
-    third.ask.slots.values_mut().next().unwrap().count = 1;
+    let third = request(&loaded, &queue, "third", &["a"]);
     let mut waiting = queue.admit(third, Wait::No, &mut |_| {}).unwrap();
     waiting.reserve_external_memory(1 << 30).unwrap();
-    let third = Grant::new(&loaded, &home, &project, Some((&waiting, None)));
+    let third = Grant::new(&loaded, &home, &project, Some(&waiting));
     {
         let guard = third.kept("store", 1 << 30).unwrap().unwrap();
         let released = std::cell::Cell::new(false);
@@ -49,12 +48,10 @@ fn warm_copy_places_stay_pinned_until_their_owning_receipts_retire() {
     let registration = lease.registration();
     drop(grant);
     lease.release().unwrap();
-    let mut peer = request(&loaded, &queue, "peer", &["a"]);
-    assert!(queue.admit(peer.clone(), Wait::No, &mut |_| {}).is_err());
-    peer.ask.slots.values_mut().next().unwrap().count = 1;
+    let peer = request(&loaded, &queue, "peer", &["a"]);
     let mut next = queue.admit(peer, Wait::No, &mut |_| {}).unwrap();
     next.reserve_external_memory(1 << 30).unwrap();
-    let second = Grant::new(&loaded, &home, &project, Some((&next, None)));
+    let second = Grant::new(&loaded, &home, &project, Some(&next));
     let holder = second.kept("store", 1 << 30).unwrap().unwrap();
     assert!(holder.pinned().unwrap());
     let cancel = std::sync::atomic::AtomicBool::new(true);
@@ -139,7 +136,6 @@ fn leave_pin(grant: &Grant<'_>, id: String) -> (fastgate_resources::Entry, Strin
     service.pin(&a).unwrap();
     service.pin(&b).unwrap();
     assert!(grant.change(Some(&a), Some(&b)).is_err());
-    assert!(service.pin(&create()).is_err());
     assert!(service.change(Some(&receipt), None).is_err());
     let wrong = a.replace("\"store\"", "\"unfunded\"");
     assert!(grant.change(Some(&a), Some(&wrong)).is_err());

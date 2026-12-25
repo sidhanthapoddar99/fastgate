@@ -20,13 +20,12 @@ pub(crate) use told::{Seen, Sight};
 mod built;
 mod told;
 
-/// Both declared reads and step inputs use the same Git listing, only when needed.
+/// What Git ignores, listed only when needed.
 pub(crate) struct Candidates<'a> {
     repo: &'a Repo,
     /// The links that Git lists and that are no change.
     links: &'a [String],
     ignored: OnceCell<Option<Vec<String>>>,
-    members: OnceCell<Option<Vec<String>>>,
 }
 
 impl<'a> Candidates<'a> {
@@ -35,7 +34,6 @@ impl<'a> Candidates<'a> {
             repo,
             links,
             ignored: OnceCell::new(),
-            members: OnceCell::new(),
         }
     }
 
@@ -47,14 +45,6 @@ impl<'a> Candidates<'a> {
         self.ignored
             .get_or_init(|| self.repo.ignored_candidates().ok())
             .as_deref()
-    }
-
-    pub(super) fn step_entries(&self) -> Option<impl Iterator<Item = &String>> {
-        let members = self
-            .members
-            .get_or_init(|| self.repo.unverified_members())
-            .as_deref()?;
-        Some(members.iter().chain(self.ignored()?))
     }
 }
 

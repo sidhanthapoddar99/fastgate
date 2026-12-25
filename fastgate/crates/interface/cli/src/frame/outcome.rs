@@ -49,7 +49,7 @@ pub(crate) struct Outcome {
     field_errors: Vec<Diagnostic>,
     diagnostics: Vec<Diagnostic>,
     next: Vec<String>,
-    pub(super) evidence: Option<super::worker::JobEvidence>,
+    pub(super) evidence: Option<super::worker::LeafEvidence>,
     pub(super) timings: Option<crate::runview::record::Pending>,
 }
 
@@ -112,8 +112,8 @@ impl Outcome {
         }
     }
 
-    pub(crate) fn job_evidence(mut self, evidence: Option<super::worker::JobEvidence>) -> Self {
-        self.evidence = evidence;
+    pub(crate) fn job_evidence(mut self, evidence: super::worker::LeafEvidence) -> Self {
+        self.evidence = Some(evidence);
         self
     }
 

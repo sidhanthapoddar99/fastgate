@@ -117,9 +117,6 @@ fn fund_a_useful_runner_before_another_service() {
         assert_eq!(budget.fit(grant).unwrap(), each);
     }
     assert_eq!(budget.runner(2 * each).unwrap(), each);
-    assert_eq!(budget.fit_after(6 * each, 5 * each).unwrap(), each);
-    assert!(budget.fit_after(6 * each - 1, 5 * each).is_err());
-    assert_eq!(budget.fit_after(7 * each, 5 * each).unwrap(), 2 * each);
 }
 
 #[test]
@@ -172,6 +169,7 @@ fn backtrack_after_a_required_first_consumer() {
     }
 }
 
+mod bound;
 mod room;
 mod start;
 mod threads;
@@ -196,7 +194,7 @@ fn case_and_batch_claims_count_places_instead_of_targets() {
 }
 
 #[test]
-fn a_pool_floor_uses_the_feasible_shared_order() {
+fn the_least_memory_of_the_services_comes_from_their_shared_order() {
     let each = 3 << 30;
     let jobs = [["x", "y"], ["x", "z"], ["x", "z"], ["y", "w"], ["y", "w"]]
         .iter()

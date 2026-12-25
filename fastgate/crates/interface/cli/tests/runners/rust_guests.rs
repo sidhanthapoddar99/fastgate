@@ -32,7 +32,7 @@ fn file(name: &str) -> std::path::PathBuf {
 fn low() -> bool {
     let me = std::process::id().to_string();
     let ps = std::process::Command::new("ps").args(["-o", "nice=", "-p", &me]).output().unwrap();
-    String::from_utf8(ps.stdout).unwrap().trim() == "10"
+    String::from_utf8(ps.stdout).unwrap().trim() == "LOW"
 }
 fn beside(name: &str) {
     let guest = low();
@@ -47,12 +47,19 @@ fn beside(name: &str) {
 }
 "#;
 
+/// The helpers, for a run that starts at the priority of this process: a guest gives way by ten steps
+/// more, and 19 is the lowest there is.
+fn helpers() -> String {
+    let own = rustix::process::getpriority_process(None).expect("the own priority");
+    HELPERS.replace("LOW", &(own + 10).min(19).to_string())
+}
+
 /// `picky` fails at a low priority, so it is red as a guest and green on a thread of its own, which it
 /// gets once `a` or a suite has ended. The others go on beside the suites meanwhile.
 #[test]
 fn a_guest_that_does_not_pass_runs_again_on_a_thread_of_its_own() {
     let cases = format!(
-        "{HELPERS}
+        "{}
 #[test] fn a() {{ beside(\"a\"); }}
 #[test] fn b() {{ beside(\"b\"); }}
 #[test] fn picky() {{
@@ -61,7 +68,8 @@ fn a_guest_that_does_not_pass_runs_again_on_a_thread_of_its_own() {
 }}
 #[test] fn y() {{ beside(\"y\"); }}
 #[test] fn z() {{ beside(\"z\"); }}
-"
+",
+        helpers()
     );
     let sample = workspace(
         &config(&["a", "b", "picky", "y", "z"]),

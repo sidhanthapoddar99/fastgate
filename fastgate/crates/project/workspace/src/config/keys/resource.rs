@@ -41,28 +41,6 @@ pub struct ResourceCommand {
     pub background: Option<Sourced<bool>>,
 }
 
-impl ResourceCommand {
-    /// Whether it cannot run without the answer of the identity command.
-    pub fn binds_identity(&self) -> bool {
-        // With every other value known, only a missing identity stops the expansion.
-        let known = Some("");
-        let vars = Bindings {
-            id: known,
-            generation: known,
-            dir: known,
-            prepared: known,
-            port: known,
-            output: known,
-            memory: Some(0),
-            identity: None,
-            values: None,
-        };
-        let env = self.env.values().map(|value| &value.value);
-        let mut words = self.run.value.iter().chain(env);
-        words.any(|word| vars.expand(word).is_err())
-    }
-}
-
 /// A whole-suite pytest pool may leave its width to admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -274,44 +252,17 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
 }
 
 impl crate::config::Loaded {
-    /// How many cases of `run` may run at once. Each takes one place in each private service: a kept
-    /// service has the places it is configured for, and `copies` cases can hold a service that
-    /// starts anew for each of them.
-    pub fn case_limit(&self, run: &crate::config::Run, copies: u32) -> u32 {
+    /// How many cases of `run` may run at once. Each takes one of the places that a service is
+    /// configured for.
+    pub fn case_limit(&self, run: &crate::config::Run) -> u32 {
         let cap = (!run.kind.parallel()).then_some(1);
         run.resources
             .iter()
-            .filter_map(|name| {
-                let spec = &self.project.resource[name].value;
-                if let Some(service) = &spec.service {
-                    return service.places().map(std::num::NonZeroU32::get);
-                }
-                if spec.share == Share::Run {
-                    return None;
-                }
-                if spec.release.is_none() {
-                    return Some(copies);
-                }
-                spec.max_copies.as_ref().map(|v| v.value.get())
-            })
+            .filter_map(|name| self.service(name)?.places())
+            .map(std::num::NonZeroU32::get)
             .chain(cap)
             .min()
             .unwrap_or(u32::MAX)
-    }
-
-    /// The memory of the services that each case of `run` starts anew, or 0 when it starts none or
-    /// runs one case at a time.
-    pub fn case_services(&self, run: &crate::config::Run) -> u64 {
-        if !run.kind.case_resources() || self.case_limit(run, u32::MAX) == 1 {
-            return 0;
-        }
-        let anew = run.resources.iter().filter(|name| {
-            let spec = &self.project.resource[*name].value;
-            spec.share == Share::PerWorker && spec.release.is_none() && spec.service.is_none()
-        });
-        anew.fold(0, |sum, name| {
-            u64::saturating_add(sum, self.resource_memory(name))
-        })
     }
 
     /// Fail before cache lookup as well as before launch.
@@ -322,38 +273,16 @@ impl crate::config::Loaded {
         if names.all(|service| service.is_some_and(|s| s.refresh != Refresh::EachTest)) {
             return Ok(());
         }
-        if run.kind.case_resources() {
-            if self.copy_width(run) > 1 {
-                return Err("this runner takes one copy per case");
-            }
-        } else if !run.kind.whole_resource_launch() {
-            return Err("this launch is not yet supported");
+        if run.kind.case_resources() || run.kind.whole_resource_launch() {
+            return Ok(());
         }
-        Ok(())
+        Err("this launch is not yet supported")
     }
 
     /// Whether `run` uses a service that other targets of a run use too.
     pub fn borrows_shared(&self, run: &crate::config::Run) -> bool {
         let shared = |name: &String| self.project.resource[name].value.share == Share::Run;
         run.resources.iter().any(shared)
-    }
-
-    /// Bounds include the controller. Only one private pool may be bound.
-    pub fn copy_range(&self, run: &crate::config::Run) -> Option<(u32, u32)> {
-        self.ranged(run).map(|(_, range)| range)
-    }
-
-    /// One command uses all its private resources at the same worker width.
-    pub fn copy_width(&self, run: &crate::config::Run) -> u32 {
-        if let Some(width) = run.kind.suite().and_then(|s| s.pytest_batch_width()) {
-            return width;
-        }
-        run.resources
-            .iter()
-            .filter(|name| self.service(name).is_none())
-            .filter_map(|name| self.project.resource[name].value.fixed_copies())
-            .max()
-            .unwrap_or(1)
     }
 
     /// What each copy of the resource `name`, or its kept service, is charged: its own `memory`,
@@ -365,20 +294,6 @@ impl crate::config::Loaded {
             .or_else(|| spec.memory())
             .or(set)
             .unwrap_or(1 << 30)
-    }
-
-    /// The memory of each worker's copy in the ranged pool of `run`, when it binds one.
-    pub fn pool_memory(&self, run: &crate::config::Run) -> Option<u64> {
-        self.ranged(run).map(|(name, _)| self.resource_memory(name))
-    }
-
-    fn ranged<'a>(&self, run: &'a crate::config::Run) -> Option<(&'a str, (u32, u32))> {
-        run.resources
-            .iter()
-            .find_map(|name| match self.project.resource[name].value.copies() {
-                Copies::Range { min, max } => Some((name.as_str(), (min, max))),
-                Copies::Exact(_) => None,
-            })
     }
 
     pub fn container_memory(&self) -> u64 {

@@ -136,29 +136,6 @@ impl Repo {
         Identity::of_plain_file(&self.index_file())
     }
 
-    /// Paths whose contents the change names alone cannot verify for a directory read.
-    /// Index links and submodules may supply descendants under another spelling.
-    /// Keep untracked names too, including those omitted by ordinary selection.
-    pub fn unverified_members(&self) -> Option<Vec<String>> {
-        let listed = self.kept_listing()?;
-        let mut names = Vec::new();
-        for record in records(&listed.tracked) {
-            let mode = record.get(2..8)?;
-            if mode == b"120000" || mode == b"160000" {
-                let tab = record.iter().position(|&byte| byte == b'\t')?;
-                if let Some(path) = self.relative(&text(&record[tab + 1..])?) {
-                    names.push(format!("{path}/"));
-                }
-            }
-        }
-        for raw in records(&listed.untracked) {
-            if let Some(path) = self.relative(&text(raw)?) {
-                names.push(path.to_owned());
-            }
-        }
-        Some(names)
-    }
-
     /// The kept index entries under the project root, relative to it and sorted, which are the
     /// ones Git would list now. `None` when no listing is kept for the index as it is.
     pub(super) fn kept_tracked(&self) -> Option<Vec<String>> {

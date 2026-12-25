@@ -38,8 +38,8 @@ fn a_run_notes_the_threads_that_it_takes_and_those_that_it_gives_back() {
     let _peer = peer(&store, 5);
     let events = lease.subscribe(q, 8, || {}).unwrap();
     assert_eq!(lease.widths(), None, "nothing to say yet");
-    assert_eq!(events.grow(&lease, 1, 6), 6);
-    assert_eq!(events.grow(&lease, 6, 6), 6);
+    assert_eq!(grow(&events, &lease, 1, 6), 6);
+    assert_eq!(grow(&events, &lease, 6, 6), 6);
     assert_eq!(changes(&lease), [(6, 1, Some(5.0))], "no change, no entry");
     lease.narrow(3).unwrap();
     assert_eq!(changes(&lease), [(6, 1, Some(5.0)), (3, 1, None)]);
@@ -61,7 +61,7 @@ fn the_queue_knows_when_a_run_gave_threads_back_last() {
     let last = || lease.widths().unwrap().entries.last().unwrap().at_ms;
     assert_eq!(gave_back(), (1, None), "it has its grant");
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert_eq!(grow(&events, &lease, 1, 6), 6);
     assert_eq!(gave_back(), (6, None), "it took more");
     lease.narrow(3).unwrap();
     assert_eq!(gave_back(), (3, Some(last())));
@@ -90,7 +90,7 @@ fn a_run_that_gave_threads_back_twice_in_one_window_counts_for_what_it_has_now()
     let (_temp, store) = store();
     let (lease, q) = running(&store);
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert_eq!(grow(&events, &lease, 1, 6), 6);
     let counters = Counters {
         cpus: 16,
         // Another program keeps 2 cores busy.
@@ -118,7 +118,7 @@ fn a_gate_notes_the_threads_that_it_takes_back_from_a_step() {
     let (_temp, store) = store();
     let (lease, q) = running(&store);
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert_eq!(grow(&events, &lease, 1, 6), 6);
     lease.end_loans().unwrap();
     assert_eq!(changes(&lease), [(6, 1, Some(0.0)), (1, 1, None)]);
 }
@@ -136,7 +136,7 @@ fn a_record_without_entries_opens_and_gets_the_next_one() {
         "as an older one: {written}"
     );
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 4), 4);
+    assert_eq!(grow(&events, &lease, 1, 4), 4);
     let entry = lease.widths().unwrap().entries[0];
     assert_eq!((entry.threads, entry.memory_bytes), (4, GIB));
     let since = store.registered_launch(&registration).unwrap();

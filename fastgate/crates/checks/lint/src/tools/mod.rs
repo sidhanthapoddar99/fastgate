@@ -14,6 +14,7 @@ mod report_tests;
 pub mod state;
 #[cfg(test)]
 mod table_tests;
+mod takes;
 
 use crate::inputs::{Paths, Roots, snapshot::Snapshot};
 use crate::parse::{Report, Warnings};
@@ -28,6 +29,8 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+pub use takes::{LARGE_CRATE_BYTES, Takes, takes};
 
 /// A tool's report, or why it could not be read. The outer fault is the reader's whole sentence;
 /// the inner one is told with the tool's exit code.
@@ -197,11 +200,6 @@ pub(crate) use python::launch::environment_of;
 /// Whether the tool checks a whole program, so a partial scope becomes the whole unit.
 pub(crate) fn checks_whole_program(tool: Tool) -> bool {
     matches!(tool, Tool::Mypy | Tool::Ty) || tool.checks_typescript()
-}
-
-/// Whether the tool runs on one thread, so its lane gives it one.
-pub(crate) fn single_threaded(tool: Tool) -> bool {
-    tool == Tool::Mypy
 }
 
 /// Whether the tool's units share one walk of the checkout for their native candidates.

@@ -105,7 +105,7 @@ impl Run<'_> {
                 })),
             }
         };
-        // The last look at a target counts, such as the one after its steps.
+        // The last look at a target counts.
         match passes {
             Passes::Match(_) => self.graph.matched.insert(target.to_owned(), work),
             Passes::Run => self.graph.matched.remove(target),

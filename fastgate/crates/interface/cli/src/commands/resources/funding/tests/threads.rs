@@ -60,7 +60,7 @@ fn the_memory_of_the_threads_is_the_runners_and_the_containers_come_on_top() {
                 checkout_cap: Default::default(),
             };
             queue.size_first(&mut request).unwrap();
-            budget.require(&loaded, &mut request, &queue, 0).unwrap();
+            budget.require(&loaded, &mut request, &queue).unwrap();
             let lease = queue.admit(request, Wait::No, &mut |_| {}).unwrap();
             let got = (lease.threads(), lease.memory() / GIB);
             lease.release().unwrap();

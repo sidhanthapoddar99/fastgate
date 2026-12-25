@@ -16,10 +16,9 @@ command = ['ctest', '--test-dir', 'out']
 needs = ['build']
 ";
 
-/// The step names no `inputs`, so each ignored file counts for the command behind it. Each call of
-/// CTest writes how long its tests took, which says nothing of the next answer.
+/// Each call of CTest writes how long its tests took, which says nothing of the next answer.
 #[test]
-fn what_ctest_notes_of_its_own_call_keeps_the_pass_and_a_file_beside_it_does_not() {
+fn what_ctest_notes_of_its_own_call_keeps_the_pass() {
     let files = [
         ("fastgate.toml", CONFIG),
         ("CMakeLists.txt", CXX_LISTS),
@@ -63,9 +62,4 @@ fn what_ctest_notes_of_its_own_call_keeps_the_pass_and_a_file_beside_it_does_not
         assert!(read.contains(&"out/limit_test"), "{doc}");
         assert!(!read.iter().any(|path| path.contains("Testing/")), "{doc}");
     }
-    project.write("out/Testing/Temporary/result.txt", "a test may read this");
-    let cache = state(&[]);
-    assert_eq!(cache["state"], "fresh", "{cache}");
-    let why = cache["why"].as_str().unwrap_or_default();
-    assert!(why.contains("ignored files that a step may read"), "{why}");
 }

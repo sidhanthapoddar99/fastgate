@@ -29,8 +29,7 @@ fn mise(at: &Path) {
     std::os::unix::fs::symlink(at.join("bin/mise"), at.join("shims/python3.99")).unwrap();
 }
 
-/// `plain` starts only `sh`, `itself` starts the program of mise, `named` lets a shell start it, and
-/// `stepped` has a step that starts it in an environment of its own.
+/// `plain` starts only `sh`, `itself` starts the program of mise and `named` lets a shell start it.
 fn checkout() -> (Checkout, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path().join("mise");
@@ -38,23 +37,16 @@ fn checkout() -> (Checkout, std::path::PathBuf) {
     let root = dir.path().join("repo");
     fs::create_dir(&root).unwrap();
     let shims = at.join("shims").display().to_string();
-    let sh = "runner = 'command'\ncommand = ['sh', '-c', 'true']\n";
-    let config = format!(
-        "[boundary.all]\npaths = ['**']\n\
-         [step.make]\ncommand = ['{shims}/python3.99', 'true']\nenv = {{ MODE = 'step' }}\n\
+    let config = "[boundary.all]\npaths = ['**']\n\
          [target.itself]\nboundary = 'all'\nrunner = 'command'\ncommand = ['python3.99', 'true']\n\
          [target.named]\nboundary = 'all'\nrunner = 'command'\ncommand = ['sh', '-c', 'python3.99 true']\n\
-         [target.plain]\nboundary = 'all'\n{sh}\
-         [target.stepped]\nboundary = 'all'\n{sh}needs = ['make']\n"
-    );
+         [target.plain]\nboundary = 'all'\nrunner = 'command'\ncommand = ['sh', '-c', 'true']\n";
     fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
         .unwrap();
     committed_checkout(&root);
     let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
     let checkout = Checkout {
-        names: ["itself", "named", "plain", "stepped"]
-            .map(str::to_owned)
-            .to_vec(),
+        names: ["itself", "named", "plain"].map(str::to_owned).to_vec(),
         home: Home::fixture(dir.path().join("home")),
         project: ProjectId::from_git_common_dir(&loaded.root.join(".git")),
         // The machine's own mise has no stand-in on this search path.
@@ -99,5 +91,5 @@ fn a_key_is_the_same_alone_and_beside_a_target_that_mise_starts() {
     let moved: Vec<_> = (names.iter().copied())
         .filter(|name| after[*name] != alone[*name])
         .collect();
-    assert_eq!(moved, ["itself", "named", "stepped"]);
+    assert_eq!(moved, ["itself", "named"]);
 }

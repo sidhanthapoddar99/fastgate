@@ -1,8 +1,6 @@
 use super::*;
 use crate::common::target;
 
-mod stepped;
-
 #[test]
 fn queued_verdicts_keep_the_metered_tmpdir() {
     let f = Fixture::new();
@@ -222,6 +220,27 @@ fn a_terminals_own_values_share_a_verdict_and_an_unknown_one_is_named() {
         serde_json::json!(["FG_FIXTURE_SESSION"]),
         "{run}"
     );
+}
+
+/// The target never sees the inherited value, because its own `env` sets the same name.
+#[test]
+fn an_inherited_value_that_the_targets_own_env_hides_keeps_the_pass() {
+    let f = Fixture::new();
+    let run = |inherited: &str| {
+        let mut command = f.command("one");
+        let command = command.env("VARIANT", inherited);
+        passed(
+            command
+                .args(["run", "--cache", "--json", "t"])
+                .output()
+                .unwrap(),
+        )
+    };
+    run("first");
+    let before = f.count();
+    let report = run("second");
+    assert_eq!(f.count(), before, "{report}");
+    assert_reused(&report, &["t"]);
 }
 
 #[test]

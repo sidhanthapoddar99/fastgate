@@ -5,21 +5,15 @@ use fastgate_workspace::config::{Config, Find, LoadOptions};
 const PROJECT: &str = r#"
 [boundary.suite]
 paths = ['**']
-[step.prepare]
-command = ['true']
-[step.local]
-command = ['true']
 [target.assemble]
 boundary = 'suite'
 runner = 'parts'
 parts = ['first', 'second']
-needs = ['prepare']
 [target.first]
 boundary = 'suite'
 runner = 'command'
 selection = 'opt-in'
 command = ['true']
-needs = ['local']
 [target.second]
 boundary = 'suite'
 runner = 'command'
@@ -29,7 +23,6 @@ command = ['true']
 boundary = 'suite'
 runner = 'command'
 command = ['true']
-needs = ['prepare']
 [target.peer]
 boundary = 'suite'
 runner = 'command'
@@ -116,7 +109,7 @@ fn every_job_publishes_once_before_any_grant_and_only_where_it_is_eligible() {
 }
 
 #[test]
-fn an_exact_part_filter_never_selects_the_other_parts_private_step() {
+fn an_exact_part_filter_never_selects_the_other_parts() {
     let filter = Filter::Case(CaseId("second::example".into()));
     let mut graph = graph(Some(&filter), true);
     let mut queue = Queue::default();
@@ -124,9 +117,6 @@ fn an_exact_part_filter_never_selects_the_other_parts_private_step() {
     let left = [part("second"), target("consumer"), target("peer")];
     assert_eq!(queue.submitted, left);
     assert_eq!(graph.state(&part("first")), None);
-    let (config, chosen) = project();
-    assert_eq!(steps(&config.graph, &chosen, Some(&filter)), ["prepare"]);
-    assert_eq!(steps(&config.graph, &chosen, None), ["local", "prepare"]);
 }
 
 #[test]
@@ -362,7 +352,7 @@ fn a_stopped_run_reuses_nothing_more() {
 }
 
 #[test]
-fn shared_preparation_blocks_only_consumers_even_with_fail_fast() {
+fn a_failed_recipe_blocks_only_its_consumers_even_with_fail_fast() {
     let mut graph = graph(None, true);
     let mut queue = Queue::default();
     let peer = target("peer");
@@ -374,24 +364,6 @@ fn shared_preparation_blocks_only_consumers_even_with_fail_fast() {
     );
     queue.publish(&mut graph);
     assert_eq!(queue.submitted.len(), 4);
-}
-
-#[test]
-fn shared_preparation_excludes_reused_jobs_and_preserves_step_order() {
-    let (config, targets) = project();
-    let mut graph = graph(None, true);
-    let common = |g: &Graph<u32>| g.common_recipe(&config.graph, &targets, None);
-    assert!(
-        common(&graph).is_none(),
-        "the first part also needs a local step"
-    );
-    graph.reuse(&part("first")).unwrap();
-    assert_eq!(common(&graph).unwrap(), &["prepare"]);
-    graph.reuse(&target("consumer")).unwrap();
-    assert!(
-        common(&graph).is_none(),
-        "a lone worker prepares after checking its pass"
-    );
 }
 
 #[test]

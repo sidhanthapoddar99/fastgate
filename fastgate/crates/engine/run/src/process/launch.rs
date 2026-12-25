@@ -1,6 +1,6 @@
 //! Compose and start one workload under the launcher’s guard.
 
-use super::{Launcher, Opening};
+use super::{Copy, Launcher, Opening};
 use crate::requested::Given;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -43,22 +43,22 @@ impl Launcher {
         env
     }
 
-    /// The settings of one launch on top of fastgate's own, with those of its database `copy`, and
+    /// The settings of one launch on top of fastgate's own, with those of its service `copy`, and
     /// the inherited names it must not see: the launcher's own, and the copy's, which lead to
     /// another database. The copy's secrets are hidden from then on, as the run's own are, because
     /// the launch may print them. What the launch was `given` for its own comes last.
     pub(super) fn bound_env<'c>(
         &'c self,
         extra: &[(String, String)],
-        copy: Option<&'c crate::database::Copy>,
+        copy: Option<&'c Copy>,
         given: Option<&Given<'_>>,
     ) -> (Vec<(String, String)>, Vec<&'c str>) {
         let copy = copy.or(self.connections.as_deref());
         let mut extra = extra.to_vec();
         extra.extend(self.exports.iter().map(|(k, v)| (k.clone(), v.clone())));
         if let Some(copy) = copy {
-            // What the runner adds of its own, such as Cargo's `[env]`, is judged by the rule the
-            // broker judged the inherited variables by, and the copy's own settings come last.
+            // What the runner adds of its own, such as Cargo's `[env]`, is judged by the rule that
+            // judged the inherited variables, and the copy's own settings come last.
             extra.retain(|(name, value)| !fastgate_base::env::leads_to_database(name, value));
             self.hide(&copy.set);
             extra.extend(copy.set.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -78,7 +78,7 @@ impl Launcher {
     pub(super) fn given(
         &self,
         extra: &[(String, String)],
-        copy: Option<&crate::database::Copy>,
+        copy: Option<&Copy>,
     ) -> fastgate_diag::Result<Option<Given<'_>>> {
         let Some(requests) = &self.requests else {
             return Ok(None);

@@ -1,6 +1,6 @@
 //! Which programs a command can reach, and what counts when the name is computed.
-use super::whole::{COMMAND, NOTE, Project, RUST};
-use crate::common::{assert_moved, commit};
+use super::whole::{COMMAND, NOTE, Project};
+use crate::common::commit;
 
 #[test]
 fn a_computed_program_counts_edits_beyond_the_target_boundary() {
@@ -82,26 +82,6 @@ fn computed_programs_count_untracked_and_ignored_inputs_beyond_the_boundary() {
     project.fresh_once("untracked helper changed again");
     std::fs::remove_file(project.root().join("data/local.in")).unwrap();
     project.fresh_once("ignored input removed");
-}
-
-/// Cargo reads no ignored file beyond the target's packages, but its step may start any program, and
-/// no watch sees what a step opens. The `inputs` that the step names cannot know that program.
-#[test]
-fn a_computed_program_in_a_step_of_a_rust_target_counts_ignored_files_beyond_its_packages() {
-    let project = Project::rust_in_app(&format!(
-        "[step.s]\ncommand = ['sh', 'prepare.sh']\ninputs = ['prepare.sh']\n{RUST}needs = ['s']\n"
-    ));
-    project.write(
-        "prepare.sh",
-        "name=$(printf cat)\n\"$name\" data/local.in\n",
-    );
-    project.write(".gitignore", "/app/target\n/data/local.in\n");
-    project.write("data/local.in", "one");
-    commit(project.root(), "a step that computes its program");
-    project.fresh_once("the first run");
-    project.write("data/local.in", "two");
-    let report = project.fresh_once("the ignored file that the step reads changed");
-    assert_moved(&report, "t", "ignored files");
 }
 
 #[test]

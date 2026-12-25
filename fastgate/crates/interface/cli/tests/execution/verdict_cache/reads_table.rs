@@ -211,7 +211,6 @@ fn the_boundary_counts_ordinary_files_and_skips_docs_without_a_specific_read() {
 
 #[test]
 fn the_boundary_counts_a_wrapper_from_the_checkout() {
-    // A case wrapper needs no such test: its target never keeps a pass.
     let sample = project(Some("[rust]\n\"a\" = [\"data/**\"]\n"));
     let dir = sample.dir.path();
     fs::create_dir_all(dir.join("scripts")).unwrap();

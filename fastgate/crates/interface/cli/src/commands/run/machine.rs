@@ -26,13 +26,14 @@ use allowance::{allowance, shared_copies};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::room::Told;
-use fastgate_lang_rust::builds::turn::Place;
 use fastgate_queue::launch::{Role, StartWait};
+use fastgate_queue::run_table::Place;
 use fastgate_queue::{Ended, Lease, Queue};
 use fastgate_run::contract::Filter;
-use fastgate_run::machine::{Allowance, Machine, Share, Tell};
+use fastgate_run::machine::{Machine, Share, Tell};
 use fastgate_run::session::graph::Graph;
 use fastgate_run::verdict_cache::Answered;
+use fastgate_schedule::run_table::Allowance;
 use fastgate_schedule::{Ask, Cap, Class, Request};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
@@ -200,7 +201,7 @@ impl Reserved {
         if self.allowance.is_some() {
             self.allowance = Some(job.map_or_else(
                 || {
-                    let copies = shared_copies(&self.lease, plan, loaded.0, targets);
+                    let copies = shared_copies(&self.lease, loaded.0, targets);
                     allowance(&self.lease, &self.builds, copies)
                 },
                 |job| job.allowance,
@@ -520,32 +521,19 @@ fn graph(work: &Work<'_>) -> Option<Graph<RunId>> {
 /// Keep the reason for serial work so the starter can report it without selecting again.
 fn selected_graph(work: &Work<'_>) -> Result<Graph<RunId>, Option<String>> {
     let graph = jobs::select(work).map_err(Some)?;
-    let parallel = work.write_cap.is_none()
-        && (graph.nodes().count() > 1 || jobs::verify_serial_recipe(work).is_err());
+    let parallel = work.write_cap.is_none() && graph.nodes().count() > 1;
     parallel.then_some(graph).ok_or(None)
 }
 
 /// Select once, preserving any reason that must be reported for a serial run.
-fn launch_graph(
-    work: &Work<'_>,
-    warnings: &mut Vec<Diagnostic>,
-) -> Result<Option<Graph<RunId>>, Failure> {
-    match selected_graph(work) {
-        Ok(graph) => Ok(Some(graph)),
-        Err(reason) => {
-            // An uncapped single leaf already proved its recipe in selected_graph.
-            if reason.is_some() || work.write_cap.is_some() {
-                jobs::verify_serial_recipe(work)?;
-            }
-            if let Some(why) = reason {
-                warnings.push(Diagnostic::warning(
-                    &fastgate_diag::codes::run::SERIAL_PARTS,
-                    why,
-                ));
-            }
-            Ok(None)
-        }
-    }
+fn launch_graph(work: &Work<'_>, warnings: &mut Vec<Diagnostic>) -> Option<Graph<RunId>> {
+    let reason = match selected_graph(work) {
+        Ok(graph) => return Some(graph),
+        Err(reason) => reason?,
+    };
+    let code = &fastgate_diag::codes::run::SERIAL_PARTS;
+    warnings.push(Diagnostic::warning(code, reason));
+    None
 }
 
 fn launch_role(work: &Work<'_>, graph: Option<Graph<RunId>>) -> Role {
@@ -635,7 +623,6 @@ pub(super) fn gate_launch(
     queue: &Queue,
     lease: &Lease,
     (work, borrows, tells): (&Work<'_>, bool, Option<Tells<'_>>),
-    databases: Option<crate::frame::worker::DatabaseWork>,
 ) -> Result<Outcome, Failure> {
     use fastgate_exec::process::capture::{ObservedExit, Session, Sink};
     use std::process::Command;
@@ -646,7 +633,6 @@ pub(super) fn gate_launch(
     })
     .map_err(jobs::capture_fault)?;
     let plan = crate::frame::WorkerPlan::Run {
-        databases,
         targets: work.selection.to_vec(),
         coordinator: Some(crate::frame::worker::Coordinator::current(RunId::new(
             work.run_id,
@@ -771,35 +757,18 @@ pub(in crate::commands) fn selected_leaves<'a>(
 
 /// The most threads that `targets` can use beside each other. A command that names none uses one.
 pub(super) fn width(loaded: &Loaded, targets: &[String]) -> u32 {
-    let used = |name| {
-        let run = &loaded.config.runs[name];
-        fastgate_run::width::width_beside(&run.kind, loaded.copy_width(run))
-    };
     let leaves = selected_leaves(&loaded.config, targets);
-    leaves.fold(0, |all, (name, _)| all.saturating_add(used(name)))
+    leaves.fold(0, |all, (_, kind)| {
+        all.saturating_add(fastgate_run::width::leaf_width(kind))
+    })
 }
 
-/// The most threads that `name` can use when it has a run to itself, or `None` when that is all the
-/// run gets.
-pub(super) fn lone_width(loaded: &Loaded, name: &str) -> Option<u32> {
-    let run = &loaded.config.runs[name];
-    let copies = loaded.copy_width(run);
-    match run.kind {
-        _ if run.kind.one_thread() => Some(1),
-        _ if copies > 1 => Some(fastgate_run::width::width_beside(&run.kind, copies)),
-        _ => None,
-    }
-}
-
-/// A serial run can use at most what the widest of its targets can.
+/// A serial run of targets that never use more than one thread needs no more.
 pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
-    let mut most = (!work.picked.targets.is_empty()).then_some(1);
-    for (name, _) in selected_leaves(&work.loaded.config, &work.picked.targets) {
-        let own = lone_width(work.loaded, name);
-        most = most.zip(own).map(|(most, own)| most.max(own));
-    }
-    if let Some(most) = most {
-        ask.threads_max = most.max(ask.threads_min);
+    let targets = &work.picked.targets;
+    let mut leaves = selected_leaves(&work.loaded.config, targets);
+    if !targets.is_empty() && leaves.all(|(_, kind)| kind.one_thread()) {
+        ask.threads_max = ask.threads_min.max(1);
     }
 }
 
@@ -895,11 +864,15 @@ fn supervised(
     // The worker's end is read before its servers retire, so an interrupt during a slow cleanup
     // cannot make its finished report read as interrupted.
     let interrupted = interrupt.requested();
-    let cleanup = match crate::commands::db::retire_workers(lease) {
+    let cleanup = match crate::commands::resources::recovery::finish(lease) {
         Ok(()) => Vec::new(),
         // A run that started keeps its report, and the failure is added beside its verdicts.
         Err(failure) if started(&finished) => failure.0,
-        Err(failure) => return Err(crate::commands::db::with_launch_error(&finished, failure)),
+        Err(failure) => {
+            return Err(crate::commands::resources::recovery::with_launch_error(
+                &finished, failure,
+            ));
+        }
     };
     match finished {
         Ok(None)

@@ -91,22 +91,6 @@ fn a_part_that_names_one_file_leaves_the_folder_to_the_others() {
     }
 }
 
-/// A database counts the files that Git lists. So one that Git ignores is still left to every part.
-#[test]
-fn the_database_of_a_part_takes_no_ignored_file_from_the_others() {
-    let covered = "[boundary.of-small]\npaths = ['small/**']\n[target.small]\nboundary = 'of-small'\n\
-                   runner = 'command'\ncommand = ['true']\ndatabase = 'main'\ncovered-by = ['t']\n\
-                   [database.main]\nimage = 'postgres:18'\nschemas = ['seed']\n\
-                   inputs = ['db/**']\nbuild-template = ['true']";
-    let config = parts("", "", &format!("reads = ['db/**']\n{covered}"));
-    let files = ["t/a.txt", "u/a.txt", "small/a.txt", "db/1.sql"];
-    let repo = repo(&config, &files);
-    fs::write(repo.path().join(".gitignore"), "/db/local.sql\n").unwrap();
-    fs::write(repo.path().join("db/local.sql"), "one").unwrap();
-    assert_eq!(moved(&repo, false, &["t", "u"], "db/local.sql"), ["t", "u"]);
-    assert_eq!(moved(&repo, false, &["t", "u"], "db/1.sql"), ["t"]);
-}
-
 /// An output of a tool that nothing names is no input, also where Git would add it. What a `parts`
 /// target reads is named for each of its parts, whether one counts its boundary or, as a computed
 /// one, the whole checkout.
@@ -131,7 +115,7 @@ fn a_part_counts_the_output_that_its_suite_reads() {
 }
 
 /// A rule or a line of `.fastignore` that says that nobody reads a file stands behind a boundary
-/// that holds it and a database that is made from it, for the key as for the selection.
+/// that holds it and the `reads` of a target that names it, for the key as for the selection.
 #[test]
 fn a_boundary_comes_before_an_ignore_rule_in_the_key_of_a_computed_target() {
     let config = "
@@ -151,13 +135,8 @@ paths = ['small/**']
 boundary = 'of-small'
 runner = 'command'
 command = ['true']
-database = 'main'
+reads = ['db/**']
 covered-by = ['t']
-[database.main]
-image = 'postgres:18'
-schemas = ['seed']
-inputs = ['db/**']
-build-template = ['true']
 ";
     let counted = ["own/gen/a.txt", "db/1.sql", "own/kept.txt"];
     let unread = ["docs/a.txt", "own/left.txt"];
@@ -176,14 +155,12 @@ build-template = ['true']
     }
 }
 
-/// Two computed targets that ask the same of a look differ in what their databases name.
+/// Two computed targets of one look differ in what the units that they cover read.
 #[test]
-fn computed_targets_of_one_look_count_their_own_databases() {
+fn computed_targets_of_one_look_count_their_own_reads() {
     let small = "[boundary.of-small]\npaths = ['small/**']\n[target.small]\n\
                  boundary = 'of-small'\nrunner = 'command'\ncommand = ['true']\n\
-                 database = 'main'\ncovered-by = ['t']\n[database.main]\n\
-                 image = 'postgres:18'\nschemas = ['seed']\ninputs = ['made/*.sql']\n\
-                 build-template = ['true']";
+                 reads = ['made/*.sql']\ncovered-by = ['t']";
     let repo = repo(
         &parts("", "", small),
         &["t/a.txt", "u/a.txt", "small/a.txt"],

@@ -63,7 +63,6 @@ impl Built {
 struct RustAction<'a> {
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     case_prefixes: &'a [String],
-    case_wrap: &'a [String],
     doc_only: bool,
     features: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -128,7 +127,6 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
     let RustTest {
         build,
         doc_only,
-        case_wrap,
         filter,
         case_prefixes,
         names,
@@ -154,7 +152,6 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
     } = build;
     let payload = RustAction {
         case_prefixes,
-        case_wrap,
         doc_only: *doc_only,
         features,
         filter: filter.as_deref(),
@@ -224,17 +221,6 @@ pub(super) fn env_is_unkeyed(name: &str, own: &BTreeMap<String, String>) -> bool
     LEASE_ENV_NAMES.contains(&name) || !env_kept_in_key(name, own, crate::process::metered_tmpdir())
 }
 
-/// Whether a step's launch sets `name` itself, whatever it inherits: the run's folder and lease, the
-/// grant, and the temporary folder, which is the run's own folder or the metered one. A step never
-/// sees an inherited value of these, so neither its part of a key nor its context holds them, in
-/// the starter and the worker alike.
-pub(super) fn step_launch_sets(name: &str) -> bool {
-    matches!(
-        name,
-        "TMPDIR" | TEMP_CONTROL_ENV | RUN_DIR_ENV | JUNIT_ENV | LEASE_ENV | CASE_LEASE_ENV
-    ) || LEASE_ENV_NAMES.contains(&name)
-}
-
 fn env_kept_in_key(name: &str, own: &BTreeMap<String, String>, metered_tmpdir: bool) -> bool {
     match name {
         "TMPDIR" | TEMP_CONTROL_ENV => !metered_tmpdir,
@@ -264,7 +250,6 @@ fn effective_environment_with(
 #[cfg(test)]
 mod tests {
     use super::{action, settings};
-    use crate::verdict_cache::around;
     use fastgate_workspace::config::{Find, LoadOptions, TargetSetting, load};
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
@@ -295,9 +280,7 @@ mod tests {
     fn parts_of(loaded: &fastgate_workspace::config::Loaded) -> (Vec<String>, Vec<u8>) {
         let root = loaded.root.to_string_lossy().into_owned();
         let run = &loaded.config.runs["t"];
-        let steps = around::steps(&loaded.config, &[], run);
-        let none = around::Inherits::new();
-        let act = action(loaded, ("t", run), (&steps, &none), super::Built::Alone)
+        let act = action(loaded, ("t", run), super::Built::Alone)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
@@ -518,7 +501,6 @@ mod tests {
             action(
                 &parts,
                 ("t", &parts.config.runs["t"]),
-                (&[], &around::Inherits::new()),
                 super::Built::Alone
             )
             .is_none()
@@ -554,22 +536,11 @@ mod tests {
     fn each_runner_and_everything_around_a_target_has_its_own_action() {
         let command =
             "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\n";
-        let step = |body: &str| {
-            format!(
-                "{command}needs = [\"s\"]\n[step.s]\ncommand = [\"make\"]\ninputs = [\"a\"]\n{body}"
-            )
-        };
         let configs = [
             command.to_owned(),
             format!("{command}junit = true\n"),
             format!("{command}wrap = [\"env\"]\n"),
             format!("{command}path-independent = false\n"),
-            step(""),
-            step("outputs = [\"b\"]\n"),
-            step("env = { A = \"1\" }\n"),
-            step("wrap = [\"env\"]\n"),
-            step("").replace("[\"make\"]", "[\"make\", \"all\"]"),
-            step("").replace("inputs = [\"a\"]", "inputs = [\"b\"]"),
             "[target.t]\nboundary = 'suite'\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"a/*\"] }\n".into(),
             "[target.t]\nboundary = 'suite'\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"b/*\"] }\n".into(),
             "[target.t]\nboundary = 'suite'\nrunner = \"go\"\npackages = [\"./...\"]\n".into(),

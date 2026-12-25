@@ -169,10 +169,8 @@ impl Workspace {
 fn rust(packages: &[&str]) -> Run {
     Run {
         skips: Vec::new(),
-        database: None,
         resources: Vec::new(),
         requests: Default::default(),
-        connections_per_case: None,
         resource_env: Default::default(),
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
@@ -187,7 +185,6 @@ fn rust(packages: &[&str]) -> Run {
                 group: None,
             },
             doc_only: false,
-            case_wrap: Vec::new(),
             filter: None,
             case_prefixes: Vec::new(),
             names: Default::default(),

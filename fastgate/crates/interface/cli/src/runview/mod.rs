@@ -501,11 +501,7 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
             let run = &loaded.config.runs[target];
             matches!(&run.kind, fastgate_workspace::config::RunKind::Parts(parts) if parts.contains(leaf))
         };
-        let runs = picked.targets.iter().filter(|target| contains(target));
-        (picked.targets.contains(leaf) || runs.clone().next().is_some())
-            && runs
-                .into_iter()
-                .all(|target| loaded.config.runs[target].needs.is_empty())
+        picked.targets.contains(leaf) || picked.targets.iter().any(contains)
     });
     picked
 }
@@ -627,7 +623,6 @@ pub(crate) fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnosti
         seen: Seen::default(),
         diagnostics: Vec::new(),
         stopped: None,
-        prepared: None,
     }
 }
 

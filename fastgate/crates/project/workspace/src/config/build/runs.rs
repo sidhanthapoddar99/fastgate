@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 pub(super) use suite::not_built;
 pub(crate) use suite::suite_owns_flag;
-pub use suite::{PytestWorkers, Suite, SuiteTool, WorkerDatabase};
+pub use suite::{PytestWorkers, Suite, SuiteTool};
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,13 +72,6 @@ pub struct Run {
     /// The entries of the project's skip list for this target. Those that leave a case out today
     /// enter the pass key.
     pub skips: Vec<super::skips::Skip>,
-    /// The `[database.<name>]` whose fresh copy each launch of the target gets: each native Rust
-    /// case, the command, or each file of a per-file command. For pytest, the controller's
-    /// database, which its worker-database path serves on its own.
-    pub database: Option<String>,
-    /// The connections each case may hold on `database`: its `connections-per-case`, or the
-    /// default. `None` without a database.
-    pub connections_per_case: Option<u32>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -123,17 +116,12 @@ impl RunKind {
     }
 
     /// One resource batch can live through a single test invocation.
-    /// The existing database controller owns a separate worker pool.
     pub fn whole_resource_launch(&self) -> bool {
         matches!(
             self,
             Self::Command { .. }
                 | Self::Suite(Suite {
-                    tool: SuiteTool::Pytest {
-                        split: false,
-                        database: None,
-                        ..
-                    },
+                    tool: SuiteTool::Pytest { split: false, .. },
                     ..
                 })
         )
@@ -193,12 +181,12 @@ impl RunKind {
     }
 
     /// The words the config gives the runner, which can hold credentials: a command's argv, the
-    /// Rust runner's filter, case wrapper and flags, or a suite's launcher and tool arguments.
+    /// Rust runner's filter and flags, or a suite's launcher and tool arguments.
     pub fn arguments(&self) -> impl Iterator<Item = &String> {
         let words: [&[String]; 3] = match self {
             Self::Command { argv, .. } => [argv, &[], &[]],
             Self::PerFile(command) => [&command.argv, &[], &[]],
-            Self::Rust(rust) => [rust.filter.as_slice(), &rust.case_wrap, &rust.flags],
+            Self::Rust(rust) => [rust.filter.as_slice(), &rust.flags, &[]],
             Self::Suite(suite) => [&suite.launcher, &suite.args, suite.tool.arguments()],
             Self::Go(_) | Self::Parts(_) => [&[], &[], &[]],
         };
@@ -300,7 +288,6 @@ impl RustTargets {
 pub struct RustTest {
     pub build: RustBuild,
     pub doc_only: bool,
-    pub case_wrap: Vec<String>,
     pub filter: Option<String>,
     /// Sorted, disjoint module paths with their trailing `::`. Empty selects all modules.
     pub case_prefixes: Vec<String>,
@@ -445,8 +432,6 @@ pub(super) fn run_of(
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
-        database: def.database.as_ref().map(|name| name.value.clone()),
-        connections_per_case: None,
     };
     (faults.len() == before).then_some(run)
 }
@@ -774,10 +759,11 @@ fn rust_kind(
             "`case-wrap` requires built-in native Rust test cases",
         ));
     }
+    // No run starts it, but `config migrate` reads the key, so a bad value is still a fault.
+    wrap_of(def.case_wrap.as_ref(), faults);
     Some(RunKind::Rust(RustTest {
         build,
         doc_only,
-        case_wrap: wrap_of(def.case_wrap.as_ref(), faults),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         case_prefixes,
         names,

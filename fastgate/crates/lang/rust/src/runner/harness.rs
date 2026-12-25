@@ -16,8 +16,7 @@ use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_run::case::{CaseId, CaseResult, Reported, output::Output};
 use fastgate_run::contract::{Filter, RunCtx};
-use fastgate_run::database::{Copy, Launched, Session, TargetDatabase};
-use fastgate_run::process::{Captured, NativeCase};
+use fastgate_run::process::{Captured, Copy, NativeCase};
 use fastgate_workspace::config::project::RunIgnored;
 use fastgate_workspace::config::{Names, RunKind};
 use libtest::{case_summary, witness};
@@ -246,9 +245,8 @@ fn list(
     args.extend_from_slice(flags(ctx));
     let launcher = ctx.launcher;
     let folder = launcher.native_case_folder(ctx.folder, "rust")?;
-    // Listing runs the tests' own code, so it reaches no database when the target has one.
-    let none = (ctx.run.database.is_some() || !ctx.run.resources.is_empty())
-        .then(|| Copy::none(&launcher.launch_env()));
+    // Listing runs the tests' own code, so it reaches no database when the target has a service.
+    let none = (!ctx.run.resources.is_empty()).then(|| Copy::none(&launcher.launch_env()));
     let output = launcher.native_case(NativeCase {
         cwd: &binary.cwd,
         folder: &folder,
@@ -325,48 +323,22 @@ impl Completed {
 }
 
 impl Case {
-    /// Runs the case, on a copy of its own when the target has a database `session`. A copy that
-    /// could not be made or dropped is a fault of the target, whatever the case said. One whose
-    /// case could not be seen to end is left to the session's end. A failed case is noted on the
-    /// target's database with its copy and its time, but not a `guest`, which runs at a low priority
-    /// and whose failure counts for nothing. It also says what became of its process.
-    pub(super) fn run(
-        &self,
-        ctx: &RunCtx<'_>,
-        (deadline, guest): (Instant, bool),
-        (case_wrap, database): (&[String], Option<(&dyn Session, &TargetDatabase<'_>)>),
-    ) -> (Completed, Ended) {
-        let session = database.map(|(session, _)| session);
+    /// Runs the case until `deadline`, at a `low` priority or not. It also says what became of its
+    /// process.
+    pub(super) fn run(&self, ctx: &RunCtx<'_>, when: (Instant, bool)) -> (Completed, Ended) {
         let mut ended = Ended::NotStarted;
-        let mut run = || {
-            let copy = session.map(|session| session.copy(&self.name));
-            let copy = copy.transpose()?;
-            let from = std::time::SystemTime::now();
-            let how = (case_wrap, copy.as_ref());
-            let row = self.execute(ctx, (deadline, guest), how, &mut ended)?;
-            let failed = matches!(row.reported, Reported::Failed | Reported::TimedOut) && !guest;
-            if let (Some((_, target)), Some(copy), true) = (database, &copy, failed) {
-                target.failed(Launched {
-                    copy: copy.name.clone(),
-                    case: self.id.0.clone(),
-                    from,
-                    to: std::time::SystemTime::now(),
-                });
+        let done = match self.execute(ctx, when, &mut ended) {
+            Ok(row) => {
+                if row.reported != Reported::Passed {
+                    ctx.launcher.note(&row.log_block());
+                }
+                Completed {
+                    row: Some(row),
+                    faults: Vec::new(),
+                }
             }
-            if row.reported != Reported::Passed {
-                ctx.launcher.note(&row.log_block());
-            }
-            let mut done = Completed {
-                row: Some(row),
-                faults: Vec::new(),
-            };
-            if let (Some(session), Some(copy)) = (session, copy) {
-                done.faults
-                    .extend(session.drop(&copy).err().map(|why| *why));
-            }
-            Ok(done)
+            Err(why) => Completed::fault(*why),
         };
-        let done = run().unwrap_or_else(|why: Box<Diagnostic>| Completed::fault(*why));
         (done, ended)
     }
 
@@ -374,7 +346,6 @@ impl Case {
         &self,
         ctx: &RunCtx<'_>,
         (deadline, low): (Instant, bool),
-        (case_wrap, copy): (&[String], Option<&Copy>),
         ended: &mut Ended,
     ) -> fastgate_diag::Result<CaseResult> {
         let launcher = ctx.launcher;
@@ -386,8 +357,7 @@ impl Case {
         folder
             .new_file(OUTCOME_FILE)
             .map_err(|why| incomplete(ctx, why))?;
-        let mut args = case_wrap.to_vec();
-        args.extend([
+        let mut args = vec![
             self.binary.executable.clone(),
             "--exact".into(),
             "--format".into(),
@@ -399,7 +369,7 @@ impl Case {
             "--show-output".into(),
             "--logfile".into(),
             outcome_path,
-        ]);
+        ];
         if self.ignored {
             args.push("--include-ignored".into());
         }
@@ -417,7 +387,7 @@ impl Case {
                 argv: &args,
                 extra_env: &environment,
                 own_values: false,
-                copy,
+                copy: None,
                 cap,
                 bytes: CASE_CAPTURE,
                 low,

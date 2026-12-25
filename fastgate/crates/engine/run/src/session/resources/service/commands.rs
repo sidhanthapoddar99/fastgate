@@ -1,4 +1,6 @@
 //! Runs the commands of a service, and reads what they wrote for the tests.
+mod variables;
+
 use super::{COPIES, Env, Told, WRITTEN};
 use crate::{
     machine::WorkCheck,
@@ -87,7 +89,7 @@ impl Worker<'_> {
             ..told.bindings(self.dir)
         };
         for line in lines {
-            let tool = program(self.root, line, &env, &vars)?;
+            let tool = program(self.root, line, &env)?;
             let child = command(self.root, line, &tool, &env, &vars)?;
             if line.background.as_ref().is_some_and(|b| b.value) {
                 self.stay(line, child, check)?;
@@ -127,18 +129,7 @@ impl Worker<'_> {
             .map_err(|_| "what a service's command wrote for the tests cannot be read")?;
         let bytes = bytes.unwrap_or_default();
         self.publishing(&bytes, self.held.last())?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| "`$FASTGATE_ENV` holds no text")?;
-        let mut env = Env::new();
-        for line in text.lines().filter(|line| !line.is_empty()) {
-            let (name, value) = line
-                .split_once('=')
-                .ok_or_else(|| format!("`{line}` in `$FASTGATE_ENV` is no NAME=value"))?;
-            if !fastgate_base::env::resource_output_name(name) || value.contains(['\0', '\r']) {
-                return Err(format!("`{name}` in `$FASTGATE_ENV` cannot be set for a test").into());
-            }
-            env.insert(name.into(), value.into());
-        }
-        Ok(env)
+        Ok(variables::read(&bytes)?)
     }
 
     /// Runs the service's `run`, and gives what it wrote.

@@ -13,10 +13,6 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     with open(sys.argv[1], encoding="utf-8") as file:
         job = json.load(file)
-    if job.get("batch"):
-        # Only xdist may assign a worker role. This process is the controller.
-        for key in ("PYTEST_XDIST_WORKER", "PYTEST_XDIST_WORKER_COUNT", "PYTEST_XDIST_TESTRUNUID"):
-            os.environ.pop(key, None)
     args = sys.argv[3:]
     # `python -m pytest` puts the working folder where a script's own folder stands now.
     if not getattr(sys.flags, "safe_path", False):

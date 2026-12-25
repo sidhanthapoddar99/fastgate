@@ -1,7 +1,8 @@
 use super::*;
-use crate::builds::turn::{Place, Takes};
+use crate::builds::turn::open;
 use fastgate_base::fs::claimed::Claimed;
-use fastgate_run::machine::Allowance;
+use fastgate_queue::run_table::Place;
+use fastgate_schedule::run_table::{Allowance, Busy, Takes};
 
 const GIB: u64 = 1 << 30;
 const ANY: Next = Next::Case {
@@ -24,7 +25,7 @@ fn members<const N: usize>(slots: u32, caps: [u32; N]) -> (tempfile::TempDir, [M
             run: &run,
             memory: None,
         };
-        let turns = Turns::open(table, allowance, slots).expect("the table");
+        let turns = open(table, allowance, slots).expect("the table");
         Member::new(cap, Some((turns, (format!("t{place}"), place))), later())
     });
     (dir, members)
@@ -84,7 +85,7 @@ fn idle_cores_take_a_target_beyond_the_runs_threads_to_its_cap() {
     let (turns, _) = target.run.as_ref().expect("a run's target");
     let asker = target.asker();
     let mut all = vec![got(&asker).expect("free"), got(&asker).expect("free")];
-    let idle = crate::builds::turn::Busy {
+    let idle = Busy {
         run: 100,
         machine: 100,
         usual: 2,

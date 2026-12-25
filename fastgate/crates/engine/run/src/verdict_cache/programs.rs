@@ -5,7 +5,7 @@
 use super::boundary::gap_text;
 use super::decide::Decided;
 use super::key::{Built, action, effective_environment, settings, written_environment};
-use super::{Pending, Run, around, decide};
+use super::{Pending, Run, decide};
 use crate::contract::Programs;
 use crate::session::TargetReport;
 use fastgate_cache::files::ignored::noise;
@@ -141,11 +141,7 @@ impl Run<'_> {
     /// nobody can tell them.
     fn settled_key(&self, target: &str, environment: &BTreeMap<String, String>) -> Option<String> {
         let run = self.loaded.config.runs.get(target)?;
-        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-        let steps = around::steps(&self.loaded.config, above, run);
-        let inherits = self.inherits(run, &steps)?;
-        let steps = (&steps[..], &inherits);
-        let action = action(self.loaded, (target, run), steps, Built::Alone)?;
+        let action = action(self.loaded, (target, run), Built::Alone)?;
         let effective = effective_environment(environment, &run.env);
         let facts = match self.pending.get(target) {
             Some(pending) => pending.before.beside_files(),

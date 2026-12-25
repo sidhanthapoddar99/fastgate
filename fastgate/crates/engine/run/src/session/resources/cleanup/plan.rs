@@ -1,7 +1,7 @@
 //! Only the original command and its verified inputs can retire an instance.
 mod written;
 use super::super::proof;
-use crate::resource_command::{Lookup, command, environment};
+use crate::resource_command::{command, environment};
 use fastgate_base::fs::{claimed::Claimed, dir::Dir, file::FileId, inspect};
 use fastgate_cache::declared;
 use fastgate_workspace::{
@@ -37,6 +37,9 @@ pub(super) struct Plan {
     /// Where the variables stand that a service's commands wrote after this plan was made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     written: Option<Written>,
+    /// How long the service lets one of its commands take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limit_ms: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -89,7 +92,6 @@ impl Step {
         tool: &str,
         args: &[String],
         dir: &Path,
-        prepared: Option<&Path>,
         names: &[PathBuf],
     ) -> Result<(), String> {
         let mut words = vec![tool.to_owned()];
@@ -101,10 +103,7 @@ impl Step {
                 .components()
                 .any(|p| p == std::path::Component::ParentDir)
                 && (!path.is_absolute()
-                    || !inline
-                        && (path.starts_with(root)
-                            || path.starts_with(dir)
-                            || prepared.is_some_and(|base| path.starts_with(base))))
+                    || !inline && (path.starts_with(root) || path.starts_with(dir)))
         };
         if !args.iter().all(|arg| portable(arg, false)) {
             return Err("stop must use scripts and inputs inside the project".into());
@@ -155,20 +154,12 @@ impl Step {
             }
         }
         // `env` has this copy's folder too. Without it the question is the same for every copy.
-        let lookup = Lookup::new(step, &environment(), vars)?;
-        let ask = proof::remembered(root, &lookup.env);
-        let which = lookup.which(&ask);
+        let alike = environment();
+        let which = proof::remembered(root, &alike);
         let untold = |name: &str, why: &str| proof::untold(step, name, why);
         let (tool, look) = Self::programs(root, (name, &args), &env, &which, &untold)?;
         let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        Self::check_operands(
-            root,
-            &tool,
-            &args,
-            Path::new(dir),
-            env.get("FASTGATE_PREPARED").map(Path::new),
-            names,
-        )?;
+        Self::check_operands(root, &tool, &args, Path::new(dir), names)?;
         let search = env.get_mut("PATH").ok_or(CHANGED)?;
         if let Some(direct) = look.direct(root, (*search).as_ref(), links)? {
             *search = direct;
@@ -260,6 +251,13 @@ impl Plan {
         matches!(self.written, Some(Written::Copies))
     }
 
+    /// The end of a command that starts now, when all of them have to be done at `until`.
+    pub(super) fn ends(&self, until: Instant) -> Instant {
+        let limit = self.limit_ms.map(Duration::from_millis);
+        let own = limit.and_then(|limit| Instant::now().checked_add(limit));
+        own.map_or(until, |own| own.min(until))
+    }
+
     pub(super) fn pin(
         loaded: &Loaded,
         home: &Path,
@@ -304,11 +302,6 @@ impl Plan {
         );
         // Only the copy's own receipt can run its bound stop commands.
         steps.truncate(commands.len());
-        // The file of a service says more than what its commands need.
-        if spec.service.is_none() {
-            let file = loaded.resource_path(name);
-            names.push(file.strip_prefix(root).unwrap_or(file).to_owned());
-        }
         // An idle service can outlive the checkout edit that invalidated it.
         // Seal the original release inputs before it starts.
         let snapshot = kept.then(|| parent.claim_child("release")).transpose()?;
@@ -326,7 +319,8 @@ impl Plan {
             inputs: String::new(),
             steps,
             retained: snapshot.as_ref().map(Claimed::identity),
-            written: Written::of(spec, kept),
+            written: Some(Written::of(spec, kept)),
+            limit_ms: spec.service.as_ref().and_then(|service| service.limit_ms),
         };
         plan.inputs = plan.digest(root, snapshot.as_ref().map(Claimed::path))?;
         Ok(plan)
@@ -448,7 +442,7 @@ mod tests {
         let (name, args) = words.split_first().unwrap();
         let names = ["stop.sh", "stop.py"].map(PathBuf::from);
         Step::programs(&root, (name, args), &env, &no_manager, &untold)
-            .and_then(|(tool, _)| Step::check_operands(&root, &tool, args, &data, None, &names))
+            .and_then(|(tool, _)| Step::check_operands(&root, &tool, args, &data, &names))
             .err()
     }
 

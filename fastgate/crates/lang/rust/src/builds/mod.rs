@@ -233,10 +233,8 @@ mod tests {
     pub(super) fn runner() -> Run {
         Run {
             skips: Vec::new(),
-            database: None,
             resources: Vec::new(),
             requests: Default::default(),
-            connections_per_case: None,
             resource_env: Default::default(),
             kind: RunKind::Rust(RustTest {
                 build: RustBuild {
@@ -258,7 +256,6 @@ mod tests {
                 data_readers: None,
                 doc_only: true,
                 filter: None,
-                case_wrap: Vec::new(),
             }),
             cwd: None,
             wrap: vec![],

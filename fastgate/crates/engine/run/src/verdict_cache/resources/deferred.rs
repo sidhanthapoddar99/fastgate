@@ -72,9 +72,10 @@ impl Run<'_> {
         if jobs.is_empty() {
             return;
         }
-        let snapshots = self.part_snapshots(jobs.iter().map(|(ask, _)| ask.clone()).collect());
+        let asked: Vec<Asked> = jobs.iter().map(|(ask, _)| ask.clone()).collect();
+        let snapshots = self.snapshots(&asked);
         let passes = self.passes();
-        for ((target, ..), proof) in jobs {
+        for ((target, _), proof) in jobs {
             let keys = PassKeys {
                 pass: &proof.key,
                 failed: &proof.failed,

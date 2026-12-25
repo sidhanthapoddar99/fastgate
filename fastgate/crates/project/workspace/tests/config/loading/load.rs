@@ -770,11 +770,8 @@ fn a_command_target_takes_a_database_and_refuses_a_session_of_its_own() {
         let loaded = Setup::new(&[("fastgate.toml", &format!("{target}{table}"))], &[]);
         let loaded = loaded.load(&[], &[]);
         if let Ok(loaded) = &loaded {
-            assert_eq!(
-                loaded.config.runs["t"].database.as_deref(),
-                Some("d"),
-                "{keys}"
-            );
+            let database = loaded.project.target["t"].value.database.as_ref();
+            assert_eq!(database.map(|d| &*d.value), Some("d"), "{keys}");
         }
         loaded.err().unwrap_or_default()
     };

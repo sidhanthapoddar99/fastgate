@@ -2,7 +2,7 @@
 //! one run.
 //!
 //! Each target entry is authenticated with an HMAC-SHA256 digest (using the store's private
-//! `case-key`) over its target name, effective environment, action, settings, steps, and config
+//! `case-key`) over its target name, effective environment, action, settings, and config
 //! paths, so no raw environment values are written to disk. Because the coordinator's look was
 //! taken earlier than the worker's start, any edit between coordinator snapshot and worker end
 //! is caught by `Listing::after` against the handed-off `Files` look and stores no pass.
@@ -16,7 +16,7 @@ use super::inside::Launch;
 use super::key::{Built, action, effective_environment, settings};
 use super::snapshot::{Own, Snapshot, SnapshotHandoff};
 use super::tools::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
-use super::{CheckoutIdentity, Choice, Pending, Run, Start, around, boundary};
+use super::{CheckoutIdentity, Choice, Pending, Run, boundary};
 use fastgate_base::bounded_io::{BoundedWriter, ByteCounter};
 use fastgate_base::fs::file::FileId;
 use fastgate_cache::{
@@ -218,9 +218,8 @@ impl Run<'_> {
                 environment,
                 // The worker's job holds it.
                 launched: _,
-                // The coordinator runs no step itself.
-                start: _,
-                started: _,
+                // The coordinator starts no service itself.
+                later: _,
                 // The worker plans its own watch and looks at the learned files itself.
                 watch: _,
                 observed: _,
@@ -380,9 +379,8 @@ impl Run<'_> {
             let Some(run) = self.loaded.config.runs.get(target) else {
                 return false;
             };
-            // Only a target that needs no step takes a handoff, and its look asks every tool in
-            // its own `cwd`, so each check it rests on has that `cwd`. A question asked from a
-            // parent folder belongs to a target with steps, whose worker looks for itself.
+            // The look of a target asks every tool in its own `cwd`, so each check it rests on has
+            // that `cwd`.
             let target_cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
             let here: Vec<_> = checks.iter().filter(|c| c.cwd == target_cwd).collect();
             if here.is_empty() {
@@ -474,8 +472,7 @@ impl Run<'_> {
                         &self.place,
                         self.loaded,
                     )?,
-                    start: Start::Looked,
-                    started: None,
+                    later: None,
                     environment,
                     launched,
                 },
@@ -490,20 +487,16 @@ impl Run<'_> {
     }
 
     /// Keyed HMAC-SHA256 digest binding a target's handoff entry to its target name, effective
-    /// environment, effective action/settings, filter, preceding steps, and keyed config paths.
+    /// environment, effective action/settings, filter and keyed config paths.
     fn handoff_digest(&self, target: &str, effective: &[(OsString, OsString)]) -> Option<String> {
         let run = self.loaded.config.runs.get(target)?;
         // An earlier observation cannot vouch for a mutable image at worker startup.
         if !run.resources.is_empty() {
             return None;
         }
-        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-        let steps = around::steps(&self.loaded.config, above, run);
         let part = self.scoped.get(target);
         let effective_run = part.unwrap_or(run);
-        let inherits = self.inherits(run, &steps)?;
-        let stepped = (&steps[..], &inherits);
-        let own_action = action(self.loaded, (target, effective_run), stepped, Built::Alone)?;
+        let own_action = action(self.loaded, (target, effective_run), Built::Alone)?;
         let own_settings = settings(self.loaded, target, effective_run);
         let mut h = Sha256::new_with_prefix(b"fastgate-before-handoff-v1\0");
         feed_bytes(&mut h, target.as_bytes());
@@ -514,10 +507,6 @@ impl Run<'_> {
         }
         feed_bytes(&mut h, &own_settings);
         feed_bytes(&mut h, &self.filters.key(target));
-        h.update((above.len() as u64).to_le_bytes());
-        for step in above {
-            feed_bytes(&mut h, step.as_bytes());
-        }
         h.update((self.configs.len() as u64).to_le_bytes());
         for cfg in &self.configs {
             feed_bytes(&mut h, cfg.as_os_str().as_encoded_bytes());

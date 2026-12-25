@@ -6,7 +6,7 @@
 
 use super::key::{Built, action, settings, written_environment};
 use super::tests::{NONE, committed_checkout, drawn_run, passing_report, scope};
-use super::{Mark, Run, Scope, around};
+use super::{Mark, Run, Scope};
 use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Fact, Ignored, Language, Languages, PassInputs, TestsFrom, ToolQuery};
 use crate::verdict::{CaseStatus, TargetStatus};
@@ -354,10 +354,7 @@ fn keys_and_each_build(
 ) -> ([Option<Bytes>; 4], EachBuild) {
     let listing = run.moment(asked, false).expect("a look at the checkout");
     let jobs = run.prepare_jobs(asked);
-    let before = run
-        .take(&jobs, &listing, true)
-        .remove(0)
-        .expect("a snapshot");
+    let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
     let (job, loaded) = (&jobs[0], run.loaded);
     let target = job.target.as_str();
     let keys = run.keys(target, &job.effective, &before).expect("keys");
@@ -368,7 +365,6 @@ fn keys_and_each_build(
         Some(&keys.failed),
     ];
     let whole = &loaded.config.runs[target];
-    let steps = around::steps(&loaded.config, &[], whole);
     let scope = VerdictScope {
         root: &loaded.root,
         common_git_dir: &run.common_git_dir,
@@ -376,9 +372,7 @@ fn keys_and_each_build(
     };
     let environment = written_environment(loaded, target, &job.effective);
     let alone = |of: &TargetConfig, built| {
-        let none = super::around::Inherits::new();
-        let action =
-            action(loaded, (target, of), (&steps, &none), built).expect("a Rust target's action");
+        let action = action(loaded, (target, of), built).expect("a Rust target's action");
         let keyed = KeyedRun {
             action: &action,
             settings: &settings(loaded, target, of),
@@ -618,9 +612,8 @@ fn a_failure_between_the_looks_refuses_the_pass_it_ended() {
     let decided = run.decide_all_with(&checkout.asked(&checkout.names), || {
         let beside = checkout.claim("beside");
         let mut red = checkout.run(&checkout.home, &beside, &languages);
-        let asked = checkout.asked(&["a".to_owned()]).into_iter();
-        let asked = asked.map(|(name, environment)| (name, environment, Vec::new()));
-        red.failed(asked.collect(), &BTreeSet::new(), None);
+        let asked = checkout.asked(&["a".to_owned()]);
+        red.failed(&asked, &BTreeSet::new(), None);
     });
     let reused: Vec<&str> = decided.reused.keys().map(String::as_str).collect();
     assert_eq!(reused, ["b"]);
@@ -864,7 +857,6 @@ mod always;
 #[cfg(all(test, unix))]
 mod beside_mise;
 mod build_folders;
-mod built_beside;
 mod cargo_advice;
 mod compared;
 mod graph;
@@ -875,25 +867,8 @@ mod ignored_script;
 #[cfg(all(test, unix))]
 mod legacy;
 
-#[test]
-fn preparation_cannot_accept_a_missing_worker_and_coordinator_snapshot() {
-    let checkout = Checkout::new(vec!["a".into()], |_| "shared.txt");
-    let lang = StubRust::default();
-    let languages = Languages::new().with(&lang);
-    let dir = checkout.claim("proof");
-    let mut run = checkout.run(&checkout.home, &dir, &languages);
-    assert!(
-        run.verify_preparation("a", None, &Default::default())
-            .is_err()
-    );
-}
-
-mod past_step;
-mod preparation;
 mod refused;
 mod replaced;
-#[cfg(all(test, unix))]
-mod rewritten;
 mod told;
 
 #[cfg(all(test, unix))]

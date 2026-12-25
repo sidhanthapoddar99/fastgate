@@ -185,13 +185,11 @@ fn every_mark_of_a_failure_reaches_the_graph() {
             run.mark_red_unknown("t");
         }),
         ("a run that looked for no pass", |case, run| {
-            let names = &case.checkout.names[..1];
-            let asked = case.checkout.asked(names).into_iter();
-            let asked = asked.map(|(name, env)| (name, env, Vec::new()));
-            run.failed(asked.collect(), &BTreeSet::new(), None);
+            let asked = case.checkout.asked(&case.checkout.names[..1]);
+            run.failed(&asked, &BTreeSet::new(), None);
         }),
         ("files that nothing keys any more", |_, run| {
-            run.failed(Vec::new(), &BTreeSet::from(["t".to_owned()]), None);
+            run.failed(&[], &BTreeSet::from(["t".to_owned()]), None);
         }),
     ];
     for (what, way) in ways {

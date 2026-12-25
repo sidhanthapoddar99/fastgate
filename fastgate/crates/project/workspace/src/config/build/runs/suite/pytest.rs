@@ -1,6 +1,6 @@
 //! pytest's own keys.
 
-use super::{Owned, Rules, SuiteTool, WorkerDatabase};
+use super::{Owned, Rules, SuiteTool};
 use crate::config::form::facts::pytest_words;
 use crate::config::keys::target::TargetDef;
 use fastgate_base::env::PYTEST_WORKERS_ENV;
@@ -31,28 +31,19 @@ pub(super) const RULES: Rules = Rules {
 
 pub(super) fn tool(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
     let split = def.split.as_ref().is_none_or(|split| split.value);
-    let database = match (&def.database, &def.worker_urls_env) {
-        (None, None) => None,
-        (Some(key), None) | (None, Some(key)) => {
-            faults.push(key.diagnostic(
-                &codes::config::BAD_VALUE,
-                "pytest needs both database and worker-urls-env",
-            ));
-            None
+    match (&def.database, &def.worker_urls_env) {
+        (None, None) => {}
+        (Some(key), None) | (None, Some(key)) => faults.push(key.diagnostic(
+            &codes::config::BAD_VALUE,
+            "pytest needs both database and worker-urls-env",
+        )),
+        (Some(_), Some(urls)) => {
+            let why = invalid(def, split, &urls.value);
+            faults.extend(why.map(|why| urls.diagnostic(&codes::config::BAD_VALUE, why)));
         }
-        (Some(db), Some(urls)) => {
-            if let Some(why) = invalid(def, split, &urls.value) {
-                faults.push(urls.diagnostic(&codes::config::BAD_VALUE, why));
-            }
-            Some(WorkerDatabase {
-                name: db.value.clone(),
-                urls_env: urls.value.clone(),
-            })
-        }
-    };
+    }
     SuiteTool::Pytest {
         split,
-        database,
         workers: workers(def),
         batch: None,
     }

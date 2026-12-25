@@ -9,14 +9,14 @@ use super::named;
 use super::reach::{Reach, ends_as_script};
 use super::snapshot::until;
 use super::words::Named;
-use crate::resource_command::{environment, evidence_words};
+use crate::resource_command::environment;
 use fastgate_base::parallel::ordered;
 use fastgate_base::threads::own_or_one;
 use fastgate_cache::files::Files;
 use fastgate_cache::ordinary::Results;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
-use fastgate_workspace::config::{Loaded, Run, RunKind, Step};
+use fastgate_workspace::config::{Loaded, Run, RunKind};
 use fastgate_workspace::git::Repo;
 pub use hidden::{check_scripts, hidden_by, trusted_reads};
 pub use look::Look;
@@ -110,18 +110,10 @@ pub(super) fn own_words(run: &Run) -> Vec<String> {
     words
 }
 
-/// The commands that run beside a check: those of its `steps`, and what its database starts.
-pub(super) fn beside(loaded: &Loaded, run: &Run, steps: &[(&str, &Step)]) -> Vec<Vec<String>> {
-    let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
-    let mut beside: Vec<Vec<String>> = steps.iter().map(words).collect();
-    beside.extend(super::snapshot::hooks(loaded, run));
-    beside
-}
-
 /// Whether a check starts anything whose scripts must be followed. Its compiler knows the rest.
-pub(super) fn inspected(run: &Run, beside: &[Vec<String>]) -> bool {
+pub(super) fn inspected(run: &Run) -> bool {
     let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
-    !compiles || !beside.is_empty() || !run.wrap.is_empty()
+    !compiles || !run.wrap.is_empty()
 }
 
 /// Each check that must run again because one of `changed`, whole paths, is a file that its words
@@ -151,25 +143,21 @@ pub(super) fn says_reads(loaded: &Loaded, name: &str) -> bool {
     target.is_some_and(|target| target.value.says_reads == Some(true))
 }
 
-/// The commands of `run` with the variables that they start with, or `None` for a check that starts
+/// The command of `run` with the variables that it starts with, or `None` for a check that starts
 /// nothing whose scripts are followed.
-fn commands(
+fn command(
     loaded: &Loaded,
     run: &Run,
     base: &BTreeMap<String, String>,
-) -> Option<(Vec<Command>, BTreeMap<String, String>)> {
-    let steps = super::around::steps(&loaded.config, &[], run);
-    let beside = beside(loaded, run, &steps);
-    if !inspected(run, &beside) {
+) -> Option<(Command, BTreeMap<String, String>)> {
+    let words = own_words(run);
+    if !inspected(run) || words.is_empty() {
         return None;
     }
     let mut env = base.clone();
     env.extend(run.env.clone());
     let cwd = run.cwd.clone().unwrap_or_else(|| loaded.root.clone());
-    let beside = beside.into_iter().map(|words| (loaded.root.clone(), words));
-    let commands = beside.chain([(cwd, own_words(run))]);
-    let commands = commands.filter(|(_, words)| !words.is_empty());
-    Some((commands.collect(), env))
+    Some(((cwd, words), env))
 }
 
 /// The first of `changed` that is a script behind the commands of `run`, or data that one names.
@@ -179,10 +167,10 @@ fn led_to<'c>(
     (name, run, base): (&str, &Run, &BTreeMap<String, String>),
     changed: &'c [PathBuf],
 ) -> Option<&'c PathBuf> {
-    let (commands, env) = commands(loaded, run, base)?;
+    let (command, env) = command(loaded, run, base)?;
     let mut reach = match says_reads(loaded, name) {
-        true => look.follow(commands, &env).limited(true),
-        false => look.follow_to_doubt(commands, &env),
+        true => look.follow([command], &env).limited(true),
+        false => look.follow_to_doubt([command], &env),
     };
     let data = std::mem::take(&mut reach.data_files);
     let data: BTreeSet<PathBuf> = data.iter().map(|path| look.whole(path)).collect();
@@ -210,17 +198,12 @@ fn named(words: &BTreeSet<String>, path: &Path) -> bool {
     words.any(|word| !word.as_os_str().is_empty() && path.ends_with(word))
 }
 
-/// The commands of a service or an older resource.
+/// The commands of a service.
 pub(super) fn of_resource(loaded: &Loaded, name: &str) -> Vec<Command> {
     let spec = &loaded.project.resource[name].value;
-    if let Some(service) = &spec.service {
-        return placed(&loaded.root, of_service(&loaded.root, spec, service));
-    }
-    let vars = spec.bindings();
-    let words = spec
-        .commands()
-        .map(|command| evidence_words(command, &vars));
-    words.map(|words| (loaded.root.clone(), words)).collect()
+    let service = spec.service.as_ref();
+    let lines = service.map(|service| of_service(&loaded.root, spec, service));
+    placed(&loaded.root, lines.unwrap_or_default())
 }
 
 fn placed(root: &Path, lines: Vec<Vec<String>>) -> Vec<Command> {

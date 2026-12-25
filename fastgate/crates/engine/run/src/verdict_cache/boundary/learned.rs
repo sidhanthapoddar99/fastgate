@@ -48,21 +48,6 @@ impl Known {
 }
 
 impl Recorded {
-    /// Looks again, right before the target starts, at each file that its steps `make`. They wrote
-    /// it after the first look, and what the target reads is what they left.
-    pub(in crate::verdict_cache) fn look_at_start(
-        &mut self,
-        top: &Path,
-        makes: impl Fn(&Path) -> bool,
-    ) {
-        let looked = fastgate_base::fs::file::stamped_now();
-        for known in &mut self.before {
-            if makes(&top.join(&known.path)) {
-                *known = Known::at(top, std::mem::take(&mut known.path), looked);
-            }
-        }
-    }
-
     /// Whether `path`, below `top`, is a file the record names, so the watch leaves it alone.
     pub(super) fn holds(&self, top: &Path, path: &Path) -> bool {
         let own = path
@@ -139,7 +124,7 @@ impl Run<'_> {
             // using that name in the warning, its remedy or the stored reason.
             if now.is_none() && was.is_some() {
                 self.tell_what_it_writes(
-                    (&target.name, pending.started),
+                    &target.name,
                     fastgate_cache::declared::IgnoredChange::Removed,
                     &BTreeSet::new(),
                 );
@@ -214,11 +199,7 @@ impl Run<'_> {
     ) -> Option<Counted> {
         let look = self.recheck(true);
         let whole = at.inputs().whole();
-        let mut counted = whole.unlisted(at.ignored()?);
-        if at.unsaid.is_some() {
-            // The target itself may have made a file after its steps.
-            counted = whole.unlisted(whole.ignored()).beside(counted)?;
-        }
+        let mut counted = whole.unlisted(at.ignored());
         let stamps = at.inputs().stamps().iter().chain(artifacts);
         let stamps = stamps.map(|stamp| (stamp.key().0.to_owned(), stamp.key().1));
         let rest = rest.map(|path| self.place.repo.top.join(path));

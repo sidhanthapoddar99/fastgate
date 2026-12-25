@@ -3,13 +3,11 @@
 use super::{Claimed, Entry, Pin, ResourceFault, ResourceGrant, Workers, cleanup};
 use crate::process::redact::Redactor;
 use fastgate_store::Area;
-use std::sync::Arc;
 
 const REVISION: &str = "probe-revision";
 
-#[derive(Clone)]
 pub(in crate::session::resources) enum Mask {
-    Known(Arc<Published>),
+    Known(Box<Published>),
     Unknown,
 }
 
@@ -47,7 +45,7 @@ impl Mask {
         }
         let folder = folder(grant, entry)?;
         let revision = folder.read_bounded(REVISION, 128)?;
-        Ok(Self::Known(Arc::new(Published {
+        Ok(Self::Known(Box::new(Published {
             folder,
             revision,
             secrets: workers.published.take(),

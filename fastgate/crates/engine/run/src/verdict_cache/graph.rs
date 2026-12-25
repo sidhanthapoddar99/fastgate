@@ -288,7 +288,6 @@ impl Run<'_> {
             let known = match of {
                 Some(of) => RunFact::Resource {
                     key: value,
-                    identity: of.identity,
                     settings: &of.settings,
                     shared: of.shared,
                 },

@@ -6,11 +6,12 @@
 //! memory: a target takes its group's record before the turn, and gives the turn back before it
 //! takes the lock of an output folder's retries. If its processes cannot be shown gone the target ends at once, so the run can settle it.
 
-use crate::builds::turn::{Grant, Place, Turns};
+use crate::builds::turn::{in_line, open};
 use crate::jobs::Funding;
 use crate::jobserver;
 use crate::runner::{clock, incomplete, remaining};
 use fastgate_exec::process::Retire;
+use fastgate_queue::run_table::{Grant, Place};
 use fastgate_run::contract::RunCtx;
 use fastgate_run::process::{CompilerJobs, Opening};
 use std::time::{Duration, Instant};
@@ -118,7 +119,7 @@ pub(in crate::runner) fn place<'c>(ctx: &'c RunCtx<'_>) -> Place<'c> {
 /// The target waits for another one's build, so no build of the run gives way to it meanwhile.
 pub(super) fn quiet(ctx: &RunCtx<'_>, funding: &Funding) {
     if let Some(allowance) = funding.allowance
-        && let Ok(turns) = Turns::open(place(ctx), allowance, funding.width)
+        && let Ok(turns) = open(place(ctx), allowance, funding.width)
     {
         turns.quiet(&funding.member);
     }
@@ -156,9 +157,8 @@ pub(in crate::runner) fn fund(
     let refused = |why: String| incomplete(ctx, why);
     let width = width(funding);
     let began = Instant::now();
-    let turns = Turns::open(place(ctx), allowance, funding.width).map_err(refused)?;
-    let line = turns.line(&funding.member, funding.place);
-    let mut line = line
+    let turns = open(place(ctx), allowance, funding.width).map_err(refused)?;
+    let mut line = in_line(&turns, &funding.member, funding.place)
         .alone(funding.alone)
         .growing(ctx.leads_back.told() != Some(false));
     let mut grant = loop {
@@ -193,9 +193,8 @@ pub(in crate::runner) fn fund(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builds::turn::{Next, Takes};
     use fastgate_base::fs::claimed::Claimed;
-    use fastgate_run::machine::Allowance;
+    use fastgate_schedule::run_table::{Allowance, Next, Takes};
 
     const GIB: u64 = 1 << 30;
     const ANY: Next = Next::Case {
@@ -225,8 +224,8 @@ mod tests {
                 run: &run,
                 memory: None,
             };
-            let turns = Turns::open(place, allowance, 1).expect("the table");
-            let mut line = turns.line("a", 0);
+            let turns = open(place, allowance, 1).expect("the table");
+            let mut line = in_line(&turns, "a", 0);
             let mut grant = line.ready(8, 0).unwrap().expect("the turn");
             assert_eq!((grant.jobs(), grant.tokens().is_some()), (Some(1), true));
             let opening = opened(&mut grant, |_| leads).unwrap();
@@ -251,7 +250,7 @@ mod tests {
             run: &run,
             memory: None,
         };
-        let turns = Turns::open(place, allowance, 8).expect("the table");
+        let turns = open(place, allowance, 8).expect("the table");
         drop(Funded::one_job(
             turns.launch(("a", 0), ANY, (GIB, None)).unwrap(),
         ));

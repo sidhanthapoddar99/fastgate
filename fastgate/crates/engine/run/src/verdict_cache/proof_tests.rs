@@ -83,7 +83,6 @@ fn a_failed_empty_or_reused_target_is_never_proved() {
     reused.reused = Some(ReusedPass {
         origin: "earlier".into(),
         passed: 1,
-        after_steps: None,
         chosen: None,
     });
     assert!(judged_pass(&reused).is_none());
@@ -98,9 +97,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
         resource_env: Default::default(),
         requests: Default::default(),
         skips: Vec::new(),
-        database: None,
         resources: Vec::new(),
-        connections_per_case: None,
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
                 manifest: "Cargo.toml".into(),
@@ -126,7 +123,6 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
                 }),
             },
             doc_only: false,
-            case_wrap: Vec::new(),
             filter: None,
             case_prefixes: Vec::new(),
             names: Default::default(),

@@ -321,7 +321,7 @@ pub(super) fn wait_for(
     (deadline, mut sleep): (Instant, impl FnMut(Duration)),
 ) -> fastgate_diag::Result<Option<FileLock>> {
     use fastgate_base::fs::flock::open_lock_file;
-    crate::builds::turn::holds_none("a lock");
+    fastgate_queue::run_table::holds_none("a lock");
     loop {
         let Ok(file) = open_lock_file(path) else {
             return Ok(None);

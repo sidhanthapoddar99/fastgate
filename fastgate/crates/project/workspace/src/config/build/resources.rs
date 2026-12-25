@@ -110,7 +110,7 @@ pub(super) fn pytest_batch(
         Copies::Exact(_) => None,
     }) {
         if width.is_none()
-            || run.database.is_some()
+            || target.database.is_some()
             || private().count() != 1
             || SuiteTool::sets_worker_count(target)
             || SuiteTool::restarts_workers(target)

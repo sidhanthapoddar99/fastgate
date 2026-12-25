@@ -57,11 +57,6 @@ impl Scratch {
         self.path().join("producer-stage")
     }
 
-    // Portable scratch is never swept without its live owner.
-    pub fn native_borrower(&self) -> Result<(), String> {
-        Ok(())
-    }
-
     pub fn producer(&self) -> io::Result<TempDir> {
         Builder::new().prefix("producer-").tempdir_in(self.path())
     }

@@ -1,15 +1,5 @@
 use super::*;
 
-/// What the services of most fixtures are charged. They are small scripts, and the default of 1 GiB
-/// for each copy would ask for more than the run of these tests may have left.
-const LIGHT_SERVICE: &str = "64MiB";
-
-/// Sets what fastgate charges for a service that names no size of its own.
-fn container_memory(p: &Project, size: &str) {
-    let text = format!("[resources]\ncontainer-memory='{size}'\n");
-    common::write(p.home.path(), ".fastgate/fastgate.toml", &text);
-}
-
 fn example() -> Project {
     Project::new(&[
         ("fastgate.toml", ""),
@@ -155,104 +145,6 @@ fn a_superseded_container_declaration_cannot_create_a_service() {
     assert!(!p.dir.path().join("ran").exists());
 }
 
-/// The files that the commands of a resource name and its `inputs` do not list, each once: what a
-/// command reads, a Compose file after `-f`, and a script that it runs. A listed script can read
-/// more, so it is told too, and one in the folder for scripts never is. No command starts.
-#[test]
-fn check_warns_once_of_each_file_that_a_resource_uses_without_starting_a_command() {
-    let p = example();
-    let root = p.dir.path();
-    let recipes = [
-        (
-            "seed",
-            "inputs: []\nidentity: {run: [touch, invoked]}\nstart: [{run: [cat, seed.sql, seed.sql]}]\nstop: []\n",
-        ),
-        (
-            "stack",
-            r#"inputs: []
-start:
-  - run: [docker, compose, -p, "{id}", -f, stack.yaml, -f, override.yaml, up, -d, --wait]
-stop:
-  - run: [sh, -c, 'docker compose -p "$FASTGATE_ID" -f stack.yaml -f override.yaml down -v']
-"#,
-        ),
-        (
-            "mail",
-            r#"inputs: [direct, shell.sh, data.sh]
-start:
-  - run: [./direct]
-  - run: [sh, shell.sh]
-  - run: [sh, -c, 'python3 nested.py']
-  - run: [cat, data.sh]
-  - run: [sh, .fastgate/resources/scripts/inside.sh]
-stop: []
-"#,
-        ),
-        (
-            "warm",
-            r#"inputs: []
-prepare: [{run: [touch, invoked]}]
-release: [{run: [sh, cleanup.sh]}]
-max-copies: 3
-start: [{run: [touch, invoked]}]
-ready: [{run: ['true']}]
-stop: []
-"#,
-        ),
-    ];
-    for (name, recipe) in recipes {
-        common::write(root, &format!(".fastgate/resources/{name}.yaml"), recipe);
-    }
-    for file in ["stack.yaml", "override.yaml", "seed.sql"] {
-        common::write(root, file, "services: {}\n");
-    }
-    for file in ["direct", "shell.sh", "nested.py", "data.sh", "cleanup.sh"] {
-        common::write_script(&root.join(file), "#!/bin/sh\ntouch invoked\n");
-    }
-    common::write(root, ".fastgate/resources/scripts/inside.sh", "exit 0");
-    let api = root.join(".fastgate/boundaries/api.toml");
-    let text = std::fs::read_to_string(&api).unwrap();
-    let text = text.replace("['mail']", "['seed','stack','mail','warm']");
-    std::fs::write(api, text).unwrap();
-    let (doc, out) = p.json(&["check", "--json"], &[]);
-    assert!(
-        out.status.success() && !root.join("invoked").exists(),
-        "{doc}"
-    );
-    let mut told: Vec<_> = doc["diagnostics"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|told| told["code"] == "FG2062")
-        .map(|told| told["cause"].as_str().unwrap())
-        .collect();
-    let hidden = "fastgate can't see what the script opens. List that in the service's `reads`";
-    let mut missing = Vec::new();
-    for (resource, file, script) in [
-        ("seed", "seed.sql", false),
-        ("stack", "stack.yaml", false),
-        ("stack", "override.yaml", false),
-        ("mail", "direct", true),
-        ("mail", "shell.sh", true),
-        ("mail", "nested.py", true),
-        ("warm", "cleanup.sh", true),
-    ] {
-        let of = |cause: &&str| {
-            let [resource, file] = [resource, file].map(|name| format!("`{name}`"));
-            let says = cause.contains(hidden) == script;
-            says && cause.contains(&resource) && cause.contains(&file)
-        };
-        match told.iter().position(of) {
-            Some(at) => drop(told.remove(at)),
-            None => missing.push(file),
-        }
-    }
-    assert!(
-        missing.is_empty() && told.is_empty(),
-        "missing {missing:?}, beyond {told:?}"
-    );
-}
-
 #[cfg(target_os = "linux")]
 mod workers;
 
@@ -264,9 +156,6 @@ mod live;
 
 #[cfg(target_os = "linux")]
 mod manager;
-
-#[cfg(target_os = "linux")]
-mod prepare;
 
 #[cfg(target_os = "linux")]
 mod page;

@@ -131,7 +131,7 @@ fn an_answer_after_the_run_differs_when_it_names_another_program_or_none() {
     assert!(!of(&one, &named("a secret line")).contains("secret"));
 }
 
-/// A step or another target can empty the list of mise's folders. The look before the next target
+/// Another target can empty the list of mise's folders. The look before the next target
 /// then asks mise itself, and what the folders gave before that command says nothing any more.
 #[test]
 fn what_the_folders_gave_before_a_command_judges_no_later_look() {

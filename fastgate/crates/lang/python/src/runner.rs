@@ -18,15 +18,13 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
     Capabilities, Executed, Filter, Grain, ResultSink, RunCtx, Runner, Schedule,
 };
-use fastgate_run::database::{Databases, Workers};
 use fastgate_run::language::ToolQuery;
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_run::width::test_width;
 use fastgate_run::{CaseId, CaseResult, Reported};
-use fastgate_workspace::config::{Suite, SuiteTool};
+use fastgate_workspace::config::Suite;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::time::Instant;
 use stop::{Proof, Stop, Watched, left};
 
 /// How often processes that died are followed by others for the files they left.
@@ -37,7 +35,6 @@ pub(crate) struct PytestRunner<'a> {
     /// Whether the test files may run in groups.
     pub split: bool,
     pub records: Folder<'a>,
-    pub databases: Option<&'a dyn Databases>,
     pub schedule: Schedule<'a>,
 }
 
@@ -93,7 +90,7 @@ impl Runner for PytestRunner<'_> {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             grain: Grain::Case,
-            filter: !crate::has_worker_database(self.suite),
+            filter: true,
         }
     }
 
@@ -115,22 +112,7 @@ impl Runner for PytestRunner<'_> {
             left_out: ctx.left_out,
             stop: None,
         };
-        let workers = match self.workers(ctx, filter) {
-            Ok(workers) => workers,
-            Err(why) => return Executed::stopped(*why),
-        };
-        let result = self.run(ctx, filter, &mut tally, workers.as_ref());
-        if let Some(workers) = workers {
-            if fastgate_exec::process::owned::launches_blocked() {
-                tally.fault(
-                    ctx.target,
-                    "database worker retirement could not be verified",
-                );
-            } else {
-                tally.faults.extend(workers.session.close());
-            }
-        }
-        match result {
+        match self.run(ctx, filter, &mut tally) {
             Err(fault) if tally.rows.is_empty() => return report::stopped(*fault, tally.faults),
             // Cases that ended before the fault keep their results beside it.
             Err(fault) => tally.faults.push(*fault),
@@ -146,49 +128,18 @@ impl Runner for PytestRunner<'_> {
         report::executed(ctx.target, filter, tally)
     }
 
-    /// A parameter can be made while pytest collects, and a run with a worker database takes no
-    /// filter.
+    /// A parameter can be made while pytest collects.
     fn recalls(&self, _: (&Path, &str), filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
-        let takes = || filter.takes_always(case, '[');
-        self.capabilities().filter.then(takes).flatten()
+        filter.takes_always(case, '[')
     }
 }
 
 impl PytestRunner<'_> {
-    fn workers(
-        &self,
-        ctx: &RunCtx<'_>,
-        filter: Option<&Filter>,
-    ) -> fastgate_diag::Result<Option<Workers>> {
-        let SuiteTool::Pytest {
-            database: Some(db), ..
-        } = &self.suite.tool
-        else {
-            return Ok(None);
-        };
-        if filter.is_some()
-            || !ctx.left_out.is_empty()
-            || matches!(self.schedule, Schedule::Around(_))
-        {
-            return Err(ctx
-                .cannot_start("pytest-xdist requires the full test selection")
-                .boxed());
-        }
-        let broker = self
-            .databases
-            .ok_or_else(|| ctx.cannot_start("this run serves no database").boxed())?;
-        let width = test_width(self.suite.parallel, ctx.width);
-        broker
-            .workers(db, &ctx.run.env, width, Instant::now() + ctx.run.timeout)
-            .map(Some)
-    }
-
     fn run(
         &self,
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
         tally: &mut Tally<'_>,
-        workers: Option<&Workers>,
     ) -> fastgate_diag::Result<()> {
         let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
         let (var, ask, hidden) = (
@@ -199,7 +150,7 @@ impl PytestRunner<'_> {
         let search = Search::of(self.suite, ctx.run, ctx.root, (&var, &ask, &hidden));
         let python = search.find().map_err(|why| missing(ctx, &why))?;
         let install = search.installs_pytest(&python);
-        let bench = Bench::new(ctx, self.suite, python, workers)?;
+        let bench = Bench::new(ctx, self.suite, python)?;
         let mut records = Records::load(self.records, ctx.target);
         let mut jobs = match (self.schedule, filter) {
             (Schedule::Around(cases), _) => vec![plan::of_cases(ctx.root, cases)],
@@ -269,10 +220,11 @@ impl PytestRunner<'_> {
     ) -> fastgate_diag::Result<(Vec<Done>, Watched)> {
         let beside = jobs.len() > 1;
         let stops = matches!(self.schedule, Schedule::FailFast);
-        // Times that are known give an even split, so no process has much left when another ends.
-        let gives = beside && records.files.is_empty();
         for job in &mut jobs {
-            (job.stops, job.gives) = (stops, gives);
+            // A file that passes only after another one stays with it, so its group stays whole.
+            let mut files = records.files.iter();
+            let tied = files.any(|(name, file)| file.needs.is_some() && job.takes(name));
+            (job.stops, job.gives) = (stops, beside && !tied);
         }
         let proof = Proof {
             records,

@@ -118,7 +118,7 @@ impl Walk<'_> {
     }
 
     /// Resolve the exact path first. A regular file that Git lists counts by
-    /// its place in the list. One that only a step or a reads table names, and
+    /// its place in the list. One that only the reads table names, and
     /// each other file, needs a stamp under the read name. Whether this look
     /// has the bytes of a listed file says only what else was asked for.
     fn read_path(&mut self, path: &str, files: &Files, literal: bool) -> Result<Read, Stop> {

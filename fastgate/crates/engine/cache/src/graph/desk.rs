@@ -170,7 +170,7 @@ impl Desk {
 }
 
 impl Questions {
-    /// The last question about a target counts, such as that of the look after its steps, whose
+    /// The last question about a target counts, such as that of a look after a recipe, whose
     /// files and scope may be others.
     fn add(&mut self, question: Question) {
         let scope = &question.work.scope;

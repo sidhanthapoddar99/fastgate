@@ -99,61 +99,6 @@ fn naming_the_compiler_for_another_target_leaves_running_cases_alone() {
 }
 
 #[test]
-fn serial_run_stores_every_cacheable_pass_in_one_run() {
-    let names: Vec<String> = (1..=6).map(|i| format!("t{i:02}")).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let config = format!(
-        "{ONE_THREAD}[step.prep]\ncommand = ['true']\noutputs = ['generated/**']\n{}{}",
-        targets(&names[..2], &format!("needs = ['prep']\n{DECLARED}")),
-        targets(&names[2..], DECLARED)
-    );
-    let mut crates = vec![("mathlib", "", PASS_3)];
-    crates.extend(
-        names
-            .iter()
-            .map(|name| (*name, USES_MATHLIB, LEAF2_ASSERT_3)),
-    );
-    let checkout = Checkout::new(&config, &crates, |_| {});
-    let args = [&["--why"], &*names].concat();
-
-    let (first, exit1) = checkout.run(&args);
-    assert_eq!(exit1, 0, "{first}");
-    assert!(
-        first["diagnostics"]
-            .as_array()
-            .is_some_and(|list| list.iter().any(|d| d["code"] == "FG6015")),
-        "expected serial run diagnostic FG6015: {first}"
-    );
-    assert_no_stale_warning(&first);
-    // One build for the two targets that need the step, one for the rest.
-    let builds = checkout.builds();
-    assert_eq!(builds.len(), 2, "{builds:?}");
-
-    let stored = names[2..]
-        .iter()
-        .filter(|name| {
-            target(&first, name)["cache"]["why"]
-                .as_str()
-                .unwrap_or("")
-                .contains("a verified pass was stored")
-        })
-        .count();
-    assert_eq!(
-        stored, 4,
-        "all four cacheable targets in a serial run must store passes in run 1: {first}"
-    );
-
-    let asked = checkout.metadata().len();
-    let (second, exit2) = checkout.run(&args);
-    assert_eq!(exit2, 0, "{second}");
-    assert_reused(&second, &names[2..]);
-    // Only a command can change what the tools say, so the targets whose passes are reused take
-    // the answers of the one before.
-    let asked = checkout.metadata().len() - asked;
-    assert!(asked <= 4, "{asked} questions, two targets ran: {second}");
-}
-
-#[test]
 fn a_workspace_with_member_globs_asks_for_its_metadata_once() {
     let names = ["t01", "t02", "t03"];
     let config = format!("{ONE_THREAD}{}", targets(&names, ""));

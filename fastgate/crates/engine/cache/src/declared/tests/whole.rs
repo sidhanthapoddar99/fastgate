@@ -1,10 +1,8 @@
 //! The key of a target that declares no inputs, and what a run may not change under it.
 
-mod installed;
 #[cfg(unix)]
 mod late_reads;
 mod observation;
-mod preparation;
 
 use super::*;
 use crate::globs::tests::globs;
@@ -325,7 +323,7 @@ fn a_change_during_the_run_names_its_file_also_when_it_was_undone() {
 }
 
 #[test]
-fn a_listed_file_that_a_step_writes_again_counts_by_its_content() {
+fn a_listed_file_that_a_build_writes_again_counts_by_its_content() {
     let mut checkout = Checkout::new("");
     checkout.write("app/made.txt", "one");
     let same = |now: &Checkout| now.write("app/made.txt", "one");

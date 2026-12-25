@@ -7,10 +7,11 @@
 //! them back when another run comes.
 
 use super::{Failure, Place, Reserved, Work, fault, is_gate, is_rust};
-use fastgate_lang_rust::builds::turn::Turns;
+use fastgate_lang_rust::builds::turn;
 use fastgate_queue::Lease;
 use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
-use fastgate_run::machine::Allowance;
+use fastgate_queue::run_table::Turns;
+use fastgate_schedule::run_table::Allowance;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -60,7 +61,7 @@ impl Reserved {
         });
         // The table opens with the threads the run has now. Without it the target makes its own and
         // says why that fails.
-        let Some((events, turns)) = events.zip(Turns::open(place, allowance, self.width).ok())
+        let Some((events, turns)) = events.zip(turn::open(place, allowance, self.width).ok())
         else {
             return targets(self.width);
         };
@@ -125,12 +126,7 @@ impl Grows<'_> {
         let mut more = true;
         while more && next(told, ended, LOOKS_AGAIN, || self.over()) {
             let before = self.lease.runner_memory();
-            self.width = match lends {
-                true => self.borrow_or_return(&runs),
-                false => self
-                    .events
-                    .grow_while(self.lease, self.width, self.most, &runs),
-            };
+            self.width = self.adjusted(&runs);
             let memory = self.lease.runner_memory().saturating_sub(before);
             let raised = self.allowance.raised(memory, self.width);
             if memory > 0 && self.turns.raise(raised).is_ok() {
@@ -142,9 +138,9 @@ impl Grows<'_> {
         }
     }
 
-    /// The width of a run that may borrow the reserve. What it no longer may use goes back to the
-    /// queue as the cases on it end.
-    fn borrow_or_return(&self, runs: &dyn Fn() -> bool) -> u32 {
+    /// The width of the run from now on. What it borrowed and no longer may use goes back to the queue
+    /// as the cases on it end.
+    fn adjusted(&self, runs: &dyn Fn() -> bool) -> u32 {
         let now = Use {
             width: self.width,
             wanted: self.most,

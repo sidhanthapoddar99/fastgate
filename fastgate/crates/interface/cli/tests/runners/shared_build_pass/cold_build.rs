@@ -75,21 +75,6 @@ fn a_cold_build_of_one_target_beside_its_read_keeps_its_pass() {
     assert_first_run_counts(&checkout, &["leaf"]);
 }
 
-/// The looks before and after a shared step both hold the folder, so the step is not blamed for it.
-#[test]
-fn a_cold_build_after_a_shared_step_keeps_every_pass() {
-    let step = "[step.prep]\ncommand = ['true']\ninputs = ['Cargo.toml']\n";
-    let settings = format!("needs = ['prep']\n{DECLARED}reads = ['data.txt']\n");
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("leaf", USES_MATHLIB, LEAF2_ASSERT_3),
-        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
-    ];
-    let config = format!("{step}{}", targets(&LEAVES, &settings));
-    let checkout = Checkout::new(&config, &crates, |root| write(root, "data.txt", "good\n"));
-    assert_first_run_counts(&checkout, &LEAVES);
-}
-
 /// The folder is the one Cargo names, wherever it is and whatever its name.
 #[test]
 fn a_cold_build_in_a_named_folder_beside_a_read_keeps_every_pass() {

@@ -163,6 +163,7 @@ mod moments;
 mod parts;
 mod requested;
 mod scripts;
+mod spelled;
 
 #[test]
 fn a_block_runs_again_only_when_what_it_builds_on_or_what_it_made_moved() {

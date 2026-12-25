@@ -11,14 +11,13 @@ mod notice;
 mod observed;
 mod watch;
 
-pub(super) use audit::Steps;
 pub use audit::{Audit, Unclaimed};
 pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
 pub(super) use notice::gap_text;
 pub(super) use watch::Watch;
 
-use super::{Pending, Run, always_runs, around, reach::starts};
+use super::{Pending, Run, always_runs, reach::starts};
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
@@ -29,7 +28,7 @@ use fastgate_workspace::config::{Loaded, Reuse, RunKind};
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 /// A loaded layer can supply several targets. Verify the exact bytes
 /// parsed by the loader once, sharing the answer across snapshot workers.
@@ -212,10 +211,8 @@ pub fn ctest_warning<'t>(
         let RunKind::Command { argv, .. } = &run.kind else {
             return false;
         };
-        let steps = run.needs.iter().filter_map(|s| loaded.config.steps.get(s));
-        let mut calls = steps.map(|step| &step.argv).chain([argv]);
         let keeps = loaded.config.reuse != Reuse::Nothing && !always_runs(loaded, name);
-        keeps && calls.any(|words| starts(words, "ctest"))
+        keeps && starts(argv, "ctest")
     };
     asked.find(blind)?;
     let names = loaded.config.runs.keys().filter(blind);
@@ -252,22 +249,12 @@ impl Run<'_> {
         if self.audit {
             return self.plan_audit(pending);
         }
-        let start = pending.start.of(&pending.before);
+        let start = pending.start();
         let whole = start.inputs().whole();
         let reach = self.watch_reach(target, pending);
         let root = start.files.root();
-        let makes = Arc::new(self.step_makes(target));
-        pending.watch = Watch::plan(root, whole.uncovered(), (&start.outputs, makes), &reach);
-    }
-
-    /// Whether a step before `target` says that it makes the file at an absolute path.
-    pub(super) fn step_makes(&self, target: &str) -> impl Fn(&Path) -> bool + use<> {
-        let config = &self.loaded.config;
-        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-        let steps = (config.runs.get(target)).map(|run| around::steps(config, above, run));
-        let made = around::made(&steps.unwrap_or_default());
-        let makes = fastgate_cache::declared::maker(&self.loaded.root, &made).ok();
-        move |path| makes.as_ref().is_some_and(|makes| makes(path))
+        let watch = Watch::plan(root, whole.uncovered(), &start.outputs, &reach);
+        pending.watch = watch;
     }
 
     fn watch_reach(&self, target: &str, pending: &Pending) -> watch::Reach {
@@ -291,9 +278,6 @@ impl Run<'_> {
 
     /// The target starts: its planned watch begins.
     pub(crate) fn target_starts(&mut self, target: &str) {
-        if let Some(pending) = self.pending.get_mut(target) {
-            pending.started = Some(super::writer::Began::now());
-        }
         if let Some(watch @ Watch::Planned(_)) = self.watch_for(target) {
             let _watch = fastgate_base::trace::target_span("cache_input_watch", target);
             watch.advance(watch::Moment::Start);

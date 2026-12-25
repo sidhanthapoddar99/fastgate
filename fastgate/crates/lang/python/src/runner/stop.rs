@@ -84,6 +84,8 @@ pub(super) struct Stop<'a> {
     /// The place among the workers of each process that ended, for one that takes over from another.
     /// No two run with the same one at once.
     free: Vec<(usize, usize)>,
+    /// How many such places there are by now.
+    places: usize,
     /// A failure ends the run, or as many as the project's own settings say.
     stops: bool,
     early: Option<Early<'a>>,
@@ -118,6 +120,7 @@ impl<'a> Stop<'a> {
             jobs: jobs.to_vec(),
             proof,
             free: Vec::new(),
+            places: jobs.len(),
             stops,
             early,
             state: State::Runs(Vec::new()),
@@ -204,17 +207,22 @@ impl Watch for Stop<'_> {
         }
     }
 
-    fn more(&mut self, all: &mut [&mut Ran]) -> Option<Job> {
+    fn more(&mut self, all: &mut [&mut Ran], room: &mut dyn FnMut() -> bool) -> Option<Job> {
         let checks = self.early.as_ref().is_some_and(Early::started);
-        if checks || self.free.is_empty() || !matches!(self.state, State::Runs(_)) {
+        let gives = self.jobs.iter().any(|job| job.gives);
+        if checks || !gives || !matches!(self.state, State::Runs(_)) {
             return None;
         }
-        let (place, files) = over::next(all)?;
+        let (place, files) = over::next(all, self.proof.records, room)?;
+        let worker = self.free.pop().unwrap_or_else(|| {
+            self.places += 1;
+            (self.places - 1, self.places)
+        });
         let from = &mut self.jobs[place];
         let job = Job {
             mine: Some(files.clone()),
             others: Vec::new(),
-            worker: self.free.pop(),
+            worker: Some(worker),
             ..from.clone()
         };
         *from = from.without(&files).unwrap_or_default();

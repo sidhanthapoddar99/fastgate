@@ -260,9 +260,6 @@ fn describe_cache(text: &mut String, cache: &serde_json::Value) {
     for line in programs.filter_map(serde_json::Value::as_str) {
         let _ = writeln!(text, "  {}", line.escape_debug());
     }
-    if let Some(message) = runview::cache::preparation(cache) {
-        let _ = writeln!(text, "  {message}");
-    }
     if let Some(detail) = cache.get("changed_ignored") {
         describe_ignored(text, detail);
     }

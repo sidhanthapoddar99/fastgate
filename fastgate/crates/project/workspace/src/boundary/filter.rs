@@ -374,15 +374,6 @@ impl Scope {
 
     /// Whether a forced include could reach a descendant of this directory.
     pub fn may_include(&self, path: &str) -> bool {
-        self.included_below(path, true)
-    }
-
-    /// A boundary include can override even a project-wide exclusion.
-    pub fn forces_below(&self, path: &str) -> bool {
-        self.included_below(path, false)
-    }
-
-    fn included_below(&self, path: &str, project_rules: bool) -> bool {
         let folder = if path.is_empty() || path == "." {
             String::new()
         } else {
@@ -392,7 +383,7 @@ impl Scope {
         self.0.iter().any(|(paths, filter)| {
             paths.below(&folder, &names)
                 && (filter.include.below(&folder, &names)
-                    || project_rules && filter.fastignore.may_keep_below(path.as_ref()))
+                    || filter.fastignore.may_keep_below(path.as_ref()))
         })
     }
 

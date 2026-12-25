@@ -149,7 +149,6 @@ impl Kitchen<'_> {
             only_go_source: false,
             funding: None,
             lease: self.lease,
-            databases: None,
             teller: None,
         };
         let project = (self.loaded, self.home, self.project);

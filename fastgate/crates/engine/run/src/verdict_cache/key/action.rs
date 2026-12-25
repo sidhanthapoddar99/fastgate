@@ -1,11 +1,7 @@
-//! What a target runs, as its key holds it: each runner's own words, and the steps and the wrapper
-//! around them.
+//! What a target runs, as its key holds it: each runner's own words, and what stands around them.
 
 use super::{Built, rust_action_json};
-use crate::verdict_cache::around::Inherits;
-use fastgate_workspace::config::{
-    GoTest, Loaded, PerFile, Run, RunKind, Step, Suite, SuiteTool, de::Sourced,
-};
+use fastgate_workspace::config::{GoTest, Loaded, PerFile, Run, RunKind, Suite, SuiteTool};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +13,6 @@ use std::{ffi::OsString, path::Path};
 pub(in crate::verdict_cache) fn action(
     loaded: &Loaded,
     (target, run): (&str, &Run),
-    (steps, inherits): (&[(&str, &Step)], &Inherits),
     built: Built,
 ) -> Option<Vec<OsString>> {
     let def = loaded.project.target.get(target);
@@ -37,7 +32,7 @@ pub(in crate::verdict_cache) fn action(
         RunKind::Suite(suite) => ("test:suite", vec![typed(&SuiteAction::of(suite))]),
         RunKind::Parts(_) => return None,
     };
-    let around = AroundAction::of(loaded, target, steps, inherits);
+    let around = AroundAction::of(loaded, target);
     let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
     let mut action: Vec<OsString> = match around {
         None => vec![kind.into(), cwd.into()],
@@ -60,7 +55,6 @@ pub(super) fn typed(action: &impl Serialize) -> String {
 #[derive(Serialize)]
 struct AroundAction<'a> {
     wrap: &'a [String],
-    steps: Vec<StepAction<'a>>,
     /// The checkout that alone reuses the pass, as a digest, because a key writes the checkout's
     /// own path as one word that is the same in every worktree.
     checkout: Option<String>,
@@ -68,9 +62,6 @@ struct AroundAction<'a> {
     /// them, so a pass made without the case answers no run that has it.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     left_out: BTreeSet<&'a str>,
-    /// The test database each launch gets a fresh copy of. Its state is a fact of the key.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    database: Option<&'a str>,
     /// [`WATCHED`] for a target with resources.
     #[serde(skip_serializing_if = "Option::is_none")]
     watched: Option<u8>,
@@ -80,40 +71,14 @@ struct AroundAction<'a> {
     served: &'a BTreeMap<String, String>,
 }
 
-#[derive(Serialize)]
-struct StepAction<'a> {
-    name: &'a str,
-    argv: &'a [String],
-    wrap: &'a [String],
-    /// The config's own text, where `{root}` stands for the checkout's path in every worktree.
-    env: Option<&'a BTreeMap<String, Sourced<String>>>,
-    /// What the step inherits for each name the target's own `env` sets and its own does not,
-    /// because the target's value hides it from the target's environment.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    inherits: Option<&'a BTreeMap<String, Option<String>>>,
-    inputs: Vec<&'a str>,
-    outputs: Vec<&'a str>,
-    /// [`WATCHED`] for a step that names its `inputs`. For any other one the key holds all that Git
-    /// ignores, as it was after the step.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    watched: Option<u8>,
-}
-
-/// What the watch on a target sees behind a step or a command of a resource. Since 2 it sees a test
-/// read what they made in a new folder. A pass from before may lack such a file, so it answers
-/// nothing.
+/// What the watch on a target sees behind a command of a resource. Since 2 it sees a test read what
+/// that command made in a new folder. A pass from before may lack such a file, so it answers nothing.
 const WATCHED: u8 = 2;
 
 impl<'a> AroundAction<'a> {
-    fn of(
-        loaded: &'a Loaded,
-        target: &str,
-        steps: &[(&'a str, &'a Step)],
-        inherits: &'a Inherits,
-    ) -> Option<Self> {
+    fn of(loaded: &'a Loaded, target: &str) -> Option<Self> {
         let run = &loaded.config.runs[target];
         let wrap = &run.wrap;
-        let database = run.database.as_deref();
         let own = loaded.bound_to_checkout(target);
         let checkout = || {
             let root = loaded.root.as_os_str().as_encoded_bytes();
@@ -121,48 +86,14 @@ impl<'a> AroundAction<'a> {
         };
         let left_out: BTreeSet<_> = run.left_out().map(|entry| entry.case.as_str()).collect();
         let watched = (!run.resources.is_empty()).then_some(WATCHED);
-        let empty = wrap.is_empty() && steps.is_empty() && !own && left_out.is_empty();
-        let more = database.is_some() || watched.is_some();
-        (!empty || more).then(|| Self {
+        let empty = wrap.is_empty() && !own && left_out.is_empty();
+        (!empty || watched.is_some()).then(|| Self {
             wrap,
-            steps: steps
-                .iter()
-                .map(|(name, step)| StepAction::of(loaded, (name, step), inherits.get(*name)))
-                .collect(),
             checkout: own.then(checkout),
             left_out,
-            database,
             watched,
             served: &run.resource_env,
         })
-    }
-}
-
-impl<'a> StepAction<'a> {
-    fn of(
-        loaded: &'a Loaded,
-        (name, step): (&'a str, &'a Step),
-        inherits: Option<&'a BTreeMap<String, Option<String>>>,
-    ) -> Self {
-        let Step {
-            argv,
-            inputs,
-            outputs,
-            wrap,
-            env: _,
-            // A step that ran past its limit failed, so no pass follows it.
-            timeout: _,
-        } = step;
-        Self {
-            name,
-            argv,
-            wrap,
-            env: loaded.project.step.get(name).map(|def| &def.value.env),
-            inherits,
-            inputs: inputs.iter().map(|path| path.glob.as_str()).collect(),
-            outputs: outputs.iter().map(|path| path.glob.as_str()).collect(),
-            watched: (!inputs.is_empty()).then_some(WATCHED),
-        }
     }
 }
 

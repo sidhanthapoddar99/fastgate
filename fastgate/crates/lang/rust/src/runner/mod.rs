@@ -17,7 +17,7 @@ mod pretty;
 pub(crate) mod shared;
 pub(crate) mod test_profile;
 
-use crate::builds::turn::Turns;
+use crate::builds::turn;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
@@ -25,7 +25,6 @@ use fastgate_run::contract::{
     BuiltBinary, Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
     RunEnd, Runner, Schedule, ToolObservation,
 };
-use fastgate_run::database::{Databases, TargetDatabase};
 use fastgate_run::placement::Placement;
 use fastgate_run::process::clock;
 use fastgate_run::session::{Move, NativeStop, Phase};
@@ -38,7 +37,6 @@ pub struct RustRunner<'a> {
     settings: &'a RustTest,
     schedule: Schedule<'a>,
     funding: Option<crate::jobs::Funding>,
-    databases: Option<&'a dyn Databases>,
     builds: Option<&'a crate::builds::notes::Builds<'a>>,
 }
 
@@ -48,7 +46,6 @@ impl<'a> RustRunner<'a> {
             settings,
             schedule: Schedule::Full,
             funding: None,
-            databases: None,
             builds: None,
         }
     }
@@ -61,12 +58,6 @@ impl<'a> RustRunner<'a> {
     /// How widely the run funds the target's builds beyond its own share.
     pub fn funded(mut self, funding: Option<crate::jobs::Funding>) -> Self {
         self.funding = funding;
-        self
-    }
-
-    /// Who serves the target's test database.
-    pub fn served(mut self, databases: Option<&'a dyn Databases>) -> Self {
-        self.databases = databases;
         self
     }
 
@@ -227,7 +218,6 @@ impl RustRunner<'_> {
             settings: &whole,
             schedule: self.schedule,
             funding: self.funding.clone(),
-            databases: self.databases,
             builds: self.builds,
         };
         runner.run_until(ctx, filter, phase, sink, deadline)
@@ -297,20 +287,7 @@ impl RustRunner<'_> {
             return Ok(executed);
         }
         let member = self.member(ctx, most, deadline)?;
-        let database = TargetDatabase::of(ctx, self.databases, move || clock::real(deadline));
-        let mut executed = self.native(
-            ctx,
-            filter,
-            phase,
-            sink,
-            (&member, database.as_ref()),
-            planned,
-        );
-        let closed = database.map(|database| database.close());
-        if let Ok(executed) = &mut executed {
-            executed.faults.extend(closed.unwrap_or_default());
-        }
-        executed
+        self.native(ctx, filter, phase, sink, &member, planned)
     }
 
     /// The target's place among the run's targets, with at most `most` launches at once.
@@ -322,7 +299,7 @@ impl RustRunner<'_> {
     ) -> fastgate_diag::Result<pool::slots::Member> {
         let open = |funding: &crate::jobs::Funding| {
             let (allowance, slots) = (funding.allowance?, funding.width);
-            let turns = Turns::open(shared::turn::place(ctx), allowance, slots);
+            let turns = turn::open(shared::turn::place(ctx), allowance, slots);
             Some(turns.map(|turns| (turns, (funding.member.clone(), funding.place))))
         };
         let run = self.funding.as_ref().and_then(open).transpose();

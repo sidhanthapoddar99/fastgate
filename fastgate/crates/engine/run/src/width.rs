@@ -1,7 +1,7 @@
-//! How a lease's threads split across the targets that are ready to start.
+//! How many threads a test program can use, and how many one asks for that starts all its processes
+//! on them.
 
 use fastgate_workspace::config::RunKind;
-use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -17,28 +17,15 @@ pub fn leaf_width(kind: &RunKind) -> u32 {
     }
 }
 
-/// The most threads a leaf can use beside `copies` copies of each of its resources. It starts one
-/// process for each of a fixed number of copies, so more threads have nothing to do, and a command
-/// says with that number that it uses several. The controller of a suite has a copy too, and only
-/// waits for its workers.
-pub fn width_beside(kind: &RunKind, copies: u32) -> u32 {
-    if copies == 1 || kind.one_thread() {
-        return leaf_width(kind);
-    }
-    copies - u32::from(kind.suite().is_some())
-}
-
 /// The most threads a leaf can use when a full run of it had at most `cases` tests, and `cases` is
-/// `None` when nobody knows. The count it had then says nothing of one that builds first. `copies`
-/// is as in [`width_beside`].
-pub fn useful_width(kind: &RunKind, copies: u32, cases: Option<NonZeroU32>) -> u32 {
+/// `None` when nobody knows. The count it had then says nothing of one that builds first.
+pub fn useful_width(kind: &RunKind, cases: Option<NonZeroU32>) -> u32 {
     let tests = cases.filter(|_| kind.bounded_by_cases());
-    width_beside(kind, copies).min(tests.map_or(u32::MAX, NonZeroU32::get))
+    leaf_width(kind).min(tests.map_or(u32::MAX, NonZeroU32::get))
 }
 
-/// A leaf that is ready to start, and what its earlier runs say of it.
-pub struct Ready<'a, Id> {
-    pub id: Id,
+/// A leaf that is ready to start on threads of its own, and what its earlier runs say of it.
+pub struct Ready<'a> {
     pub kind: &'a RunKind,
     /// How long a full run of it takes on one thread, as far as its earlier runs tell.
     pub work: Option<Duration>,
@@ -46,50 +33,24 @@ pub struct Ready<'a, Id> {
     pub at_least: bool,
     /// The most tests that a full run of it had.
     pub cases: Option<NonZeroU32>,
-    /// The copies of each of its resources when their number is fixed, else one.
-    pub copies: u32,
-    /// The fewest threads it starts on, at least one: the least that a range of copies allows.
-    pub least: u32,
 }
 
-/// Threads of the lease that are taken, and for how long they still are, added up over them. `None`
-/// when nobody knows how long that is.
+/// Work that runs, and how long its threads are still taken, added up over them. `None` when nobody
+/// knows how long that is.
 pub struct Held {
-    pub threads: u32,
     pub left: Option<Duration>,
-    /// Whether each of its tests takes a thread of its own as one comes free. Then it holds none by
-    /// itself, and what it has `left` is work for the threads that the others leave.
+    /// Whether each of its tests takes a thread of its own as one comes free. Then what it has `left`
+    /// is work for the threads that the others leave.
     pub by_test: bool,
 }
 
-/// One ready leaf as the walk sees it.
-struct Leaf<Id> {
-    id: Id,
-    ceiling: u32,
-    least: u32,
-    /// Whether its width stays as it starts.
-    fixed: bool,
-    work: Option<Duration>,
-    /// Whether it can take much longer than `work`, or nobody knows that at all.
-    unsure: bool,
-}
-
-impl<'a, Id> From<Ready<'a, Id>> for Leaf<Id> {
-    fn from(ready: Ready<'a, Id>) -> Self {
-        let kind = ready.kind;
-        Self {
-            id: ready.id,
-            ceiling: useful_width(kind, ready.copies, ready.cases).max(ready.least),
-            least: ready.least,
-            fixed: kind.keeps_width(),
-            work: ready.work,
-            unsure: ready.at_least || ready.work.is_none(),
-        }
-    }
-}
-
-/// How the lease divides over the leaves that are ready and those that run, by their work.
-struct Shares {
+/// The work that a run still has, which says how many threads a leaf asks the run's table for when it
+/// keeps them to its end.
+///
+/// A run ends soonest when all its leaves end together, so each one asks for its part of the threads
+/// by its part of the work: one large suite beside small ones gets nearly all, and of ninety equal
+/// ones as many start as there are threads.
+pub struct Load {
     width: u32,
     /// What a leaf of which nothing is known counts as: the mean of the others.
     usual: u128,
@@ -98,10 +59,11 @@ struct Shares {
     by_test: u128,
 }
 
-impl Shares {
-    fn of<Id>(width: u32, leaves: &[Leaf<Id>], held: &[Held]) -> Self {
+impl Load {
+    /// The load of a run of `width` threads whose leaves are `ready` or run, which is `held`.
+    pub fn of(width: u32, held: &[Held], ready: &[Ready<'_>]) -> Self {
         let works = || {
-            let ready = leaves.iter().map(|leaf| leaf.work);
+            let ready = ready.iter().map(|leaf| leaf.work);
             ready.chain(held.iter().map(|held| held.left))
         };
         let known = || works().flatten().map(|work| work.as_nanos());
@@ -117,18 +79,70 @@ impl Shares {
         }
     }
 
-    /// The threads that no leaf gets, because there are tests that take one each.
+    /// The threads that a leaf may take while others hold `taken`. Tests that take a thread each
+    /// always have one.
+    pub fn free(&self, taken: u32) -> u32 {
+        self.width.saturating_sub(taken.saturating_add(self.kept()))
+    }
+
     fn kept(&self) -> u32 {
         u32::from(self.by_test > 0 && self.width > 1)
     }
 
-    /// Whether the leaf ends on so many threads no later than all the work does on the whole lease.
-    fn ends_with_all<Id>(&self, leaf: &Leaf<Id>, threads: u32) -> bool {
-        self.work(leaf) * u128::from(self.width) <= self.all * u128::from(threads)
+    /// The threads that `leaf` asks for when so many are `free`, or more than there are, so that it
+    /// waits in the table's line. `later` are the ready leaves behind it.
+    ///
+    /// It never starts below half of what it can use, unless it `ends_first`: before any thread in use
+    /// comes free, when it takes that many times its usual time. Then nothing is won by a wait.
+    pub fn number(
+        &self,
+        leaf: &Ready<'_>,
+        later: &[Ready<'_>],
+        free: u32,
+        ends_first: impl FnOnce(u32) -> bool,
+    ) -> u32 {
+        let ceiling = self.ceiling(leaf);
+        let least = self.waits_for(leaf);
+        if free < least {
+            return match free > 0 && ends_first(ceiling.div_ceil(free)) {
+                true => free,
+                false => least + self.kept(),
+            };
+        }
+        let threads = match self.by_test {
+            0 => self.wanted(leaf) + self.spare(leaf, later, free),
+            // Those tests also take the threads that a leaf gives back at its end, and a leaf with
+            // too few never catches up. So it gets as many as let it end with all the others.
+            _ => part(self.width, self.work(leaf), self.all, true).max(self.wanted(leaf)),
+        };
+        threads.min(ceiling).min(free)
     }
 
-    fn work<Id>(&self, leaf: &Leaf<Id>) -> u128 {
+    /// What `leaf` gets of the threads that are left when it and all of `later` that fit beside it have
+    /// what they want: its part of them, by its part of the work.
+    fn spare(&self, leaf: &Ready<'_>, later: &[Ready<'_>], free: u32) -> u32 {
+        let mut spare = free.saturating_sub(self.wanted(leaf));
+        let mut work = self.work(leaf);
+        for next in later {
+            if self.waits_for(next) > spare {
+                break;
+            }
+            let wanted = self.wanted(next);
+            spare = spare.saturating_sub(wanted);
+            // One that has all it can use takes no more.
+            if wanted < self.ceiling(next) {
+                work += self.work(next);
+            }
+        }
+        part(spare, self.work(leaf), work, true)
+    }
+
+    fn work(&self, leaf: &Ready<'_>) -> u128 {
         leaf.work.map_or(self.usual, |work| work.as_nanos())
+    }
+
+    fn ceiling(&self, leaf: &Ready<'_>) -> u32 {
+        useful_width(leaf.kind, leaf.cases).min(self.width).max(1)
     }
 
     /// The threads on which the leaf ends together with all the others: its part of the work that is
@@ -137,147 +151,36 @@ impl Shares {
     /// takes at most 8 times as long as on all of them, and of many small ones at least 8 run at once.
     /// It is never more than half, so that two start on an odd lease too.
     ///
-    /// One whose width can grow while it runs starts on any free thread.
-    fn wanted<Id>(&self, leaf: &Leaf<Id>) -> u32 {
-        if !leaf.fixed {
+    /// One that never asks for the number starts on any free thread.
+    fn wanted(&self, leaf: &Ready<'_>) -> u32 {
+        if !leaf.kind.keeps_width() {
             return 1;
         }
-        let part = u128::from(self.width) * self.work(leaf) / self.all;
-        let part = u32::try_from(part).unwrap_or(u32::MAX);
         let root = self.width.isqrt();
         let root = root + u32::from(root * root < self.width);
-        let unknown = leaf.unsure.then_some(root.min(self.width / 2));
-        part.max(unknown.unwrap_or(1)).clamp(1, leaf.ceiling)
+        let unsure = leaf.at_least || leaf.work.is_none();
+        let least = if unsure { root.min(self.width / 2) } else { 1 };
+        let part = part(self.width, self.work(leaf), self.all, false);
+        part.max(least).clamp(1, self.ceiling(leaf))
     }
 
     /// The fewest threads the leaf waits for: those it wants, but no more than half of what it can
     /// use. Starting on `s` of `c` threads takes at most `c / s` times as long, and nobody knows how
-    /// long the wait for more is, so half bounds the loss at twice the time either way. A range of
-    /// copies starts on no fewer than it allows, or on the whole lease when that is smaller.
-    fn waits_for<Id>(&self, leaf: &Leaf<Id>) -> u32 {
-        let half = leaf.ceiling.min(self.width).div_ceil(2);
-        let least = leaf.least.min(self.width);
-        self.wanted(leaf).min(half).max(least)
+    /// long the wait for more is, so half bounds the loss at twice the time either way.
+    fn waits_for(&self, leaf: &Ready<'_>) -> u32 {
+        self.wanted(leaf).min(self.ceiling(leaf).div_ceil(2))
     }
 }
 
-impl<Id> Leaf<Id> {
-    /// How many times its usual time the leaf takes at most when it starts on the `spare` threads,
-    /// which are too few to wait for no longer. `None` when it cannot start on them at all.
-    fn stretch(&self, spare: u32, width: u32) -> Option<u32> {
-        let starts = self.fixed && self.least <= spare;
-        starts.then(|| self.ceiling.min(width).div_ceil(spare))
-    }
-}
-
-/// Picks the ready leaves that start now and the width each one gets.
-///
-/// `width` is the lease's whole width and `held` what is taken of it. A run ends soonest when all
-/// its leaves end together, so each one gets its part of the threads by its part of the work: one
-/// large suite beside small ones gets nearly all, and of ninety equal ones as many start as there
-/// are threads. Each ready leaf, in order, takes its part while the spare width holds it, or what is
-/// spare when that is enough to start on. After a miss only jobs that end before more threads come
-/// free may pass. The threads that are left then go, one after another, to the chosen leaf that
-/// would end last. Without `parallel`, at most one leaf runs at a time.
-///
-/// Tests that take a thread each always have one, and all that no leaf needs.
-///
-/// `ends_first` says whether a leaf ends before any thread that is in use comes free, when it takes
-/// that many times its usual time. Then nothing is won by a wait, and it starts on fewer threads
-/// than it would wait for. It also sees one leaf chosen in this walk: the shortest for a start on
-/// fewer threads, else the first.
-pub fn split<'a, Id>(
-    width: u32,
-    held: &[Held],
-    parallel: bool,
-    ready: impl IntoIterator<Item = Ready<'a, Id>>,
-    ends_first: impl Fn(&Id, Option<&Id>, u32) -> bool,
-) -> BTreeMap<Id, u32>
-where
-    Id: Ord + Clone + 'a,
-{
-    if !parallel && !held.is_empty() {
-        return BTreeMap::new();
-    }
-    let leaves: Vec<Leaf<Id>> = ready.into_iter().map(Leaf::from).collect();
-    let shares = Shares::of(width, &leaves, held);
-    let taken: u32 = held.iter().map(|held| held.threads).sum();
-    let spare = width.saturating_sub(taken.saturating_add(shares.kept()));
-    let (mut chosen, spare) = walk(&shares, spare, parallel, &leaves, &ends_first);
-    fill(&shares, &leaves, &mut chosen, spare);
-    let widths = chosen.into_iter();
-    widths
-        .map(|(at, threads)| (leaves[at].id.clone(), threads))
-        .collect()
-}
-
-/// A leaf that the walk chose, by its place among the ready ones, and the threads it gets.
-type Chosen = (usize, u32);
-
-/// The leaves the walk chooses, and the width they leave spare.
-fn walk<Id>(
-    shares: &Shares,
-    mut spare: u32,
-    parallel: bool,
-    leaves: &[Leaf<Id>],
-    ends_first: &impl Fn(&Id, Option<&Id>, u32) -> bool,
-) -> (Vec<Chosen>, u32) {
-    let mut chosen = Vec::<Chosen>::new();
-    let mut blocked = false;
-    for (at, leaf) in leaves.iter().enumerate() {
-        if spare == 0 {
-            break;
-        }
-        let ends = |beside: Option<&Chosen>, times| {
-            let beside = beside.map(|&(at, _)| &leaves[at].id);
-            ends_first(&leaf.id, beside, times)
-        };
-        let least = shares.waits_for(leaf);
-        if least > spare {
-            // Leaves come longest first, so the last one chosen frees its threads first.
-            let narrow = leaf.stretch(spare, shares.width);
-            if !narrow.is_some_and(|times| ends(chosen.last(), times)) {
-                blocked = true;
-                continue;
-            }
-        } else if blocked && !ends(chosen.first(), 1) {
-            continue;
-        }
-        let threads = shares.wanted(leaf).max(least).min(spare);
-        spare -= threads;
-        chosen.push((at, threads));
-        if !parallel {
-            break;
-        }
-    }
-    (chosen, spare)
-}
-
-/// Gives each spare thread to the leaf that would end last: the one with the most work for each
-/// thread it has, of those that can use one more. Tests that take a thread each also take those that
-/// a leaf gives back at its end, and a leaf with too few threads never catches up. So beside them it
-/// gets as many as let it end with all the others, and no more.
-fn fill<Id>(shares: &Shares, leaves: &[Leaf<Id>], chosen: &mut [Chosen], spare: u32) {
-    for _ in 0..spare {
-        let more = chosen
-            .iter_mut()
-            .filter(|(at, threads)| *threads < leaves[*at].ceiling)
-            // Of equal ones the first.
-            .reduce(|last, next| {
-                let work =
-                    |leaf: &Chosen, times: u32| shares.work(&leaves[leaf.0]) * u128::from(times);
-                // `next` has more work for each of its threads.
-                match work(next, last.1) > work(last, next.1) {
-                    true => next,
-                    false => last,
-                }
-            });
-        let Some((at, threads)) = more else { break };
-        if shares.by_test > 0 && shares.ends_with_all(&leaves[*at], *threads) {
-            break;
-        }
-        *threads += 1;
-    }
+/// The part of `threads` that `work` has of `all` the work, rounded `up` or down.
+fn part(threads: u32, work: u128, all: u128, up: bool) -> u32 {
+    let (threads, all) = (u128::from(threads) * work, all.max(1));
+    let part = if up {
+        threads.div_ceil(all)
+    } else {
+        threads / all
+    };
+    u32::try_from(part).unwrap_or(u32::MAX)
 }
 
 /// How many test processes a runner starts at once: all of its grant, or one when its tests may not

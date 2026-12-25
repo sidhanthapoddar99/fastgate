@@ -1,10 +1,16 @@
 use super::*;
+use crate::records::FileRecord;
 use std::time::{Duration, Instant};
 
-/// The number of files that another process takes of `waiting`, each of which takes 1, while one has
-/// run for `present` and a process needs `start`.
-fn count(waiting: usize, present: f64, start: f64) -> Option<usize> {
-    share(waiting, present, 1.0, start).map(|(count, _)| count)
+/// A process with so many files in line that take 1 each, and `now` left of the one that runs.
+fn left(waiting: usize, now: f64) -> Left {
+    let waiting = vec![1.0; waiting];
+    Left { now, waiting }
+}
+
+/// The number of files that another process takes of them when it needs `start`.
+fn count(waiting: usize, now: f64, start: f64) -> Option<usize> {
+    share(&left(waiting, now), start).map(|(count, _)| count)
 }
 
 #[test]
@@ -21,10 +27,31 @@ fn a_process_takes_so_many_files_that_both_end_together() {
 
 #[test]
 fn files_go_only_when_that_saves_more_than_one_start() {
-    let saves = |start| share(4, 2.0, 1.0, start).map(|(_, saves)| saves);
+    let saves = |start| share(&left(4, 2.0), start).map(|(_, saves)| saves);
     assert_eq!(saves(0.5), Some(2.5));
     assert_eq!(saves(1.9), Some(2.0));
     assert_eq!(saves(2.0), None);
+}
+
+/// What a new process takes when there is a thread for it and no earlier run measured a start.
+fn next(all: &mut [&mut Ran]) -> Option<(usize, Vec<String>)> {
+    super::next(all, &Records::default(), &mut || true)
+}
+
+/// What the last run knew: these times, in milliseconds, and that a start costs half a second.
+fn known(times: &[(&str, f64)]) -> Records {
+    let file = |&(name, ms): &(&str, f64)| {
+        let record = FileRecord {
+            ms,
+            ..FileRecord::default()
+        };
+        (name.to_owned(), record)
+    };
+    Records {
+        start: 500.0,
+        files: times.iter().map(file).collect(),
+        ..Records::default()
+    }
 }
 
 /// A process that runs the last file of `begun` for `ago` seconds. The others took one each.
@@ -57,11 +84,42 @@ fn the_last_files_of_the_process_with_the_most_left_are_taken_once() {
     let mut all = [&mut done, &mut short, &mut long];
     let all_three = ["c2", "c3", "c4"].map(str::to_owned).to_vec();
     assert_eq!(next(&mut all), Some((2, all_three)));
-    assert_eq!(long.waiting(), 0);
+    assert!(long.waiting().is_empty());
     assert!(c.join("1").is_file());
     // The process was faster and has claimed `b4` itself, so it keeps it.
     std::fs::write(b.join("3"), "").expect("a claim");
     assert_eq!(next(&mut [&mut done, &mut short, &mut long]), None);
+}
+
+/// Threads that other work leaves can come before the first process of the target has ended.
+#[test]
+fn a_known_start_and_a_free_thread_are_enough() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut long = running(folder.path(), ["c1", "c2", "c3", "c4"], 2, 9);
+    let mut take = |records: &Records, room| super::next(&mut [&mut long], records, &mut || room);
+    let unknown = take(&Records::default(), true);
+    assert_eq!(unknown, None, "nobody knows what a start costs");
+    let records = known(&[("c3", 1000.0), ("c4", 1000.0)]);
+    assert_eq!(take(&records, false), None, "there is no thread");
+    let both = ["c3", "c4"].map(str::to_owned).to_vec();
+    assert_eq!(take(&records, true), Some((0, both)));
+}
+
+/// The target ends with its longest file, so help for a shorter process saves nothing.
+#[test]
+fn only_the_process_that_would_end_last_gives_files_away() {
+    let folders = [(); 2].map(|()| tempfile::tempdir().expect("a folder"));
+    let [b, c] = folders.each_ref().map(tempfile::TempDir::path);
+    let mut long = running(b, ["b1", "b2", "b3", "b4"], 4, 1);
+    let mut short = running(c, ["c1", "c2", "c3", "c4"], 1, 1);
+    let mut all = [&mut long, &mut short];
+    let mut take = |records: &Records| super::next(&mut all, records, &mut || true);
+    let times = [("c2", 3000.0), ("c3", 3000.0), ("c4", 3000.0)];
+    let minute = [&[("b4", 60_000.0)][..], &times].concat();
+    assert_eq!(take(&known(&minute)), None);
+    let second = [&[("b4", 1500.0)][..], &times].concat();
+    let (place, _) = take(&known(&second)).expect("the other one ends last now");
+    assert_eq!(place, 1);
 }
 
 #[test]

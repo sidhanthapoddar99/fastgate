@@ -253,7 +253,7 @@ fn sigkilling_private_queue_test_owner_stops_fastgate_and_its_child_within_a_sec
         .expect("owner is live");
     let encoded_owner = format!("{}:{}", owner_id.pid, owner_id.birth.number());
 
-    // Spawn fastgate in its own PGID (like db_live::Starter), so killing test_owner does NOT
+    // Spawn fastgate in its own PGID, so killing test_owner does NOT
     // hit fastgate's PGID directly — fastgate must detect test_owner death on its own.
     let mut cmd = sample.command();
     cmd.env("FG_TEST_OWNER", &encoded_owner)

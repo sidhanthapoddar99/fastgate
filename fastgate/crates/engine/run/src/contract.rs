@@ -49,6 +49,13 @@ pub struct CasePriority {
     pub p95: Option<Duration>,
 }
 
+/// The threads of a target whose runner starts its test processes one by one, as its run counts them.
+pub trait Slots: Sync {
+    /// The target goes on with `wanted` processes, on one thread each. Gives how many of them may run,
+    /// which is always one at least. The threads beyond `wanted` go to the run's other work.
+    fn hold(&self, wanted: u32) -> u32;
+}
+
 /// What a runner reads about the target it runs.
 pub struct RunCtx<'a> {
     /// The project root, the base of every path in the config.
@@ -67,8 +74,8 @@ pub struct RunCtx<'a> {
     pub left_out: &'a [CaseId],
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
-    /// Private copies chosen at admission, including the controller of a ranged pool.
-    pub pool_copies: Option<u32>,
+    /// Where that can change while the target runs.
+    pub(crate) slots: Option<&'a dyn Slots>,
     /// The histories of cases in their runner's case IDs.
     pub case_order: &'a [CasePriority],
     /// The files the run's change holds, relative to `root`, empty for a run over no change. A
@@ -101,6 +108,14 @@ pub struct RunCtx<'a> {
 }
 
 impl RunCtx<'_> {
+    /// How many of `wanted` test processes may run now, on one thread each, and always one at least.
+    /// The target keeps a thread for each of those. A runner asks again when it has work for another
+    /// number of them, and what it needs no more goes to the run's other work.
+    pub fn hold(&self, wanted: u32) -> u32 {
+        let own = || wanted.clamp(1, self.width.max(1));
+        self.slots.map_or_else(own, |slots| slots.hold(wanted))
+    }
+
     /// The target as the run names it, which is the whole one for a part.
     pub fn whole_target(&self) -> &str {
         self.part_of.unwrap_or(self.target)

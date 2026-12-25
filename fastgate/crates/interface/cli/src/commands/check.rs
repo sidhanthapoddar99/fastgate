@@ -9,7 +9,6 @@ mod old_files;
 mod reads;
 mod rungs;
 mod same;
-mod steps;
 mod unnamed;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
@@ -234,7 +233,6 @@ pub(super) fn findings(
     hints.extend(absent::hints(loaded));
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
-    hints.extend(steps::hints(loaded, tracked));
     let runs = loaded.config.runs.keys().map(String::as_str);
     hints.extend(super::recipes::always(loaded, runs));
     hints.extend(fastgate_run::verdict_cache::trusted_reads(loaded));

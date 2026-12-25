@@ -52,44 +52,8 @@ fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Rea
         &files,
         allowed,
         [(files.root().join(cwd), argv, &env)],
-        None,
     )
     .map_err(|why| why.0)
-}
-
-#[test]
-fn native_database_before_rename_alone_reaches_the_script_scan() {
-    use fastgate_workspace::config::{Find, LoadOptions, load, migrate::write_test_project};
-    let root = checkout(&[
-        ("setup.sh", "sh helper.sh"),
-        ("helper.sh", "docker compose up"),
-    ]);
-    write_test_project(
-        root.path().join("fastgate.toml"),
-        r#"
-[boundary.suite]
-paths = ["**"]
-[target.db]
-boundary = "suite"
-runner = "rust"
-database = "d"
-[database.d]
-image = "postgres:18"
-schemas = ["seed"]
-inputs = ["m.sql"]
-build-template = ["true"]
-before-rename = { command = ["sh", "setup.sh"] }
-"#,
-    )
-    .unwrap();
-    let loaded = load(&LoadOptions::files_only(Find::Upward(root.path().into()))).unwrap();
-    let commands = super::super::snapshot::hooks(&loaded, &loaded.config.runs["db"]);
-    let [command] = commands.as_slice() else {
-        panic!("expected only the before-rename hook");
-    };
-    let words = command.iter().map(String::as_str).collect::<Vec<_>>();
-    let why = from(root.path(), "", &words).expect_err("undeclared container");
-    assert!(why.contains("`docker` in `helper.sh`"), "{why}");
 }
 
 #[test]

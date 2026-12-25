@@ -3,6 +3,7 @@
 use super::open::Open;
 use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
+use super::schedule::shares::{Need, Shared};
 use super::unnamed::Makers;
 use super::{fault, recipes, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
@@ -17,7 +18,7 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::{capture::Session, owned::WorkPhase, room::Waits};
 use fastgate_lang_rust::clippy;
 use fastgate_lint::inputs::receipt::{LeftOut, Reads};
-use fastgate_lint::run::BuildReads;
+use fastgate_lint::run::{BuildFolder, BuildReads};
 use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_run::verdict::TargetStatus;
@@ -25,6 +26,7 @@ use fastgate_run::verdict_cache::Checked as Proved;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 /// A unit that the lint rung's pass answers: that pass, and the name it is shown under. The run
@@ -239,15 +241,12 @@ pub(in crate::commands::native_check) fn check(
         unlooked.retain(|name| !looked.contains(name));
     }
     let open = Open::start(scope, pick.kind.name(), unlooked.into_iter());
-    // The first lane's compiler jobs have their memory. A second one gets what is left, and only
-    // cores the first leaves free: its tools yield to the others.
     let front = fastgate_exec::producer::yielding();
-    let spare = schedule::lanes::jobs_beside(lease);
-    let beside = jobs.len() > 1 && spare > 0 && !front.is_empty() && session.can_overlap();
-    let place = |job: &Job<'_>| {
-        beside.then(|| clippy::builds_in(&loaded.root, job.unit, &build_folders))?
-    };
-    let places: Vec<_> = jobs.iter().map(place).collect();
+    let free = Shared::of(lease, session.can_overlap(), !front.is_empty());
+    let needs: Vec<_> = jobs
+        .iter()
+        .map(|job| need(loaded, job, (jobs.len() > 1).then_some(&build_folders)))
+        .collect();
     if let Some(tells) = scope.tells {
         tells.left(jobs.iter().map(|job| job.unit.name.as_str()));
     }
@@ -255,17 +254,13 @@ pub(in crate::commands::native_check) fn check(
         &jobs,
         (home, project),
         &mut retained,
-        &places,
-        |job, lane| {
+        (&needs, free),
+        |job, share| {
             let mut job_ctx = ctx;
-            let mut threads = threads;
-            if lane != schedule::lanes::FIRST {
+            if share.yields {
                 job_ctx.control.front = &front;
-                threads = spare;
             }
-            let check = loaded.config.checks.get(&job.unit.name);
-            let alone = check.is_some_and(|check| !check.parallel);
-            let threads = if alone { 1 } else { threads };
+            let threads = share.threads as usize;
             job_ctx.threads = threads;
             let waits = Waits::default();
             let starts = lease.capture_check(serial, |told| waits.hear(told));
@@ -359,6 +354,18 @@ pub(in crate::commands::native_check) fn check(
         answered: carried,
         stored,
     })))
+}
+
+/// What the check `job` takes of the run: what its tool takes, or one thread when its config says that
+/// it may not use more. `folders` holds where the builds go, when another check may run beside it.
+fn need(loaded: &Loaded, job: &Job<'_>, folders: Option<&BTreeMap<PathBuf, BuildFolder>>) -> Need {
+    let mut takes = fastgate_lint::tools::takes(job.unit.tool);
+    let check = loaded.config.checks.get(&job.unit.name);
+    if check.is_some_and(|check| !check.parallel) {
+        (takes.threads, takes.share) = (1, 1);
+    }
+    let folder = folders.and_then(|folders| clippy::builds_in(&loaded.root, job.unit, folders));
+    Need { takes, folder }
 }
 
 /// Runs the unit `name`, and tells its start and its end where a gate shows them.

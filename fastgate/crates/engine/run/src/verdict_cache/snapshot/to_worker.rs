@@ -52,20 +52,13 @@ impl Snapshot {
             outputs,
             // The target's note, which goes with it, ends with these words.
             data_note: _,
-            // The coordinator is done with these: it has decided, made the build folders, and tells
-            // each worker behind a step where the others build.
+            // The coordinator is done with these: it has decided and made the build folders.
             draft: _,
             unbuilt: _,
-            builds: _,
             // Each is a hash of the fields above.
             digest: _,
             toolchain: _,
-            // Steps run before this target, and its worker looks after them.
-            unsaid: None,
-        } = self
-        else {
-            return None;
-        };
+        } = self;
         Some(SnapshotHandoff {
             looked: *looked,
             warning: warning.clone(),

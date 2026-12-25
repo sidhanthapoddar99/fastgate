@@ -39,11 +39,6 @@ func TestSmoke(t *testing.T) {{
         )
         .unwrap();
         fs::write(root.join("smoke.sh"), "exec go test ./...\n").unwrap();
-        fs::write(
-            root.join("setup.sh"),
-            "set -e\ndocker run fixture:1\nexec sh smoke.sh\n",
-        )
-        .unwrap();
         common::write_project(root.join("fastgate.toml"), config(dir.path())).unwrap();
         common::commit(root, "check service");
         let path = format!("{}:{path}", dir.path().display());
@@ -110,8 +105,6 @@ container-images = ["fixture:1"]
     })
 }
 
-mod steps;
-
 #[test]
 fn guard_defaults_key_the_go_settings_when_the_image_stays_the_same() {
     let guard = guarded("");
@@ -174,37 +167,6 @@ fn guard_defaults_unavailable_keep_the_tags_warn_and_store_no_pass() {
         );
         assert!(doc["targets"][0]["reused"].is_null(), "{doc}");
     }
-}
-
-#[test]
-fn guard_defaults_key_the_steps_own_settings_file() {
-    let guard = Service::new(|dir| {
-        format!(
-            r#"
-[step.service]
-command = ["sh", "setup.sh"]
-env = {{ GOENV = "{}/step-settings" }}
-[target.check]
-runner = "command"
-needs = ["service"]
-command = ["true"]
-env = {{ GOENV = "off" }}
-container-images = ["fixture:1"]
-"#,
-            dir.display()
-        )
-    });
-    guard.write("image", "bad");
-    guard.write("step-settings", "GOFLAGS=-p=2\n");
-    let (doc, code) = guard.check(&["check"]);
-    assert_eq!(code, 0, "{doc}");
-    let (again, _) = guard.check(&["check"]);
-    assert!(!again["targets"][0]["reused"].is_null(), "{again}");
-    guard.write("step-settings", "GOFLAGS=-p=2 -tags=integration\n");
-    let (doc, code) = guard.check(&["check"]);
-    assert_eq!(code, 3, "{doc}");
-    assert_eq!(doc["steps"][0]["passed"], false, "{doc}");
-    assert_eq!(guard.probes(), 3);
 }
 
 #[test]

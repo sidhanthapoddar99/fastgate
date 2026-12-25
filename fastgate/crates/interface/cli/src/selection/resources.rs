@@ -56,7 +56,7 @@ pub(crate) fn unproved(
         };
         let movement = resources.iter().find_map(|name| changed.get(name).cloned());
         if movement.is_none() && parents.len() == 1 {
-            candidates.push((leaf, parents[0]));
+            candidates.push(leaf);
         }
         selected.insert(leaf, movement.unwrap_or_else(|| path(&resources[0])));
     }
@@ -87,11 +87,7 @@ pub(crate) fn unproved(
         .collect()
 }
 
-fn confirmed(
-    loaded: &Loaded,
-    repo: &Repo,
-    candidates: &[(&str, &str)],
-) -> Option<BTreeSet<String>> {
+fn confirmed(loaded: &Loaded, repo: &Repo, candidates: &[&str]) -> Option<BTreeSet<String>> {
     let (home, project) = crate::runview::kept_home(loaded, Some(repo))?;
     let dir = Claimed::open_private(home.root()).ok()?;
     crate::languages::of_project((loaded, &home, &project), None, |languages| {
@@ -107,27 +103,13 @@ fn confirmed(
             shadow: false,
             repo: repo.clone(),
         };
+        let place = (loaded.root.as_path(), &loaded.config, languages);
         let asked = candidates
             .iter()
-            .filter_map(|&(name, parent)| request(loaded, languages, name, parent))
+            .filter_map(|name| keyed_leaf(name, (&[], Stands::Outside), place))
             .collect();
         Some(Run::confirmed_resources(scope, asked))
     })
-}
-
-fn request(
-    loaded: &Loaded,
-    languages: &fastgate_run::language::Languages<'_>,
-    name: &str,
-    parent: &str,
-) -> Option<fastgate_run::verdict_cache::Asked> {
-    let above = if name == parent {
-        Vec::new()
-    } else {
-        loaded.config.runs[parent].needs.clone()
-    };
-    let place = (loaded.root.as_path(), &loaded.config, languages);
-    keyed_leaf((name.to_owned(), above), (&[], Stands::Outside), place)
 }
 
 /// A boundary edit can remove the last use. Narrow only when removing the resource

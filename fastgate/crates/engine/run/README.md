@@ -11,14 +11,13 @@ Runs a list of targets and judges them: the runner contract a language crate fil
 | `contract` | `Runner`, `RunCtx`, `Capabilities`, `Grain`, `Schedule`, `CasePriority`, `Listing`, `Filter`, `ResultSink`, `Report`, `RunEnd`, `Executed` and `ToolObservation`: what a runner can do, and how it builds, lists and runs cases and where its results go |
 | `language` | the `Language` and `Builds` traits, `Languages` (the registry the CLI fills) and `CaseMemory`: the runner and hooks a language crate adds for the targets it runs |
 | `machine` | the `Machine` and `Share` traits, `WorkCheck`, `memory_width`, `LoadWatch`, `Seen` and the `OVER_FULL_*` limits: the run's share of the machine, which the CLI fills from the queue, and how loaded the machine was while it ran |
-| `database` | the `Databases` and `Session` traits and `Copy`: the test databases that a target's cases run on, which the CLI fills from the broker |
-| `session` | `run`, `Request`, `Report`, `TargetReport`, `Preparation`, `Prepared`, `StepReport`, `NoWork`, `ReusedPass`, `exit_of`, `run_redactor`, `start_budget`, the fail-fast types (`Stopped`, `Phase`, `Move`, `CaseOutcome`, `NativeStop`, `TargetCompletion`), `PartReport`, `StopReason`, and `graph`, the readiness of steps and targets in one frozen selection |
+| `session` | `run`, `Request`, `Report`, `TargetReport`, `StepReport`, `NoWork`, `ReusedPass`, `exit_of`, `run_redactor`, `start_budget`, the fail-fast types (`Stopped`, `Phase`, `Move`, `CaseOutcome`, `NativeStop`, `TargetCompletion`), `PartReport`, `StopReason`, and `graph`, the leaves of one frozen selection |
 | `judge` | `driver` (`drive`, `Driven`, `Event`, `CaseEvent`), `evidence` (`Evidence`, `Pressure`), `verdict` (`decide`, `Verdict`, `Judged`, `CaseStatus`, `TargetStatus`, `Why`) and `mask` (`shown`, `mask_diagnostic`), which hides secrets after the verdict is decided |
 | `case` | `CaseId`, `CaseResult`, `Reported` and `proves_zero_retry_pass`; `junit` (`parse`, `read_copy`), a strict JUnit XML reader; `trx` (`parse`), a strict reader of the report that .NET test tools write; `output::Output`, a bounded prefix of a case's own output |
 | `command` | `CommandRunner`, `JUNIT_PLACEHOLDER` and `whole_end`: any program judged by its exit status, with or without a JUnit report; `per_file` for a file-grain target's inventory and arguments, and `gradle` for Gradle's daemon choice |
-| `process` | `Launcher`, `Finished`, `Ended`, `Captured`, `NativeCase` and `finish_case_group`: start a target's children in its slice, log every line with secrets hidden, and kill a tree that runs past its cap or outlives its child; `redact::Redactor` and `busy`, the CPU time a target's slice charged |
+| `process` | `Launcher`, `Finished`, `Ended`, `Captured`, `NativeCase`, `Copy` (the variables that bind one launch to a copy of its service) and `finish_case_group`: start a target's children in its slice, log every line with secrets hidden, and kill a tree that runs past its cap or outlives its child; `redact::Redactor` and `busy`, the CPU time a target's slice charged |
 | `placement` | `Placement`: where a target's build outputs went, on disk or in a RAM directory |
-| `width` | `split`, `leaf_width` and `test_width`: how a lease's threads split across the targets ready to start |
+| `width` | `leaf_width` and `useful_width`: the most threads a target can use; `Load`: how many it asks the run's table for, by its part of the run's work; `test_width` |
 | `verdict_cache` | `Run`, `Scope`, `Reload` and `Notes`: the run's reused verdicts, which never replace the runner's judgment, and the check that now and then runs one of them fresh. `Filters` says which cases a run with a name filter keeps to; the pass of the whole target answers for them by the runner's own rule, or a pass of the same choice does. `Check`, `Checked`, `Clean` and `covered` keep the passes of checks that no runner makes, such as a typecheck. Beside the passes, `verdict_cache/graph.rs` tells the project's run graph of each start, failure and result, and `verdict_cache/graph/compared.rs` lays what the graph would have answered beside what the passes did |
 
 `junit`, `driver` and `verdict` are also at the crate root, with `CaseId`, `CaseResult`, `Reported`, `CaseStatus`, `TargetStatus` and `Why`.
@@ -27,6 +26,7 @@ The `test-retirement` feature lets a fixture shorten the retirement grace. The `
 
 ## Depends on
 
+- `fastgate-schedule`, for `Allowance`, the memory that a run's share says its work has.
 - `fastgate-exec`, for supervised children: scopes and slices, bounded capture, retirement, write usage, the run's guard and scratch.
 - `fastgate-workspace`, for the run config (`Run`, `RunKind`, `PerFile`, the default timeout) and the Git repo a declared verdict reads.
 - `fastgate-cache`, for the inputs and verdict keys behind `verdict_cache`.

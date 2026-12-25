@@ -12,50 +12,29 @@ use fastgate_run::language::Languages;
 use fastgate_run::session::{self, Report};
 use fastgate_run::verdict_cache::{self, Answered, Moved, Notes};
 use fastgate_store::Home;
-use fastgate_workspace::config::{Config, JobId, RunKind};
+use fastgate_workspace::config::Config;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
 
-/// A leaf and the steps that its parent needs.
-pub(crate) type Leaf = (String, Vec<String>);
-
-/// A leaf that reused a pass, and what that pass rests on of its steps.
-type Reused = (Leaf, Option<String>);
-
-/// The leaf of the job `id`.
-pub(super) fn leaf(config: &Config, id: &JobId) -> Leaf {
-    let above = match id {
-        JobId::Target(_) => Vec::new(),
-        JobId::Part { parent, .. } => config.runs[parent].needs.clone(),
-    };
-    (id.run_name().to_owned(), above)
-}
-
 /// The variables of the run's lease, and where the process that uses them stands.
 type Lease<'a> = (&'a [(String, String)], Stands);
 
-/// Those of `leaves` whose pass no longer matches, `since` being when the run was answered.
+/// Those of `leaves`, which reused a pass, whose pass no longer matches, `since` being when the run was answered.
 pub(in crate::commands::run) fn moved(
-    leaves: Vec<Reused>,
+    leaves: Vec<String>,
     lease: Lease<'_>,
-    (root, config, languages): (&Path, &Config, &Languages<'_>),
-    (mut verdicts, since): (Option<verdict_cache::Run<'_>>, Option<(i64, i64)>),
+    place: (&Path, &Config, &Languages<'_>),
+    (verdicts, since): (Option<verdict_cache::Run<'_>>, Option<(i64, i64)>),
 ) -> BTreeMap<String, Moved> {
     let _span = fastgate_base::trace::span("coordinator_reuse");
     let mut missing = BTreeMap::new();
     let mut asked = Vec::new();
-    for (leaf, after_steps) in leaves {
-        let name = leaf.0.clone();
-        if let Some(verdicts) = &mut verdicts
-            && let Some(job) = keyed_leaf(leaf, lease, (root, config, languages))
-        {
-            if after_steps.is_some() {
-                verdicts.tell_after_steps(&name, after_steps.map(Ok));
-            }
-            asked.push(job);
-        } else {
-            missing.insert(name, Moved::default());
+    for leaf in leaves {
+        let keyed = (verdicts.as_ref()).and_then(|_| keyed_leaf(&leaf, lease, place));
+        match keyed {
+            Some(job) => asked.push(job),
+            None => _ = missing.insert(leaf, Moved::default()),
         }
     }
     if let Some(verdicts) = verdicts
@@ -66,57 +45,39 @@ pub(in crate::commands::run) fn moved(
     missing
 }
 
-/// `leaf` with the environment that its pass is keyed by, the lease's variables and its own over
-/// fastgate's, or `None` when nothing can key it. No key holds how wide the lease lets it run.
+/// The leaf `name` with the environment that its pass is keyed by, the lease's variables and its
+/// own over fastgate's, or `None` when nothing can key it. No key holds how wide the lease lets it
+/// run.
 pub(crate) fn keyed_leaf(
-    (name, above): Leaf,
+    name: &str,
     (lease, stands): Lease<'_>,
     (root, config, languages): (&Path, &Config, &Languages<'_>),
 ) -> Option<verdict_cache::Asked> {
-    let run = config.runs.get(&name)?;
+    let run = config.runs.get(name)?;
     let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
     environment.extend(run.env.clone());
-    let mut env = session::keyed_environment(config, languages, root, (&name, run), environment)?;
+    let mut env = session::keyed_environment(config, languages, root, run, environment)?;
     env.retain(|name, _| !stands.hides(name));
-    Some((name, env, above))
+    Some((name.to_owned(), env))
 }
 
 /// Ends the passes of `leaves`, which were red in a run that looked for no pass of them, over files
-/// that count as unknown when they were written after `since`. Each can have one for itself and one
-/// below the steps of every target it is a part of. Says whether none of them can answer any more.
+/// that count as unknown when they were written after `since`. Says whether none of them can answer
+/// any more.
 pub(in crate::commands::run) fn failed(
     leaves: &[&str],
     lease: Lease<'_>,
     place: (&Path, &Config, &Languages<'_>),
     (verdicts, since): (&mut verdict_cache::Run<'_>, SystemTime),
 ) -> bool {
-    let (asked, unkeyed) = red_jobs(leaves, lease, place);
-    verdicts.failed(asked, &unkeyed, Some(since))
-}
-
-/// Every pass that one of `leaves` can have, and the leaves that nothing can key.
-fn red_jobs(
-    leaves: &[&str],
-    lease: Lease<'_>,
-    place: (&Path, &Config, &Languages<'_>),
-) -> (Vec<verdict_cache::Asked>, BTreeSet<String>) {
-    let above = |leaf: &str| -> BTreeSet<Vec<String>> {
-        let parents = place.1.runs.values().filter(|run| {
-            matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|part| part == leaf))
-        });
-        let steps = parents.map(|run| run.needs.clone());
-        steps.chain([Vec::new()]).collect()
-    };
     let (mut asked, mut unkeyed) = (Vec::new(), BTreeSet::new());
     for leaf in leaves {
-        for above in above(leaf) {
-            match keyed_leaf(((*leaf).to_owned(), above), lease, place) {
-                Some(job) => asked.push(job),
-                None => _ = unkeyed.insert((*leaf).to_owned()),
-            }
+        match keyed_leaf(leaf, lease, place) {
+            Some(job) => asked.push(job),
+            None => _ = unkeyed.insert((*leaf).to_owned()),
         }
     }
-    (asked, unkeyed)
+    verdicts.failed(&asked, &unkeyed, Some(since))
 }
 
 /// When the run `id` was answered: at the starter's look, or else after the run began.
@@ -134,7 +95,7 @@ impl Work<'_> {
         &self,
         home: &Home,
         dir: &Folder,
-        leaves: Vec<Reused>,
+        leaves: Vec<String>,
         (held, stands): (Option<&fastgate_queue::Lease>, Stands),
     ) -> BTreeMap<String, Moved> {
         let Some(args) = self.reuse.filter(|_| !leaves.is_empty()) else {
@@ -164,15 +125,12 @@ impl Work<'_> {
         home: &Home,
         stands: Stands,
     ) -> BTreeMap<String, Moved> {
-        let rests_on = |name| self.answered?.passes.get(name)?.pass.after_steps.clone();
-        let leaves = self.picked.targets.iter();
-        let leaves = leaves.map(|name| ((name.clone(), Vec::new()), rests_on(name)));
-        let leaves: Vec<Reused> = leaves.collect();
+        let leaves = self.picked.targets.clone();
         match self.looking_from(home) {
             Some(dir) => self.moved(home, &dir, leaves, (None, stands)),
             None => leaves
                 .into_iter()
-                .map(|((name, _), _)| (name, Moved::default()))
+                .map(|name| (name, Moved::default()))
                 .collect(),
         }
     }
@@ -181,31 +139,25 @@ impl Work<'_> {
 /// Takes back each pass in `report` that `look` finds moved, when anything of the run ran or it
 /// `waited` with some of them in its hands.
 pub(in crate::commands::run) fn check(
-    config: &Config,
     (report, notes): (&mut Report, &mut Notes),
     waited: bool,
-    look: impl FnOnce(Vec<Reused>) -> BTreeMap<String, Moved>,
+    look: impl FnOnce(Vec<String>) -> BTreeMap<String, Moved>,
 ) {
     let ran = |target: &session::TargetReport| target.reused.is_none();
     if !waited && report.steps.is_empty() && !report.targets.iter().any(ran) {
         return;
     }
-    let leaves = |target: &session::TargetReport| -> Vec<Reused> {
-        let run = config.runs.get(&target.name);
-        let needs = run.map_or(&[][..], |run| &run.needs[..]);
-        let found = target.reused_leaves(needs);
-        let leaf = |name: &str, above: &[String]| (name.to_owned(), above.to_vec());
-        found
-            .map(|(name, above, pass)| (leaf(name, above), pass.after_steps.clone()))
-            .collect()
+    let leaves = |target: &session::TargetReport| -> Vec<String> {
+        let found = target.reused_leaves();
+        found.map(|(name, _)| name.to_owned()).collect()
     };
-    let reused: Vec<Reused> = report.targets.iter().flat_map(leaves).collect();
+    let reused: Vec<String> = report.targets.iter().flat_map(leaves).collect();
     if reused.is_empty() {
         return;
     }
     let moved = look(reused);
     for target in &mut report.targets {
-        for ((leaf, _), _) in leaves(target) {
+        for leaf in leaves(target) {
             if let Some(moved) = moved.get(&leaf) {
                 target.take_back(&leaf, refusal(&leaf, moved));
                 if let Some(note) = notes.get_mut(&leaf) {
@@ -256,7 +208,7 @@ mod tests {
     use fastgate_run::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus, verdict::Judged};
     use fastgate_workspace::config::{Find, LoadOptions, Run, load, migrate};
     use fastgate_workspace::git::Repo;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
     use std::fs;
 
     static NARROWED: BTreeMap<String, Run> = BTreeMap::new();
@@ -328,15 +280,13 @@ packages = ['a']
                 verdict_cache::Run::new(scope, reload).expect("the store")
             };
             let place = (loaded.root.as_path(), &loaded.config, languages);
-            let on = |width: u32| {
+            let on = |width: u32| -> Vec<_> {
                 let lease = LEASE_ENV_NAMES.map(|name| (name.to_owned(), width.to_string()));
-                let leaf = |name: &String| {
-                    keyed_leaf((name.clone(), Vec::new()), (&lease, Stands::Inside), place)
-                };
+                let leaf = |name: &String| keyed_leaf(name, (&lease, Stands::Inside), place);
                 names.iter().map(|name| leaf(name).expect(name)).collect()
             };
             let mut first = decisions();
-            let one = first.decide_leaves(on(1), &BTreeSet::new());
+            let one = first.decide_leaves(&on(1));
             assert!(one.reused.is_empty(), "nothing is stored yet");
             let targets = names.iter().filter(|name| *name != "crate").map(|name| {
                 let mut result = CaseResult::new(CaseId(name.clone()), Reported::Passed, None);
@@ -356,7 +306,7 @@ packages = ['a']
             });
             let report = super::super::look::reused_run(targets.collect());
             let stored = first.finish(&report, Ok(()));
-            let seven = decisions().decide_leaves(on(7), &BTreeSet::new());
+            let seven = decisions().decide_leaves(&on(7));
             // The files and what the runner says of its tools, which a Rust target adds to.
             assert_eq!(one.snapshots, seven.snapshots);
             assert_eq!(seven.snapshots.len(), names.len(), "each has a key");

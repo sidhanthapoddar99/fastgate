@@ -146,7 +146,7 @@ impl Judge<'_> {
                 false => Meets::Nothing,
             });
         }
-        if self.own && self.writes([unit], &parts, named)? {
+        if self.own && self.writes([unit], named)? {
             return Ok(Meets::Nothing);
         }
         Ok(Meets::Unless(parts))
@@ -177,40 +177,29 @@ impl Judge<'_> {
         known
     }
 
-    /// Whether the config says that a command unit or a test of the gate, or a step before one,
-    /// writes the file.
+    /// Whether the config says that a command unit or a test of the gate, or a recipe, writes the
+    /// file.
     fn made(&self, named: &Named<'_>) -> Result<bool, Failure> {
         let picked = self.ground.commands.iter();
-        let parts: BTreeSet<_> = picked.flat_map(|picked| &picked.targets).cloned().collect();
-        self.writes(parts.iter().map(String::as_str), &parts, named)
+        let parts: BTreeSet<&str> = picked
+            .flat_map(|picked| &picked.targets)
+            .map(String::as_str)
+            .collect();
+        self.writes(parts, named)
     }
 
-    /// Whether the config says that one of `units`, or a step before one of `parts`, writes the
-    /// file.
+    /// Whether the config says that one of `units`, or a recipe, writes the file.
     fn writes<'u>(
         &self,
         units: impl IntoIterator<Item = &'u str>,
-        parts: &BTreeSet<String>,
         named: &Named<'_>,
     ) -> Result<bool, Failure> {
-        let loaded = &self.whose.inputs.loaded;
-        let leads = loaded.compiled.leads();
-        let mut globs: Vec<_> = units
+        let leads = self.whose.inputs.loaded.compiled.leads();
+        let globs: Vec<_> = units
             .into_iter()
             .filter_map(|unit| leads.to(unit))
             .flat_map(|led| led.rewrites.clone())
             .collect();
-        for step in parts
-            .iter()
-            .flat_map(|part| loaded.config.graph.steps(part))
-        {
-            let step = loaded.config.steps.get(&step);
-            let outputs = step.into_iter().flat_map(|step| &step.outputs);
-            globs.extend(outputs.map(|path| Pattern {
-                glob: path.glob.clone(),
-                source: path.source.clone(),
-            }));
-        }
         Ok(self.within(&globs)?(&self.path(named)) || self.comes_from_a_recipe(named)?)
     }
 

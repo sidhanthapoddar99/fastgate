@@ -4,7 +4,7 @@
 use crate::selection::common::{M, names, pat, plan};
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::select::{
-    Compiled, DatabasePaths, Model, Pattern, Rung, SelectionKind, Target, UnverifiedInput,
+    Compiled, Model, Pattern, Rung, SelectionKind, Target, UnverifiedInput,
     deciding_rules, for_rung_with_inputs_and_configs,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +24,7 @@ enum Route {
 use Route::{Covers, Follows, PartOf, Runs};
 
 /// The kinds of path that can select a unit, each with a file of its own.
-const KINDS: [&str; 5] = ["rule", "reads", "rewrites", "step", "database"];
+const KINDS: [&str; 4] = ["rule", "reads", "rewrites", "step"];
 
 /// Every chain that the config allows: a part runs no parts itself.
 fn chains() -> Vec<Vec<Route>> {
@@ -64,20 +64,12 @@ fn chain(mut model: M, chain: &[Route]) -> M {
             model = model.owner(&[&path("rule")], &own);
         }
         model = model.target_with(&own, selection, &[], &[&path("reads")], &[]);
-        let database = DatabasePaths {
-            globs: vec![pat(&path("database"))],
-            files: Vec::new(),
-        };
         let target = model.0.targets.get_mut(&own).unwrap();
         target.rewrites = vec![pat(&path("rewrites"))];
         target.made_from = vec![pat(&path("step"))];
         if check {
             target.rung = Rung::Lint;
-        } else if next != Some(&Runs) && before != Some(PartOf) {
-            target.database = Some(own.clone());
-            model.0.databases.insert(own.clone(), database);
         }
-        let target = model.0.targets.get_mut(&own).unwrap();
         if let Some(Follows) = next {
             target.follows = names("follows", &[&name(at + 1)]);
         }
@@ -157,7 +149,7 @@ fn left_to(compiled: &Compiled, part: &str, path: &str) -> bool {
     let suites = compiled.leads().suites().iter();
     let mut suites = suites.filter(|suite| suite.parts.iter().any(|own| own == part));
     suites.any(|suite| {
-        leads(&suite.rules, &mut suite.reads.iter().chain(&suite.listed))
+        leads(&suite.rules, &mut suite.reads.iter())
             && !leads(&suite.held_rules, &mut suite.held.iter())
     })
 }
@@ -173,10 +165,8 @@ fn every_kind_on_every_route_counts_where_it_selects() {
     let mut checked = 0;
     for (bearer, of) in targets {
         for kind in KINDS {
-            // A check unit owns no path, and only a test that runs by itself names a database.
-            if kind == "rule" && of.rung != Rung::Test
-                || kind == "database" && of.database.is_none()
-            {
+            // A check unit owns no path.
+            if kind == "rule" && of.rung != Rung::Test {
                 continue;
             }
             let path = format!("{bearer}/{kind}");
@@ -251,10 +241,7 @@ fn a_suite_whose_parts_name_everything_leaves_them_nothing() {
     let [own] = compiled.leads().suites() else {
         panic!("one suite has a rule of its own")
     };
-    assert_eq!(
-        (own.reads.len(), own.listed.len(), own.rules.len()),
-        (0, 0, 1)
-    );
+    assert_eq!((own.reads.len(), own.rules.len()), (0, 1));
     let mut model = compiled.model().clone();
     model.rules.retain(|rule| rule.paths[0].glob != "free/**");
     let compiled = Compiled::new(model).unwrap();

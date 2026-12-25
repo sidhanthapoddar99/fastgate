@@ -101,8 +101,8 @@ pub(super) fn kept(
     Ok(Kept::new(files, without.cloned().collect()))
 }
 
-/// The scopes of the request's targets in the project at `root`, with what its runner and its steps
-/// read.
+/// The scopes of the request's targets in the project at `root`, with what its runner
+/// reads.
 pub(super) fn scopes(
     request: &Request<'_>,
     root: &Path,
@@ -117,7 +117,7 @@ pub(super) fn scopes(
     Scopes::new(targets, request.project, &reads, owned)
 }
 
-/// What the target, its runner and its steps read, and what a `parts` target of the target's reads
+/// What the target and its runner read, and what a `parts` target of the target's reads
 /// and none of its parts names. A listed file among the last counts by [`Owned`], which knows
 /// whether a part holds it. A check tool opens only what its unit reads.
 pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {

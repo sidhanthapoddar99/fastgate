@@ -3,7 +3,7 @@
 //! coordinator's starting snapshot and the builder's compiler matches. Otherwise it stores no
 //! pass and the run emits one warning naming the affected targets.
 
-mod behind_step;
+mod behind_recipe;
 mod cold_build;
 mod edges;
 mod guards;
@@ -306,36 +306,6 @@ fn warning_appears_once_in_plain_text_and_names_all_affected_targets() {
     let (second_doc, second_exit) = checkout.run(&names);
     assert_eq!(second_exit, 1, "follow-up run must fail: {second_doc}");
     for name in ["leaf2", "leaf3"] {
-        let row = target(&second_doc, name);
-        assert_eq!(row["status"], "failed", "{second_doc}");
-        assert!(row["reused"].is_null(), "{second_doc}");
-    }
-}
-
-#[test]
-fn target_after_step_stores_no_pass_and_next_run_fails() {
-    let settings = format!("needs = ['prep']\n{DECLARED}");
-    let config = format!(
-        "[step.prep]\ncommand = ['true']\ninputs = ['Cargo.toml']\n{}",
-        targets(&["leaf", "leaf2"], &settings)
-    );
-    let leaf = leaf_test_running_once(EDIT_MATHLIB);
-    let checkout = Checkout::two_leaves(&config, &leaf, LEAF2_ASSERT_3);
-
-    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(checkout.builds().len(), 1, "{doc}");
-    // The shared step ends before both consumers start. `leaf` edits `mathlib` in its own test, so
-    // it never stores a pass. `leaf2` runs beside it and may build, test and store its pass before
-    // the edit, keyed on the `mathlib` it built; that pass matches no later checkout.
-    let why = target(&doc, "leaf")["cache"]["why"].as_str().unwrap();
-    assert!(!why.contains("was stored"), "{doc}");
-    let (second_doc, second_exit) = checkout.run(&["leaf", "leaf2"]);
-    assert_eq!(
-        second_exit, 1,
-        "follow-up run of leaf2 must rebuild and fail: {second_doc}"
-    );
-    for name in ["leaf", "leaf2"] {
         let row = target(&second_doc, name);
         assert_eq!(row["status"], "failed", "{second_doc}");
         assert!(row["reused"].is_null(), "{second_doc}");

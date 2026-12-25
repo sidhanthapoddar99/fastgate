@@ -246,7 +246,7 @@ fn a_failure_beside_the_check_of_the_order_waits_for_the_second_look() {
     assert_eq!(stop.until(0, &ran(&["a.py"], &["a.py"])), None);
 }
 
-/// The run of `last` as if no time were known, so files may go to other processes.
+/// The run of `last` whose files may go to other processes.
 fn gives(last: &Last, stops: bool) -> Stop<'_> {
     let mut jobs = last.jobs.clone();
     for (index, job) in jobs.iter_mut().enumerate() {
@@ -272,9 +272,10 @@ fn takes(last: &Last, stop: &mut Stop<'_>, red: &[&str]) -> Option<Job> {
         .iter()
         .map(|file| (file.clone(), 5.0))
         .collect();
-    assert!(stop.more(&mut [&mut first, &mut second]).is_none());
+    let full = stop.more(&mut [&mut first, &mut second], &mut || false);
+    assert!(full.is_none(), "there is no thread for one more");
     assert_eq!(stop.ended(1, &second).is_some(), !red.is_empty());
-    stop.more(&mut [&mut first, &mut second])
+    stop.more(&mut [&mut first, &mut second], &mut || true)
 }
 
 #[test]
@@ -298,6 +299,27 @@ fn files_that_go_to_another_process_are_its_own_and_take_the_free_place() {
     assert!(files.iter().all(|file| !jobs[0].takes(file)));
 }
 
+/// A thread that other work of the run left, while both processes still run.
+#[test]
+fn a_process_beside_all_the_others_gets_a_place_of_its_own() {
+    let mut last = Last::new();
+    last.records.start = 500.0;
+    let times = last.records.files.values_mut();
+    times.for_each(|file| file.ms = 5000.0);
+    let mut stop = gives(&last, true);
+    let mut first = ran(&["a.py", "b.py"], &[]);
+    first.planned = ["a.py", "b.py", "c.py"].map(str::to_owned).to_vec();
+    first.claims = Some(last.root.path().to_owned());
+    first.files = [("a.py".to_owned(), 5000.0)].into();
+    let nine = Duration::from_secs(9);
+    first.since = Some(Instant::now().checked_sub(nine).expect("a time"));
+    let mut second = ran(&["x.py"], &[]);
+    let job = stop.more(&mut [&mut first, &mut second], &mut || true);
+    let job = job.expect("a job");
+    assert_eq!(job.mine, Some(vec!["c.py".to_owned()]));
+    assert_eq!(job.worker, Some((2, 3)));
+}
+
 #[test]
 fn nothing_goes_to_another_process_beside_the_check_or_after_the_end_of_the_run() {
     let mut last = Last::new();
@@ -307,7 +329,7 @@ fn nothing_goes_to_another_process_beside_the_check_or_after_the_end_of_the_run(
     stop.state.dies();
     let first = takes(&last, &mut stop, &[]);
     assert!(first.is_none());
-    // A run that knows its times has even groups.
+    // Of a group whose files need each other none goes elsewhere.
     let mut stop = gives(&last, true);
     stop.jobs.iter_mut().for_each(|job| job.gives = false);
     assert!(takes(&last, &mut stop, &[]).is_none());

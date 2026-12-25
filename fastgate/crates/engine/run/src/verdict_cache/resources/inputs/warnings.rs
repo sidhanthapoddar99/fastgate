@@ -1,13 +1,10 @@
-//! What `check` tells the author of a service or a resource about files that nobody listed.
+//! What `check` tells the author of a service about files that nobody listed.
 
 use super::Inputs;
 use crate::verdict_cache::reach::resource_scripts;
 use fastgate_base::{fs::inspect, path::slashes};
 use fastgate_diag::{Diagnostic, Location, codes::config::RESOURCE_INPUT};
-use fastgate_workspace::config::{
-    Loaded,
-    keys::resource::{ResourceCommand, SCRIPTS},
-};
+use fastgate_workspace::config::{Loaded, keys::resource::SCRIPTS};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -38,26 +35,15 @@ impl Inputs {
 pub(super) struct Scripts(BTreeMap<PathBuf, Location>);
 
 impl Scripts {
-    pub(super) fn add(
-        &mut self,
-        root: &Path,
-        step: &ResourceCommand,
-        call: &[String],
-        at: &Location,
-    ) {
+    pub(super) fn add(&mut self, root: &Path, call: &[String], at: &Location) {
         for word in resource_scripts(call).unwrap_or_default() {
             if let Some(name) = fastgate_base::path::project_path(root, word) {
                 self.record(root, Path::new(&name), at, false);
             }
         }
         let Some(command) = call.first() else { return };
-        let path = step
-            .env
-            .get("PATH")
-            .map(|s| std::ffi::OsString::from(&s.value))
-            .or_else(|| crate::resource_command::inherited_search().map(Into::into));
-        if let Some(path) = path
-            && let Some(exe) = crate::resource_command::executable(root, &path, command)
+        if let Some(path) = crate::resource_command::inherited_search()
+            && let Some(exe) = crate::resource_command::executable(root, path.as_ref(), command)
             && let Some(file) = exe
                 .to_str()
                 .and_then(|s| fastgate_base::path::project_path(root, s))
@@ -92,14 +78,13 @@ pub fn check_resource_inputs(loaded: &Loaded) -> Vec<Diagnostic> {
     let mut warnings = Vec::new();
     for (name, resource) in &loaded.project.resource {
         let service = resource.value.service.as_ref();
-        if service.is_some_and(|service| service.has_reads) {
+        if service.is_none_or(|service| service.has_reads) {
             continue;
         }
         let mut scripts = Scripts::default();
-        let mut inputs = Inputs::read(&loaded.root, &resource.value, Some(&mut scripts));
-        warnings.extend(service.and_then(|_| inputs.unseen(name, scripts.0.is_empty())));
+        let inputs = Inputs::read(&loaded.root, &resource.value, Some(&mut scripts));
+        warnings.extend(inputs.unseen(name, scripts.0.is_empty()));
         for (file, at) in scripts.0 {
-            inputs.named.remove(&file);
             let Some(label) = slashes(&file) else {
                 continue;
             };
@@ -107,33 +92,6 @@ pub fn check_resource_inputs(loaded: &Loaded) -> Vec<Diagnostic> {
                 "the service `{name}` runs the script `{label}`, and fastgate can't see what the script opens. List that in the service's `reads`"
             );
             warnings.push(Diagnostic::warning(&RESOURCE_INPUT, why).at(at));
-        }
-        // Any other file that a command of a service names counts by itself.
-        if service.is_some() {
-            continue;
-        }
-        let declared = inputs.declared();
-        for (path, at) in inputs.named {
-            let Some(label) = slashes(&path) else {
-                continue;
-            };
-            if declared
-                .as_ref()
-                .is_some_and(|g| g.first_covering(&label).is_some())
-                || !matches!(inspect::regular(&loaded.root, &path), Ok(true))
-            {
-                continue;
-            }
-
-            warnings.push(
-                Diagnostic::warning(
-                    &RESOURCE_INPUT,
-                    format!(
-                        "the service `{name}` counts `{label}` as read, because a command names it"
-                    ),
-                )
-                .at(at),
-            );
         }
     }
     warnings

@@ -9,12 +9,13 @@ mod ask;
 pub mod busy;
 mod charges;
 pub mod clock;
+mod copy;
+pub use copy::Copy;
 mod file_launch;
 pub(crate) use file_launch::FileLog;
 pub(crate) use file_launch::finish_case_group;
 pub use file_launch::{NativeCase, NativeRan};
 mod launch;
-mod on;
 pub(crate) mod quiet;
 use fastgate_base::sync::lock;
 use launch::ChildArgs;
@@ -22,7 +23,6 @@ pub mod redact;
 mod texts;
 mod work;
 use charges::Charges;
-pub use on::On;
 pub use work::{CompilerJobs, Phases};
 /// A target's cgroup slice, as the platform has one; where none does, no target holds one.
 pub(crate) mod scope {
@@ -46,7 +46,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::case::CaseId;
-use crate::database::Copy;
 
 /// The home of target `index`, or of its `part`, inside the run's unit, for a target whose
 /// producers each run in a case home nested in it; `None` when the run's unit gives none.
@@ -73,8 +72,8 @@ pub struct Launcher {
     file_markers: Option<PathBuf>,
     /// The one test that each start of this launcher is, such as a file of a per-file target.
     whole: Option<CaseId>,
-    /// The secrets the log and the output hide: the run's, and those of each database copy that
-    /// a case got since.
+    /// The secrets the log and the output hide: the run's, and those of each service copy that a
+    /// case got since.
     redactor: Mutex<Arc<Redactor>>,
     /// Where the target's producers start, are killed and retire: its slice, or with the guard
     /// off the run's own process groups.
@@ -155,11 +154,10 @@ pub struct Captured {
 /// Whether a child must end now, before its time is up.
 pub type Stop<'a> = &'a dyn Fn() -> bool;
 
-/// A discovery command has no test binding. A consumer may also
-/// carry a private database copy supplied by the broker.
+/// A discovery command has no test binding.
 enum Binding<'a> {
     Tool,
-    Test(&'a [(String, String)], Option<&'a Copy>),
+    Test(&'a [(String, String)]),
     /// A build of the tests, which yields the CPU to the cases beside it.
     Build(&'a [(String, String)], Option<&'a Opening>),
 }
@@ -460,13 +458,31 @@ impl Launcher {
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
-        self.run_lines(argv, Binding::Test(extra_env, None), cap, on_line, on_err)
+        self.run_lines(argv, Binding::Test(extra_env), cap, on_line, on_err)
+    }
+
+    /// Gives both streams to the caller with their original line endings.
+    pub fn run_capturing(
+        &self,
+        argv: &[String],
+        cap: Duration,
+        out: &mut dyn FnMut(&str),
+        err: &mut dyn FnMut(&str),
+    ) -> fastgate_diag::Result<Ended> {
+        let output = RunOutput::Lines {
+            stdout: &mut |line| {
+                out(line);
+                true
+            },
+            stderr: err,
+        };
+        self.run_producer(argv, Binding::Test(&[]), cap, output)
+            .map(|run| run.end)
     }
 
     /// What every launch of this launcher starts from: the run's variables (the target's, the
     /// run's folder, the lease and what the target's language adds), over fastgate's own unless
-    /// isolated, less the names it removes. A test database's hooks start from the same, so a hook
-    /// sees what its case sees and nothing the pass key misses.
+    /// isolated, less the names it removes.
     pub fn launch_env(&self) -> fastgate_base::env::LaunchEnv {
         fastgate_base::env::LaunchEnv {
             set: self.env.clone(),
@@ -476,15 +492,6 @@ impl Launcher {
                 .iter()
                 .map(|&name| name.to_owned())
                 .collect(),
-        }
-    }
-
-    /// The launches of this launcher that run on `copy` of the target's test database, the one
-    /// launch each `copy` is made for. `None` binds nothing.
-    pub fn on<'c>(&'c self, copy: Option<&'c Copy>) -> On<'c> {
-        On {
-            launcher: self,
-            copy,
         }
     }
 
@@ -521,7 +528,7 @@ impl Launcher {
         stop: Option<Stop<'_>>,
     ) -> fastgate_diag::Result<Captured> {
         let output = RunOutput::bounded(bytes, None, err, stop);
-        self.run_producer(argv, Binding::Test(extra_env, None), cap, output)
+        self.run_producer(argv, Binding::Test(extra_env), cap, output)
     }
 
     /// [`Launcher::run_bounded`] for a build of the tests, which yields the CPU to the cases that
@@ -678,14 +685,14 @@ impl Launcher {
             Binding::Tool | Binding::Test(..) => (false, None),
         };
         let given = match binding {
-            Binding::Test(extra_env, copy) => self.given(extra_env, copy)?,
+            Binding::Test(extra_env) => self.given(extra_env, None)?,
             Binding::Tool | Binding::Build(..) => None,
         };
         let filled = given.as_ref().map(|given| given.words(argv));
         let argv = filled.as_deref().unwrap_or(argv);
         let (env, removed) = match binding {
             Binding::Tool => (self.child_env(&[]), self.removed_env.clone()),
-            Binding::Test(extra_env, copy) => self.bound_env(extra_env, copy, given.as_ref()),
+            Binding::Test(extra_env) => self.bound_env(extra_env, None, given.as_ref()),
             Binding::Build(extra_env, opening) => self.build_env(extra_env, opening),
         };
         let words = opening.map_or(&[][..], |opening| &opening.words[..]);
@@ -753,8 +760,8 @@ impl Launcher {
         Ok(retire)
     }
 
-    /// Ends what the target's cases left beside their own trees, such as a process of a database
-    /// hook, once every case has joined. [`Launcher::finish`] then tells it as it tells what a
+    /// Ends what the target's cases left beside their own trees, such as a process of a service's
+    /// own command, once every case has joined. [`Launcher::finish`] then tells it as it tells what a
     /// command left.
     pub fn finish_cases(&self) {
         let settled = finish_case_group();
@@ -1006,7 +1013,7 @@ fn a_launcher_hides_the_secrets_of_the_run_of_its_environment_and_of_what_it_bor
 
 #[cfg(test)]
 #[test]
-fn database_hooks_and_registration_do_not_inherit_resource_exports() {
+fn a_copy_wins_over_borrowed_exports_and_the_launch_environment_has_neither() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("log");
     let file = std::fs::File::create(&log).unwrap();
@@ -1026,14 +1033,14 @@ fn database_hooks_and_registration_do_not_inherit_resource_exports() {
             .0
             .contains(&("PRIVATE_FILE".into(), "one-use".into()))
     );
-    let mut broker = Copy::none(&launcher.launch_env());
-    broker.set.insert("DATABASE_URL".into(), "broker".into());
-    let (child, _) = launcher.bound_env(&[], Some(&broker), None);
+    let mut copy = Copy::none(&launcher.launch_env());
+    copy.set.insert("DATABASE_URL".into(), "copy".into());
+    let (child, _) = launcher.bound_env(&[], Some(&copy), None);
     assert!(child.contains(&("PRIVATE_FILE".into(), "one-use".into())));
-    assert!(child.contains(&("DATABASE_URL".into(), "broker".into())));
-    let hooks = launcher.launch_env();
-    assert!(!hooks.set.contains_key("PRIVATE_FILE"));
-    let registration = hooks.recorded([]);
+    assert!(child.contains(&("DATABASE_URL".into(), "copy".into())));
+    let base = launcher.launch_env();
+    assert!(!base.set.contains_key("PRIVATE_FILE"));
+    let registration = base.recorded([]);
     assert!(!registration.launch.set.contains_key("PRIVATE_FILE"));
     assert!(registration.withheld.is_empty());
 }

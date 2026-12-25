@@ -22,6 +22,7 @@ fastgate-base.workspace = true
 fastgate-resources.workspace = true
 fastgate-cache.workspace = true
 fastgate-reuse.workspace = true
+fastgate-schedule.workspace = true
 fastgate-workspace.workspace = true
 fastgate-diag.workspace = true
 fastgate-store.workspace = true

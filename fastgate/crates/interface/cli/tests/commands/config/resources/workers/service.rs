@@ -99,7 +99,9 @@ fn boundary() -> String {
     let each = "run: [sh, client.sh, '{file}']
     each: [cases/*.txt]
     resources: [database.fake: { refresh: each-test }]";
-    let once = |uses: &str| format!("run: [sh, client.sh]\n    resources: [{uses}]");
+    let once = |uses: &str| {
+        format!("parallel: false\n    run: [sh, client.sh]\n    resources: [{uses}]")
+    };
     let checks = [
         ("a", each.to_owned()),
         ("b", each.to_owned()),
@@ -110,57 +112,30 @@ fn boundary() -> String {
     format!("paths: ['**']\ncustom:\n{}", checks.concat())
 }
 
-fn fixture(check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
+pub(super) fn fixture(check: impl FnOnce(&Project, &Path, Env)) {
     let cases: Vec<_> = (0..5).map(|case| format!("cases/{case}.txt")).collect();
     let cases: Vec<_> = cases.iter().map(|name| (name.as_str(), "one")).collect();
     project(&boundary(), &cases, check);
 }
 
 /// A project with the service, this boundary and these files.
-fn project(
+pub(super) fn project(
     boundary: &str,
     files: &[(&str, &str)],
-    check: impl FnOnce(&Project, &Path, &[(&str, &str)]),
+    check: impl FnOnce(&Project, &Path, Env),
 ) {
-    let state = tempfile::tempdir().unwrap();
-    let here = |text: &str| text.replace("ROOT", state.path().to_str().unwrap());
-    let (service, boundary) = (here(SERVICE), here(boundary));
-    let p = Project::new(&[
-        (".fastgate/fastgate.yaml", ""),
-        (".fastgate/resources/database.yaml", &service),
-        (".fastgate/boundaries/api.yaml", &boundary),
+    let own = [
+        (".fastgate/resources/database.yaml", SERVICE),
+        (".fastgate/boundaries/api.yaml", boundary),
         ("service.sh", SCRIPT),
         ("client.sh", CLIENT),
         ("seed.txt", "first data\n"),
-    ]);
-    for (name, text) in files {
-        common::write(p.dir.path(), name, text);
-    }
-    common::commit(p.dir.path(), "a service of the project");
-    let machine = format!("resources:\n  container-memory: {LIGHT_SERVICE}\n");
-    common::write(p.home.path(), ".fastgate/fastgate.yaml", &machine);
-    let runtime = common::fixture::runtime();
-    let scratch = common::scratch_runtime(runtime.path());
-    let env = [
-        ("MISE_OFFLINE", "1"),
-        ("FASTGATE_PRIVATE_QUEUE", runtime.path().to_str().unwrap()),
-        ("FG_TEST_RUNTIME", scratch.to_str().unwrap()),
-        common::FIXED_QUEUE,
-        (common::LIGHT_JOBS.0, "4096"),
     ];
-    check(&p, state.path(), &env);
-}
-
-/// The words after each `word` of the service's log.
-fn said(state: &Path, word: &str) -> Vec<String> {
-    let log = fs::read_to_string(state.join("log")).unwrap_or_default();
-    let lines = log.lines().filter_map(|line| line.split_once(' '));
-    let own = lines.filter(|(first, _)| *first == word);
-    own.map(|(_, rest)| rest.to_owned()).collect()
+    with_files(&[&own[..], files].concat(), check);
 }
 
 /// The copies that are there now.
-fn copies(state: &Path) -> Vec<String> {
+pub(super) fn copies(state: &Path) -> Vec<String> {
     let folders = fs::read_dir(state)
         .unwrap()
         .map(|entry| entry.unwrap().path());
@@ -204,10 +179,10 @@ fn every_group_shares_one_service_and_every_test_has_a_copy_of_its_own() {
         assert_eq!(fs::read_to_string(state.join("log")).unwrap(), before);
 
         // How much memory it may have says nothing of the tests.
-        container_memory(p, "96MiB");
+        memory(p, "96MiB");
         let (doc, _) = p.json(ALL, env);
         common::assert_reused(&doc, &["api.a", "api.b", "api.whole", "api.own"]);
-        container_memory(p, LIGHT_SERVICE);
+        memory(p, LIGHT_SERVICE);
 
         // A file that it reads makes another service.
         fs::write(p.dir.path().join("seed.txt"), "second data\n").unwrap();
@@ -293,4 +268,5 @@ mod lives;
 mod lost;
 mod named;
 mod place;
+mod rust_cases;
 mod words;

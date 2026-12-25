@@ -1,19 +1,19 @@
-//! Start one worker process, for a leaf or for the shared steps, and wait for it under the run's
-//! stop: its start is refused once the run stopped, and it is stopped when the run stops. Every
-//! worker runs in a tree of its own, so its kill and the proof that it retired reach only it.
+//! Start one worker process for a leaf, and wait for it under the run's stop: its start is refused
+//! once the run stopped, and it is stopped when the run stops. Every worker runs in a tree of its
+//! own, so its kill and the proof that it retired reach only it.
 
 use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired, Settled,
     TargetJob, WorkerEvent, WorkerPlan, capture_fault, code, fault, locks, output_fault,
 };
 use crate::frame::events::seen::Seen;
-use crate::frame::worker::{LeafWork, Task};
+use crate::frame::worker::LeafWork;
 use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::room::Room;
 use fastgate_exec::process::capture::Sink;
 use fastgate_exec::process::room::Told;
-use fastgate_lang_rust::builds::turn::Turns;
+use fastgate_queue::run_table::Turns;
 use fastgate_workspace::config::{JobId, RunKind};
 use std::fs::File;
 use std::sync::{
@@ -58,7 +58,7 @@ impl Driver<'_, '_> {
             report,
             verified_exec,
             waited,
-        } = self.launch(job, Task::Leaf(Box::new(leaf)), Some(id), watch)?;
+        } = self.launch(id, (job, leaf), watch)?;
         match exit {
             Ok(ObservedExit::Exited(Some(exit))) => self
                 .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
@@ -84,18 +84,17 @@ impl Driver<'_, '_> {
         }
     }
 
-    /// Starts `job`'s worker for `task` and waits for it. `leaf` names the leaf it runs, which a failed case
-    /// may make the run's fail-fast trigger; the shared steps run for no leaf.
-    pub(super) fn launch(
+    /// Starts `job`'s worker for the leaf `id` and waits for it. A failed case may make the leaf the
+    /// run's fail-fast trigger.
+    fn launch(
         &self,
-        job: &TargetJob,
-        task: Task,
-        leaf: Option<&JobId>,
+        id: &JobId,
+        (job, leaf): (&TargetJob, LeafWork),
         watch: &Watch<'_>,
     ) -> Result<Launched, Failure> {
         let plan = WorkerPlan::Target {
             job: Box::new(job.clone()),
-            task,
+            leaf: Box::new(leaf),
         };
         let recipe = *self.recipe.get_or_init(|| {
             Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
@@ -105,7 +104,7 @@ impl Driver<'_, '_> {
             .and_then(|recipe| recipe.report(c"fastgate-job-report"))
             .map_err(output_fault)?
             .into_file();
-        let mut channel = self.channel(job, leaf, watch.send)?;
+        let mut channel = self.channel(job, id, watch.send)?;
         let worker = self
             .work
             .worker_args(self.lease, &plan, Some(channel.address()))
@@ -148,7 +147,7 @@ impl Driver<'_, '_> {
                 verified_exec = true;
                 if birth.is_none() {
                     birth = fastgate_link::birth_of(pid);
-                    self.probe(leaf, birth, pid, watch.send);
+                    self.probe(id, birth, pid, watch.send);
                 }
                 if let Some(tick) = birth {
                     read(pid, tick);
@@ -173,10 +172,7 @@ impl Driver<'_, '_> {
                 || bound
                     .as_ref()
                     .is_some_and(fastgate_run::session::SharedRequest::lost);
-            if stop
-                && verified_exec
-                && let Some(id) = leaf
-            {
+            if stop && verified_exec {
                 let _ = watch.send.send(WorkerEvent::Stopping(id.clone()));
             }
             stop
@@ -206,19 +202,16 @@ impl Driver<'_, '_> {
         })
     }
 
-    /// The live channel of `job`'s worker. A failed case of `leaf` may stop the run.
+    /// The live channel of `job`'s worker. A failed case of the leaf `id` may stop the run.
     fn channel<'s>(
         &'s self,
         job: &'s TargetJob,
-        leaf: Option<&'s JobId>,
+        id: &'s JobId,
         send: &'s mpsc::Sender<WorkerEvent>,
     ) -> Result<Channel<'s>, Failure> {
         let publish = |seen| self.publish(Some(&job.run), seen);
         let fail = move || {
-            if let Some(id) = leaf
-                && self.work.fail_fast
-                && self.trigger(&job.run)
-            {
+            if self.work.fail_fast && self.trigger(&job.run) {
                 let _ = send.send(WorkerEvent::CaseFailed(id.clone(), job.run.clone()));
             }
         };
@@ -248,16 +241,8 @@ impl Driver<'_, '_> {
     }
 
     /// Sends the lock probe of a command leaf's worker, born at `birth` as `pid`.
-    fn probe(
-        &self,
-        leaf: Option<&JobId>,
-        birth: Option<u64>,
-        pid: u32,
-        send: &mpsc::Sender<WorkerEvent>,
-    ) {
-        let Some((id, tick)) = leaf.zip(birth) else {
-            return;
-        };
+    fn probe(&self, id: &JobId, birth: Option<u64>, pid: u32, send: &mpsc::Sender<WorkerEvent>) {
+        let Some(tick) = birth else { return };
         let command = matches!(
             self.work.loaded.config.runs[id.run_name()].kind,
             RunKind::Command { .. }

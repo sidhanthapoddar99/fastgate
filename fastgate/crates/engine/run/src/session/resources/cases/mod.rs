@@ -16,25 +16,20 @@ pub(super) struct Retirement {
     pub(super) setup_uncertain: bool,
     pub(super) faults: Vec<ResourceFault>,
     pub(super) startup: Vec<ResourceFault>,
-    pub(super) folders: Vec<(tempfile::TempDir, super::Claimed)>,
 }
 
 impl Retirement {
     fn end(
         owner: &Mutex<Self>,
-        mut workers: Workers,
+        workers: Workers,
         grant: Option<&dyn ResourceGrant>,
         gone: bool,
         startup: Option<ResourceFault>,
     ) {
         if !gone || workers.uncertain.load(std::sync::atomic::Ordering::Acquire) {
-            // A sibling can still be running. The target will prove group
-            // retirement before it removes a stranded borrower's files.
-            let mut state = lock(owner);
-            state
-                .faults
-                .push("resource case retirement unconfirmed".into());
-            state.folders.append(&mut workers.folders);
+            // A sibling can still be running, so only the target proves that all ended.
+            let why = "resource case retirement unconfirmed".into();
+            lock(owner).faults.push(why);
         }
         let uncertain = workers.uncertain.clone();
         let (proved, ended) = workers.finish_proved(grant, gone, false);
@@ -61,12 +56,10 @@ pub(crate) struct Cases<'a> {
     batch: Batch<'a>,
     // Borrow the handoff only. The owner keeps the process handles.
     capture: &'a Arc<super::Session>,
-    deferred: &'a [(String, Option<String>)],
     shelves: &'a [Arc<Shelf>],
     retirement: &'a Mutex<Retirement>,
     exports: &'a BTreeMap<String, String>,
     loss: &'a [Arc<AtomicBool>],
-    target: &'a str,
     run: &'a fastgate_workspace::config::Run,
     width: u32,
 }
@@ -79,15 +72,13 @@ impl<'a> Cases<'a> {
             .expect("resource grant held through target");
         Self {
             capture: &parent.capture,
-            deferred: &parent.deferred,
             shelves: &parent.shelves,
             retirement: &parent.retirement,
             exports: &parent.exports,
             loss: &parent.loss,
-            batch: Batch::new(req, t, (loaded, grant), None),
-            target: t.name,
+            batch: Batch::new(t, (loaded, grant)),
             run: t.run,
-            width: loaded.case_limit(t.run, grant.case_copies()),
+            width: loaded.case_limit(t.run),
         }
     }
     /// Says how many tests will run, so that no more copies are made for them than they take.
@@ -99,7 +90,7 @@ impl<'a> Cases<'a> {
 
     /// Whether each test gets something of its own.
     fn own(&self) -> bool {
-        !self.deferred.is_empty() || !self.shelves.is_empty()
+        !self.shelves.is_empty()
     }
 
     pub(crate) fn width(&self) -> u32 {
@@ -131,7 +122,7 @@ impl<'a> Cases<'a> {
             taken: Vec::new(),
         };
         let started = self.copies(&mut instance).and_then(|()| {
-            let started = self.start(label, launcher, &mut instance);
+            let started = self.start(launcher, &mut instance);
             started.map_err(|why| Some(why.within(|why| format!("resource for {label}: {why}"))))
         });
         if let Err(why) = started {
@@ -154,27 +145,11 @@ impl<'a> Cases<'a> {
         Ok(())
     }
 
-    fn start(
-        &self,
-        label: &str,
-        launcher: &Launcher,
-        instance: &mut Instance<'a>,
-    ) -> Result<(), ResourceFault> {
-        let workers = instance.workers.as_mut().expect("open case");
-        self.batch.check_ready(workers)?;
-        for (name, proof) in self.deferred {
-            self.batch
-                .start_private(name, label, proof.as_deref(), workers, None)?;
-        }
-        if !workers.folders.is_empty() && matches!(self.run.kind, super::RunKind::Rust(_)) {
-            self.batch.scratch.native_borrower()?;
-        }
+    /// Puts what the services gave together for the test, unless something ended meanwhile.
+    fn start(&self, launcher: &Launcher, instance: &mut Instance<'a>) -> Result<(), ResourceFault> {
+        let workers = instance.active();
         service::fill(self.batch.loaded, self.run, &mut workers.exports)?;
-        self.batch.check_bindings(self.target, self.run, workers)?;
         self.batch.check_ready(workers)?;
-        workers
-            .loss
-            .extend(workers.servers.iter().map(|s| s.ended.clone()));
         let env = launcher.launch_env();
         if workers
             .exports
@@ -229,63 +204,5 @@ impl Instance<'_> {
 impl Drop for Instance<'_> {
     fn drop(&mut self) {
         self.finish(false, None);
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    #[test]
-    fn loss_without_a_receipt_holds_private_files_until_the_group_retires() {
-        private_files(false);
-    }
-
-    #[test]
-    fn unconfirmed_private_setup_holds_files_past_the_case_group() {
-        private_files(true);
-    }
-
-    fn private_files(stuck: bool) {
-        use super::super::{Claimed, Session};
-        let capture = Arc::new(Session::new().unwrap());
-        let owner = Workers::with_capture(capture.clone(), std::time::Instant::now());
-        let mut case = Workers::with_capture(capture, std::time::Instant::now());
-        let outer = tempfile::tempdir().unwrap();
-        let dir = tempfile::tempdir_in(outer.path()).unwrap();
-        let file = dir.path().join("data/held");
-        let data = Claimed::claim(&dir.path().join("data")).unwrap();
-        std::fs::write(&file, "active borrower").unwrap();
-        case.folders.push((dir, data));
-        let child = stuck.then(|| {
-            use std::{
-                io::Read,
-                process::{Command, Stdio},
-            };
-            let mut child = Command::new("sh")
-                .args(["-c", "exec 3< \"$1\"; printf x; read line", "sh"])
-                .arg(&file)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
-            child
-        });
-        case.uncertain
-            .store(stuck, std::sync::atomic::Ordering::Release);
-        Retirement::end(&owner.retirement, case, None, stuck, None);
-        let state = lock(&owner.retirement);
-        assert!(
-            !state.faults.is_empty() && file.exists(),
-            "unproved case released private state"
-        );
-        drop(state);
-        assert!(!owner.finish(None, true, false).is_empty());
-        let held = file.exists();
-        if let Some(mut child) = child {
-            drop(child.stdin.take());
-            child.wait().unwrap();
-        }
-        assert_eq!(held, stuck);
     }
 }

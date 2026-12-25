@@ -6,7 +6,7 @@ use super::{ChangedPath, all_paths, cargo_input, readers};
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{DataReaders, Loaded, Run, RunKind, RustBuild, RustScope};
 use fastgate_workspace::select::{
-    Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why,
+    Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why, matcher::PatternSet,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -58,8 +58,8 @@ pub fn scope_changed(
     let mut catalog = Catalog::new(&loaded.root, paths, narrow);
     for candidate in candidates {
         let name = candidate.name;
-        if let Some(path) = database_path(&plan, name) {
-            explain(loaded, &mut plan, name, &[every(&path, DATABASE)]);
+        if let Some(path) = service_path(loaded, &plan, name) {
+            explain(loaded, &mut plan, name, &[every(&path, SERVICE)]);
             continue;
         }
         let scoped = candidate.scoped(&mut catalog, &plan, (changes, tracked))?;
@@ -152,16 +152,20 @@ fn counts(plan: &Plan, target: &str, path: &str) -> bool {
     reached.is_none_or(|paths| paths.contains(path))
 }
 
-const DATABASE: &str =
-    "it builds or serves the test database that every case of the target runs on";
+const SERVICE: &str = "a service that any of its tests may use is made from it";
 
-/// A changed path that builds or serves the target's test database, as selection found it. Any
-/// case of any package may read the database, so the change narrows the target to no package.
-fn database_path(plan: &Plan, target: &str) -> Option<String> {
-    let names = |path: &&fastgate_workspace::select::PathTrace| {
-        path.databases.iter().any(|(name, ..)| name == target)
+/// A changed path that a service of the target is made from. Any case of any package may use the
+/// service, so the change narrows the target to no package.
+fn service_path(loaded: &Loaded, plan: &Plan, target: &str) -> Option<String> {
+    let services = loaded.config.runs.get(target)?.resources.iter();
+    let services = services.filter_map(|name| loaded.project.resource.get(name));
+    let inputs = services.flat_map(|service| service.value.input_patterns(&loaded.root));
+    let inputs: Vec<_> = inputs.collect();
+    let inputs = PatternSet::new(&inputs, "the `reads` of a service", &mut Vec::new())?;
+    let changed = |path: &&fastgate_workspace::select::PathTrace| {
+        inputs.first_covering(&path.path).is_some()
     };
-    plan.paths.iter().find(names).map(|path| path.path.clone())
+    plan.paths.iter().find(changed).map(|path| path.path.clone())
 }
 
 /// What a target runs when `readers` says who reads its `data` files.

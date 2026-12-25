@@ -10,8 +10,7 @@
 //! end stores a new one, and only while that mark is still the last. So a run that is stopped,
 //! killed or never reports leaves no pass, whatever the cause. A target that never started, as in a
 //! run that waits for its turn, keeps its pass. Any other end than a green one is marked by the
-//! target's name alone and ends the passes of every checkout, and so is a step it needs that
-//! failed.
+//! target's name alone and ends the passes of every checkout.
 //!
 //! One limit is accepted. The mark of a start is not flushed to the disk, so a power cut in the second
 //! after it can lose it. A run that is killed, or stopped after a failed case, leaves its block, which

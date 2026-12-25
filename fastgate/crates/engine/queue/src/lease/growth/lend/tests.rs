@@ -369,12 +369,17 @@ fn a_run_that_went_below_its_grant_no_longer_says_what_its_threads_use() {
     assert_eq!(lone.lease.held_threads(), None);
 }
 
-/// Only a run that can give threads back takes any of the reserve. The usual growth, which never
-/// gives any back, stays within the usual budget on a machine that lends too.
+/// Only a run that can give threads back takes any of the reserve. The first step, which never gives
+/// any back, stays within the usual budget on a machine that lends too.
 #[test]
-fn the_usual_growth_takes_nothing_of_the_reserve() {
+fn the_usual_part_takes_nothing_of_the_reserve() {
     let lone = Lone::new();
-    assert_eq!(lone.events.grow(&lone.lease, 12, 64), 12);
+    let now = Use {
+        width: 12,
+        wanted: 64,
+    };
+    let usual = lone.events.within_usual(&lone.lease, now, &|| true);
+    assert_eq!(usual.expect("the lock"), 12);
     assert_eq!(lone.adjust(12, 12), 16);
 }
 

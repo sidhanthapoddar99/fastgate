@@ -8,7 +8,7 @@
 mod once;
 
 use super::Unkeyable;
-use super::apart::{Apart, Before};
+use super::before_wrap::Before;
 use super::inside::{Inside, Launch, Says, Under};
 use super::snapshot::Reader;
 use super::tools::Answers;
@@ -81,8 +81,6 @@ pub(super) fn all_ask<'a>(places: &'a [Place<'a>], answers: &'a Answers) -> Vec<
 /// Where the programs of a target start.
 pub(super) struct Places<'a> {
     pub(super) own: Place<'a>,
-    /// The project's folder, for each step that starts apart.
-    pub(super) apart: Vec<Place<'a>>,
     /// Where each program before a `wrap` starts.
     pub(super) before: Vec<Place<'a>>,
 }
@@ -90,15 +88,12 @@ pub(super) struct Places<'a> {
 impl<'a> Places<'a> {
     pub(super) fn new(
         (cwd, launch): (&'a Path, Launched<'a>),
-        (root, apart): (&'a Path, &'a [Apart]),
         before: &'a [Before<'_>],
     ) -> Self {
-        let apart = (apart.iter()).map(|it| Place::new(root, (&it.effective, &it.env)));
-        let before = (before.iter()).map(|it| (it.asked, &it.launch));
+        let before = (before.iter()).map(|it| (it.cwd, &it.launch));
         let before = before.map(|(cwd, it)| Place::new(cwd, (&it.effective, &it.env)));
         Self {
             own: Place::new(cwd, launch),
-            apart: apart.collect(),
             before: before.collect(),
         }
     }
@@ -124,8 +119,7 @@ impl Reader<'_> {
     ) -> Result<ByMise, Unkeyable> {
         let mut wrappers = Wrappers::of(inputs, paths);
         let (mut sets, mut tools) = (Vec::new(), Vec::new());
-        let of_steps = places.apart.iter().chain(&places.before);
-        for place in std::iter::once(&places.own).chain(of_steps) {
+        for place in std::iter::once(&places.own).chain(&places.before) {
             for mise in place.mises().iter() {
                 let mise = mise.to_string_lossy();
                 let listed = self.answers.mise_configs(&mise, place.cwd, place.launch);

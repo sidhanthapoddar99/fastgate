@@ -6,9 +6,8 @@ mod handout;
 #[cfg_attr(not(target_os = "linux"), path = "refused.rs")]
 mod served;
 mod session;
-pub(in crate::commands) mod workers;
 
-pub(crate) use served::{Databases, known_databases};
+pub(crate) use served::known_databases;
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
@@ -196,71 +195,4 @@ pub(crate) fn passing_on(status: &std::process::ExitStatus) -> crate::frame::spe
         fastgate_db::cli::PassOn::Code(c) => crate::frame::spec::Exit::Child(c),
         fastgate_db::cli::PassOn::Signal(s) => crate::frame::spec::Exit::Signal(s),
     }
-}
-
-/// Retire the private servers of a worker that has ended, and close the sessions it left. A caller whose worker left a report
-/// adds a failure here to that report, so the verdicts that finished stay beside it.
-pub(in crate::commands) fn retire_workers(lease: &fastgate_queue::Lease) -> Result<(), Failure> {
-    retire_both(
-        || super::resources::recovery::finish(lease),
-        || served::finish_workers(lease),
-    )
-}
-
-fn retire_both(
-    resources: impl FnOnce() -> Result<(), Failure>,
-    postgres: impl FnOnce() -> Result<(), Failure>,
-) -> Result<(), Failure> {
-    match (resources(), postgres()) {
-        (Err(mut first), Err(second)) => {
-            first.0.extend(second.0);
-            Err(first)
-        }
-        (Ok(()), result) | (result, Ok(())) => result,
-    }
-}
-
-/// A failed cleanup must block a pass without hiding what stopped the worker.
-pub(in crate::commands) fn with_launch_error<T>(
-    launch: &fastgate_diag::Result<T>,
-    mut cleanup: Failure,
-) -> Failure {
-    if let Err(primary) = launch {
-        cleanup.0.insert(0, *primary.clone());
-    }
-    cleanup
-}
-
-#[test]
-fn failed_worker_cleanup_preserves_the_primary_launch_error() {
-    use codes::db::BAD_STATE;
-    let launched = Err::<(), _>(Diagnostic::error(&BAD_STATE, "launch").boxed());
-    let cleanup = Diagnostic::error(&BAD_STATE, "cleanup").into();
-    let failure = with_launch_error(&launched, cleanup);
-    let causes = failure
-        .0
-        .iter()
-        .map(|d| d.cause.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(causes, ["launch", "cleanup"]);
-}
-
-#[test]
-fn failed_worker_cleanup_attempts_both_and_keeps_both_faults() {
-    use codes::db::BAD_STATE;
-    let fail = |what| Err(Diagnostic::error(&BAD_STATE, what).into());
-    let Err(failure) = retire_both(|| fail("container"), || fail("database")) else {
-        panic!("cleanup succeeded")
-    };
-    assert_eq!(
-        failure
-            .0
-            .iter()
-            .map(|d| d.cause.as_str())
-            .collect::<Vec<_>>(),
-        ["container", "database"]
-    );
-    assert!(retire_both(|| Ok(()), || fail("database")).is_err());
-    assert!(retire_both(|| fail("container"), || Ok(())).is_err());
-    assert!(retire_both(|| Ok(()), || Ok(())).is_ok());
 }

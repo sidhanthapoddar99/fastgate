@@ -53,26 +53,15 @@ impl Work<'_> {
                     verdicts.sample(&earlier.sampled);
                 }
             }
-            let names = self.picked.targets.iter();
-            let leaves = names.map(|name| (name.clone(), Vec::new()));
+            let leaves = self.picked.targets.iter().map(String::as_str);
             // There is no lease yet, and no key holds what one grants.
             let lease = (&[][..], Stands::Outside);
             let mut asked = self.asked(leaves, lease, (planned, languages), &verdicts);
-            asked.retain(|(name, ..)| !verdicts.only_keeps(name));
-            // A partial answer cannot hand off stepped targets. When a
-            // part or a mandatory fresh run already guarantees a partial
-            // answer, let the coordinator decide those consumers together.
-            if asked.len() < self.picked.targets.len() {
-                asked.retain(|(name, ..)| planned.runs[name].needs.is_empty());
-            }
-            let asked: Vec<_> = asked
-                .into_iter()
-                .map(|(name, env, _)| (name, env))
-                .collect();
+            asked.retain(|(name, _)| !verdicts.only_keeps(name));
             if asked.is_empty() {
                 return Answered::default();
             }
-            verdicts.answer(&self.picked.targets, &asked, inspected)
+            verdicts.answer(&asked, inspected)
         })
     }
 
@@ -235,6 +224,5 @@ pub(super) fn reused_run(targets: Vec<TargetReport>) -> Report {
         seen: Default::default(),
         diagnostics: Vec::new(),
         stopped: None,
-        prepared: None,
     }
 }

@@ -144,7 +144,7 @@ fn a_process_names_the_cases_it_was_told_to_leave_and_the_projects_own_limit() {
 #[test]
 fn files_wait_only_in_a_process_that_has_begun_and_said_its_order() {
     const ORDER: &str = r#"{"t":"order","files":["a.py","b.py","c.py"]}"#;
-    let waiting = |lines: &[&str]| ran(lines, true, Some(0)).waiting();
+    let waiting = |lines: &[&str]| ran(lines, true, Some(0)).waiting().len();
     assert_eq!(waiting(&[ORDER]), 0);
     assert_eq!(waiting(&[BEGINS, PASSED]), 0);
     assert_eq!(waiting(&[ORDER, BEGINS, PASSED]), 2);
@@ -155,10 +155,10 @@ fn files_wait_only_in_a_process_that_has_begun_and_said_its_order() {
     assert_eq!(ran.give(4), None);
     assert_eq!(ran.give(1), Some(vec!["c.py".to_owned()]));
     assert_eq!(
-        (ran.waiting(), ran.give(1)),
+        (ran.waiting().len(), ran.give(1)),
         (1, Some(vec!["b.py".to_owned()]))
     );
-    assert_eq!(ran.waiting(), 0);
+    assert!(ran.waiting().is_empty());
     ran.order.push("c.py".to_owned());
-    assert_eq!(ran.waiting(), 0);
+    assert!(ran.waiting().is_empty());
 }

@@ -1,8 +1,8 @@
 //! Run ordered leaf targets under their parent's admission, with a log per leaf.
 
 use super::{
-    Move, Phase, Request, ReusedPass, Stage, TargetReport, faulted, launch, reuse,
-    reused_after_steps, reused_by, spare_filter_miss, steps, target,
+    Move, Phase, Request, ReusedPass, Stage, TargetReport, faulted, launch, reuse, reused_by,
+    spare_filter_miss, target,
 };
 use crate::CaseId;
 use crate::contract::Filter;
@@ -80,32 +80,7 @@ pub(super) fn run(
             ..*parent
         })
     });
-    let passes = reuse::look_up(
-        req,
-        parts,
-        &parent.run.needs,
-        cache.as_deref_mut(),
-        stage.done,
-    );
-    // The parent's steps run before any part, and not at all when every part that runs reuses its
-    // pass. A worker with one assigned part checks the parent inside one(), so a
-    // blocked step still reports the exact leaf its coordinator expects.
-    if req.part.is_none()
-        && !names.iter().all(|name| {
-            let excluded = matches!(Selection::for_part(name, req.filter), Selection::Excluded);
-            excluded || passes.contains_key(name)
-        })
-        && let Some((step, why)) = steps::run_needed(
-            req,
-            parent.run,
-            cache.as_deref_mut(),
-            (stage.done, stage.progress),
-            parent.slice,
-            parent.share,
-        )
-    {
-        return steps::blocked(req, parent.name, &step, why.as_deref());
-    }
+    let passes = reuse::look_up(req, parts, cache.as_deref_mut());
     let log_name = format!("{}.log", parent.name);
     let log = req.dir.path().join(&log_name);
     let folder = match req.dir.claim_child(parent.name) {
@@ -235,7 +210,7 @@ fn collect(
                     ..*parent
                 };
                 let pass = passes.remove(name);
-                let leaf = one(req, &part, parent.run, stage, (pass, cache.as_deref_mut()));
+                let leaf = one(req, &part, stage, (pass, cache.as_deref_mut()));
                 stage.serial.finished(req, &part, leaf.retired);
                 leaf
             }
@@ -267,7 +242,6 @@ fn collect(
 fn one(
     req: &Request<'_>,
     part: &target::In<'_>,
-    parent: &fastgate_workspace::config::Run,
     stage: &mut Stage<'_>,
     (pass, mut cache): (
         Option<verdict_cache::Reused>,
@@ -275,23 +249,6 @@ fn one(
     ),
 ) -> target::Leaf {
     if let Some(report) = reused_by(part, pass, cache.as_deref_mut()) {
-        return target::Leaf::reused(report);
-    }
-    // Check the parent here for a single assigned leaf or a pass we could not keep.
-    for run in [parent, part.run] {
-        if let Some((step, why)) = steps::run_needed(
-            req,
-            run,
-            cache.as_deref_mut(),
-            (stage.done, stage.progress),
-            part.slice,
-            part.share,
-        ) {
-            let report = steps::blocked(req, part.name, &step, why.as_deref());
-            return target::Leaf::blocked(report);
-        }
-    }
-    if let Some(report) = reused_after_steps(part, cache.as_deref_mut()) {
         return target::Leaf::reused(report);
     }
     // Another part may have written files since the parts were looked up together.
@@ -353,7 +310,6 @@ fn reused_whole(parts: &[PartReport]) -> Option<ReusedPass> {
     Some(ReusedPass {
         origin: passes.first()?.origin.clone(),
         passed: passes.iter().map(|pass| pass.passed).sum(),
-        after_steps: None,
         chosen: None,
     })
 }

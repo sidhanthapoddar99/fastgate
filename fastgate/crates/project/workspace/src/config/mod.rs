@@ -33,7 +33,7 @@ pub(crate) use build::runs::suite_owns_flag;
 pub use build::runs::{
     DEFAULT_TIMEOUT, DataReaders, GoTest, Names, PerFile, PytestWorkers, Reader, Requests, Run,
     RunKind, RustBuild, RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath,
-    Suite, SuiteTool, WorkerDatabase,
+    Suite, SuiteTool,
 };
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,

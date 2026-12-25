@@ -3,7 +3,7 @@
 //! One question decides for each target: did this run look its pass up? If it did, and starts the
 //! target although a pass matches, the run has the last word on those files. The start ends the
 //! pass, whatever becomes of the run then, any end but a green one ends it once more, and a green
-//! end stores a new one, unless another run was red or started it meanwhile. A step, a build or
+//! end stores a new one, unless another run was red or started it meanwhile. A recipe, a build or
 //! another program can write an input after the look and before the test reads it, so an end that
 //! is not green ends the passes over the files as they are then too. A pass can also rest on a file
 //! beside the key, such as an ignored file that a test opens. It goes whatever that file is at both

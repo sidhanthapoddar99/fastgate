@@ -1,6 +1,8 @@
 //! A target that starts containers keeps its pass once it names their images, until an image has
 //! another ID. The engine is a script that knows the images of a file, so no container starts.
 
+mod engines;
+
 use super::*;
 use std::time::{Duration, Instant};
 

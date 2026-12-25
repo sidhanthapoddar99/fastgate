@@ -116,7 +116,7 @@ fn a_name_on_the_list_of_caches_takes_out_only_what_git_ignores() {
     }
 }
 
-/// A step can make very many files beside one that Git lists. Their folder stands for them, and a
+/// A build can make very many files beside one that Git lists. Their folder stands for them, and a
 /// file that is an output on its own stands for itself.
 #[cfg(target_os = "linux")]
 #[test]

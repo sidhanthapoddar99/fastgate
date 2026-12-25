@@ -29,7 +29,6 @@ mod left_behind;
 mod linked_config;
 #[cfg(target_os = "linux")]
 mod lost_ends;
-mod made_folders;
 mod managers;
 mod memory_cap;
 mod mise_variables;
@@ -37,7 +36,6 @@ mod moved;
 mod moving_names;
 mod narrowed;
 mod observed;
-mod output_spellings;
 #[cfg(unix)]
 mod outside_link;
 mod own_output;
@@ -59,8 +57,6 @@ mod shadow;
 mod shadow_builds;
 mod shared_part;
 mod stale_guard;
-mod step_context;
-mod step_reads;
 mod unseen;
 mod untold;
 #[cfg(unix)]
@@ -69,7 +65,6 @@ mod waited;
 mod whole;
 #[cfg(unix)]
 mod whose;
-mod writer;
 
 use crate::common::busy::until_beside;
 use crate::common::{Sample, assert_moved, assert_reused, code, stdout, write_script};

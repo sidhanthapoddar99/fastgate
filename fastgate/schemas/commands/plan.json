@@ -207,7 +207,6 @@
         "kind": {
           "enum": [
             "reads",
-            "database",
             "owner",
             "selects",
             "unowned",
@@ -367,7 +366,6 @@
         "owner",
         "also_owned",
         "readers",
-        "databases",
         "shadowed"
       ],
       "properties": {
@@ -428,29 +426,6 @@
               }
             }
           }
-        },
-        "databases": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": [
-              "target",
-              "database",
-              "pattern"
-            ],
-            "properties": {
-              "target": {
-                "type": "string"
-              },
-              "database": {
-                "type": "string"
-              },
-              "pattern": {
-                "$ref": "#/$defs/pattern"
-              }
-            }
-          },
-          "description": "The targets whose test database the path builds or serves, with the database and its input glob or command path that matched."
         },
         "shadowed": {
           "type": "array",

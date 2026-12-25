@@ -19,12 +19,7 @@ fn planned(root: &Path, uncovered: &[&str], outputs: &Arc<Outputs>) -> Watch {
         prefix: PathBuf::new(),
         scope: None,
     };
-    Watch::plan(
-        root,
-        &uncovered,
-        (outputs, Arc::new(|_| false)),
-        &everything,
-    )
+    Watch::plan(root, &uncovered, outputs, &everything)
 }
 
 /// The real path of a new folder, as a checkout's top is.
@@ -71,12 +66,9 @@ fn an_ordinary_route_must_stay_open_from_its_own_watch_entry() {
 /// What a plan holds, which only a host that can watch plans at all.
 #[cfg(all(test, target_os = "linux"))]
 mod plans {
-    use super::{Outputs, Reach, Watch, outputs, planned, top};
-    use fastgate_workspace::config::FastIgnore;
+    use super::{Reach, Watch, outputs, planned, top};
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
-    use fastgate_workspace::select::Pattern;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
 
     /// A name of the shared list of caches, a tool's root and a path `.fastignore` takes out are
     /// outputs, so no watch plans them. Every other ignored entry is planned.
@@ -97,36 +89,6 @@ mod plans {
         };
         let kept: Vec<PathBuf> = kept.iter().map(|entry| root.join(entry)).collect();
         assert_eq!(entries, kept);
-    }
-
-    /// The folder a step says it makes is planned however its glob is written, and so is a file
-    /// that it makes beside files Git lists. A folder that the target's own tool writes is not,
-    /// although it is named by a glob too.
-    #[test]
-    fn what_a_step_makes_is_planned_and_what_a_tool_writes_is_not() {
-        let (_dir, root) = top();
-        let glob = |glob: &str| Pattern::in_file(glob.to_owned(), &root);
-        let step = ["web/dist", "lib/*/dist/**", "gen/*", "app/made.txt"].map(glob);
-        let made = [&step[..], &[glob("**/artifacts")]].concat();
-        let exclude = FastIgnore::default();
-        let outputs = Outputs::new(&root, Path::new(""), &[], &exclude, &made).unwrap();
-        let makes = fastgate_cache::declared::maker(&root, &step).unwrap();
-        let kept = [
-            "web/dist",
-            "lib/one/dist",
-            "gen/x.txt",
-            "app/made.txt",
-            "other",
-        ];
-        let left_out = ["web/artifacts", "coverage"];
-        let entries = [&kept[..], &left_out[..]].concat();
-        let entries: Vec<PathBuf> = entries.iter().map(PathBuf::from).collect();
-        let of = (&Arc::new(outputs), Arc::new(makes) as _);
-        let planned = match Watch::plan(&root, &entries, of, &Reach::checkout()) {
-            Watch::Planned(plan) => plan.entries,
-            _ => Vec::new(),
-        };
-        assert_eq!(planned, kept.map(|entry| root.join(entry)));
     }
 
     /// A target watches only the ignored entries under its own lane and the lanes it uses, never
@@ -156,8 +118,7 @@ mod plans {
         let plan = |target: &str| {
             let reach = Reach::of(&loaded, "proj/", target);
             let none = outputs(Path::new("/top"), &[], &[]);
-            let none = (&none, Arc::new(|_: &Path| false) as _);
-            match Watch::plan(Path::new("/top"), &uncovered, none, &reach) {
+            match Watch::plan(Path::new("/top"), &uncovered, &none, &reach) {
                 Watch::Planned(plan) => plan.entries,
                 _ => Vec::new(),
             }

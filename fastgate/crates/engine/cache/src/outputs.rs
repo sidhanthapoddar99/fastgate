@@ -8,7 +8,7 @@
 //! - a folder that holds a `CACHEDIR.TAG` with the signature that the tag's own definition gives;
 //! - a name that the project's committed `.fastignore` takes out;
 //! - a name of the one list of caches, [`fastgate_base::ignored::CACHES`], in a path Git ignores;
-//! - a glob that a step before the target says it writes, in a path Git ignores;
+//! - a glob of what the target's build writes, in a path Git ignores;
 //! - a name that CTest gives to its own notes, in the folder whose tests it runs.
 //!
 //! What Git tracks, or the config names as a read, is an input wherever it lies, so nobody asks
@@ -29,7 +29,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 /// A name that stands for any file of a folder: a glob that matches it there names all of them.
-pub const ANY: &str = "\u{1}";
+const ANY: &str = "\u{1}";
 
 /// Why a path is an output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +42,7 @@ pub enum Proof {
     Cache,
     /// A name that `.fastignore` takes out.
     Excluded,
-    /// A step before the target writes it.
+    /// The target's build writes it.
     Made,
     /// CTest wrote it for itself.
     Note,
@@ -202,19 +202,19 @@ impl Outputs {
     }
 
     /// [`Outputs::prune`] for a folder that the caller knows Git ignores, where a name on the list
-    /// of caches and a step's outputs prove it too.
+    /// of caches and what a build makes prove it too.
     pub fn prune_ignored(&self, folder: &Path) -> bool {
         self.prune_by(folder, |own| self.folder(own).or_else(|| self.ignored(own)))
     }
 
-    /// Whether a step makes everything in `folder`, relative to the checkout's top.
+    /// Whether a build makes everything in `folder`, relative to the checkout's top.
     pub fn makes_all(&self, folder: &Path) -> bool {
         self.made(&folder.join(ANY))
     }
 
     /// A read audit must see unexpected reads inside tool roots and tagged
-    /// folders. Keep explicit exclusions, and named caches and declared step
-    /// outputs where Git lists no source.
+    /// folders. Keep explicit exclusions, and named caches and what a build
+    /// makes where Git lists no source.
     pub fn prune_for_audit(&self, path: &Path, listed: bool) -> bool {
         self.exclude.skips(path, true)
             || !listed
@@ -261,7 +261,7 @@ impl Outputs {
         if names.into_iter().any(cache_name) {
             return Some(Proof::Cache);
         }
-        // A folder of which a step makes everything is an output however the glob is written.
+        // A folder of which a build makes everything is an output however the glob is written.
         let made = self.made(path) || dir && self.makes_all(path);
         made.then_some(Proof::Made).or_else(|| self.note(path))
     }

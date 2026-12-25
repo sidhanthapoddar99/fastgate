@@ -1,14 +1,12 @@
 //! The values of a `[database.<name>]` table and of the global `[db]` that are wrong whatever another
 //! layer sets, checked in each layer and again in the merged table, and what the merged table must
-//! hold. A fault names its key, so a bad value never reaches Docker or silently skips a hook. Also
-//! the project paths a database is built and served from, which select the targets that use it.
+//! hold. A fault names its key.
 
 use super::values::command_fault;
 use crate::config::de::{Sink, Sourced, read};
 use crate::config::keys::database::{DatabaseDef, HookDef};
 use crate::config::tree::{Node, join_key};
 use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
-use std::path::Path;
 
 /// The longest schema name: a copy renames each to `test_<32 hex>`, and the template's own names
 /// stay short enough to read in a fault.
@@ -176,42 +174,6 @@ pub(super) fn merged_faults(def: &Sourced<DatabaseDef>) -> Vec<Diagnostic> {
         ));
     }
     faults
-}
-
-/// The project paths that build or serve the database: each glob of `inputs` as written, which
-/// selection matches as the broker does, and each word of `build-template` and of its hooks that
-/// names a path under `root`, the way the database's state hashes a word that names a file. A word
-/// may be absolute when it lies under `root`. No file need exist, so the old name of a moved file
-/// still matches. Each keeps the place of the key it came from.
-pub(super) fn paths(def: &DatabaseDef, root: &Path) -> crate::select::DatabasePaths {
-    let place = |key: &Sourced<Vec<String>>| key.source.location(&key.key);
-    let pattern = |glob: String, key| {
-        Some(crate::select::Pattern {
-            glob,
-            source: place(key)?,
-        })
-    };
-    let globs = def.inputs.value.iter();
-    let globs = globs.filter_map(|glob| pattern(glob.clone(), &def.inputs));
-    let hooks = [&def.before_rename, &def.after_copy, &def.before_drop];
-    let commands = std::iter::once(&def.build_template)
-        .chain(hooks.into_iter().flatten().map(|hook| &hook.command));
-    let mut files: Vec<crate::select::Pattern> = Vec::new();
-    for command in commands {
-        let named = command
-            .value
-            .iter()
-            .filter_map(|word| fastgate_base::path::project_path(root, word));
-        for file in named.filter_map(|path| pattern(path, command)) {
-            if !files.iter().any(|known| known.glob == file.glob) {
-                files.push(file);
-            }
-        }
-    }
-    crate::select::DatabasePaths {
-        globs: globs.collect(),
-        files,
-    }
 }
 
 /// The faults of the global `[db]`: the connection limit's range, Docker's size form for the caps,

@@ -9,7 +9,6 @@
 //! for a single tool invocation.
 
 mod agreed;
-mod databases;
 mod kept;
 pub(super) mod managers;
 mod mise;
@@ -123,8 +122,6 @@ pub(super) struct Answers {
     moment: Mutex<Moment>,
     /// What the phase before answered, for the questions whose answer it settles.
     earlier: Option<Earlier>,
-    /// The state of each test database at each look.
-    databases: databases::States,
     /// Questions answered in this phase from `shared` rather than executed locally.
     shared_keys: Mutex<BTreeSet<Asked>>,
     /// Verified tool-probe stamps from this phase, moved into `earlier` on `next_phase()`.
@@ -211,7 +208,6 @@ impl Answers {
             recorded: None,
             moment: Mutex::default(),
             earlier: None,
-            databases: databases::States::default(),
             shared_keys: Mutex::default(),
             stamps: Mutex::default(),
             unshareable_probe: AtomicBool::new(false),
@@ -290,7 +286,6 @@ impl Answers {
     /// its answer names what a run at that moment would have started, and the second look reads the
     /// named program once more.
     pub(super) fn begin_confirmation(&mut self) {
-        self.databases.forget();
         self.wraps.forget_but_mise();
         let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
         let (managers, local): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(local)
@@ -320,7 +315,6 @@ impl Answers {
     /// Discards confirmation state after a failed confirmation while keeping coordinator records
     /// captured for unrelated missed siblings intact.
     pub(super) fn discard_confirmation(&mut self) {
-        self.databases.forget();
         self.wraps.forget();
         self.earlier = None;
         self.local
@@ -349,7 +343,6 @@ impl Answers {
 
     fn ask_again(&mut self) {
         self.began = Mark::now();
-        self.databases.forget();
         self.wraps.forget();
         let moment = self
             .moment
@@ -386,17 +379,6 @@ impl Answers {
     /// The marks that the look after the run rests on, when one of them is new.
     pub(super) fn agreed(&self) -> Option<Agreed> {
         self.agreed.seen()
-    }
-
-    /// The state of the test database `name` at the look `files`, which `by` tells, asked once for
-    /// every target that names it.
-    pub(super) fn database_state(
-        &self,
-        name: &str,
-        files: &Arc<Files>,
-        by: Option<&dyn crate::database::Databases>,
-    ) -> Result<String, String> {
-        self.databases.state(name, files, by)
     }
 
     /// Notes that a snapshot of this phase took the look `files` at the checkout.
@@ -789,21 +771,6 @@ fn run_with(
         return Err(failed(if too_old { mise::TOO_OLD } else { NO_ANSWER }));
     }
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
-}
-
-/// The folder to ask a target's tools from, chosen once per look. A step that the target needs
-/// may make its `cwd`, so until it does the nearest folder above that exists answers: it holds
-/// every config file a tool finds by walking up, and an answer asked there is kept under that
-/// folder, never under `cwd`. A target with no steps, or a `cwd` that is there, asks in `cwd`.
-pub(super) fn asked_from(cwd: &Path, prepared: bool) -> &Path {
-    let absent = |dir: &Path| matches!(dir.try_exists(), Ok(false));
-    if !prepared || !absent(cwd) {
-        return cwd;
-    }
-    cwd.ancestors()
-        .skip(1)
-        .find(|dir| !absent(dir))
-        .unwrap_or(cwd)
 }
 
 #[cfg(test)]

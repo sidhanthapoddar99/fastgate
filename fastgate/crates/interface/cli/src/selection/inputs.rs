@@ -3,7 +3,7 @@
 use super::unseen::Candidates;
 use fastgate_base::fs::link::within;
 use fastgate_workspace::config::{EXTRA_FILE, LOCAL_FILE, LayerKind, Loaded};
-use fastgate_workspace::select::{Changes, Pattern, SelectionKind, UnverifiedInput};
+use fastgate_workspace::select::{Changes, SelectionKind, UnverifiedInput};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -34,7 +34,7 @@ pub(crate) fn unverified_with_tracked(
             .or_default()
             .extend(consumers.cloned());
     }
-    runners(loaded, tracked, changes, candidates, &mut inputs);
+    runners(loaded, tracked, changes, &mut inputs);
     super::counted::add(loaded, candidates.repo(), (changes, tracked), &mut inputs);
     if new_form {
         config_files(loaded, tracked, changes, &mut inputs);
@@ -163,18 +163,11 @@ fn repo_path<'a>(root: &Path, file: &'a Path) -> Option<&'a str> {
     file.strip_prefix(root).ok()?.to_str()
 }
 
-fn runners(
-    loaded: &Loaded,
-    tracked: Option<&[String]>,
-    changes: &Changes,
-    candidates: &Candidates<'_>,
-    inputs: &mut Inputs,
-) {
+fn runners(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes, inputs: &mut Inputs) {
     let root = loaded
         .root
         .canonicalize()
         .unwrap_or_else(|_| loaded.root.clone());
-    let mut steps = BTreeMap::new();
     for name in loaded.config.runs.keys() {
         for run in loaded
             .config
@@ -182,18 +175,6 @@ fn runners(
             .filter_map(|part| loaded.config.runs.get(part))
         {
             runner(run, &root, name, tracked, changes, inputs);
-            for step in &run.needs {
-                let unverified = steps.entry(step).or_insert_with(|| {
-                    loaded.config.steps[step]
-                        .inputs
-                        .iter()
-                        .filter(|input| !step_unchanged(input, &root, tracked, changes, candidates))
-                        .collect::<Vec<_>>()
-                });
-                for input in unverified {
-                    add(inputs, name, Path::new(&input.glob));
-                }
-            }
         }
     }
 }
@@ -218,36 +199,6 @@ fn runner(
             external(Path::new(target_dir), root, name, inputs);
         }
     }
-}
-
-/// Git lists files rather than their parent directories. The configured
-/// spelling must still lead to the same subtree, with no unverified aliases.
-fn step_unchanged(
-    input: &fastgate_workspace::config::StepPath,
-    root: &Path,
-    tracked: Option<&[String]>,
-    changes: &Changes,
-    candidates: &Candidates<'_>,
-) -> bool {
-    let path = Path::new(&input.glob);
-    let glob = input.glob.contains(['*', '?', '[', '{']);
-    if !glob && !input.declared.is_dir() {
-        return accounted_for(path, &input.declared, root, tracked, changes);
-    }
-    if tracked.is_none()
-        || path.is_absolute()
-        || input.declared.strip_prefix(root).ok() != Some(path)
-    {
-        return false;
-    }
-    let reads = [Pattern {
-        glob: input.glob.clone(),
-        source: input.source.clone(),
-    }];
-    let possible_link = |p: &Path| !root.join(p).symlink_metadata().is_ok_and(|m| m.is_file());
-    candidates.step_entries().is_some_and(|entries| {
-        !fastgate_cache::declared::may_read_paths(&reads, &changes.paths, entries, possible_link)
-    })
 }
 
 fn accounted_for(

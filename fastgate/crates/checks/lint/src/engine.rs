@@ -55,13 +55,9 @@ impl Work<'_> {
     fn lane(&self, ctx: Ctx<'_>, share: usize) {
         while let Some(index) = self.take() {
             let job = &self.jobs[index];
-            let threads = if crate::tools::single_threaded(job.unit.tool) {
-                1
-            } else {
-                share
-            };
+            let most = crate::tools::takes(job.unit.tool).threads as usize;
             let ctx = Ctx {
-                threads,
+                threads: share.min(most),
                 limit: job.limit,
                 ..ctx
             };

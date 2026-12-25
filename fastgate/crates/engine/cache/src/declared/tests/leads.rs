@@ -24,8 +24,8 @@ pub(super) fn loaded(repo: &tempfile::TempDir) -> fastgate_workspace::config::Lo
     load(&LoadOptions::files_only(Find::Upward(repo.path().into()))).unwrap()
 }
 
-/// The key of `t` in a look for the targets `asked`, or for the whole checkout with none, when a
-/// step of `t` reads `inputs`.
+/// The key of `t` in a look for the targets `asked`, or for the whole checkout with none, when the
+/// runner of `t` reads `inputs`.
 fn beside(repo: &tempfile::TempDir, asked: &[&str], inputs: &[&str]) -> RunInputs {
     let project = loaded(repo);
     let reads: Vec<_> = inputs
@@ -79,7 +79,7 @@ reads = ['protos/**', 'far.txt']
 ";
 
 /// A run for one target and a run for all of them count the same for each. A look for more targets
-/// holds more files, and which of them a step of `t` names does not depend on that.
+/// holds more files, and which of them the runner of `t` names does not depend on that.
 #[test]
 fn a_key_is_the_same_whichever_targets_share_its_look() {
     let files = [
@@ -109,10 +109,10 @@ fn a_key_is_the_same_whichever_targets_share_its_look() {
     }
 }
 
-/// The pass of a target that does the work of another holds the files that build the other's
-/// database, because only the wider target runs.
+/// The pass of a target that does the work of another holds the files that the other reads,
+/// because only the wider target runs.
 #[test]
-fn a_target_counts_the_database_of_a_unit_it_covers() {
+fn a_target_counts_what_a_unit_that_it_covers_reads() {
     let config = "
 [boundary.own]
 paths = ['own/**']
@@ -126,13 +126,8 @@ paths = ['small/**']
 boundary = 'small-files'
 runner = 'command'
 command = ['true']
-database = 'main'
+reads = ['migrations/*.sql', 'scripts/build.sh']
 covered-by = ['t']
-[database.main]
-image = 'postgres:18'
-schemas = ['seed']
-inputs = ['migrations/*.sql']
-build-template = ['sh', 'scripts/build.sh']
 ";
     let files = [
         "own/a.txt",

@@ -2,7 +2,6 @@
 
 mod parallel;
 mod reports;
-mod share;
 mod suites;
 #[cfg(test)]
 mod tests;
@@ -15,7 +14,7 @@ use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::capture::{Failed, ObservedExit, ObservedRun, Retired, Session};
 use fastgate_queue::launch::Interrupt;
-use fastgate_run::session::graph::{Graph, steps};
+use fastgate_run::session::graph::Graph;
 use fastgate_workspace::config::{JobId, RunKind};
 use std::sync::{Mutex, OnceLock};
 use std::{fs::File, process::Command};
@@ -42,53 +41,14 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
     {
         return Err("serial execution preserves the shared external resources".into());
     }
-    if !fastgate_link::Link::host().checks_peer()
-        && graph.nodes().any(|id| {
-            config.runs[id.run_name()].resources.iter().any(|name| {
-                work.loaded.project.resource[name].value.share
-                    == fastgate_workspace::config::keys::resource::Share::Run
-            })
-        })
-    {
-        return Err("serial execution keeps shared services with their verified owner".into());
-    }
-    let steps = steps(&config.graph, &work.picked.targets, work.filter);
-    if steps
-        .iter()
-        .any(|name| !config.steps[*name].outputs.is_empty())
-        || (!steps.is_empty()
-            && (work.picked.targets.len() == 1
-                || steps
-                    .iter()
-                    .any(|name| fastgate_run::session::shared_paths(&config.steps[*name])))
-            && verify_serial_recipe(work).is_ok())
-    {
-        return Err(format!(
-            "serial execution preserves the shared preparation for {}",
-            steps.join(", ")
-        ));
-    }
     Ok(graph)
 }
 
 pub(super) fn max_width(work: &Work<'_>, graph: &Graph<RunId>) -> u32 {
     graph
         .nodes()
-        .map(|id| {
-            let run = &work.loaded.config.runs[id.run_name()];
-            fastgate_run::width::width_beside(&run.kind, work.loaded.copy_width(run))
-        })
+        .map(|id| fastgate_run::width::leaf_width(&work.loaded.config.runs[id.run_name()].kind))
         .fold(0, u32::saturating_add)
-}
-
-pub(super) fn verify_serial_recipe(work: &Work<'_>) -> Result<(), Failure> {
-    fastgate_run::session::graph::verify_serial_recipe(
-        &work.loaded.config.graph,
-        &work.picked.targets,
-        None,
-        work.filter,
-    )?;
-    Ok(())
 }
 
 pub(super) fn dispatch(

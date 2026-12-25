@@ -199,11 +199,8 @@ fn a_loan_never_becomes_the_runs_own() {
     assert_eq!(run.lend(&events, 4, 4), 4);
     lock(&run.lease.raises).awaited = Some(6 * GIB);
     assert_eq!(run.stands(), (8, 8, 4));
-    assert_eq!(
-        run.grows().grow(&run.lease, 1, 2),
-        1,
-        "the peer has the other"
-    );
+    let grown = grow(&run.grows(), &run.lease, 1, 2);
+    assert_eq!(grown, 1, "the peer has the other");
     assert_eq!(run.stands(), (8, 8, 6));
     assert_eq!(run.lend(&events, 0, 0), 0);
     assert_eq!(run.stands(), (8, 6, 6));

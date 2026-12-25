@@ -306,41 +306,6 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
     assert!(text.contains("another program"), "{text}");
 }
 
-/// The watch begins before the steps, so what only a step reads is named too. What a step made and
-/// the target reads is its declared output, which counts already.
-#[test]
-fn a_file_that_only_a_step_reads_is_named() {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        r#"
-[boundary.front]
-paths = ["web/**"]
-[step.schema]
-command = ["sh", "-c", "mkdir -p web/dist && cat web/input api/schema.sql > web/dist/out"]
-outputs = ["web/dist/**"]
-[target.ui]
-boundary = "front"
-runner = "command"
-command = ["sh", "-c", "cat web/dist/out > /dev/null"]
-needs = ["schema"]
-"#,
-    );
-    sample.write(".gitignore", "/web/dist/\n");
-    sample.write("web/input", "own");
-    sample.write("api/schema.sql", "the other lane's");
-    commit(sample.dir.path(), "a step before the target");
-    let expected: BTreeMap<String, String> =
-        [("api/schema.sql".to_owned(), "target.ui reads".to_owned())].into();
-    for made in ["for the first time", "again"] {
-        let (doc, exit) = audit(&sample, "ui");
-        assert_eq!(exit, 0, "{made}: {doc}");
-        assert_eq!(doc["reads"]["complete"], true, "{made}: {doc}");
-        assert_eq!(doc["reads"]["run"]["status"], "passed", "{made}: {doc}");
-        assert_eq!(named(&doc), expected, "{made}: {doc}");
-    }
-}
-
 /// With `docs = "include"` every tracked doc counts like any other file, so a read of one is not
 /// reported; the files the key still leaves out are.
 #[test]

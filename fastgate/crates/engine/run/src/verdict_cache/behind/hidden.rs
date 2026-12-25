@@ -2,7 +2,7 @@
 
 use super::super::always_runs;
 use super::{
-    Behind, Command, Look, commands, hidden, look, of_resource, says_reads, unread, with_depended,
+    Behind, Command, Look, command, hidden, look, of_resource, says_reads, unread, with_depended,
 };
 use crate::resource_command::environment;
 use fastgate_diag::{Diagnostic, codes::select::COMPUTED_PROGRAM};
@@ -49,8 +49,8 @@ pub fn trusted_reads(loaded: &Loaded) -> Vec<String> {
     };
     let env = environment();
     let told = runs.filter_map(|(name, run)| {
-        let (commands, env) = commands(loaded, run, &env)?;
-        let site = first(&look, commands, &env)?;
+        let (command, env) = command(loaded, run, &env)?;
+        let site = first(&look, vec![command], &env)?;
         Some(format!(
             "`{site}` starts a program by a name made while it runs, and fastgate cannot tell \
              whether `reads` of `{name}` holds it. `fastgate check --reads {name}` names the files \
@@ -72,8 +72,8 @@ pub fn hidden_by(loaded: &Loaded, name: &str) -> Vec<Diagnostic> {
         return Vec::new();
     };
     let env = environment();
-    let own = commands(loaded, run, &env).filter(|_| says != Some(true));
-    let own = own.and_then(|(commands, env)| first(&look, commands, &env));
+    let own = command(loaded, run, &env).filter(|_| says != Some(true));
+    let own = own.and_then(|(command, env)| first(&look, vec![command], &env));
     let own = own.map(|site| match says {
         Some(false) => unsaid(&site, name),
         _ => hidden(&site),

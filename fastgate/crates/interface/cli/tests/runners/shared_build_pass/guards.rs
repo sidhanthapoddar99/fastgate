@@ -5,8 +5,8 @@
 //! - a fresh run with no edit still stores every pass, not only the first and the last
 
 use super::{
-    Checkout, DECLARED, LEAF2_ASSERT_3, ONE_THREAD, PASS_3, USES_MATHLIB, assert_no_stale_warning,
-    stale_cause, targets, two_targets,
+    Checkout, DECLARED, LEAF2_ASSERT_3, PASS_3, USES_MATHLIB, assert_no_stale_warning, stale_cause,
+    targets, two_targets,
 };
 use crate::common::{assert_reused, target, write_script};
 
@@ -178,41 +178,4 @@ fn assert_only_the_compiler_changed(doc: &serde_json::Value) {
         cause.contains("compiler changed") && !cause.contains("files"),
         "compiler-only FG6034 must say compiler changed, never files: {cause}"
     );
-}
-
-/// A build script that makes a folder beside the package's files.
-const MAKES_A_FOLDER: &str = "fn main() {\n    let made = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"target\");\n    std::fs::create_dir_all(made).unwrap();\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n";
-
-/// A build that makes a folder beside a read, here a `target` folder that counts for nothing, moves
-/// only the stamp of the folder that holds the read. FG6034 says so and names that folder, never a
-/// file. The step ends before the build begins, so what it made beside a read moved nothing since.
-#[test]
-fn a_folder_that_a_shared_step_moved_is_not_named_with_the_one_that_moved_later() {
-    let step = "[step.prep]\ncommand = ['mkdir', '-p', 'app/target']\ninputs = ['Cargo.toml']\n";
-    let reads = "reads = ['mathlib/data.txt', 'app/data.txt']\n";
-    let settings = format!("needs = ['prep']\n{DECLARED}{reads}");
-    let config = format!(
-        "{ONE_THREAD}{step}{}",
-        targets(&["leaf", "leaf2"], &settings)
-    );
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("leaf", USES_MATHLIB, LEAF2_ASSERT_3),
-        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
-    ];
-    let checkout = Checkout::new(&config, &crates, |root| {
-        crate::common::write(root, "mathlib/data.txt", "good\n");
-        crate::common::write(root, "app/data.txt", "good\n");
-        crate::common::write(root, "mathlib/build.rs", MAKES_A_FOLDER);
-        crate::common::write(root, ".gitignore", "target/\n");
-    });
-    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
-    assert_eq!(exit, 0, "{doc}");
-    let cause = stale_cause(&doc);
-    assert!(cause.contains("a name was made or removed"), "{cause}");
-    assert!(
-        cause.contains("(mathlib)"),
-        "names the folder alone: {cause}"
-    );
-    assert!(!cause.contains("no file named"), "{cause}");
 }

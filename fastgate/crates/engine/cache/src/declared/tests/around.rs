@@ -1,5 +1,5 @@
-//! What a runner and its steps add to a declaration: the programs a target starts, found behind a
-//! version manager's stand-in, the files a step reads, and those a step makes.
+//! What a runner adds to a declaration: the programs a target starts, found behind a version
+//! manager's stand-in, the files that it reads, and those that its build makes.
 
 use super::*;
 use std::ffi::OsString;
@@ -275,7 +275,7 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
     write("schema/made/out.txt", "two");
     assert!(
         same_key(&before, &collect(&made)),
-        "a step's own file is no input"
+        "a file that the build makes is no input"
     );
     let without = collect(&[]);
     write("schema/made/out.txt", "three");
@@ -283,10 +283,10 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
     write("schema/a.txt", "two");
     assert!(
         !same_key(&before, &collect(&made)),
-        "a step's input is an input"
+        "what the build reads is an input"
     );
 
-    // A file that Git tracks is a source, whatever a step does to it.
+    // A file that Git tracks is a source, whatever a build does to it.
     let root = &fixture.project.root;
     git(root, &["add", "-f", "--", "schema/made/out.txt"]);
     let tracked = collect(&made);

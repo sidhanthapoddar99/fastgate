@@ -5,14 +5,13 @@
 use super::queue::Queue;
 use super::slots::{Asker, Ended, Launch, TICK};
 use super::{Counts, Done, Pool};
-use crate::builds::turn::{Next, Takes};
 use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use crate::runner::harness::{Case, Completed};
 use crate::runner::{clock, incomplete};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
-use fastgate_run::database::TargetDatabase;
+use fastgate_schedule::run_table::{Next, Takes};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
@@ -243,7 +242,7 @@ impl<'e> Desk<'e> {
     /// cases.
     pub(super) fn ran(&self, case: &Case, launch: Launch) -> fastgate_diag::Result<Completed> {
         let pool = self.pool;
-        let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
+        let (ctx, deadline) = (pool.ctx, pool.deadline);
         self.counts.ran.fetch_add(1, Ordering::AcqRel);
         // A case stopped before its launch started nothing, so its slot goes back.
         let unstarted = |launch: Launch, why: Diagnostic| match launch.end(Ended::NotStarted) {
@@ -257,13 +256,8 @@ impl<'e> Desk<'e> {
         if let Err(why) = ctx.launcher.room_for_case() {
             return unstarted(launch, *why);
         }
-        let session = match pool.database.map(TargetDatabase::session).transpose() {
-            Ok(session) => session,
-            Err(why) => return unstarted(launch, why.clone()),
-        };
-        let database = session.zip(pool.database);
         let when = (deadline, launch.is_guest());
-        let run = || case.run(ctx, when, (case_wrap, database));
+        let run = || case.run(ctx, when);
         let (done, ended) = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
             owned::block_launches();
             let why = "a Rust case launcher stopped unexpectedly";

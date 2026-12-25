@@ -17,10 +17,10 @@ pub(crate) mod interrupt;
 pub(crate) mod io_host;
 pub(crate) mod looks;
 pub(crate) mod manager;
+mod recipe_logs;
 pub(crate) mod recorder;
 pub(crate) mod sample_repo;
 mod scripts;
-mod step_logs;
 pub(crate) mod terminal;
 pub(crate) mod tools;
 
@@ -132,7 +132,7 @@ pub(crate) struct Sample {
 impl Drop for Sample {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            let text = step_logs::captured(self.home.path());
+            let text = recipe_logs::captured(self.home.path());
             if !text.is_empty() {
                 eprint!("{text}");
             }
@@ -606,23 +606,6 @@ pub(crate) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["name"] == name))
         .unwrap_or_else(|| panic!("no row for {name}: {doc}"))
-}
-
-/// Checks that the run `out` started the step `step`, that the step failed and blocked the target
-/// `target` (FG6025), and that no stored pass answered for it.
-#[track_caller]
-pub(crate) fn assert_step_blocked(out: &Output, step: &str, target_name: &str) -> Value {
-    let doc = assert_json_exit(out, 3);
-    let steps = doc["steps"].as_array().cloned().unwrap_or_default();
-    let ran = steps
-        .iter()
-        .any(|s| s["name"] == step && s["passed"] == false);
-    assert!(ran, "the step `{step}` ran and failed: {doc}");
-    assert!(doc["diagnostics"].to_string().contains("FG6025"), "{doc}");
-    let row = target(&doc, target_name);
-    assert_eq!(row["status"], "not_run", "{doc}");
-    assert!(row["reused"].is_null(), "no stored pass answered: {doc}");
-    doc
 }
 
 /// Checks that each of the targets `names` reused a stored pass in the run that `doc` reports.

@@ -126,6 +126,41 @@ fn a_service_without_reads_is_told_whatever_its_commands_are() {
     });
 }
 
+/// A script can open more than its line names, so each one is told once, whichever line of the
+/// service runs it. One in the folder for scripts never is. No command starts.
+#[test]
+fn check_tells_each_script_of_a_service_once_and_starts_none() {
+    const SERVICE: &str = "\
+services:
+  top:
+    env: { SEED: a }
+    run: [[./direct], [sh, shell.sh], [sh, -c, 'python3 nested.py'], [cat, data.sh], [sh, .fastgate/resources/scripts/inside.sh]]
+    ready: [sh, shell.sh]
+    cleanup: [sh, cleanup.sh]
+    export: [SEED]
+";
+    project(CHECKS, &[("api/code", "")], |p, _, env| {
+        let root = p.dir.path();
+        common::write(root, ".fastgate/resources/named.yaml", SERVICE);
+        common::write(root, ".fastgate/resources/scripts/inside.sh", "exit 0");
+        for file in ["direct", "shell.sh", "nested.py", "data.sh", "cleanup.sh"] {
+            common::write_script(&root.join(file), "#!/bin/sh\ntouch invoked\n");
+        }
+        let (doc, out) = p.json(&["check", "--json"], env);
+        assert!(out.status.success(), "{doc:#}");
+        assert!(!root.join("invoked").exists());
+        let all = doc["diagnostics"].as_array().unwrap().iter();
+        let told = all.filter(|one| one["code"] == "FG2062");
+        let told: Vec<_> = told.map(|one| one["cause"].as_str().unwrap()).collect();
+        for script in ["direct", "shell.sh", "nested.py", "cleanup.sh"] {
+            let runs = format!("`named.top` runs the script `{script}`");
+            let of = told.iter().filter(|cause| cause.contains(&runs));
+            assert_eq!(of.count(), 1, "{script}: {told:#?}");
+        }
+        assert_eq!(told.len(), 4, "{told:#?}");
+    });
+}
+
 /// Then every file may be the one, unless the author said what the service opens.
 #[test]
 fn a_name_built_at_run_time_counts_every_file_only_without_reads() {

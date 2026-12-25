@@ -70,7 +70,8 @@ fn one_of(
     };
     let mut left: BTreeMap<_, _> = files.iter().map(cost).collect();
     while !left.is_empty() {
-        let mut cut = parts(&left, width);
+        // Threads that went back with an earlier part may be in use by now.
+        let mut cut = parts(&left, bench.ctx.hold(width));
         let with = |part: &Vec<String>| {
             let file = file.to_owned();
             Job {

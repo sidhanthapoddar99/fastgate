@@ -41,7 +41,6 @@ fn same(loaded: &Loaded, one: &Run, other: &Run) -> bool {
         && folder(one) == folder(other)
         && one.wrap == other.wrap
         && one.env == other.env
-        && one.needs == other.needs
         && one.settings == other.settings
         && one.skips == other.skips
 }

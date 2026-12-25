@@ -59,11 +59,11 @@ fn a_lock_that_fails_after_the_raise_leaves_the_run_as_wide_as_it_was() {
     raises.awaited = Some(16 * GIB);
     assert!(!events.raised(&lease, &promised, (1, 8), &mut raises));
     drop(raises);
-    assert_eq!(events.grow(&lease, 1, 8), 1);
+    assert_eq!(grow(&events, &lease, 1, 8), 1);
     let record = store.registered_launch(&registration).unwrap();
     assert_eq!(record, promised);
     std::fs::remove_dir(&gate).unwrap();
-    assert_eq!(events.grow(&lease, 1, 8), 2);
+    assert_eq!(grow(&events, &lease, 1, 8), 2);
     let record = store.registered_launch(&registration).unwrap();
     assert_eq!(
         (record.expanded_threads, record.promised_memory),
@@ -86,7 +86,7 @@ fn a_limit_that_may_still_go_up_stays_charged() {
         .unwrap();
     admission.release().unwrap();
     lock(&lease.raises).awaited = Some(16 * GIB);
-    assert_eq!(events.grow(&lease, 1, 8), 2);
+    assert_eq!(grow(&events, &lease, 1, 8), 2);
     let record = store.registered_launch(&lease.registration()).unwrap();
     assert_eq!(record.promised_memory, Some(16 * GIB));
     assert_eq!(lease.runner_memory(), 4 * GIB);
@@ -136,7 +136,7 @@ fn a_run_that_keeps_its_memory_takes_threads_alone() {
     let limits = model::Limits::fixture(GIB / 4);
     let mut events = lease.capacity_events(&limits, false, || {}).unwrap();
     events.queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
-    assert_eq!(events.grow(&lease, 1, 8), 2);
+    assert_eq!(grow(&events, &lease, 1, 8), 2);
     let record = store.registered_launch(&lease.registration()).unwrap();
     assert_eq!(record.promised_memory, None);
     assert_eq!(*lock(&lease.raises), Raises::default());

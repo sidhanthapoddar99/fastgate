@@ -2,7 +2,7 @@
 
 use super::super::machine;
 use crate::frame::spec::Failure;
-use crate::frame::worker::{Coordinator, Recipe, Task};
+use crate::frame::worker::{Coordinator, LeafWork, Recipe};
 use crate::frame::{TargetJob, WorkerPlan};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_queue::Lease;
@@ -19,7 +19,7 @@ pub(super) enum Role<'a> {
     Target {
         plan: &'a WorkerPlan,
         job: &'a TargetJob,
-        task: &'a Task,
+        leaf: &'a LeafWork,
     },
 }
 
@@ -45,9 +45,9 @@ impl<'a> Role<'a> {
                 plan,
                 coordinator: coordinator.as_ref(),
             }),
-            WorkerPlan::Target { job, task } => {
+            WorkerPlan::Target { job, leaf } => {
                 selected.retain(|name| name == &job.target);
-                Ok(Self::Target { plan, job, task })
+                Ok(Self::Target { plan, job, leaf })
             }
             WorkerPlan::Gate { .. } | WorkerPlan::Native { .. } => Err(changed().into()),
         }
@@ -64,10 +64,10 @@ impl<'a> Role<'a> {
         self.assigned().map(|(job, _)| job)
     }
 
-    /// The job of this worker, and what it runs.
-    pub(super) fn assigned(self) -> Option<(&'a TargetJob, &'a Task)> {
+    /// The job of this worker, and what it was handed for its leaf.
+    pub(super) fn assigned(self) -> Option<(&'a TargetJob, &'a LeafWork)> {
         match self {
-            Self::Target { job, task, .. } => Some((job, task)),
+            Self::Target { job, leaf, .. } => Some((job, leaf)),
             _ => None,
         }
     }
@@ -85,8 +85,8 @@ impl<'a> Role<'a> {
         let recipe = Recipe::new(work.loaded, limits, &work.picked.rust_scopes);
         let bound = match self {
             Self::Starter => return Ok(()),
-            Self::Target { plan, job, task } => {
-                verify_job(job, task, work.loaded, lease)?;
+            Self::Target { plan, job, leaf } => {
+                verify_job(job, leaf, work.loaded, lease)?;
                 recipe.bind(plan)
             }
             Self::Worker { plan, coordinator } => {
@@ -107,13 +107,17 @@ impl<'a> Role<'a> {
     }
 }
 
-fn verify_job(job: &TargetJob, task: &Task, loaded: &Loaded, lease: &Lease) -> Result<(), Failure> {
+fn verify_job(
+    job: &TargetJob,
+    leaf: &LeafWork,
+    loaded: &Loaded,
+    lease: &Lease,
+) -> Result<(), Failure> {
     if !job.coordinator.is_parent()
         || lease.registration() != job.registration
         || !(1..=lease.threads()).contains(&job.threads)
-        || task
-            .leaf()
-            .and_then(|leaf| leaf.build)
+        || leaf
+            .build
             // It is told the most threads the run may get. The run's table holds its builds and cases
             // to those the run has at any moment.
             .is_some_and(|build| !(job.threads..=lease.width_ceiling()).contains(&build.threads))
@@ -127,14 +131,7 @@ fn verify_job(job: &TargetJob, task: &Task, loaded: &Loaded, lease: &Lease) -> R
         (Some(_), None) => true,
         (None, _) => false,
     };
-    let fits = match task {
-        Task::Leaf(_) => loaded.config.runs.contains_key(job.leaf()),
-        Task::Steps(steps) => {
-            let known = |name: &String| loaded.config.steps.contains_key(name);
-            !steps.recipe.is_empty() && steps.recipe.iter().all(known)
-        }
-    };
-    if !valid || !fits {
+    if !valid || !loaded.config.runs.contains_key(job.leaf()) {
         return Err(machine::fault(
             "the worker could not verify its assigned target and width",
         ));
@@ -152,7 +149,6 @@ fn gate_and_native_plans_cannot_be_run_workers() {
             seen: None,
         },
         WorkerPlan::Gate {
-            databases: None,
             binding: "b".into(),
             answered: Default::default(),
             drawn: Default::default(),

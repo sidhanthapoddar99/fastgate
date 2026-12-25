@@ -45,26 +45,21 @@ pub(super) struct In<'a> {
 
 impl In<'_> {
     fn case_width(&self, req: &Request<'_>) -> u32 {
-        self.funded(req, self.share.width())
-    }
-
-    /// How many of `processes` processes the run's memory holds at once.
-    fn funded(&self, req: &Request<'_>, processes: u32) -> u32 {
+        let processes = self.share.width();
         let memory = req.languages.case_memory(self.run);
         memory
             .zip(self.share.allowance())
             .map_or(processes, |(each, all)| all.width(processes, each.bytes))
     }
 
-    /// Why `needed` of the target's processes cannot run at once in the run's memory, when they
-    /// cannot.
-    pub(super) fn unfunded(&self, req: &Request<'_>, needed: u32) -> Option<String> {
-        let funded = self.funded(req, needed);
-        (funded < needed).then(|| unfunded(needed, funded, req.languages.unfunded_case(self.run)))
+    /// Why the run's memory does not hold even one of the target's processes, when it does not.
+    pub(super) fn unfunded(&self, req: &Request<'_>) -> Option<String> {
+        (self.case_width(req) == 0).then(|| unfunded(req.languages.unfunded_case(self.run)))
     }
 
     pub(super) fn environment(&self, req: &Request<'_>) -> BTreeMap<String, String> {
-        let mut env = super::environment::run(req.root, &req.staging(), &self.run.env, self.share);
+        let staging = req.scratch.staging();
+        let mut env = super::environment::run(req.root, &staging, &self.run.env, self.share);
         // Targets that run one after another each get the whole lease, whatever they can use of it.
         if self.run.kind.one_thread() {
             let leased = |name: &str| self.share.lease_env().iter().any(|(held, _)| held == name);
@@ -106,18 +101,12 @@ impl In<'_> {
     }
 }
 
-/// The words for a run's memory that holds `funded` processes of `each` size where `needed` must
-/// run at once.
-fn unfunded(needed: u32, funded: u32, each: Option<CaseMemory>) -> String {
+/// The words for a run's memory that does not hold one process of `each` size.
+fn unfunded(each: Option<CaseMemory>) -> String {
     let one = each.map_or("one case".to_owned(), |each| {
         format!("one {} ({} MiB)", each.what, each.bytes >> 20)
     });
-    if needed == 1 {
-        return format!("the run's memory cannot fund {one}");
-    }
-    format!(
-        "{needed} processes must run at once, and the run's memory funds {funded}, counting {one} for each"
-    )
+    format!("the run's memory cannot fund {one}")
 }
 
 #[cfg(test)]
@@ -128,17 +117,10 @@ fn a_lack_of_memory_is_said_as_one() {
         what: "Rust case",
     };
     assert_eq!(
-        unfunded(1, 0, Some(each)),
+        unfunded(Some(each)),
         "the run's memory cannot fund one Rust case (1536 MiB)"
     );
-    assert_eq!(
-        unfunded(1, 0, None),
-        "the run's memory cannot fund one case"
-    );
-    assert_eq!(
-        unfunded(4, 2, Some(each)),
-        "4 processes must run at once, and the run's memory funds 2, counting one Rust case (1536 MiB) for each"
-    );
+    assert_eq!(unfunded(None), "the run's memory cannot fund one case");
 }
 
 #[derive(Clone, Copy)]
@@ -272,12 +254,11 @@ pub(super) fn run(
         );
     }
     let width = t.case_width(req);
-    if let Some(why) = t.unfunded(req, 1) {
+    if let Some(why) = t.unfunded(req) {
         let why = format!("target `{}`: {why}", t.name);
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
-    let pool_copies = workers.as_deref().and_then(|w| w.pool);
     let leads_back = leads_back.map_or_else(
         || LeadsBack::unknown(&t.run.env, (req.invocation_folder, req.case_key)),
         LeadsBack::known,
@@ -298,7 +279,7 @@ pub(super) fn run(
         scratch: req.scratch,
         left_out: &left_out,
         width,
-        pool_copies,
+        slots: req.slots,
         case_order: part_order.as_deref().unwrap_or(priorities),
         changed: req.changed,
         launcher: &launcher,
@@ -322,7 +303,7 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
-    let waits = WaitsFrom::start(t.run);
+    let waits = WaitsFrom::start();
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -418,24 +399,19 @@ pub(super) fn run(
 /// process counts meanwhile are the target's.
 pub(super) struct WaitsFrom {
     stood: Duration,
-    /// Only a target with a database meets the broker.
-    broker: Option<Duration>,
 }
 
 impl WaitsFrom {
-    pub(super) fn start(run: &fastgate_workspace::config::Run) -> Self {
-        let broker = &fastgate_base::waited::DATABASE_BROKER;
+    pub(super) fn start() -> Self {
         Self {
             stood: clock::stood(),
-            broker: run.database.as_ref().map(|_| broker.so_far()),
         }
     }
 
     pub(super) fn so_far(&self) -> super::Waits {
-        let broker = fastgate_base::waited::DATABASE_BROKER.so_far();
         super::Waits {
             others: Some(clock::stood().saturating_sub(self.stood)),
-            broker: self.broker.map(|then| broker.saturating_sub(then)),
+            broker: None,
         }
     }
 }
@@ -590,7 +566,7 @@ fn launcher(
     t: &In<'_>,
     log_name: &str,
     mut env: BTreeMap<String, String>,
-    mut workers: Option<&mut super::resources::Workers>,
+    workers: Option<&mut super::resources::Workers>,
 ) -> fastgate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
@@ -601,10 +577,6 @@ fn launcher(
     if let Some(language) = req.languages.of(t.run) {
         language.prepare_env(t.run, &mut env)?;
     }
-    let mut redactor = req.redactor.clone();
-    if let Some(workers) = &mut workers {
-        redactor = redactor.with_values(std::mem::take(&mut workers.secrets));
-    }
     let launcher = Launcher::new(
         cwd,
         &t.run.wrap,
@@ -612,7 +584,7 @@ fn launcher(
         (t.dir, log_name),
         slice,
         t.share,
-        &redactor,
+        &req.redactor,
     )?;
     let launcher = super::environment::equipped(
         launcher,
@@ -683,7 +655,6 @@ fn drive(
     if let Some(r) = language {
         driver::drive(&*r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
-        let r = r.served(languages.databases());
         driver::drive(&r, ctx, filter, phase, progress)
     } else {
         let d = Diagnostic::error(

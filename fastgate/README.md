@@ -314,8 +314,8 @@ the graph only that a target ended red.
 A row names each fact that no file holds: the version of a tool, the ID of a container's image, what
 stands for a service. An image's ID stands there as it is, and of every other value only a keyed
 digest, because it may hold a secret. A name that holds the value of a secret variable is masked, and
-a result that rests on such a file answers nothing, because its name leads nowhere. Of a resource it keeps apart what its command said that it is
-and what its settings are. It also points at a list of all files of the checkout, as the look before
+a result that rests on such a file answers nothing, because its name leads nowhere. Of a service it
+keeps its settings apart. It also points at a list of all files of the checkout, as the look before
 the run found them. A worktree's first list holds all of them, and each later one only what moved. The
 list is there to be read by a person and decides nothing.
 

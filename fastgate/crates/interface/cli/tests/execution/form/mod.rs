@@ -9,9 +9,14 @@ mod hidden;
 mod made;
 mod names;
 mod passes;
+#[cfg(target_os = "linux")]
+mod recipe_ends;
 mod request;
 mod reuse;
+mod service_crate;
 mod settings;
+#[cfg(unix)]
+mod starts;
 mod typescript;
 mod unnamed;
 #[cfg(unix)]

@@ -268,14 +268,6 @@ pub(super) enum Left {
     Unsettled,
 }
 
-/// What the shared steps' worker said, as rows and as text, which the run's report carries beside
-/// what its leaves said, because the steps run for no leaf of their own.
-#[derive(Clone, Default)]
-pub(super) struct Said {
-    pub(super) rows: Vec<Value>,
-    pub(super) text: String,
-}
-
 pub(super) struct Reports<'a> {
     lease: &'a fastgate_queue::Lease,
     work: &'a Work<'a>,
@@ -369,7 +361,7 @@ impl<'a> Reports<'a> {
         mut self,
         dir: &Path,
         mut warnings: Vec<Diagnostic>,
-        (steps, said): (Vec<Value>, Said),
+        steps: Vec<Value>,
         stop: Option<(&str, StopReason)>,
         overlap: &overlap::Found,
     ) -> Result<Outcome, Failure> {
@@ -406,11 +398,6 @@ impl<'a> Reports<'a> {
         bound_failures(&mut doc, &self.packets)?;
         let mut diagnostics = String::new();
         append_warnings(&mut doc, &mut diagnostics, warnings)?;
-        doc["diagnostics"]
-            .as_array_mut()
-            .ok_or_else(|| fault("the run report has no diagnostics"))?
-            .extend(said.rows);
-        diagnostics.push_str(&said.text);
         for packet in &self.packets {
             diagnostics.push_str(&packet.worker.diagnostics);
         }

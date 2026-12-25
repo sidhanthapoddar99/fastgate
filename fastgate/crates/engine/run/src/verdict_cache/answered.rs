@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
 
-/// A target or a part, its environment, and the steps that run above it.
-pub type Asked = (String, BTreeMap<String, String>, Vec<String>);
+/// A target or a part, and its environment.
+pub type Asked = (String, BTreeMap<String, String>);
 
 /// The settled targets of one run, and those that must run although a pass matches.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -106,26 +106,13 @@ impl Run<'_> {
     /// Decides each of `asked` before the run has a grant, and keeps the note of each one settled.
     pub fn answer(
         mut self,
-        selected: &[String],
-        asked: &[(String, BTreeMap<String, String>)],
+        asked: &[Asked],
         inspected: impl FnOnce(&fastgate_cache::files::Files),
     ) -> Answered {
         let at = unix_now();
         self.draw_test_samples();
         self.graph_leaves_misses();
-        let mut decided = self.decide_all(asked);
-        // A partial answer travels under a size limit. Even a hit can be
-        // left behind for its worker, making its recipe necessary. Leave
-        // stepped targets together until the coordinator knows the demand.
-        if decided.reused.len() < selected.len() {
-            decided.reused.retain(|name, _| {
-                if self.loaded.config.runs[name].needs.is_empty() {
-                    return true;
-                }
-                self.forget(name);
-                false
-            });
-        }
+        let decided = self.decide_all(asked);
         if let Some(files) = self.files.as_deref() {
             inspected(files);
         }
@@ -161,10 +148,8 @@ impl Run<'_> {
     }
 
     /// Those of `asked` whose pass no longer matches, because their files changed since the time
-    /// `since`, when the run was answered. Each comes with its environment and the steps above it.
-    /// Their passes are deleted, so the next run starts them: one that answered again and moved
-    /// again would never let a run end. What the run was told of the ignored files after its steps
-    /// still holds, because nothing written since can change what a step did.
+    /// `since`, when the run was answered. Their passes are deleted, so the next run starts them:
+    /// one that answered again and moved again would never let a run end.
     pub fn moved(
         mut self,
         asked: Vec<Asked>,
@@ -172,13 +157,10 @@ impl Run<'_> {
     ) -> BTreeMap<String, Moved> {
         self.checks = Checks::Drawn;
         self.confirms = true;
-        let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
-        let alone = self.placed(asked);
-        let still = self.decide_all(&alone).reused;
-        let mut gone = names;
-        gone.retain(|name| !still.contains_key(name));
-        let gone = gone.into_iter();
-        let told = gone.map(|name| {
+        let still = self.decide_all(&asked).reused;
+        let names = asked.into_iter().map(|(name, _)| name);
+        let gone: Vec<String> = names.filter(|name| !still.contains_key(name)).collect();
+        let told = gone.into_iter().map(|name| {
             let inputs = self
                 .pending
                 .get(&name)
@@ -193,16 +175,15 @@ impl Run<'_> {
         told.collect()
     }
 
-    /// Remembers that each of `asked` failed, in a run that looked for no pass of it. A target can
-    /// be asked for once with the steps of each of its parents.
+    /// Remembers that each of `asked` failed, in a run that looked for no pass of it.
     ///
     /// The run has no key from before the target began, so the files count as they are now. Where
-    /// one of them was written after `since`, when the target or its first step began, or nothing
+    /// one of them was written after `since`, when the target or its first recipe began, or nothing
     /// keys the target any more, as `unkeyed` says of some, nobody knows which pass the failure
     /// contradicts, so every pass of the target goes. Says whether no older pass can answer any more.
     pub fn failed(
         &mut self,
-        mut asked: Vec<Asked>,
+        asked: &[Asked],
         unkeyed: &BTreeSet<String>,
         since: Option<SystemTime>,
     ) -> bool {
@@ -210,19 +191,15 @@ impl Run<'_> {
         for name in unkeyed {
             ended &= self.mark_red_unknown(name);
         }
+        if asked.is_empty() {
+            return ended;
+        }
         let since = since.and_then(|since| unix(since.checked_sub(TICK)?));
-        while !asked.is_empty() {
-            let mut names = BTreeSet::new();
-            let (now, later) = asked
-                .into_iter()
-                .partition(|(name, ..)| names.insert(name.clone()));
-            asked = later;
-            let jobs = self.placed(now);
-            let known = self.remember_failed(&jobs, since);
-            if since.is_some() {
-                for name in names.difference(&known) {
-                    ended &= self.mark_red_unknown(name);
-                }
+        let known = self.remember_failed(asked, since);
+        if since.is_some() {
+            let names = asked.iter().map(|(name, _)| name);
+            for name in names.filter(|name| !known.contains(*name)) {
+                ended &= self.mark_red_unknown(name);
             }
         }
         ended
@@ -232,14 +209,14 @@ impl Run<'_> {
     /// began with the same files and whose older pass is ended.
     fn remember_failed(
         &mut self,
-        jobs: &[(String, BTreeMap<String, String>)],
+        jobs: &[Asked],
         since: Option<(i64, i64)>,
     ) -> BTreeSet<String> {
         let Ok(listing) = self.moment(jobs, false) else {
             return BTreeSet::new();
         };
         let jobs = self.prepare_jobs(jobs);
-        let taken = self.take(&jobs, &listing, true);
+        let taken = self.take(&jobs, &listing);
         let mut known = BTreeSet::new();
         for (job, before) in jobs.into_iter().zip(taken) {
             let Ok(before) = before else { continue };
@@ -254,49 +231,11 @@ impl Run<'_> {
         known
     }
 
-    /// Look up whole targets and uniquely owned parts together. Each part
-    /// keeps its parent's ordered steps and its own launch environment.
-    pub fn decide_leaves(
-        &mut self,
-        asked: Vec<Asked>,
-        multiple: &BTreeSet<String>,
-    ) -> super::Decided {
-        let jobs = self.placed(asked);
-        let mut decided = self.decide_batch(&jobs, multiple, || {});
-        self.make_build_folders(&jobs, &mut decided);
+    /// Looks whole targets and parts up together.
+    pub fn decide_leaves(&mut self, asked: &[Asked]) -> super::Decided {
+        let mut decided = self.decide_all(asked);
+        self.make_build_folders(asked, &mut decided);
         decided
-    }
-
-    /// The starting looks of a coordinator that decides nothing itself, before its first command.
-    pub fn starting_parts(&mut self, asked: Vec<Asked>) -> BTreeMap<String, String> {
-        self.of_parts(asked, Self::starting_looks)
-    }
-
-    /// A worker runs one part. Its key also includes the steps of the selected parent.
-    pub fn part_snapshots(&mut self, asked: Vec<Asked>) -> BTreeMap<String, String> {
-        self.of_parts(asked, Self::snapshots)
-    }
-
-    /// What `look` gives of `asked`, each with the steps above it for that look alone.
-    pub(super) fn of_parts(
-        &mut self,
-        asked: Vec<Asked>,
-        look: impl FnOnce(&mut Self, &[(String, BTreeMap<String, String>)]) -> BTreeMap<String, String>,
-    ) -> BTreeMap<String, String> {
-        let above = self.above.clone();
-        let jobs = self.placed(asked);
-        let snapshots = look(self, &jobs);
-        self.above = above;
-        snapshots
-    }
-
-    /// Keeps the steps above each of `asked`, and gives the rest of it.
-    pub(super) fn placed(&mut self, asked: Vec<Asked>) -> Vec<(String, BTreeMap<String, String>)> {
-        let placed = asked.into_iter().map(|(name, environment, above)| {
-            self.above.insert(name.clone(), above);
-            (name, environment)
-        });
-        placed.collect()
     }
 
     /// Why the pass of `target`, whose files stood still while it ran, is not stored all the same:
@@ -382,7 +321,6 @@ mod tests {
             pass: ReusedPass {
                 origin: "run-1".into(),
                 passed: 3,
-                after_steps: None,
                 chosen: None,
             },
             skipped: 1,
@@ -392,7 +330,6 @@ mod tests {
                 why: "it matches".into(),
                 changed: Vec::new(),
                 changed_ignored: None,
-                preparation: None,
                 ignored_pass: None,
                 last_why: String::new(),
                 changed_environment: Default::default(),

@@ -1,5 +1,5 @@
-//! pytest processes that run at the same time. Each is judged the moment it ends, so a run can act
-//! on what one showed while the others still run.
+//! pytest processes that run at the same time. Each starts once the target has a thread for it, and is
+//! judged the moment it ends, so a run can act on what one showed while the others still run.
 
 use super::child::{Done, Ended, Ready};
 use super::{Bench, Job, Ran, cannot};
@@ -30,9 +30,10 @@ pub(crate) trait Watch {
         None
     }
 
-    /// The job this gives starts beside the processes that run, in the place of one that ended, and
-    /// its cases are `live`. Asked after each look at all of them.
-    fn more(&mut self, _all: &mut [&mut Ran]) -> Option<Job> {
+    /// The job this gives starts beside the processes that run, and its cases are `live`. `room` says
+    /// whether the target gets a thread for one more, so it is asked only when there is work for it.
+    /// Asked after each look at all of them, while none of them waits for a thread.
+    fn more(&mut self, _all: &mut [&mut Ran], _room: &mut dyn FnMut() -> bool) -> Option<Job> {
         None
     }
 
@@ -54,6 +55,8 @@ pub(super) type Left = (Ran, fastgate_diag::Result<String>);
 struct Child<'scope> {
     events: Events,
     ran: Ran,
+    /// Until the target has a thread for it.
+    ready: Option<Ready>,
     thread: Option<ScopedJoinHandle<'scope, Done>>,
     /// Its cases are handed on the moment they end well.
     live: bool,
@@ -64,6 +67,11 @@ struct Child<'scope> {
 }
 
 impl Child<'_> {
+    /// Whether it still runs or has yet to start.
+    fn goes_on(&self) -> bool {
+        self.ready.is_some() || self.thread.is_some()
+    }
+
     /// Reads what the process reported since the last look, and judges it when it has ended.
     fn look(
         &mut self,
@@ -127,7 +135,28 @@ pub(super) struct Start<'a> {
 }
 
 impl<'a> Start<'a> {
-    fn child<'scope>(self, scope: &'scope Scope<'scope, '_>, ready: Ready) -> Child<'scope>
+    /// A process that waits for its thread.
+    fn child<'scope>(self, ready: Ready) -> Child<'scope> {
+        let running = self.bench.ctx.launcher.running();
+        let mut ran = Ran::default();
+        ran.claims.clone_from(&ready.claims);
+        Child {
+            events: Events::follow(&ready.events).telling(running),
+            ran,
+            ends: ready.ends.clone(),
+            ready: Some(ready),
+            thread: None,
+            live: true,
+            told: None,
+            printed: Ok(String::new()),
+        }
+    }
+
+    fn launch<'scope>(
+        self,
+        scope: &'scope Scope<'scope, '_>,
+        ready: Ready,
+    ) -> ScopedJoinHandle<'scope, Done>
     where
         'a: 'scope,
     {
@@ -135,27 +164,69 @@ impl<'a> Start<'a> {
         let (launcher, folder) = (ctx.launcher, ctx.folder);
         let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
         let left = until.saturating_duration_since(clock::now());
-        let events = Events::follow(&ready.events).telling(launcher.running());
-        let ends = ready.ends.clone();
-        let mut ran = Ran::default();
-        ran.claims.clone_from(&ready.claims);
-        let copy = self.bench.workers.map(|w| &w.binding);
-        let thread = scope.spawn(move || match self.beside {
-            true => ready.beside(launcher, folder, cwd, left, copy),
+        scope.spawn(move || match self.beside {
+            true => ready.beside(launcher, folder, cwd, left),
             false => ready.alone(launcher, left),
-        });
-        Child {
-            events,
-            ran,
-            thread: Some(thread),
-            live: true,
-            ends,
-            told: None,
-            printed: Ok(String::new()),
+        })
+    }
+
+    /// How many of `wanted` processes may run now. Each takes one thread, unless pytest starts workers
+    /// of its own: their number stands from the start.
+    fn room(self, wanted: usize) -> usize {
+        if self.bench.suite.runs_controller() {
+            return wanted;
+        }
+        let wanted = u32::try_from(wanted).unwrap_or(u32::MAX);
+        self.bench.ctx.hold(wanted) as usize
+    }
+
+    /// Starts the first of the processes that wait, as many as there are threads for.
+    fn seat<'scope>(self, scope: &'scope Scope<'scope, '_>, children: &mut [Child<'scope>])
+    where
+        'a: 'scope,
+    {
+        if children.iter().all(|child| child.ready.is_none()) {
+            return;
+        }
+        let runs = children.iter().filter(|child| child.thread.is_some());
+        let runs = runs.count();
+        let goes_on = children.iter().filter(|child| child.goes_on()).count();
+        let free = self.room(goes_on).saturating_sub(runs);
+        let waiting = children.iter_mut().filter(|child| child.ready.is_some());
+        for child in waiting.take(free) {
+            let ready = child.ready.take();
+            child.thread = ready.map(|ready| self.launch(scope, ready));
         }
     }
 
-    /// Starts every process and waits until all have ended, those that `watch` adds too.
+    /// Adds the process that `watch` has work for, when there is a thread for it. The thread of a
+    /// process that ended goes back when no other one takes its place.
+    fn follow(
+        self,
+        children: &mut Vec<Child<'_>>,
+        watch: &mut dyn Watch,
+    ) -> fastgate_diag::Result<()> {
+        if children.iter().any(|child| child.ready.is_some()) {
+            return Ok(());
+        }
+        let runs = children.iter().filter(|child| child.goes_on()).count();
+        let mut asked = false;
+        let mut room = || {
+            asked = true;
+            self.room(runs + 1) > runs
+        };
+        let mut all: Vec<_> = children.iter_mut().map(|child| &mut child.ran).collect();
+        let more = watch.more(&mut all, &mut room);
+        if let Some(job) = more {
+            // No other process has its files any more, so without it the run is broken.
+            children.push(self.child(self.bench.ready(&job)?));
+        } else if !asked {
+            self.room(runs);
+        }
+        Ok(())
+    }
+
+    /// Runs every process to its end, those that `watch` adds too.
     pub(super) fn all(
         self,
         ready: Vec<Ready>,
@@ -163,9 +234,10 @@ impl<'a> Start<'a> {
         watch: &mut dyn Watch,
     ) -> fastgate_diag::Result<Vec<Left>> {
         std::thread::scope(|scope| {
-            let start = |ready| self.child(scope, ready);
+            let start = |ready| self.child(ready);
             let mut children: Vec<_> = ready.into_iter().map(start).collect();
-            while children.iter().any(|child| child.thread.is_some()) {
+            while children.iter().any(Child::goes_on) {
+                self.seat(scope, &mut children);
                 std::thread::sleep(LOOK);
                 let mut place = 0;
                 while place < children.len() {
@@ -178,11 +250,7 @@ impl<'a> Start<'a> {
                     }));
                     place += 1;
                 }
-                let mut all: Vec<_> = children.iter_mut().map(|child| &mut child.ran).collect();
-                if let Some(job) = watch.more(&mut all) {
-                    // No other process has its files any more, so without it the run is broken.
-                    children.push(start(self.bench.ready(&job)?));
-                }
+                self.follow(&mut children, watch)?;
             }
             let left = children.into_iter();
             Ok(left.map(|child| (child.ran, child.printed)).collect())

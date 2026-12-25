@@ -52,6 +52,14 @@ fn running_with(
     (lease, q)
 }
 
+/// The width of a run of `width` threads after a look for up to `wanted`, when its work holds all it
+/// has.
+fn grow(events: &CapacityEvents, lease: &Lease, width: u32, wanted: u32) -> u32 {
+    let holds = |width| Ok::<_, Box<fastgate_diag::Diagnostic>>(width);
+    let next = events.adjust(lease, Use { width, wanted }, holds);
+    next.expect("the queue took it")
+}
+
 #[test]
 fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
     let temp = tempfile::tempdir().unwrap();
@@ -67,10 +75,10 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
             let _ = send.send(());
         })
         .unwrap();
-    assert_eq!(events.grow(&lease, 1, 6), 1);
+    assert_eq!(grow(&events, &lease, 1, 6), 1);
     drop(held);
     receive.recv_timeout(HUNG).expect("release notification");
-    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert_eq!(grow(&events, &lease, 1, 6), 6);
     assert!(!lease.borrowed(), "nothing is lent here");
     let scan = store.scan().unwrap();
     let live = scan.registered(&lease.registration()).unwrap();
@@ -83,7 +91,7 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
     assert_eq!(original.grant.threads, 1);
     lease.narrow(3).unwrap();
     assert_eq!(store.scan().unwrap().leases[0].charged_threads(), 3);
-    assert_eq!(events.grow(&lease, 3, 8), 3);
+    assert_eq!(grow(&events, &lease, 3, 8), 3);
 }
 
 /// The width of a run after a peer ended. It has a part of the usual budget, on memory that holds
@@ -124,10 +132,10 @@ fn width_after_a_release(no_loan: bool) -> u32 {
         )
         .unwrap();
     let events = lease.subscribe(q, ceiling, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 3, 6), 3);
+    assert_eq!(grow(&events, &lease, 3, 6), 3);
     assert!(!lease.borrowed());
     drop(peer);
-    let width = events.grow(&lease, 3, 6);
+    let width = grow(&events, &lease, 3, 6);
     assert_eq!(lease.borrowed(), width > 3, "more threads than its grant");
     width
 }
@@ -144,6 +152,11 @@ fn a_run_that_may_not_borrow_grows_by_its_plan_alone() {
 /// work has ended.
 #[test]
 fn a_look_stops_waiting_for_the_lock_when_the_work_ends() {
+    let now = Use {
+        width: 1,
+        wanted: 6,
+    };
+    let holds = |width| Ok::<_, Box<fastgate_diag::Diagnostic>>(width);
     let temp = tempfile::tempdir().unwrap();
     let store = Store::at(temp.path()).unwrap();
     let (lease, q) = running(&store);
@@ -153,10 +166,10 @@ fn a_look_stops_waiting_for_the_lock_when_the_work_ends() {
     let began = Instant::now();
     let runs = || !ended.load(Ordering::Acquire);
     std::thread::scope(|scope| {
-        let look = scope.spawn(|| events.grow_while(&lease, 1, 6, &runs));
+        let look = scope.spawn(|| events.adjust_while(&lease, now, &runs, holds));
         std::thread::sleep(Duration::from_millis(50));
         ended.store(true, Ordering::Release);
-        assert_eq!(look.join().unwrap(), 1);
+        assert_eq!(look.join().unwrap().unwrap(), 1);
     });
     assert!(began.elapsed() < Duration::from_secs(8), "it waited on");
     drop(held);
@@ -196,7 +209,7 @@ fn a_run_that_shares_its_grant_with_services_grows_within_its_own_part() {
     admission.release().unwrap();
     lease.runner_memory = (GIB * 3 / 4).into();
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert_eq!(grow(&events, &lease, 1, 6), 6);
     let record = store.registered_launch(&lease.registration()).unwrap();
     assert_eq!(record.expanded_threads, Some(6));
     assert_eq!(record.expanded_memory, None);
@@ -216,7 +229,7 @@ fn new_threads_of_a_grown_run_are_not_lent_before_it_could_use_them() {
     };
     assert!(idle());
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert_eq!(grow(&events, &lease, 1, 6), 6);
     assert!(!idle());
     let rewrite = |since: Option<u64>| {
         let mut record = store.registered_launch(&lease.registration()).unwrap();
@@ -356,7 +369,7 @@ fn an_unrelated_damaged_entry_withholds_only_the_extra_threads() {
     let _peer = bad_peer(&store, false);
     let events = lease.subscribe(q, 8, || {}).unwrap();
     assert!(store.scan().unwrap().require_complete().is_err());
-    assert_eq!(events.grow(&lease, 1, 8), 1);
+    assert_eq!(grow(&events, &lease, 1, 8), 1);
 }
 
 #[test]
@@ -416,7 +429,7 @@ fn a_supplemental_claim_under_a_grown_parent_never_inherits_parent_accounting() 
     let store = Store::at(temp.path()).unwrap();
     let (lease, q) = running(&store);
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 4), 4);
+    assert_eq!(grow(&events, &lease, 1, 4), 4);
 
     let mut claim_queue = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
     claim_queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));

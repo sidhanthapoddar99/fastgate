@@ -146,43 +146,6 @@ fn reopening_a_parent_also_handles_its_newly_active_rules() {
     assert!(hint.is_empty());
 }
 
-#[test]
-fn only_proven_blanket_exclusions_can_drop_a_parent_revision() {
-    let dir = Path::new("work");
-    let marker = |p: &Path| p == Path::new("work/.keep");
-    for text in [
-        "/work/",
-        "work/*",
-        "/work/**",
-        "work\n!/work/\n/work/*\n!/work/.keep",
-    ] {
-        assert!(rules(text).excludes_new_children(dir, marker), "{text}");
-    }
-    for text in [
-        "/work/*.tmp",
-        "/work/*\n!/work/missing",
-        "/work/*\n!/work/*.in",
-        "/work/*\n!input",
-        "/work/*\n!**/input",
-        "/work/*\n!/work/next/",
-        "/work/*\n!/work/.keep",
-    ] {
-        assert!(!rules(text).excludes_new_children(dir, |_| false), "{text}");
-    }
-    let nested = FastIgnore::parse(
-        [
-            (".fastignore".into(), "/work/*".into()),
-            ("work/.fastignore".into(), "!input".into()),
-        ]
-        .into(),
-    )
-    .unwrap();
-    assert!(!nested.excludes_new_children(dir, marker));
-    let own = rules("/work/*\n!/work/.keep").prefixed(Path::new("app"));
-    assert!(own.excludes_new_children(Path::new("app/work"), |p| p == Path::new("app/work/.keep")));
-    assert!(!own.excludes_new_children(dir, marker));
-}
-
 /// A path is decided at each of its folders. A checkout asks for each of its files, so a folder that
 /// was decided for one file is not decided again for the next one.
 #[test]

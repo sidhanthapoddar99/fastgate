@@ -18,7 +18,6 @@ mod marked;
 mod replace;
 mod single;
 mod support;
-mod together;
 mod wide;
 
 use support::{arm, put, quiet, read, root, set, settle, stamp};
@@ -266,7 +265,7 @@ fn overflow_is_a_gap_and_earlier_results_stand() {
         prune: &|_| false,
         cache: None,
     };
-    walk(&inotify, &watched, (FOLDERS, None), &mut table, &mut gaps);
+    walk(&inotify, &watched, FOLDERS, &mut table, &mut gaps);
     let wd = *table.folders.keys().next().unwrap();
     table.record(wd, ReadFlags::OPEN | ReadFlags::ACCESS, Some(c"a"));
     table.record(-1, ReadFlags::QUEUE_OVERFLOW, None);

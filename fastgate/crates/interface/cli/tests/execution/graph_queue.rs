@@ -1,9 +1,6 @@
 //! Supervised runs and their shared resources.
 
 use crate::common;
-use fastgate_base::test_wait::{HUNG, LOOK};
-use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 #[test]
 fn simultaneous_children_of_a_serial_grant_debit_with_and_without_the_hint() {
@@ -142,37 +139,4 @@ timeout = "45s"
     assert_eq!(read("second-grant"), "second\n");
     assert!(read("refused").contains("FG8004"), "{}", read("refused"));
     assert_ne!(read("outer-grant"), "first\n");
-}
-pub(super) fn await_prepare_log(
-    child: &mut std::process::Child,
-    runs: &Path,
-    step: &str,
-    marker: &str,
-) -> Option<PathBuf> {
-    let cutoff = Instant::now() + HUNG;
-    loop {
-        if let Some(log) = prepare_log_at_barrier(runs, step, marker) {
-            return Some(log);
-        }
-        if child.try_wait().unwrap().is_some() || Instant::now() >= cutoff {
-            return None;
-        }
-        std::thread::sleep(LOOK);
-    }
-}
-
-fn prepare_log_at_barrier(runs: &Path, step: &str, marker: &str) -> Option<PathBuf> {
-    std::fs::read_dir(runs)
-        .ok()?
-        .filter_map(Result::ok)
-        .find_map(|project| {
-            std::fs::read_dir(project.path())
-                .ok()?
-                .filter_map(Result::ok)
-                .find_map(|run| {
-                    let path = run.path().join(format!("step.{step}.log"));
-                    let log = std::fs::read_to_string(&path).ok()?;
-                    log.lines().any(|line| line == marker).then_some(path)
-                })
-        })
 }

@@ -17,10 +17,6 @@ FIXTURES = 20  # That many of a process are named, the costliest first.
 # Plugins that may end a case and start it over.
 AGAIN = ("flaky", "pytest_retry", "pytest-retry", "rerunfailures")
 CONTROLLER = ("pytest_configure_node", "pytest_testnodedown")
-DISCOVERY = frozenset((
-    "python_files", "python_classes", "python_functions", "testpaths", "norecursedirs",
-    "collect_imported_tests", "consider_namespace_packages", "pythonpath", "addopts",
-))
 
 
 class Case:
@@ -38,7 +34,7 @@ class Plugin:
         self.root, self.prefix = real(job["root"]) + os.sep, real(sys.prefix) + os.sep
         self.mine = None if job.get("mine") is None else set(job["mine"])
         self.others = set(job.get("others") or ())
-        self.batch, self.exact_filter = job.get("batch"), job.get("exact_filter")
+        self.exact_filter = job.get("exact_filter")
         self.cases, self.worker = job.get("cases"), job.get("worker")
         self.skip = set(job.get("skip") or ())
         self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
@@ -55,7 +51,7 @@ class Plugin:
         # seconds of the fixtures that it asked for while it ran.
         self.fixtures, self.asked = {}, []
         # Per item: how often its setup began, and its function. A retry by any plugin counts here.
-        self.runs, self.failed_workers = {}, set()
+        self.runs = {}
         version, root = pytest.__version__, real(job["root"])
         self.send("start", v=1, tool="pytest", version=version, root=root)
 
@@ -80,49 +76,9 @@ class Plugin:
         return file not in self.others if self.mine is None else file in self.mine
 
     @pytest.hookimpl(tryfirst=True)
-    def pytest_cmdline_main(self, config):
-        # Loop-on-failure takes over before session setup and reuses the binding.
-        if not self.batch:
-            return
-        if config.getoption("looponfail", False):
-            raise pytest.UsageError("a resource batch cannot repeat a process on failure")
-        # xdist reads this while constructing its controller in pytest_configure.
-        if self.batch[0]:
-            if config.getoption("maxworkerrestart", None) not in (None, "0", 0):
-                raise pytest.UsageError("a resource batch cannot restart a worker")
-            config.option.maxworkerrestart = "0"
-
-    def check_batch(self, config):
-        workers, paths = self.batch
-        option = config.option
-        if (self.controller != bool(workers)
-                or (getattr(option, "numprocesses", None) or 0) != workers
-                or (getattr(option, "tx", None) or []) != ["popen"] * workers
-                or getattr(option, "px", None)
-                or getattr(option, "maxprocesses", None) is not None):
-            raise pytest.UsageError("the local worker count must match the resource batch")
-        if not workers:
-            return
-        # Inspect pytest's parsed options, including the project's and environment's addopts.
-        # Keep the runner's cache directory and ordinary reporting options.
-        if not all(self.plugins.hasplugin(key) for key in ("python", "unittest", "doctest")):
-            raise pytest.UsageError("a resource batch requires the built-in pytest collectors")
-        overrides = (value.partition("=")[0].strip() for value in option.override_ini)
-        if (option.pyargs or option.noconftest or option.confcutdir or option.inifilename or option.rootdir
-                or not DISCOVERY.isdisjoint(overrides)):
-            raise pytest.UsageError("a resource batch requires the project's discovery and binding hooks")
-        if (option.keyword or option.markexpr or option.deselect or option.collectonly
-                or getattr(option, "lf", False) or getattr(option, "stepwise", False)
-                or option.ignore or option.ignore_glob or any("::" in path for path in config.args)
-                or option.file_or_dir != paths):
-            raise pytest.UsageError("a resource batch requires the full test selection")
-
-    @pytest.hookimpl(tryfirst=True)
     def pytest_sessionstart(self, session):
         self.plugins, self.base = session.config.pluginmanager, str(session.config.rootpath)
         self.controller = self.plugins.hasplugin("dsession")
-        if self.batch:
-            self.check_batch(session.config)
         limit = session.config.getoption("maxfail", 0)
         if limit and not self.controller:
             # A failure may only miss a file of another process, so fastgate counts them, over all.
@@ -237,19 +193,6 @@ class Plugin:
             self.end_file(file, True)
 
     @pytest.hookimpl(optionalhook=True)
-    def pytest_testnodedown(self, node, error):
-        # A worker may die after its last green case. With no pending item,
-        # xdist has no test to fail and can still exit successfully.
-        if not self.batch:
-            return
-        status = getattr(node, "workeroutput", {}).get("exitstatus")
-        explained = status == pytest.ExitCode.TESTS_FAILED and node in self.failed_workers
-        if error is not None or (status != pytest.ExitCode.OK and not explained):
-            self.send("fault", message="resource worker %s did not finish cleanly (exit %s)" % (
-                node.gateway.id, status,
-            ))
-
-    @pytest.hookimpl(optionalhook=True)
     def pytest_xdist_node_collection_finished(self, ids):
         if not self.collected:
             for nodeid in ids:
@@ -344,8 +287,6 @@ class Plugin:
             faulthandler.dump_traceback_later(self.cap, exit=True, file=self.stderr)
 
     def pytest_runtest_logreport(self, report):
-        if self.batch and self.controller and report.failed:
-            self.failed_workers.add(getattr(report, "node", None))
         if report.nodeid not in self.open:
             self.pytest_runtest_logstart(report.nodeid)
         case = self.open[report.nodeid]

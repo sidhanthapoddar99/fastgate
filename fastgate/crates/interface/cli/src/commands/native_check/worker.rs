@@ -1,5 +1,6 @@
 //! Run the selected checks inside the queue's owned process tree.
 
+mod ask;
 mod check;
 mod open;
 mod recipes;
@@ -22,7 +23,6 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Interrupt, Role, StartWait, retirement_code};
 use fastgate_queue::{Ended, Finished, Queue};
 use fastgate_schedule::{Cap, Class, Request, Wait};
-use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 pub(super) use report::publish;
@@ -119,24 +119,7 @@ pub(super) fn run(
                 }
             }
             let jobs = pick.jobs(loaded);
-            let has_clippy = jobs.iter().any(|job| job.unit.tool == Tool::Clippy);
-            let planned = if has_clippy {
-                Kind::Typecheck
-            } else {
-                pick.kind
-            };
-            let initial = planned.initial_memory();
-            let estimate = if queue.child_memory_budget().is_none() {
-                queue.fixture_memory("FG_TEST_NATIVE_MEMORY_MIB", initial)
-            } else {
-                initial
-            };
-            let memory = queue.cold_memory_for_run(estimate)?;
-            let units = || jobs.iter().map(|job| job.unit);
-            let threads_max = queue.child_thread_share().map_or_else(
-                || standalone_threads_max(units()),
-                |share| nested_threads_max(units(), share),
-            );
+            let units: Vec<_> = jobs.iter().map(|job| job.unit).collect();
             let mut request = Request {
                 run: run.clone(),
                 project: project.as_str().to_owned(),
@@ -148,8 +131,9 @@ pub(super) fn run(
                 pace: None,
                 builds: None,
                 checkout_cap: Cap::default(),
-                ask: fastgate_schedule::Ask::resources(threads_max, memory),
+                ask: ask::first(&queue, &units)?,
             };
+            ask::grows(&queue, &mut request, &units)?;
             let wait = jobs
                 .iter()
                 .map(|job| job.limit)
@@ -219,32 +203,6 @@ fn look(
         Looked::Done(_) => Err(BTreeSet::new()),
         Looked::Left(sampled) => Err(sampled),
     })
-}
-
-fn standalone_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>) -> u32 {
-    if units.into_iter().all(|unit| unit.tool == Tool::Mypy) {
-        1
-    } else {
-        u32::MAX
-    }
-}
-
-fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, share: u32) -> u32 {
-    let mut lanes = 0_u32;
-    for unit in units {
-        let width = match unit.tool {
-            // A child's grant stays held through retirement. Leave room for peers even
-            // when the first typechecker reaches admission before they do.
-            Tool::Tsc | Tool::BunCheck | Tool::Ty => share.clamp(1, 4),
-            Tool::Mypy => 1,
-            // These tools can use additional threads for file work.
-            Tool::Oxlint | Tool::Oxfmt | Tool::Ruff | Tool::Clippy | Tool::Rustfmt => {
-                return u32::MAX;
-            }
-        };
-        lanes = lanes.max(width);
-    }
-    lanes.max(1)
 }
 
 struct Resources {
@@ -488,7 +446,7 @@ fn report_fault(error: impl std::fmt::Display) -> Failure {
 mod relay_tests;
 
 #[cfg(test)]
-mod width_tests {
+mod exit_tests {
     use super::*;
 
     #[test]
@@ -496,50 +454,5 @@ mod width_tests {
         let killed = Ended::Retired("memory budget exceeded: 3 GiB over 1 GiB".into());
         let failure = worker_exit(Kind::Lint, &killed, 0).expect_err("no verdict");
         assert_eq!(failure.0[0].code.id, code::MEMORY_BUDGET_KILLED.id);
-    }
-
-    fn unit(tool: Tool, root: &str) -> Unit {
-        Unit {
-            name: tool.name().into(),
-            tool,
-            root: root.into(),
-            paths: Vec::new(),
-            launcher: Vec::new(),
-            executable: None,
-            version: String::new(),
-            project_file: None,
-            args: Vec::new(),
-            clippy: Default::default(),
-            incremental: false,
-        }
-    }
-
-    #[test]
-    fn nested_typescript_units_use_up_to_four_checkers_from_the_peer_share() {
-        let typescript = unit(Tool::Tsc, "web");
-        let another = unit(Tool::Tsc, "services");
-        let python = unit(Tool::Mypy, "python");
-        for (share, checkers) in [(1, 1), (2, 2), (3, 3), (4, 4), (8, 4)] {
-            assert_eq!(nested_threads_max([&typescript], share), checkers);
-            assert_eq!(
-                nested_threads_max([&typescript, &another, &python], share),
-                checkers
-            );
-        }
-    }
-
-    #[test]
-    fn parallel_native_tools_can_use_the_available_parent_share() {
-        for tool in [Tool::Oxlint, Tool::Oxfmt, Tool::Ruff, Tool::Rustfmt] {
-            assert_eq!(nested_threads_max([&unit(tool, "")], 1), u32::MAX);
-        }
-    }
-
-    #[test]
-    fn standalone_serial_checks_ask_for_one_thread() {
-        let mypy = unit(Tool::Mypy, "");
-        let fmt = unit(Tool::Rustfmt, "");
-        assert_eq!(standalone_threads_max([&mypy, &mypy]), 1);
-        assert_eq!(standalone_threads_max([&mypy, &fmt]), u32::MAX);
     }
 }

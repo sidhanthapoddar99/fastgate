@@ -11,7 +11,6 @@ use fastgate_exec::capabilities::Measure;
 use fastgate_exec::isolation::fake::{Driver, Profile, SELECT_ENV};
 use fastgate_exec::producer::FAKE_PEAK;
 use fastgate_workspace::config::{Find, LoadOptions};
-use std::sync::Mutex;
 
 /// Marks a child process of this test binary that runs one scenario.
 const CHILD_ENV: &str = "FG_TEST_RUN_SCENARIO";
@@ -78,13 +77,6 @@ impl Share for Alone {
     fn staging_logs(&self) -> std::io::Result<Option<PathBuf>> {
         Ok(None)
     }
-}
-
-/// What the run of this process marked and told, in its order.
-static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-fn say(what: String) {
-    SAID.lock().expect("no test panics here").push(what);
 }
 
 /// Runs `targets` of the project `config` describes under `driver`'s fake, with the guard the
@@ -158,19 +150,14 @@ fn run_with(
         guard,
         fail_fast: false,
         close_on_failure: None,
-        mark: &|names, mark| say(format!("{mark:?} {names:?}")),
+        mark: &|_, _| {},
         queue_job: false,
-        prepared: None,
         shares_passes: false,
+        slots: None,
         hears: &|_| {},
         recipes: None,
     };
-    let mut told = |event: Event<'_>| {
-        if let Event::Step(name, Some(passed)) = event {
-            say(format!("{name} {passed}"));
-        }
-    };
-    let report = run(&req, &mut told, None).expect("the run reports");
+    let report = run(&req, &mut |_| {}, None).expect("the run reports");
     (report, runs)
 }
 
@@ -203,21 +190,6 @@ fn one_target_passes_and_reports_what_its_platform_measures() {
     let measured = driver.declared().peak.0 != Measure::Absent;
     assert_eq!(target.peak_bytes, measured.then_some(FAKE_PEAK));
     assert!(!owned::launches_blocked());
-}
-
-/// Whoever is told of the failure may look for a pass at once.
-#[test]
-fn a_failed_step_ends_the_older_passes_before_anyone_is_told() {
-    let name = "session::fake_tests::a_failed_step_ends_the_older_passes_before_anyone_is_told";
-    let Some(driver) = selected() else {
-        return each(name, &PROFILES);
-    };
-    let step = "needs = ['s']\n[step.s]\ncommand = ['/bin/sh', '-c', 'exit 1']\n";
-    let config = format!("{}{step}", one_target("true"));
-    run_project(&driver, &config, &["one"]);
-    let said = SAID.lock().expect("no test panics here");
-    let red = "Red { since: None } [\"one\"]";
-    assert_eq!(said[..2], [red, "s false"], "{said:?}");
 }
 
 #[test]
@@ -393,9 +365,9 @@ impl crate::language::Language for Adds {
     }
 }
 
-/// Each child prints the secrets of the process, of a step, of its own and another target and of
-/// an argument, and those that only its own launch was given. The parts are named as two of the
-/// secrets, because the log of their parent holds their names.
+/// Each child prints the secrets of the process, of its own and another target and of an argument,
+/// and those that only its own launch was given. The parts are named as two of the secrets, because
+/// the log of their parent holds their names.
 #[test]
 fn every_log_hides_the_secrets_of_the_run_and_those_added_to_its_own_launch() {
     let name = "session::fake_tests::every_log_hides_the_secrets_of_the_run_and_those_added_to_its_own_launch";
@@ -403,18 +375,14 @@ fn every_log_hides_the_secrets_of_the_run_and_those_added_to_its_own_launch() {
         return each(name, &["fake:linux-systemd"]);
     };
     let root = tempfile::tempdir().expect("a project");
-    let of_run = ["process", "step", "target", "other", "url"];
+    let of_run = ["process", "target", "other", "url"];
     let known = of_run.map(|by| format!("{by}: sealed-by-{by}\n")).concat();
     for (file, text) in [("known", known.as_str()), ("a.spec", "")] {
         std::fs::write(root.path().join(file), text).expect("a file");
     }
     let config = r#"
-        [step.make]
-        command = ['/bin/sh', '-c', 'SHOW']
-        env = { STEP_TOKEN = 'sealed-by-step' }
         [target.one]
         boundary = 'suite'
-        needs = ['make']
         runner = 'command'
         command = ['/bin/sh', '-c', 'SHOW']
         env = { ONE_TOKEN = 'sealed-by-target' }
@@ -470,7 +438,6 @@ fn every_log_hides_the_secrets_of_the_run_and_those_added_to_its_own_launch() {
             assert!(text.contains(&line), "{line} is not in {name}: {text}");
         }
     };
-    hidden("step.make.log", &["lease"]);
     hidden("files.log", &["lease", "limit"]);
     hidden("one.log", &["lease", "limit", "prepare"]);
     for part in ["sealed-by-process", "sealed-by-target"] {

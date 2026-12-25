@@ -191,10 +191,6 @@ impl Session {
         })
     }
 
-    pub fn resource_folder(&self, run: &Scratch) -> io::Result<tempfile::TempDir> {
-        run.resource(&self.scratch)
-    }
-
     /// The session's private folder, when it is in memory.
     pub fn memory(&self) -> Option<&Path> {
         self.scratch.memory()
