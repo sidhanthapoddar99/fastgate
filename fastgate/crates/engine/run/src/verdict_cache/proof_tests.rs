@@ -132,6 +132,8 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
         cwd: None,
         wrap: Vec::new(),
         env: std::collections::BTreeMap::new(),
+        pass_env: Vec::new(),
+        strip_session_env: Vec::new(),
         budget: None,
         needs: Vec::new(),
         timeout: DEFAULT_TIMEOUT,

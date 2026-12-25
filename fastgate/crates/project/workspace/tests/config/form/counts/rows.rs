@@ -153,6 +153,7 @@ fn boundaries() -> Vec<Row> {
         ("Boundary", "rust", "reuse", json!("whole"), NEVER),
         ("Boundary", "rust", "target-dir", json!("built"), COUNTS),
         ("Kept", "rust", "keep", json!(["HOME"]), COUNTS),
+        ("Kept", "rust", "remove", json!(["TERM"]), COUNTS),
     ]
 }
 

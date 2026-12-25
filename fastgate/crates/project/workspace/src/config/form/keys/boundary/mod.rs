@@ -69,7 +69,7 @@ pub struct Boundary {
     pub parallel: Option<Sourced<bool>>,
     /// Which earlier passes count: `true`, `whole` or `false`. Normal: `checks.reuse`.
     pub reuse: Option<Sourced<Reuse>>,
-    /// Variables of the shell that its tests and `custom` see, besides those of `checks`.
+    /// Variables of the shell that its tests and `custom` keep or remove, besides those of `checks`.
     #[serde(default)]
     pub variables: Kept,
     /// Cargo's build folder for its tests. Only for Rust. Normal: the language's file.
@@ -105,14 +105,25 @@ impl Boundary {
     }
 }
 
-/// Which variables of the shell a boundary adds.
+/// Which variables of the shell a boundary keeps or removes for its tests and `custom`.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Kept {
     /// Names that are handed on. Their values count for the pass. Normal: none.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::config::session_environment::pass_env_schema")
+    )]
     pub keep: Texts,
+    /// Names taken away before its tests and `custom` start. Normal: none.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::config::session_environment::schema")
+    )]
+    pub remove: Texts,
 }
 
 /// One path, or a list of paths.

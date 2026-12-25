@@ -119,6 +119,18 @@ impl Config {
         self.model.run_as(target)
     }
 
+    /// Every inherited shell variable that either the project or any target keeps, so the initial
+    /// process restart preserves it for the boundaries that want it.
+    pub fn all_pass_env(&self) -> Vec<String> {
+        let mut names = self.pass_env.clone();
+        for name in self.runs.values().flat_map(|run| &run.pass_env) {
+            if !names.iter().any(|known| known == name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
     /// Refuse any step input or output whose path started leading to a different location.
     pub fn verify_step_paths(&self, root: &Path, step: &Step) -> fastgate_diag::Result<()> {
         if step.inputs.is_empty() && step.outputs.is_empty() {
@@ -251,7 +263,13 @@ pub fn resolve(
             );
         } else {
             let budget = resolver.target_budget(target.value.runner, &mut faults);
-            if let Some(mut run) = run_of(target, budget, &paths, &mut faults) {
+            if let Some(mut run) = run_of(
+                target,
+                budget,
+                (&pass_env, &strip_session_env),
+                &paths,
+                &mut faults,
+            ) {
                 apply_joined_run(
                     name,
                     &resolver,

@@ -59,7 +59,7 @@ impl In<'_> {
 
     pub(super) fn environment(&self, req: &Request<'_>) -> BTreeMap<String, String> {
         let staging = req.scratch.staging();
-        let mut env = super::environment::run(req.root, &staging, &self.run.env, self.share);
+        let mut env = super::environment::run(req.root, &staging, self.run, self.share);
         // Targets that run one after another each get the whole lease, whatever they can use of it.
         if self.run.kind.one_thread() {
             let leased = |name: &str| self.share.lease_env().iter().any(|(held, _)| held == name);
@@ -88,14 +88,16 @@ impl In<'_> {
                 RunKind::PerFile(_) => self.run.cwd.as_deref().unwrap_or(req.root),
                 _ => req.root,
             };
-            env = super::environment::strict(req.config, req.languages, root, &self.run.env, env)?;
+            let vars = (&self.run.pass_env[..], &self.run.strip_session_env[..]);
+            env = super::environment::strict(req.languages, root, &self.run.env, vars, env)?;
         }
         if replay == ToolReplay::Off
             && let Some(command) = super::go_flags::Command::target(req.root, self.run)
         {
+            let vars = (&self.run.pass_env[..], &self.run.strip_session_env[..]);
             req.languages
                 .go_flags
-                .guard(command, &mut env, req.config.strict_env)?;
+                .guard(command, &mut env, vars, req.config.strict_env)?;
         }
         Ok(env)
     }
@@ -581,7 +583,7 @@ fn launcher(
         launcher,
         (req.config, req.languages),
         t.share,
-        (&t.run.env, t.run.timeout),
+        t.run,
     )?
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
     .with_lease_slice(t.share.unit())

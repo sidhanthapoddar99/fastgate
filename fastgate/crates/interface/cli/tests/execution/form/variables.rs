@@ -50,3 +50,73 @@ fn a_service_beats_what_stands_above_the_check_and_the_check_beats_the_service()
         }
     }
 }
+
+#[test]
+fn boundary_variables_keep_holds_only_for_that_boundary() {
+    use crate::common::target;
+    for mode in ["inherit", "strict"] {
+        let var = if mode == "inherit" {
+            "SSH_AUTH_SOCK"
+        } else {
+            "MY_DEPLOY_TOKEN"
+        };
+        let main = format!("checks:\n  variables: {{ mode: {mode} }}\n");
+        let deploy = format!(
+            "paths: [deploy/**]\nvariables: {{ keep: [{var}] }}\ncustom:\n  t:\n    type: test\n    run: [sh, -c, 'echo \"deploy=${var}\" >> NOTES/log']\n    reads: []\n"
+        );
+        let other = format!(
+            "paths: [other/**]\ncustom:\n  t:\n    type: test\n    run: [sh, -c, 'echo \"other=${var}\" >> NOTES/log']\n    reads: []\n"
+        );
+        let mut project = Project::new(&[
+            (".fastgate/fastgate.yaml", &main),
+            (".fastgate/boundaries/deploy.yaml", &deploy),
+            (".fastgate/boundaries/other.yaml", &other),
+            ("deploy/a.txt", "1\n"),
+            ("other/a.txt", "1\n"),
+        ]);
+        project.env = vec![(var, "v1")];
+        let (doc, exit) = project.ask(&["run", "--all"]);
+        assert_eq!(exit, 0, "{mode}: {doc:#}");
+        let mut noted = project.noted();
+        noted.sort();
+        assert_eq!(noted, [format!("deploy=v1"), "other=".to_owned()], "{mode}");
+
+        project.env = vec![(var, "v2")];
+        let (doc, exit) = project.ask(&["run", "--all"]);
+        assert_eq!(exit, 0, "{mode}: {doc:#}");
+        assert_eq!(target(&doc, "deploy.t")["cache"]["state"], "fresh", "{mode}: {doc:#}");
+        assert_eq!(target(&doc, "other.t")["cache"]["state"], "reused", "{mode}: {doc:#}");
+        assert_eq!(project.noted(), [format!("deploy=v2")], "{mode}");
+    }
+}
+
+#[test]
+fn boundary_variables_remove_holds_only_for_that_boundary() {
+    use crate::common::target;
+    let mut project = Project::new(&[
+        (".fastgate/fastgate.yaml", "{}\n"),
+        (
+            ".fastgate/boundaries/clean.yaml",
+            "paths: [clean/**]\nvariables: { remove: [MY_NOISE] }\ncustom:\n  t:\n    type: test\n    run: [sh, -c, 'echo \"clean=$MY_NOISE\" >> NOTES/log']\n    reads: []\n",
+        ),
+        (
+            ".fastgate/boundaries/noisy.yaml",
+            "paths: [noisy/**]\ncustom:\n  t:\n    type: test\n    run: [sh, -c, 'echo \"noisy=$MY_NOISE\" >> NOTES/log']\n    reads: []\n",
+        ),
+        ("clean/a.txt", "1\n"),
+        ("noisy/a.txt", "1\n"),
+    ]);
+    project.env = vec![("MY_NOISE", "v1")];
+    let (doc, exit) = project.ask(&["run", "--all"]);
+    assert_eq!(exit, 0, "{doc:#}");
+    let mut noted = project.noted();
+    noted.sort();
+    assert_eq!(noted, ["clean=", "noisy=v1"]);
+
+    project.env = vec![("MY_NOISE", "v2")];
+    let (doc, exit) = project.ask(&["run", "--all"]);
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(target(&doc, "clean.t")["cache"]["state"], "reused", "{doc:#}");
+    assert_eq!(target(&doc, "noisy.t")["cache"]["state"], "fresh", "{doc:#}");
+    assert_eq!(project.noted(), ["noisy=v2"]);
+}

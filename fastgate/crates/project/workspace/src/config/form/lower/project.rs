@@ -18,7 +18,7 @@ pub(crate) fn lower(model: &mut Model<'_>, merged: &Node) {
     out.set(&["general", "min-version"], project.min_version.as_ref());
     out.set(&["general", "id"], project.id.as_ref());
     checks(out, &project.checks);
-    out.list(&["cache", "pass-env"], &kept_names(form));
+    out.list(&["cache", "pass-env"], &project.checks.variables.keep);
     for warning in &project.quiet {
         out.word(&["warnings", &word(warning.value)], &place(warning), false);
     }
@@ -59,8 +59,9 @@ fn whole(out: &mut Out, merged: &Node, from: &[&str], to: &[&str]) {
     }
 }
 
-/// The variables that are handed on. One that a boundary asks for reaches every check, and its value
-/// counts for the pass of each of them, so no check can rest on a value that it does not name.
+/// Every variable that the project or any boundary asks to keep, so the initial process restart
+/// leaves it in place for the boundaries that want it. Each boundary's own names still reach only
+/// its tests and `custom`.
 pub(crate) fn kept_names(form: &Form) -> Texts {
     let boundaries = form.boundaries.values();
     let more = boundaries.flat_map(|at| &at.value.variables.keep);

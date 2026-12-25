@@ -62,7 +62,51 @@ impl<'a> Lane<'a> {
         {
             model.fault(platform, "only Rust has a `platform`");
         }
+        check_variables(model, &boundary.variables);
         model.out.node(&["boundary", self.name], out.node);
+    }
+}
+
+/// Validates `variables.keep` and `variables.remove` once per boundary, also when the boundary has
+/// no tests or `custom`.
+fn check_variables(
+    model: &mut Model<'_>,
+    variables: &crate::config::form::keys::boundary::Kept,
+) {
+    use crate::config::session_environment::{can_pass, can_strip, is_name};
+    for name in &variables.keep {
+        if !can_pass(&name.value) {
+            let why = if is_name(&name.value) {
+                "this name cannot be listed in `variables.keep` because the shell, systemd or \
+                 fastgate sets or omits it per start, so the pass key does not hold it"
+            } else {
+                "use one exact shell environment name per entry"
+            };
+            model.fault(name, why);
+        }
+        if let Some(strip) = variables
+            .remove
+            .iter()
+            .find(|strip| strip.value == name.value)
+        {
+            model.fault(
+                name,
+                format!(
+                    "`{}` cannot appear in both `variables.keep` and `variables.remove` (also set in {})",
+                    name.value, strip.source
+                ),
+            );
+        }
+    }
+    for name in &variables.remove {
+        if !can_strip(&name.value) {
+            let why = if is_name(&name.value) {
+                "this name is reserved for tool lookup, the runtime, Git or fastgate itself"
+            } else {
+                "use one exact shell environment name per entry"
+            };
+            model.fault(name, why);
+        }
     }
 }
 

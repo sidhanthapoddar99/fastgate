@@ -34,8 +34,9 @@ impl Reader<'_> {
         &self,
         (wrap, cwd): (&[String], &Path),
         launch: &Launch,
+        pass_env: &[String],
     ) -> Result<Arc<Inside>, Unkeyable> {
-        let steady = |name: &str| self.steady(name);
+        let steady = |name: &str| self.steady(pass_env, name);
         let under = Under {
             wrap,
             says: Says::Itself,
@@ -46,9 +47,9 @@ impl Reader<'_> {
         self.answers.inside(&under).map_err(Unkeyable::new)
     }
 
-    /// Whether the project's language or its settings name the variable, so its value stays.
-    pub(super) fn steady(&self, name: &str) -> bool {
+    /// Whether the project's language or the target's settings name the variable, so its value stays.
+    pub(super) fn steady(&self, pass_env: &[String], name: &str) -> bool {
         self.languages.inherited_env().any(|own| own == name)
-            || self.loaded.config.pass_env.iter().any(|own| own == name)
+            || pass_env.iter().any(|own| own == name)
     }
 }

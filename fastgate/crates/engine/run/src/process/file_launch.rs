@@ -340,7 +340,7 @@ fn a_lookup_reads_fastgates_own_variable_only_where_a_child_inherits_it() {
         let log = dir.path().join(format!("{isolated}-{}.log", removed.len()));
         let file = std::fs::File::create(&log).expect("a log");
         Launcher::with_log(dir.path(), &[], &env, log, TextLog::new(file), None)
-            .with_removed_env(removed.to_vec())
+            .with_removed_env(removed.iter().map(|&name| name.to_owned()).collect())
             .with_isolated_environment(isolated)
     };
     for (launcher, inherited) in [
