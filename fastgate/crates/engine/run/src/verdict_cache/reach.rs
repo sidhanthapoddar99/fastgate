@@ -13,6 +13,7 @@ pub(super) use follow::ends_as_script;
 mod javascript;
 mod judge;
 mod proof;
+mod python;
 pub use proof::check_data_names;
 mod shell;
 

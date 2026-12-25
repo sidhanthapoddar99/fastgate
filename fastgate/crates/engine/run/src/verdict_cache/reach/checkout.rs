@@ -16,6 +16,8 @@ pub(in crate::verdict_cache) trait Checkout: Send + Sync {
     fn lists(&self, path: &Path) -> bool;
     fn executable(&self, path: &Path) -> bool;
     fn holds_folder(&self, path: &Path) -> bool;
+    /// The whole path of each file that Git lists in the folder at `path`.
+    fn under(&self, path: &Path) -> Vec<PathBuf>;
     /// The digest of a file's content, or `None` when nobody may read it.
     fn digest(&self, path: &Path) -> Option<[u8; 32]>;
     /// Whether this look left the file out, so that only a wider one can read it.
@@ -41,6 +43,10 @@ impl Checkout for Files {
 
     fn holds_folder(&self, path: &Path) -> bool {
         self.holds_folder(path)
+    }
+
+    fn under(&self, path: &Path) -> Vec<PathBuf> {
+        self.under(&self.root().join(path))
     }
 
     fn digest(&self, path: &Path) -> Option<[u8; 32]> {
@@ -82,6 +88,16 @@ impl Names {
     fn holds(&self, path: &str) -> bool {
         self.all.binary_search_by(|name| (**name).cmp(path)).is_ok()
     }
+
+    fn below(&self, folder: &Path) -> &[String] {
+        let Some(folder) = fastgate_base::path::slashes(folder) else {
+            return &[];
+        };
+        let folder = format!("{folder}/");
+        let from = self.all.partition_point(|name| *name < folder);
+        let count = self.all[from..].partition_point(|name| name.starts_with(&folder));
+        &self.all[from..from + count]
+    }
 }
 
 /// A look that others hold too.
@@ -100,6 +116,10 @@ impl Checkout for Arc<Files> {
 
     fn holds_folder(&self, path: &Path) -> bool {
         Checkout::holds_folder(&**self, path)
+    }
+
+    fn under(&self, path: &Path) -> Vec<PathBuf> {
+        Checkout::under(&**self, path)
     }
 
     fn digest(&self, path: &Path) -> Option<[u8; 32]> {
@@ -131,14 +151,12 @@ impl Checkout for Names {
     }
 
     fn holds_folder(&self, path: &Path) -> bool {
-        let Some(folder) = fastgate_base::path::slashes(path) else {
-            return false;
-        };
-        let folder = format!("{folder}/");
-        let at = self.all.partition_point(|name| *name < folder);
-        self.all
-            .get(at)
-            .is_some_and(|name| name.starts_with(&folder))
+        !self.below(path).is_empty()
+    }
+
+    fn under(&self, path: &Path) -> Vec<PathBuf> {
+        let names = self.below(path).iter();
+        names.map(|name| self.root.join(name)).collect()
     }
 
     fn digest(&self, path: &Path) -> Option<[u8; 32]> {

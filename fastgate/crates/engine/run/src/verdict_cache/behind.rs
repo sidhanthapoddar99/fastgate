@@ -8,6 +8,7 @@ use super::named;
 use super::reach::{Reach, ends_as_script};
 use super::self_selecting::base;
 use super::snapshot::until;
+use super::words::Named;
 use crate::resource_command::{environment, evidence_words};
 use fastgate_cache::declared::{Hints, Listing, Place};
 use fastgate_cache::files::Files;
@@ -126,38 +127,50 @@ pub(super) fn inspected(run: &Run, beside: &[Vec<String>]) -> bool {
     !compiles || !beside.is_empty() || !run.wrap.is_empty()
 }
 
-/// Each check that must run again because one of `changed`, whole paths, is a file that its
-/// commands lead to, with that path. The key counts the same files.
+/// Each check that must run again because one of `changed`, whole paths, is a file that its words
+/// name or that its commands lead to, with that path. The key counts the same files.
 pub fn moved(loaded: &Loaded, look: &Look, changed: &[PathBuf]) -> BTreeMap<String, PathBuf> {
     let base = environment();
-    let gone: Vec<&PathBuf> = changed.iter().filter(|path| gone(path)).collect();
     let runs = loaded.config.runs.iter();
     let led = runs.filter_map(|(name, run)| {
-        let steps = super::around::steps(&loaded.config, &[], run);
-        let beside = beside(loaded, run, &steps);
-        if !inspected(run, &beside) {
-            return None;
-        }
-        let mut env = base.clone();
-        env.extend(run.env.clone());
-        let cwd = run.cwd.clone().unwrap_or_else(|| loaded.root.clone());
-        let beside = beside.into_iter().map(|words| (loaded.root.clone(), words));
-        let commands = beside.chain([(cwd, own_words(run))]);
-        let mut reach = look.follow(commands.filter(|(_, words)| !words.is_empty()), &env);
-        let data = std::mem::take(&mut reach.data_files);
-        let data: BTreeSet<PathBuf> = data.iter().map(|path| look.whole(path)).collect();
-        let words = std::mem::take(&mut reach.words);
-        let behind = Behind::of(reach, |path| look.whole(path));
-        let hidden = !behind.computed.is_empty();
-        let counts = |path: &&PathBuf| {
-            hidden
-                || behind.scripts.contains(*path)
-                || data.contains(*path)
-                || gone.contains(path) && named(&words, path)
-        };
-        Some((name.clone(), changed.iter().find(counts)?.clone()))
+        let words = Named::of(look.checkout.root(), loaded, (name, run));
+        let mut named = changed.iter();
+        let path = named.find(|path| words.holds(&look.below_top(path)));
+        let path = path.or_else(|| led_to(loaded, look, (run, &base), changed));
+        Some((name.clone(), path?.clone()))
     });
     led.collect()
+}
+
+/// The first of `changed` that is a script behind the commands of `run`, or data that one names.
+fn led_to<'c>(
+    loaded: &Loaded,
+    look: &Look,
+    (run, base): (&Run, &BTreeMap<String, String>),
+    changed: &'c [PathBuf],
+) -> Option<&'c PathBuf> {
+    let steps = super::around::steps(&loaded.config, &[], run);
+    let beside = beside(loaded, run, &steps);
+    if !inspected(run, &beside) {
+        return None;
+    }
+    let mut env = base.clone();
+    env.extend(run.env.clone());
+    let cwd = run.cwd.clone().unwrap_or_else(|| loaded.root.clone());
+    let beside = beside.into_iter().map(|words| (loaded.root.clone(), words));
+    let commands = beside.chain([(cwd, own_words(run))]);
+    let mut reach = look.follow(commands.filter(|(_, words)| !words.is_empty()), &env);
+    let data = std::mem::take(&mut reach.data_files);
+    let data: BTreeSet<PathBuf> = data.iter().map(|path| look.whole(path)).collect();
+    let words = std::mem::take(&mut reach.words);
+    let behind = Behind::of(reach, |path| look.whole(path));
+    let hidden = !behind.computed.is_empty();
+    changed.iter().find(|path| {
+        hidden
+            || behind.scripts.contains(*path)
+            || data.contains(*path)
+            || gone(path) && named(&words, path)
+    })
 }
 
 fn gone(path: &Path) -> bool {

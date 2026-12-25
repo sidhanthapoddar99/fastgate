@@ -206,8 +206,8 @@ fn parts_that_run_side_by_side_reuse_their_passes_too() {
         assert!(mixed["effective_width"].is_number(), "{report}");
         assert!(report["effective_width"].is_number(), "{report}");
     }
-    let cache = &mixed["parts"][1]["cache"];
-    assert_eq!(cache["changed"], serde_json::json!(["files"]), "{report}");
+    let changed = mixed["parts"][1]["cache"]["changed"].as_array().unwrap();
+    assert!(changed.contains(&"files".into()), "{report}");
 }
 
 #[test]

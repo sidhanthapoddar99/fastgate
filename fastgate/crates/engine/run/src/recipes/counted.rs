@@ -2,11 +2,11 @@
 //! every check behind the block, by the same rule.
 
 use super::Blocks;
-use super::code::{Code, Moment, Names};
+use super::code::{Code, Moment, Names, may_be_code};
 use super::files::{self, Caches};
 use super::record::Record;
-use crate::verdict_cache::resource_calls;
-use fastgate_base::path::project_path;
+use crate::verdict_cache::{each_word, named_paths};
+use fastgate_base::path::{project_path, slashes};
 use fastgate_cache::input::{InputKind, recheck_input};
 use fastgate_workspace::config::{Block, Filled};
 use fastgate_workspace::select::Pattern;
@@ -107,25 +107,30 @@ impl Blocks<'_> {
         };
         let filled = self.filled(block)?;
         let said = self.said(block, &filled);
-        if let Some(path) = first(&|path| said.holds(path)) {
-            return Ok(Some(path));
-        }
-        // Without a language only the scripts are left, and nothing has to be asked.
-        let code = match block.language {
-            None => self.scripts_behind((block, &filled), moment)?,
-            Some(_) => self.found((block, &filled), record, moment)?.1,
-        };
         let before = record.iter().flat_map(|record| &record.inputs);
         let before: BTreeSet<&Path> = before.map(|stamp| stamp.key().0).collect();
         // What is gone is in no list of today, so the names in the config say it.
         let named = chosen(&block.selectors());
-        let gone = |path: &str| named.as_ref().is_some_and(|named| named.holds(path));
-        Ok(first(&|path| {
-            let whole = self.root.join(path);
-            code.files.contains(&whole)
-                || before.contains(Path::new(path))
-                || !whole.exists() && gone(path)
-        }))
+        let gone = |path: &str| {
+            let named = named.as_ref().is_some_and(|named| named.holds(path));
+            named && !self.root.join(path).exists()
+        };
+        let known = |path: &str| said.holds(path) || before.contains(Path::new(path)) || gone(path);
+        if let Some(path) = first(&known) {
+            return Ok(Some(path));
+        }
+        let scripts = self.scripts_behind((block, &filled), moment)?;
+        let in_code = |code: &Code| first(&|path| code.files.contains(&self.root.join(path)));
+        let path = in_code(&scripts);
+        if path.is_some() || !changed.iter().any(|path| may_be_code(block, path)) {
+            return Ok(path);
+        }
+        let names = moment.names(self.root)?;
+        let standing = record.and_then(|record| self.standing(block, record, names));
+        match standing {
+            Some(code) => Ok(in_code(code)),
+            None => Ok(in_code(&self.of_language((block, &filled), names)?)),
+        }
     }
 
     /// A file that Git ignores and `reads` name in full. No list of changes holds it.
@@ -162,17 +167,15 @@ impl Blocks<'_> {
         named
     }
 
-    /// The files and folders of the project that the commands name, but never the whole project.
+    /// The files and folders of the project that the commands and the variables name, whether or not
+    /// they are there, but never the whole project.
     fn named_by(&self, block: &Block, filled: &Filled) -> BTreeSet<String> {
+        let texts = filled.run.iter().flatten().chain(filled.env.values());
         let mut found = BTreeSet::new();
-        for words in &filled.run {
-            let calls = resource_calls(words).into_iter().flatten();
-            for word in words.iter().cloned().chain(calls) {
-                let value = word.split_once('=').map(|(_, value)| value.to_owned());
-                for word in value.into_iter().chain([word]) {
-                    found.extend(self.named(block, &word));
-                }
-            }
+        let folder = self.root.join(&block.root);
+        for word in texts.flat_map(|text| each_word(text)) {
+            let paths = named_paths(self.root, &folder, word);
+            found.extend(paths.iter().filter_map(|path| slashes(path)));
         }
         found
     }

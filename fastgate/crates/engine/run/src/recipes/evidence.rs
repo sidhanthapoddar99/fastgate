@@ -117,7 +117,7 @@ impl Blocks<'_> {
 
     /// The block's programs and its code. The answer of `prior` stands when neither they nor the
     /// files that it came from have changed.
-    pub(super) fn found<'p>(
+    fn found<'p>(
         &'p self,
         (block, filled): (&Block, &Filled),
         prior: Option<&'p Record>,
@@ -142,7 +142,7 @@ impl Blocks<'_> {
 
     /// The digest of what is no file. A value of the shell can be a secret, so only this
     /// computer's key gives it back.
-    fn settings(&self, block: &Block) -> Result<String, String> {
+    pub(super) fn settings(&self, block: &Block) -> Result<String, String> {
         let after = block.after.iter().map(|name| {
             if self.block(name).makes_unknown() {
                 return Err(format!(
@@ -185,7 +185,7 @@ pub(super) struct Stamps<'a> {
 }
 
 impl<'a> Stamps<'a> {
-    fn new(root: &'a Path, prior: Option<&'a Record>) -> Self {
+    pub(super) fn new(root: &'a Path, prior: Option<&'a Record>) -> Self {
         let prior = prior.into_iter().flat_map(|record| &record.inputs);
         Self {
             root,
@@ -208,7 +208,7 @@ impl<'a> Stamps<'a> {
 
     /// Whether each file that said which ones belong to `code` is as `prior` holds it, and each
     /// program too.
-    fn hold(&mut self, code: &Code, prior: &Record) -> bool {
+    pub(super) fn hold(&mut self, code: &Code, prior: &Record) -> bool {
         let programs: Vec<_> = self.all.keys().cloned().collect();
         let mut from = code.from.iter();
         let read = from.all(|path| self.take(path.clone(), InputKind::Content).is_ok());

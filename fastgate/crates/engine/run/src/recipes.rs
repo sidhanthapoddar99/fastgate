@@ -88,15 +88,23 @@ impl<'a> Blocks<'a> {
         targets: impl IntoIterator<Item = &'t str>,
         fresh: bool,
     ) -> BTreeMap<String, String> {
-        let recipes = &self.config.recipes;
-        let moment = Moment::default();
-        let names = recipes.needed(targets);
+        let names = self.config.recipes.needed(targets);
+        self.first(&names, (fresh, &Moment::default()))
+    }
+
+    /// Those of `names` that must run first, each with the reason. `names` holds what each of them
+    /// waits for too.
+    fn first(
+        &self,
+        names: &BTreeSet<&str>,
+        (fresh, moment): (bool, &Moment),
+    ) -> BTreeMap<String, String> {
         let mut due: BTreeMap<String, String> = BTreeMap::new();
-        for name in recipes.in_order(&names) {
+        for name in self.config.recipes.in_order(names) {
             let mut after = self.block(name).after.iter();
             let why = match after.find(|name| due.contains_key(*name)) {
                 Some(first) => Some(format!("`{first}`, which it waits for, runs first")),
-                None => self.why_due(name, self.record(name).as_ref(), (fresh, &moment)),
+                None => self.why_due(name, self.record(name).as_ref(), (fresh, moment)),
             };
             due.extend(why.map(|why| (name.to_owned(), why)));
         }
@@ -142,14 +150,23 @@ impl<'a> Blocks<'a> {
         }
     }
 
-    /// The files that the block made, for the key of what reads them.
-    pub(crate) fn files(&self, name: &str, moment: &Moment) -> Result<Files, String> {
-        let record = self.record(name);
-        let why = self.why_due(name, record.as_ref(), (false, moment));
-        if let Some(why) = why {
-            return Err(format!("the recipe `{name}` runs first: {why}"));
-        }
-        self.made(name, record.as_ref())
+    /// The files that each of the blocks `names` made, for the key of what reads them. A block that
+    /// must run first has none, and neither has one that waits for such a block.
+    pub(crate) fn files<'t>(
+        &self,
+        names: impl IntoIterator<Item = &'t String>,
+    ) -> BTreeMap<String, Result<Files, String>> {
+        let names: BTreeSet<&str> = names.into_iter().map(String::as_str).collect();
+        let behind = self.config.recipes.closure(names.iter().copied());
+        let due = self.first(&behind, (false, &Moment::default()));
+        let files = |name: &str| match due.get(name) {
+            Some(why) => Err(format!("the recipe `{name}` runs first: {why}")),
+            None => self.made(name, self.record(name).as_ref()),
+        };
+        names
+            .into_iter()
+            .map(|name| (name.to_owned(), files(name)))
+            .collect()
     }
 
     /// The files that the blocks behind `target` made, of each that stands.

@@ -56,6 +56,7 @@ mod told;
 mod tools;
 pub mod unsettled;
 mod waiting;
+mod words;
 mod wrappers;
 mod writer;
 
@@ -74,6 +75,7 @@ pub use inside::{LeadsBack, answer as answer_inside};
 pub use known::Known;
 pub use mark::Mark;
 pub use miss::{NO_MATCH, NONE_HERE};
+pub(crate) use named::paths as named_paths;
 pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
@@ -83,6 +85,7 @@ pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
 pub use tools::{SharedMetadata, Told, Waited, ask_managers, limit as ask_limit, run as ask_tool};
+pub(crate) use words::each as each_word;
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, ended_red, run_redactor};

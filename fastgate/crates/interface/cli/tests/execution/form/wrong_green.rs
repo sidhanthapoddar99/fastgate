@@ -85,6 +85,32 @@ fn an_edit_of_what_a_recipe_uses_brings_its_checks_back() {
     );
 }
 
+/// The check names the last block alone, and nothing else asks for the first one.
+#[test]
+fn an_edit_of_what_the_first_block_of_a_chain_uses_brings_the_check_back() {
+    let recipe = "blocks:\n  \
+         first: { run: [cp, data/word, made-first], reads: [data/**], writes: [made-first] }\n  \
+         last: { depends-on: [first], run: [cp, made-first, made-last], reads: [made-first], \
+         writes: [made-last] }\n";
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", ALL),
+        (".fastgate/recipes/gen.yaml", recipe),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\ncustom:\n  \
+             t: { type: test, run: [grep, -qx, ok, made-last], reads: [], recipes: [gen.last] }\n",
+        ),
+        ("api/code", "1"),
+        ("data/word", "ok\n"),
+        (".gitignore", "made-*\n"),
+    ]);
+    let red: &[&str] = &["api.t"];
+    each_edit_is_seen(
+        &project,
+        &[("a file of `first`", "data/word", "bad\n", red)],
+    );
+}
+
 #[test]
 fn an_edit_of_what_a_command_names_brings_its_check_back() {
     let project = Project::new(&[

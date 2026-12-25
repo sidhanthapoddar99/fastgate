@@ -9,6 +9,7 @@ use super::around::{self, Beside};
 use super::behind::Behind;
 use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, followed, reach};
+use super::words::Named;
 use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
 use fastgate_cache::{
@@ -512,6 +513,8 @@ impl Reader<'_> {
             let state = fastgate_base::hex::encode(listing.git_state(branch)?);
             facts.push(("git behind its services".to_owned(), state));
         }
+        let named = Named::of(listing.files().root(), loaded, (target, run));
+        files.extend(named.files(&**listing.files()));
         let made = (loaded, self.recipes);
         super::recipes::append(target, made, &mut facts, &mut beside)?;
         let beside_it = super::behind::beside(loaded, run, &steps);

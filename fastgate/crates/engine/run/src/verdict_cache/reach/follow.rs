@@ -1,7 +1,7 @@
 //! Which files a line of words leads to.
 
 use super::recipes::reached;
-use super::{DEEPEST, Line, Origin, Reader, argv, base, expand, script, source::Source};
+use super::{DEEPEST, Line, Origin, Reader, argv, base, expand, python, script, source::Source};
 
 use super::Checkout;
 use fastgate_base::path::canonical;
@@ -112,6 +112,9 @@ impl Reader<'_> {
             let found: Vec<_> = found.map(|path| (line.entry, path)).collect();
             self.found.unlisted.extend(found);
         }
+        let modules = python::started(&line.words).filter(|_| line.origin == Origin::Call);
+        let modules = modules.into_iter().flatten().collect::<Vec<_>>();
+        scripts.extend(modules.iter().map(String::as_str));
         for folder in &folders {
             for word in &scripts {
                 self.script_in(folder, word, line);
@@ -251,6 +254,7 @@ impl Reader<'_> {
                 && matches!(argv::action(&parent.words),argv::Action::Script(arg)
                     if parent.folders.first().and_then(|cwd|joined(self.files,cwd,arg)).as_deref()==Some(path)),
         };
+        self.modules(path, &line);
         match source.as_ref() {
             Source::Package(scripts) if matches!(mode, Mode::Package) => {
                 self.package_tasks(parent, &line, scripts);

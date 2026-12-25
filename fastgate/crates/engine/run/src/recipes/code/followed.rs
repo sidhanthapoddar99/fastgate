@@ -152,6 +152,19 @@ impl Blocks<'_> {
     }
 }
 
+/// Whether the file can be one that the block's language finds. It says so without a look at any
+/// file, so that an edit elsewhere needs none.
+pub(in crate::recipes) fn may_be_code(block: &Block, path: &str) -> bool {
+    let (reads, settings): (fn(&str) -> bool, &[&str]) = match block.language {
+        None => return false,
+        Some(CodeLanguage::Rust | CodeLanguage::Go) => return !block.packages.is_empty(),
+        Some(CodeLanguage::Python) => (python::reads, &PYTHON),
+        Some(_) => (js::reads, &WEB),
+    };
+    let name = path.rsplit('/').next().unwrap_or(path);
+    !block.has_reads || reads(path) || settings.contains(&name)
+}
+
 /// Whether the block's `reads` name some of its language's code.
 fn names_code(block: &Block, reads: fn(&str) -> bool, names: &Names) -> bool {
     let said = Chosen::new(&block.reads, "reads", &mut Vec::new());

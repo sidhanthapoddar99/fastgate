@@ -232,7 +232,8 @@ fn a_script_in_the_other_lane_still_keys_its_bytes_and_nested_launches() {
 /// built-in name such as `vendor`, and a cache's file are not.
 #[test]
 fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
-    let reads = "web/input web/README.md web/vendor/a.js api/input.txt lib/input web/dist/out \
+    // A name in full would count by itself.
+    let reads = "web/input web/README.m? web/vendor/a.js api/input.tx? lib/input web/dist/out \
                  web/.cache/entry";
     let sample = project(reads);
     let (doc, exit) = audit(&sample, "ui");
@@ -345,7 +346,7 @@ needs = ["schema"]
 #[test]
 fn with_docs_included_a_tracked_doc_is_counted_and_not_reported() {
     let sample = project_with(
-        "web/README.md api/input.txt",
+        "web/README.md api/input.tx?",
         "[boundaries]\ndocs = \"include\"\n",
     );
     let (doc, exit) = audit(&sample, "ui");
@@ -360,7 +361,7 @@ fn with_docs_included_a_tracked_doc_is_counted_and_not_reported() {
 /// the doc.
 #[test]
 fn an_include_is_printed_for_the_boundarys_own_file() {
-    let sample = project("web/README.md");
+    let sample = project("web/README.m?");
     run(&sample, "fresh");
     sample.write("web/README.md", "not counted yet");
     run(&sample, "reused");

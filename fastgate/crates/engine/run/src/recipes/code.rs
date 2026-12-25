@@ -5,7 +5,10 @@
 mod built;
 mod followed;
 
+pub(super) use followed::may_be_code;
+
 use super::Blocks;
+use super::evidence::Stamps;
 use super::record::Record;
 use crate::verdict_cache::{Behind, Look, git_state, look};
 use fastgate_cache::input::{InputKind, InputStamp};
@@ -117,29 +120,43 @@ impl Blocks<'_> {
         if let Some(prior) = prior.filter(|prior| prior.names == names.digest) {
             return Ok(prior.clone());
         }
-        let mut found = match block.language {
-            Some(language @ (CodeLanguage::Rust | CodeLanguage::Go)) => {
-                match block.packages.is_empty() {
-                    true => Code::default(),
-                    false => self.built(language, (block, filled), names)?,
-                }
-            }
-            Some(language) => self.followed(language, (block, filled), names)?,
-            None => Code::default(),
-        };
+        let mut found = self.of_language((block, filled), names)?;
         found.names.clone_from(&names.digest);
-        self.scripted((block, filled), moment, &mut found)?;
+        if let Some(branch) = self.scripted((block, filled), moment, &mut found)? {
+            let state = git_state(self.loaded, &self.index, branch)?;
+            found.facts.push(("git".to_owned(), state));
+            found.names.clear();
+        }
         Ok(found)
     }
 
+    /// What the block's language finds.
+    pub(super) fn of_language(
+        &self,
+        (block, filled): (&Block, &Filled),
+        names: &Names,
+    ) -> Result<Code, String> {
+        match block.language {
+            None => Ok(Code::default()),
+            Some(CodeLanguage::Rust | CodeLanguage::Go) if block.packages.is_empty() => {
+                Ok(Code::default())
+            }
+            Some(language @ (CodeLanguage::Rust | CodeLanguage::Go)) => {
+                self.built(language, (block, filled), names)
+            }
+            Some(language) => self.followed(language, (block, filled), names),
+        }
+    }
+
     /// Adds each script that a command names or that such a script starts. Where one builds a name
-    /// only when it runs, any file may be it, unless `reads` says what the block opens.
+    /// only when it runs, any file may be it, unless `reads` says what the block opens. Gives
+    /// whether what Git says counts, as [`Behind::git`] does.
     fn scripted(
         &self,
         (block, filled): (&Block, &Filled),
         moment: &Moment,
         code: &mut Code,
-    ) -> Result<(), String> {
+    ) -> Result<Option<bool>, String> {
         let folder = self.root.join(&block.root);
         let commands = filled.run.iter();
         let commands = commands.map(|words| (folder.clone(), words.clone()));
@@ -160,17 +177,25 @@ impl Blocks<'_> {
             all.filter(|name| !makes(name))
                 .for_each(|name| code.take(self.root, name));
         }
-        if let Some(branch) = behind.git() {
-            let state = git_state(self.loaded, &self.index, branch)?;
-            code.facts.push(("git".to_owned(), state));
-            code.names.clear();
-        }
+        let git = behind.git();
         code.calls = behind.programs;
         code.hidden = behind.computed;
-        Ok(())
+        Ok(git)
     }
 
-    /// The code of a block without a language: the scripts alone.
+    /// The answer of `record` about the block's language, when it still stands.
+    pub(super) fn standing<'r>(
+        &self,
+        block: &Block,
+        record: &'r Record,
+        names: &Names,
+    ) -> Option<&'r Code> {
+        let code = record.code.as_ref()?;
+        let same = code.names == names.digest && self.settings(block).ok()? == record.settings;
+        (same && Stamps::new(self.root, Some(record)).hold(code, record)).then_some(code)
+    }
+
+    /// Only the scripts behind the block's commands, with every file where one hides a name.
     pub(super) fn scripts_behind(
         &self,
         block: (&Block, &Filled),

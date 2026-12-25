@@ -2,6 +2,7 @@
 
 use super::super::reach::{Checkout, Names, Reach, Sources, followed};
 use super::Command;
+use crate::verdict_cache::words::canonical;
 use fastgate_workspace::config::Loaded;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -53,6 +54,15 @@ impl Look {
         }
     }
 
+    /// `path`, a whole one as the config has it, from the checkout's top.
+    pub(super) fn below_top(&self, path: &Path) -> PathBuf {
+        let (root, below) = &self.project;
+        match path.strip_prefix(root) {
+            Ok(own) => below.join(own),
+            Err(_) => path.to_owned(),
+        }
+    }
+
     pub(super) fn follow(
         &self,
         commands: impl IntoIterator<Item = Command>,
@@ -62,9 +72,4 @@ impl Look {
         let commands = commands.map(|(folder, words)| (canonical(&folder), words, env));
         followed(&self.sources, &*self.checkout, commands)
     }
-}
-
-/// `path` without links, or as it is when it leads nowhere yet.
-fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_owned())
 }
