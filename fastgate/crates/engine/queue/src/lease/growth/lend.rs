@@ -272,9 +272,7 @@ fn charge(
     }
     record.gave_way = gave_way;
     record.borrowed |= expanded.is_some();
-    let total = record
-        .total_memory(&lease.record)
-        .unwrap_or_else(|_| lease.memory());
+    let total = record.total_memory(&lease.record)?;
     let held = (granted, total);
     record.set_width((expanded, remaining), held, saw);
     lease.store.write_launch(admission, lease.run(), record)

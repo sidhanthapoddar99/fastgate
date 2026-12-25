@@ -408,3 +408,79 @@ fn a_later_gate_rung_keeps_the_growth_of_an_earlier_one() {
         "gate dropped back to 1 after tests: {entries:?}"
     );
 }
+
+#[test]
+fn a_waiting_run_starts_between_gate_steps_when_the_first_step_grew() {
+    if guard_off() {
+        return;
+    }
+    let mut custom = String::new();
+    for name in NAMES {
+        custom.push_str(&format!(
+            "  {name}: {{ type: test, run: [sh, -c, 'touch {name}-started; while [ ! -e go ]; do sleep 0.02; done'], reads: [] }}\n"
+        ));
+    }
+    custom.push_str(
+        "  after: { type: check, run: [sh, -c, 'while [ ! -e waiter-up ]; do sleep 0.02; done; echo \"$FASTGATE_LEASE_THREADS\" > after-threads'], reads: [] }\n",
+    );
+    let api =
+        format!("paths: ['**']\nlint: false\nformat: false\ntypecheck: false\ncustom:\n{custom}");
+    let ignored = "/*-started\n/go\n/peer-*\n/waiter-*\n/after-threads\n";
+    let sample = Sample::with_config(&[
+        ("boundaries/api.yaml", api.as_str()),
+        (".fastignore", ignored),
+    ]);
+    sample.machine("cpu=8 memory=8192MiB");
+    sample.write(".gitignore", ignored);
+    commit(sample.dir.path(), "waiter between gate steps fixture");
+    let root = sample.dir.path();
+
+    let mut peer = hold_threads(&sample, "7", "peer");
+    until("peer holds seven threads", || {
+        peer.assert_alive("peer");
+        root.join("peer-up").exists()
+    });
+
+    let mut gate = Running::new(piped(
+        sample
+            .kept_command()
+            .args(["gate", "--all", "--json"])
+            .envs([COLD, PER_THREAD]),
+    ));
+    until("first target runs on one thread", || {
+        gate.assert_alive("gate");
+        started_count(root) == 1
+    });
+
+    sample.write("peer-done", "");
+    assert!(peer.wait().status.success());
+
+    until("gate grows to run all four targets side by side", || {
+        gate.assert_alive("gate");
+        started_count(root) == 4
+    });
+
+    // While step 1 holds 4 threads, a 7-thread run waits; when step 1 ends, the gate returns its
+    // growth so the waiting run starts before step 2 runs.
+    let mut waiter = hold_threads(&sample, "7", "waiter");
+    until("waiter is in the queue", || {
+        waiter.assert_alive("waiter");
+        queue_doc(&sample)["queue"]["waiting"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    });
+
+    sample.write("go", "");
+    until("waiting run starts once step 1 ends", || {
+        waiter.assert_alive("waiter");
+        gate.assert_alive("gate");
+        root.join("waiter-up").exists()
+    });
+    sample.write("waiter-done", "");
+    assert!(waiter.wait().status.success());
+
+    let (doc, exit) = document(&gate.wait());
+    assert_eq!(exit, 0, "{doc}");
+    let after = std::fs::read_to_string(root.join("after-threads")).expect("check rung ran");
+    assert_eq!(after.trim(), "1", "second step returned to initial grant");
+}

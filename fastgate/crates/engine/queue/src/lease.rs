@@ -72,9 +72,7 @@ impl Lease {
         if record.registered == Some(registration.seq)
             && remaining < record.charged_width(self.granted_threads)
         {
-            let total = record
-                .total_memory(&self.record)
-                .unwrap_or_else(|_| self.memory());
+            let total = record.total_memory(&self.record)?;
             let held = (self.granted_threads, total);
             record.set_width((record.expanded_threads, Some(remaining)), held, None);
             self.store.write_launch(&admission, self.run(), &record)?;
@@ -102,9 +100,16 @@ impl Lease {
     /// and returns the current funded thread width.
     pub fn sync_growth(&self) -> fastgate_diag::Result<u32> {
         let record = self.store.registered_launch(&self.registration())?;
-        let runner = record.runner_memory(&self.record)?;
-        self.runner_memory
-            .store(runner, std::sync::atomic::Ordering::Release);
+        let runner = if record.expanded_memory.is_some() {
+            let runner = record
+                .total_memory(&self.record)?
+                .saturating_sub(self.external_memory);
+            self.runner_memory
+                .store(runner, std::sync::atomic::Ordering::Release);
+            runner
+        } else {
+            self.runner_memory()
+        };
         let funded = self.record.width_limit(runner);
         Ok(record.charged_width(self.granted_threads).min(funded))
     }

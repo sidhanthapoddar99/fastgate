@@ -129,7 +129,7 @@ impl super::Lease {
             return current;
         }
         let mut limit = ask.threads_max;
-        // A runner that shares its grant with services has less than `most`, and never more.
+        // A live run's runner memory is checked against `growth.live`, with service memory apart.
         let most = |growth: super::Growth| match growth.live {
             Some(live) if runner_memory >= growth.most => live.min(ANY_WIDTH),
             _ => growth.most,

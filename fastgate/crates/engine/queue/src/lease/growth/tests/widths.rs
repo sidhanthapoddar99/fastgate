@@ -154,6 +154,22 @@ fn a_gate_keeps_usual_growth_and_takes_back_only_borrowed_reserve_threads() {
         changes(&lease),
         [(6, 1, Some(0.0)), (8, 1, Some(0.0)), (6, 1, None)]
     );
+
+    // When a waiter can start with what the gate grew by, end_loans returns back to the grant.
+    let waiter = Ticket::fixture("waiter", 5, GIB);
+    let _held = store2
+        .write_ticket(&store2.admission().unwrap(), &waiter)
+        .unwrap();
+    lease.end_loans(&q).unwrap();
+    assert_eq!(
+        changes(&lease),
+        [
+            (6, 1, Some(0.0)),
+            (8, 1, Some(0.0)),
+            (6, 1, None),
+            (1, 1, None),
+        ]
+    );
 }
 
 /// The record of a run that an older version started has no entries, and stays readable.

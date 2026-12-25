@@ -301,6 +301,31 @@ fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
 }
 
 #[test]
+fn live_growth_with_base_and_service_keeps_runner_base_plus_threads() {
+    let m = Machine::fixed(16, 64 * GIB, 64 * GIB);
+    let mut t = ticket("gate", "p", Class::Suite, (1, 8), 6, 1);
+    let runner_base = 2 * GIB;
+    let service = 2 * GIB;
+    t.ask.shared_memory.insert("pg".into(), service);
+    t.ask.grow = Some(Growth {
+        base: runner_base + service,
+        per_thread: 2 * GIB,
+        most: 32 * GIB,
+        ..Default::default()
+    });
+    t.ask = t.ask.granted(6 * GIB);
+    let own = live(t, 1);
+    let (width, total) = live_growth(&m, std::slice::from_ref(&own), (&own, 0), &[], 4, service);
+    assert_eq!(width, 4);
+    assert_eq!(total, runner_base + service + 4 * 2 * GIB);
+    assert_eq!(
+        total - service,
+        runner_base + 4 * 2 * GIB,
+        "runner keeps its base plus its threads' part"
+    );
+}
+
+#[test]
 fn growth_respects_floor_controller_base_and_external_ceiling() {
     let mut request = growing("pool", (1, 8), 0);
     request.ask.memory = 8 * GIB;
