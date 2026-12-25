@@ -60,13 +60,13 @@ A code that is not here has its whole fix in `fastgate explain`.
 | Code | Exit | When you see it | Do this |
 |---|---|---|---|
 | FG9002 | warning | no pass is kept, because a tool lies in a folder whose path holds `.env` | Rename the virtual environment to `.venv` |
-| FG9004 | 3 | it `requires an exact installed release in rust-toolchain.toml` | Set `channel` to one release, such as `"1.100.0"`, and install it |
+| FG9002 | 3 | a tool is not there, such as `the Rust toolchain … has no clippy` | Install the project's tools. For Rust the message has the command |
 | FG9004 | 3 | `tool output passed its limit` (FG9015: its limit of findings) | One check found too much. Fix a part of it first, or cut the boundary |
 | FG9004 | 3 | `could not read the locked Cargo workspace` | Run `cargo metadata --locked --offline --no-deps --manifest-path <manifest>` to see why. A vendored crate often needs its own `[workspace]` table, or an `exclude` in the workspace |
 | FG9004 | 3 | any other cause | Run the tool by hand to see all that it says |
 | FG9013 | 3 | a file changed while the gate ran, so its parts did not check the same files | Stop the edits and run it again. When a test writes the file: `04_reuse.md` § Files that a run writes |
 | FG9013 | 3 | `permission denied at <path>` | Grant read access, or name the folder in `.fastignore`, such as `/pgdata/` |
-| FG9014 | 3 | the gate found no lint or no type check, or a lone `fastgate lint` reached a `custom` | Add a tool, or write `gate: { without: [lint] }` when there is none on purpose. For a `custom` run `fastgate gate` |
+| FG9014 | 3 | a lone `fastgate lint` or `fastgate typecheck` found no built-in check | For a `custom` run `fastgate gate`. Else add the tool |
 | FG9016, FG9017 | 3, warning | no tool looked at a changed source file | `03_commands.md` § `fastgate gate`. Add the tool that the message names. For a gap on purpose: `lint.except` or `typecheck.except` |
 | FG9018 | 3 or a warning | bun check can't do what the `tsconfig.json` asks, or tsc ran in its place | Install Bun 1.5 or later, or write `tools: { typecheck: tsc }`. A plugin that changes the code needs ts-patch in the project |
 | FG9019 | 3 | the findings `do not fit in what is left of the run's report` | Fix the findings of the other checks first, or run one boundary |
@@ -95,12 +95,12 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2044, FG2045 | you stand outside every boundary, or the run went to another one | Check the folder and the names before you trust the result |
 | FG2046 | source, tracked or new, belongs to no boundary. An error with `strict: [unowned-code]`, and then for any file but a document | Add its folder to `paths` of the right one. With `strict`, a line in `.fastignore` will do too |
 | FG2049, FG2050 | a doc is left out, or a line brings back what fastgate leaves out | `02_config.md` § Warnings |
-| FG2052 | macOS and Windows can't watch which files a test opens | Look through `paths` and `reads` once. `warnings: { runtime-watch: false }` hides it |
+| FG2052 | macOS and Windows can't watch which files a test opens | Look through `paths` and `reads` once. `quiet: [runtime-watch]` hides it |
 | FG2055, FG2056 | `fastgate check --reads` could not watch, or not everything | Only Linux can. Else the cause says why |
 | FG2058 | a file in `.fastgate/local/` changes what the gate of a commit runs | Move the change into the shared config, or out of the local file before a merge |
 | FG2059 | Git ignores a file of the config | Correct `.gitignore`, or `git add -f` the file |
 | FG2061 | no group uses this service | Check the spelling |
-| FG2062 | a service runs a script and has no `reads`, or its command names a file that is not in `reads` | Name in `reads` what the script opens, or write `reads: []` when it opens nothing else |
+| FG2062 | a service has no `reads`, and nobody can see what its script or program opens | Name in `reads` what it opens, or write `reads: []` when it opens nothing else |
 | FG2063 | the build reads a file that the boundary does not have, such as one that `include_str!` names | Add it to `reads`, or its boundary to `uses`. Until then a new machine tests nothing for an edit to it |
 | FG2064 | a `custom` calls `ctest`, so its pass counts no header | Give the boundary `language: c` |
 | FG2066 | files of the old form are still there, which `config migrate --check` looks for | `22_from-0.8.md` |

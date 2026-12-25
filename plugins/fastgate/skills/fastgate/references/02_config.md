@@ -104,11 +104,11 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 | `min-version` | the oldest fastgate that may read this config. It is read before every other key, so an older one says which version to install (FG2035). Raise it when you use a key of a newer release |
 | `id` | the project's name in fastgate's home. Normal: its Git folder, which all worktrees share |
 | `checks` | the normal values for every check, below |
-| `gate` | `without: [lint, typecheck]`: what this project has none of, on purpose. Without it, a gate that checked nothing of that kind is not green (FG9014) |
+| `gate` | `without: [lint, typecheck]`: this project has no such check, on purpose. Without it the gate goes on too, and names the code that no tool looked at. It is an error when a boundary has such a check |
 | `merge` | for `fastgate merge`: `into`, the branch that takes the work; `version`, a command that sets the versions; `after`, a command once the merge landed. `03_commands.md` § `fastgate merge` |
 | `vulnerabilities` | § Known vulnerabilities |
 | `quiet` | warnings to switch off, § Warnings |
-| `strict` | `[unowned-code]`: a changed file that belongs to no boundary makes the gate red, and the gate names it. Put it in a boundary, or in `.fastignore`. Documents don't count |
+| `strict` | `[unowned-code]`: a changed or new file that belongs to no boundary makes the gate red, and the gate names it. Put it in a boundary, or in `.fastignore`. Documents don't count |
 
 `checks` holds for lint, format, type check, every test and `custom`. A boundary or a group writes one of these again only for an exception:
 
@@ -139,7 +139,7 @@ A `wrap` starts around each program, so it must be quick, stay in its folder and
 | `force-include` | FG2050: a line in `.fastignore` brings back what fastgate leaves out by itself |
 | `ignored-read` | FG2048: a test opened a file that Git ignores and that nothing names |
 | `unwatched-folder` | FG2051: some ignored files could not be watched while a test ran |
-| `runtime-watch` | FG2055: this computer can't show what a test opens outside its boundary |
+| `runtime-watch` | FG2052: this computer can't show which ignored files a test opens. Only Linux can |
 
 ## The computer's settings
 
@@ -185,7 +185,7 @@ test:
 - Write `reads` when some checks open the doc. Write a `!` line in `.fastignore` when it shall count wherever `paths` holds it.
 - A file that Git ignores needs its full name in `reads`. A glob does not reach it.
 
-`.fastignore` changes that, in Git's own syntax, for every check. A line leaves files out, and a line with `!` takes some in, also docs:
+`.fastignore` changes what counts for every check. It has Git's own syntax: a line leaves files out, and a line with `!` takes some in, also docs:
 
 ```gitignore
 # .fastignore in the main folder
@@ -201,7 +201,7 @@ test:
 - A deeper `.fastignore` wins for its folder. A `!` line on a file that Git ignores makes fastgate look at it in every run over a change, so name it as exactly as you can.
 - Name each new line in your reply, because it can hide a file that a test reads. Leave files out for one boundary with `!` under its `paths`.
 
-These count for every check, wherever they lie: lockfiles, toolchain files and `.mise.toml` in the main folder or above it, `.gitignore`, `.gitattributes`, and each tracked `.env` file, which fastgate never opens. Take one out with a line in `.fastignore`.
+These count for every check: lockfiles and the files that pin tools, such as `rust-toolchain.toml` and `.mise.toml`, in the main folder or above it; `.gitignore`, `.gitattributes` and `.gitmodules` in any folder; and each tracked `.env` file, which fastgate never opens. Take one out with a line in `.fastignore`.
 
 ## Skip one test until a day
 
@@ -271,7 +271,7 @@ fastgate takes away the variables of one terminal or login session, because they
 
 ## Which Rust a run uses
 
-The release that `rust-toolchain.toml` pins, whatever the shell chose with `RUSTUP_TOOLCHAIN` or mise. FG6045 names both when they differ. Lint and format need that file, with one exact release (FG9004). To test another one on purpose, set `env: { RUSTUP_TOOLCHAIN: beta }` in a group of tests. To let the shell choose for all, as a CI matrix does, write `keep: [RUSTUP_TOOLCHAIN]`. A `wrap` such as `mise exec --` can choose another one after fastgate has set it, so name the same release in `.mise.toml`.
+The release that `rust-toolchain.toml` pins, whatever the shell chose with `RUSTUP_TOOLCHAIN` or mise. FG6045 names both when they differ. Without an exact release there, the one runs that Cargo would take, and after `rustup update` the checks run again. Pin one all the same, because another release of Clippy finds other things. To test another one on purpose, set `env: { RUSTUP_TOOLCHAIN: beta }` in a group of tests. To let the shell choose for all, as a CI matrix does, write `keep: [RUSTUP_TOOLCHAIN]`. A `wrap` such as `mise exec --` can choose another one after fastgate has set it, so name the same release in `.mise.toml`.
 
 ## `fastgate check`
 
@@ -281,10 +281,9 @@ It checks every file, key, name and glob, and compares them with the files that 
 |---|---|---|
 | FG4014 | a glob in `reads` matches no file | correct it |
 | FG4015, FG4016 | the packages could not be listed, or a name is not there | the message names it |
-| FG9017 | files of a language are linted and not type checked, or the other way round | add the tool, or name the kind in `gate.without` |
 | FG9018 | a type check stays on `tsc`, and why | `20_boundaries.md` § TypeScript and JavaScript |
 
-It also says which tools the project has not, that fastgate has no lint of its own for Go, C and C#, and which old config files are left over.
+It also names each boundary that has no lint, format or type check, with the tool that is missing, and old config files that are left over.
 
 ### Find the files that a test reads
 

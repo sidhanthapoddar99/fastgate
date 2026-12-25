@@ -24,7 +24,7 @@ git ls-files '*compose*.y*ml' '*Dockerfile*' '.devcontainer/*'
 |---|---|---|
 | Manifests and workspaces | Cargo's `[workspace]` with `members` and `exclude`, and one below the top; `workspaces` in `package.json`; `[tool.uv.workspace]`; the `use` lines of `go.work`; the solutions of .NET | the boundaries and their `uses` |
 | Lockfiles | `Cargo.lock`, `bun.lock`, `package-lock.json`, `uv.lock`, `go.sum`, `packages.lock.json` and the like | each must be in Git |
-| Pins | `rust-toolchain.toml`, `.mise.toml`, `.tool-versions`, `.python-version`, `global.json` | Rust needs one exact release (FG9004). A tool without a pin gives another pass on another computer |
+| Pins | `rust-toolchain.toml`, `.mise.toml`, `.tool-versions`, `.python-version`, `global.json` | a tool without a pin, also Rust without an exact release, can find other things on another computer |
 | CI | every step that tests, lints or checks types: its command, flags, features, variables and `services:` | the groups of tests, with `features`, `flags`, `env`, `ignored` |
 | Task runners | `Makefile`, `justfile`, the `scripts` of `package.json`, `scripts/` | the variables it sets, what it builds first, the services it starts |
 | Services | Compose files, Dockerfiles, `services:` in CI, Testcontainers in the packages | a file in `resources/`, or `container-images` |
