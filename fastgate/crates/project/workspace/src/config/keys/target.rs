@@ -351,6 +351,10 @@ definitions! {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub resource_env: BTreeMap<String, Sourced<String>>,
+    /// What each program that it starts gets for its own, by the variable that gets it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub request: BTreeMap<String, Sourced<super::recipe::Requested>>,
     /// Which runs include this target.
     #[serde(default)]
     pub selection: Selection,

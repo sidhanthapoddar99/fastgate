@@ -126,6 +126,7 @@ fn asked(kind: RunKind, folder: PathBuf) -> Run {
         database: None,
         resources: Vec::new(),
         resource_env: BTreeMap::new(),
+        requests: Default::default(),
         connections_per_case: None,
     }
 }

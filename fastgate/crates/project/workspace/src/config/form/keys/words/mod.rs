@@ -52,6 +52,16 @@ pub enum Requested {
     Folder,
 }
 
+impl Requested {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Port => "port",
+            Self::Name => "name",
+            Self::Folder => "folder",
+        }
+    }
+}
+
 /// The language of the code. It brings its lint, format and type check and its tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

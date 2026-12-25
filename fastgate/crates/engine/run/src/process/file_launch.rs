@@ -133,10 +133,15 @@ impl Launcher {
     pub fn native_case(&self, case: NativeCase<'_>) -> NativeRan {
         use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
         use fastgate_exec::process::native_case;
-        // No other case has the variables of this one's own copy or resources.
-        let own = case.own_values || case.copy.is_some();
-        let args = crate::language::wrapped(&self.wrap, case.argv);
-        let (mut env, removed) = self.bound_env(case.extra_env, case.copy);
+        let given = match self.given(case.extra_env, case.copy) {
+            Ok(given) => given,
+            Err(why) => return NativeRan::unstarted(why),
+        };
+        // No other case has the variables of this one's own copy, resources or requests.
+        let own = case.own_values || case.copy.is_some() || given.is_some();
+        let filled = given.as_ref().map(|given| given.words(case.argv));
+        let args = crate::language::wrapped(&self.wrap, filled.as_deref().unwrap_or(case.argv));
+        let (mut env, removed) = self.bound_env(case.extra_env, case.copy, given.as_ref());
         if let Err(why) = self.names_tmpdir(&mut env) {
             return NativeRan::unstarted(why);
         }

@@ -7,6 +7,7 @@ mod case_prefixes;
 pub(in crate::config) mod data_readers;
 mod go;
 mod per_file;
+mod requests;
 mod suite;
 use super::paths::Paths;
 use super::resolve::location;
@@ -22,6 +23,7 @@ pub use data_readers::{DataReaders, Reader};
 use fastgate_base::env::RETIRED_SEED_ENV;
 use fastgate_diag::{Diagnostic, codes};
 pub use per_file::PerFile;
+pub use requests::Requests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -37,6 +39,8 @@ pub struct Run {
     pub resources: Vec<String>,
     /// Variables of the tests whose text takes values from its services.
     pub resource_env: BTreeMap<String, String>,
+    /// What each program of it gets for its own.
+    pub requests: Requests,
     pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
@@ -412,14 +416,12 @@ pub(super) fn run_of(
     );
     let budget = budget_of(target, heavy, per_case, fast_budget, faults);
     let wrap = wrap_of(def.wrap.as_ref(), faults);
+    let (requests, resource_env) = Requests::of(def);
     let run = Run {
         kind: kind?,
         resources: def.resources.as_deref().map(strings).unwrap_or_default(),
-        resource_env: def
-            .resource_env
-            .iter()
-            .map(|(name, text)| (name.clone(), text.value.clone()))
-            .collect(),
+        resource_env,
+        requests,
         cwd,
         wrap,
         env: paths.rooted(&def.env),

@@ -19,7 +19,7 @@ fn api(more: &str) -> Project {
 
 #[test]
 fn a_name_is_a_check_of_the_own_boundary_or_a_full_one() {
-    let loaded = api("  slow: { after: [unit, docs.links, lint] }\n").loaded();
+    let loaded = api("  slow: { after: [unit, docs.links, lint, docs.typecheck] }\n").loaded();
     let leaves = loaded.config.graph.leaves("api.slow").expect("a target");
     assert_eq!(
         leaves[0].after,
@@ -60,6 +60,12 @@ fn an_order_that_cannot_be_kept_is_a_fault_at_its_name() {
             "custom:\n  names: { type: lint, run: [names], after: [unit] }\n",
             "custom.names",
             "a lint check runs before every test check, so `api.names` can't wait for `api.unit`",
+        ),
+        (
+            "custom:\n  names: { type: lint, run: [names], after: [typecheck] }\n",
+            "custom.names",
+            "a lint check runs before every typecheck check, so `api.names` can't wait for \
+             `api.typecheck`",
         ),
     ] {
         let faults = api(more).faults();

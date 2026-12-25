@@ -96,6 +96,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
     };
     Run {
         resource_env: Default::default(),
+        requests: Default::default(),
         skips: Vec::new(),
         database: None,
         resources: Vec::new(),

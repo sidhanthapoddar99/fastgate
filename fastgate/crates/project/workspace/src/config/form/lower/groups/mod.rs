@@ -5,10 +5,10 @@ mod options;
 mod rust;
 mod suites;
 
+use super::env::{self, Asked};
 use super::lane::{Lane, Usual, trimmed};
 use super::out::{Out, Place, place, placed};
 use super::values::Values;
-use super::env::{self, Asked};
 use super::{Model, recipe};
 use crate::config::de::Sourced;
 use crate::config::form::facts::Globs;
@@ -241,14 +241,12 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
         given,
         own: &group.env,
         args: &group.args,
+        request: &group.request,
         uses: boundary.resources.iter().chain(&group.resources).collect(),
     };
     env::lower(model, &mut out, &asked);
     reuse(model, &mut out, [&group.reuse, &boundary.reuse]);
     out.list(&["after"], &earlier(lane, &group.after));
-    if let Some(first) = group.request.values().next() {
-        model.later(first, "`request` in a group of tests");
-    }
     out
 }
 
@@ -305,9 +303,10 @@ impl At<'_> {
     /// The words for the test program.
     fn flags(&self, model: &mut Model<'_>, out: &mut Out) {
         let group = &self.group.value;
+        let later: Vec<&str> = group.request.keys().map(String::as_str).collect();
         let values = Values {
             args: &group.args,
-            later: &[],
+            later: &later,
         };
         let flags = values.words(&group.flags, &mut model.faults);
         out.list(&["args"], &flags);

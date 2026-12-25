@@ -54,6 +54,11 @@ fn a_pass_counts_the_values_that_its_check_uses() {
             own("test:\n  unit: { after: [more] }\n  more: {}\n"),
             false,
         ),
+        (
+            api,
+            own("test:\n  unit: { request: { PORT: port } }\n"),
+            true,
+        ),
         (api, own("env: { A: b }\n"), true),
         (api, own("reads: [notes.md]\n"), true),
         (
@@ -71,8 +76,16 @@ fn a_pass_counts_the_values_that_its_check_uses() {
             "- { case: slow, check: api.unit, reason: r, until: 9999-12-31 }\n".into(),
             true,
         ),
-        (".fastgate/languages/python.yaml", "split: true\n".into(), false),
-        (".fastgate/languages/rust.yaml", "build-type: release\n".into(), true),
+        (
+            ".fastgate/languages/python.yaml",
+            "split: true\n".into(),
+            false,
+        ),
+        (
+            ".fastgate/languages/rust.yaml",
+            "build-type: release\n".into(),
+            true,
+        ),
     ] {
         let now = counted(&with(file, &text));
         assert_eq!(now != usual, ends, "{file}: {text}");
@@ -118,5 +131,8 @@ fn a_pass_counts_the_parts_of_its_check_and_what_its_services_need() {
     let part = counted("c", "one");
     assert_eq!([part[0] != usual[0], part[1] != usual[1]], [true, false]);
     let service = counted("b", "two");
-    assert_eq!([service[0] != usual[0], service[1] != usual[1]], [false, true]);
+    assert_eq!(
+        [service[0] != usual[0], service[1] != usual[1]],
+        [false, true]
+    );
 }

@@ -171,6 +171,7 @@ fn rust(packages: &[&str]) -> Run {
         skips: Vec::new(),
         database: None,
         resources: Vec::new(),
+        requests: Default::default(),
         connections_per_case: None,
         resource_env: Default::default(),
         kind: RunKind::Rust(RustTest {

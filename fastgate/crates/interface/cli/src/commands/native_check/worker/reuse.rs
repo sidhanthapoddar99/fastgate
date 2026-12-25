@@ -490,6 +490,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
     };
     let run = Run {
         resource_env: Default::default(),
+        requests: Default::default(),
         kind,
         cwd: Some(cwd),
         wrap: Vec::new(),
