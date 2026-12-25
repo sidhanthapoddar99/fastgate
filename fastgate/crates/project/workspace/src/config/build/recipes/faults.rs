@@ -37,6 +37,15 @@ pub(super) fn shape(def: &Sourced<BlockDef>, block: &Block, faults: &mut Vec<Dia
     {
         faults.push(fault);
     }
+    for name in &def.value.export {
+        let why = match block.request.contains_key(&name.value) {
+            true => "is a value of `request`, and the block has ended before a check starts",
+            false if block.env.contains_key(&name.value) => continue,
+            false => "is not in `env` of the recipe",
+        };
+        let why = format!("`{}` {why}", name.value);
+        faults.push(name.diagnostic(&codes::config::BAD_VALUE, why));
+    }
     // Any value shows whether each name has one.
     let given = block
         .request

@@ -22,6 +22,7 @@ mod case_names;
 mod hints;
 mod passes;
 mod recipe;
+mod records;
 mod sealed;
 mod steady_names;
 mod verdict;
@@ -37,6 +38,7 @@ pub use passes::{
 };
 pub(crate) use passes::{clean_marks, only_copy};
 pub use recipe::text_digest;
+pub use records::Records;
 pub(crate) use verdict::input_role;
 pub use verdict::{
     Cases, KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
@@ -246,26 +248,9 @@ impl Results {
         }
     }
 
-    /// What the checkout at `root` wrote down for itself as `name`. A lost record costs work and
-    /// never an answer.
-    pub fn record<T: DeserializeOwned>(&self, root: &Path, name: &str) -> Option<T> {
-        read(&self.memo_path(root, name)).hint()
-    }
-
-    /// Writes down `record` as `name` for the checkout at `root`.
-    pub fn keep_record<T: serde::Serialize>(
-        &self,
-        root: &Path,
-        name: &str,
-        record: &T,
-    ) -> io::Result<()> {
-        write_ordinary(&self.memo_path(root, name), &serde_json::to_vec(record)?)
-    }
-
     /// Where a note that one checkout keeps for itself lives. A note cannot supply a pass.
     fn memo_path(&self, root: &Path, selector: &str) -> PathBuf {
-        self.folder
-            .join(format!("stat-{}.json", Self::memo_id(root, selector)))
+        memo_path(&self.folder, root, selector)
     }
 
     fn memo_id(root: &Path, selector: &str) -> String {
@@ -278,6 +263,10 @@ impl Results {
         );
         hex::encode(hash.finalize())
     }
+}
+
+fn memo_path(folder: &Path, root: &Path, selector: &str) -> PathBuf {
+    folder.join(format!("stat-{}.json", Results::memo_id(root, selector)))
 }
 
 fn checkout_id(root: &Path) -> String {

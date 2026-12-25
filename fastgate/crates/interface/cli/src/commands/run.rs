@@ -29,7 +29,7 @@ mod reuse;
 pub(crate) use machine::again::keyed_leaf;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
-pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker};
+pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker, worker_unit};
 pub(crate) mod per_file;
 pub(super) use gate::{Tests, gate_request, width as gate_width};
 pub(super) use machine::forecast::{Raise, Stopped, used_all};
@@ -659,6 +659,11 @@ fn run_targets(
         return shared_steps(run, guard, (progress, diags), (languages, steps));
     }
     let work = &run.work;
+    // The coordinator of a leaf's worker made them for the whole run.
+    let made = match run.job {
+        Some(_) => Vec::new(),
+        None => run.make_recipes(progress)?,
+    };
     let (picked, filter) = (work.picked, work.filter);
     let warn = |d: Box<Diagnostic>| Diagnostic {
         severity: fastgate_diag::Severity::Warning,
@@ -689,6 +694,8 @@ fn run_targets(
     let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
     let mark = |names: &[&str], mark| keyed.mark(run, names, mark);
     let builds = run.machine.build_cache();
+    let store = (run.home, work.project);
+    let blocks = fastgate_run::recipes::Blocks::open(work.loaded, store, languages);
     let req = Request {
         config,
         file_cases: Some(&file_cases),
@@ -700,6 +707,7 @@ fn run_targets(
         fail_fast: work.fail_fast,
         close_on_failure: leaf.map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
         hears: &hears,
+        recipes: blocks.as_ref(),
         ..run.request(guard, languages, &builds, &mark)
     };
     let mut verdicts = decisions(work.reuse.is_some());
@@ -738,6 +746,7 @@ fn run_targets(
         &mut |e| progress.borrow_mut().event(e),
         verdicts.as_mut(),
     )?;
+    report.steps.splice(0..0, made);
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
     let mut finished = verdicts.map_or_else(Default::default, |verdicts| {
         let clear = run
@@ -811,6 +820,30 @@ impl Started<'_> {
         self.work.keyed(place, selection, languages)
     }
 
+    /// Runs what the recipes behind the picked targets must make first.
+    fn make_recipes(&self, progress: &mut Progress) -> Result<Vec<session::StepReport>, Failure> {
+        let work = &self.work;
+        let redactor = session::run_redactor(&work.loaded.config, work.filter);
+        let kitchen = super::recipes::Kitchen {
+            loaded: work.loaded,
+            home: self.home,
+            project: work.project,
+            lease: self.machine.lease(),
+            dir: Some(self.run_dir),
+            redactor: &redactor,
+            fresh: self.fresh,
+            stopped: &|| false,
+        };
+        let progress = std::cell::RefCell::new(progress);
+        let targets = work.picked.targets.iter().map(String::as_str);
+        let made = kitchen.make(targets, &|name, passed| {
+            progress
+                .borrow_mut()
+                .event(fastgate_run::driver::Event::Step(name, passed));
+        })?;
+        Ok(made.steps)
+    }
+
     /// What the engine is told of this process's work, with nothing yet of a leaf that it runs.
     fn request<'a>(
         &'a self,
@@ -850,6 +883,7 @@ impl Started<'_> {
             fail_fast: false,
             close_on_failure: None,
             hears: &|_| {},
+            recipes: None,
             mark,
         }
     }
@@ -979,7 +1013,7 @@ fn rerun_of(m: &ArgMatches) -> String {
 
 /// The run's own folder in the home, made by this run alone: a folder already at its name is an
 /// error, because a run's files are evidence and no other run may have written any of them.
-fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Failure> {
+pub(super) fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Failure> {
     let (runs, _) = home.project_dir(Area::Logs, project)?;
     Folder::claim(&runs.join(run_id))
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())

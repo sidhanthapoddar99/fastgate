@@ -5,7 +5,7 @@ use super::record::Open;
 use super::request;
 use fastgate_base::time::now_ms;
 use fastgate_exec::process::capture::{Failed, ObservedExit, Sink};
-use fastgate_workspace::config::{Block, Config};
+use fastgate_workspace::config::{Block, Config, Filled};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -83,7 +83,7 @@ impl<'a> Runner<'a> {
         until: Instant,
     ) -> Result<(), Bad> {
         let filled = self.filled(block, given)?;
-        let env = environment(self.config, &filled);
+        let env = self.environment(&filled);
         for words in &filled.run {
             self.one(block, (words, &env), log, until).map_err(|why| {
                 let over = Instant::now() >= until;
@@ -102,7 +102,7 @@ impl<'a> Runner<'a> {
         log: &File,
     ) -> Result<(), Bad> {
         let filled = self.filled(block, given)?;
-        let env = environment(self.config, &filled);
+        let env = self.environment(&filled);
         let until = Instant::now() + CLEANUP;
         let mut first = Ok(());
         // Each one runs, because a later one can still free what the first could not.
@@ -118,16 +118,19 @@ impl<'a> Runner<'a> {
         first
     }
 
-    fn filled(
-        &self,
-        block: &Block,
-        given: &BTreeMap<String, String>,
-    ) -> Result<fastgate_workspace::config::Filled, Bad> {
+    fn filled(&self, block: &Block, given: &BTreeMap<String, String>) -> Result<Filled, Bad> {
         let project = self
             .root
             .to_str()
             .ok_or_else(|| Some("the project's path is no text".to_owned()))?;
         block.filled(project, given).map_err(Some)
+    }
+
+    /// A block's own variables win over what the grant says.
+    fn environment(&self, filled: &Filled) -> BTreeMap<String, String> {
+        let mut env: BTreeMap<_, _> = self.making.env.iter().cloned().collect();
+        env.extend(environment(self.config, filled));
+        env
     }
 
     fn one(

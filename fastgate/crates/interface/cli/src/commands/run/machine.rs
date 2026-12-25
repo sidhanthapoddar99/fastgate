@@ -227,7 +227,7 @@ impl Reserved {
 }
 
 /// The worker's capture subtree as the unit its captures nest in.
-pub(super) fn worker_unit(
+pub(in crate::commands) fn worker_unit(
     lease: &Lease,
 ) -> Result<Option<fastgate_exec::isolation::Unit>, Failure> {
     Ok(worker_dirs(lease)?.and_then(|(root, dir)| lease_unit(lease, &root, dir)))

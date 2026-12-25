@@ -31,6 +31,8 @@ pub struct BlockDef {
     /// Values for `{name}` in its commands and variables.
     pub args: BTreeMap<String, Sourced<String>>,
     pub env: BTreeMap<String, Sourced<String>>,
+    /// Names of its `env` that every check gets which names the block.
+    pub export: Vec<Sourced<String>>,
     /// The longest its commands may take together. The normal limit is 60 minutes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<Sourced<String>>,

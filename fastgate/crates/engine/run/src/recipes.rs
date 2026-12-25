@@ -15,12 +15,13 @@ mod run;
 mod tests;
 
 use crate::language::Languages;
-use fastgate_cache::ordinary::Results;
+use fastgate_cache::ordinary::{Records, Results};
 use fastgate_store::{CaseKeys, Home, ProjectId};
 use fastgate_workspace::config::{Block, Config, Loaded};
 pub use make::{Blocked, Making, Tells};
+pub(crate) use record::Files;
 use record::Record;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The blocks of one checkout, and what their records say.
@@ -28,7 +29,7 @@ pub struct Blocks<'a> {
     root: &'a Path,
     config: &'a Config,
     languages: &'a Languages<'a>,
-    store: Results,
+    store: Records,
     keys: CaseKeys,
     /// The grant that this process works under. A block that it made or found kept is settled for
     /// everything else under the same grant, such as the other rungs of a gate.
@@ -41,36 +42,49 @@ impl<'a> Blocks<'a> {
         loaded: &'a Loaded,
         (home, project): (&Home, &ProjectId),
         languages: &'a Languages<'a>,
-        grant: Option<String>,
     ) -> Option<Self> {
-        Some(Self {
-            root: &loaded.root,
-            config: &loaded.config,
-            languages,
-            store: Results::open_verdict(home, project).ok()?,
-            keys: home.case_keys().ok()?,
-            grant,
-        })
+        let store = Results::open_verdict(home, project).ok()?;
+        Self::over(loaded, (&store, home), languages)
+    }
+
+    /// The blocks with their records in `store`. `None` for a project without a block, too.
+    pub(crate) fn over(
+        loaded: &'a Loaded,
+        (store, home): (&Results, &Home),
+        languages: &'a Languages<'a>,
+    ) -> Option<Self> {
+        let some = !loaded.config.recipes.blocks.is_empty();
+        some.then(|| {
+            Some(Self {
+                root: &loaded.root,
+                config: &loaded.config,
+                languages,
+                store: store.records(&loaded.root),
+                keys: home.existing_case_keys().ok()??,
+                grant: languages.grant.clone(),
+            })
+        })?
     }
 
     fn block(&self, name: &str) -> &'a Block {
         &self.config.recipes.blocks[name]
     }
 
-    /// Those of the blocks behind `targets` that must run first, each with the reason.
-    pub fn due<'t>(&self, targets: impl IntoIterator<Item = &'t str>) -> BTreeMap<String, String> {
+    /// Those of the blocks behind `targets` that must run first, each with the reason. A `fresh`
+    /// run makes each of them once more.
+    pub fn due<'t>(
+        &self,
+        targets: impl IntoIterator<Item = &'t str>,
+        fresh: bool,
+    ) -> BTreeMap<String, String> {
         let recipes = &self.config.recipes;
-        let mut names = BTreeSet::new();
-        for target in targets {
-            names.extend(recipes.needed([target]).into_iter().map(str::to_owned));
-        }
-        let names = recipes.closure(names.iter().map(String::as_str));
+        let names = recipes.needed(targets);
         let mut due: BTreeMap<String, String> = BTreeMap::new();
         for name in recipes.in_order(&names) {
             let mut after = self.block(name).after.iter();
             let why = match after.find(|name| due.contains_key(*name)) {
                 Some(first) => Some(format!("`{first}`, which it waits for, runs first")),
-                None => self.why_due(name, self.record(name).as_ref()),
+                None => self.why_due(name, self.record(name).as_ref(), fresh),
             };
             due.extend(why.map(|why| (name.to_owned(), why)));
         }
@@ -79,18 +93,27 @@ impl<'a> Blocks<'a> {
 
     /// Why the block must run now, or `None` when what it made still stands. What it waits for is
     /// settled.
-    fn why_due(&self, name: &str, record: Option<&Record>) -> Option<String> {
+    fn why_due(&self, name: &str, record: Option<&Record>, fresh: bool) -> Option<String> {
         let Some(record) = record.filter(|record| record.failed.is_none()) else {
             return Some("it has no good end in this checkout yet".into());
         };
         if self.settled(record) {
             return None;
         }
+        if fresh {
+            return Some("this run reuses nothing".into());
+        }
         if let Some(why) = self.block(name).always() {
             return Some(why.to_owned());
         }
+        if let Some(why) = evidence::unfollowed(self.block(name)) {
+            return Some(why.to_owned());
+        }
+        if record.key.is_none() {
+            return Some("a file that it depends on was written while it last ran".into());
+        }
         match self.made(name, Some(record)) {
-            Ok(made) if made.content == record.made.content => {}
+            Ok(made) if made.each == record.made.each => {}
             Ok(_) => return Some("a file that it made is gone or was changed".into()),
             Err(why) => return Some(why),
         }
@@ -104,13 +127,13 @@ impl<'a> Blocks<'a> {
         }
     }
 
-    /// The content of the files that the block made, for the key of what reads them.
-    pub fn content(&self, name: &str) -> Result<String, String> {
+    /// The files that the block made, for the key of what reads them.
+    pub(crate) fn files(&self, name: &str) -> Result<Files, String> {
         let record = self.record(name);
-        let why = self.why_due(name, record.as_ref());
+        let why = self.why_due(name, record.as_ref(), false);
         if let Some(why) = why {
             return Err(format!("the recipe `{name}` runs first: {why}"));
         }
-        Ok(self.made(name, record.as_ref())?.content)
+        self.made(name, record.as_ref())
     }
 }

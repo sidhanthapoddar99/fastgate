@@ -38,9 +38,9 @@ pub(super) struct Open {
 
 /// The files that a block made.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Files {
-    /// The digest of their names and content.
-    pub(super) content: String,
+pub(crate) struct Files {
+    /// The digest of each one's content, by its path.
+    pub(super) each: BTreeMap<String, String>,
     /// The digest of their names, sizes and times, unless one is too new to rest on them.
     pub(super) seen: Option<String>,
 }
@@ -54,12 +54,12 @@ pub(super) struct Failure {
 
 impl Blocks<'_> {
     pub(super) fn record(&self, name: &str) -> Option<Record> {
-        self.store.record(self.root, &selector(name))
+        self.store.get(&selector(name))
     }
 
     /// A record that cannot be written has the block run again.
     pub(super) fn keep(&self, name: &str, record: &Record) {
-        let _ = self.store.keep_record(self.root, &selector(name), record);
+        let _ = self.store.keep(&selector(name), record);
     }
 
     /// Writes down that the block runs now, so that a run that is gone is cleaned up by the next

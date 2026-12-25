@@ -45,6 +45,7 @@ mod own_output;
 mod owned;
 mod programs;
 mod reads_table;
+mod recipes;
 mod red_ends;
 mod rewrites;
 mod rooted;

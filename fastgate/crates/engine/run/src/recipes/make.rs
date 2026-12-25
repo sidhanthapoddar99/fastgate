@@ -23,6 +23,8 @@ pub struct Making<'a> {
     /// Where each block's log goes.
     pub dir: &'a Claimed,
     pub redactor: &'a Redactor,
+    /// What the commands get of the grant, such as how many threads a build may take.
+    pub env: &'a [(String, String)],
     /// How many may run at once.
     pub width: usize,
     /// Whether each block runs, whatever stands of it, as `--no-cache` asks.
@@ -74,14 +76,9 @@ struct Done {
 
 impl Blocks<'_> {
     /// Runs every block behind `targets` that must run, and says how each ended.
-    pub fn make(
-        &self,
-        targets: &[String],
-        making: &Making<'_>,
-        tells: Tells<'_>,
-    ) -> Vec<StepReport> {
+    pub fn make(&self, targets: &[&str], making: &Making<'_>, tells: Tells<'_>) -> Vec<StepReport> {
         let recipes = &self.config.recipes;
-        let needed = recipes.needed(targets.iter().map(String::as_str));
+        let needed = recipes.needed(targets.iter().copied());
         let mut progress = Progress {
             waiting: needed.into_iter().map(str::to_owned).collect(),
             running: BTreeSet::new(),
@@ -101,12 +98,13 @@ impl Blocks<'_> {
                     && let Some(name) = self.next(&progress)
                 {
                     progress.waiting.remove(&name);
-                    if let Some(failure) = self.behind(&name, &progress) {
-                        self.fail(&name, failure, &mut progress);
+                    let record = self.record(&name);
+                    let failed = self.behind(&name, &progress);
+                    if let Some(failure) = failed.or_else(|| self.failed(record.as_ref())) {
+                        progress.failed.insert(name, failure);
                         continue;
                     }
-                    let record = self.record(&name);
-                    if !self.must_run(&name, record.as_ref(), making.fresh) {
+                    if self.why_due(&name, record.as_ref(), making.fresh).is_none() {
                         continue;
                     }
                     let before = self.before(&name, record.as_ref());
@@ -154,9 +152,10 @@ impl Blocks<'_> {
         })
     }
 
-    fn must_run(&self, name: &str, record: Option<&Record>, fresh: bool) -> bool {
-        let settled = record.is_some_and(|record| record.failed.is_none() && self.settled(record));
-        !settled && (fresh || self.why_due(name, record).is_some())
+    /// How the block failed in the work of this grant, which does not try it twice.
+    fn failed(&self, record: Option<&Record>) -> Option<Failure> {
+        let record = record.filter(|record| self.settled(record))?;
+        record.failed.clone()
     }
 
     fn before(&self, name: &str, record: Option<&Record>) -> Option<Evidence> {
@@ -185,15 +184,7 @@ impl Blocks<'_> {
         };
         match made {
             Ok(made) => {
-                // An input that moved meanwhile leaves nobody able to say what the files hold.
-                let now = before.as_ref().and_then(|before| {
-                    let known = Record {
-                        inputs: before.inputs.clone(),
-                        ..Record::default()
-                    };
-                    self.evidence(&name, Some(&known)).ok()
-                });
-                let steady = before.filter(|before| now.is_some_and(|now| now.key == before.key));
+                let steady = before.filter(|before| self.untouched(&name, before));
                 let (key, settings, inputs, code) = steady.map_or_else(Default::default, |at| {
                     (Some(at.key), at.settings, at.inputs, at.code)
                 });
@@ -223,6 +214,17 @@ impl Blocks<'_> {
             }
         }
         progress.reports.push(report);
+    }
+
+    /// Whether nothing wrote a file that the block depends on since the look `before`. Otherwise
+    /// nobody can say what its own files were made from, even when the old content is back.
+    fn untouched(&self, name: &str, before: &Evidence) -> bool {
+        let known = Record {
+            inputs: before.inputs.clone(),
+            ..Record::default()
+        };
+        let now = self.evidence(name, Some(&known));
+        now.is_ok_and(|now| now.key == before.key && now.read == 0)
     }
 
     fn fail(&self, name: &str, failure: Failure, progress: &mut Progress) {
@@ -271,8 +273,7 @@ impl Blocks<'_> {
     pub fn blocked(&self, target: &str) -> Option<Blocked> {
         let needed = self.config.recipes.needed([target]);
         needed.into_iter().find_map(|name| {
-            let record = self.record(name).filter(|record| self.settled(record))?;
-            let failure = record.failed?;
+            let failure = self.failed(self.record(name).as_ref())?;
             Some(Blocked {
                 block: name.to_owned(),
                 why: failure.why,

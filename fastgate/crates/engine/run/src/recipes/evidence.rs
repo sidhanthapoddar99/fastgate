@@ -63,6 +63,12 @@ impl Evidence {
     }
 }
 
+/// Why the code that a block is built from cannot be found, so nothing says when it changed.
+pub(super) fn unfollowed(block: &Block) -> Option<&'static str> {
+    let code = block.language.is_some() || !block.packages.is_empty();
+    code.then_some("fastgate does not follow the code of its `language` yet")
+}
+
 /// What of a block's key is no file.
 #[derive(Serialize)]
 struct Settings<'a> {
@@ -130,7 +136,7 @@ impl Blocks<'_> {
             let record = self
                 .record(name)
                 .ok_or_else(|| format!("`{name}` has not run"))?;
-            Ok((name.as_str(), record.made.content))
+            Ok((name.as_str(), record.made.content(&block.reads)))
         });
         let kept = self.config.pass_env.iter();
         let kept = kept.map(|name| (name.as_str(), std::env::var(name).ok()));

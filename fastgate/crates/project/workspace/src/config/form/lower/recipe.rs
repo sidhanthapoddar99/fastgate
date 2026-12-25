@@ -2,8 +2,9 @@
 
 use crate::config::de::Sourced;
 use crate::config::form::keys::recipe::{Block, Recipe};
-use crate::config::form::keys::words::{Text, Texts};
+use crate::config::form::keys::words::{Env, Text, Texts};
 use crate::config::keys::recipe::BlockDef;
+use crate::config::keys::words::expand;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 
@@ -58,6 +59,86 @@ pub fn named(files: &Files, at: &Text) -> Texts {
         .iter()
         .map(|(own, _)| one(full(&at.value, *own)))
         .collect()
+}
+
+/// The variables that a check gets of the blocks `named` in its `recipes`, written as if they stood
+/// in its own `env`: the values of `args` are in place, and `{project}` is still the word. The
+/// check's own `env` wins over them.
+pub fn exported(
+    blocks: &BTreeMap<String, Sourced<BlockDef>>,
+    named: &Texts,
+    faults: &mut Vec<Diagnostic>,
+) -> Env {
+    let mut found = Env::new();
+    for block in named.iter().filter_map(|name| blocks.get(&name.value)) {
+        for name in &block.value.export {
+            let text = match value_of(&block.value, &name.value) {
+                Ok(text) => text,
+                Err(why) => {
+                    faults.push(name.diagnostic(&codes::config::BAD_VALUE, why));
+                    continue;
+                }
+            };
+            let other = found.get(&name.value).filter(|other| other.value != text);
+            if let Some(other) = other {
+                let why = format!(
+                    "one check gets `{}` from two recipes with two values: `{}` and `{text}`",
+                    name.value, other.value
+                );
+                faults.push(name.diagnostic(&codes::config::BAD_VALUE, why));
+                continue;
+            }
+            let value = Sourced {
+                value: text,
+                ..name.clone()
+            };
+            found.insert(name.value.clone(), value);
+        }
+    }
+    found
+}
+
+/// The variable `name` of a block, as a check can write it.
+fn value_of(block: &BlockDef, name: &str) -> Result<String, String> {
+    if block.request.contains_key(name) {
+        return Err(format!(
+            "`{name}` is a value of `request`, and the block has ended before a check starts"
+        ));
+    }
+    let known = |word: &str| match (word, block.args.get(word)) {
+        (_, Some(value)) => written(&value.value, |word| Err(unknown(word))),
+        _ => Err(unknown(word)),
+    };
+    match block.env.get(name) {
+        Some(value) => written(&value.value, known),
+        None => Err(format!("`{name}` is not in `env` of the recipe")),
+    }
+}
+
+/// `text` with its names in place, ready to be read once more: braces stay doubled, and
+/// `{project}` waits for the checkout.
+fn written(text: &str, value: impl Fn(&str) -> Result<String, String>) -> Result<String, String> {
+    let mut parts = Vec::new();
+    // Each value moves aside, so that only the braces of the text itself are doubled again.
+    let text = expand(text, |name| {
+        parts.push(match name {
+            "project" => "{project}".to_owned(),
+            _ => value(name)?,
+        });
+        Ok("\0".into())
+    })?;
+    let text = text.replace('{', "{{").replace('}', "}}");
+    let mut parts = parts.into_iter();
+    let mut made = String::new();
+    for (at, plain) in text.split('\0').enumerate() {
+        made.extend((at > 0).then(|| parts.next()).flatten());
+        made.push_str(plain);
+    }
+    Ok(made)
+}
+
+fn unknown(name: &str) -> String {
+    format!("`{{{name}}}` has no value in `args`")
 }
 
 fn full(recipe: &str, block: Option<&str>) -> String {
@@ -121,6 +202,7 @@ fn def(block: Block, depends_on: Texts, faults: &mut Vec<Diagnostic>) -> BlockDe
         depends_on,
         args: block.args,
         env: block.env,
+        export: block.export,
         limit: block.limit,
         request: block.request,
         cleanup: block.cleanup.iter().flat_map(Sourced::lines).collect(),

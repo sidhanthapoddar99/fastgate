@@ -4,6 +4,7 @@ mod charge;
 mod launch;
 mod order;
 mod prepare;
+mod recipes;
 mod report;
 mod retry;
 mod reused;
@@ -301,6 +302,7 @@ impl Driver<'_, '_> {
             warnings: Vec::new(),
             times: BTreeMap::new(),
         };
+        self.make_recipes(&mut batch, &dir)?;
         self.settle_reused(&mut batch, &dir)?;
         batch.services = self.services(&batch.graph)?;
         let steps = self.shared_steps(&batch)?;

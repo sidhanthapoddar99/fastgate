@@ -3,7 +3,7 @@
 use super::open::Open;
 use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
-use super::{fault, schedule};
+use super::{fault, recipes, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
 use crate::frame::events::{
     seen::{Ended, Seen},
@@ -88,6 +88,9 @@ pub(in crate::commands::native_check) fn check(
         |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
     let mut jobs = pick.jobs(loaded);
     jobs.retain(|job| !given(&shared, job));
+    let made = recipes::make(loaded, &jobs, scope)?;
+    let shared = joined([shared, made.blocked]);
+    jobs.retain(|job| !given(&shared, job));
     // Another rung's passes may have answered every unit already. A look that cannot answer every
     // unit would only be made again under the grant.
     let looks = scope.lease.is_none() && !jobs.is_empty();
@@ -138,7 +141,11 @@ pub(in crate::commands::native_check) fn check(
             skipped,
             &borrowed.credit,
         );
-        let report = lease_report(judged.outcome, scope.lease).diagnostics(settled.warnings);
+        let mut report = lease_report(judged.outcome, scope.lease).diagnostics(settled.warnings);
+        if !made.steps.is_empty() {
+            let steps = made.steps.iter().map(crate::runview::output::step);
+            report = report.field("steps", steps.collect::<Vec<_>>());
+        }
         (report, judged.credited)
     };
     let settle = |answers, ran: Vec<(String, Proved)>| {

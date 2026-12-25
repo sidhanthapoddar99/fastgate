@@ -1,6 +1,6 @@
 //! What a file in `recipes/` becomes.
 
-use super::{Files, blocks, named};
+use super::{Files, blocks, exported, named};
 use crate::config::de::{Sink, Sourced, read};
 use crate::config::keys::recipe::BlockDef;
 use crate::config::tree::yaml_doc;
@@ -100,5 +100,43 @@ fn what_a_recipe_cannot_say_is_told_with_the_way_out() {
         let (_, faults) = lowered(&[("r", text), ("types", TYPES)]);
         assert_eq!(faults.len(), 1, "{text}: {faults:#?}");
         assert!(faults[0].cause.contains(why), "{:?}", faults[0]);
+    }
+}
+
+#[test]
+fn a_check_gets_the_exported_variables_of_the_blocks_that_it_names() {
+    let own = "run: [make]\nargs: { out: build }\nenv: { DIR: '{project}/{out}/{{x}}', IN: in }\n\
+               request: { PORT: port }\nexport: [DIR]\n";
+    let get = |texts: &[(&str, &str)]| {
+        let (blocks, mut faults) = lowered(texts);
+        assert!(faults.is_empty(), "{faults:#?}");
+        let names: Vec<_> = blocks.iter().map(|(name, block)| Sourced {
+            value: name.clone(),
+            source: block.source.clone(),
+            key: block.key.clone(),
+        });
+        let names = names.collect::<Vec<_>>();
+        let env = exported(&blocks, &names, &mut faults);
+        let env = env.into_iter().map(|(name, text)| (name, text.value));
+        let said = faults.into_iter().map(|fault| fault.cause);
+        (env.collect::<Vec<_>>(), said.collect::<Vec<_>>())
+    };
+    let given = ("DIR".to_owned(), "{project}/build/{{x}}".to_owned());
+    assert_eq!(
+        get(&[("a", own), ("types", TYPES)]),
+        (vec![given.clone()], vec![])
+    );
+    assert_eq!(
+        get(&[("a", own), ("b", own)]),
+        (vec![given.clone()], vec![])
+    );
+    let other = "run: [make]\nenv: { DIR: there }\nexport: [DIR]\n";
+    let (env, said) = get(&[("a", own), ("b", other)]);
+    assert_eq!(env, [given]);
+    assert!(said[0].contains("`DIR` from two recipes"), "{said:?}");
+    for (name, why) in [("PORT", "has ended"), ("OUT", "not in `env`")] {
+        let text = own.replace("[DIR]", &format!("[{name}]"));
+        let (env, said) = get(&[("a", &text)]);
+        assert!(env.is_empty() && said[0].contains(why), "{said:?}");
     }
 }

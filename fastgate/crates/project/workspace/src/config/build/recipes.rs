@@ -35,7 +35,7 @@ impl Recipes {
     }
 
     /// Every block that must have ended well before `targets` run, those behind others included.
-    pub fn needed<'a>(&'a self, targets: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a str> {
+    pub fn needed<'t>(&self, targets: impl IntoIterator<Item = &'t str>) -> BTreeSet<&str> {
         let named = targets.into_iter().flat_map(|target| self.of(target));
         self.closure(named.map(String::as_str))
     }

@@ -164,13 +164,34 @@ pub(super) fn look(
     if let Some(prior) = prior.filter(|prior| seen.is_some() && prior.seen == seen) {
         return Ok(prior.clone());
     }
-    let mut hash = Sha256::new();
-    for path in files {
-        feed(&mut hash, path.as_bytes());
+    let digest = |path: &String| {
+        let mut hash = Sha256::new();
         feed_content(&mut hash, &root.join(path)).map_err(|why| told(path, why))?;
+        Ok((path.clone(), hex::encode(hash.finalize())))
+    };
+    let each = files.iter().map(digest).collect::<Result<_, String>>()?;
+    Ok(Files { each, seen })
+}
+
+impl Files {
+    /// The content that counts for whoever names the block and reads `reads` itself: the files
+    /// that these name, or all of them when they name none.
+    pub(crate) fn content(&self, reads: &[Pattern]) -> String {
+        let set = PatternSet::new(reads, "reads", &mut Vec::new());
+        let named = |path: &&String| {
+            let set = set.as_ref();
+            set.is_some_and(|set| set.first_covering(path.as_str()).is_some())
+        };
+        let part = self.each.keys().any(|path| named(&path));
+        let mut hash = Sha256::new();
+        for (path, digest) in &self.each {
+            if !part || named(&path) {
+                feed(&mut hash, path.as_bytes());
+                feed(&mut hash, digest.as_bytes());
+            }
+        }
+        hex::encode(hash.finalize())
     }
-    let content = hex::encode(hash.finalize());
-    Ok(Files { content, seen })
 }
 
 fn feed(hash: &mut Sha256, part: &[u8]) {
