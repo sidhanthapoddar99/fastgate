@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1
+
+Fixed
+
+- **Recipes and services start on systems that export a shell function,** such as Fedora and Red Hat, whose shells export `which` for everybody. Every recipe ended there with "a tool environment key cannot be carried into the launcher".
+
 ## 0.9.0
 
 A new config. It is YAML in one folder, `.fastgate/`, and most of what an old one said now comes by itself: a part of your code needs two lines, where it lies and its language, and gets lint, format, type check and tests. Generated files, services and your own commands have a file of their own each.
