@@ -304,18 +304,11 @@ fn facts_and_pass_decisions_agree_with_and_without_reasons() {
                 // When containers are disallowed, neither path may record an engine.
                 if !containers {
                     assert!(
-                        full.found.engines.is_empty() && full.found.script_engines.is_empty(),
+                        full.found.engines.is_empty(),
                         "allowed={allowed:?} argv={argv:?}: {:?}",
                         full.found
                     );
                 }
-                // Pass-keeping decision based on script_engines matches in both paths.
-                let full_keeps_without_images = full.found.script_engines.is_empty();
-                let light_keeps_without_images = light.found.script_engines.is_empty();
-                assert_eq!(
-                    full_keeps_without_images, light_keeps_without_images,
-                    "allowed={allowed:?} argv={argv:?}"
-                );
             }
         }
     }

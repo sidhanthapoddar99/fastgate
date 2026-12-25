@@ -406,19 +406,10 @@ impl Reader<'_> {
         self.resources.append(
             &run.resources,
             (loaded, listing.files()),
-            !images.is_empty(),
             &mut files,
             &mut facts,
             &mut beside,
         )?;
-        if images.is_empty()
-            && let Some(engine) = behind.script_engines.first()
-        {
-            return Err(Unkeyable::new(format!(
-                "`{engine}` behind its services has a state that no file shows. \
-                 `container-images` can name what its containers start from"
-            )));
-        }
         files.extend(settings.0);
         facts.extend(settings.1.into_iter().map(Into::into));
         if let Some(branch) = behind.git() {

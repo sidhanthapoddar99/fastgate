@@ -104,9 +104,6 @@ impl Reader<'_> {
                     }
                 } else {
                     self.found.engines.insert(engine);
-                    if line.from.is_some() {
-                        self.found.script_engines.insert(engine);
-                    }
                 }
             }
         }

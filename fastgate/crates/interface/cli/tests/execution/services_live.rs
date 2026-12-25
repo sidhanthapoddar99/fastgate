@@ -55,7 +55,6 @@ language: rust
 test:
   store:
     env: { LOG: 'ROOT' }
-    container-images: ['postgres:19.0']
     resources:
       - database.postgres: { refresh: each-test }
 ";

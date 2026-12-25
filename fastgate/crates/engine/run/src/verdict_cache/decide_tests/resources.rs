@@ -230,34 +230,40 @@ fn a_service_program_change_invalidates_its_consumers() {
     assert_eq!(reused(&c, "after-edit", || {}), PLAIN);
 }
 
+/// A service starts containers, asks a port and brings a search path of its own on an ordinary day. Its
+/// checks keep their passes then, because its lines, its scripts and its `env` count by themselves.
 #[test]
-fn a_service_with_unpinned_fetch_stores_no_pass() {
-    for line in [
-        "    run: [curl, 'https://example.com/seed.sql']\n    reads: []\n",
-        "    run: [wget, 'https://example.com/seed.sql']\n    reads: []\n",
-        "    run: [git, pull]\n    reads: []\n",
-        "    run: [docker, run, 'postgres:latest']\n    reads: []\n",
+fn a_service_that_starts_containers_keeps_the_passes_of_its_checks() {
+    for (service, script) in [
+        (
+            "    run: [docker, run, 'postgres:19']\n    reads: []\n",
+            None,
+        ),
+        (
+            "    run: [sh, run.sh]\n    reads: []\n",
+            Some("docker run -d postgres:19\n"),
+        ),
+        (
+            "    run: ['true']\n    reads: []\n    ready: [curl, 'http://127.0.0.1:5432/up']\n",
+            None,
+        ),
+        (
+            "    run: ['true']\n    reads: []\n    env:\n      PATH: '/usr/bin:/bin'\n",
+            None,
+        ),
     ] {
-        let c = checkout(line);
-        let languages = Languages::new();
-        let dir = c.claim("moving");
-        let mut run = c.run(&c.home, &dir, &languages);
-        run.decide_all(&c.asked(&c.names));
-        for name in &c.names {
-            run.mark(name, Mark::Start);
+        let c = checkout(service);
+        if let Some(body) = script {
+            c.write("run.sh", body);
+            committed_checkout(&c.loaded.root);
         }
-        let report = run.finish(&passing_report(&c.names), Ok(()));
-        assert!(
-            !report.notes["mail.t"].why.contains("was stored"),
-            "{line}: {}",
-            report.notes["mail.t"].why
-        );
-        assert_eq!(reused(&c, "again", || {}), PLAIN, "{line}");
+        c.prime(&c.names);
+        assert_eq!(reused(&c, "again", || {}), ALL, "{service}");
+        if script.is_some() {
+            c.write("run.sh", "docker run -d postgres:20\n");
+            assert_eq!(reused(&c, "another image", || {}), PLAIN, "{service}");
+        }
     }
-    let pinned =
-        checkout("    run: [docker, run, 'postgres@sha256:0123456789abcdef']\n    reads: []\n");
-    pinned.prime(&pinned.names);
-    assert_eq!(reused(&pinned, "pinned", || {}), ALL);
 }
 
 #[test]
@@ -293,35 +299,6 @@ fn an_in_checkout_home_is_excluded_from_service_named_inputs() {
     assert_eq!(reused(&c, "private-edit", || {}), ALL);
     c.write("implicit.txt", "two");
     assert_eq!(reused(&c, "input-edit", || {}), PLAIN);
-}
-
-#[test]
-fn a_service_with_custom_path_or_script_docker_stores_no_pass() {
-    for (service, extra) in [
-        (
-            "    run: ['true']\n    reads: []\n    env:\n      PATH: '/usr/bin:/bin'\n",
-            None,
-        ),
-        (
-            "    run: [sh, run.sh]\n    reads: []\n",
-            Some(("run.sh", "docker ps\n")),
-        ),
-    ] {
-        let c = checkout(service);
-        if let Some((path, body)) = extra {
-            c.write(path, body);
-            committed_checkout(&c.loaded.root);
-        }
-        let languages = Languages::new();
-        let dir = c.claim("refused");
-        let mut run = c.run(&c.home, &dir, &languages);
-        run.decide_all(&c.asked(&c.names));
-        let report = run.finish(&passing_report(&c.names), Ok(()));
-        assert!(
-            !report.notes["mail.t"].why.contains("was stored"),
-            "{service}"
-        );
-    }
 }
 
 /// Files named in any lifecycle command or variable of a service invalidate only its consumers,

@@ -43,8 +43,6 @@ pub(crate) struct Behind {
     pub(crate) computed: BTreeSet<String>,
     /// Container engines invoked by the commands or their scripts.
     pub(crate) engines: BTreeSet<&'static str>,
-    /// Container engines invoked inside scripts called by the commands.
-    pub(crate) script_engines: BTreeSet<&'static str>,
     asks_git: bool,
     asks_branch: bool,
 }
@@ -58,7 +56,6 @@ impl Behind {
             programs: reach.programs,
             computed: reach.computed,
             engines: reach.engines,
-            script_engines: reach.script_engines,
         }
     }
 
@@ -85,7 +82,6 @@ impl Behind {
         self.programs.extend(other.programs);
         self.computed.extend(other.computed);
         self.engines.extend(other.engines);
-        self.script_engines.extend(other.script_engines);
         self.asks_git |= other.asks_git;
         self.asks_branch |= other.asks_branch;
     }

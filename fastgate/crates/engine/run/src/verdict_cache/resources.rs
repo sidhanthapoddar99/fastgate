@@ -27,8 +27,6 @@ struct Proof {
     files: Vec<PathBuf>,
     /// The services whose commands name a folder.
     folders: Vec<Inputs>,
-    /// Container CLI (`docker`/`podman`) when a command uses an unpinned image.
-    moving_container: Option<&'static str>,
 }
 
 impl Run<'_> {
@@ -75,7 +73,6 @@ impl Run<'_> {
         let mut files = Vec::new();
         let mut reads = Vec::new();
         let mut folders = Vec::new();
-        let mut moving_container = None;
         let excluded = self
             .resources
             .private
@@ -83,10 +80,6 @@ impl Run<'_> {
             .map(|p| loaded.root.join(p));
         for (other, ..) in &lives {
             let inputs = Inputs::new(&loaded.root, other);
-            if inputs.moving {
-                return Err("moving external input has no pinned version".into());
-            }
-            moving_container = moving_container.or(inputs.moving_container);
             let mut named = inputs.files(&loaded.root)?;
             if let Some(private) = &excluded {
                 named.retain(|file| !file.starts_with(private));
@@ -115,7 +108,6 @@ impl Run<'_> {
             reads,
             files,
             folders,
-            moving_container,
         })
     }
 
@@ -132,9 +124,6 @@ impl Run<'_> {
                 return Err("cache: never".into());
             }
             let service = spec.service.as_ref().ok_or("it is no service")?;
-            if service.env.contains_key("PATH") {
-                return Err("sets its own `PATH`".into());
-            }
             let kept = service
                 .keep
                 .iter()
@@ -210,7 +199,6 @@ impl Batch {
             &fastgate_workspace::config::Loaded,
             &fastgate_cache::files::Files,
         ),
-        has_container_images: bool,
         files: &mut Vec<PathBuf>,
         facts: &mut Vec<(String, String)>,
         beside: &mut super::around::Beside,
@@ -231,14 +219,6 @@ impl Batch {
                     )));
                 }
             };
-            if let Some(program) = value.moving_container
-                && !has_container_images
-            {
-                return Err(Unkeyable::new(format!(
-                    "resource `{name}`: unpinned `{program}` container image without \
-                     `container-images`"
-                )));
-            }
             files.extend(value.files.iter().cloned());
             for inputs in &value.folders {
                 let within = inputs.within(&loaded.root, seen).into_iter();
