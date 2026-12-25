@@ -2,7 +2,7 @@
 //! Hold its registration through readiness and the last copy reservation.
 use super::{
     Claimed, GenerationGuard, ResourceFault, ResourceGrant, Session, Worker, Workers, cleanup,
-    service::{self, Told, Values},
+    service::{self, Files, Told, Values},
     worker,
 };
 use crate::resource_command::{command, environment, program};
@@ -263,6 +263,7 @@ impl Setup<'_> {
                 }
                 let dir = data(self.grant, kept)?;
                 let mut worker = self.worker(workers, &dir);
+                let files = self.files()?;
                 let (identity, current) = self.evidence(&worker, self.verified)?;
                 let scope = worker.capture.recovery_scope()?;
                 retiring = self.guard.drain(Some(scope.clone()))?;
@@ -271,7 +272,7 @@ impl Setup<'_> {
                 if let Some(None) = unready {
                     let shared = self.handoff(&worker, identity.as_deref())?;
                     if self.evidence(&worker, None)? != (identity.clone(), current) {
-                        return Err("prepared service changed during readiness".into());
+                        return Err(self.changed(files.as_ref(), "readiness"));
                     }
                     worker.remaining()?;
                     self.guard.checked(&scope)?;
@@ -411,6 +412,20 @@ impl Setup<'_> {
         Ok((identity, key))
     }
 
+    /// The files of a service of the project, to name the one that its commands change.
+    fn files(&self) -> Result<Option<Files>, String> {
+        let is_service = self.spec.service.is_some();
+        is_service
+            .then(|| Files::now(self.loaded, self.name, self.grant.home()))
+            .transpose()
+    }
+
+    fn changed(&self, files: Option<&Files>, when: &str) -> ResourceFault {
+        let file = files.and_then(|old| old.changed(self.loaded, self.name, self.grant.home()));
+        file.unwrap_or_else(|| format!("prepared service changed during {when}"))
+            .into()
+    }
+
     fn build(&self, workers: &mut Workers) -> Result<Ready, ResourceFault> {
         let mut entry = self.guard.owner().intent(
             self.loaded.shown(self.name),
@@ -425,6 +440,7 @@ impl Setup<'_> {
             cleanup::Intent::service(self.grant, self.loaded, self.name, entry, self.guard)?;
         let dir = intent.data.clone();
         let mut worker = self.worker(workers, &dir);
+        let files = self.files()?;
         let (identity, key) = self.evidence(&worker, self.verified)?;
         let building = intent.entry.clone();
         let service = self.spec.service.as_ref();
@@ -455,7 +471,7 @@ impl Setup<'_> {
             }
             let shared = self.handoff(&worker, identity.as_deref())?;
             if self.evidence(&worker, None)? != (identity.clone(), key.clone()) {
-                return Err("prepared service changed during setup".into());
+                return Err(self.changed(files.as_ref(), "setup"));
             }
             worker.remaining().map(|_| shared)
         })();

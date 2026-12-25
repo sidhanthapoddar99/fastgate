@@ -61,7 +61,7 @@ At the top of the file `description`, `args` and `env` hold for all of its `serv
 | `env`, `args` | variables for the commands, and values for `{name}` |
 | `export` | the names that reach the tests: from `env`, `request` or `$FASTGATE_ENV`. The rest stays inside |
 | `reads` | the files that the commands open and don't name, docs too. A file, folder or script that a command names counts by itself (`21_recipes.md` § What you have to name in `reads`). `reads: []` says that they open nothing else. Without `reads`, `fastgate check` warns when it can't see what a command opens (FG2062) |
-| `writes` | files that the commands make in the project. Then other worktrees can't share the service |
+| `writes` | files that the commands make in the project, also a log that a command only names, as in `server >> logs/db.log`. Then other worktrees can't share the service |
 | `depends-on` | services of the same file that start first and end last |
 | `at-once` | so many tests may use it at the same time, over all runs |
 | `limit`, `reuse`, `description` | time for the commands (`60m`); `reuse: false` runs every check that uses it each time; what it is |
