@@ -331,6 +331,14 @@ pub enum RustScope {
 }
 
 impl RustScope {
+    /// The packages that all or a part of runs, as the target spells them.
+    pub fn packages(&self) -> &[String] {
+        match self {
+            Self::Packages(packages) => packages,
+            Self::Integration { package, .. } => std::slice::from_ref(package),
+        }
+    }
+
     pub fn apply_to(&self, build: &mut RustBuild) {
         match self {
             Self::Packages(packages) => build.packages.clone_from(packages),

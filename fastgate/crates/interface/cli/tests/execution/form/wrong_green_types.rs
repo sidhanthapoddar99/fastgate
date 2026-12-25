@@ -73,6 +73,8 @@ fn only_a_read_file_starts_it(project: &Project, on: &str, read: (&str, &str), u
     project.write(path, text);
     assert_eq!(rung(project, &["gate"], on), "failed", "{path}");
     project.write(path, &before);
+    // It was not green, so it is asked once more, and its pass over the same files answers.
+    assert_eq!(rung(project, &["gate"], on), "passed", "{path} as before");
     project.write(unread, "x = 2\n");
     assert_eq!(rung(project, &["gate"], on), "no-work", "{unread}");
 }

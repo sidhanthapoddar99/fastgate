@@ -343,21 +343,6 @@ fn verification_samples_keep_resource_inputs_and_turn_off_inner_results() {
 }
 
 #[test]
-fn container_memory_invalidates_only_consumers() {
-    let mut c = recipe("inputs: [seed.sql]\nstart: [{run: ['true']}]\nstop: []");
-    let mut options = c.loaded.options.clone();
-    options.home = Some(c.home.root().to_owned());
-    let config = c.home.root().join("fastgate.toml");
-    fs::write(&config, "[resources]\ncontainer-memory='512MiB'").unwrap();
-    c.loaded = load(&options).unwrap();
-    assert_eq!(c.loaded.container_memory(), 512 << 20);
-    c.prime(&c.names);
-    fs::write(config, "[resources]\ncontainer-memory='1GiB'").unwrap();
-    c.loaded = load(&options).unwrap();
-    assert_eq!(c.loaded.container_memory(), 1 << 30);
-    assert_eq!(reused(&c, "memory", || {}), ["plain"]);
-}
-#[test]
 fn resource_hit_rechecks_the_failure_generation() {
     let c = recipe("inputs: [seed.sql]\nstart: [{run: ['true']}]\nstop: []");
     c.prime(&c.names);

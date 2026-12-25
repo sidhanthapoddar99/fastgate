@@ -65,7 +65,8 @@ fn every_command_learns_the_memory_and_a_new_size_starts_a_new_service() {
         assert_eq!(charged, Some(64 << 20), "{kept:#}");
         // The machine's default charge is not this resource's.
         container_memory(p, "128MiB");
-        common::assert_reused(&p.json(&["run", "a", "--json"], env).0, &["a"]);
+        run(p, &["run", "a", "--json"], env);
+        assert_eq!(entries(root, "prepare").len(), 1);
         resize(p, "64MiB", "65MiB");
         let (doc, out) = p.json(&["run", "a", "--json"], env);
         assert!(out.status.success(), "{doc}");

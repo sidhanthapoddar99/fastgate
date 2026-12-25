@@ -46,6 +46,12 @@ fn a_rung_with_only_command_units_runs_them_in_every_mode() {
     assert_eq!(statuses(&doc)[0], "failed", "{doc:#}");
     assert_eq!(commands(&doc, 0), ["app-style"], "{doc:#}");
     fs::write(root.join("app/style.txt"), "ok\n").unwrap();
+    let doc = gate(&sample, &["--changed"], 0);
+    assert_eq!(
+        commands(&doc, 0),
+        ["app-style"],
+        "it was not green: {doc:#}"
+    );
 
     fs::write(root.join("app/shapes.txt"), "bad\n").unwrap();
     commit(root, "a shape the typecheck command refuses");
@@ -53,6 +59,7 @@ fn a_rung_with_only_command_units_runs_them_in_every_mode() {
     assert_eq!(statuses(&doc)[..2], ["no-work", "failed"], "{doc:#}");
     assert_eq!(commands(&doc, 1), ["app-shapes"], "{doc:#}");
 
+    fs::write(root.join("app/shapes.txt"), "ok\n").unwrap();
     // A source file still needs a checker of its own.
     fs::write(root.join("app/lint.py"), "value = 2\n").unwrap();
     let doc = gate(&sample, &["--changed"], 3);

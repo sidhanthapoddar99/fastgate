@@ -6,7 +6,8 @@
 use super::Project;
 use std::collections::BTreeSet;
 
-const BASE: &str = "paths: [base/**]\ncustom:\n  t: { type: test, run: [sh, base/t.sh], reads: [] }\n";
+const BASE: &str =
+    "paths: [base/**]\ncustom:\n  t: { type: test, run: [sh, base/t.sh], reads: [] }\n";
 const APP: &str = "\
 paths: [app/**]
 uses: [base]
@@ -54,16 +55,41 @@ const FILES: [(&str, &[&str]); 20] = [
     // Git ignores these.
     ("made/word", &["app.data"]),
     ("made/proto", &["api.recipe"]),
-    ("made/seed", &["api.service"]),
+    // The recipe's check counts it too, which costs a run and hides nothing.
+    ("made/seed", IN_API),
     ("made/free", &[]),
 ];
 
-/// One edit of a value in each kind of config file, with the checks that it starts.
+/// After an edit of these the recipe runs again and writes the same, so an earlier pass answers.
+const SAME: [&str; 3] = ["tools/make.sh", "tools/part.sh", "made/proto"];
+
+/// One edit of a value in each kind of config file, with the checks that it starts. No pass answers by
+/// the line of one check in a boundary file that is not committed.
 const CONFIG: [(&str, &str, &str, &[&str]); 4] = [
-    (".fastgate/boundaries/base.yaml", "reads: []", "reads: [], env: { A: b }", &["base.t"]),
-    (".fastgate/boundaries/app.yaml", "data/*.json", "data/*", &["app.data"]),
-    (".fastgate/recipes/gen.yaml", "proto/**", "proto/*", &["api.recipe"]),
-    (".fastgate/resources/db.yaml", "cleanup: ['true']", "cleanup: ['false']", &["api.service"]),
+    (
+        ".fastgate/boundaries/base.yaml",
+        "reads: []",
+        "reads: [], env: { A: b }",
+        &["app.data", "app.t", "base.t"],
+    ),
+    (
+        ".fastgate/boundaries/app.yaml",
+        "data/*.json",
+        "data/*",
+        IN_APP,
+    ),
+    (
+        ".fastgate/recipes/gen.yaml",
+        "proto/**",
+        "proto/*",
+        &["api.recipe"],
+    ),
+    (
+        ".fastgate/resources/db.yaml",
+        "cleanup: ['true']",
+        "cleanup: ['false']",
+        &["api.service"],
+    ),
 ];
 
 fn project() -> Project {
@@ -74,14 +100,20 @@ fn project() -> Project {
         (".fastgate/boundaries/api.yaml", API),
         (".fastgate/recipes/gen.yaml", RECIPE),
         (".fastgate/resources/db.yaml", SERVICE),
-        ("tools/make.sh", ". tools/part.sh\nmkdir -p out\ncat proto/a > out/a\n"),
+        (
+            "tools/make.sh",
+            ". tools/part.sh\nmkdir -p out\ncat proto/a > out/a\n",
+        ),
         ("tools/start.sh", "sh tools/serve.sh\n"),
         (".gitignore", "/out\n/made\n"),
         (".fastignore", "/none\n"),
     ];
     let given: Vec<_> = files.iter().map(|(path, _)| *path).collect();
     let rest = FILES.iter().map(|(path, _)| *path);
-    files.extend(rest.filter(|path| !given.contains(path)).map(|path| (path, "# one\n")));
+    files.extend(
+        rest.filter(|path| !given.contains(path))
+            .map(|path| (path, "# one\n")),
+    );
     let project = Project::new(&files);
     assert_eq!(started(&project, 0), set(ALL));
     project
@@ -102,7 +134,7 @@ fn picked(project: &Project) -> BTreeSet<String> {
 /// The checks that a run of everything starts, because no green answers for them.
 #[track_caller]
 fn started(project: &Project, exit: i32) -> BTreeSet<String> {
-    let (report, got) = project.ask(&["run"]);
+    let (report, got) = project.ask(&["run", "--no-fail-fast"]);
     assert_eq!(got, exit, "{report:#}");
     let targets = report["targets"].as_array().into_iter().flatten();
     let fresh = targets.filter(|target| target["cache"]["state"] != "reused");
@@ -121,11 +153,14 @@ fn the_changed_files_lead_to_the_checks_that_no_green_answers() {
         let (picked, started) = (picked(&project), started(&project, 0));
         // A file of the config leads to all that it can say something about. Its values decide.
         let more = path.starts_with(".fastgate/") && started.is_subset(&picked);
-        if started != set(checks) || picked != started && !more {
-            wrong.push(format!("{path}: leads to {picked:?}, and {started:?} started"));
+        let same = SAME.contains(&path) && started.is_empty() && picked == set(checks);
+        if !same && (started != set(checks) || picked != started && !more) {
+            wrong.push(format!(
+                "{path}: leads to {picked:?}, and {started:?} started"
+            ));
         }
         std::fs::write(&at, before).expect("written");
-        started_none(&project);
+        started_none(&project, path);
     };
     for (path, checks) in FILES {
         edit(path, &|text| format!("{text}\n# two\n"), checks);
@@ -137,14 +172,36 @@ fn the_changed_files_lead_to_the_checks_that_no_green_answers() {
 }
 
 #[track_caller]
-fn started_none(project: &Project) {
-    assert_eq!(started(project, 0), set(&[]), "with every file as before");
+fn started_none(project: &Project, after: &str) {
+    // A pass holds one state of the ignored files that a build read, so the earlier one is gone.
+    if after == "made/seed" {
+        started(project, 0);
+    }
+    let (report, exit) = project.ask(&["run"]);
+    let targets = report["targets"].as_array().into_iter().flatten();
+    let fresh = targets.filter(|target| target["cache"]["state"] != "reused");
+    let why: Vec<_> = fresh.map(|it| (&it["name"], &it["cache"]["why"])).collect();
+    assert!(
+        exit == 0 && why.is_empty(),
+        "every file is as before {after}: {why:#?}"
+    );
+}
+
+/// The exit of a gate, and the checks that it asks.
+fn gated(project: &Project) -> (i32, BTreeSet<String>) {
+    let (report, exit) = project.ask(&["gate"]);
+    let rungs = report["rungs"].as_array().into_iter().flatten();
+    let targets = rungs.filter_map(|rung| rung["details"]["targets"].as_array());
+    let names = targets
+        .flatten()
+        .filter_map(|target| target["name"].as_str());
+    (exit, names.map(str::to_owned).collect())
 }
 
 /// The first check is red for its own file, and the second one for something that no key holds, so
-/// its earlier green has the same key.
+/// its earlier green has the same key. A run of the changes asks for neither.
 #[test]
-fn a_red_end_leads_to_its_check_as_long_as_no_green_answers() {
+fn a_gate_asks_a_red_check_as_long_as_no_green_answers() {
     let project = project();
     for (path, red, check) in [
         ("app/t.sh", "exit 1\n", "app.t"),
@@ -159,15 +216,15 @@ fn a_red_end_leads_to_its_check_as_long_as_no_green_answers() {
             started(&project, 1);
         }
         project.commit("over a red check");
+        assert_eq!(picked(&project), set(&[]));
         for _ in 0..2 {
-            assert_eq!(picked(&project), set(&[check]));
-            assert_eq!(started(&project, 1), set(&[check]));
+            assert_eq!(gated(&project), (1, set(&[check])));
         }
         let _ = std::fs::remove_file(project.notes.join("red"));
         project.write(path, "exit 0\n");
         started(&project, 0);
         project.commit("repaired");
-        assert_eq!(picked(&project), set(&[]));
-        started_none(&project);
+        assert_eq!(gated(&project), (0, set(&[])));
+        started_none(&project, path);
     }
 }
