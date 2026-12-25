@@ -319,3 +319,16 @@ fn reads_table_does_not_treat_an_extensionless_script_as_plain_data() {
     ]);
     assert!(Web.inputs(&files.sources()).is_none());
 }
+
+/// Only the names decide it, so a caller asks before it reads thousands of files.
+#[test]
+fn a_config_of_the_tool_leaves_nothing_to_scan_by_its_name_alone() {
+    let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+    let plain: Vec<String> = names(&["a.test.ts", "lib/a.ts", "package.json"]);
+    assert!(Web.may_scan(plain.iter()));
+    for config in ["web/vite.config.ts", "tsconfig.json", "lib/setup.ts"] {
+        let all = [plain.clone(), names(&[config])].concat();
+        assert!(!Web.may_scan(all.iter()), "{config}");
+    }
+    assert!(!Python.may_scan(names(&["test_a.py", "conftest.py"]).iter()));
+}

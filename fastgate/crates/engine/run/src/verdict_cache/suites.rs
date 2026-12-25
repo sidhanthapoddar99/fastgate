@@ -106,6 +106,7 @@ pub(super) fn inputs<A: Fn(&str) -> bool>(
     if root != listing.files().root()
         || run.cwd.as_deref().is_some_and(|cwd| cwd != root)
         || !standard(suite, env)
+        || !scan.may_scan(listing.inventory().iter())
         || !plain_parents(root, scan)
     {
         return None;
