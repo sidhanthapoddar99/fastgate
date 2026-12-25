@@ -73,7 +73,7 @@ impl Run<'_> {
         (extras, proved): (Option<&Extras>, Option<&Proved>),
     ) -> Result<Row, &'static str> {
         let name = target.name.as_str();
-        if self.always_runs(name) {
+        if self.always_runs(name) && self.always == super::super::Always::Runs {
             return Err("nothing vouches for what the target reads");
         }
         let (end, found, complete) = match proved {

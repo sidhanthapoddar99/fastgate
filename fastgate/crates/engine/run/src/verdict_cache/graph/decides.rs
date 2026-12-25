@@ -43,7 +43,7 @@ impl Run<'_> {
         whole: Option<&Builds>,
         (stamps, sample): (&Arc<Stamps>, SampleRate),
     ) -> (Lookup<VerdictPass>, Place) {
-        if !self.graph_decides() || self.always_runs(&looked.target) {
+        if !self.graph_decides() || self.only_keeps(&looked.target) {
             return found;
         }
         let answer = self.graph_answer(looked, whole, stamps);
@@ -159,7 +159,9 @@ impl Run<'_> {
                 false => Purpose::Decides,
             },
             here_only: self.selecting,
-            max_age: None,
+            max_age: self
+                .always_runs(&looked.target)
+                .then_some(super::super::always::DAY),
         }
     }
 

@@ -70,7 +70,7 @@ impl Run<'_> {
     ) {
         let (target, choice) = (looked.target.as_str(), &looked.pending.choice);
         let is_another_ones = self.graph.leaves_misses && matches!(passes, Passes::Run);
-        if self.confirms || is_another_ones || self.always_runs(target) {
+        if self.confirms || is_another_ones || self.only_keeps(target) {
             return;
         }
         let work = self.graph_work(target, choice);
@@ -107,7 +107,9 @@ impl Run<'_> {
                 files: Files::new(self.graph_root(), Arc::clone(stamps)),
                 purpose: Purpose::Compares,
                 here_only: false,
-                max_age: None,
+                max_age: self
+                    .always_runs(target)
+                    .then_some(super::super::always::DAY),
             });
             self.side(looked, matches!(passes, Passes::Match(_)))
         };

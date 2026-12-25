@@ -164,10 +164,11 @@ impl Run<'_> {
         self.checked.contains_key(target)
     }
 
-    /// The key that holds the work of `target`: that of a check is its own, and that of a target is
-    /// the one that a failure is remembered under, which names neither a filter nor a build.
+    /// The key that holds the work of `target`: that of a check or a target that always runs is its
+    /// own, and that of any other target is the one that a failure is remembered under, which names
+    /// neither a filter nor a build.
     fn work_key<'c>(&self, target: &str, choice: &'c Choice) -> &'c VerdictKey {
-        match self.is_check(target) {
+        match self.is_check(target) || self.always_runs(target) {
             true => &choice.key,
             false => &choice.failed,
         }
@@ -179,11 +180,10 @@ impl Run<'_> {
         self.store.graph_work(check, key, &choice.failed)
     }
 
-    /// Says that `target` is about to run, when it was looked up. The key of one that always runs
-    /// names no file, so there is no work to speak of.
+    /// Says that `target` is about to run, when it was looked up and may leave a result in the graph.
     pub(super) fn graph_start(&self, target: &str) {
         if let Some(pending) = self.pending.get(target)
-            && !self.always_runs(target)
+            && (!self.always_runs(target) || self.always != super::Always::Runs)
             && let Some(beside) = self.graph_beside()
         {
             beside.start(&self.graph_work(target, &pending.choice));
@@ -193,7 +193,7 @@ impl Run<'_> {
     /// What tells the graph of a failure of `target` while it still runs.
     pub(crate) fn tells_red(&self, target: &str) -> Option<TellsRed> {
         let pending = self.pending.get(target)?;
-        if self.always_runs(target) {
+        if self.always_runs(target) && self.always == super::Always::Runs {
             return None;
         }
         let scope = self
