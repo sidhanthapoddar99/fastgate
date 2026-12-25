@@ -1,9 +1,9 @@
 //! Remove inherited session state and normalize the locale before admission or execution.
 
 use crate::frame::spec::Failure;
-use fastgate_base::env::{RETIRED_SEED_ENV, display_term, fixed_locale, fold_name, is_locale_name};
+use fastgate_base::env::{display_term, fixed_locale, fold_name, is_locale_name};
+use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::CANNOT_START;
-use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::load::{Enter, Named};
 use fastgate_workspace::config::{Config, session_environment};
@@ -37,12 +37,6 @@ fn load_with(
 ) -> Result<Loaded, Failure> {
     let early = enter_early;
     let loaded = crate::selection::load_entering(args, Enter { early, whole })?;
-    if std::env::var_os(RETIRED_SEED_ENV).is_some() {
-        return Err(Diagnostic::error(
-            &BAD_VALUE,
-            format!("{RETIRED_SEED_ENV} has been removed with cross-worktree Cargo dependency seeding. Unset it before running fastgate."),
-        ).into());
-    }
     // Latch fastgate's own terminal display hints once after any self-restart.
     let _ = display_term();
     Ok(loaded)
@@ -110,7 +104,7 @@ fn wanted(value: &str) -> Option<OsString> {
 }
 
 /// Restarts the same executable with the same PID, arguments and descriptors, when something
-/// changes. This runs before admission so tool probes, prepare steps and runners share the same
+/// changes. This runs before admission so tool probes, recipes and runners share the same
 /// environment.
 fn restart(change: &Change, rust: &BTreeMap<String, String>) -> Result<(), Failure> {
     if change.gone.is_empty() && change.locale.is_none() && rust.is_empty() {

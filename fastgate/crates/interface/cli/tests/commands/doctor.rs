@@ -21,17 +21,14 @@ fn doctor_shows_an_accounting_source_without_writing() {
 
 #[test]
 fn doctor_reports_a_configured_budget_and_an_explicit_zero() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let home = s.home.path().join("fastgate");
     for (setting, expected, mode) in [("2GiB", 2_u64 << 30, "configured"), ("0GiB", 0, "disk")] {
         fs::write(
-            home.join("fastgate.toml"),
-            format!(
-                "{}[builds]\nram-budget = '{setting}'\n",
-                crate::common::fixture::DISK_RESERVE
-            ),
+            home.join("fastgate.yaml"),
+            format!("reserve:\n  disk-floor: 0KiB\nram:\n  budget: {setting}\n"),
         )
-        .expect("fixture global config");
+        .expect("the home's settings");
         let (doc, out) = s.json(&["doctor"]);
         assert_eq!(code(&out), 0, "{doc}");
         let ram = &doc["ram_builds"];

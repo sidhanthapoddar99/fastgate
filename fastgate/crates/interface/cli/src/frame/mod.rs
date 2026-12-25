@@ -24,7 +24,6 @@ pub(crate) mod suggest;
 pub(crate) mod tree;
 pub(crate) mod usage_error;
 pub(crate) mod worker;
-mod wrapper;
 
 use crate::commands::cache::daily::AfterAnswer;
 use clap::ArgMatches;
@@ -167,6 +166,7 @@ pub(crate) fn main() -> std::process::ExitCode {
     } else {
         own_output::keep(own_output::of_this_process());
         fastgate_queue::store::note_start();
+        fastgate_update::sweep_aside();
         None
     };
     let address = run_worker.as_ref().and_then(|_| worker_channel(&mut args));
@@ -200,17 +200,7 @@ pub(crate) fn main() -> std::process::ExitCode {
     crash::late();
     let exit = match stream.into_inner() {
         Some(stream) => stream.finish(printed),
-        None => {
-            let code = if is_worker {
-                stopped_worker::write(&printed)
-            } else {
-                emit::write(&printed)
-            };
-            if let Some(signal) = printed.signal {
-                fastgate_db::cli::die_by(signal);
-            }
-            code
-        }
+        None => answer(printed, is_worker),
     };
     if let Some(cleanup) = after_answer.into_inner()
         && exit != events::INTERRUPTED
@@ -220,6 +210,21 @@ pub(crate) fn main() -> std::process::ExitCode {
         let _ = panic::guard(clean);
     }
     std::process::ExitCode::from(exit)
+}
+
+/// Prints what a command without a foreground says, then keeps what it leaves in the store, and
+/// returns the exit code.
+fn answer(mut printed: Printed, is_worker: bool) -> u8 {
+    let leaves = printed.leaves.take();
+    let exit = if is_worker {
+        stopped_worker::write(&printed)
+    } else {
+        emit::write(&printed)
+    };
+    if let Some(leaves) = leaves {
+        leaves.settle(exit);
+    }
+    exit
 }
 
 fn worker_channel(args: &mut Vec<OsString>) -> Option<fastgate_link::events::Endpoint> {
@@ -400,7 +405,7 @@ fn dispatch(
         json,
         live: stream.map(|stream| &stream.live),
         run_config: run_config.as_ref(),
-        insight_receipts: None,
+        gate_times: None,
         event_address: address,
         after_answer: run_worker.is_none().then_some(after_answer),
         run_worker,
@@ -409,15 +414,7 @@ fn dispatch(
         admission: &admission,
     };
     let command = ctx.path.join(" ");
-    let wrapper = spec
-        .docs
-        .iter()
-        .any(|doc| doc.path == command && doc.wrapper);
-    if wrapper && json {
-        return emit::failed(json, &command, &[wrapper::refuse_json(&command)], 2);
-    }
-    let result =
-        wrapper::only_a_wrapper_passes_a_child_on(wrapper, &command, (spec.run)(&ctx, sub));
+    let result = (spec.run)(&ctx, sub);
     if ctx
         .run_worker
         .as_ref()
@@ -427,11 +424,7 @@ fn dispatch(
     } else {
         let mut printed = emit::result(json, &command, result);
         ctx.admission.attach(json, &mut printed);
-        if wrapper {
-            wrapper::to_stderr(printed)
-        } else {
-            printed
-        }
+        printed
     }
 }
 

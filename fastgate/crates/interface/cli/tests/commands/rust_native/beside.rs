@@ -1,30 +1,30 @@
 //! Two Clippy units that build in different folders run at the same time.
 
-use super::{CONFIG, LIB, fs, git, project, report_with_env};
+use super::{LIB, MAIN, NATIVE, NO_FORMAT, fs, git, project, report_with_env};
 use crate::common::{NATIVE_MEMORY, Sample};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Two workspaces, each with its Clippy unit.
+/// The lints of [`two_workspaces`].
+const WORKSPACES: [&str; 2] = ["app.lint", "other.lint"];
+
+/// Two workspaces, each a boundary with its lint.
 fn two_workspaces(meets: usize) -> Sample {
-    two_units(meets, ["", "root = \"other\""])
+    let own = format!("{NATIVE}{NO_FORMAT}root: .\n");
+    let other = "language: rust\nroot: other\npaths: [other/**]\ntest: false\nformat: false\n";
+    let boundaries = [
+        ("boundaries/app.yaml", &*own),
+        ("boundaries/other.yaml", other),
+    ];
+    two_lints(meets, &boundaries)
 }
 
-/// Two Clippy units, each with its line of `own`. Each mock Clippy waits until `meet` holds as many
-/// names as `meets` says, and leaves its own there with its priority.
-fn two_units(meets: usize, own: [&str; 2]) -> Sample {
+/// These boundaries, which have two lints. Each mock Clippy waits until `meet` holds as many names
+/// as `meets` says, and leaves its own there with its priority.
+fn two_lints(meets: usize, boundaries: &[(&str, &str)]) -> Sample {
     let sample = project();
     let root = sample.dir.path();
-    let (units, _) = CONFIG.split_once("[target.rust-types]").unwrap();
-    let units = units
-        .replace("cpu = \"2\"", "cpu = \"1\"")
-        .replace("512MiB", "8GiB")
-        .replace("\"src/**\"", "\"src/**\", \"other/**\"");
-    let (before, clippy) = units.split_once("[target.clippy]").unwrap();
-    let [first, second] = own;
-    let config = format!(
-        "{before}[target.clippy]\n{first}{clippy}\n[target.clippy-other]\n{second}{clippy}"
-    );
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    sample.config(&[&[("fastgate.yaml", MAIN)][..], boundaries].concat());
+    sample.machine("cpu=1 memory=8GiB");
     fs::create_dir_all(root.join("other/src")).unwrap();
     let manifest = "[package]\nname = \"other\"\nedition = \"2024\"\n";
     fs::write(root.join("other/Cargo.toml"), manifest).unwrap();
@@ -41,11 +41,12 @@ fn two_units(meets: usize, own: [&str; 2]) -> Sample {
 
 /// The names and priorities the mock Clippys left, after a whole lint with `memory` MiB.
 fn met(sample: &Sample, memory: &str) -> BTreeSet<String> {
-    places(sample, memory).into_keys().collect()
+    places(sample, memory, WORKSPACES).into_keys().collect()
 }
 
-/// [`met`], each with the folder it built in, and on the next line the cores it could use.
-fn places(sample: &Sample, memory: &str) -> BTreeMap<String, String> {
+/// [`met`] of these two lints, each with the folder it built in, and on the next line the cores it
+/// could use.
+fn places(sample: &Sample, memory: &str, lints: [&str; 2]) -> BTreeMap<String, String> {
     let meet = sample.home.path().join("meet");
     fs::create_dir(&meet).unwrap();
     let env = [
@@ -55,7 +56,7 @@ fn places(sample: &Sample, memory: &str) -> BTreeMap<String, String> {
     let doc = report_with_env(sample, &["lint", "--changed", "HEAD~1"], 0, &env);
     let units = doc["units"].as_array().unwrap();
     let names: Vec<_> = units.iter().map(|unit| &unit["name"]).collect();
-    assert_eq!(names, ["clippy", "clippy-other"], "the report's order");
+    assert_eq!(names, lints, "the report's order");
     let left = fs::read_dir(&meet).unwrap().map(Result::unwrap);
     let one = |file: fs::DirEntry| {
         let place = fs::read_to_string(file.path()).unwrap();
@@ -86,13 +87,17 @@ fn two_systems_of_one_workspace_are_checked_at_the_same_time() {
         return;
     }
     let systems = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"];
-    let args = systems.map(|system| format!("args = [\"--target={system}\"]"));
-    let sample = two_units(2, [&args[0], &args[1]]);
+    let [own, other] = systems;
+    let app = format!(
+        "{NATIVE}{NO_FORMAT}typecheck: false\n\
+         lint: {{ platform: {own}, also: {{ windows: {{ platform: {other} }} }} }}\n"
+    );
+    let sample = two_lints(2, &[("boundaries/app.yaml", &app)]);
     for system in systems {
         let library = format!(".rustup/toolchains/1.100.1-test-fixture/lib/rustlib/{system}/lib");
         fs::create_dir_all(sample.home.path().join(library)).unwrap();
     }
-    let places = places(&sample, "4096");
+    let places = places(&sample, "4096", ["app.lint", "app.lint-windows"]);
     let folders: BTreeSet<_> = places
         .values()
         .map(|place| place.lines().next().unwrap().rsplit_once('/').unwrap())
@@ -123,7 +128,7 @@ fn clippy_may_run_on_every_core_whatever_its_number_of_jobs() {
     let own = own
         .lines()
         .find_map(|line| line.strip_prefix("Cpus_allowed_list:"));
-    let places = places(&two_workspaces(1), "2048");
+    let places = places(&two_workspaces(1), "2048", WORKSPACES);
     let cores: BTreeSet<_> = places.values().map(|place| place.lines().nth(1)).collect();
     assert_eq!(cores, BTreeSet::from([own.map(str::trim)]), "{places:?}");
 }

@@ -143,11 +143,6 @@ pub fn document(markdown: &str) -> Named {
     text::document(markdown)
 }
 
-/// Whether a document contains file reads or an example the scan cannot resolve.
-pub fn document_names_a_file_macro(text: &str) -> bool {
-    document(text) != Named::default()
-}
-
 fn names(text: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices("include").any(|(at, name)| {

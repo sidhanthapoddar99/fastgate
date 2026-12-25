@@ -3,10 +3,11 @@
 
 pub(crate) mod boundaries;
 mod counted;
-pub(crate) mod follows;
 pub(crate) mod inputs;
 pub(crate) mod json;
 pub(crate) mod missing;
+pub(crate) mod not_green;
+pub(crate) mod older;
 pub(crate) mod opt_in;
 mod private;
 pub(crate) mod readers;
@@ -144,10 +145,11 @@ pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Chosen,
     }
 }
 
-/// The rules measured against the files git tracks under the project root. Outside a git work
-/// tree the measure cannot run, which is an error, because a check that could not run never
-/// passes. The tracked inventory is also used for project advice.
-pub(crate) fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Vec<String>) {
+/// Lists tracked files on disk and checks unignored private paths once, so `fastgate check` can
+/// run tree matching and import scanning in parallel.
+pub(crate) fn tracked_files(
+    loaded: &Loaded,
+) -> fastgate_diag::Result<(Vec<String>, Vec<Diagnostic>)> {
     let read = || -> fastgate_diag::Result<_> {
         let repo = fastgate_workspace::git::Repo::open_kept(&loaded.root)?;
         // The one listing that the note of a new file reads after this.
@@ -156,20 +158,13 @@ pub(crate) fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Ve
         let unignored = private::unignored(loaded, &repo, &files)?;
         Ok((files, unignored))
     };
-    match read() {
-        Ok((files, unignored)) => {
-            let mut diagnostics = tree_with_tracked(loaded, compiled, &files);
-            diagnostics.extend(unignored);
-            (diagnostics, files)
-        }
-        Err(d) => (
-            vec![(*d).note(
-                "the tree checks need the files git tracks: a rule that matches none, a rule that \
+    read().map_err(|d| {
+        (*d).note(
+            "the tree checks need the files git tracks: a rule that matches none, a rule that \
              never wins, tracked files missing from boundaries",
-            )],
-            Vec::new(),
-        ),
-    }
+        )
+        .boxed()
+    })
 }
 
 pub(crate) fn tree_with_tracked(

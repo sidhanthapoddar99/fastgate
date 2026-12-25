@@ -325,22 +325,6 @@ pub fn hard_link_count(file: &File) -> io::Result<u64> {
     }
 }
 
-/// Whether the current process has write permission on `path` and the file is not marked read-only.
-pub fn is_writable(path: &Path, meta: &Metadata) -> bool {
-    if meta.permissions().readonly() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        rustix::fs::access(path, rustix::fs::Access::WRITE_OK).is_ok()
-    }
-    #[cfg(windows)]
-    {
-        let _ = path;
-        true
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

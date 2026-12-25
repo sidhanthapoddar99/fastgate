@@ -294,7 +294,6 @@ mod tests {
         let reused = fastgate_run::session::ReusedPass {
             origin: "r".into(),
             passed: 3,
-            after_steps: None,
             chosen: None,
         };
         let mut split = target(

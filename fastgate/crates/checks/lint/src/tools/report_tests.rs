@@ -148,7 +148,7 @@ fn a_mypy_build_summary_must_agree_with_what_it_printed() {
 }
 
 #[test]
-fn oxlint_rejects_zero_coordinates_before_they_reach_sarif() {
+fn oxlint_rejects_zero_coordinates_before_they_reach_a_finding() {
     for (line, column) in [(0, 1), (1, 0)] {
         let stdout = format!(
             r#"{{"diagnostics":[{{"message":"w","filename":"a.ts","severity":"warning","labels":[{{"span":{{"line":{line},"column":{column}}}}}]}}],"number_of_files":1}}"#

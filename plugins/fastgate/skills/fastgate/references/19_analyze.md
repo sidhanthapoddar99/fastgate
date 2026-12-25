@@ -302,7 +302,7 @@ The time is the core time divided by the threads used, so the two rows below it 
 - **The rule.** A difference is clear when each side has at least 5 runs and the middle run of each side lies outside the usual spread of the other. The usual spread goes from the lowest run to the highest, without the lowest and the highest tenth. Report "no clear difference" as that, and never as "a bit faster".
 - **Like against like.** The table of checks compares a check with itself, when it ran whole and green under the same command, `run` or `gate`. The table of commands compares green commands with the same words that ran and reused the same checks. Everything left out is counted with its reason.
 - **Two runs** have no spread. They differ clearly when they are further apart than the usual spread of the last 20 runs like them is wide. When the two are not alike, the answer says why, and the checks that ran whole in both are still compared.
-- **Waits.** A check's time is without what it waited for others of its run, such as a shared build, a test slot or memory. `can be a wait` beside a difference means that it is not proven: some runs of the slower side do not say what they waited, or their waits for the test database are long enough to make it. Do not call the check slower or faster then. Look at its core time, which no wait changes.
+- **Waits.** A check's time is without what it waited for others of its run, such as a shared build, a test slot or memory. `can be a wait` beside a difference means that it is not proven: some runs of the slower side do not say what they waited. Do not call the check slower or faster then. Look at its core time, which no wait changes.
 - **`trend`** shows the middle wait of each day beside the time. It gives the time, the core time and the threads used each their own days of change, and names the versions of fastgate whose first run was on that day. Slow days in the middle need at least 10 runs to be named, and the table of days shows shorter ones.
 
 ## Why checks ran again
@@ -344,7 +344,7 @@ The runs that chose some of the cases
 
 ## What the run graph would have done
 
-Each run asks the project's run graph what it would have answered, beside the kept passes, which alone decide (`04_reuse.md` § The run graph). `fastgate analyze graph` adds these comparisons up. It takes the filters of `fastgate analyze` but `--target`. Each run keeps its comparisons for as long as the run itself is kept, and an export carries them.
+Each run asks the project's run graph what it would have answered, beside the kept passes, which alone decide unless `run-graph: decide` (`04_reuse.md` § The run graph). `fastgate analyze graph` adds these comparisons up. It takes the filters of `fastgate analyze` but `--target`. Each run keeps its comparisons for as long as the run itself is kept, and an export carries them.
 
 | Answer | What it means |
 |---|---|
@@ -359,7 +359,7 @@ Each run asks the project's run graph what it would have answered, beside the ke
 - `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. Their comparison is in `run_graph` of their own `--json`.
 - With `run-graph: off` everything stands under "not compared".
 - `(4 unknown)` beside a time counts the work whose time nobody measured. fastgate does not measure the processor time of a check, or how long each part of a check took when its pass was earned.
-- There is nothing to do about a disagreement. The graph decides nothing, so no run of yours was wrong because of it.
+- There is nothing to do about a disagreement. Where the passes decide, no run of yours was wrong because of it. Where the graph decides, "only the graph reuses" means that it answered, and "only the passes reuse" that the work ran although a pass stood.
 
 ## Traps
 

@@ -8,8 +8,6 @@ mod groups;
 mod process;
 mod records;
 mod runner;
-#[cfg(test)]
-mod tests;
 
 use env::Search;
 use fastgate_run::contract::{Runner, Schedule};
@@ -25,22 +23,12 @@ use fastgate_run::language::Folder;
 /// The language of a Python project's tests.
 pub struct Python<'a> {
     records: Folder<'a>,
-    databases: Option<&'a dyn fastgate_run::database::Databases>,
 }
 
 impl<'a> Python<'a> {
     /// `records` holds what past runs taught about the project's test files.
     pub fn new(records: Folder<'a>) -> Self {
-        Self {
-            records,
-            databases: None,
-        }
-    }
-
-    /// The same broker that serves a native Rust target, inside this run's grant.
-    pub fn with_databases(mut self, databases: &'a dyn fastgate_run::database::Databases) -> Self {
-        self.databases = Some(databases);
-        self
+        Self { records }
     }
 }
 
@@ -51,10 +39,6 @@ fn suite(run: &Run) -> Option<(&Suite, bool)> {
         SuiteTool::Pytest { split, .. } => Some((suite, split)),
         _ => None,
     }
-}
-
-fn has_worker_database(suite: &Suite) -> bool {
-    suite.worker_database().is_some()
 }
 
 impl Language for Python<'_> {
@@ -68,7 +52,6 @@ impl Language for Python<'_> {
             suite,
             split,
             records: self.records,
-            databases: self.databases,
             schedule,
         }))
     }

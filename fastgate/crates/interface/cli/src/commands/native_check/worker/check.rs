@@ -1,8 +1,10 @@
 //! Run every selected checker under its verified resource grant and report its evidence.
 
+use super::ends;
 use super::open::Open;
 use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
+use super::schedule::shares::{Need, Shared};
 use super::unnamed::Makers;
 use super::{fault, recipes, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
@@ -17,32 +19,26 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::{capture::Session, owned::WorkPhase, room::Waits};
 use fastgate_lang_rust::clippy;
 use fastgate_lint::inputs::receipt::{LeftOut, Reads};
-use fastgate_lint::run::BuildReads;
-use fastgate_lint::{Control, Job, Scope, run_jobs};
+use fastgate_lint::run::{BuildFolder, BuildReads};
+use fastgate_lint::{Control, Job, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::Checked as Proved;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::SystemTime;
-
-/// A unit that the lint rung's pass answers: that pass, and the name it is shown under. The run
-/// copies the pass only once it is charged.
-pub(in crate::commands::native_check) struct SharedCheck<'a> {
-    pub original: &'a UnitResult,
-    pub name: String,
-}
 
 /// What a gate rung takes from an earlier rung of the same gate.
 #[derive(Default)]
 pub(in crate::commands::native_check) struct Borrowed<'a> {
-    /// Each unit an exact twin on the earlier rung answered, so it does not run.
-    pub aliases: Vec<SharedCheck<'a>>,
     /// Verified passes whose tools also answer for this rung. They prove coverage of the paths
     /// they checked and nothing else: every unit of this rung still runs. The rung reads them
     /// where the earlier rung keeps them, and copies none.
     pub credit: Vec<&'a UnitResult>,
+    /// Lint checks that would have answered for this rung had they passed, and did not.
+    pub unmet_lenders: Vec<String>,
     /// Whether the gate's other native rung follows. Its recipes run first then, because this rung
     /// may read what they make.
     pub ahead: bool,
@@ -83,19 +79,13 @@ pub(in crate::commands::native_check) fn check(
     let Scoped { home, project, .. } = scope;
     // Every result the run keeps is charged before it is kept, copies included.
     let mut retained = Retained::new();
-    let shared: Vec<_> = borrowed
-        .aliases
-        .iter()
-        .map(|unit| retained.copy(unit.original, &unit.name))
-        .collect();
     let given =
         |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
     let mut jobs = pick.jobs(loaded);
-    jobs.retain(|job| !given(&shared, job));
     let made = recipes::make(loaded, &jobs, (scope, borrowed.ahead))?;
     observed.with_made((loaded, repo, pick), (!made.steps.is_empty(), made.files))?;
-    let shared = joined([shared, made.blocked]);
-    jobs.retain(|job| !given(&shared, job));
+    let blocked = made.blocked;
+    jobs.retain(|job| !given(&blocked, job));
     // Another rung's passes may have answered every unit already. A look that cannot answer every
     // unit would only be made again under the grant.
     let looks = scope.lease.is_none() && !jobs.is_empty();
@@ -117,9 +107,6 @@ pub(in crate::commands::native_check) fn check(
         .map(|unit| retained.keep(unit))
         .collect::<Vec<_>>();
     jobs.retain(|job| !given(&answered, job));
-    let twins = twins(&jobs);
-    let selected = jobs.clone();
-    jobs.retain(|job| !twins.contains_key(job.unit.name.as_str()));
     let report = |mut units: Vec<UnitResult>, skipped: &[String], settled: Settled| {
         let place = |unit: &UnitResult| {
             let mut picked = pick.units.iter();
@@ -137,6 +124,8 @@ pub(in crate::commands::native_check) fn check(
             };
             unit.proof = Some(end.document());
         }
+        let green = units.iter().filter(|unit| unit.status() == Status::Passed);
+        ends::keep((loaded, pick), scope, green.map(|unit| (unit, true)));
         let judged = outcome(
             json,
             reference,
@@ -144,7 +133,7 @@ pub(in crate::commands::native_check) fn check(
             pick,
             &units,
             skipped,
-            &borrowed.credit,
+            (&borrowed.credit, &borrowed.unmet_lenders),
         );
         let mut report = lease_report(judged.outcome, scope.lease).diagnostics(settled.warnings);
         if !made.steps.is_empty() {
@@ -162,7 +151,7 @@ pub(in crate::commands::native_check) fn check(
         let settled = settle(answers, Vec::new());
         let carried = passes(&mut retained, &answered);
         let stored = names(&carried);
-        let (outcome, credited) = report(joined([shared, answered]), &[], settled);
+        let (outcome, credited) = report(joined([blocked, answered]), &[], settled);
         return Ok(Looked::Done(Box::new(Checked {
             outcome,
             credited,
@@ -223,50 +212,43 @@ pub(in crate::commands::native_check) fn check(
     };
     let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone())
         .map(|left_out| left_out.building_in(build_folders.values().map(|it| it.path.clone())))
-        .map(|left_out| match reads(&selected, observed) {
+        .map(|left_out| match reads(&jobs, observed) {
             Some(reads) => left_out.standing(&pick.tracked, threads, reads),
             None => left_out,
         })
         .and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
     let began = SystemTime::now();
-    let keeps = selected.iter().map(|job| job.unit);
+    let keeps = jobs.iter().map(|job| job.unit);
     let keeps = keeps.filter(|unit| fastgate_lint::tools::keeps_pass(unit.tool));
     let mut unlooked: Vec<&str> = keeps.map(|unit| unit.name.as_str()).collect();
     if let Some(answers) = &mut answers {
-        let looked: BTreeSet<_> = (selected.iter().map(|job| job.unit.name.as_str()))
+        let looked: BTreeSet<_> = (jobs.iter().map(|job| job.unit.name.as_str()))
             .filter(|name| answers.start(name))
             .collect();
         unlooked.retain(|name| !looked.contains(name));
     }
     let open = Open::start(scope, pick.kind.name(), unlooked.into_iter());
-    // The first lane's compiler jobs have their memory. A second one gets what is left, and only
-    // cores the first leaves free: its tools yield to the others.
     let front = fastgate_exec::producer::yielding();
-    let spare = schedule::lanes::jobs_beside(lease);
-    let beside = jobs.len() > 1 && spare > 0 && !front.is_empty() && session.can_overlap();
-    let place = |job: &Job<'_>| {
-        beside.then(|| clippy::builds_in(&loaded.root, job.unit, &build_folders))?
-    };
-    let places: Vec<_> = jobs.iter().map(place).collect();
+    let free = Shared::of(lease, session.can_overlap(), !front.is_empty());
+    let needs: Vec<_> = jobs
+        .iter()
+        .map(|job| need(loaded, job, (jobs.len() > 1).then_some(&build_folders)))
+        .collect();
     if let Some(tells) = scope.tells {
         tells.left(jobs.iter().map(|job| job.unit.name.as_str()));
     }
     let scheduled = schedule::run(
         &jobs,
-        (home, project),
+        (home, project, pick.kind.name()),
         &mut retained,
-        &places,
-        |job, lane| {
+        (&needs, free),
+        |job, share| {
             let mut job_ctx = ctx;
-            let mut threads = threads;
-            if lane != schedule::lanes::FIRST {
+            if share.yields {
                 job_ctx.control.front = &front;
-                threads = spare;
             }
-            let check = loaded.config.checks.get(&job.unit.name);
-            let alone = check.is_some_and(|check| !check.parallel);
-            let threads = if alone { 1 } else { threads };
+            let threads = share.threads as usize;
             job_ctx.threads = threads;
             let waits = Waits::default();
             let starts = lease.capture_check(serial, |told| waits.hear(told));
@@ -285,7 +267,7 @@ pub(in crate::commands::native_check) fn check(
                 unit.start_wait = waits.whole();
                 let waited = unit.start_wait.as_ref().map_or(0, |room| room.waited_ms);
                 unit.millis = unit.millis.saturating_sub(waited);
-                open.ended(unit, &twins);
+                open.ended(unit);
             }
             ended
         },
@@ -293,20 +275,12 @@ pub(in crate::commands::native_check) fn check(
     // A run that some passes answered says nothing of what the whole selection takes.
     let whole = scheduled.fresh_work && answered.is_empty();
     observed.fresh_work.set(whole);
-    let (mut fresh, mut skipped) = (scheduled.results, scheduled.skipped);
-    for (twin, source) in &twins {
-        if let Some(unit) = fresh.iter().find(|unit| unit.name() == *source) {
-            // The twin's own state never ran, and a failure on these inputs contradicts it too.
-            let own = selected.iter().find(|job| job.unit.name == **twin);
-            if let Some(job) = own.filter(|_| retained.status(unit) == Status::Failed) {
-                fastgate_lint::tools::state::forget(job.unit, &ctx);
-            }
-            fresh.push(retained.copy(unit, twin));
-        } else if skipped.iter().any(|name| name == source) {
-            skipped.push((*twin).to_owned());
-        }
-    }
+    let (fresh, skipped) = (scheduled.results, scheduled.skipped);
     // This comes before the files are known to have held still, because a failure counts all the same.
+    let failed = fresh
+        .iter()
+        .filter(|unit| retained.checked(unit).status != TargetStatus::Passed);
+    ends::keep((loaded, pick), scope, failed.map(|unit| (unit, false)));
     let red = |unit: &&UnitResult| retained.checked(unit).status != TargetStatus::Passed;
     let red: BTreeSet<_> = fresh.iter().filter(red).map(UnitResult::name).collect();
     let unknown = match &mut answers {
@@ -315,7 +289,7 @@ pub(in crate::commands::native_check) fn check(
     };
     // One of the changed files alone looked up no pass, and contradicts that of the whole unit.
     let failed = (&unknown, began);
-    let (kept_on, ended) = Ground::failed(loaded, &selected, observed, scope, repo, failed);
+    let (kept_on, ended) = Ground::failed(loaded, &jobs, observed, scope, repo, failed);
     if ended {
         open.close();
     }
@@ -327,9 +301,7 @@ pub(in crate::commands::native_check) fn check(
     let proved = fresh.iter().map(|unit| {
         let mut proved = retained.checked(unit);
         if let Some(over) = &mut proved.coverage {
-            // One build answered for a twin too.
-            let ran = twins.get(unit.name()).copied().unwrap_or(unit.name());
-            over.built = build_reads.of(ran);
+            over.built = build_reads.of(unit.name());
         }
         (unit.name().to_owned(), proved)
     });
@@ -345,21 +317,29 @@ pub(in crate::commands::native_check) fn check(
     let kept = passes(&mut retained, &fresh);
     let carried = passes(&mut retained, &answered);
     stored.extend(names(&carried));
-    let units = joined([fresh, shared, answered]);
+    let units = joined([fresh, blocked, answered]);
     let (outcome, credited) = report(units, &skipped, settled);
     let unkept = ground.iter().flat_map(|ground| ground.warnings());
     let warnings = scheduled.warnings.into_iter().chain(unkept).chain(lacking);
-    let mut outcome = outcome.diagnostics(warnings);
-    if !twins.is_empty() {
-        outcome = outcome.field("shared_units", twins);
-    }
     Ok(Looked::Done(Box::new(Checked {
-        outcome,
+        outcome: outcome.diagnostics(warnings),
         credited,
         fresh: kept,
         answered: carried,
         stored,
     })))
+}
+
+/// What the check `job` takes of the run: what its tool takes, or one thread when its config says that
+/// it may not use more. `folders` holds where the builds go, when another check may run beside it.
+fn need(loaded: &Loaded, job: &Job<'_>, folders: Option<&BTreeMap<PathBuf, BuildFolder>>) -> Need {
+    let mut takes = fastgate_lint::tools::takes(job.unit.tool);
+    let check = loaded.config.checks.get(&job.unit.name);
+    if check.is_some_and(|check| !check.parallel) {
+        (takes.threads, takes.share) = (1, 1);
+    }
+    let folder = folders.and_then(|folders| clippy::builds_in(&loaded.root, job.unit, folders));
+    Need { takes, folder }
 }
 
 /// Runs the unit `name`, and tells its start and its end where a gate shows them.
@@ -400,31 +380,12 @@ fn names(units: &[UnitResult]) -> BTreeSet<String> {
 /// A charged copy of each pass in `units`, which another rung of the gate may take.
 fn passes(retained: &mut Retained, units: &[UnitResult]) -> Vec<UnitResult> {
     let passed = units.iter().filter(|unit| unit.status() == Status::Passed);
-    passed
-        .map(|unit| retained.copy(unit, unit.name()))
-        .collect()
+    passed.map(|unit| retained.copy(unit)).collect()
 }
 
 /// The results of `parts` in one list, moved, not copied.
 fn joined<const N: usize>(parts: [Vec<UnitResult>; N]) -> Vec<UnitResult> {
     parts.into_iter().flatten().collect()
-}
-
-/// Each unit that asks for the same check as an earlier one, over the same files and with the same
-/// time limit, and that earlier unit. One run of the tool then answers for both.
-fn twins<'a>(jobs: &[Job<'a>]) -> BTreeMap<&'a str, &'a str> {
-    let same = |one: &Job<'_>, other: &Job<'_>| {
-        let scope = match (one.scope, other.scope) {
-            (Scope::Full, Scope::Full) => true,
-            (Scope::Changed(one), Scope::Changed(other)) => one == other,
-            _ => false,
-        };
-        scope && one.limit == other.limit && one.unit.same_invocation(other.unit)
-    };
-    let first = |at: usize| jobs[..at].iter().find(|job| same(job, &jobs[at]));
-    (0..jobs.len())
-        .filter_map(|at| Some((jobs[at].unit.name.as_str(), first(at)?.unit.name.as_str())))
-        .collect()
 }
 
 /// Adds the grant to `report`: null for a check that stored passes answered before it asked for one.

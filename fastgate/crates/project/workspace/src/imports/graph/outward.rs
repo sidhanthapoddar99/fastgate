@@ -18,6 +18,7 @@ impl Reach {
         let starts = tests.iter().filter_map(|test| self.tests.get(test));
         let starts = starts.flat_map(|test| test.start.iter().copied());
         let mut seen = vec![false; self.graph.edges.len()];
+        let mut outside = vec![0u8; self.paths.names.len()];
         let mut next: VecDeque<(usize, Said)> = starts.map(|at| (at, (at, 0))).collect();
         let mut left = Vec::new();
         while let Some((from, said)) = next.pop_front() {
@@ -32,7 +33,9 @@ impl Reach {
                 };
                 match edge.why {
                     Why::Names | Why::Starts => {}
-                    Why::Import | Why::Builds if self.is_outside(edge.to, &counts) => {
+                    Why::Import | Why::Builds
+                        if self.is_outside_cached(edge.to, &counts, &mut outside) =>
+                    {
                         let sure = !self.is_file(from) || self.means_one(from, edge);
                         left.extend(sure.then(|| self.step(said, edge.to)));
                     }
@@ -48,8 +51,24 @@ impl Reach {
         node < self.paths.names.len()
     }
 
-    fn is_outside(&self, node: usize, counts: &impl Fn(&str) -> bool) -> bool {
-        self.is_file(node) && !counts(&self.paths.names[node])
+    fn is_outside_cached(
+        &self,
+        node: usize,
+        counts: &impl Fn(&str) -> bool,
+        cache: &mut [u8],
+    ) -> bool {
+        if !self.is_file(node) {
+            return false;
+        }
+        match cache[node] {
+            1 => false,
+            2 => true,
+            _ => {
+                let out = !counts(&self.paths.names[node]);
+                cache[node] = if out { 2 } else { 1 };
+                out
+            }
+        }
     }
 
     /// Whether the line of `edge` leads to no module of the same name in another folder.

@@ -1,8 +1,9 @@
 //! Resolve the Cargo locations that can receive output. Follow Cargo's configuration order and
 //! resolve a relative value from the configuration file that supplied it.
 
+use crate::cargo_files::{Fault, Look, config_base, walk_configs};
 use rustc_stable_hash::StableSipHasher128;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -145,21 +146,10 @@ impl Config {
     pub(super) fn read(cwd: &Path, values: &BTreeMap<String, String>) -> Result<Self, String> {
         let home = crate::toolchain::home(cwd, |name| env(values, name));
         let mut config = Self {
-            home,
+            home: home.clone(),
             ..Self::default()
         };
-        let folders = cwd
-            .ancestors()
-            .map(|dir| dir.join(".cargo"))
-            .collect::<Vec<_>>();
-        for folder in config
-            .home
-            .clone()
-            .into_iter()
-            .chain(folders.into_iter().rev())
-        {
-            config.load_folder(&folder)?;
-        }
+        walk_configs(cwd, home.as_deref(), &mut config)?;
         config.platform |= env(values, PLATFORM).is_some();
         if let Some(value) = env(values, TARGET).or_else(|| env(values, TARGET_CONFIG)) {
             config.target = Some(setting(cwd, value, "build.target-dir")?);
@@ -218,59 +208,6 @@ impl Config {
         self.temporary
             .take()
             .map_or(Ok(None), |value| value.output(inherits_tmpdir))
-    }
-
-    fn load_folder(&mut self, folder: &Path) -> Result<(), String> {
-        for name in ["config", "config.toml"] {
-            let path = folder.join(name);
-            if let Some(doc) = document(&path)? {
-                // Cargo prefers the extensionless file when both are present.
-                return self.apply(&path, doc, &mut BTreeSet::new());
-            }
-        }
-        Ok(())
-    }
-
-    fn apply(
-        &mut self,
-        path: &Path,
-        doc: toml::Value,
-        stack: &mut BTreeSet<PathBuf>,
-    ) -> Result<(), String> {
-        let normalized =
-            fastgate_base::path::canonical(path).map_err(|error| path_fault(path, error))?;
-        if stack.len() >= 32 || !stack.insert(normalized.clone()) {
-            return Err(format!(
-                "Cargo config includes a cycle or too many ancestors at {}",
-                path.display()
-            ));
-        }
-        if let Some(includes) = doc.get("include") {
-            for item in includes
-                .as_array()
-                .ok_or_else(|| path_fault(path, "include must be an array"))?
-            {
-                let (relative, optional) =
-                    include(item).map_err(|error| path_fault(path, error))?;
-                let included = path.parent().unwrap_or(Path::new(".")).join(relative);
-                match document(&included)? {
-                    Some(doc) => self.apply(&included, doc, stack)?,
-                    None if optional => {}
-                    None => return Err(path_fault(&included, "required Cargo config is missing")),
-                }
-            }
-        }
-        let base = path
-            .parent()
-            .and_then(Path::parent)
-            .unwrap_or(Path::new("."));
-        if let Some(temp) = doc.get("env").and_then(|env| env.get(TEMP)) {
-            Temporary::apply(&mut self.temporary, base, temp).map_err(|e| path_fault(path, e))?;
-        }
-        self.apply_build(path, base, &doc)?;
-        self.apply_sharing(base, &doc);
-        stack.remove(&normalized);
-        Ok(())
     }
 
     /// Reads what decides whether checkouts may share a build folder. A later file wins over an
@@ -333,6 +270,42 @@ impl Config {
     }
 }
 
+/// Cargo's placement follows links, so this look follows them too.
+impl Look for Config {
+    fn open(&mut self, path: &Path) -> Result<Option<toml::Value>, String> {
+        document(path)
+    }
+
+    fn included(&self, folder: &Path, name: &str) -> Result<PathBuf, String> {
+        Ok(folder.join(name))
+    }
+
+    fn optional(&self, _config: &Path, value: &toml::Value) -> Result<bool, String> {
+        Ok(value.as_bool().unwrap_or(false))
+    }
+
+    fn take(&mut self, config: &Path, doc: &toml::Value) -> Result<(), String> {
+        let base = config_base(config).unwrap_or(Path::new("."));
+        if let Some(temp) = doc.get("env").and_then(|env| env.get(TEMP)) {
+            Temporary::apply(&mut self.temporary, base, temp).map_err(|e| path_fault(config, e))?;
+        }
+        self.apply_build(config, base, doc)?;
+        self.apply_sharing(base, doc);
+        Ok(())
+    }
+
+    fn fault(&self, path: &Path, fault: Fault) -> String {
+        let why = match fault {
+            Fault::List => "include must be an array",
+            Fault::Entry => "an include must be a path or table",
+            Fault::Path => "include path missing",
+            Fault::Ending => "an included Cargo config must end with .toml",
+            Fault::Missing => "required Cargo config is missing",
+        };
+        path_fault(path, why)
+    }
+}
+
 pub(super) fn env(values: &BTreeMap<String, String>, key: &str) -> Option<OsString> {
     fastgate_base::env::lookup(values, key)
         .map(OsString::from)
@@ -350,28 +323,6 @@ fn document(path: &Path) -> Result<Option<toml::Value>, String> {
     toml::from_str(&text)
         .map(Some)
         .map_err(|_| path_fault(path, "invalid Cargo configuration"))
-}
-
-fn include(value: &toml::Value) -> Result<(&str, bool), &'static str> {
-    let (path, optional) = match value {
-        toml::Value::String(path) => (path.as_str(), false),
-        toml::Value::Table(fields) => {
-            let path = fields
-                .get("path")
-                .and_then(toml::Value::as_str)
-                .ok_or("include path missing")?;
-            let optional = fields
-                .get("optional")
-                .and_then(toml::Value::as_bool)
-                .unwrap_or(false);
-            (path, optional)
-        }
-        _ => return Err("an include must be a path or table"),
-    };
-    if !path.ends_with(".toml") {
-        return Err("an included Cargo config must end with .toml");
-    }
-    Ok((path, optional))
 }
 
 fn config_setting(base: &Path, value: &toml::Value, key: &str) -> Result<Setting, String> {

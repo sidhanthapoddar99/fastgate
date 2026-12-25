@@ -1,6 +1,6 @@
 //! A plan as text for a person: each check with its last time and why it was chosen.
 
-use super::Times;
+use super::{Times, older};
 use fastgate_workspace::select::{
     Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
 };
@@ -29,26 +29,11 @@ pub(crate) fn reason(r: &Reason) -> String {
     };
     match &r.why {
         Why::Reads { pattern } => format!("{path}: read by the check (`{}`)", pattern.glob),
-        Why::Database { database, pattern } => format!(
-            "{path}: builds or serves the test database `{database}` (`{}`)",
-            pattern.glob
-        ),
         Why::Owner {
             rule: rr,
             owner,
             via,
         } => format!("{path}: {} → {}", rule(rr), steps(owner, via)),
-        Why::Selects {
-            rule: rr,
-            owner,
-            via,
-        } => {
-            format!(
-                "{path}: {} → {} (selected directly)",
-                rule(rr),
-                steps(owner, via)
-            )
-        }
         Why::ToolConfig => format!("{path}: tool config changed"),
         Why::UnverifiedInput => format!("{path}: no earlier input state is available"),
         Why::Unseen { by, kept_by } => unseen(path, *by, kept_by.as_ref()),
@@ -67,12 +52,6 @@ pub(crate) fn reason(r: &Reason) -> String {
             Some(from) => format!("{path}: Cargo package `{package}` depends on `{from}`"),
             None => format!("{path}: shared Cargo input reaches package `{package}`"),
         },
-        Why::CargoReader {
-            package, pattern, ..
-        } => format!(
-            "{path}: the config says that Cargo package `{package}` reads `{}`",
-            pattern.glob
-        ),
         Why::CargoEvery { because } => format!("{path}: every package runs: {because}"),
         Why::CargoGraphUnavailable => {
             "Cargo metadata was unavailable, so the Rust check is included".into()
@@ -110,13 +89,15 @@ fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
         (Unseen::Compiled, _) => {
             format!("{path}: the check's build reads it, so the whole check runs")
         }
+        (Unseen::NotGreen { since_ms }, _) if path.is_empty() => older::words(since_ms),
+        (Unseen::NotGreen { since_ms }, _) => format!("{path}: {}", older::words(since_ms)),
         (Unseen::Reach, _) => {
             format!("{path}: in the reach of a pass that counts every listed file")
         }
     }
 }
 
-fn target(out: &mut String, times: &Times, p: &Planned, note: &str) {
+fn target(out: &mut String, times: &Times, p: &Planned) {
     let last = times.get(&p.name).map_or_else(
         || "never run".to_owned(),
         |s| {
@@ -128,7 +109,7 @@ fn target(out: &mut String, times: &Times, p: &Planned, note: &str) {
             )
         },
     );
-    let _ = writeln!(out, "  {:<28} {last}{note}", p.name);
+    let _ = writeln!(out, "  {:<28} {last}", p.name);
     for r in p.reasons.iter().take(REASONS_SHOWN) {
         let _ = writeln!(out, "      {}", reason(r));
     }
@@ -173,23 +154,12 @@ pub(crate) fn plan(times: &Times, plan: &Plan, header: &str) -> String {
         out.push('\n');
     }
     for p in &plan.run {
-        target(&mut out, times, p, "");
-    }
-    if !plan.covered.is_empty() {
-        out.push_str("\ncovered, not run:\n");
-        for c in &plan.covered {
-            target(
-                &mut out,
-                times,
-                &c.target,
-                &format!("  (covered by {})", c.by),
-            );
-        }
+        target(&mut out, times, p);
     }
     out
 }
 
-/// One path's trace: the line that took it, the lines it also matched, and the checks that read it.
+/// One path's trace: the line that took it, those of other boundaries, and the checks that read it.
 pub(crate) fn trace(t: &PathTrace) -> String {
     let mut out = format!("{}\n", t.path);
     match &t.fate {
@@ -205,18 +175,8 @@ pub(crate) fn trace(t: &PathTrace) -> String {
     for (r, owner) in &t.also_owned {
         let _ = writeln!(out, "  also owned by {owner}, from {}", rule(r));
     }
-    for r in &t.shadowed {
-        let _ = writeln!(out, "  also matches, but the line above wins: {}", rule(r));
-    }
     for (name, p) in &t.readers {
         let _ = writeln!(out, "  read by {name} (`{}`)", p.glob);
-    }
-    for (name, database, p) in &t.databases {
-        let _ = writeln!(
-            out,
-            "  builds or serves the database `{database}` of {name} (`{}`)",
-            p.glob
-        );
     }
     out
 }

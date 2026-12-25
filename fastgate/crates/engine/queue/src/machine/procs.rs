@@ -256,12 +256,6 @@ pub fn group_presence(
     crate::machine::units::group::members::presence(pid, start, ledger)
 }
 
-/// Check a process group for live members. Callers must hold the group's identity across the
-/// check. An unreaped group leader keeps its ID reserved even after it exits.
-pub fn group_has_live_members(group: u32) -> Result<bool, String> {
-    crate::machine::units::group::members::has_live_members(group)
-}
-
 /// A pidfd for process `pid`, which names that process and no other for as long as it is open.
 #[cfg(target_os = "linux")]
 pub fn pin(pid: u32) -> Result<Pinned, String> {

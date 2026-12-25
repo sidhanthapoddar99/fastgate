@@ -122,7 +122,7 @@ pub(in crate::commands::native_check) fn stand(
         return Err(format!("the pass of `{name}` can no longer be looked up"));
     }
     let asked = ground.checks.keys();
-    let asked = asked.map(|name| (name.clone(), ground.environment.clone(), Vec::new()));
+    let asked = asked.map(|name| (name.clone(), ground.environment.clone()));
     let Some(verdicts) = ground.verdicts() else {
         return Err("the stored passes could not be opened again".to_owned());
     };
@@ -260,11 +260,12 @@ impl<'a> Ground<'a> {
             let names = whole.iter().map(|job| job.unit.name.clone());
             let (keyed, unkeyed): (Vec<_>, _) =
                 names.partition(|name| ground.checks.contains_key(name) && !loses(name));
-            let asked = keyed
-                .into_iter()
-                .map(|name| (name, ground.environment.clone(), Vec::new()));
+            let asked = keyed.into_iter();
+            let asked: Vec<_> = asked
+                .map(|name| (name, ground.environment.clone()))
+                .collect();
             let unkeyed = BTreeSet::from_iter(unkeyed);
-            let ended = verdicts.failed(asked.collect(), &unkeyed, Some(since));
+            let ended = verdicts.failed(&asked, &unkeyed, Some(since));
             return (verdicts.said(), ended);
         }
         (Vec::new(), false)
@@ -407,7 +408,7 @@ impl<'a> Ground<'a> {
     /// Takes back each answer whose files moved while the other checks ran.
     pub(super) fn look_again(&self, units: &mut [UnitResult]) {
         let names = units.iter().map(|unit| unit.name().to_owned());
-        let asked = names.map(|name| (name, self.environment.clone(), Vec::new()));
+        let asked = names.map(|name| (name, self.environment.clone()));
         let asked = asked.collect();
         let moved = self
             .verdicts()
@@ -506,9 +507,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
-        database: None,
         resources: Vec::new(),
-        connections_per_case: None,
     };
     let mut failed = run.clone();
     if let RunKind::Command { argv, .. } = &mut failed.kind {

@@ -4,6 +4,7 @@ use super::machine::last_round;
 use super::{Stands, machine};
 use crate::commands::gate::{Admission, TARGET};
 use crate::commands::queue::project::Checkout;
+use crate::commands::resources::funding;
 use crate::frame::events::worker::Tells;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
@@ -49,15 +50,7 @@ pub(in crate::commands) fn gate_request(
         Some(raise) => raise.apply(queue, &mut request)?,
         None => warnings.extend(narrower.flatten()),
     }
-    crate::commands::db::workers::require_room(
-        loaded,
-        &picked.targets,
-        None,
-        !test_only,
-        None,
-        &mut request,
-        queue,
-    )?;
+    funding::require_room(loaded, &picked.targets, None, &mut request, queue)?;
     if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }
@@ -179,7 +172,22 @@ impl Tests<'_> {
         });
         moved.is_empty()
     }
+}
 
+/// Result of running a gate rung under the current lease.
+pub(in crate::commands) enum GateRun {
+    Done(Box<Outcome>),
+    /// A check that started late needs a service whose memory is not reserved on the current lease.
+    ReserveServices,
+}
+
+impl GateRun {
+    pub(in crate::commands) fn done(outcome: Outcome) -> Self {
+        Self::Done(Box::new(outcome))
+    }
+}
+
+impl Tests<'_> {
     /// Runs what `answered` leaves of the rung inside the gate's `lease`. `looked` was taken before
     /// `answered` was settled.
     pub(in crate::commands) fn run(
@@ -187,13 +195,29 @@ impl Tests<'_> {
         ctx: &Ctx<'_>,
         (queue, lease): (&Queue, &Lease),
         (answered, looked): (&Answered, Mark),
-    ) -> Result<Outcome, Failure> {
+    ) -> Result<GateRun, Failure> {
         if !self.left(answered).targets.is_empty() {
-            let outcome = self.round(ctx, (queue, lease), answered)?;
-            let look = || self.look(queue, &BTreeSet::new());
-            let again = |answered: Answered| self.round(ctx, (queue, lease), &answered);
+            let GateRun::Done(outcome) = self.round(ctx, (queue, lease), answered)? else {
+                return Ok(GateRun::ReserveServices);
+            };
+            let hooks = last_round::Hooks {
+                always: |name: &str| fastgate_run::verdict_cache::always_runs(self.loaded, name),
+                look: || self.look(queue, &BTreeSet::new()),
+                again: |answered: Answered| match self.round(ctx, (queue, lease), &answered)? {
+                    GateRun::Done(outcome) => Ok(Some(*outcome)),
+                    GateRun::ReserveServices => Ok(None),
+                },
+                recheck: |left: &[String]| {
+                    self.with(self.picked, None, |work| {
+                        work.leaves_moved(self.home, left, Stands::Inside)
+                    })
+                },
+            };
             let ctx = coordinator(ctx);
-            return last_round::after(&ctx, outcome, &self.picked.targets, look, again);
+            return match last_round::after_or(&ctx, *outcome, &self.picked.targets, hooks)? {
+                Some(outcome) => Ok(GateRun::done(outcome)),
+                None => Ok(GateRun::ReserveServices),
+            };
         }
         // `answered` speaks for the checkout as it was looked at, so it is looked at again only
         // after a process ran that may have written a file.
@@ -205,13 +229,15 @@ impl Tests<'_> {
             })
         };
         if moved.is_empty() {
-            return self.reused(ctx, answered);
+            return self.reused(ctx, answered).map(GateRun::done);
         }
         let mut answered = answered.clone();
         answered.passes.retain(|name, _| !moved.contains_key(name));
-        let outcome = self.round(ctx, (queue, lease), &answered)?;
+        let GateRun::Done(outcome) = self.round(ctx, (queue, lease), &answered)? else {
+            return Ok(GateRun::ReserveServices);
+        };
         let left = answered.left(&self.picked.targets);
-        last_round::ended(&coordinator(ctx), outcome, &left, |_| ())
+        last_round::ended(&coordinator(ctx), *outcome, &left, |_| ()).map(GateRun::done)
     }
 
     /// Runs once what `answered` leaves of the rung.
@@ -220,28 +246,27 @@ impl Tests<'_> {
         ctx: &Ctx<'_>,
         (queue, lease): (&Queue, &Lease),
         answered: &Answered,
-    ) -> Result<Outcome, Failure> {
+    ) -> Result<GateRun, Failure> {
         let mut answered = answered.clone();
         let mut waited = self.waited.borrow().clone();
         waited.learn(&answered.waited);
         answered.waited = waited;
         let answered = &answered;
-        let outcome = self.with(&self.left(answered), Some(answered), |work| {
-            let databases = ctx
-                .run_worker
-                .as_ref()
-                .and_then(|plan| plan.databases())
-                .cloned();
+        let left = self.left(answered);
+        if !funding::covers_targets(self.loaded, self.home, self.project, &left.targets, lease)? {
+            return Ok(GateRun::ReserveServices);
+        }
+        let outcome = self.with(&left, Some(answered), |work| {
             if let Some(tells) = self.tells {
                 tells.answered(answered.passes.keys());
                 tells.left(work.picked.targets.iter().map(String::as_str));
             }
             let work = (work, self.borrows, self.tells);
-            machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
+            machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work)
         });
         // A target may have made what a tool waited for.
         self.waited.borrow_mut().reopen();
-        outcome
+        outcome.map(GateRun::done)
     }
 
     /// What `answered` leaves of the rung.
@@ -342,20 +367,15 @@ mod tests {
     use fastgate_queue::{Probe, Store};
     use fastgate_schedule::Machine;
     use fastgate_schedule::{Cap, Limits};
-    use fastgate_workspace::config::{Find, LoadOptions};
+    use fastgate_workspace::config::{Find, LoadOptions, test_project};
 
     fn fixture() -> (tempfile::TempDir, Loaded, Queue) {
-        configured(
-            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
-        )
-    }
-
-    fn configured(settings: &str) -> (tempfile::TempDir, Loaded, Queue) {
+        const BOUNDARY: &str =
+            "paths: ['**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n";
         let fixture = tempfile::tempdir().unwrap();
-        let config = fixture.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(&config, settings).unwrap();
-        let loaded =
-            fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(config))).unwrap();
+        test_project::write(fixture.path(), &[("boundaries/fixture.yaml", BOUNDARY)]);
+        let find = Find::Upward(fixture.path().to_owned());
+        let loaded = fastgate_workspace::config::load(&LoadOptions::files_only(find)).unwrap();
         let store = Store::at(&fixture.path().join("queue")).unwrap();
         let mut queue = Queue::new(store, Limits::test_defaults());
         queue.probe = Probe::Fixed(Machine::fixed(4, 16 << 30, 16 << 30));

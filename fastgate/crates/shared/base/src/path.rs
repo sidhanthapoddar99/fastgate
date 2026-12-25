@@ -186,11 +186,17 @@ pub fn plain(path: PathBuf) -> PathBuf {
     plain_on(path, cfg!(windows))
 }
 
+/// The UTF-8 text of `path` with the platform's separator written as `/`, borrowing when no
+/// separator needs replacing, or `None` for a path that is not UTF-8.
+pub fn slashes_cow(path: &Path) -> Option<Cow<'_, str>> {
+    let text = path.to_str()?;
+    Some(with_slashes(text, std::path::MAIN_SEPARATOR))
+}
+
 /// The UTF-8 text of `path` with the platform's separator written as `/`, the separator of the
 /// path glob dialect, or `None` for a path that is not UTF-8.
 pub fn slashes(path: &Path) -> Option<String> {
-    let text = path.to_str()?;
-    Some(with_slashes(text, std::path::MAIN_SEPARATOR).into_owned())
+    slashes_cow(path).map(Cow::into_owned)
 }
 
 /// `word` as a path relative to `root` with `/` between its folders, its `.` components and each

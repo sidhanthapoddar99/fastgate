@@ -18,7 +18,9 @@ fn build(root: &Path) {
 fn inputs(request: &Request<'_>, at: &Listing<'_>) -> RunInputs {
     let mut inputs = collect_shared_verdict(request, &Derived::default(), at, deadline()).unwrap();
     let outputs = at.outputs(request).unwrap();
-    inputs.scope_to_boundary(request, "t", &outputs).unwrap();
+    inputs
+        .scope_to_boundary(request, asked(request), &outputs)
+        .unwrap();
     inputs
 }
 
@@ -46,8 +48,8 @@ fn across_a_build(ignore: &str, named: bool) -> Across {
     assert!(!roots[0].exists());
     build(&roots[0]);
     let after = inputs(&request, &at.next(deadline()).unwrap());
-    let publishing = before.verify_verdict_unchanged(&after, Some(&mut Publishing::default()));
-    let strict = || before.verify_verdict_unchanged(&after, None);
+    let publishing = verified(&before, &after, Some(&mut Publishing::default()));
+    let strict = || verified(&before, &after, None);
     let refused = publishing.and_then(|()| strict()).err().map(|why| why.0);
     if named && refused.is_none() {
         for whole in [&before, &after].map(|inputs| inputs.whole()) {
@@ -111,12 +113,12 @@ fn a_name_on_the_list_of_caches_takes_out_only_what_git_ignores() {
             false => outputs.ignored(coverage),
         };
         assert_eq!(output.is_none(), counts, "{ignore:?}: {output:?}");
-        let changed = before.verify_verdict_unchanged(&after, None).is_err();
+        let changed = verified(&before, &after, None).is_err();
         assert_eq!(changed, counts, "{ignore:?}");
     }
 }
 
-/// A step can make very many files beside one that Git lists. Their folder stands for them, and a
+/// A build can make very many files beside one that Git lists. Their folder stands for them, and a
 /// file that is an output on its own stands for itself.
 #[cfg(target_os = "linux")]
 #[test]

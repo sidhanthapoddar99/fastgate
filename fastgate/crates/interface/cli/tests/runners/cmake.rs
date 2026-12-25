@@ -2,7 +2,7 @@
 //! guarded CLI. Without CMake or a compiler each test says so and checks nothing.
 
 use crate::common::{assert_timeout, git_command, stdout, write_script};
-use project::{CONFIG, CXX_LISTS, Project, passes};
+use project::{ALONE, C, CXX_LISTS, Project, passes};
 use std::fs;
 
 mod changes;
@@ -10,7 +10,6 @@ mod clashes;
 mod commands;
 mod configured;
 mod passes;
-mod programs;
 mod project;
 mod sharing;
 mod skips;
@@ -58,7 +57,7 @@ fn each_ctest_result_gets_its_own_verdict() {
     let Some(project) = Project::new(&files) else {
         return;
     };
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     let unjudged = assert_timeout(&doc, exit, "modes slow");
     let counts = ["selected", "passed", "failed", "not_run", "skipped"];
     let counts = counts.map(|name| doc["cases"][name].as_u64().unwrap_or(99));
@@ -90,31 +89,28 @@ fn a_skipped_test_alone_is_not_a_pass() {
         return;
     };
     for case in ["modes skip", "modes off"] {
-        let (doc, exit) = project.run(&["c", "--case", case]);
+        let (doc, exit) = project.run(&["c.unit", "--case", case]);
         assert_eq!((exit, &doc["cases"]["not_run"]), (3, &1.into()), "{doc:#}");
     }
-    passes(&project.run(&["c", "--case", "modes pass"]));
+    passes(&project.run(&["c.unit", "--case", "modes pass"]));
 }
 
 #[test]
-fn a_time_out_is_the_budgets_cap_for_a_test_without_its_own() {
+fn a_time_out_is_the_case_limits_cap_for_a_test_without_its_own() {
     let lists = C_LISTS.replace("set_tests_properties(slow PROPERTIES TIMEOUT 0.3)", "");
     let Some(project) = Project::new(&[("CMakeLists.txt", &lists), ("modes.c", C_MAIN)]) else {
         return;
     };
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(CONFIG.replace("20s", "200ms")),
-    );
-    let (doc, exit) = project.run(&["c", "--case", "modes slow"]);
+    project.config(&C.replace("20s", "200ms"), ALONE);
+    let (doc, exit) = project.run(&["c.unit", "--case", "modes slow"]);
     assert_timeout(&doc, exit, "modes slow");
     assert!(doc.to_string().contains("Timeout"), "{doc:#}");
 }
 
-/// The test has a later limit of its own. With none, it gets the target's, and on a slow machine
-/// CTest ends it before fastgate ends the target.
+/// The test has a later limit of its own. With none, it gets the check's, and on a slow machine
+/// CTest ends it before fastgate ends the check.
 #[test]
-fn a_target_at_its_time_limit_names_the_test_that_ran() {
+fn a_check_at_its_time_limit_names_the_test_that_ran() {
     let lists = "
 cmake_minimum_required(VERSION 3.15)
 project(fixture NONE)
@@ -126,9 +122,8 @@ set_tests_properties(hangs PROPERTIES TIMEOUT 300)
     let Some(project) = Project::new(&[("CMakeLists.txt", lists)]) else {
         return;
     };
-    let config = CONFIG.replace("budget = '20s'", "timeout = '5s'");
-    project.write("fastgate.toml", &crate::common::bounded(config));
-    let (doc, exit) = project.run(&["c"]);
+    project.config(&C.replace("case-limit: 20s", "limit: 5s"), ALONE);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 3, "{doc:#}");
     let errors = doc["diagnostics"].as_array().expect("diagnostics");
     let notes = errors.iter().filter(|d| d["code"] == "FG6027");
@@ -146,7 +141,7 @@ fn a_compile_error_is_a_failed_build_and_never_a_failed_test() {
         "limit.cpp",
         "#include \"limit.h\"\nint limit() { return LIMITS; }\n",
     );
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
     assert_eq!(doc["cases"]["selected"], 0, "{doc:#}");
     let text = doc.to_string();
@@ -159,12 +154,12 @@ fn a_compile_error_is_a_failed_build_and_never_a_failed_test() {
         "limit.cpp",
         "#include \"limit.h\"\nint limit() { return LIMIT; }\n",
     );
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     project.write(
         "limit.cpp",
         "#include \"limit.h\"\nint limit() { return LIMITS; }\n",
     );
-    assert_eq!(project.run(&["c"]).1, 1);
+    assert_eq!(project.run(&["c.unit"]).1, 1);
 }
 
 #[test]
@@ -174,11 +169,11 @@ fn a_configure_error_is_a_failed_build_too() {
     };
     let lists = format!("{CXX_LISTS}message(FATAL_ERROR \"needs a moon\")\n");
     project.write("CMakeLists.txt", &lists);
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!((exit, &doc["cases"]["selected"]), (1, &0.into()), "{doc:#}");
     assert!(doc.to_string().contains("needs a moon"), "{doc:#}");
     project.write("CMakeLists.txt", CXX_LISTS);
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
 }
 
 #[test]
@@ -187,7 +182,7 @@ fn a_missing_function_and_a_cmake_that_does_not_start_are_named() {
         return;
     };
     project.write("limit.cpp", "#include \"limit.h\"\n");
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
     let cause = doc["diagnostics"][0]["cause"].as_str().expect("a cause");
     assert!(cause.contains("limit()"), "{doc:#}");
@@ -198,7 +193,7 @@ fn a_missing_function_and_a_cmake_that_does_not_start_are_named() {
     write_script(&shim.path().join("cmake"), text);
     let path = std::env::var("PATH").expect("PATH");
     let path = format!("{}:{path}", shim.path().display());
-    let (doc, exit) = project.run_env(&["c"], &[("PATH", &path)]);
+    let (doc, exit) = project.run_env(&["c.unit"], &[("PATH", &path)]);
     assert_eq!(exit, 3, "{doc:#}");
     // A warning that no pass is stored can stand before it.
     let want = "`cmake --version` failed: mise ERROR No version is set for shim: cmake";
@@ -214,7 +209,7 @@ fn a_project_without_a_test_is_a_fault() {
         return;
     };
     project.write("CMakeLists.txt", &lists);
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
     assert_eq!(doc["targets"][0]["status"], "no_tests", "{doc:#}");
     let cause = doc["diagnostics"][0]["cause"].as_str().expect("a cause");
@@ -235,7 +230,7 @@ add_test(vanishes \\\"${CMAKE_BINARY_DIR}/limit_test\\\")
 endif()\")
 set_property(DIRECTORY PROPERTY TEST_INCLUDE_FILES \"${CMAKE_BINARY_DIR}/more.cmake\")\n";
     project.write("CMakeLists.txt", &format!("{CXX_LISTS}{once}"));
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     let cases = &doc["cases"];
     assert_eq!(
         (exit, &cases["passed"], &cases["not_run"]),
@@ -258,13 +253,13 @@ set_tests_properties(reads PROPERTIES FIXTURES_REQUIRED data REQUIRED_FILES prep
     let Some(project) = Project::new(&[("CMakeLists.txt", &lists), ("modes.c", C_MAIN)]) else {
         return;
     };
-    let ran = project.run(&["c", "--case", "modes reads"]);
+    let ran = project.run(&["c.unit", "--case", "modes reads"]);
     passes(&ran);
     assert_eq!(
         (&ran.0["cases"]["selected"], &ran.0["cases"]["passed"]),
         (&1.into(), &1.into())
     );
-    let (doc, exit) = project.run(&["c", "--case", "modes absent"]);
+    let (doc, exit) = project.run(&["c.unit", "--case", "modes absent"]);
     assert_eq!(exit, 2, "{doc:#}");
 }
 
@@ -279,11 +274,8 @@ fn a_preset_gives_its_settings_and_no_folder() {
     project.write("CMakePresets.json", preset);
     let test = "#ifndef PRESET\n#error no preset\n#endif\nint main() { return 0; }\n";
     project.write("limit_test.cpp", test);
-    assert_eq!(project.run(&["c"]).1, 1);
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!("{CONFIG}preset = 'ci'\n")),
-    );
-    passes(&project.run(&["c"]));
+    assert_eq!(project.run(&["c.unit"]).1, 1);
+    project.config(C, &format!("{ALONE}preset: ci\n"));
+    passes(&project.run(&["c.unit"]));
     assert!(!project.sample.dir.path().join("out").exists());
 }

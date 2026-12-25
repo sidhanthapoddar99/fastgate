@@ -13,8 +13,8 @@ use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::config::LOCAL_CHANGES_GATE;
-use fastgate_workspace::config::load::{LayerKind, Loaded};
 use fastgate_workspace::config::tree::Node;
+use fastgate_workspace::config::{LayerKind, Loaded, is_private_file};
 use fastgate_workspace::git::{Repo, run_git};
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;
@@ -96,18 +96,13 @@ fn holds(repo: &Repo, commit: &str) -> Result<(), String> {
 }
 
 /// Refuses a gate whose definition the commit does not hold: the project file, each link it
-/// passes through and the file it reaches, and every included or extra file that set something.
+/// passes through and the file it reaches, and every file beside it that set something.
 /// A clean checkout still holds ignored files, and a fresh checkout of the commit would not. The
 /// machine's own settings, the global and local files, are the machine's, not the commit's.
 fn defined_by(repo: &Repo, commit: &str, loaded: &Loaded) -> Result<(), String> {
     let top = real_folder(&repo.top)?;
     let mut files = vec![loaded.file.clone()];
-    let defines = |kind: &LayerKind| {
-        matches!(
-            kind,
-            LayerKind::Project | LayerKind::Include | LayerKind::Extra
-        )
-    };
+    let defines = |kind: &LayerKind| matches!(kind, LayerKind::Project | LayerKind::Include);
     files.extend(
         loaded
             .layers
@@ -117,7 +112,7 @@ fn defined_by(repo: &Repo, commit: &str, loaded: &Loaded) -> Result<(), String> 
     );
     let own = |file: &&PathBuf| {
         let inside = file.strip_prefix(&loaded.root);
-        !inside.is_ok_and(|path| loaded.is_private(path))
+        !inside.is_ok_and(is_private_file)
     };
     files.extend(loaded.includes.iter().filter(own).cloned());
     let mut wanted = BTreeSet::new();
@@ -251,30 +246,20 @@ fn real_folder(folder: &Path) -> Result<PathBuf, String> {
 }
 
 /// With `--exact`, a warning that names what the machine's local files define or change in the
-/// gate: each target, each boundary and the gate's settings. Those files are not the commit's,
+/// gate: each boundary and the gate's settings. Those files are not the commit's,
 /// so a fresh checkout of it would gate differently; that is rare and allowed, and said.
 pub(super) fn local_changes(args: &ArgMatches, loaded: &Loaded) -> Option<Diagnostic> {
     let commit = args.get_one::<String>(ARG)?;
     let mut named = BTreeSet::new();
-    let layers = loaded.layers.iter();
-    let local = layers.filter(|layer| layer.kind == LayerKind::Local);
-    for tree in local.map(|layer| &layer.tree).chain(loaded.local()) {
-        for (table, what) in [
-            ("target", "target"),
-            ("boundary", "boundary"),
-            ("boundaries", "boundary"),
-        ] {
-            let keys = tree.at(&[table]).and_then(Node::table);
-            named.extend(
-                keys.into_iter()
-                    .flat_map(|t| t.entries.keys())
-                    .map(|name| format!("{what} `{name}`")),
-            );
-        }
-        for section in ["gate", "languages"] {
-            if tree.at(&[section]).is_some() {
-                named.insert(format!("the `{section}` settings"));
-            }
+    let tree = loaded.local();
+    let boundaries = tree.at(&["boundaries"]).and_then(Node::table);
+    let boundaries = boundaries
+        .into_iter()
+        .flat_map(|table| table.entries.keys());
+    named.extend(boundaries.map(|name| format!("boundary `{name}`")));
+    for section in ["gate", "languages"] {
+        if tree.at(&[section]).is_some() {
+            named.insert(format!("the `{section}` settings"));
         }
     }
     if named.is_empty() {

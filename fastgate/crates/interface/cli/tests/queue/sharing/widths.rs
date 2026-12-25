@@ -21,14 +21,14 @@ fn a_run_that_waits_starts_and_grows_says_so_in_its_report_and_in_the_history() 
         return;
     }
     let s = sample();
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), GROW).unwrap();
+    s.config(&GROW);
     let (one, others) = (held(&s, "one", "1"), held(&s, "others", "15"));
     let ready = start_signal(&s);
     let run = s
         .command()
         .env(FIXED.0, FIXED.1)
         .env("FG_TEST_THREAD_MEMORY_MIB", "256")
-        .args(["run", "--no-cache", "--json", "first", "second"])
+        .args(["run", "--no-cache", "--json", "app.first", "app.second"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -76,9 +76,9 @@ fn a_run_inside_another_run_has_no_widths_of_its_own() {
         return;
     }
     let s = sample();
-    let target = "[target.t]\nrunner = 'command'\ncommand = ['true']\n";
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), target).unwrap();
-    let inner = "\"$0\" run t --no-cache --json > inner.json";
+    let app = "paths: ['**']\ncustom: { unit: { type: test, run: ['true'], reads: [] } }\n";
+    s.config(&[("boundaries/app.yaml", app)]);
+    let inner = "\"$0\" run app.unit --no-cache --json > inner.json";
     let bin = env!("CARGO_BIN_EXE_fastgate");
     let outer = ["queue", "exec", "--threads", "2", "--memory", "1GiB"];
     let out = s.run(&[&outer[..], &["--", "sh", "-c", inner, bin]].concat());

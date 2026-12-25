@@ -8,8 +8,10 @@ use crate::frame::{
     emit::{self, Printed},
     spec::{Failure, Outcome},
 };
-use crate::runview::rows;
-use fastgate_base::widths::Widths;
+use crate::runview::{
+    record::{self, Pending},
+    rows,
+};
 use fastgate_diag::Diagnostic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,6 +22,7 @@ mod day_old;
 mod insights;
 mod ladder;
 mod not_asked;
+mod older;
 mod publish;
 mod row;
 mod timing;
@@ -57,13 +60,12 @@ pub(super) struct Report {
     pub(super) unread_config: Option<u8>,
     diagnostics: Vec<Value>,
     #[serde(skip)]
-    insights: Option<fastgate_analytics::insights::Snapshot>,
-    #[serde(skip)]
     insight_memory: Vec<fastgate_analytics::insights::MemorySample>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) leaf_insight_memory: Vec<fastgate_analytics::insights::MemorySample>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) pending_timings: Option<crate::runview::record::Pending>,
+    /// The times of the runs inside the worker, for the one write at the end of the gate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) pending_timings: Vec<Pending>,
     /// The worker's stages, for the supervisor's record of where the time went.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trace: Option<fastgate_base::trace::TracePacket>,
@@ -75,13 +77,6 @@ pub(super) struct Report {
     /// Where the gate's log and report are kept, once it has an ID.
     #[serde(skip)]
     pub(super) kept: Option<Kept>,
-    /// The short ID of the gate's record, once its costs are known.
-    short_id: Option<String>,
-    /// What its grant held until it ended, once its costs are known.
-    widths: Option<Widths>,
-    /// What set its end, once its costs are known.
-    #[serde(skip)]
-    end_set_by: Option<serde_json::Value>,
     /// What it shows until it prints this, once it asked the queue.
     #[serde(skip)]
     pub(super) shown: Option<super::shown::Shown>,
@@ -105,8 +100,10 @@ pub(super) struct Report {
     /// What the verdict line says of a Rust other than the pinned one.
     #[serde(skip)]
     pub(super) other_rust: Vec<String>,
-    #[serde(skip)]
-    show_insights: bool,
+    /// Set by a gate worker when a check with a service started late and needs a fresh lease
+    /// that reserves its service's memory.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) needs_service_reservation: bool,
     #[serde(skip)]
     measured_insight_work: bool,
 }
@@ -136,17 +133,13 @@ impl Report {
             failure: None,
             unread_config: None,
             diagnostics: Vec::new(),
-            insights: None,
             insight_memory: Vec::new(),
             leaf_insight_memory: Vec::new(),
-            pending_timings: None,
+            pending_timings: Vec::new(),
             trace: None,
             lost_stages: None,
             origin: None,
             kept: None,
-            short_id: None,
-            widths: None,
-            end_set_by: None,
             shown: None,
             packages: None,
             day_old: None,
@@ -155,7 +148,7 @@ impl Report {
             judged: None,
             no_tool: NoTool::default(),
             other_rust: Vec::new(),
-            show_insights: false,
+            needs_service_reservation: false,
             measured_insight_work: false,
         }
     }
@@ -169,6 +162,7 @@ impl Report {
         self.rungs = Rungs::none_ran();
         self.lease = None;
         self.lost_stages = None;
+        self.needs_service_reservation = false;
     }
 
     /// Tells what `failed` on its rung in a worker that was stopped before it told. How the rest of
@@ -296,7 +290,8 @@ impl Report {
         self.insight_memory
             .extend(worker.leaf_insight_memory.into_iter().take(128));
         self.failure = worker.failure;
-        self.pending_timings = worker.pending_timings;
+        self.needs_service_reservation = worker.needs_service_reservation;
+        self.pending_timings.extend(worker.pending_timings);
         match worker.trace {
             Some(trace) => {
                 fastgate_base::trace::merge(trace);
@@ -307,6 +302,13 @@ impl Report {
         Ok(())
     }
 
+    /// Takes over the times of a worker that was stopped, when `worker` is its report.
+    pub(super) fn take_times(&mut self, worker: Self) {
+        if worker.lease == self.lease {
+            self.pending_timings.extend(worker.pending_timings);
+        }
+    }
+
     /// Whether the rows can come from one gate: only rungs that could run did, and one that did not
     /// run has a reason.
     fn holds_together(&self) -> bool {
@@ -315,7 +317,10 @@ impl Report {
         let stopped = self.rungs.iter().any(|row| row.status.stops());
         self.rungs.whole()
             && Step::ALL.iter().all(could)
-            && (stopped || self.failure.is_some() || self.asked().iter().copied().all(ran))
+            && (stopped
+                || self.failure.is_some()
+                || self.needs_service_reservation
+                || self.asked().iter().copied().all(ran))
     }
 
     pub(super) fn add(&mut self, diagnostics: impl IntoIterator<Item = Diagnostic>) {
@@ -357,6 +362,9 @@ impl Report {
             self.leaf_insight_memory.clear();
             return true;
         }
-        self.pending_timings.take().is_some()
+        let lost = std::mem::take(&mut self.pending_timings);
+        let targets = lost.iter().flat_map(|run| &run.targets);
+        self.add(targets.map(|row| record::omitted(&row.target, "gate worker report limit")));
+        !lost.is_empty()
     }
 }

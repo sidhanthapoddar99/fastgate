@@ -34,31 +34,21 @@ echo "LOG:  Loaded graph with $nodes nodes (0.002 sec)" >&2
 echo "LOG:  Build finished in 0.001 seconds with $modules modules, and 0 errors" >&2
 "#;
 
-/// The unit keeps no pass of its own, so each check asks mypy.
-const CONFIG: &str = r#"
-[target.mypy]
-rung = "typecheck"
-runner = "mypy"
-root = "app"
-paths = ["a.py", "b.py"]
-launcher = ["sh"]
-executable = "./mypy"
-version = "2.4.1"
-reads = ["app/*.py"]
-cache-inputs = "never"
-"#;
+/// The check of the boundary, and the boundary itself.
+const UNIT: &str = "app.typecheck";
+const APP: &str = ".fastgate/boundaries/app.yaml";
+const CHECKED: &str = "language: python\nroot: app\npaths: [app/a.py, app/b.py]\nlint: false\n";
 
-const ON: &str = "[python.typecheck.mypy]\nincremental = true\n";
+const TOOL: &str = "tools: { typecheck: { name: mypy, version: 2.4.1, run: [sh, ./mypy] } }\n";
+const ON: &str = "mypy-incremental: true\n";
 
 fn fixture(settings: &str) -> Sample {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&[
+        ("languages/python.yaml", &format!("{TOOL}{settings}")),
+        ("boundaries/app.yaml", CHECKED),
+    ]);
     let root = sample.dir.path();
-    fs::create_dir(root.join("app")).unwrap();
     for (file, text) in [
-        (
-            "fastgate.toml",
-            crate::common::bounded(format!("{settings}{CONFIG}")).as_str(),
-        ),
         ("app/mypy", MYPY),
         ("app/a.py", "a = 1\n"),
         ("app/b.py", "b = 1\n"),
@@ -66,7 +56,7 @@ fn fixture(settings: &str) -> Sample {
     ] {
         crate::common::write(root, file, text);
     }
-    git(root, &["add", "fastgate.toml", ".fastgate", "app"]);
+    git(root, &["add", ".fastgate", "app"]);
     git(root, &["commit", "-qm", "configure mypy"]);
     // Only a change gives a unit work, and an edit as new as the run leaves no cache behind.
     for name in ["app/a.py", "app/b.py"] {
@@ -84,6 +74,13 @@ fn last_call(sample: &Sample) -> String {
     last.expect("mypy checked something").to_owned()
 }
 
+/// A new name in the checkout, which mypy does not open. It ends the pass of the check, which would
+/// answer in mypy's place, and leaves mypy's cache as it is.
+fn end_the_pass(sample: &Sample) {
+    let calls = fs::read_to_string(sample.dir.path().join(".git/mypy.calls")).unwrap_or_default();
+    sample.write(&format!("notes/{}.txt", calls.lines().count()), "");
+}
+
 /// How many modules a check took from the cache.
 fn cached(sample: &Sample, args: &[&str]) -> Value {
     cached_on(sample, args, &std::env::var("PATH").unwrap())
@@ -91,17 +88,21 @@ fn cached(sample: &Sample, args: &[&str]) -> Value {
 
 /// As [`cached`], with `search` as the shell's `PATH`.
 fn cached_on(sample: &Sample, args: &[&str], search: &str) -> Value {
+    end_the_pass(sample);
     // mypy would keep its cache here, whatever its arguments say.
     let env = &[("MYPY_CACHE_DIR", ".mypy_cache"), ("PATH", search)];
-    let (doc, output) = sample.json_env(&[&["typecheck", "mypy"], args].concat(), env);
+    let (doc, output) = sample.json_env(&[&["typecheck", UNIT], args].concat(), env);
     assert_eq!(code(&output), 0, "{doc}");
     doc["units"][0]["cached"].clone()
 }
 
-/// Every change to the checkout, with the files Git ignores.
+/// Every change to the checkout, with the files Git ignores and without those of
+/// [`end_the_pass`].
 fn changes(root: &Path) -> String {
     let status = ["status", "--porcelain", "--ignored", "-uall"];
-    stdout(&git_command(root, &status).output().expect("git runs"))
+    let changes = stdout(&git_command(root, &status).output().expect("git runs"));
+    let changes = changes.lines().filter(|line| !line.contains("notes/"));
+    changes.collect::<Vec<_>>().join("\n")
 }
 
 /// fastgate never opens a program in such a folder, so nothing says which copy left a cache.
@@ -142,12 +143,12 @@ fn mypys_cache_lives_in_the_home_and_answers_the_next_check() {
         .find(|word| word.starts_with(home.to_str().unwrap()));
     let dir = PathBuf::from(dir.expect("a folder of the home"));
     assert!(dir.join("a.meta.ff").is_file(), "{dir:?}");
-    let text = stdout(&sample.run(&["typecheck", "mypy"]));
+    end_the_pass(&sample);
+    let text = stdout(&sample.run(&["typecheck", UNIT]));
     assert!(text.contains("2 modules from its own cache"), "{text}");
-    let off = ["--set", "python.typecheck.mypy.incremental=false"];
+    let off = ["--set", "languages.python.mypy-incremental=false"];
     assert_eq!(cached(&sample, &off), Value::Null);
-    let config = format!("[cache]\nreuse = false\n{ON}{CONFIG}");
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    sample.write(".fastgate/fastgate.yaml", "checks: { reuse: false }\n");
     for _ in 0..2 {
         assert_eq!(cached(&sample, &[]), Value::Null);
     }
@@ -165,8 +166,7 @@ fn a_changed_config_or_unit_empties_mypys_cache() {
     config("[mypy]\nwarn_redundant_casts = True\n");
     assert_eq!(cached(&sample, &[]), Value::Null);
     assert_eq!(cached(&sample, &[]), json!(2));
-    let fewer = CONFIG.replace("\"a.py\", ", "");
-    crate::common::write_project(root.join("fastgate.toml"), format!("{ON}{fewer}")).unwrap();
+    sample.write(APP, &CHECKED.replace("app/a.py, ", ""));
     assert_eq!(cached(&sample, &[]), Value::Null);
 }
 
@@ -175,15 +175,16 @@ fn a_gate_names_the_answers_from_mypys_cache_and_no_cache_takes_none() {
     if guard_off() {
         return;
     }
-    let sample = fixture(&format!(
-        "{ON}[machine]\nmemory = \"1GiB\"\ncpu = \"2\"\n[boundary.lane-t]\npaths = [\"app/**\"]\n[target.t]\nrunner = \"command\"\n\
-         command = [\"true\"]\nboundary = 'lane-t'\n"
-    ));
+    let sample = fixture(ON);
+    sample.machine("cpu=2 memory=1GiB");
+    let test = "custom:\n  t: { type: test, run: ['true'], reads: [] }\n";
+    sample.write(APP, &format!("{CHECKED}{test}"));
     let gate = |args: &[&str]| {
+        end_the_pass(&sample);
         let out = sample.run_env(&[&["gate"], args].concat(), &[LIGHT_JOBS]);
         stdout(&out)
     };
-    let named = "  mypy: 2 modules from its own cache\n";
+    let named = "  app.typecheck: 2 modules from its own cache\n";
     gate(&[]);
     let text = gate(&[]);
     assert!(text.contains(named), "{text}");
@@ -199,7 +200,7 @@ fn a_refused_run_leaves_no_answer_in_mypys_cache() {
     let strange = format!("{MYPY}echo 'LOG:  something fastgate cannot read' >&2\n");
     let tool = sample.dir.path().join("app/mypy");
     fs::write(&tool, strange).unwrap();
-    let (doc, output) = sample.json(&["typecheck", "mypy"]);
+    let (doc, output) = sample.json(&["typecheck", UNIT]);
     assert_eq!(code(&output), 3, "{doc}");
     fs::write(&tool, MYPY).unwrap();
     assert_eq!(cached(&sample, &[]), Value::Null);
@@ -211,7 +212,7 @@ fn an_answer_from_a_cache_the_config_keeps_off_is_no_pass() {
     let always = MYPY.replace("if [ \"$cache\" != /dev/null ] && [ -e", "if [ ! -e");
     assert_ne!(always, MYPY);
     fs::write(sample.dir.path().join("app/mypy"), always).unwrap();
-    let (doc, output) = sample.json(&["typecheck", "mypy"]);
+    let (doc, output) = sample.json(&["typecheck", UNIT]);
     assert_eq!(code(&output), 3, "{doc}");
     let why = "a cache the config keeps off";
     assert!(doc.to_string().contains(why), "{doc}");

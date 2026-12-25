@@ -58,7 +58,9 @@ impl Blocks<'_> {
     }
 
     /// The files that the block says and that are in no list of Git: those behind a link to a
-    /// folder, because Git lists the link alone, and those that `reads` name in full.
+    /// folder, because Git lists the link alone, those that `reads` name in full, and each script
+    /// that a command names. A folder that a command names is most often where the block writes, so
+    /// only `reads` make what lies there count.
     pub(super) fn unlisted(
         &self,
         block: &Block,
@@ -66,7 +68,10 @@ impl Blocks<'_> {
         names: &Names,
     ) -> Result<BTreeSet<String>, String> {
         let folders = names.folders(self.root).filter(|name| said.holds(name));
-        let ignored = plain(block).filter(|name| !names.has_below(name));
+        let scripts = (said.named.iter()).filter(|name| self.root.join(name).is_file());
+        let ignored = plain(block)
+            .chain(scripts)
+            .filter(|name| !names.has_below(name));
         let mut found = BTreeSet::new();
         for name in folders.chain(ignored) {
             found.extend(files::below(self.root, name, Caches::Pass)?);
@@ -141,25 +146,30 @@ impl Blocks<'_> {
         }
     }
 
-    /// A file that Git ignores and `reads` name in full. No list of changes holds it.
+    /// A file that Git ignores and that the block's last run counted (from `reads` or a script).
+    /// No list of Git changes holds it.
     fn ignored_moved(&self, block: &Block, record: &Record, moment: &Moment) -> Option<String> {
-        let kept = |name: &&String| {
-            let mut stamps = record.inputs.iter();
-            stamps.find(|stamp| stamp.key() == (Path::new(name.as_str()), InputKind::Content))
-        };
-        let mut moved = plain(block).filter(|name| {
-            kept(name).is_some_and(|stamp| {
-                let path = self.root.join(name);
-                let now = recheck_input(self.root, path, InputKind::Content, Some(stamp));
-                now.is_ok_and(|now| now.digest() != stamp.digest())
-            })
+        let names = moment.names(self.loaded).ok()?;
+        let makes = self.makes(block);
+        let ignored = record.inputs.iter().filter_map(|stamp| {
+            let (path, kind) = stamp.key();
+            if kind != InputKind::Content {
+                return None;
+            }
+            let text = slashes(path)?;
+            if names.all.binary_search(&text).is_ok() || makes(&text) {
+                return None;
+            }
+            Some((text, stamp))
         });
-        moved
-            .find(|name| {
-                let names = moment.names(self.loaded);
-                names.is_ok_and(|names| names.all.binary_search(name).is_err())
-            })
-            .cloned()
+        for (name, stamp) in ignored {
+            let path = self.root.join(&name);
+            let now = recheck_input(self.root, path, InputKind::Content, Some(stamp));
+            if now.is_err() || now.is_ok_and(|now| now.digest() != stamp.digest()) {
+                return Some(name);
+            }
+        }
+        None
     }
 
     /// Whether the block writes a path itself, so it is no input of it.

@@ -1,0 +1,14 @@
+# The tests that start a real tool, each in the version that `fastgate/live-tools/` pins: pytest, Vitest,
+# Jest, Bun, TypeScript and the .NET SDK. They are marked `#[ignore]`, so the groups of their crates
+# leave them out. They download the tools and take long, so this runs only by its name.
+paths: [fastgate/live-tools/**]
+uses: [cli]
+
+custom:
+  tools:
+    description: The tests that start a real pytest, Vitest, Jest, Bun, TypeScript or .NET SDK
+    type: test
+    when: asked
+    run: [bash, scripts/release/live-tests.sh]
+    parallel: true
+    reads: [fastgate/live-tools/**]

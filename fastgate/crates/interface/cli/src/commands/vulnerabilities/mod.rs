@@ -72,7 +72,6 @@ pub(crate) const SPEC: Spec = Spec {
             schema: Some(include_str!(
                 "../../../../../../schemas/commands/vulnerabilities.json"
             )),
-            ..Doc::EMPTY
         },
         Doc {
             path: "vulnerabilities refresh",

@@ -1,10 +1,9 @@
 //! pytest's own keys.
 
-use super::{Owned, Rules, SuiteTool, WorkerDatabase};
+use super::{Owned, Rules, SuiteTool};
 use crate::config::form::facts::pytest_words;
 use crate::config::keys::target::TargetDef;
 use fastgate_base::env::PYTEST_WORKERS_ENV;
-use fastgate_diag::{Diagnostic, codes};
 
 pub(super) const RULES: Rules = Rules {
     keys: &[
@@ -14,8 +13,6 @@ pub(super) const RULES: Rules = Rules {
         "settings-args",
         "executable",
         "split",
-        "database",
-        "worker-urls-env",
     ],
     owned: &[
         Owned {
@@ -29,50 +26,11 @@ pub(super) const RULES: Rules = Rules {
     ],
 };
 
-pub(super) fn tool(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
-    let split = def.split.as_ref().is_none_or(|split| split.value);
-    let database = match (&def.database, &def.worker_urls_env) {
-        (None, None) => None,
-        (Some(key), None) | (None, Some(key)) => {
-            faults.push(key.diagnostic(
-                &codes::config::BAD_VALUE,
-                "pytest needs both database and worker-urls-env",
-            ));
-            None
-        }
-        (Some(db), Some(urls)) => {
-            if let Some(why) = invalid(def, split, &urls.value) {
-                faults.push(urls.diagnostic(&codes::config::BAD_VALUE, why));
-            }
-            Some(WorkerDatabase {
-                name: db.value.clone(),
-                urls_env: urls.value.clone(),
-            })
-        }
-    };
+pub(super) fn tool(def: &TargetDef) -> SuiteTool {
     SuiteTool::Pytest {
-        split,
-        database,
+        split: def.split.as_ref().is_none_or(|split| split.value),
         workers: workers(def),
-        batch: None,
     }
-}
-
-fn invalid(def: &TargetDef, split: bool, name: &str) -> Option<&'static str> {
-    if split {
-        return Some("use split = false for an isolated pytest controller");
-    }
-    if !fastgate_base::env::worker_urls_name(name)
-        || def.env.keys().any(|k| k.eq_ignore_ascii_case(name))
-    {
-        return Some(
-            "worker-urls-env must name a free, portable variable outside tool, libpq and fastgate settings",
-        );
-    }
-    if SuiteTool::sets_worker_count(def) {
-        return Some("fastgate sets the xdist worker count from the database grant");
-    }
-    None
 }
 
 /// The processes that pytest-xdist starts for one pytest, beside that one.
@@ -172,7 +130,8 @@ fn args(def: &TargetDef) -> impl Iterator<Item = &str> {
 
 /// Whether the target's own arguments say anything of xdist's workers. They are the last words of
 /// the command line, so they would win over a number that fastgate sets.
-pub(super) fn sets_workers(def: &TargetDef) -> bool {
+#[cfg(test)]
+fn sets_workers(def: &TargetDef) -> bool {
     let said = Said::default().then(args(def));
     said.count.is_some() || said.most.is_some() || said.named || said.off
 }
@@ -180,11 +139,6 @@ pub(super) fn sets_workers(def: &TargetDef) -> bool {
 fn own_count(def: &TargetDef) -> Option<&str> {
     let own = def.env.get(PYTEST_WORKERS_ENV);
     own.map(|own| own.value.as_str())
-}
-
-/// The workers that the target's own arguments ask for.
-pub(super) fn workers_of_args(def: &TargetDef) -> PytestWorkers {
-    Said::default().then(args(def)).workers(own_count(def))
 }
 
 /// The workers that pytest starts for the settings of the project, [`ADDED_ENV`] and the arguments,
@@ -230,7 +184,7 @@ mod tests {
     use crate::config::build::read::read_project;
     use crate::config::de::Sink;
     use crate::config::keys::target::TargetDef;
-    use crate::config::tree::toml_doc;
+    use crate::config::tree::yaml_doc;
 
     #[test]
     fn the_workers_are_those_that_xdist_starts_for_the_same_words() {
@@ -265,12 +219,12 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let text = format!(
-            "[target.t]\nrunner = 'pytest'\nsettings-args = {:?}\nargs = {:?}\n\
-             env = {{ PYTEST_ADDOPTS = {env:?} }}\n",
+            "target:\n  t:\n    runner: pytest\n    settings-args: {:?}\n    args: {:?}\n    \
+             env: {{ PYTEST_ADDOPTS: {env:?} }}\n",
             words(settings),
             words(args)
         );
-        let tree = toml_doc::parse(&text, "fastgate.toml".as_ref()).expect("a config");
+        let tree = yaml_doc::parse_file(&text, "fastgate.yaml".as_ref()).expect("a config");
         let sink = Sink::default();
         let project = read_project(&tree, &sink);
         assert!(sink.is_empty(), "{:#?}", sink.into_diagnostics());

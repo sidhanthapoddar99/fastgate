@@ -15,11 +15,6 @@ fn building(folder: std::path::PathBuf) -> StubRust {
     }
 }
 
-fn asked(c: &Checkout) -> Vec<crate::verdict_cache::Asked> {
-    let asked = c.asked(&c.names).into_iter();
-    asked.map(|(name, env)| (name, env, Vec::new())).collect()
-}
-
 #[test]
 fn the_build_folder_is_there_before_the_look_a_target_starts_from() {
     let c = checkout();
@@ -27,10 +22,11 @@ fn the_build_folder_is_there_before_the_look_a_target_starts_from() {
     let lang = building(folder.clone());
     let (dir, languages) = (c.claim("first"), Languages::new().with(&lang));
     let mut run = c.run(&c.home, &dir, &languages);
-    let decided = run.decide_leaves(asked(&c), &BTreeSet::new());
+    let decided = run.decide_leaves(&c.asked(&c.names));
     assert!(folder.is_dir());
     for name in &c.names {
         assert_eq!(decided.snapshots[name], run.pending[name].before.key());
+        run.mark(name, Mark::Start);
     }
     let finished = run.finish(&passing_report(&c.names), Ok(()));
     for name in &c.names {
@@ -41,7 +37,7 @@ fn the_build_folder_is_there_before_the_look_a_target_starts_from() {
     fs::remove_dir_all(c.loaded.root.join("out")).unwrap();
     let dir = c.claim("second");
     let mut run = c.run(&c.home, &dir, &languages);
-    let decided = run.decide_leaves(asked(&c), &BTreeSet::new());
+    let decided = run.decide_leaves(&c.asked(&c.names));
     assert_eq!(decided.reused.len(), 2);
     assert!(!folder.exists(), "a reused target builds nothing");
 }
@@ -60,7 +56,7 @@ fn the_build_folder_holds_the_mark_of_its_tool() {
     };
     let (dir, languages) = (c.claim("first"), Languages::new().with(&lang));
     let mut run = c.run(&c.home, &dir, &languages);
-    run.decide_leaves(asked(&c), &BTreeSet::new());
+    run.decide_leaves(&c.asked(&c.names));
     let mark = fastgate_base::ignored::CACHE_TAG;
     assert_eq!(
         fs::read_to_string(state.join(mark)).unwrap(),
@@ -75,11 +71,11 @@ fn a_name_made_after_the_starting_look_still_stores_no_pass() {
     let lang = building(c.loaded.root.join("out"));
     let (dir, languages) = (c.claim("first"), Languages::new().with(&lang));
     let mut run = c.run(&c.home, &dir, &languages);
-    run.decide_leaves(asked(&c), &BTreeSet::new());
+    run.decide_leaves(&c.asked(&c.names));
     c.write("passing", "read and removed");
     fs::remove_file(c.loaded.root.join("passing")).unwrap();
     let finished = run.finish(&passing_report(&c.names), Ok(()));
-    let why = &finished.notes["t"].why;
+    let why = &finished.notes["t.unit"].why;
     assert!(why.contains("a folder covered by a declared read"), "{why}");
 }
 
@@ -98,7 +94,7 @@ fn an_input_that_moved_before_the_second_look_stores_no_pass() {
     assert!(folder.is_dir());
     assert_eq!(decided.snapshots, first);
     let finished = run.finish(&passing_report(&c.names), Ok(()));
-    let why = &finished.notes["t"].why;
+    let why = &finished.notes["t.unit"].why;
     assert!(!why.contains("a verified pass was stored"), "{why}");
 }
 
@@ -119,7 +115,7 @@ fn a_build_folder_beside_no_read_costs_no_second_look() {
             Languages::new().with(&lang),
         );
         let mut run = c.run(&c.home, &dir, &languages);
-        run.decide_leaves(asked(&c), &BTreeSet::new());
+        run.decide_leaves(&c.asked(&c.names));
         assert_eq!(lang.calls.load(Ordering::SeqCst), looks, "{folder}");
         assert_eq!(root.join(folder).exists(), looks == 2, "{folder}");
     }
@@ -133,7 +129,7 @@ fn assert_left_to_the_build(c: &Checkout, outside: &Path, named: Vec<std::path::
         let dir = c.claim(&format!("run-{at}"));
         let languages = Languages::new().with(&lang);
         let mut run = c.run(&c.home, &dir, &languages);
-        run.decide_leaves(asked(c), &BTreeSet::new());
+        run.decide_leaves(&c.asked(&c.names));
         assert!(!folder.exists(), "{}", folder.display());
         assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
     }
@@ -161,7 +157,7 @@ fn a_build_folder_named_from_a_sibling_is_made() {
     let lang = building(c.loaded.root.join("t/../out"));
     let (dir, languages) = (c.claim("first"), Languages::new().with(&lang));
     let mut run = c.run(&c.home, &dir, &languages);
-    run.decide_leaves(asked(&c), &BTreeSet::new());
+    run.decide_leaves(&c.asked(&c.names));
     assert!(c.loaded.root.join("out").is_dir());
 }
 
@@ -173,13 +169,13 @@ fn a_worker_leaves_the_folder_to_its_coordinator() {
     let (dir, languages) = (c.claim("worker"), Languages::new().with(&lang));
     let mut run = c.run(&c.home, &dir, &languages);
     // Its coordinator took no look, so there is no digest to hand it.
-    run.set_coordinator_snapshot("t", None, None);
-    run.look_up(c.asked(&c.names[..1]), &[]);
-    assert!(run.pending.contains_key("t"));
+    run.set_coordinator_snapshot("t.unit", None, None);
+    run.look_up(c.asked(&c.names[..1]));
+    assert!(run.pending.contains_key("t.unit"));
     assert!(!folder.exists());
 }
 
-/// A later target's build may never start, such as after a step that fails. A folder made for it
+/// A later target's build may never start, such as after a target that fails. A folder made for it
 /// all the same would cost a target that already ran its pass.
 #[test]
 fn a_serial_run_makes_no_folder_after_a_command_ran() {
@@ -191,13 +187,13 @@ fn a_serial_run_makes_no_folder_after_a_command_ran() {
     };
     let (dir, languages) = (c.claim("serial"), Languages::new().with(&lang));
     let mut run = c.run(&c.home, &dir, &languages);
-    run.look_up(c.asked(&c.names[..1]), &[]);
+    run.look_up(c.asked(&c.names[..1]));
     fastgate_base::started::count();
     run.commands_ended();
-    run.look_up(c.asked(&c.names[1..]), &[]);
+    run.look_up(c.asked(&c.names[1..]));
     assert!(!folder.exists());
     let finished = run.finish(&passing_report(&c.names[..1]), Ok(()));
-    let why = &finished.notes["t"].why;
+    let why = &finished.notes["t.unit"].why;
     assert!(why.contains("a verified pass was stored"), "{why}");
 }
 
@@ -229,7 +225,7 @@ mod links {
         };
         let (dir, languages) = (c.claim("first"), Languages::new().with(&lang));
         let mut run = c.run(&c.home, &dir, &languages);
-        run.decide_leaves(asked(&c), &BTreeSet::new());
+        run.decide_leaves(&c.asked(&c.names));
         assert!(root.join("cache").is_dir() && root.join("link").is_dir());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     }
@@ -254,11 +250,12 @@ mod watched {
         let mut decided = run.decide_all(&c.asked(&c.names));
         c.write("data/fixture.log", "A");
         run.make_build_folders(&c.asked(&c.names), &mut decided);
-        run.target_starts("t");
+        run.mark("t.unit", Mark::Start);
+        run.target_starts("t.unit");
         fs::read(c.loaded.root.join("data/fixture.log")).unwrap();
-        run.target_ends("t");
+        run.target_ends("t.unit");
         let finished = run.finish(&passing_report(&c.names), Ok(()));
-        let why = &finished.notes["t"].why;
+        let why = &finished.notes["t.unit"].why;
         assert!(why.contains("a verified pass was stored"), "{why}");
 
         let decide = |name: &str| {

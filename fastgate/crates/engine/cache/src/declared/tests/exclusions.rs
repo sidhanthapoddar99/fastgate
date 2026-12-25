@@ -7,20 +7,19 @@ fn write(fixture: &Fixture, relative: &str, content: &str) {
 }
 
 #[test]
-fn an_owner_glob_can_name_an_ignored_folder_inside_its_pattern() {
+fn a_path_can_name_an_ignored_folder_inside_its_pattern() {
     only_the_source_moves("app/*/build/source.*", "app/package/build");
 }
 
 #[test]
-fn an_owner_glob_can_name_an_ignored_folder_in_an_alternative() {
+fn a_path_can_name_an_ignored_folder_in_an_alternative() {
     only_the_source_moves("app/{build,src}/source.*", "app/build");
 }
 
-/// A rule with `glob` alone gives the target the source in `folder` and not the output beside it.
+/// A boundary of `glob` has the source in `folder` and not the output beside it.
 #[track_caller]
 fn only_the_source_moves(glob: &str, folder: &str) {
-    let rule = format!("\n[[rule]]\npaths = [\"{glob}\"]\nowner = \"t\"\n");
-    let fixture = owned_tree(r#""app/**""#, "", &rule);
+    let fixture = owned_tree(&format!("'{glob}'"), "");
     let [source, output] = ["source.js", "output.js"].map(|name| format!("{folder}/{name}"));
     write(&fixture, &source, "before");
     write(&fixture, &output, "before");

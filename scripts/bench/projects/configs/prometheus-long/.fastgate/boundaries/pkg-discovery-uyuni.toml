@@ -1,9 +1,0 @@
-paths = [
-    "discovery/uyuni/*",
-    "discovery/uyuni/testdata/**",
-]
-uses = ["pkg-discovery-refresh"]
-
-[target.go-discovery-uyuni]
-runner = "go"
-packages = ["./discovery/uyuni"]

@@ -3,6 +3,7 @@ use super::{Driver, Failure, Graph, JobId, RunId, TargetJob, code, fault};
 use crate::commands::resources::Grant;
 use crate::frame::events::seen::Seen;
 use fastgate_exec::process::room::Told;
+use fastgate_link::Link;
 use fastgate_link::events::{
     Endpoint,
     request::{Listener, Reply},
@@ -19,12 +20,11 @@ pub(super) fn service_fault(why: ResourceFault) -> Failure {
 
 impl Driver<'_, '_> {
     pub(super) fn service_grant(&self) -> Grant<'_> {
-        let db = self.ctx.run_worker.as_ref().and_then(|p| p.databases());
         Grant::new(
             self.work.loaded,
             self.home,
             self.work.project,
-            Some((self.lease, db)),
+            Some(self.lease),
         )
     }
 
@@ -40,7 +40,6 @@ impl Driver<'_, '_> {
             grant.memory(),
             false,
             self.work.filter,
-            grant.case_copies(),
         )
         .map_err(fault)
     }
@@ -53,7 +52,8 @@ impl Driver<'_, '_> {
         let Some(request) = services.claim(self.work.loaded, id).map_err(fault)? else {
             return Ok((None, None));
         };
-        let (listener, endpoint) = Listener::new().map_err(super::output_fault)?;
+        let asks = Listener::new(Link::host()).map_err(super::output_fault)?;
+        let (listener, endpoint) = asks;
         Ok((Some(endpoint), Some(Demand { listener, request })))
     }
 

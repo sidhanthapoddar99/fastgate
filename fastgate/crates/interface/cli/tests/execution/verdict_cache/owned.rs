@@ -1,30 +1,18 @@
-//! A file that a `[[rule]]` gives to a target counts for it, as the selection decides: through a
-//! group, but for the rule's `except`, and only where no boundary holds the file. A folder that a
-//! link leads to counts to the end, so a link inside it counts too, and a circle of links ends.
+//! A folder that a link leads to counts to the end for a target, so a link inside it counts too, and
+//! a circle of links ends.
 
-use crate::common::{Sample, assert_reused, commit, document, go_seed, stdout, target, write};
+use crate::common::{Sample, assert_reused, commit, document, go_seed, target, write};
 use serde_json::Value;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-/// `suites` reaches the target of the language in `code`, and the opt-in target `extra`.
-const RULES: &str = "
-[boundary.tool]
-paths = ['tool/**']
-[boundary.notes]
-paths = ['notes/**']
-[target.extra]
-boundary = 'notes'
-runner = 'command'
-command = ['sh', 'notes/read.sh']
-selection = 'opt-in'
-[group.suites]
-reaches = ['code', 'extra']
-[[rule]]
-paths = ['settings/**', 'tool/**']
-except = ['settings/free/**']
-owner = 'suites'
-";
+/// The check of each project here.
+const CHECK: &str = "code.unit";
+const RUST: &str = "language: rust\npaths: ['Cargo.*', 'src/**']\nlint: false\nformat: false\n\
+                    typecheck: false\ntest:\n  unit:\n    programs: [lib]\n    case-limit: 30s\n";
+const GO: &str = "language: go\npaths: [go.mod, 'src/**']\nlint: false\nformat: false\n\
+                  typecheck: false\ntest:\n  unit:\n    \
+                  env: { GOENV: 'off', GOFLAGS: '', GOTOOLCHAIN: local }\n";
 
 /// The Rust package or the Go module `code`, whose test reads `paths`, each of which must say `good`.
 fn rust(paths: &[&str], shape: impl FnOnce(&Path)) -> Sample {
@@ -42,9 +30,7 @@ fn rust(paths: &[&str], shape: impl FnOnce(&Path)) -> Sample {
     write(dir, "src/lib.rs", &source);
     write(dir, ".gitignore", "/target\n");
     crate::common::fixture::lock(dir, "code");
-    let target = "[boundary.code_files]\npaths = ['Cargo.*', 'src/**']\n[target.code]\n\
-                  boundary = 'code_files'\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
-    finish(sample, target, shape)
+    finish(sample, RUST, shape)
 }
 
 fn go(paths: &[&str], shape: impl FnOnce(&Path)) -> Sample {
@@ -59,104 +45,57 @@ fn go(paths: &[&str], shape: impl FnOnce(&Path)) -> Sample {
     let dir = sample.dir.path();
     write(dir, "go.mod", "module example.test/m\n\ngo 1.24\n");
     write(dir, "src/good_test.go", &source);
-    let target = "[boundary.code_files]\npaths = ['go.mod', 'src/**']\n[target.code]\n\
-                  boundary = 'code_files'\nrunner = 'go'\n\
-                  [target.code.env]\nGOENV = 'off'\nGOFLAGS = ''\nGOTOOLCHAIN = 'local'\n";
-    let sample = finish(sample, target, shape);
+    let sample = finish(sample, GO, shape);
     go_seed::fill_project(&sample);
     sample
 }
 
-fn finish(sample: Sample, target: &str, shape: impl FnOnce(&Path)) -> Sample {
+fn finish(sample: Sample, code: &str, shape: impl FnOnce(&Path)) -> Sample {
     let dir = sample.dir.path();
-    write(dir, "fastgate.toml", &format!("{target}{RULES}"));
-    write(
-        dir,
-        "notes/read.sh",
-        "test \"$(cat settings/x.txt)\" = good\n",
-    );
-    for path in ["settings/x.txt", "settings/free/y.txt", "tool/z.txt"] {
-        write(dir, path, "good\n");
-    }
+    sample.config(&[("boundaries/code.yaml", code)]);
     shape(dir);
-    commit(dir, "owned files");
+    commit(dir, "linked files");
     sample
 }
 
-/// The exit code of a run of `args`, its report, and the state of the pass of `name`.
-fn run(sample: &Sample, name: &str, args: &[&str]) -> (i32, Value, String) {
+/// The exit code of a run, its report, and the state of its pass.
+fn run(sample: &Sample) -> (i32, Value, String) {
     let mut command = sample.kept_command();
     for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
         command.env_remove(name);
     }
-    let out = command.args(["run", "--json", "--why"]).args(args).output();
+    let out = command.args(["run", "--json", "--why", CHECK]).output();
     let (doc, exit) = document(&out.expect("fastgate runs"));
-    let state = target(&doc, name)["cache"]["state"].as_str();
+    let state = target(&doc, CHECK)["cache"]["state"].as_str();
     let state = state.unwrap_or_default().to_owned();
     (exit, doc, state)
 }
 
 #[track_caller]
-fn kept(sample: &Sample, name: &str) {
-    let (exit, doc, _) = run(sample, name, &[name]);
+fn kept(sample: &Sample) {
+    let (exit, doc, _) = run(sample);
     assert_eq!(exit, 0, "{doc}");
-    assert_reused(&doc, &[name]);
+    assert_reused(&doc, &[CHECK]);
 }
 
 #[track_caller]
-fn passes(sample: &Sample, name: &str) {
-    let (exit, doc, state) = run(sample, name, &[name]);
+fn passes(sample: &Sample) {
+    let (exit, doc, state) = run(sample);
     assert_eq!((exit, state.as_str()), (0, "fresh"), "{doc}");
-    kept(sample, name);
+    kept(sample);
 }
 
-/// Breaks the file at `path`: the run starts `name`, which fails, and says that its files changed.
+/// Breaks the file at `path`: the run starts the check, which fails, and says that its files changed.
 #[track_caller]
-fn breaks(sample: &Sample, name: &str, path: &str) {
+fn breaks(sample: &Sample, path: &str) {
     write(sample.dir.path(), path, "bad\n");
-    let (exit, doc, state) = run(sample, name, &[name]);
+    let (exit, doc, state) = run(sample);
     assert_eq!((exit, state.as_str()), (1, "fresh"), "{path}: {doc}");
-    let changed = target(&doc, name)["cache"]["changed"].to_string();
+    let changed = target(&doc, CHECK)["cache"]["changed"].to_string();
     let parts = ["\"files\"", "\"declared inputs\""];
     assert!(parts.iter().any(|part| changed.contains(part)), "{doc}");
     write(sample.dir.path(), path, "good\n");
-    kept(sample, name);
-}
-
-#[track_caller]
-fn owned(sample: &Sample) {
-    passes(sample, "code");
-    for path in ["settings/free/y.txt", "tool/z.txt"] {
-        write(sample.dir.path(), path, "bad\n");
-        kept(sample, "code");
-    }
-    breaks(sample, "code", "settings/x.txt");
-    // The change picks the target by the same rule, and what it picks does not reuse the old pass.
-    write(sample.dir.path(), "settings/x.txt", "bad\n");
-    let (exit, doc, state) = run(sample, "code", &["--changed", "HEAD"]);
-    assert_eq!((exit, state.as_str()), (1, "fresh"), "{doc}");
-    let mut why = sample.kept_command();
-    let why = stdout(
-        &why.args(["why", "code", "--changed", "HEAD"])
-            .output()
-            .unwrap(),
-    );
-    assert!(why.contains("settings/x.txt: `settings/**`"), "{why}");
-}
-
-#[test]
-fn a_file_that_a_rule_gives_to_a_group_reruns_the_groups_rust_target() {
-    let sample = rust(&["settings/x.txt"], |_| {});
-    owned(&sample);
-    // An opt-in target of the group gets the file by the same rule.
-    write(sample.dir.path(), "settings/x.txt", "good\n");
-    passes(&sample, "extra");
-    breaks(&sample, "extra", "settings/x.txt");
-}
-
-#[test]
-fn a_file_that_a_rule_gives_to_a_group_reruns_the_groups_go_target() {
-    owned(&go(&["settings/x.txt"], |_| {}));
+    kept(sample);
 }
 
 /// `src/pages` leads to `kit`, `kit/more` on to `far`, and `far/back` to `kit` again.
@@ -178,9 +117,9 @@ const CHAIN: [&str; 3] = [
 
 #[track_caller]
 fn followed(sample: &Sample) {
-    passes(sample, "code");
+    passes(sample);
     for path in ["kit/near.txt", "far/deep.txt", "other/deep.txt"] {
-        breaks(sample, "code", path);
+        breaks(sample, path);
     }
     // The second link leads elsewhere, to files of the same names and bytes.
     let dir = sample.dir.path();
@@ -188,8 +127,8 @@ fn followed(sample: &Sample) {
     symlink("../other/deep.txt", dir.join("copy/file.txt")).unwrap();
     std::fs::remove_file(dir.join("kit/more")).unwrap();
     symlink("../copy", dir.join("kit/more")).unwrap();
-    passes(sample, "code");
-    breaks(sample, "code", "copy/deep.txt");
+    passes(sample);
+    breaks(sample, "copy/deep.txt");
 }
 
 #[test]
@@ -204,8 +143,8 @@ fn a_target_counts_what_a_link_to_the_top_leads_to() {
         write(dir, "free.txt", "good\n");
         symlink("..", dir.join("src/top")).unwrap();
     });
-    passes(&sample, "code");
-    breaks(&sample, "code", "free.txt");
+    passes(&sample);
+    breaks(&sample, "free.txt");
 }
 
 #[test]

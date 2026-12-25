@@ -2,7 +2,7 @@
 
 use super::super::{Driver, Failure, Outcome, Work, fault, reports};
 use super::{Batch, Settled};
-use crate::frame::worker::{JobEvidence, LeafEvidence};
+use crate::frame::worker::LeafEvidence;
 use crate::frame::{emit::JobPacket, usage_error::quote};
 use crate::runview::{facts::Facts, listed::Cases, record};
 use fastgate_analytics::timings::{CaseRow, Completion, TargetRow};
@@ -65,16 +65,10 @@ pub(super) fn render_selection(
         .stopped()
         .map(|(id, reason)| (id.clone(), reason));
     let (steps, mut warnings) = if batch.checkpoint() {
-        (
-            (batch.steps.clone(), batch.steps_said.clone()),
-            batch.warnings.clone(),
-        )
+        (batch.steps.clone(), batch.warnings.clone())
     } else {
         (
-            (
-                std::mem::take(&mut batch.steps),
-                std::mem::take(&mut batch.steps_said),
-            ),
+            std::mem::take(&mut batch.steps),
             std::mem::take(&mut batch.warnings),
         )
     };
@@ -393,12 +387,12 @@ fn render(
         worker: JobPacket {
             document,
             diagnostics,
-            evidence: Some(JobEvidence::Leaf(LeafEvidence {
+            evidence: Some(LeafEvidence {
                 reason: cause,
                 filter_missed,
                 unmatched,
                 ..LeafEvidence::default()
-            })),
+            }),
             ..JobPacket::default()
         },
         exit: merged.exit,
@@ -556,7 +550,7 @@ impl Merge {
     fn judged(&mut self, mut packet: reports::Packet) -> Result<Value, Failure> {
         self.measure(&packet);
         let missed = packet.filter_missed();
-        let Some(JobEvidence::Leaf(evidence)) = packet.worker.evidence.take() else {
+        let Some(evidence) = packet.worker.evidence.take() else {
             return Err(fault("the part supplied no case evidence"));
         };
         let mut row = packet.worker.document["targets"][0]["parts"][0].clone();
@@ -658,57 +652,62 @@ mod tests {
                         json!([{"cause": "the part's scope did not prove retirement"}])
                     } else { json!([]) },
                 }),
-                evidence: Some(JobEvidence::Leaf(LeafEvidence {
+                evidence: Some(LeafEvidence {
                     filter_missed: missed,
                     ..LeafEvidence::default()
-                })),
+                }),
                 ..JobPacket::default()
             },
         }
     }
 
+    /// The one check of each boundary here.
+    const CHECK: &str = "fixture.t";
+    const COMMAND: &str = "custom:\n  t: { type: test, run: ['true'], reads: [] }\n";
+    const JEST: &str = "language: typescript\ntest:\n  t: { tool: jest }\n";
+
     fn report_batch() -> Batch {
-        with_runner("runner = 'command'\ncommand = ['true']").0
+        with_check(COMMAND).0
     }
 
-    fn with_runner(runner: &str) -> (Batch, fastgate_workspace::config::Config) {
+    /// The project whose one boundary has `check`, with a file for the tests of each language.
+    fn loaded(check: &str) -> (tempfile::TempDir, fastgate_workspace::config::Loaded) {
+        use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
         let root = tempfile::tempdir().unwrap();
-        let file = root.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(
-            &file,
-            format!(
-                "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\n{runner}\n"
-            ),
-        )
-        .unwrap();
-        let config = fastgate_workspace::config::load(
-            &fastgate_workspace::config::load::LoadOptions::files_only(
-                fastgate_workspace::config::load::Find::File(file),
-            ),
-        )
-        .unwrap()
-        .config;
+        std::fs::create_dir(root.path().join("src")).unwrap();
+        let manifest = "[package]\nname = 'a'\nversion = '0.1.0'\nedition = '2024'\n";
+        for (file, text) in [
+            ("Cargo.toml", manifest),
+            ("src/lib.rs", ""),
+            ("go.mod", "module a\n"),
+            ("a.test.ts", ""),
+        ] {
+            std::fs::write(root.path().join(file), text).unwrap();
+        }
+        let boundary = format!("paths: ['**']\n{check}");
+        test_project::write(root.path(), &[("boundaries/fixture.yaml", &boundary)]);
+        let find = Find::Upward(root.path().to_owned());
+        let loaded = load(&LoadOptions::files_only(find)).unwrap();
+        (root, loaded)
+    }
+
+    fn with_check(check: &str) -> (Batch, fastgate_workspace::config::Config) {
+        let config = loaded(check).1.config;
         let batch = Batch {
             services: Default::default(),
             width: 1,
             most: 1,
             peak_width: 1,
             capacity_changed: false,
-            graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
-
+            graph: super::super::Graph::select(&config.graph, &[CHECK.into()], None, true).unwrap(),
             steps: Vec::new(),
-            steps_said: Default::default(),
-            prepared: None,
-            preparing: None,
             recipes: Default::default(),
-            after_steps: false,
             results: Default::default(),
             report_bytes: 0,
             timing_bytes: 0,
             trace_stages: 0,
             spans: BTreeMap::new(),
             active: BTreeMap::new(),
-            shares: BTreeMap::new(),
             waits: BTreeMap::new(),
             suites: Default::default(),
             turns: Default::default(),
@@ -719,10 +718,7 @@ mod tests {
             sampled: Default::default(),
             handoff: None,
             waited: Default::default(),
-            baseline: Default::default(),
-            writes: Default::default(),
             starts: Default::default(),
-            unsettled: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             allowance: None,
             ooms: None,
@@ -734,10 +730,11 @@ mod tests {
 
     #[test]
     fn ready_pool_keeps_the_grant_before_the_first_submission() {
-        let (mut batch, config) = with_runner("runner = 'rust'\nlib = true\nparallel = false");
+        let (mut batch, config) =
+            with_check("language: rust\ntest:\n  t: { programs: [lib], parallel: false }\n");
         batch.width = 8;
         assert!(batch.active.is_empty());
-        assert!(super::super::charge::demand(&config, &batch, |_| 1) >= 8);
+        assert!(super::super::charge::demand(&config, &batch) >= 8);
     }
 
     fn seen(wall: u64, cases: u32) -> BTreeMap<String, Dispatch> {
@@ -748,28 +745,31 @@ mod tests {
             parts: BTreeMap::new(),
             cases: std::num::NonZeroU32::new(cases),
         };
-        [("t".to_owned(), hint)].into()
+        [(CHECK.to_owned(), hint)].into()
     }
 
     /// What a suite cannot use goes to the other runs of the machine, also before it starts.
     #[test]
     fn a_run_asks_for_no_more_threads_than_its_last_suite_has_tests() {
-        let demand = |runner: &str, cases: u32| {
-            let (mut batch, config) = with_runner(runner);
+        const ONE_THREAD: &str =
+            "language: typescript\ntest:\n  t: { tool: jest, parallel: false }\n";
+        const GO: &str = "language: go\ntest:\n  t: {}\n";
+        let demand = |check: &str, cases: u32| {
+            let (mut batch, config) = with_check(check);
             batch.width = 8;
             batch.times = seen(5, cases);
-            super::super::charge::demand(&config, &batch, |_| 1)
+            super::super::charge::demand(&config, &batch)
         };
-        assert_eq!(demand("runner = 'jest'", 3), 3);
-        assert_eq!(demand("runner = 'jest'", 0), u32::MAX, "never counted");
-        assert_eq!(demand("runner = 'jest'\nparallel = false", 3), 1);
-        assert_eq!(demand("runner = 'go'", 3), u32::MAX, "it builds first");
+        assert_eq!(demand(JEST, 3), 3);
+        assert_eq!(demand(JEST, 0), u32::MAX, "never counted");
+        assert_eq!(demand(ONE_THREAD, 3), 1);
+        assert_eq!(demand(GO, 3), u32::MAX, "it builds first");
     }
 
     #[test]
     fn a_wait_wins_nothing_where_no_thread_will_come_free() {
-        let (mut batch, _) = with_runner("runner = 'jest'");
-        let id = JobId::Target("t".into());
+        let (mut batch, _) = with_check(JEST);
+        let id = JobId::Target(CHECK.into());
         let ends = |batch: &Batch, first, times| {
             super::super::order::ends_first(batch, (&id, first), times, &Default::default())
         };
@@ -778,8 +778,8 @@ mod tests {
         batch.times = seen(5, 3);
         assert!(ends(&batch, Some(&id), 1), "both end together");
         assert!(!ends(&batch, Some(&id), 2), "it would end after the other");
-        // Shared steps hold threads, and nobody knows until when.
-        batch.preparing = Some((4, fastgate_base::RunId::generate()));
+        // Recipes hold threads, and nobody knows until when.
+        batch.recipes = super::super::recipes::Awaited::beside();
         assert!(!ends(&batch, None, 2));
         assert!(ends(&batch, None, 1));
     }
@@ -854,60 +854,27 @@ mod tests {
         assert!(matches!(second, Settled::Judged(_)));
     }
 
-    /// A finished leaf whose processes were not shown retired keeps its width, and a leaf that
-    /// never started because of it settles as not run with the reason; a retired one gives its
-    /// width back.
+    /// A leaf that never started because the processes of another one were not shown gone settles as
+    /// not run with the reason; one that was shown gone stops nobody.
     #[test]
-    fn an_unretired_leaf_keeps_its_width_and_leaves_the_rest_not_run() {
-        use super::super::super::share::TargetShare;
+    fn an_unretired_leaf_leaves_the_rest_not_run() {
         let mut batch = report_batch();
-        let waiting = JobId::Target("t".into());
-        let retired = JobId::Target("retired".into());
-        let unretired = JobId::Target("unretired".into());
-        for id in [&retired, &unretired] {
-            batch
-                .shares
-                .insert(id.clone(), TargetShare::Started { width: 2 });
-        }
-        batch.settle_share(&retired, None).unwrap();
-        assert_eq!(batch.shares[&retired], TargetShare::Returned);
-        assert!(batch.stranded().is_none());
+        let waiting = JobId::Target(CHECK.into());
+        batch.suites.end("retired", None).unwrap();
         assert!(
             batch.take(&waiting).is_err(),
             "nothing explains a ready leaf yet"
         );
 
-        batch
-            .settle_share(&unretired, Some("the slice stayed populated".into()))
-            .unwrap();
-        assert_eq!(batch.shares[&unretired].held(), Some(2));
+        let why = Some("the slice stayed populated");
+        batch.suites.end("unretired", why).unwrap();
         let Ok(Some(Settled::NotRun(why))) = batch.take(&waiting) else {
-            panic!("a ready leaf behind a kept width settles as not run")
+            panic!("a ready leaf behind one that may live on settles as not run")
         };
         assert!(
-            why.contains("could not be shown retired") && why.contains("stayed populated"),
+            why.contains("the run stopped") && why.contains("stayed populated"),
             "{why}"
         );
-        assert!(
-            batch.settle_share(&unretired, None).is_err(),
-            "a settled share cannot settle again"
-        );
-    }
-
-    /// The suites divide what the steps and the running suites leave. A Rust target's worker holds no
-    /// thread, because each of its cases takes a slot of its own.
-    #[test]
-    fn the_steps_and_the_suites_hold_threads_and_a_rust_target_holds_none() {
-        use super::super::super::share::TargetShare;
-        let mut batch = report_batch();
-        batch.preparing = Some((4, fastgate_base::RunId::generate()));
-        for (name, width) in [("suite", 2), ("rust", 0)] {
-            let share = TargetShare::Started { width };
-            batch.shares.insert(JobId::Target(name.into()), share);
-        }
-        assert_eq!(batch.held().into_iter().sum::<u32>(), 6);
-        batch.preparing = None;
-        assert_eq!(batch.held().into_iter().sum::<u32>(), 2);
     }
 
     /// Only a capture that returned before its retirement proof strands its leaf's width; a fault
@@ -1037,7 +1004,7 @@ mod tests {
     #[test]
     fn failure_output_can_make_room_for_a_judged_receipt() {
         let mut batch = report_batch();
-        let id = JobId::Target("t".into());
+        let id = JobId::Target(CHECK.into());
         let mut first = part(1, false, 0);
         first.bytes = JOB_REPORT_LIMIT;
         first.worker.document["failure_output"] = json!({
@@ -1200,16 +1167,8 @@ mod tests {
     /// never one a worker read later, and no commit when the coordinator could not read one.
     #[test]
     fn the_combined_history_row_names_the_coordinators_commit() {
-        use fastgate_workspace::config::{Find, LoadOptions, load};
-        let root = tempfile::tempdir().unwrap();
-        let file = root.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(
-            &file,
-            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
-        )
-        .unwrap();
-        let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
-        let picked = crate::runview::named(&loaded, &["t".into()]).unwrap();
+        let (_root, loaded) = loaded(COMMAND);
+        let picked = crate::runview::named(&loaded, &[CHECK.into()]).unwrap();
         let project = fastgate_store::ProjectId::explicit("fixture").unwrap();
         let run = fastgate_base::RunId::generate();
         let checkout = crate::commands::queue::project::Checkout::new(&loaded.root);

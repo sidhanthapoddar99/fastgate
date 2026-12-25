@@ -64,6 +64,8 @@ pub(super) struct Learns<'a> {
     pub(super) width: u32,
     /// The gate in whose place this one runs.
     pub(super) before: Option<Before>,
+    /// How many times the gate already restarted to reserve services for late-starting checks.
+    pub(super) service_retries: u8,
 }
 
 /// A gate that was stopped at its own memory limit, for the one that runs in its place.

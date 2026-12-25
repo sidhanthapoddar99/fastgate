@@ -5,7 +5,6 @@ use super::Withheld;
 use super::observed::{BOUND, Stamped, with_more};
 use crate::process::redact::Redactor;
 use crate::verdict_cache::Run;
-use crate::verdict_cache::writer::{Started, Writer};
 use crate::verdict_cache::{Pending, snapshot::Snapshot};
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{FoundFiles, Outputs};
@@ -43,16 +42,15 @@ impl Run<'_> {
         if held.changed.is_empty() {
             return held.why;
         }
-        let started = looked.as_ref().and_then(|(pending, _)| pending.started);
         let mut wrote = Outputs::default();
         if let Some((pending, Ok(after))) = &looked {
             let outputs = Some(&mut wrote);
             // The pass is refused whatever this answers.
             let _ = (pending.before).verify_unchanged(after, outputs, self.redactor(), &|_| None);
         }
-        let why = self.refuse_changed((target, started), held, &wrote.put_back);
+        let why = self.refuse_changed(target, held, &wrote.put_back);
         if let Some(change) = wrote.warning.take() {
-            self.tell_what_it_writes((target, started), change, &wrote.changed_in);
+            self.tell_what_it_writes(target, change, &wrote.changed_in);
         }
         why
     }
@@ -60,12 +58,7 @@ impl Run<'_> {
     /// The ignored files that `held` names were read and changed during the run, so the run stores no
     /// pass. The watch sees that a file was read, and not by which program. The files `put_back` would
     /// be the next reason, so the lines to commit name them too. Gives why no pass is stored.
-    fn refuse_changed(
-        &mut self,
-        (target, started): (&str, Started),
-        held: Withheld,
-        put_back: &FoundFiles,
-    ) -> String {
+    fn refuse_changed(&mut self, target: &str, held: Withheld, put_back: &FoundFiles) -> String {
         let Withheld { mut why, changed } = held;
         let shown: Vec<_> = changed
             .iter()
@@ -93,7 +86,7 @@ impl Run<'_> {
         }
         // A line without the protected files would not settle it.
         if shown.len() == changed.len() {
-            text.push_str(&self.changed_remedy((target, started), &files, put_back));
+            text.push_str(&self.changed_remedy(target, &files, put_back));
         }
         self.warn(&RUN_WRITES_INPUT, &text);
         why
@@ -106,19 +99,11 @@ impl Run<'_> {
 
     /// The lines that say the run writes `files` and `put_back`, and for one file alone the rule that
     /// leaves it out.
-    fn changed_remedy(
-        &self,
-        (target, started): (&str, Started),
-        files: &[&PathBuf],
-        put_back: &FoundFiles,
-    ) -> String {
+    fn changed_remedy(&self, target: &str, files: &[&PathBuf], put_back: &FoundFiles) -> String {
         let mut text = String::new();
         let all = files.iter().copied().chain(&put_back.files);
         let all = all.map(PathBuf::as_path);
-        let writer = self.writer((target, started), all.clone());
-        if let Writer::Steps(advice) = &writer {
-            text.push_str(&format!(" {advice}."));
-        } else if let Some(offer) = self.rewrites_line(all, put_back.more) {
+        if let Some(offer) = self.rewrites_line(all, put_back.more) {
             let spot = self.loaded.spot(target);
             text.push_str(&format!(
                 " If `{target}` is the only program that writes {} during its run, commit these \
@@ -133,9 +118,6 @@ impl Run<'_> {
             ));
             if let Some(note) = offer.note {
                 text.push_str(&format!("{note}."));
-            }
-            if let Writer::Unknown(advice) = &writer {
-                text.push_str(&format!(" {advice}."));
             }
         }
         if let ([only], true) = (files, put_back.is_empty())
@@ -228,7 +210,7 @@ fn stamped_text(
     text
 }
 
-pub(in crate::verdict_cache) fn gap_text(gap: &Gap, root: &Path, redactor: &Redactor) -> String {
+pub(super) fn gap_text(gap: &Gap, root: &Path, redactor: &Redactor) -> String {
     if let Gap::Folder { folder, why } = gap {
         let local = folder.strip_prefix(root).unwrap_or(folder);
         if local.as_os_str().is_empty() {

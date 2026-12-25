@@ -146,14 +146,13 @@ impl Judge<'_> {
                 false => Meets::Nothing,
             });
         }
-        if self.own && self.writes([unit], &parts, named)? {
+        if self.own && self.writes([unit], named)? {
             return Ok(Meets::Nothing);
         }
         Ok(Meets::Unless(parts))
     }
 
-    /// The parts of the gate that do the work of `unit`: itself, the target that it is a part of,
-    /// or one that covers it.
+    /// The parts of the gate that do the work of `unit`: itself, or the target that it is a part of.
     fn parts_for(&self, unit: &str) -> BTreeSet<String> {
         let model = &self.whose.inputs.loaded.config.model;
         let is_part = |name: &String| {
@@ -162,55 +161,33 @@ impl Judge<'_> {
                 || self.ground.ahead.contains(name)
                 || commands.any(|picked| picked.targets.contains(name))
         };
-        let (mut known, mut next) = (BTreeSet::new(), vec![unit.to_owned()]);
-        while let Some(name) = next.pop() {
-            if known.contains(&name) {
-                continue;
-            }
-            next.extend(model.run_as(&name).map(str::to_owned));
-            let target = model.targets.get(&name);
-            let covers = target.into_iter().flat_map(|target| &target.covered_by);
-            next.extend(covers.map(|by| by.name.clone()));
-            known.insert(name);
-        }
-        known.retain(|name| is_part(name));
-        known
+        let own = model.run_as(unit).map(str::to_owned);
+        own.filter(is_part).collect()
     }
 
-    /// Whether the config says that a command unit or a test of the gate, or a step before one,
-    /// writes the file.
+    /// Whether the config says that a command unit or a test of the gate, or a recipe, writes the
+    /// file.
     fn made(&self, named: &Named<'_>) -> Result<bool, Failure> {
         let picked = self.ground.commands.iter();
-        let parts: BTreeSet<_> = picked.flat_map(|picked| &picked.targets).cloned().collect();
-        self.writes(parts.iter().map(String::as_str), &parts, named)
+        let parts: BTreeSet<&str> = picked
+            .flat_map(|picked| &picked.targets)
+            .map(String::as_str)
+            .collect();
+        self.writes(parts, named)
     }
 
-    /// Whether the config says that one of `units`, or a step before one of `parts`, writes the
-    /// file.
+    /// Whether the config says that one of `units`, or a recipe, writes the file.
     fn writes<'u>(
         &self,
         units: impl IntoIterator<Item = &'u str>,
-        parts: &BTreeSet<String>,
         named: &Named<'_>,
     ) -> Result<bool, Failure> {
-        let loaded = &self.whose.inputs.loaded;
-        let leads = loaded.compiled.leads();
-        let mut globs: Vec<_> = units
+        let leads = self.whose.inputs.loaded.compiled.leads();
+        let globs: Vec<_> = units
             .into_iter()
             .filter_map(|unit| leads.to(unit))
             .flat_map(|led| led.rewrites.clone())
             .collect();
-        for step in parts
-            .iter()
-            .flat_map(|part| loaded.config.graph.steps(part))
-        {
-            let step = loaded.config.steps.get(&step);
-            let outputs = step.into_iter().flat_map(|step| &step.outputs);
-            globs.extend(outputs.map(|path| Pattern {
-                glob: path.glob.clone(),
-                source: path.source.clone(),
-            }));
-        }
         Ok(self.within(&globs)?(&self.path(named)) || self.comes_from_a_recipe(named)?)
     }
 

@@ -1,6 +1,6 @@
 //! What a tool reads outside the checkout: it counts, or the check keeps no pass.
 
-use super::{ALL, Project};
+use super::{Project, by_sh, languages};
 use crate::common::git;
 use std::fs;
 use std::path::Path;
@@ -17,19 +17,19 @@ pub(super) fn never_kept(project: &Project, unit: &str, part: &str) {
 
 #[test]
 fn a_file_that_the_tool_read_and_the_key_does_not_hold_leaves_no_pass() {
-    let project = Project::new();
+    let (project, with_ty) = (Project::new(), Project::with_ty());
     let outside = tempfile::tempdir().unwrap();
     let outside = outside.path().canonicalize().unwrap();
     fs::write(outside.join("dep.d.ts"), "export {}\n").unwrap();
     fs::write(outside.join("dep.py"), "a = 1\n").unwrap();
-    for (unit, read) in [
-        ("ts", outside.join("dep.d.ts")),
-        ("py", outside.join("dep.py")),
-        ("ty", outside.clone()),
+    for (project, unit, read) in [
+        (&project, "ts", outside.join("dep.d.ts")),
+        (&project, "py", outside.join("dep.py")),
+        (&with_ty, "ty", outside.clone()),
     ] {
         project.write(".git/read", &format!("{}\n", read.display()));
         never_kept(
-            &project,
+            project,
             unit,
             &format!("the tool read `{}`", read.display()),
         );
@@ -69,7 +69,7 @@ fn a_file_that_the_tool_read_where_nothing_counts_leaves_no_pass() {
 
 #[test]
 fn a_setting_that_leads_out_of_the_checkout_leaves_no_pass() {
-    let mut project = Project::new();
+    let project = Project::new();
     let outside = tempfile::tempdir().unwrap();
     let outside = outside.path().canonicalize().unwrap();
     let says = format!("the tool read `{}", outside.display());
@@ -90,42 +90,38 @@ fn a_setting_that_leads_out_of_the_checkout_leaves_no_pass() {
     never_kept(&project, "py", &says);
     project.write("app/mypy.ini", "[mypy]\n");
     project.settled("py", "no path");
+    let mut project = Project::with_ty();
     project.env.push(("PYTHONPATH", outside));
     never_kept(&project, "ty", &says);
 }
 
 #[test]
 fn a_variable_and_a_config_of_the_user_count() {
-    let mut project = Project::new();
+    counts_of_the_user(Project::new(), &["mypy/config"]);
+    counts_of_the_user(Project::with_ty(), &["ty/ty.toml", "git/ignore"]);
+}
+
+/// The project's Python check counts each of these files below the user's folder of configs.
+fn counts_of_the_user(mut project: Project, files: &[&str]) {
     let home = tempfile::tempdir().unwrap();
-    project
-        .env
-        .push(("XDG_CONFIG_HOME", home.path().to_owned()));
-    project.all(&ALL, "the first check");
-    let config = |file: &str, text: &str| {
-        let path = home.path().join(file);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    };
-    for (unit, file) in [
-        ("py", "mypy/config"),
-        ("ty", "ty/ty.toml"),
-        ("ty", "git/ignore"),
-    ] {
-        config(file, "");
-        project.all(&[unit], "a new config of the user");
-        config(file, "# two\n");
-        project.all(&[unit], file);
+    let place = home.path().to_owned();
+    project.env.push(("XDG_CONFIG_HOME", place));
+    project.all(&project.units(), "the first check");
+    for file in files {
+        crate::common::write(home.path(), file, "");
+        project.all(&[project.python], "a new config of the user");
+        crate::common::write(home.path(), file, "# two\n");
+        project.all(&[project.python], file);
     }
     project.env.push(("SOME_SETTING", "1".into()));
-    project.all(&ALL, "another variable");
+    project.all(&project.units(), "another variable");
     project.all(&[], "nothing changed");
 }
 
 /// A file that Git tracks and one of these files named is a source of ty again once it is not.
 #[test]
 fn a_file_that_gits_own_config_names_counts_for_ty() {
-    let mut project = Project::new();
+    let mut project = Project::with_ty();
     let home = tempfile::tempdir().unwrap();
     project
         .env
@@ -151,7 +147,7 @@ fn a_file_that_gits_own_config_names_counts_for_ty() {
 /// A linked worktree has no such file of its own.
 #[test]
 fn the_ignore_rules_that_worktrees_share_count_for_ty() {
-    let project = Project::new();
+    let project = Project::with_ty();
     git(project.root(), &["commit", "-qam", "the change"]);
     let places = tempfile::tempdir().unwrap();
     let place = places.path().join("one");
@@ -167,7 +163,7 @@ fn the_ignore_rules_that_worktrees_share_count_for_ty() {
 /// The file is back before the next check, so only the check that failed can tell that it went.
 #[test]
 fn a_check_that_fails_while_the_shared_ignore_rules_go_ends_its_pass() {
-    let project = Project::new();
+    let project = Project::with_ty();
     git(project.root(), &["commit", "-qam", "the change"]);
     let places = tempfile::tempdir().unwrap();
     let place = places.path().join("one");
@@ -262,12 +258,13 @@ fn outside_mypy() -> (Project, tempfile::TempDir) {
     let project = Project::new();
     let home = tempfile::tempdir().unwrap();
     environment(home.path(), "1.0");
-    let config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
-    let tool = home.path().join("bin/mypy").display().to_string();
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(config.replace("./mypy", &tool)),
-    );
+    let program = home.path().join("bin/mypy");
+    let run = |tool: &str| match tool {
+        "mypy" => format!("sh, '{}'", program.display()),
+        _ => by_sh(tool),
+    };
+    let [_, (name, python)] = languages("mypy", run);
+    project.write(&format!(".fastgate/{name}"), &python);
     (project, home)
 }
 
@@ -322,7 +319,7 @@ fn an_answer_whose_files_another_tool_moved_is_taken_back() {
     let mut said = said.filter(|said| said["code"] == "FG6036");
     let cause = said.next().and_then(|said| said["cause"].as_str());
     assert!(
-        cause.is_some_and(|cause| cause.contains("runs `py` fresh")),
+        cause.is_some_and(|cause| cause.contains("runs `py.typecheck` fresh")),
         "{doc}"
     );
     project.write(".git/during", "true\n");
@@ -332,18 +329,22 @@ fn an_answer_whose_files_another_tool_moved_is_taken_back() {
 /// Another command starts to log at the same moment. A module that mypy reads there counts.
 #[test]
 fn an_ignored_folder_that_another_command_makes_stops_no_check() {
+    let logs = |project: &Project| {
+        project.write(".git/info/exclude", "logs/\n");
+        project.write(
+            ".git/during",
+            "mkdir -p ../logs && echo line >> ../logs/run.log\n",
+        );
+        for unit in project.units() {
+            let _ = fs::remove_dir_all(project.root().join("logs"));
+            let (doc, exit) = project.check(unit);
+            assert_eq!(exit, 0, "{unit}: {doc}");
+            assert!(project.root().join("logs/run.log").exists(), "{unit}");
+        }
+    };
+    logs(&Project::with_ty());
     let project = Project::new();
-    project.write(".git/info/exclude", "logs/\n");
-    project.write(
-        ".git/during",
-        "mkdir -p ../logs && echo line >> ../logs/run.log\n",
-    );
-    for unit in ["ts", "py", "ty"] {
-        let _ = fs::remove_dir_all(project.root().join("logs"));
-        let (doc, exit) = project.check(unit);
-        assert_eq!(exit, 0, "{unit}: {doc}");
-        assert!(project.root().join("logs/run.log").exists(), "{unit}");
-    }
+    logs(&project);
     fs::remove_dir_all(project.root().join("logs")).unwrap();
     let read = project.root().canonicalize().unwrap().join("logs/a.py");
     project.write(".git/read", &read.display().to_string());
@@ -368,7 +369,10 @@ fn an_ignored_folder_with_something_for_the_tool_still_stops_a_check() {
         ("py", "../gen/pyvenv.cfg"),
         ("ty", "../gen/ty.toml"),
     ] {
-        let project = Project::new();
+        let project = match unit {
+            "ty" => Project::with_ty(),
+            _ => Project::new(),
+        };
         project.write(".git/info/exclude", "gen/\n");
         let during = format!("mkdir -p $(dirname {came}) && echo > {came}\n");
         project.write(".git/during", &during);

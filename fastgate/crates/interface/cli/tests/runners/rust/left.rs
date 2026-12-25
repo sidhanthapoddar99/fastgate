@@ -63,7 +63,7 @@ fn a_report_names_what_a_case_left_running_and_the_wait_for_it() {
     assert_eq!(of(" leaves")["cause"][0], killed, "{doc}");
     assert_eq!(of("_fails")["cause"][0], "its own fault", "{doc}");
 
-    let words = ["run", "--no-fail-fast", "--no-cache", "rust"];
+    let words = ["run", "--no-fail-fast", "--no-cache", "rust.unit"];
     let vars = [&[LIGHT_JOBS], &VARS[..]].concat();
     let home = sample.home.path().join("fastgate");
     let told = stdout(&fixture::run(sample.dir.path(), &home, &words, &vars));
@@ -80,7 +80,7 @@ fn a_report_names_what_a_case_left_running_and_the_wait_for_it() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// Its own time leaves the wait out, so only the target's report shows where the time went.
+/// Its own time leaves the wait out, so only the check's report shows where the time went.
 #[test]
 fn a_passing_case_whose_process_ends_late_is_named_with_the_wait() {
     let sample = project(
@@ -94,7 +94,7 @@ fn a_passing_case_whose_process_ends_late_is_named_with_the_wait() {
         }
         "#,
     );
-    let words = ["run", "--no-cache", "rust"];
+    let words = ["run", "--no-cache", "rust.unit"];
     let out = run_output(&sample, &[]);
     let doc: Value = serde_json::from_str(&stdout(&out)).expect("a report");
     assert_eq!(doc["exit_code"], 0, "{doc}");

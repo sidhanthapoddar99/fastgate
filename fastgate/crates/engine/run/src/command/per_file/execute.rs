@@ -4,10 +4,9 @@ use super::{argv, argv_with_report};
 use crate::case::{CaseId, CaseResult, Reported};
 use crate::command::{REPORT, capture_whole, how, read_report};
 use crate::contract::{Listing, Report, RunEnd};
-use crate::database::{Copy, TargetDatabase, on_copy};
 use crate::folder::Producer;
 use crate::judge::evidence::Evidence;
-use crate::process::{Launcher, On, clock};
+use crate::process::{Launcher, clock};
 use crate::verdict::{self, TargetStatus};
 use fastgate_base::env::JUNIT_ENV;
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -30,8 +29,6 @@ pub(crate) struct Launch<'a> {
     /// On the target's [`clock`].
     pub deadline: Instant,
     pub case_cap: Duration,
-    /// The target's test database, whose fresh copy this file's launch gets alone.
-    pub database: Option<&'a TargetDatabase<'a>>,
     pub cases: Option<&'a crate::session::resources::Cases<'a>>,
 }
 
@@ -81,18 +78,7 @@ impl Launch<'_> {
         }
         self.launcher.note(&format!("file {}", self.file));
         self.launcher.runs_whole(CaseId(self.file.to_owned()));
-        // The copy goes once every process of the file is seen to end, before another file runs.
-        let mut finished = None;
-        let launch = |copy: Option<&Copy>| self.result(self.launcher.on(copy));
-        let failed =
-            |row: &CaseResult| matches!(row.reported, Reported::Failed | Reported::TimedOut);
-        let (result, dropped) = on_copy(self.database, self.file, (launch, failed), || {
-            let done = self.launcher.finish();
-            let retired = done.retire == Retire::Clean;
-            finished = Some(done);
-            retired
-        });
-        let mut result = match result {
+        let mut result = match self.result() {
             Ok(row) => Completed {
                 retired: false,
                 row: Some(row),
@@ -102,8 +88,8 @@ impl Launch<'_> {
             },
             Err(fault) => Completed::stopped(*fault),
         };
-        result.faults.extend(dropped);
-        let finished = finished.unwrap_or_else(|| self.launcher.finish());
+        // Every process of the file is seen to end before another file runs.
+        let finished = self.launcher.finish();
         result.retired = finished.retire != Retire::Unknown;
         result.peak = finished.peak_bytes;
         result.faults.extend(finished.faults);
@@ -126,7 +112,7 @@ impl Launch<'_> {
         result
     }
 
-    fn result(&self, on: On<'_>) -> fastgate_diag::Result<CaseResult> {
+    fn result(&self) -> fastgate_diag::Result<CaseResult> {
         let cap = self
             .case_cap
             .min(self.deadline.saturating_duration_since(clock::now()));
@@ -136,10 +122,10 @@ impl Launch<'_> {
             );
         }
         if self.settings.junit {
-            self.junit(on, cap)
+            self.junit(cap)
         } else {
             let argv = self.argv(None)?;
-            let end = capture_whole(on, self.file, &argv, cap)?;
+            let end = capture_whole(&self.launcher, self.file, &argv, cap)?;
             no_junit(self.file, end)
         }
     }
@@ -153,13 +139,13 @@ impl Launch<'_> {
         expanded.map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
     }
 
-    fn junit(&self, on: On<'_>, cap: Duration) -> fastgate_diag::Result<CaseResult> {
+    fn junit(&self, cap: Duration) -> fastgate_diag::Result<CaseResult> {
         let producer = Producer::create(self.scratch, &self.launcher)?;
         let path = producer.folder.path().join(REPORT);
         let shown = path.to_string_lossy();
         let argv = self.argv(Some(&shown))?;
         let env = [(JUNIT_ENV.to_owned(), shown.to_string())];
-        let ended = on.run(&argv, &env, cap, &mut |_| true)?;
+        let ended = self.launcher.run(&argv, &env, cap, &mut |_| true)?;
         if ended.killed {
             let mut row = CaseResult::new(
                 CaseId(self.file.to_owned()),

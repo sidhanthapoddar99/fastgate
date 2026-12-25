@@ -15,7 +15,7 @@ fn the_first_document_is_being_read_and_not_unknown() {
     doc.machine = Part::Unknown { why: coming() };
     doc.queue = Part::Unknown { why: coming() };
     doc.share = Part::Unknown { why: coming() };
-    doc.disks = Some(Part::Unknown { why: coming() });
+    doc.disks = Part::Unknown { why: coming() };
     doc.commands = story().commands;
     for width in [80, 120] {
         let mut stage = Stage::reading();
@@ -35,7 +35,7 @@ fn one_part_that_is_unknown_leaves_the_others() {
     let locked = || "the store is locked".to_owned();
     let mut doc = story();
     doc.share = Part::Unknown { why: locked() };
-    doc.disks = None;
+    doc.disks = Part::Unknown { why: locked() };
     let screen = Stage::new(doc).screen(TALL.0, TALL.1);
     // The machine's part of the menu: fastgate's share of the processor and of the memory.
     assert_eq!(menu(&screen).matches(" ?/").count(), 2, "{screen}");

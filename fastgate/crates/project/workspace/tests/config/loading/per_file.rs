@@ -1,24 +1,25 @@
-use crate::config::common::{LANE, Setup, TARGET};
+//! `each`: a command of the project's own that runs once for each file.
+
+use crate::config::form::Project;
 use fastgate_workspace::config::RunKind;
 
-const HEAD: &str =
-    "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'\n";
-const FORM: &str =
-    "per-file = { files = ['tests/**/*.test.ts'], command = ['bun', 'test', '{file}'] }\n";
+const API: &str = ".fastgate/boundaries/api.yaml";
+
+fn project(each: &str, run: &str) -> Project {
+    let api = format!(
+        "paths: ['**']\ncustom:\n  unit:\n    type: test\n    each: {each}\n    run: {run}\n"
+    );
+    Project::new(&[(API, &api)])
+}
 
 #[test]
-fn a_per_file_command_loads_without_a_whole_command() {
-    let text = format!("{HEAD}{FORM}");
-    let config = Setup::new(&[("fastgate.toml", &text)], &[])
-        .load(&[], &[])
-        .expect("file-grained command config");
-    assert!(
-        config.config.runs["t"].kind.parallel(),
-        "its files run side by side"
-    );
-    assert!(config.config.runs["t"].budget.is_some());
-    let RunKind::PerFile(def) = &config.config.runs["t"].kind else {
-        panic!("expected a per-file command");
+fn a_command_for_each_file_names_its_files_and_limits_each() {
+    let loaded = project("['tests/**/*.test.ts']", "[bun, test, '{file}']").loaded();
+    let run = &loaded.config.runs["api.unit"];
+    assert!(run.kind.parallel(), "its files run side by side");
+    assert!(run.budget.is_some());
+    let RunKind::PerFile(def) = &run.kind else {
+        panic!("expected a command for each file");
     };
     assert_eq!(def.argv, ["bun", "test", "{file}"]);
     let matcher = def.matcher().expect("checked globs");
@@ -27,106 +28,25 @@ fn a_per_file_command_loads_without_a_whole_command() {
 }
 
 #[test]
-fn a_per_file_command_needs_a_file_argument_and_project_globs() {
-    for (files, command, expected_key) in [
+fn a_command_for_each_file_needs_a_file_argument_and_project_globs() {
+    let word = "give it `{file}` as a word of its own";
+    for (each, run, line, says) in [
+        ("['tests/**']", "[bun, test]", 6, word),
+        ("['tests/**']", "['{file}']", 6, word),
+        ("['tests/**']", "[bun, 'test={file}']", 6, word),
         (
-            "['tests/**']",
-            "['bun', 'test']",
-            "target.t.per-file.command",
+            "[]",
+            "[bun, test, '{file}']",
+            6,
+            "nothing gives `{file}` a value",
         ),
-        ("['tests/**']", "['{file}']", "target.t.per-file.command"),
-        ("[]", "['bun', 'test', '{file}']", "target.t.per-file.files"),
-        (
-            "['../**']",
-            "['bun', 'test', '{file}']",
-            "target.t.per-file.files",
-        ),
+        ("['../**']", "[bun, test, '{file}']", 5, "`..`"),
     ] {
-        let text = format!("{HEAD}per-file = {{ files = {files}, command = {command} }}\n");
-        let faults = Setup::new(&[("fastgate.toml", &text)], &[])
-            .load(&[], &[])
-            .expect_err("bad file-grained command");
+        let faults = project(each, run).faults();
+        let place = format!("{API}:{line}: ");
         assert!(
-            faults.iter().any(|fault| {
-                fault.location.as_ref().and_then(|at| at.key.as_deref()) == Some(expected_key)
-            }),
-            "expected {expected_key} in {faults:?}"
+            faults.len() == 1 && faults[0].starts_with(&place) && faults[0].contains(says),
+            "{each} {run}: {faults:?}"
         );
     }
-}
-
-#[test]
-fn per_file_and_whole_command_are_exclusive() {
-    let text = format!("{HEAD}{FORM}command = ['true']\n");
-    let faults = Setup::new(&[("fastgate.toml", &text)], &[])
-        .load(&[], &[])
-        .expect_err("two command forms");
-    assert!(
-        faults.iter().any(|fault| {
-            fault.cause.contains("`per-file`") && fault.cause.contains("`command`")
-        }),
-        "{faults:?}"
-    );
-}
-
-#[test]
-fn per_file_is_only_for_the_command_runner() {
-    let text = format!(
-        "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'go'\n{FORM}"
-    );
-    let faults = Setup::new(&[("fastgate.toml", &text)], &[])
-        .load(&[], &[])
-        .expect_err("key belongs to the command runner");
-    assert!(
-        faults.iter().any(|fault| {
-            fault.location.as_ref().and_then(|at| at.key.as_deref()) == Some("target.t.per-file")
-        }),
-        "{faults:?}"
-    );
-}
-
-#[test]
-fn an_override_cannot_hide_a_bad_per_file_setting() {
-    let text = format!(
-        "{HEAD}{}",
-        FORM.replace("'{file}'", "'missing'")
-            .replace("['tests/**/*.test.ts']", "[]")
-    );
-    let replacement =
-        r#"{"target":{"t":{"per-file":{"files":["spec/**"],"command":["bun","test","{file}"]}}}}"#;
-    let faults = Setup::new(
-        &[
-            ("fastgate.toml", &text),
-            ("fastgate.extra.json", replacement),
-        ],
-        &[],
-    )
-    .load(&[], &[])
-    .expect_err("the earlier layer must be valid too");
-    for key in ["target.t.per-file.command", "target.t.per-file.files"] {
-        assert!(
-            faults.iter().any(|fault| {
-                fault.location.as_ref().is_some_and(|at| {
-                    at.key.as_deref() == Some(key) && at.file == std::path::Path::new(LANE)
-                })
-            }),
-            "expected {key} in {faults:?}"
-        );
-    }
-}
-
-#[test]
-fn a_value_names_the_checkout_while_the_config_keeps_its_text() {
-    let env = "env = { A = \"{root}/x:{root}\", B = \"{file}\" }\n";
-    let step = format!("[step.s]\ncommand = [\"true\"]\n{env}");
-    let s = Setup::new(&[("fastgate.toml", &format!("{TARGET}{env}{step}"))], &[]);
-    let loaded = s.load(&[], &[]).expect("a config");
-    let root = fastgate_base::path::canonical(s.project.path()).expect("a root");
-    let root = root.to_str().expect("UTF-8");
-    for env in [&loaded.config.runs["t"].env, &loaded.config.steps["s"].env] {
-        assert_eq!(env["A"], format!("{root}/x:{root}"));
-        assert_eq!(env["B"], "{file}", "no other word is replaced");
-    }
-    let written = &loaded.project.target["t"].value.env["A"].value;
-    assert_eq!(written, "{root}/x:{root}");
 }

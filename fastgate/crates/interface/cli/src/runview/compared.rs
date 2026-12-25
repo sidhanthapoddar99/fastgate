@@ -1,6 +1,5 @@
 //! How the answers of the project's run graph stand to those of the passes, for a person or a
-//! program that asks, and for the kept runs. A run's normal output says nothing of it, because the
-//! graph decides nothing.
+//! program that asks, and for the kept runs. A run's normal output says nothing of it.
 
 mod beside;
 
@@ -56,15 +55,32 @@ pub(crate) fn line(cache: &Value) -> Option<String> {
     let compared = Compared::deserialize(cache.get("graph")?).ok()?;
     let why = compared.why.as_deref().unwrap_or("nobody knows why");
     let origin = compared.origin.as_deref().unwrap_or("unknown");
-    let mut line = match compared.result {
-        Together::BothReuse => format!("it would have reused the result of run {origin} too"),
-        Together::BothRun => format!("it would have run it too, because {why}"),
-        Together::OnlyPassesReuse => format!("it would have run it, because {why}"),
-        Together::OnlyGraphReuses => format!(
-            "it alone would have reused the result of run {origin}. The passes saw: {}",
-            compared.saw.join("; ")
-        ),
-        Together::NotCompared => format!("not compared, because {why}"),
+    let mut line = if compared.decided {
+        match compared.result {
+            Together::BothReuse => {
+                format!("reused the result of run {origin} (the passes agreed)")
+            }
+            Together::BothRun => format!("ran it, because {why} (the passes agreed)"),
+            Together::OnlyPassesReuse => {
+                format!("ran it, because {why} (the passes would have reused)")
+            }
+            Together::OnlyGraphReuses => format!(
+                "reused the result of run {origin} (the passes saw: {})",
+                compared.saw.join("; ")
+            ),
+            Together::NotCompared => format!("could not decide, because {why}"),
+        }
+    } else {
+        match compared.result {
+            Together::BothReuse => format!("it would have reused the result of run {origin} too"),
+            Together::BothRun => format!("it would have run it too, because {why}"),
+            Together::OnlyPassesReuse => format!("it would have run it, because {why}"),
+            Together::OnlyGraphReuses => format!(
+                "it alone would have reused the result of run {origin}. The passes saw: {}",
+                compared.saw.join("; ")
+            ),
+            Together::NotCompared => format!("not compared, because {why}"),
+        }
     };
     line.push_str(&match compared.afterwards {
         None | Some(Afterwards::Unknown) => String::new(),
@@ -131,5 +147,34 @@ mod tests {
              another tools; a pass. WRONG GREEN: the fresh run ended red over the same files"
         );
         assert_eq!(super::line(&json!({"state": "fresh"})), None);
+    }
+
+    #[test]
+    fn decided_mode_speaks_of_what_the_graph_did() {
+        let cases = [
+            (
+                json!({"graph": {"result": "both_reuse", "decided": true, "origin": "run-1"}}),
+                "run graph: reused the result of run run-1 (the passes agreed)",
+            ),
+            (
+                json!({"graph": {"result": "both_run", "decided": true, "why": "it holds no result of this work"}}),
+                "run graph: ran it, because it holds no result of this work (the passes agreed)",
+            ),
+            (
+                json!({"graph": {"result": "only_passes_reuse", "decided": true, "why": "another run is open"}}),
+                "run graph: ran it, because another run is open (the passes would have reused)",
+            ),
+            (
+                json!({"graph": {"result": "only_graph_reuses", "decided": true, "origin": "run-1", "saw": ["no pass"]}}),
+                "run graph: reused the result of run run-1 (the passes saw: no pass)",
+            ),
+            (
+                json!({"graph": {"result": "not_compared", "decided": true, "why": "the graph did not answer"}}),
+                "run graph: could not decide, because the graph did not answer",
+            ),
+        ];
+        for (cache, expected) in cases {
+            assert_eq!(line(&cache).as_deref(), Some(expected));
+        }
     }
 }

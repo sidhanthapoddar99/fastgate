@@ -1,7 +1,7 @@
 //! Short names: a project by its name, and by its folder where another project has the same
 //! name; a worktree by its slot; and which project the folder in view belongs to.
 
-use fastgate_status::{Part, Status};
+use fastgate_status::Status;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -169,7 +169,7 @@ impl Found {
 
     /// From what the store keeps, the newest first, because a folder can change its project.
     fn kept(&mut self, doc: &Status) {
-        if let Some(c) = doc.commands.as_ref().and_then(Part::read) {
+        if let Some(c) = doc.commands.read() {
             for r in &c.runs {
                 self.worktree(&r.worktree, &r.project);
             }
@@ -186,12 +186,12 @@ impl Found {
                 self.project(&d.project);
             }
         }
-        if let Some(i) = doc.insights.as_ref().and_then(Part::read) {
+        if let Some(i) = doc.insights.read() {
             for p in &i.projects {
                 self.project(&p.project);
             }
         }
-        if let Some(v) = doc.vulnerabilities.as_ref().and_then(Part::read) {
+        if let Some(v) = doc.vulnerabilities.read() {
             for p in &v.projects {
                 self.worktree(&p.root, &p.project);
             }

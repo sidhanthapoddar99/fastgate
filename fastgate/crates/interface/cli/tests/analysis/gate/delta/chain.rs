@@ -6,42 +6,35 @@ use crate::common::{Sample, commit, git, target, write};
 use serde_json::Value;
 use std::fs;
 
-/// A target that passes while the first line of `app/<name>.txt` says `ok`, and adds its name to
+/// A check that passes while the first line of `app/<name>.txt` says `ok`, and adds its name to
 /// `.git/ran` each time it runs. It reads `app/shared.txt` too.
-fn unit(name: &str) -> String {
-    format!(
-        r#"
-[boundary.lane-{name}]
-paths = ["app/{name}.txt"]
-uses = ["lane-shared"]
-[target.{name}]
-boundary = "lane-{name}"
-runner = "command"
-command = ["/bin/sh", "-c", "echo {name} >> .git/ran; test \"$(head -n 1 app/{name}.txt)\" = ok"]
-cache-inputs = "declared"
-"#
-    )
+fn unit(name: &str) -> (String, String) {
+    let command = format!(r#"echo {name} >> .git/ran; test "$(head -n 1 app/{name}.txt)" = ok"#);
+    let text = format!(
+        "paths: [app/{name}.txt]\nuses: [shared]\n\
+         custom:\n  ok: {{ type: test, run: [/bin/sh, -c, '{command}'], reads: [] }}\n"
+    );
+    (format!("boundaries/{name}.yaml"), text)
 }
 
-/// A repository with three targets, on the branch `work` that starts at `main`.
+/// A repository with three checks, on the branch `work` that starts at `main`.
 struct Branch(Sample);
 
 impl Branch {
     fn new() -> Self {
-        let branch = Self(Sample::new());
-        let units = ["one", "two", "three"].map(unit).concat();
-        let shared = "[boundary.lane-shared]\npaths = [\"app/shared.txt\"]\n";
-        write(
-            branch.0.dir.path(),
-            "fastgate.toml",
-            &format!(
-                "[gate]\nwithout = [\"lint\", \"typecheck\"]\n[machine]\ncpu = \"1\"\nmemory = \"512MiB\"\n\n{shared}{units}"
-            ),
-        );
+        let units = ["one", "two", "three"].map(unit);
+        let own = units.iter().map(|(name, text)| (&**name, &**text));
+        let files = [
+            ("fastgate.yaml", "gate: { without: [lint, typecheck] }\n"),
+            ("boundaries/shared.yaml", "paths: [app/shared.txt]\n"),
+        ];
+        let files: Vec<_> = files.into_iter().chain(own).collect();
+        let branch = Self(Sample::with_config(&files));
+        branch.0.machine("cpu=1 memory=512MiB");
         for name in ["one", "two", "three", "shared"] {
             write(branch.0.dir.path(), &format!("app/{name}.txt"), "ok\n");
         }
-        commit(branch.0.dir.path(), "three targets");
+        commit(branch.0.dir.path(), "three checks");
         branch.git(&["checkout", "-qb", "work"]);
         branch
     }
@@ -102,7 +95,7 @@ fn a_commit_after_a_pass_runs_only_what_it_reaches() {
     branch.commit("three", "ok\nE\n");
     let (at_e, ran) = branch.gate(0);
     assert_eq!(ran, ["three"], "{at_e:#}");
-    assert_eq!(reused(&at_e), ["one", "two"], "{at_e:#}");
+    assert_eq!(reused(&at_e), ["one.ok", "two.ok"], "{at_e:#}");
 
     branch.commit("shared", "ok\nF\n");
     let (at_f, ran) = branch.gate(0);
@@ -124,19 +117,19 @@ fn a_failed_gate_in_the_middle_passes_neither_its_failure_nor_what_it_never_ran(
     branch.commit("two", "bad\nB\n");
     let (at_b, ran) = branch.gate(1);
     assert_eq!(ran, ["two"], "{at_b:#}");
-    assert_eq!(target(&at_b, "two")["status"], "failed", "{at_b:#}");
+    assert_eq!(target(&at_b, "two.ok")["status"], "failed", "{at_b:#}");
 
     branch.commit("three", "ok\nC\n");
     let (at_c, ran) = branch.gate(1);
     assert_eq!(ran, ["two"], "the failure still stands: {at_c:#}");
     let untouched = &at_c["stopped"]["untouched_targets"];
-    assert_eq!(untouched, &serde_json::json!(["three"]), "{at_c:#}");
-    assert_eq!(reused(&at_c), ["one"], "{at_c:#}");
+    assert_eq!(untouched, &serde_json::json!(["three.ok"]), "{at_c:#}");
+    assert_eq!(reused(&at_c), ["one.ok"], "{at_c:#}");
 
     branch.commit("two", "ok\nD\n");
     let (at_d, ran) = branch.gate(0);
     assert_eq!(ran, ["three", "two"], "neither has a pass yet: {at_d:#}");
-    assert_eq!(reused(&at_d), ["one"], "{at_d:#}");
+    assert_eq!(reused(&at_d), ["one.ok"], "{at_d:#}");
 }
 
 #[test]
@@ -154,7 +147,7 @@ fn a_newer_main_merged_in_runs_only_what_it_changes_for_the_branch() {
     branch.git(&["merge", "-q", "--no-edit", "main"]);
     let (merged, ran) = branch.gate(0);
     assert!(ran.is_empty(), "main changed nothing one reads: {merged:#}");
-    assert_eq!(reused(&merged), ["one"], "{merged:#}");
+    assert_eq!(reused(&merged), ["one.ok"], "{merged:#}");
 
     branch.git(&["checkout", "-q", "main"]);
     branch.commit("shared", "ok\nmain\n");

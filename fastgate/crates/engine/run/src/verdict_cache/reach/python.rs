@@ -14,7 +14,9 @@ impl Reader<'_> {
         let mut places = line.folders.clone();
         let given = self.envs[line.entry].get("PYTHONPATH");
         let given = given.into_iter().flat_map(|paths| paths.split(':'));
-        places.extend(given.filter_map(|path| joined(self.files, Path::new(""), path)));
+        places.extend(given.filter_map(|path| {
+            joined(self.files, Path::new(""), path).map(std::borrow::Cow::into_owned)
+        }));
         let mut next = vec![path.to_owned()];
         while let Some(path) = next.pop() {
             let source = self.sources.get(self.files, &path);

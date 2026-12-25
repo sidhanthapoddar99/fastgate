@@ -36,9 +36,6 @@ struct Report<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unclassified: Vec<String>,
     lines: Vec<Line>,
-    /// The steps before the target that do not say what they read.
-    #[serde(skip)]
-    unsaid: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -57,10 +54,11 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches, target: &str) -> Result<Outcome, Fa
         }
     };
     let picked = crate::runview::named(&loaded, &[target.to_owned()])?;
+    let resolved = picked.targets[0].as_str();
     watchable(fastgate_reuse::observe::AVAILABLE)?;
     let (outcome, audits) = crate::commands::run::audit::run(ctx, m, &loaded, &picked)?;
     let ran = ran(outcome, &loaded, &mut diagnostics);
-    report(&loaded, target, ran, audits, diagnostics)
+    report(&loaded, resolved, ran, audits, diagnostics)
 }
 
 /// Refuses on a system that cannot watch file opens, where a report would list nothing.
@@ -151,7 +149,6 @@ fn report(
         lost_events: audits.iter().any(|audit| audit.lost_events),
         protected: audits.iter().map(|audit| audit.protected).sum(),
         lines: lines::lines(loaded, &files),
-        unsaid: super::steps::unsaid(loaded, target),
         files,
         unclassified,
         gaps,
@@ -268,14 +265,6 @@ fn text(report: &Report<'_>) -> String {
         }
         text.push_str(&format!("\n{}\n", line.lines()));
     }
-    if !report.files.is_empty() && !report.unsaid.is_empty() {
-        let steps: Vec<_> = report.unsaid.iter().map(|s| format!("`{s}`")).collect();
-        text.push_str(&format!(
-            "\nthe watch began before the recipes, and {} names no `reads`. Name what a recipe \
-             reads in its own `reads` instead: they count for every check that needs it\n",
-            steps.join(", ")
-        ));
-    }
     text.push_str(&format!(
         "\na file another program opened while `{target}` ran shows up here too, because the \
          kernel does not say which program opened a file\n"
@@ -304,9 +293,6 @@ fn kind(file: &Found) -> &'static str {
         _ if file.program => "a program in Cargo's build folder",
         (Some(_), "ignored", true) => "ignored by Git, eligible for automatic tracking on Linux",
         (Some(_), "ignored", false) => "ignored by Git, and no run watches it",
-        (Some(place), ..) if place.key == "include" => {
-            "listed by Git, in a boundary that leaves it out"
-        }
         (Some(_), ..) => "listed by Git, outside the boundaries of the check",
     }
 }

@@ -61,7 +61,7 @@ const REUSED: [Reused; 3] = [
 ];
 
 pub(super) fn play(doc: &mut Status, s: u64) {
-    let Some(Part::Read(c)) = &mut doc.commands else {
+    let Part::Read(c) = &mut doc.commands else {
         return;
     };
     let mut ended: Vec<(u64, CommandRun)> = Vec::new();

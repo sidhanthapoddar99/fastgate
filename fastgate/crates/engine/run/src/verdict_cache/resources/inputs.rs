@@ -3,14 +3,14 @@
 
 mod warnings;
 
-use super::super::{named, reach::resource_calls, self_selecting::base};
+use super::super::{named, reach::resource_calls};
 use fastgate_base::{fs::inspect, path::slashes};
 use fastgate_cache::files::Files;
 use fastgate_diag::Location;
 use fastgate_workspace::config::{
     Loaded,
     keys::{
-        resource::{Bindings, ResourceCommand, ResourceDef},
+        resource::{Bindings, ResourceDef},
         service::ServiceDef,
     },
 };
@@ -23,7 +23,7 @@ use std::{
 use warnings::Scripts;
 pub use warnings::check_resource_inputs;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct Inputs {
     pub reads: Vec<Pattern>,
     named: BTreeMap<PathBuf, Location>,
@@ -33,7 +33,6 @@ pub(super) struct Inputs {
     first: Option<Location>,
     /// The first command that gets the whole project.
     whole: Option<Location>,
-    pub moving: bool,
 }
 
 impl Inputs {
@@ -47,9 +46,8 @@ impl Inputs {
             reads,
             ..Self::default()
         };
-        match &spec.service {
-            Some(service) => this.service(root, spec, service, scripts),
-            None => this.scan(root, spec.commands(), &spec.bindings(), scripts),
+        if let Some(service) = &spec.service {
+            this.service(root, spec, service, scripts);
         }
         this
     }
@@ -68,7 +66,7 @@ impl Inputs {
             let words = cmd.run.value.iter();
             let words: Vec<_> = words.map(|word| service.filled(&project, word)).collect();
             if let Some(at) = cmd.run.source.location(&cmd.run.key) {
-                self.line(root, (cmd, &words), &at, scripts.as_deref_mut());
+                self.line(root, &words, &at, scripts.as_deref_mut());
             }
         }
         for text in service.env.values() {
@@ -82,39 +80,20 @@ impl Inputs {
             .collect();
     }
 
+    /// Adds what the commands name with the values in `vars`.
     pub(super) fn expanded(&mut self, root: &Path, spec: &ResourceDef, vars: &Bindings<'_>) {
-        self.include(root, spec.commands(), vars);
-    }
-
-    pub(super) fn include<'a>(
-        &mut self,
-        root: &Path,
-        commands: impl Iterator<Item = &'a ResourceCommand>,
-        vars: &Bindings<'_>,
-    ) {
-        self.scan(root, commands, vars, None)
-    }
-
-    fn scan<'a>(
-        &mut self,
-        root: &Path,
-        commands: impl Iterator<Item = &'a ResourceCommand>,
-        vars: &Bindings<'_>,
-        mut scripts: Option<&mut Scripts>,
-    ) {
-        for cmd in commands {
-            let Some(at) = cmd.run.source.location(&cmd.run.key) else {
-                continue;
-            };
-            let words = crate::resource_command::evidence_words(cmd, vars);
-            self.line(root, (cmd, &words), &at, scripts.as_deref_mut());
+        for cmd in spec.commands() {
+            if let Some(at) = cmd.run.source.location(&cmd.run.key) {
+                let words = crate::resource_command::evidence_words(cmd, vars);
+                self.line(root, &words, &at, None);
+            }
         }
     }
 
     fn line(
         &mut self,
         root: &Path,
-        (cmd, words): (&ResourceCommand, &[String]),
+        words: &[String],
         at: &Location,
         mut scripts: Option<&mut Scripts>,
     ) {
@@ -124,9 +103,8 @@ impl Inputs {
         }
         for call in resource_calls(words) {
             if let Some(scripts) = scripts.as_deref_mut() {
-                scripts.add(root, cmd, &call, at);
+                scripts.add(root, &call, at);
             }
-            self.moving |= moving(&call);
             for word in &call {
                 self.name(root, word, at);
             }
@@ -199,26 +177,6 @@ impl Inputs {
             }
         }
         Ok(files)
-    }
-}
-
-fn moving(words: &[String]) -> bool {
-    let Some((program, args)) = words.split_first() else {
-        return false;
-    };
-    match base(program) {
-        "curl" | "wget" => args.iter().any(|v| v.contains("://")),
-        "git" => args
-            .iter()
-            .any(|a| matches!(a.as_str(), "clone" | "fetch" | "pull")),
-        "docker" | "podman" => {
-            args.iter()
-                .any(|a| matches!(a.as_str(), "pull" | "run" | "create" | "build"))
-                && !args
-                    .iter()
-                    .any(|a| a.contains("@sha256:") || a.starts_with("sha256:"))
-        }
-        _ => false,
     }
 }
 

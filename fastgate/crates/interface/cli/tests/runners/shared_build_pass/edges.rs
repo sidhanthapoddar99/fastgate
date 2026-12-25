@@ -1,19 +1,20 @@
 //! Shared `cargo metadata`, and a declared ignored file whose name is protected.
 
-use super::{Checkout, DECLARED, USES_MATHLIB, two_targets};
+use super::{Checkout, LEAVES, USES_MATHLIB, two_groups};
 use crate::common::cargo::write_crate;
 use crate::common::write;
 
 /// The metadata questions of one run of `crates/leaf`, whose test is `leaf`, and then
 /// `crates/leaf2`, in a workspace with `members`.
 fn metadata_questions(members: &str, leaf: &str) -> Vec<String> {
-    let checkout = Checkout::new(&two_targets(""), &[], |root| {
+    let checkout = Checkout::new(&two_groups(""), &[], |root| {
         let manifest = format!("[workspace]\nresolver = '3'\nmembers = [{members}]\n");
         write(root, "Cargo.toml", &manifest);
         write_crate(root, "crates/leaf", "", leaf);
         write_crate(root, "crates/leaf2", "", "#[test]\nfn witness() {}\n");
-    });
-    checkout.run(&["leaf", "leaf2", "--no-cache"]);
+    })
+    .one_thread();
+    checkout.run(&["rust.leaf", "rust.leaf2", "--no-cache"]);
     checkout.metadata()
 }
 
@@ -60,12 +61,12 @@ fn parses(path: &str) -> String {
 
 #[test]
 fn protected_ignored_shared_build_change_never_names_the_input() {
-    let config = format!("{}reads = ['generated/**']\n", two_targets(DECLARED));
+    let groups = two_groups(", reads: [generated/**]");
     let edit = super::leaf_test_running_once(
         r#"std::fs::write(root.join("generated/private-value-432.in"), "4\n").unwrap();"#,
     );
     let checkout = Checkout::new(
-        &config,
+        &groups,
         &[
             (
                 "mathlib",
@@ -80,11 +81,11 @@ fn protected_ignored_shared_build_change_never_names_the_input() {
             write(root, ".fastignore", "!/generated/**\n");
             write(root, "generated/private-value-432.in", "3\n");
         },
-    );
-    let (report, exit) =
-        checkout.run_env(&["leaf", "leaf2"], &[("GITHUB_TOKEN", "private-value-432")]);
+    )
+    .one_thread();
+    let (report, exit) = checkout.run_env(&LEAVES, &[("GITHUB_TOKEN", "private-value-432")]);
     assert_eq!(exit, 0);
-    super::assert_one_stale_warning(&report, &["leaf2"]);
+    super::assert_one_stale_warning(&report, &["rust.leaf2"]);
     let warning = super::stale_cause(&report);
     assert!(
         !warning.contains("private-value-432") && !warning.contains(".in"),

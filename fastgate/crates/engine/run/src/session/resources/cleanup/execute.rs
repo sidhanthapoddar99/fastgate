@@ -39,7 +39,7 @@ pub(super) fn execute(
     for place in plan.places(parent, generation) {
         let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;
         let ended = match plan.commands(place, parent, &copy, generation) {
-            Ok(commands) => attempt(commands, name, &copy, capture, check)?,
+            Ok(commands) => attempt(commands, (&plan, name), &copy, capture, check)?,
             Err(why) => Ended::Badly(why.into()),
         };
         match ended {
@@ -74,12 +74,12 @@ enum Ended {
 /// follow it.
 fn attempt(
     commands: impl Iterator<Item = Result<Command, String>>,
-    name: &str,
+    (plan, name): (&Plan, &str),
     copy: &Claimed,
     capture: &Session,
     check: WorkCheck<'_>,
 ) -> Result<Ended, ResourceFault> {
-    let until = Instant::now() + LIMIT;
+    let until = plan.ends(Instant::now() + LIMIT);
     let (mut failed, mut said, mut killed) = (false, Vec::new(), None);
     for cmd in commands {
         let cmd = match cmd {

@@ -1,24 +1,26 @@
 //! What a run tells the run graph of its project, beside the passes, when the machine keeps one. The
-//! passes alone decide what runs, and no trouble with the graph reaches the run.
+//! passes alone decide what runs, unless the machine lets the graph do it. No trouble with the graph
+//! reaches the run: where it decides, the run starts what it does not answer.
 //!
 //! A row holds only what the run knew anyway: no file is read or hashed for it. Where one of its
 //! fields is not known, there is no row, and the note of the target says why.
 
 mod compared;
+mod decides;
+mod rows;
 
 pub(super) use compared::Passes;
+pub(super) use decides::ByGraph;
+pub(super) use rows::group_of;
 
-use super::containers::is_image;
-use super::{Choice, Pending, Run, compiled::Extras, proof::Proved};
-use crate::CaseResult;
+use super::{Choice, Run};
 use crate::session::TargetReport;
 use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_base::env::LEASE_ENV;
 use fastgate_cache::graph::{
-    Asked, Beside, Built, End, Facts, Folder, Found, Origin, Over, PassSide, Reply, Row, RunFact,
-    RunNumbers, Scope, Things, Work,
+    Asked, Beside, Folder, Found, Over, ReadFiles, Reply, Row, RunNumbers, Scope, Work,
 };
-use fastgate_cache::ordinary::{CaseNames, VerdictKey, VerdictState};
+use fastgate_cache::ordinary::{VerdictKey, VerdictState};
 use fastgate_store::run_graphs::Place;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{RunKind, keys::global::RunGraph, run_graph};
@@ -35,6 +37,8 @@ const LOG: &str = "run-graph.log";
 pub(super) struct Graph<'a> {
     home: &'a Home,
     project: &'a ProjectId,
+    /// What the machine lets the graph do.
+    rule: OnceCell<RunGraph>,
     /// `None` once the machine is known to keep none.
     beside: OnceLock<Option<Beside>>,
     /// What the run has proved so far. It is written in one go at the end.
@@ -43,6 +47,9 @@ pub(super) struct Graph<'a> {
     root: OnceLock<PathBuf>,
     /// The targets that the graph was asked about, with what the passes did.
     asked: BTreeMap<String, compared::Side>,
+    /// What the graph said of each target that it decided.
+    replied: BTreeMap<String, Reply>,
+    read: ReadFiles,
     ends: compared::Ends,
     /// The work of each target that a pass matches.
     matched: BTreeMap<String, Work>,
@@ -57,15 +64,22 @@ impl<'a> Graph<'a> {
         Self {
             home,
             project,
+            rule: OnceCell::new(),
             beside: OnceLock::new(),
             rows: Vec::new(),
             root: OnceLock::new(),
             asked: BTreeMap::new(),
+            replied: BTreeMap::new(),
+            read: ReadFiles::default(),
             ends: compared::Ends::default(),
             matched: BTreeMap::new(),
             era: OnceCell::new(),
             leaves_misses: false,
         }
+    }
+
+    fn rule(&self) -> RunGraph {
+        *self.rule.get_or_init(|| run_graph(self.home.root()))
     }
 }
 
@@ -95,10 +109,12 @@ impl Run<'_> {
     }
 
     fn open_graph(&self) -> Option<Beside> {
+        let open = match self.graph.rule() {
+            RunGraph::Off => return None,
+            RunGraph::Beside => Beside::new,
+            RunGraph::Decide => Beside::deciding,
+        };
         let (home, project) = (self.graph.home.clone(), self.graph.project.clone());
-        if run_graph(home.root()) == RunGraph::Off {
-            return None;
-        }
         let common_git_dir = self.common_git_dir.clone();
         let prefix = self.place.repo.prefix.clone();
         // Below a gate its worker is lost with the gate's own share, whose name each process has.
@@ -128,7 +144,7 @@ impl Run<'_> {
             }))
         };
         let log = self.dir.path().join(LOG);
-        Beside::new(Box::new(opens), Box::new(move |line| say(&log, line)))
+        open(Box::new(opens), Box::new(move |line| say(&log, line)))
     }
 
     fn graph_root(&self) -> &Path {
@@ -199,117 +215,6 @@ impl Run<'_> {
         }
     }
 
-    /// Keeps the row of `target`, whose files stood still while it ran and whose build read
-    /// `extras`. `proved` is the pass that its report proves.
-    pub(super) fn graph_row(
-        &mut self,
-        target: &TargetReport,
-        pending: &Pending,
-        (extras, proved): (Option<&Extras>, Option<&Proved>),
-    ) {
-        if target.reused.is_some() || self.graph_beside().is_none() {
-            return;
-        }
-        let row = self.row(target, pending, (extras, proved));
-        match row {
-            Ok(row) => self.graph.rows.push(row),
-            Err(why) => self.graph_lacks(&target.name, why),
-        }
-    }
-
-    fn row(
-        &self,
-        target: &TargetReport,
-        pending: &Pending,
-        (extras, proved): (Option<&Extras>, Option<&Proved>),
-    ) -> Result<Row, &'static str> {
-        let name = target.name.as_str();
-        if self.always_runs(name) {
-            return Err("nothing vouches for what the target reads");
-        }
-        let (end, found, complete) = match proved {
-            Some(proved) => self.found_green(name, proved),
-            None if !self.names_all(target, pending) => {
-                return Err("its report does not name all that it rests on");
-            }
-            None => match self.coverage.get(name) {
-                Some(over) => (End::Red, Things::covered(&over.covered), true),
-                None => found_red(target)?,
-            },
-        };
-        let choice = &pending.choice;
-        let key = self.work_key(name, choice);
-        let root = &self.loaded.root;
-        let facts = self.graph_facts(pending);
-        let inputs = pending.before.inputs().stamps();
-        let held = Things::held(root, key, (inputs, &self.configs), &facts);
-        let found = found.and_programs(target.binaries.iter().map(|program| &program.id));
-        let told = self.decisions.get(name).map(|(_, note)| &note.told);
-        let numbers = told.map(|told| (told.work, told.evidence));
-        let (work, evidence) = numbers.unwrap_or_default();
-        let origin = Origin {
-            run: self.run_id.to_owned(),
-            work,
-            evidence,
-            marks: choice.marks_in(self.store.era_at_first()),
-        };
-        let built = built(target, choice);
-        let pass = compared::key_of(&built, (&choice.key, choice.grouped.as_ref()));
-        let pass = PassSide::new(pass, key);
-        let row = Row::new(
-            (self.graph_work(name, choice), key),
-            end,
-            (self.asked(name), built),
-            (held, found, complete),
-            origin,
-        );
-        let files = Over::new(self.graph_root(), &pending.before.files);
-        let row = row.with_facts(facts).over(files);
-        let row = match proved {
-            Some(_) => row.with_pass(pass),
-            None => row,
-        };
-        // A failure counts at once. A green may rest on a service that breaks before its end.
-        let row = match end == End::Green && self.borrows(name) {
-            true => row.waits(),
-            false => row,
-        };
-        let read = extras.into_iter().flat_map(|extras| &extras.stamps);
-        Ok(row.rests_on(root, read, &pending.observed))
-    }
-
-    /// What the look before the run found that no file holds. The value of an image is its ID, and
-    /// of every other fact only what stands for it goes into the graph.
-    fn graph_facts(&self, pending: &Pending) -> Facts {
-        let all = pending.before.facts();
-        let resources = all.iter().map(|(name, _)| self.resource_of(name));
-        let resources: Vec<_> = resources.collect();
-        let known = all.iter().zip(&resources).map(|((name, value), of)| {
-            let known = match of {
-                Some(of) => RunFact::Resource {
-                    key: value,
-                    identity: of.identity,
-                    settings: &of.settings,
-                    shared: of.shared,
-                },
-                None if is_image(name) => RunFact::Open(value),
-                None => RunFact::Private(value),
-            };
-            (name.as_str(), known)
-        });
-        self.store.graph_facts(&self.loaded.root, known)
-    }
-
-    fn found_green(&self, target: &str, proved: &Proved) -> (End, Things, bool) {
-        if let Some(over) = self.coverage.get(target) {
-            return (End::Green, Things::covered(&over.covered), true);
-        }
-        let (names, counts) = (&proved.names, &proved.pass.counts);
-        let complete =
-            names.passed.len() == counts.passed.get() && names.skipped.len() == counts.skipped;
-        (End::Green, Things::cases(names), complete)
-    }
-
     /// What this run asks of `target`. Entries that skip a case until a day are in its work. A person
     /// types a filter, which can hold a secret, so only what stands for it goes into the graph.
     fn asked(&self, target: &str) -> Asked {
@@ -366,8 +271,12 @@ impl Run<'_> {
         });
         let mut written = beside.finish(rows.collect());
         let others = compared::others(&mut written);
+        let mut told = BTreeSet::new();
         for of in written {
-            if let Some((_, note)) = self.decisions.get_mut(&of.name) {
+            // The first row of a target is that of the files it ran over.
+            if let Some((_, note)) = self.decisions.get_mut(&of.name)
+                && told.insert(of.name.clone())
+            {
                 note.told.graph = Some(of.kept);
             }
             if let Some(deferred) = &mut self.resources.deferred {
@@ -413,53 +322,8 @@ impl Run<'_> {
     }
 }
 
-/// What a target found that proved no pass, although its report names all that it rests on.
-fn found_red(target: &TargetReport) -> Result<(End, Things, bool), &'static str> {
-    let end = match target.status {
-        TargetStatus::Failed => End::Red,
-        _ if target.cases.iter().any(|case| tried_again(&case.result)) => End::Flaky,
-        _ => return Err("its report proves no pass and no failure"),
-    };
-    let of = |status| {
-        let cases = target
-            .cases
-            .iter()
-            .filter(move |case| case.status == status);
-        cases.map(|case| &case.result.id.0)
-    };
-    let names = CaseNames {
-        passed: of(CaseStatus::Passed).cloned().collect(),
-        skipped: target.skipped_cases.iter().map(|id| id.0.clone()).collect(),
-    };
-    let judged = of(CaseStatus::Failed).count() + names.passed.len();
-    let complete = judged == target.cases.len() && names.skipped.len() == target.skipped;
-    let found = Things::cases(&names).and_failed(of(CaseStatus::Failed));
-    Ok((end, found, complete))
-}
-
-/// Whether the runner said that `case` failed before its last try.
-fn tried_again(case: &CaseResult) -> bool {
-    !case.earlier.is_empty() || case.retries.is_some_and(|retries| retries > 0)
-}
-
-/// How the tests of `target` were really built. The part of the key that names the group's members
-/// and features stands for them.
-fn built(target: &TargetReport, choice: &Choice) -> Built {
-    match target.build_mode {
-        None => Built::OneWay,
-        Some("group") => group_of(choice.grouped.as_ref().unwrap_or(&choice.key)),
-        Some(_) => Built::Alone,
-    }
-}
-
-/// The build with the group that `key` names.
-pub(super) fn group_of(key: &VerdictKey) -> Built {
-    let action = key.parts.get("action").cloned();
-    Built::Group(action.unwrap_or_default().into_bytes())
-}
-
-/// Adds `line` to the file at `log`. Where not even that can be written, nobody is told, because the
-/// graph decides nothing.
+/// Adds `line` to the file at `log`. Where not even that can be written, nobody is told: what the
+/// graph does not answer runs.
 fn say(log: &Path, line: &str) {
     let file = std::fs::File::options().append(true).create(true).open(log);
     let _ = file.and_then(|mut file| writeln!(file, "{line}"));

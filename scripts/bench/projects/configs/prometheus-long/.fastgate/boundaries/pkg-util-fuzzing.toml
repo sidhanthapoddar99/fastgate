@@ -1,9 +1,0 @@
-paths = [
-    "util/fuzzing/*",
-    "util/fuzzing/testdata/**",
-]
-uses = ["storage-and-query"]
-
-[target.go-util-fuzzing]
-runner = "go"
-packages = ["./util/fuzzing"]

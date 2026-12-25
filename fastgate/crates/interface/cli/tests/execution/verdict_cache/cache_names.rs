@@ -2,13 +2,13 @@
 //! a folder such as `.claude` or `coverage` is also source, and Git's ignore is the project's word
 //! that it is not. `coverage` lies outside every boundary by name, so `.claude` shows what counts.
 
-use super::whole::{COMMAND, NOTE, Project};
+use super::whole::{CUSTOM, NOTE, Project};
 use crate::common::commit;
 use std::fs;
 
 #[test]
 fn a_new_file_in_a_source_folder_named_like_a_cache_counts() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".claude/hooks/a.json", "tracked");
     commit(project.root(), "a source folder named like a cache");
     project.fresh_once("the first run");
@@ -20,7 +20,7 @@ fn a_new_file_in_a_source_folder_named_like_a_cache_counts() {
 
 #[test]
 fn an_ignored_folder_named_like_a_cache_still_counts_for_nothing() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     let ignore = project.root().join(".gitignore");
     let mut text = fs::read_to_string(&ignore).unwrap_or_default();
     text.push_str("/coverage/\n/.claude/\n");
@@ -37,7 +37,7 @@ fn an_ignored_folder_named_like_a_cache_still_counts_for_nothing() {
 /// tracks under the name still counts.
 #[test]
 fn an_empty_folder_named_like_a_cache_that_a_run_makes_counts_for_nothing() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write("note", &format!("{NOTE}mkdir -p .benchmarks\n"));
     commit(project.root(), "a suite that makes an empty cache folder");
     project.fresh("the first run");

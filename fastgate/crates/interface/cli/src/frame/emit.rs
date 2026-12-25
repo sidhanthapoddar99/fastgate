@@ -43,7 +43,7 @@ pub(crate) struct JobPacket {
     pub document: Value,
     pub diagnostics: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evidence: Option<super::worker::JobEvidence>,
+    pub evidence: Option<super::worker::LeafEvidence>,
     #[serde(default, skip_serializing_if = "JobTimings::is_none")]
     pub timings: JobTimings,
     #[serde(
@@ -56,10 +56,7 @@ pub(crate) struct JobPacket {
 impl JobPacket {
     /// What the worker of a leaf told beside its report.
     pub(crate) fn leaf(&self) -> Option<&super::worker::LeafEvidence> {
-        match &self.evidence {
-            Some(super::worker::JobEvidence::Leaf(leaf)) => Some(leaf),
-            _ => None,
-        }
+        self.evidence.as_ref()
     }
 }
 
@@ -285,8 +282,8 @@ pub(crate) struct Printed {
     pub stdout: String,
     pub stderr: String,
     pub exit: u8,
-    /// The signal to die by after printing.
-    pub signal: Option<i32>,
+    /// What the command leaves in the store, which is written once this is out.
+    pub leaves: Option<Box<crate::runview::settle::Leaves>>,
 }
 
 impl Printed {
@@ -297,7 +294,7 @@ impl Printed {
             stdout,
             stderr,
             exit,
-            signal: None,
+            leaves: None,
         }
     }
 }
@@ -455,11 +452,11 @@ fn render_outcome(
         stderr.write_all(render::text(d).as_bytes())?;
     }
     Ok(Printed {
-        signal: outcome.signal(json),
         run_document: (command == "run").then(|| envelope(command, exit, fields, &diags, next)),
         stdout: stdout.finish()?,
         stderr: stderr.finish()?,
         exit,
+        leaves: None,
     })
 }
 

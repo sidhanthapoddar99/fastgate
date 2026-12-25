@@ -5,9 +5,9 @@ use super::convert::pack_some;
 use crate::store::{CASE_SETS_SCHEMA, MIGRATIONS, Migration};
 use crate::timings::read::tests::{case, run, target};
 use crate::timings::{
-    CaseHistory, CaseRow, CaseStats, KnownFailures, RecentRun, RunRow, all_case_stats,
-    all_target_stats, case_history, case_stats, last_case_count, longest_case, native_p95,
-    recent_runs_known, record, target_stats,
+    CaseHistory, CaseRow, CaseStats, RecentRun, RunRow, all_case_stats, all_target_stats,
+    case_history, case_stats, last_case_count, longest_case, recent_runs, recent_worktrees, record,
+    target_stats,
 };
 use crate::{Reader, Store};
 use rusqlite::params;
@@ -162,7 +162,7 @@ fn seen(reader: &Reader) -> Seen {
         history: history.into_iter().map(flat).collect(),
         count: last_case_count(reader, "p", "t").expect("count"),
         longest: longest_case(reader, "p", "t").expect("longest"),
-        recent: recent_runs_known(reader, 100, &mut Default::default()).expect("recent"),
+        recent: recent_runs(reader, 100).expect("recent"),
     }
 }
 
@@ -385,7 +385,7 @@ fn a_run_that_is_pruned_while_another_reads_never_breaks_the_read() {
                 last_case_count(&reader, "p", "t").expect("count"),
                 Some(200)
             );
-            recent_runs_known(&reader, 5, &mut Default::default()).expect("recent runs");
+            recent_runs(&reader, 5).expect("recent runs");
         }
     });
 }
@@ -406,10 +406,10 @@ fn a_reader_asks_the_store_its_schema_once_when_it_opens() {
             .filter(|sql| sql.contains("user_version"))
             .count()
     };
-    let mut known = KnownFailures::default();
-    let reads: [(&str, &mut dyn FnMut() -> bool); 10] = [
-        ("recent_runs_known", &mut || {
-            recent_runs_known(reader, 10, &mut known).is_ok()
+    let reads: [(&str, &mut dyn FnMut() -> bool); 11] = [
+        ("recent_runs", &mut || recent_runs(reader, 10).is_ok()),
+        ("recent_worktrees", &mut || {
+            recent_worktrees(reader, 10).is_ok()
         }),
         ("all_target_stats", &mut || all_target_stats(reader).is_ok()),
         ("all_case_stats", &mut || all_case_stats(reader).is_ok()),
@@ -431,7 +431,9 @@ fn a_reader_asks_the_store_its_schema_once_when_it_opens() {
         ("case_history", &mut || {
             case_history(reader, "p", "t", "/w").is_ok()
         }),
-        ("native_p95", &mut || native_p95(reader, "p", "u").is_ok()),
+        ("commands::unit_times", &mut || {
+            crate::commands::unit_times(reader, ("p", "lint"), ["u"]).is_ok()
+        }),
     ];
     let mut asks = Vec::new();
     for (name, read) in reads {

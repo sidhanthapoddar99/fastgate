@@ -412,7 +412,7 @@ fn launch_uncertainty(
         return None;
     }
     let detail = match store.pending_monitor(&ticket.run, record).ok()?? {
-        // The request holds the lease's lock, so no cancel can settle the launch yet.
+        // Whoever still holds the lease's lock can send the request, so no cancel settles it yet.
         _ if liveness(&store.lease_path(&ticket.run)) == Liveness::Alive => {
             return Some(
                 "its request to systemd has not ended, so its threads stay held until it does"

@@ -7,7 +7,6 @@ mod trace;
 use super::{Results, VerdictKey, VerdictNote};
 use crate::files::ignored::{Ignored, visible_ignored};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -16,8 +15,6 @@ use std::{
 type Entries = BTreeMap<String, [u8; 32]>;
 /// The part of a key that holds the ignored files.
 const PART: &str = "ignored files";
-/// The part that holds those that count only because a step does not say what it reads.
-pub const STEPS: &str = "ignored files that a step may read";
 const MAX_SHOWN: usize = 8;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -139,12 +136,7 @@ impl Baseline {
 
 /// What `key` says of every ignored file that counts.
 fn part(key: &VerdictKey) -> Option<String> {
-    let own = key.parts.get(PART)?;
-    let Some(steps) = key.parts.get(STEPS) else {
-        return Some(own.clone());
-    };
-    let both = Sha256::new_with_prefix(own).chain_update(steps);
-    Some(fastgate_base::hex::encode(both.finalize()))
+    key.parts.get(PART).cloned()
 }
 
 fn protected(name: &str) -> bool {

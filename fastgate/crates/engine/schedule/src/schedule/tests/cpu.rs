@@ -161,9 +161,8 @@ fn a_project_ceiling_still_counts_the_narrowed_grant() {
 #[test]
 fn lending_cpu_keeps_slots_and_memory_charged() {
     let slot = || Slot {
-        count: 1,
+        count: 8,
         capacity: 8,
-        per_thread: true,
     };
     let mut held = live(wide("old"), 8);
     held.lease.ticket.ask.slots.insert("pool".into(), slot());

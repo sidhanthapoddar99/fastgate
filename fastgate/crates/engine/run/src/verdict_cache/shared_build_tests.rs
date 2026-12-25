@@ -1,28 +1,30 @@
 //! A target that used another target's build keeps a pass only when that build was of the same files
 //! and the same compiler.
 
-pub(super) const CONFIG: &str = "[boundary.suite]\npaths = ['in.txt']\n\
-    [target.a]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['true']\n\
-    cache-inputs = 'declared'\nreads = ['in.txt']\n";
+use fastgate_workspace::config::test_project;
+use std::path::Path;
 
-/// The inputs of the target `a`, narrowed to its boundary as those of every real target are.
-pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Snapshot {
+/// Writes the config of a project whose one check `suite.a` counts `in.txt`.
+pub(super) fn configure(root: &Path) {
+    let suite = "paths: [in.txt]\ncustom:\n  a: { type: test, run: ['true'], reads: [in.txt] }\n";
+    test_project::write(root, &[("boundaries/suite.yaml", suite)]);
+}
+
+/// The inputs of `suite.a`, narrowed to its boundary as those of every real check are.
+pub(super) fn snapshot_fixture(rustc: &str, dir: &Path) -> super::Snapshot {
     use fastgate_cache::declared::{
         Derived, Listing, Place, Request, Sees, collect_shared_verdict,
     };
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
     use std::time::{Duration, Instant};
 
-    let loaded = load(&LoadOptions::files_only(Find::File(
-        dir.join("fastgate.toml"),
-    )))
-    .unwrap();
+    let loaded = load(&LoadOptions::files_only(Find::Upward(dir.into()))).unwrap();
     let repo = fastgate_workspace::git::Repo::open(&loaded.root).unwrap();
     let req = Request {
         root: &loaded.root,
         cwd: &loaded.root,
         compiled: &loaded.compiled,
-        targets: ["a"].into(),
+        targets: ["suite.a"].into(),
         tools: &[],
         configs: &[],
         search: std::ffi::OsStr::new(""),
@@ -43,7 +45,7 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
     let outputs = listing.outputs(&req).unwrap();
     let inputs = collect_shared_verdict(&req, &Derived::default(), &listing, until).unwrap();
     let inputs = listing
-        .project_inputs(inputs, &req, "a", &outputs, Some(&Default::default()))
+        .project_inputs(inputs, &req, "suite.a", &outputs, Some(&Default::default()))
         .unwrap();
     super::Snapshot::new(
         None,
@@ -72,11 +74,7 @@ fn assert_shared_refused(
 
 fn checkout() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    fastgate_workspace::config::migrate::write_test_project(
-        dir.path().join("fastgate.toml"),
-        CONFIG,
-    )
-    .unwrap();
+    configure(dir.path());
     std::fs::write(dir.path().join("in.txt"), "hello\n").unwrap();
     super::tests::committed_checkout(dir.path());
     dir
@@ -256,7 +254,7 @@ fn moved_folders_merge_into_files_and_with_the_compiler_into_both() {
 
 #[test]
 fn fg6034_names_shown_paths_after_leaving_out_protected_ones() {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     let shown = |path: &Path| (!path.starts_with("secret")).then(|| path.display().to_string());
     let candidates: Vec<PathBuf> = ["secret/a", "secret/b", "secret/c", "seen.rs"]
         .map(PathBuf::from)

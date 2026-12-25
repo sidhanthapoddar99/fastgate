@@ -13,18 +13,19 @@
 //! test the guest names, and else no call of the group. [`tests_from`] says which, to the runner and
 //! to the look for a stored pass.
 
-use super::{Unit, expected, library};
+use super::{Unit, expected};
 use crate::builds::group::extend_once;
+use crate::cargo_files::is_library;
 use crate::metadata::runner::Metadata;
 use crate::runner::cargo::Artifact;
 use fastgate_run::contract::RunCtx;
 use fastgate_run::language::TestsFrom;
-use fastgate_workspace::config::{BuildSettings, RustGroup, RustShare, RustTargets};
+use fastgate_workspace::config::{BuildSettings, RustBuild, RustGroup, RustShare, RustTargets};
 use std::collections::BTreeSet;
 
 /// The packages, features and target kinds of one group call, and the share of the target that
 /// makes it.
-pub(super) struct Call<'g> {
+pub(in crate::runner) struct Call<'g> {
     pub packages: Vec<String>,
     pub features: Vec<String>,
     pub targets: RustTargets,
@@ -63,13 +64,57 @@ pub(super) fn of<'g>(
         return (from != TestsFrom::OwnBuild).then(|| whole(group, share));
     }
     let share = named(&group.shares)?;
-    if !widens(metadata, group) {
-        return Some(whole(group, share));
+    let (call, narrowed) = for_share(metadata, group, share);
+    if narrowed {
+        ctx.launcher.note(
+            "fastgate: every target kind of the group would build a test that a member does not \
+             run, so this target builds with the members that name its own kinds",
+        );
     }
-    ctx.launcher.note(
-        "fastgate: every target kind of the group would build a test that a member does not \
-         run, so this target builds with the members that name its own kinds",
-    );
+    Some(call)
+}
+
+/// The group call that `build` would make under `group`, without a runner context.
+pub(in crate::runner) fn for_build<'g>(
+    metadata: &Metadata,
+    build: &RustBuild,
+    group: &'g RustGroup,
+) -> Option<Call<'g>> {
+    if group.guest {
+        let share = find_share(&group.guests, build)?;
+        let from = tests_from(group, (&share.packages, &share.targets), metadata)?;
+        return (from != TestsFrom::OwnBuild).then(|| whole(group, share));
+    }
+    let share = find_share(&group.shares, build)?;
+    Some(for_share(metadata, group, share).0)
+}
+
+/// The share in `shares` belonging to `build`, matching a narrowed target whose packages are a
+/// subset of its declared share too.
+fn find_share<'g>(shares: &'g [RustShare], build: &RustBuild) -> Option<&'g RustShare> {
+    if let [only] = shares {
+        return Some(only);
+    }
+    shares
+        .iter()
+        .find(|s| s.packages == build.packages && s.targets == build.targets)
+        .or_else(|| {
+            shares.iter().find(|s| {
+                s.targets == build.targets
+                    && build.packages.iter().all(|pkg| s.packages.contains(pkg))
+            })
+        })
+}
+
+/// The call for member `share` of `group`, and whether it narrowed to members with `share`'s kinds.
+fn for_share<'g>(
+    metadata: &Metadata,
+    group: &'g RustGroup,
+    share: &'g RustShare,
+) -> (Call<'g>, bool) {
+    if !widens(metadata, group) {
+        return (whole(group, share), false);
+    }
     let mut call = Call {
         packages: Vec::new(),
         features: Vec::new(),
@@ -85,7 +130,7 @@ pub(super) fn of<'g>(
         extend_once(&mut call.packages, &other.packages);
         extend_once(&mut call.features, &other.features);
     }
-    Some(call)
+    (call, true)
 }
 
 /// The call that builds the whole `group`, made for the target of `share`.
@@ -109,7 +154,7 @@ fn holds(metadata: &Metadata, packages: &[String], targets: &RustTargets) -> boo
     let is_test = |unit: &Unit, name: &String| unit.name == *name && unit.kind == ["test"];
     let has = |name: &String| tests.iter().any(|unit| is_test(unit, name));
     tests.iter().all(|unit| unit.required)
-        && (!targets.lib || tests.iter().any(|unit| library(&unit.kind)))
+        && (!targets.lib || tests.iter().any(|unit| is_library(&unit.kind)))
         && targets.named.iter().all(has)
 }
 

@@ -2,7 +2,6 @@
 
 use crate::check::tool::Language;
 use crate::config::form::facts::marks_project;
-use crate::config::keys::boundaries::Docs;
 use crate::imports::suite::Suite;
 use crate::imports::{js, python};
 
@@ -26,31 +25,20 @@ impl Tracking {
     }
 }
 
-/// Whether the built-in list leaves `path` out of a boundary that leaves docs out.
-pub fn default_ignored_as(path: &str, tracking: Tracking) -> bool {
-    builtin_ignored(path, tracking, Docs::Exclude)
-}
-
-/// The whole list, as it applies to a file Git does not track in a boundary that leaves docs out.
-pub fn default_ignored(path: &str) -> bool {
-    builtin_ignored(path, Tracking::Untracked, Docs::Exclude)
-}
-
 /// Whether the built-in list leaves `path` out, the one place that decides it. Git tracking is
 /// the project's own statement that a file is source, so a tracked file is left out only as a
-/// doc; a file Git does not track is left out by every name of the list. `docs = "include"`
-/// lifts the doc rules for both and nothing else, so a README inside `target/` stays out. A
-/// declaration can force any of these paths back into its boundary.
-pub(super) fn builtin_ignored(path: &str, tracking: Tracking, docs: Docs) -> bool {
+/// doc; a file Git does not track is left out by every name of the list. A line with `!` in
+/// `.fastignore` takes any of these paths back.
+pub fn default_ignored_as(path: &str, tracking: Tracking) -> bool {
     match tracking {
-        Tracking::Tracked => docs == Docs::Exclude && is_doc(path),
-        Tracking::Untracked => listed(path, docs),
+        Tracking::Tracked => is_doc(path),
+        Tracking::Untracked => default_ignored(path),
     }
 }
 
-/// Every name of the list, with the doc rules only when `docs` leaves docs out. Keep source
-/// folders that share a name with a build tool's output, such as Rust's `src/bin`.
-fn listed(path: &str, docs: Docs) -> bool {
+/// The whole list, as it applies to a file Git does not track. Keep source folders that share a
+/// name with a build tool's output, such as Rust's `src/bin`.
+pub fn default_ignored(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
     ignored_tree(path)
         || matches!(
@@ -61,7 +49,7 @@ fn listed(path: &str, docs: Docs) -> bool {
         || name.ends_with(".pyc")
         || name.ends_with(".pyo")
         || name.ends_with(".tsbuildinfo")
-        || (docs == Docs::Exclude && is_doc(path))
+        || is_doc(path)
 }
 
 /// Whether a walk leaves out all below `path`. A `docs` folder may hold code, so it stays open.

@@ -103,8 +103,8 @@ impl Audit {
     }
 }
 
-/// What the audit of a target sees of its steps. Each has a watch of its own, because fastgate reads
-/// files too between them.
+/// What the audit of a target sees of its recipes. Each has a watch of its own, because fastgate
+/// reads files too between them.
 #[derive(Default)]
 pub(in crate::verdict_cache) struct Steps {
     plan: Option<Plan>,
@@ -277,13 +277,12 @@ impl Run<'_> {
         };
         self.stepped.opened.extend(seen.stable);
         self.stepped.opened.extend(seen.changed);
-        // A step makes files, so a folder that changed is no gap. One that cannot be watched is a
+        // A recipe makes files, so a folder that changed is no gap. One that cannot be watched is a
         // gap of the target's own watch too.
         let gaps = seen.gaps.into_iter();
         let gaps = gaps.filter(|gap| !matches!(gap, Gap::Folder { .. }));
         self.stepped.gaps.extend(gaps);
     }
-
     /// Plan after lookup so refusals before and during snapshotting share one wide watch
     /// per leaf. A refused leaf never needs a key or a tool query for the audit.
     pub(crate) fn plan_unkeyed(&mut self, mut leaves: Vec<&str>) {
@@ -416,9 +415,9 @@ impl Run<'_> {
             &pending.before.outputs,
             std::mem::take(&mut observed.marked),
         );
-        // Old-form steps make their outputs anew before each run; for recipes, `counts_made`
-        // returns the exact outputs counted for `name` (respecting narrowed `reads`), while each
-        // recipe's own `reads` and command scripts already count for its key.
+        // For recipes, `counts_made` returns the exact outputs counted for `name` (respecting
+        // narrowed `reads`), while each recipe's own `reads` and command scripts already count
+        // for its key.
         let config = &self.loaded.config;
         let above = self.above.get(name).map_or(&[][..], Vec::as_slice);
         let prereqs = config.prerequisites_for(name, above);
@@ -429,35 +428,23 @@ impl Run<'_> {
         let reads_declared = fastgate_cache::declared::maker(&self.loaded.root, &prereq_reads).ok();
         let mut prereq_scripts = BTreeSet::new();
         for (_, prereq) in &prereqs {
-            if matches!(prereq, fastgate_workspace::config::Prerequisite::Recipe(_)) {
-                let cwd = prereq.cwd(&self.loaded.root);
-                let writes =
-                    fastgate_cache::declared::maker(&self.loaded.root, &prereq.made_patterns())
-                        .ok();
-                for text in prereq.arg_words().into_iter().chain(prereq.env_values()) {
-                    for word in crate::verdict_cache::each_word(text) {
-                        for rel in crate::verdict_cache::named_paths(&self.loaded.root, &cwd, word)
-                        {
-                            let abs = self.loaded.root.join(rel);
-                            if !writes.as_ref().is_some_and(|writes| writes(&abs)) {
-                                prereq_scripts.insert(abs);
-                            }
+            let cwd = prereq.cwd(&self.loaded.root);
+            let writes =
+                fastgate_cache::declared::maker(&self.loaded.root, &prereq.made_patterns()).ok();
+            for text in prereq.arg_words().into_iter().chain(prereq.env_values()) {
+                for word in crate::verdict_cache::each_word(text) {
+                    for rel in crate::verdict_cache::named_paths(&self.loaded.root, &cwd, word) {
+                        let abs = self.loaded.root.join(rel);
+                        if !writes.as_ref().is_some_and(|writes| writes(&abs)) {
+                            prereq_scripts.insert(abs);
                         }
                     }
                 }
             }
         }
-        let step_outputs: Vec<_> = prereqs
-            .iter()
-            .filter(|(_, prereq)| {
-                matches!(prereq, fastgate_workspace::config::Prerequisite::Step(_))
-            })
-            .flat_map(|(_, prereq)| prereq.made_patterns())
-            .collect();
-        let makes = fastgate_cache::declared::maker(&self.loaded.root, &step_outputs).ok();
         let made = self.counts_made(name);
         // A build that says what it read answers for its own programs. Else the key does, as for a
-        // command that calls Cargo or a step or recipe that may.
+        // command that calls Cargo or a recipe that may.
         let alone =
             !config.has_prerequisites_with_above(name, above) && !claims.compiled.is_empty();
         let source = |path: &Path| match alone {
@@ -481,7 +468,6 @@ impl Run<'_> {
                 claims.holds(path)
                     || self.excluded_read(path) && !program(path)
                     || build_state(path)
-                    || makes.as_ref().is_some_and(|makes| makes(path))
                     || made(path)
                     || prereq_scripts.contains(path)
                     || reads_declared

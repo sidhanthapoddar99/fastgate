@@ -1,4 +1,4 @@
-use super::{CONFIG, Sample, code, fifo, fixture, guard_off, statuses, with_test_command};
+use super::{APP, Sample, app_with, code, fifo, fixture, guard_off, statuses};
 use crate::common::{LIGHT_JOBS, interrupt, write_script};
 use fastgate_base::test_wait::until;
 use fastgate_queue::{Store, store::Scan};
@@ -59,11 +59,8 @@ fn pause_native_and_test(sample: &Sample) {
         "touch \"$top/.git/native.ready\"; cat \"$top/.git/native.release\"; echo check >>",
     );
     fs::write(root.join("app/tsc"), tsc).unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        with_test_command("touch .git/test.ready; cat .git/test.release"),
-    )
-    .unwrap();
+    let waits = app_with("touch .git/test.ready; cat .git/test.release");
+    sample.write(APP, &waits);
 }
 
 #[test]
@@ -251,9 +248,7 @@ fn interrupting_admission_releases_the_checkout_and_the_waiting_ticket() {
     }
     let sample = fixture();
     // The peer holds the one thread there is, so the gate waits.
-    let config = sample.dir.path().join("fastgate.toml");
-    let one = CONFIG.replace("cpu = \"2\"", "cpu = \"1\"");
-    crate::common::write_project(config, one).unwrap();
+    sample.machine("cpu=1 memory=1GiB");
     fs::DirBuilder::new()
         .mode(0o700)
         .create(sample.runtime().join("fastgate"))

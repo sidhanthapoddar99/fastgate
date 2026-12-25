@@ -1,6 +1,6 @@
 //! Tests that cannot run beside each other, in a project that plain `ctest` passes.
 
-use super::project::{CONFIG, Project, passes};
+use super::project::{ALONE, C, Project, passes};
 use crate::common::assert_reused;
 use serde_json::Value;
 use std::fs;
@@ -120,7 +120,7 @@ fn tests_that_share_a_file_pass_with_a_warning_and_then_run_apart() {
     let Some(project) = project(LISTS) else {
         return;
     };
-    let run = || project.run(&["--cache", "c"]);
+    let run = || project.run(&["--cache", "c.unit"]);
     let first = run();
     passes(&first);
     let said = first.0["diagnostics"].to_string();
@@ -147,7 +147,7 @@ fn tests_that_share_a_file_pass_with_a_warning_and_then_run_apart() {
         "reader ends".into(),
     ];
     assert_eq!(noted[4..], apart, "{noted:?}");
-    assert_reused(&run().0, &["c"]);
+    assert_reused(&run().0, &["c.unit"]);
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn a_project_that_keeps_its_tests_apart_gets_one_call_again() {
         return;
     };
     let calls = || {
-        let run = project.run(&["c"]);
+        let run = project.run(&["c.unit"]);
         passes(&run);
         let calls = log(&run.0).matches("Total Test time").count();
         (calls, run.0["diagnostics"].to_string().contains("FG6016"))
@@ -179,7 +179,7 @@ fn tests_apart_run_while_the_others_run() {
     let Some(project) = project(&lists("once nap", "")) else {
         return;
     };
-    let run = || project.run(&["c"]);
+    let run = || project.run(&["c.unit"]);
     let first = run();
     passes(&first);
     assert!(first.0["diagnostics"].to_string().contains("FG6016"));
@@ -203,14 +203,14 @@ fn a_test_that_loses_beside_the_others_twice_runs_after_them() {
     let Some(project) = project(&lists("keeper sweeper", "")) else {
         return;
     };
-    let run = || project.run(&["--cache", "c"]);
+    let run = || project.run(&["--cache", "c.unit"]);
     let again = |run: &(Value, i32)| log(&run.0).contains("once more");
     for (time, retried) in [(1, true), (2, true), (3, false)] {
         let ran = run();
         passes(&ran);
         assert_eq!(again(&ran), retried, "run {time}: {}", log(&ran.0));
     }
-    assert_reused(&run().0, &["c"]);
+    assert_reused(&run().0, &["c.unit"]);
 }
 
 /// A test that lost beside another may leave a file it will not start over. Its second attempt
@@ -220,7 +220,7 @@ fn a_second_attempt_starts_without_what_the_first_call_left() {
     let Some(project) = project(&lists("store wipe", "")) else {
         return;
     };
-    let ran = project.run(&["c"]);
+    let ran = project.run(&["c.unit"]);
     passes(&ran);
     assert!(
         ran.0["diagnostics"].to_string().contains("FG6016"),
@@ -247,9 +247,9 @@ fn a_test_that_fails_alone_too_is_red_and_gets_one_second_attempt() {
         assert!(!doc.to_string().contains("FG6016"), "{doc:#}");
     };
     // Alone it has nothing to clash with.
-    red(&["c", "--case", "share failing"], false);
-    red(&["c"], true);
-    red(&["c"], false);
+    red(&["c.unit", "--case", "share failing"], false);
+    red(&["c.unit"], true);
+    red(&["c.unit"], false);
     project.write(
         "share.c",
         &SHARE.replace(
@@ -257,9 +257,9 @@ fn a_test_that_fails_alone_too_is_red_and_gets_one_second_attempt() {
             "return 0;\n    if (!strcmp(name, \"slow",
         ),
     );
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     project.write("share.c", SHARE);
-    red(&["c"], true);
+    red(&["c.unit"], true);
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn some_failures_get_no_second_attempt() {
         let Some(project) = project(&lists(tests, properties)) else {
             return;
         };
-        let (doc, exit) = project.run(&["c"]);
+        let (doc, exit) = project.run(&["c.unit"]);
         if tests == "slow" {
             let unjudged = crate::common::assert_timeout(&doc, exit, "share slow");
             assert_eq!(
@@ -311,15 +311,12 @@ fn one_thread_is_the_projects_own_order() {
     let Some(project) = project(LISTS) else {
         return;
     };
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!("{CONFIG}parallel = false\n")),
-    );
-    let run = project.run(&["c"]);
+    project.config(&format!("{C}parallel: false\n"), ALONE);
+    let run = project.run(&["c.unit"]);
     passes(&run);
     assert!(!run.0.to_string().contains("FG6016"), "{:#}", run.0);
     project.write("CMakeLists.txt", &lists("failing", ""));
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
     assert!(!log(&doc).contains("once more"), "{}", log(&doc));
 }

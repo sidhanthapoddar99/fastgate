@@ -150,7 +150,7 @@ impl<'a> Listing<'a> {
     }
 
     /// The one answer to which paths of this look's checkout are outputs of the target that
-    /// `request` describes: what its tools and its steps write, and what every target leaves out.
+    /// `request` describes: what its tools and its build write, and what every target leaves out.
     pub fn outputs(&self, request: &Request<'_>) -> Result<Outputs, Unkeyable> {
         let project = Path::new(&self.place.repo.prefix);
         let around = &request.around;

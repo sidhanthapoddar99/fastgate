@@ -22,6 +22,7 @@ pub mod machine;
 mod pool_tests;
 mod probe;
 mod records;
+pub mod run_table;
 pub mod scope;
 pub mod signals;
 mod sizing;

@@ -18,8 +18,9 @@ use crate::commands::{
 use crate::frame::events::worker::{Relay, Tells};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
+use crate::selection::older::{self, Older};
 use clap::ArgMatches;
-use fastgate_base::{RunId, started::Mark};
+use fastgate_base::{RunId, started::Mark, sync::lock};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::{Answered, Waited};
 use fastgate_store::{Home, ProjectId};
@@ -50,9 +51,16 @@ pub(super) struct Work<'a, 'b> {
     pub(super) waited: &'a RefCell<Waited>,
 }
 
-/// A native rung's outcome, and the native units whose config files its pick found changed, when it
-/// made one.
-pub(super) type NativeOutcome = (Result<Outcome, Failure>, Option<pick::ChangedConfigs>);
+/// What the pick of a native rung found of its units.
+pub(super) struct Reached {
+    /// Those whose config files changed.
+    configs: pick::ChangedConfigs,
+    /// Those that no change leads to.
+    older: Older,
+}
+
+/// A native rung's outcome, and what its pick found, when it made one.
+pub(super) type NativeOutcome = (Result<Outcome, Failure>, Option<Reached>);
 
 /// What the rungs of one gate hand on, from each to the next.
 struct Ladder<'l, 's> {
@@ -125,7 +133,13 @@ impl Work<'_, '_> {
                 if step == Step::Test {
                     self.stands(&mut ladder)?;
                 }
-                self.rung(&mut ladder, step, &mut report.leaf_insight_memory)?
+                match self.rung(&mut ladder, step, &mut report.leaf_insight_memory)? {
+                    Some(row) => row,
+                    None => {
+                        report.needs_service_reservation = true;
+                        return Ok(());
+                    }
+                }
             };
             row.write_bytes = fastgate_exec::process::writes::by_ended_children()
                 .zip(written)
@@ -198,8 +212,11 @@ impl Work<'_, '_> {
         tests.left(&answered).targets
     }
 
-    pub(super) fn shared_clippy<'p>(&'p self, picks: &'p [Pick; 2]) -> Option<SharedClippy<'p>> {
-        SharedClippy::new(&self.inputs.loaded, picks, self.scope())
+    pub(super) fn shared_clippy<'p>(
+        &'p self,
+        [lint, _]: &'p [Pick; 2],
+    ) -> Option<SharedClippy<'p>> {
+        SharedClippy::new(&self.inputs.loaded, lint, self.scope())
     }
 
     fn rung(
@@ -207,7 +224,7 @@ impl Work<'_, '_> {
         ladder: &mut Ladder<'_, '_>,
         step: Step,
         memory: &mut Vec<fastgate_analytics::insights::MemorySample>,
-    ) -> Result<Row, Failure> {
+    ) -> Result<Option<Row>, Failure> {
         let start = Instant::now();
         // The tests time their own stages.
         let _check = (step != Step::Test)
@@ -218,39 +235,59 @@ impl Work<'_, '_> {
         match step {
             Step::Test => {
                 let picked = ladder.tests.take().expect("one test rung");
+                let older = older_of(&picked);
                 if let Ok(picked) = &picked {
                     ladder.ground.runs(picked);
                     ladder.stage = Some(Stage::Tests);
                 }
-                let outcome = self.test(ladder.lease, picked, memory);
-                Ok(Row::outcome(step, outcome, start.elapsed()))
+                let outcome = match self.test(ladder.lease, picked, memory) {
+                    Ok(run::GateRun::Done(outcome)) => Ok(*outcome),
+                    Ok(run::GateRun::ReserveServices) => return Ok(None),
+                    Err(failure) => Err(failure),
+                };
+                let row = Row::outcome(step, outcome, start.elapsed());
+                Ok(Some(row.telling(&older)))
             }
-            _ => Ok(self.check_rung(ladder, start)),
+            _ => self.check_rung(ladder, start),
         }
     }
 
     /// The row of the check rung, selected from the tree as this rung finds it, which is the tree
     /// the worker selected from while no process ran since and no file moved.
-    fn check_rung(&self, ladder: &mut Ladder<'_, '_>, start: Instant) -> Row {
+    fn check_rung(
+        &self,
+        ladder: &mut Ladder<'_, '_>,
+        start: Instant,
+    ) -> Result<Option<Row>, Failure> {
         ladder.stage = Some(Stage::Check);
         if self.inputs.mark.quiet() && ladder.ground.still() {
             return self.check_row(ladder, self.inputs, start);
         }
         match self.inputs.current(self.args, self.mode) {
             Ok(current) => self.check_row(ladder, &current, start),
-            Err(failure) => Row::outcome(Step::Check, Err(failure), start.elapsed()),
+            Err(failure) => Ok(Some(Row::outcome(
+                Step::Check,
+                Err(failure),
+                start.elapsed(),
+            ))),
         }
     }
 
     /// The row of the check rung, with its command units, selected from `inputs`.
-    fn check_row(&self, ladder: &mut Ladder<'_, '_>, inputs: &Inputs, start: Instant) -> Row {
+    fn check_row(
+        &self,
+        ladder: &mut Ladder<'_, '_>,
+        inputs: &Inputs,
+        start: Instant,
+    ) -> Result<Option<Row>, Failure> {
         let row = Row::outcome(Step::Check, inputs.check(), start.elapsed());
         let commands = inputs.commands(self.mode, Step::Check.units(), None);
         match commands.transpose() {
-            Some(picked) => {
-                row.with_commands(self.commands_row(ladder, Step::Check, (inputs, picked), start))
-            }
-            None => row,
+            Some(picked) => match self.commands_row(ladder, Step::Check, (inputs, picked), start) {
+                Some(cmd_row) => Ok(Some(row.with_commands(cmd_row))),
+                None => Ok(None),
+            },
+            None => Ok(Some(row)),
         }
     }
 
@@ -260,17 +297,20 @@ impl Work<'_, '_> {
         ladder: &mut Ladder<'_, '_>,
         (step, kind): (Step, Kind),
         start: Instant,
-    ) -> Result<Row, Failure> {
+    ) -> Result<Option<Row>, Failure> {
         let prepared = ladder.picks.map(|picks| kind.of(picks));
         let given = (ladder.clippy.as_mut(), &mut ladder.ground);
-        let (outcome, configs) = self
+        let (outcome, reached) = self
             .native(kind, prepared, given)
             .map_err(|_| fault("a gate rung under a grant left units to run"))?;
         ladder.stage = Some(Stage::Native);
-        let commands = self
-            .inputs
-            .commands(self.mode, step.units(), configs.as_ref());
+        let configs = reached.as_ref().map(|reached| &reached.configs);
+        let commands = self.inputs.commands(self.mode, step.units(), configs);
         let native = Row::outcome(step, outcome, start.elapsed());
+        let native = match &reached {
+            Some(reached) => native.telling(&reached.older),
+            None => native,
+        };
         let commands = match commands.transpose() {
             Some(picked) => {
                 // From here on the project's own programs write files too.
@@ -278,7 +318,10 @@ impl Work<'_, '_> {
                     self.stands(ladder)?;
                 }
                 ladder.stage = Some(Stage::Commands(step));
-                Some(self.commands_row(ladder, step, (self.inputs, picked), start))
+                match self.commands_row(ladder, step, (self.inputs, picked), start) {
+                    Some(cmd_row) => Some(cmd_row),
+                    None => return Ok(None),
+                }
             }
             None => None,
         };
@@ -288,10 +331,10 @@ impl Work<'_, '_> {
             }
             _ => native,
         };
-        Ok(match commands {
+        Ok(Some(match commands {
             Some(commands) => native.with_commands(commands),
             None => native,
-        })
+        }))
     }
 
     /// The row of the command units of `step`, run by the test runner inside the gate's lease.
@@ -301,9 +344,10 @@ impl Work<'_, '_> {
         step: Step,
         (inputs, picked): (&Inputs, Result<Picked, Failure>),
         start: Instant,
-    ) -> Row {
+    ) -> Option<Row> {
         inputs.repo.offer_listing();
-        let outcome = picked.and_then(|picked| {
+        let older = older_of(&picked);
+        let outcome = match picked.and_then(|picked| {
             ladder.ground.runs(&picked);
             let tests = run::Tests {
                 borrows: false,
@@ -313,8 +357,12 @@ impl Work<'_, '_> {
             let looked = Mark::now();
             let answered = tests.look(self.queue, self.drawn);
             tests.run(self.ctx, (self.queue, ladder.lease), (&answered, looked))
-        });
-        Row::commands(step, outcome, start.elapsed())
+        }) {
+            Ok(run::GateRun::Done(outcome)) => Ok(*outcome),
+            Ok(run::GateRun::ReserveServices) => return None,
+            Err(failure) => Err(failure),
+        };
+        Some(Row::commands(step, outcome, start.elapsed()).telling(&older))
     }
 
     /// The run of `picked`, test targets or the command units of a rung, selected from `inputs`.
@@ -412,7 +460,11 @@ impl Work<'_, '_> {
                 outcome.field("checkers", chosen.checkers)
             }
         });
-        Ok((outcome, Some(pick.changed_configs.clone())))
+        let reached = Reached {
+            configs: pick.changed_configs.clone(),
+            older: pick.older(),
+        };
+        Ok((outcome, Some(reached)))
     }
 
     fn test(
@@ -420,14 +472,11 @@ impl Work<'_, '_> {
         lease: &Lease,
         picked: Result<Picked, Failure>,
         memory: &mut Vec<fastgate_analytics::insights::MemorySample>,
-    ) -> Result<Outcome, Failure> {
+    ) -> Result<run::GateRun, Failure> {
         let picked = picked?;
-        run_selected_tests(&picked, || {
-            let receipts = std::sync::Mutex::new(Vec::new());
-            let ctx = Ctx {
-                insight_receipts: Some(&receipts),
-                ..self.ctx.clone()
-            };
+        let mut reserve = false;
+        let outcome = run_selected_tests(&picked, || {
+            let before = self.ctx.gate_times.map_or(0, |times| lock(times).len());
             let tests = self.tests(self.inputs, &picked);
             let looked = Mark::now();
             let again =
@@ -436,11 +485,30 @@ impl Work<'_, '_> {
                 Some(answered) => (answered, looked),
                 None => (self.answered, self.inputs.mark),
             };
-            let outcome = tests.run(&ctx, (self.queue, lease), given)?;
-            *memory = receipts
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let outcome = match tests.run(self.ctx, (self.queue, lease), given)? {
+                run::GateRun::Done(outcome) => *outcome,
+                run::GateRun::ReserveServices => {
+                    reserve = true;
+                    return Ok(Outcome::new());
+                }
+            };
+            if let Some(times) = self.ctx.gate_times {
+                let times = lock(times);
+                let own = times[before..].iter();
+                memory.extend(own.filter_map(|run| run.memory.clone()).take(128));
+            }
             Ok(outcome)
-        })
+        })?;
+        if reserve {
+            Ok(run::GateRun::ReserveServices)
+        } else {
+            Ok(run::GateRun::done(outcome))
+        }
     }
+}
+
+/// The checks of `picked` that no change leads to.
+fn older_of(picked: &Result<Picked, Failure>) -> Older {
+    let picked = picked.as_ref().ok();
+    picked.map_or_else(Older::new, |picked| older::of(&picked.reasons))
 }

@@ -8,7 +8,7 @@ checks:                             # for every project; the project's own value
 
 check-updates: true                 # look once a day for a newer fastgate
 show-insights: true                 # hints after a run, such as a test that got slower
-run-graph: beside                   # write down what each check read and gave: beside, off
+run-graph: beside                   # write down what each check read and gave: beside, off, or decide by it
 
 reserve:                            # what stays free for other programs
   cpu: 4                            # cores

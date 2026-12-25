@@ -2,6 +2,7 @@
 
 use super::Project;
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::keys::gate::GateRung;
 
 const CRATE: &str = "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 
@@ -71,6 +72,78 @@ fn a_lint_that_checks_the_types_waits_for_the_recipes_of_the_type_check() {
     assert!(!loaded.config.checks.contains_key("api.typecheck"));
     assert_eq!(loaded.config.recipes.of("lint.rust"), ["made"]);
     assert_eq!(loaded.config.recipes.of("format.rust"), [""; 0]);
+}
+
+/// One call of a tool runs once, whatever its names are, and each name leads to it.
+#[test]
+fn checks_that_make_the_same_call_are_one() {
+    let api = |lint: &str| {
+        format!(
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\nlint:\n  also: {{ {lint} }}\n\
+             typecheck:\n  also: {{ types: {{ flags: [--no-default-features] }} }}\n"
+        )
+    };
+    let project = |lint: &str| workspace(&[(".fastgate/boundaries/api.yaml", &api(lint))]).loaded();
+    let bare = "{ flags: [--no-default-features] }";
+    for (what, lint, own) in [
+        (
+            "two names",
+            format!("a: {bare}, b: {bare}"),
+            &["api.lint", "api.lint-a"][..],
+        ),
+        (
+            "the plain one",
+            format!("a: {bare}, b: {{}}"),
+            &["api.lint", "api.lint-a"],
+        ),
+        (
+            "one for another system",
+            format!("a: {bare}, b: {{ platform: wasm32-wasip1 }}"),
+            &["api.lint", "api.lint-a", "api.lint-b"],
+        ),
+    ] {
+        let loaded = project(&lint);
+        assert_eq!(super::names(&loaded), own, "{what}");
+        let types = loaded.checks_for("typecheck", Some("api"));
+        assert_eq!(Vec::from_iter(types), ["api.lint", "api.lint-a"], "{what}");
+        assert_eq!(
+            args(&loaded, "api.lint-a"),
+            ["--no-default-features", "--package=api"]
+        );
+    }
+}
+
+/// Clippy looks at all targets where nobody says it, so a type check that says it asks for the same
+/// as the lint.
+#[test]
+fn a_switch_that_says_the_usual_value_changes_no_call() {
+    for (all, own) in [
+        ("true", &["api.lint"][..]),
+        ("false", &["api.lint", "api.typecheck"]),
+    ] {
+        let api = format!(
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
+             typecheck: {{ all-targets: {all} }}\n"
+        );
+        let loaded = workspace(&[(".fastgate/boundaries/api.yaml", &api)]).loaded();
+        assert_eq!(super::names(&loaded), own, "{all}");
+    }
+}
+
+/// Clippy's lint does the work of the type check here, and the gate still asks no type check for
+/// what the boundary leaves out of it.
+#[test]
+fn a_file_left_out_of_the_type_check_stays_left_out_when_the_lint_does_its_work() {
+    let api = "language: rust\npaths: [api/**]\ntypecheck: { except: [api/old/**] }\n";
+    let loaded = workspace(&[(".fastgate/boundaries/api.yaml", api)]).loaded();
+    assert!(!loaded.config.checks.contains_key("api.typecheck"));
+    let waived = |rung| {
+        loaded
+            .config
+            .gate_without_paths
+            .waives(rung, "api/old/a.rs")
+    };
+    assert!(waived(GateRung::Typecheck).is_some() && waived(GateRung::Lint).is_none());
 }
 
 #[test]
@@ -157,4 +230,169 @@ fn a_boundary_turns_on_what_its_language_turns_off() {
             "{boundary}"
         );
     }
+}
+
+#[test]
+fn a_lint_whose_files_are_all_left_out_by_except_is_no_check() {
+    let loaded = Project::new(&[
+        (
+            ".fastgate/languages/typescript.yaml",
+            "format: false\ntypecheck: false\nlint:\n  except: [scripts/**]\n",
+        ),
+        (
+            ".fastgate/boundaries/ctl.yaml",
+            "paths: [scripts/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        (
+            ".fastgate/boundaries/web.yaml",
+            "paths: [web/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        ("scripts/a.ts", "export const a = 1;\n"),
+        ("web/b.ts", "export const b = 1;\n"),
+        (
+            "web/package.json",
+            r#"{"name":"web","devDependencies":{"oxlint":"1.0.0"}}"#,
+        ),
+    ])
+    .loaded();
+    assert!(!loaded.config.checks.contains_key("ctl.lint"));
+    assert!(loaded.checks_for("lint", Some("ctl")).is_empty());
+    assert!(loaded.absent().iter().all(|a| a.boundary != "ctl"));
+    assert!(loaded.config.checks.contains_key("web.lint"));
+    assert!(
+        loaded
+            .config
+            .gate_without_paths
+            .waives(GateRung::Lint, "scripts/a.ts")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_format_check_whose_files_are_all_left_out_by_except_is_no_check() {
+    let loaded = Project::new(&[
+        (
+            ".fastgate/languages/typescript.yaml",
+            "lint: false\ntypecheck: false\nformat:\n  except: [scripts/**]\n",
+        ),
+        (
+            ".fastgate/boundaries/ctl.yaml",
+            "paths: [scripts/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        ("scripts/a.ts", "export const a = 1;\n"),
+    ])
+    .loaded();
+    assert!(!loaded.config.checks.contains_key("ctl.format"));
+    assert!(loaded.checks_for("format", Some("ctl")).is_empty());
+    assert!(loaded.absent().iter().all(|a| a.boundary != "ctl"));
+
+    // Rust format (`rustfmt`) also drops its check when `except` leaves no `.rs` file.
+    let api = "language: rust\npaths: [api/**]\ntest: false\nlint: false\ntypecheck: false\n\
+               format: { except: [api/**] }\n";
+    let rust = workspace(&[(".fastgate/boundaries/api.yaml", api)]).loaded();
+    assert!(!rust.config.checks.contains_key("api.format"));
+    assert!(rust.checks_for("format", Some("api")).is_empty());
+    assert!(rust.absent().iter().all(|a| a.boundary != "api"));
+}
+
+#[test]
+fn a_typecheck_whose_files_are_all_left_out_by_except_is_no_check() {
+    let loaded = Project::new(&[
+        (
+            ".fastgate/languages/python.yaml",
+            "lint: false\ntypecheck:\n  except: [scripts/**]\n",
+        ),
+        (
+            ".fastgate/boundaries/ctl.yaml",
+            "paths: [scripts/**]\nlanguage: python\ntest: false\n",
+        ),
+        (
+            ".fastgate/boundaries/app.yaml",
+            "paths: [app/**]\nlanguage: python\ntest: false\n",
+        ),
+        ("scripts/a.py", "a: int = 1\n"),
+        ("app/b.py", "b: int = 2\n"),
+        ("app/pyproject.toml", "[tool.mypy]\n"),
+    ])
+    .loaded();
+    assert!(!loaded.config.checks.contains_key("ctl.typecheck"));
+    assert!(loaded.checks_for("typecheck", Some("ctl")).is_empty());
+    assert!(loaded.absent().iter().all(|a| a.boundary != "ctl"));
+    assert!(loaded.config.checks.contains_key("app.typecheck"));
+    assert!(
+        loaded
+            .config
+            .gate_without_paths
+            .waives(GateRung::Typecheck, "scripts/a.py")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_boundary_with_one_file_left_after_except_still_gets_its_check() {
+    let ts = Project::new(&[
+        (
+            ".fastgate/languages/typescript.yaml",
+            "typecheck: false\nlint:\n  except: [scripts/skip.ts]\nformat:\n  except: [scripts/skip.ts]\n",
+        ),
+        (
+            ".fastgate/boundaries/ctl.yaml",
+            "paths: [scripts/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        ("scripts/skip.ts", "export const a = 1;\n"),
+        ("scripts/keep.ts", "export const b = 2;\n"),
+    ])
+    .loaded();
+    assert!(ts.config.checks.contains_key("ctl.lint"));
+    assert!(ts.config.checks.contains_key("ctl.format"));
+    assert_eq!(
+        ts.config.checks["ctl.lint"].unit.paths,
+        ["scripts", "!scripts/skip.ts"]
+    );
+    assert_eq!(
+        ts.config.checks["ctl.format"].unit.paths,
+        ["scripts", "!scripts/skip.ts"]
+    );
+
+    let py = Project::new(&[
+        (
+            ".fastgate/languages/python.yaml",
+            "lint: false\ntypecheck:\n  except: [scripts/skip.py]\n",
+        ),
+        (
+            ".fastgate/boundaries/ctl.yaml",
+            "paths: [scripts/**]\nlanguage: python\ntest: false\n",
+        ),
+        ("scripts/skip.py", "a: int = 1\n"),
+        ("scripts/keep.py", "b: int = 2\n"),
+    ])
+    .loaded();
+    assert!(py.config.checks.contains_key("ctl.typecheck"));
+    assert_eq!(
+        py.config.checks["ctl.typecheck"].unit.paths,
+        ["scripts", "!scripts/skip.py"]
+    );
+
+    // Where the tool's own project file decides the files (`tsc`, Clippy), `except` does not drop the check.
+    let tsc = Project::new(&[
+        (
+            ".fastgate/languages/typescript.yaml",
+            "lint: false\nformat: false\ntypecheck:\n  except: [web/**]\n",
+        ),
+        (
+            ".fastgate/boundaries/web.yaml",
+            "paths: [web/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        ("web/tsconfig.json", "{}\n"),
+        ("web/a.ts", "export const a = 1;\n"),
+    ])
+    .loaded();
+    assert!(tsc.config.checks.contains_key("web.typecheck"));
+
+    let clippy = workspace(&[(
+        ".fastgate/boundaries/api.yaml",
+        "language: rust\npaths: [api/**]\ntest: false\nformat: false\nlint: { except: [api/**] }\n",
+    )])
+    .loaded();
+    assert!(clippy.config.checks.contains_key("api.lint"));
 }

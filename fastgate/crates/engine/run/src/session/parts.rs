@@ -1,8 +1,8 @@
 //! Run ordered leaf targets under their parent's admission, with a log per leaf.
 
 use super::{
-    Move, Phase, Request, ReusedPass, Stage, TargetReport, faulted, launch, reuse,
-    reused_after_steps, reused_by, spare_filter_miss, steps, target,
+    Move, Phase, Request, ReusedPass, Stage, TargetReport, faulted, launch, reuse, reused_by,
+    spare_filter_miss, target,
 };
 use crate::CaseId;
 use crate::contract::Filter;
@@ -80,37 +80,19 @@ pub(super) fn run(
             ..*parent
         })
     });
-    let passes = reuse::look_up(
-        req,
-        parts,
-        &parent.run.needs,
-        cache.as_deref_mut(),
-        stage.done,
-    );
-    // The parent's steps run before any part, and not at all when every part that runs reuses its
+    let passes = reuse::look_up(req, parts, cache.as_deref_mut());
+    // The parent's recipes run before any part, and not at all when every part that runs reuses its
     // pass. A worker with one assigned part checks the parent inside one(), so a
-    // blocked step still reports the exact leaf its coordinator expects.
+    // blocked recipe still reports the exact leaf its coordinator expects.
     if req.part.is_none()
         && !names.iter().all(|name| {
             let excluded = matches!(Selection::for_part(name, req.filter), Selection::Excluded);
             excluded || passes.contains_key(name)
         })
-    {
-        if let Some(by) =
+        && let Some(by) =
             (req.recipes).and_then(|(blocks, moment)| blocks.blocked(parent.name, moment))
-        {
-            return steps::behind_recipe(parent.name, by);
-        }
-        if let Some((step, why)) = steps::run_needed(
-            req,
-            parent.run,
-            cache.as_deref_mut(),
-            (stage.done, stage.progress),
-            parent.slice,
-            parent.share,
-        ) {
-            return steps::blocked(req, parent.name, &step, why.as_deref());
-        }
+    {
+        return super::behind_recipe::behind_recipe(parent.name, by);
     }
     let log_name = format!("{}.log", parent.name);
     let log = req.dir.path().join(&log_name);
@@ -241,7 +223,7 @@ fn collect(
                     ..*parent
                 };
                 let pass = passes.remove(name);
-                let leaf = one(req, &part, parent.run, stage, (pass, cache.as_deref_mut()));
+                let leaf = one(req, &part, stage, (pass, cache.as_deref_mut()));
                 stage.serial.finished(req, &part, leaf.retired);
                 leaf
             }
@@ -273,7 +255,6 @@ fn collect(
 fn one(
     req: &Request<'_>,
     part: &target::In<'_>,
-    parent: &fastgate_workspace::config::Run,
     stage: &mut Stage<'_>,
     (pass, mut cache): (
         Option<verdict_cache::Reused>,
@@ -288,25 +269,9 @@ fn one(
         let parent_name = part.part.map(|info| info.parent);
         for owner in parent_name.into_iter().chain([part.name]) {
             if let Some(by) = blocks.blocked(owner, moment) {
-                return target::Leaf::blocked(steps::behind_recipe(part.name, by));
+                return target::Leaf::blocked(super::behind_recipe::behind_recipe(part.name, by));
             }
         }
-    }
-    for run in [parent, part.run] {
-        if let Some((step, why)) = steps::run_needed(
-            req,
-            run,
-            cache.as_deref_mut(),
-            (stage.done, stage.progress),
-            part.slice,
-            part.share,
-        ) {
-            let report = steps::blocked(req, part.name, &step, why.as_deref());
-            return target::Leaf::blocked(report);
-        }
-    }
-    if let Some(report) = reused_after_steps(part, cache.as_deref_mut()) {
-        return target::Leaf::reused(report);
     }
     // Another part may have written files since the parts were looked up together.
     let leaf = launch(req, part, stage, cache.as_deref_mut());
@@ -367,7 +332,6 @@ fn reused_whole(parts: &[PartReport]) -> Option<ReusedPass> {
     Some(ReusedPass {
         origin: passes.first()?.origin.clone(),
         passed: passes.iter().map(|pass| pass.passed).sum(),
-        after_steps: None,
         chosen: None,
     })
 }

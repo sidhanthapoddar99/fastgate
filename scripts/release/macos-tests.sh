@@ -34,7 +34,7 @@ group() {
 group fastgate-exec --lib isolation::darwin::macos_tests process::native_case::unix process::capture scratch::tests
 group fastgate-queue --lib lease::external machine::procs machine::other::tests clock::tests admit::pending::window
 group fastgate-run --lib session::resources verdict_cache::decide_tests::resources
-group fastgate-workspace --lib layout_tests::resources
+group fastgate-workspace --lib form::lower::resource
 group fastgate --bin fastgate commands::resources
 group fastgate --test integration
 (( failed == 0 )) || { echo "✗ a macOS test failed, or a group ran none" >&2; exit 1; }

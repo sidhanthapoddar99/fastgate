@@ -1,8 +1,8 @@
-//! A config that a link leads to. The target and its boundary name the link alone, and an edit goes to
+//! A config that a link leads to. The check and its boundary name the link alone, and an edit goes to
 //! the file behind it. The test is green on the word `good` alone, so a pass that answers for another
 //! one is wrong.
 
-use super::whole::{NOTE, Project};
+use super::whole::{CHECK, NOTE, Project};
 use crate::common::{commit, document};
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -32,9 +32,9 @@ struct Linked {
 
 impl Linked {
     fn new((to, file): (&str, &str), says: &str) -> Self {
-        let project = Project::command(&format!(
-            "[boundary.code]\npaths = ['note', '{LINK}']\n[target.t]\nboundary = 'code'\n\
-             runner = 'command'\ncommand = ['sh', 'note']\n{says}"
+        let project = Project::custom(&format!(
+            "paths: [note, {LINK}]\ncustom:\n  \
+             unit: {{ type: test, run: [sh, note], reads: [{says}] }}\n"
         ));
         let outside = tempfile::tempdir().expect("a folder outside");
         let real = outside.path().canonicalize().expect("a real path");
@@ -77,7 +77,7 @@ impl Linked {
     fn finds(&self, word: &str, what: &str) {
         let before = self.project.ran();
         let mut command = self.project.sample.kept_command();
-        let out = command.args(["run", "--json", "t"]).output();
+        let out = command.args(["run", "--json", CHECK]).output();
         let (report, exit) = document(&out.expect("the binary runs"));
         let ran = self.project.ran() - before;
         let shown = format!("{}, {what}: {report}", self.file);
@@ -99,7 +99,8 @@ fn each_way(says: &str, one: impl Fn(&Linked)) {
     }
 }
 
-const NAMED: &str = "reads = ['settings.txt']\n";
+/// The check itself names the link too, in its `reads`.
+const NAMED: &str = LINK;
 
 #[test]
 fn an_edit_behind_the_link_between_two_runs_starts_the_test() {

@@ -1,9 +1,0 @@
-paths = [
-    "discovery/digitalocean/*",
-    "discovery/digitalocean/testdata/**",
-]
-uses = ["pkg-discovery-refresh"]
-
-[target.go-discovery-digitalocean]
-runner = "go"
-packages = ["./discovery/digitalocean"]

@@ -1,8 +1,8 @@
-//! A Go target's key asks Go for its release, its settings and its list of packages before the run,
+//! A Go check's key asks Go for its release, its settings and its list of packages before the run,
 //! and again after it, before a pass is stored. The list is the slow one. It is kept while no file
 //! of the checkout moved and the release and the settings say the same.
 
-use super::{project, run};
+use super::{config, project, run};
 use crate::common::{Sample, commit, document, fixture::shim, go_seed, target};
 use serde_json::Value;
 use std::fs;
@@ -12,10 +12,12 @@ const PASSES: &str = "package fixture\nimport \"testing\"\nfunc TestGood(t *test
 
 /// The module at the root of a checkout, whose packages the tests below name.
 const ROOT: (&str, &str) = ("go.mod", "module example.test/fixture\n\ngo 1.24\n");
-const PLAIN: &str = "GOFLAGS = ''";
+const PLAIN: &str = "GOFLAGS: ''";
+/// A boundary of the whole checkout that tests every package.
+const EVERY: &str = "paths: ['**']\ntest: { unit: { packages: [./...] } }";
 
-/// A commit of `files` and a target `go`. `keys` are the lines of its config up to the end of the
-/// target's own, and `env` more settings of Go beside those that keep this machine's out.
+/// A commit of `files` and the check `go.unit`. `keys` are the lines of its boundary, and `env` more
+/// settings of Go beside those that keep this machine's out.
 fn module(files: &[(&str, &str)], keys: &str, env: &str) -> Sample {
     let sample = go_seed::sample();
     let dir = sample.dir.path();
@@ -23,12 +25,18 @@ fn module(files: &[(&str, &str)], keys: &str, env: &str) -> Sample {
     for (path, text) in files {
         sample.write(path, text);
     }
-    let config = format!(
-        "{keys}\nrunner = 'go'\nparallel = true\n[target.go.env]\nGOENV = 'off'\nGOTOOLCHAIN = 'local'\n{env}\n"
+    let env = format!("env: {{ GOENV: 'off', GOTOOLCHAIN: local, {env} }}");
+    config(
+        &sample,
+        &format!("language: go\nparallel: true\n{env}\n{keys}\n"),
     );
-    crate::common::write_project(dir.join("fastgate.toml"), config).expect("config");
     commit(dir, "a Go module");
     sample
+}
+
+/// The lines of a boundary with these `paths` that tests the package `app` from the main folder.
+fn app(paths: &str) -> String {
+    format!("paths: [{paths}]\nroot: '.'\ntest: {{ unit: {{ packages: [./app] }} }}")
 }
 
 /// The report and exit code of a run that can answer from the pass of an earlier one, with
@@ -40,11 +48,11 @@ fn kept(sample: &Sample, path: Option<&str>) -> (Value, i32) {
     }
     command.env("GOCACHE", go_seed::cache(sample.home.path()));
     command.envs(path.map(|path| ("PATH", path)));
-    let out = command.args(["run", "go", "--json", "--why"]).output();
+    let out = command.args(["run", "go.unit", "--json", "--why"]).output();
     document(&out.expect("run fastgate"))
 }
 
-/// The first run of the target passes and stores its pass.
+/// The first run of the check passes and stores its pass.
 #[track_caller]
 fn stores(sample: &Sample, path: Option<&str>) {
     let (doc, exit) = kept(sample, path);
@@ -93,7 +101,7 @@ impl Armed {
         stores(sample, path);
         let (doc, exit) = kept(sample, path);
         assert_eq!(exit, 0, "a run without a change should pass: {doc}");
-        let reused = !target(&doc, "go")["reused"].is_null();
+        let reused = !target(&doc, "go.unit")["reused"].is_null();
         assert!(reused, "a run without a change should reuse: {doc}");
 
         fs::write(&self.arm, "").expect("arm");
@@ -103,7 +111,7 @@ impl Armed {
             exit, 0,
             "the run must not pass over a file that changed during `go list`: {doc}"
         );
-        let reused = !target(&doc, "go")["reused"].is_null();
+        let reused = !target(&doc, "go.unit")["reused"].is_null();
         assert!(
             !reused,
             "the stored pass must not answer for a file that changed during `go list`: {doc}"
@@ -133,7 +141,7 @@ fn asked(doc: &Value) -> (usize, usize) {
 }
 
 fn why(doc: &Value) -> String {
-    target(doc, "go")["cache"]["why"].to_string()
+    target(doc, "go.unit")["cache"]["why"].to_string()
 }
 
 #[test]
@@ -166,16 +174,16 @@ fn a_file_written_during_the_run_asks_for_the_list_again_and_stores_no_pass() {
 }
 
 /// A test makes a package in a folder that Git ignores and `.fastignore` leaves out. It is no input,
-/// so the list stays, unless a target takes the folder back with a read, its own or another's.
+/// so the list stays, unless a check takes the folder back with a read, its own or another's.
 #[test]
 fn a_package_made_in_a_folder_that_a_read_takes_back_asks_for_the_list_again() {
     let writes = "package app\nimport (\"os\"; \"testing\")\nfunc TestMakes(t *testing.T) {\n\
                   \tos.MkdirAll(\"../gen\", 0o700)\n\
                   \tos.WriteFile(\"../gen/gen.go\", []byte(\"package gen\\n\"), 0o600)\n}\n";
     let files = [ROOT, (".gitignore", "gen/\n"), ("app/app_test.go", writes)];
-    let other = "[target.other]\nrunner = 'command'\ncommand = ['true']\nreads = ['gen/**']\n";
-    for (before, own, again) in [("", "", 0), ("", "reads = ['gen/**']", 1), (other, "", 1)] {
-        let keys = format!("{before}[target.go]\npackages = ['./...']\n{own}");
+    let other = "custom: { other: { type: test, run: ['true'], reads: ['gen/**'] } }";
+    for (more, again) in [("", 0), ("reads: ['gen/**']", 1), (other, 1)] {
+        let keys = format!("{EVERY}\n{more}");
         let sample = module(&files, &keys, PLAIN);
         let dir = sample.dir.path();
         sample.write(".fastignore", "gen/\n");
@@ -233,7 +241,11 @@ fn a_workspace_in_the_checkout_has_its_packages_listed_once_a_run() {
         (".gitignore", "go.work.sum\n"),
         ("go.work.sum", ""),
     ];
-    let sample = module(&files, "[target.go]\npackages = ['.']", PLAIN);
+    let sample = module(
+        &files,
+        "paths: ['**']\ntest: { unit: { packages: ['.'] } }",
+        PLAIN,
+    );
     let go = Armed::with(|arm| {
         format!(
             "if [ \"$1\" = list ]; then echo listed >> '{}'; fi",
@@ -251,7 +263,7 @@ fn a_workspace_in_the_checkout_has_its_packages_listed_once_a_run() {
     listed("a run that tests", 2);
     let (doc, exit) = kept(&sample, path);
     assert_eq!(exit, 0, "{doc}");
-    assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+    assert!(!target(&doc, "go.unit")["reused"].is_null(), "{doc}");
     listed("a run that an earlier pass answers", 1);
 
     // The look leaves this README unread too, but the package embeds it.
@@ -259,11 +271,11 @@ fn a_workspace_in_the_checkout_has_its_packages_listed_once_a_run() {
         sample.write(file, "changed\n");
         let (doc, exit) = kept(&sample, path);
         assert_eq!(exit, 0, "{file}: {doc}");
-        assert!(target(&doc, "go")["reused"].is_null(), "{file}: {doc}");
+        assert!(target(&doc, "go.unit")["reused"].is_null(), "{file}: {doc}");
     }
     fs::remove_file(&go.arm).expect("forget the calls");
     let (doc, _) = kept(&sample, path);
-    assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+    assert!(!target(&doc, "go.unit")["reused"].is_null(), "{doc}");
     listed("a run with a file unread where files are embedded", 2);
 }
 
@@ -319,7 +331,7 @@ fn replaced_lib(keys: &str) -> Sample {
 
 #[test]
 fn in_checkout_local_replace_reuses_go_list_after_run() {
-    let sample = replaced_lib("[target.go]\ncwd = 'app'\npackages = ['./...']");
+    let sample = replaced_lib(&format!("{EVERY}\nroot: app"));
     let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
     assert_eq!(exit, 0, "{doc}");
     let (before, after) = asked(&doc);
@@ -336,21 +348,20 @@ fn in_checkout_local_replace_reuses_go_list_after_run() {
 
 #[test]
 fn local_replace_reruns_on_used_edit_and_reuses_on_unused_edit() {
-    let sample = replaced_lib(
-        "[boundary.app]\npaths = ['app/**']\n[target.go]\nboundary = 'app'\ncwd = 'app'\npackages = ['./...']",
-    );
+    let keys = EVERY.replace("['**']", "['app/**']");
+    let sample = replaced_lib(&format!("{keys}\nroot: app"));
     stores(&sample, None);
 
-    // Edit an unused file inside the local replace: target must reuse its warm pass.
+    // Edit an unused file inside the local replace: the check must reuse its warm pass.
     sample.write("lib/unused/unused.go", "package unused\nconst Other = 2\n");
     let (doc, exit) = kept(&sample, None);
     assert_eq!(exit, 0, "unused edit should pass: {doc}");
     assert!(
-        !target(&doc, "go")["reused"].is_null(),
+        !target(&doc, "go.unit")["reused"].is_null(),
         "editing an unused file in a local replace must still reuse the warm pass: {doc}"
     );
 
-    // Edit a used file inside the local replace: target must rerun and fail.
+    // Edit a used file inside the local replace: the check must rerun and fail.
     sample.write(
         "lib/used/used.go",
         "package used\nconst Value = \"broken\"\n",
@@ -360,10 +371,10 @@ fn local_replace_reruns_on_used_edit_and_reuses_on_unused_edit() {
         exit, 0,
         "editing a used package in a local replace must rerun and fail: {doc}"
     );
-    assert!(target(&doc, "go")["reused"].is_null(), "{doc}");
+    assert!(target(&doc, "go.unit")["reused"].is_null(), "{doc}");
     assert!(doc.to_string().contains("TestUsed"), "{doc}");
 
-    // Restore used.go, re-prime, then edit lib/go.sum: target must rerun.
+    // Restore used.go, re-prime, then edit lib/go.sum: the check must rerun.
     sample.write("lib/used/used.go", "package used\nconst Value = \"ok\"\n");
     let (doc, exit) = kept(&sample, None);
     assert_eq!(exit, 0, "re-prime should pass: {doc}");
@@ -371,7 +382,7 @@ fn local_replace_reruns_on_used_edit_and_reuses_on_unused_edit() {
     let (doc, exit) = kept(&sample, None);
     assert_eq!(exit, 0, "go.sum edit should rerun and pass: {doc}");
     assert!(
-        target(&doc, "go")["reused"].is_null(),
+        target(&doc, "go.unit")["reused"].is_null(),
         "editing a replaced module's go.sum must invalidate the warm pass and rerun: {doc}"
     );
 }
@@ -396,8 +407,7 @@ fn vendored_source_edit_outside_boundary_invalidates_warm_pass() {
             "package app\nimport (\n\t\"example.org/lib\"\n\t\"testing\"\n)\nfunc TestVendor(t *testing.T) {\n\tif lib.Value != \"good\" { t.Fatalf(\"got %q\", lib.Value) }\n}\n",
         ),
     ];
-    let keys = "[boundary.app]\npaths = ['app/**', 'go.mod']\n[target.go]\nboundary = 'app'\npackages = ['./app']";
-    let sample = module(&files, keys, "GOFLAGS = '-mod=vendor'");
+    let sample = module(&files, &app("'app/**', go.mod"), "GOFLAGS: '-mod=vendor'");
     stores(&sample, None);
 
     // Edit ONLY the vendored source file outside the boundary; leave vendor/modules.txt unchanged.
@@ -411,7 +421,7 @@ fn vendored_source_edit_outside_boundary_invalidates_warm_pass() {
         "editing vendored source outside boundary must invalidate the warm pass and fail: {doc}"
     );
     assert!(
-        target(&doc, "go")["reused"].is_null(),
+        target(&doc, "go.unit")["reused"].is_null(),
         "must not reuse the stale pass after vendor source edit: {doc}"
     );
 }
@@ -433,14 +443,14 @@ fn warm_hit_rejects_stale_pass_when_ignored_testdata_embed_changes_during_listin
     ];
     // Include every Git-visible file in scope (so `has_omitted_under` is false) while leaving
     // Git-ignored `lib/testdata/generated/` outside the ordinary boundary globs.
-    let keys = "[boundary.app]\npaths = ['app/**', 'lib/*.go', 'lib/testdata/base.txt', 'go.mod', '.fastgate/**']\n[target.go]\nboundary = 'app'\npackages = ['./app']";
-    let sample = module(&files, keys, PLAIN);
+    let paths = "'app/**', 'lib/*.go', lib/testdata/base.txt, go.mod, '.fastgate/**'";
+    let sample = module(&files, &app(paths), PLAIN);
     fs::create_dir_all(sample.dir.path().join("lib/testdata/generated")).expect("generated");
     Armed::new(&sample, "echo boom > lib/testdata/generated/extra.txt")
         .never_reuses(&sample, &["TestEmbed"]);
 }
 
-/// `.fastignore` leaves the folder out, and a read of the target takes it back, so a test that
+/// `.fastignore` leaves the folder out, and a read of the check takes it back, so a test that
 /// appears there counts.
 #[test]
 fn warm_hit_rejects_stale_pass_when_a_test_appears_in_a_folder_that_a_read_takes_back() {
@@ -452,8 +462,7 @@ fn warm_hit_rejects_stale_pass_when_a_test_appears_in_a_folder_that_a_read_takes
             "package app\nimport \"testing\"\nfunc TestApp(t *testing.T) {}\n",
         ),
     ];
-    let keys = "[target.go]\npackages = ['./...']\nreads = ['gen/**']";
-    let sample = module(&files, keys, PLAIN);
+    let sample = module(&files, &format!("{EVERY}\nreads: ['gen/**']"), PLAIN);
     sample.write(".fastignore", "gen/\n");
     commit(sample.dir.path(), "leave the made packages out");
     let made = "mkdir -p gen\nprintf 'package gen\\nimport \"testing\"\\n\
@@ -485,7 +494,7 @@ fn warm_hit_rejects_stale_pass_when_a_file_appears_among_a_workspace_s_vendored_
             "package lib\nvar Value = \"good\"\n",
         ),
     ];
-    let sample = module(&files, "[target.go]\npackages = ['./app']", PLAIN);
+    let sample = module(&files, &app("'**'"), PLAIN);
     let made = "printf 'package lib\\nfunc init() { Value = \"bad\" }\\n' > vendor/example.org/lib/made.go";
     Armed::new(&sample, made).never_reuses(&sample, &["TestVendor"]);
 }
@@ -505,7 +514,7 @@ fn warm_hit_rejects_stale_pass_when_ignored_sub_go_mod_is_removed_during_listing
         ),
         ("sub/go.mod", "module example.test/sub\n\ngo 1.24\n"),
     ];
-    let sample = module(&files, "[target.go]\npackages = ['./...']", PLAIN);
+    let sample = module(&files, EVERY, PLAIN);
     Armed::new(&sample, "rm -f sub/go.mod").never_reuses(&sample, &["TestSubFails"]);
 }
 
@@ -521,12 +530,15 @@ fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
     let goenv_dir = tempfile::tempdir().expect("goenv dir");
     let goenv = goenv_dir.path().join("go.env");
     fs::write(&goenv, "GOFLAGS=\n").expect("initial goenv");
-    // Point the target at the external GOENV file instead of GOENV=off, without overriding GOFLAGS.
-    let cfg = format!(
-        "[target.go]\nrunner = 'go'\nparallel = true\n[target.go.env]\nGOENV = '{}'\nGOTOOLCHAIN = 'local'\n",
+    // Point the check at the external GOENV file instead of GOENV=off, without overriding GOFLAGS.
+    let env = format!(
+        "env: {{ GOENV: '{}', GOTOOLCHAIN: local }}",
         goenv.display()
     );
-    crate::common::write_project(dir.join("fastgate.toml"), &cfg).expect("config");
+    config(
+        &sample,
+        &format!("language: go\nparallel: true\n{env}\n{EVERY}\n"),
+    );
     commit(dir, "goenv and tagged test");
 
     // Use a FIFO so `go list` deterministically waits for `go env` to finish reading the old GOENV
@@ -587,8 +599,8 @@ fn assert_test_only_embed_invalidates_warm_hit(file: &str, package: &str) {
     ];
     // Include every Git-visible file in scope (so `has_omitted_under` is false) while leaving
     // Git-ignored `app/testdata/generated/` outside the ordinary boundary globs.
-    let keys = "[boundary.app]\npaths = ['app/*.go', 'app/testdata/base.txt', 'go.mod', '.fastgate/**']\n[target.go]\nboundary = 'app'\npackages = ['./app']";
-    let sample = module(&files, keys, PLAIN);
+    let paths = "'app/*.go', app/testdata/base.txt, go.mod, '.fastgate/**'";
+    let sample = module(&files, &app(paths), PLAIN);
     fs::create_dir_all(sample.dir.path().join("app/testdata/generated")).expect("generated");
     let failing = ["TestOnlyEmbed", "unexpected test-only embedded file"];
     Armed::new(&sample, "echo boom > app/testdata/generated/extra.txt")
@@ -628,8 +640,9 @@ fn quoted_graph_only_local_replace_with_real_mvs_bump_invalidates_pass() {
         ),
     ];
     // Scope to everything EXCEPT `tools/**`, keeping the decoy `x74ools/**` in scope.
-    let keys = "[boundary.app]\npaths = ['app/**', 'lib/**', 'dep1/**', 'dep2/**', 'x74ools/**']\n[target.go]\nboundary = 'app'\ncwd = 'app'\npackages = ['./...']";
-    let sample = module(&files, keys, "GOFLAGS = ''\nGOPROXY = 'off'");
+    let paths = "['app/**', 'lib/**', 'dep1/**', 'dep2/**', 'x74ools/**']";
+    let keys = format!("{}\nroot: app", EVERY.replace("['**']", paths));
+    let sample = module(&files, &keys, "GOFLAGS: '', GOPROXY: 'off'");
 
     // During lookup's `go list`, raise tools/go.mod's minimum for example.test/dep to v1.1.0.
     // Confirmation must recognize `tools/go.mod` (not decoy `x74ools/go.mod`), re-list, reject the
@@ -648,8 +661,7 @@ fn root_module_with_readme_reuses_go_list_while_out_of_scope_tagged_go_relists()
             "package app\nimport \"testing\"\nfunc TestApp(t *testing.T) {}\n",
         ),
     ];
-    let keys = "[boundary.app]\npaths = ['app/**', 'go.mod']\n[target.go]\nboundary = 'app'\npackages = ['./app']";
-    let sample = module(&files, keys, PLAIN);
+    let sample = module(&files, &app("'app/**', go.mod"), PLAIN);
     let dir = sample.dir.path();
 
     let (doc, exit) = run(&sample, dir, &[], &[]);

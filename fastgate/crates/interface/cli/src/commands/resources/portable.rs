@@ -41,42 +41,38 @@ fn external<'a>(loaded: &Loaded, jobs: impl Iterator<Item = &'a JobId>) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
 
-    const START: &str = "inputs: []\nstart: [{run: ['true']}]\n";
-
-    fn refusal(resource: &str) -> Option<String> {
+    /// Why macOS refuses a check with this service, if it does.
+    fn refused(service: &str) -> Option<String> {
         let dir = tempfile::tempdir().unwrap();
-        for (path, text) in [
-            ("fastgate.toml", ""),
-            (".fastgate/resources/web.yaml", resource),
-            (
-                ".fastgate/boundaries/api.toml",
-                "paths=['**']\n[target.a]\nrunner='command'\ncommand=['true']\nresources=['web']\n",
-            ),
-        ] {
-            let path = dir.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        }
-        let find = Find::File(dir.path().join("fastgate.toml"));
+        let services = format!("services:\n  server: {{ {service} }}\n");
+        let boundary = "paths: ['**']\ncustom:\n  \
+                        a: { type: test, run: ['true'], reads: [], resources: [web] }\n";
+        test_project::write(
+            dir.path(),
+            &[
+                ("resources/web.yaml", &services),
+                ("boundaries/api.yaml", boundary),
+            ],
+        );
+        let find = Find::Upward(dir.path().to_owned());
         let loaded = load(&LoadOptions::files_only(find)).unwrap();
-        let jobs = loaded.config.graph.leaves("a").unwrap();
+        let jobs = loaded.config.graph.leaves("api.a").unwrap();
         external(&loaded, jobs.iter().map(|leaf| &leaf.id))
     }
 
     #[test]
-    fn only_commands_that_outlive_the_run_are_refused() {
-        assert_eq!(refusal(&format!("{START}stop: []\n")), None);
-        let stop = refusal(&format!("{START}stop: [{{run: ['true']}}]\n"));
-        assert!(stop.unwrap().contains("`web` has `stop` commands"));
-        let kept = format!(
-            "{START}prepare: [{{run: ['true']}}]\nready: [{{run: ['true']}}]\nrelease: [{{run: ['true']}}]\nstop: []\n"
-        );
-        assert!(
-            refusal(&kept)
-                .unwrap()
-                .contains("`web` has `release` commands")
-        );
+    fn only_a_service_that_ends_with_the_run_is_taken() {
+        let watched = "run: [{ run: ['true'], background: true }], ready: ['true']";
+        assert_eq!(refused(watched), None);
+        for service in [
+            "run: ['true'], cleanup: ['true']",
+            "run: ['true']",
+            &format!("{watched}, refresh: {{ run: ['true'], cleanup: ['true'] }}"),
+        ] {
+            let why = refused(service).unwrap_or_else(|| panic!("{service} stays on"));
+            assert!(why.contains("`web.server` needs Linux"), "{why}");
+        }
     }
 }

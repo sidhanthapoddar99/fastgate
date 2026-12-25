@@ -299,7 +299,7 @@ impl Stage {
     /// As the program sets a status: the store's row changes, and the next document carries it.
     fn mark(&mut self, project: &str, key: &str, status: &str) {
         let mut doc = self.whole.clone().expect("a document");
-        let Some(fastgate_status::Part::Read(stored)) = &mut doc.insights else {
+        let fastgate_status::Part::Read(stored) = &mut doc.insights else {
             return self.saved(Msg::Marked {
                 status: status.to_owned(),
                 saved: Err("the suggestions were not read".into()),
@@ -464,7 +464,7 @@ impl Stage {
 }
 
 fn listed_of(mut doc: Status, of: RunsOf) -> Status {
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         if let Some(project) = &of.project {
             c.runs.retain(|r| &r.project == project);
         }

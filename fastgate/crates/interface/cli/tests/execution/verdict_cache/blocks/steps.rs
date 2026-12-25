@@ -5,10 +5,10 @@
 
 use super::*;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-const WHOLE: &str = "run --json --no-fail-fast t";
-const FRESH: &str = "run --json --no-fail-fast --no-cache t";
+const WHOLE: &str = "run --json --no-fail-fast app.unit";
+const FRESH: &str = "run --json --no-fail-fast --no-cache app.unit";
 
 /// The folder in which a test asks at which step the next run is held.
 fn steps(project: &Project) -> PathBuf {
@@ -191,7 +191,7 @@ fn a_run_killed_while_it_settles_a_left_block_ends_the_pass() {
 fn a_run_killed_while_it_brings_the_reuse_back_brings_no_older_pass_back() {
     let project = project();
     project.fresh_once("the store is there");
-    let marker = format!("disabled-{}", hex(&Sha256::digest(b"t")));
+    let marker = format!("disabled-{}", hex(&Sha256::digest(CHECK)));
     for step in [
         "before mark",
         "after mark",

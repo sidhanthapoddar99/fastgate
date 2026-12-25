@@ -3,7 +3,7 @@
 //! One question decides for each target: did this run look its pass up? If it did, and starts the
 //! target although a pass matches, the run has the last word on those files. The start ends the
 //! pass, whatever becomes of the run then, any end but a green one ends it once more, and a green
-//! end stores a new one, unless another run was red or started it meanwhile. A step, a build or
+//! end stores a new one, unless another run was red or started it meanwhile. A recipe, a build or
 //! another program can write an input after the look and before the test reads it, so an end that
 //! is not green ends the passes over the files as they are then too. A pass can also rest on a file
 //! beside the key, such as an ignored file that a test opens. It goes whatever that file is at both
@@ -200,15 +200,18 @@ impl Run<'_> {
     /// Remembers a red end of `target` over files that nobody knows any more, which ends every pass
     /// of it, and says whether that worked.
     pub(super) fn mark_red_unknown(&mut self, target: &str) -> bool {
-        self.graph_withdraw(target);
+        // The mark comes first, here and below: with it alone no result from before answers, also
+        // none in the graph.
         let ended = self.store.end_all(target, self.invocation);
+        self.graph_withdraw(target);
         self.tell_end(target, ended)
     }
 
     /// Ends every pass of `target`.
     pub(super) fn take_back(&self, target: &str, why: Why<'_>) -> Result<Distrust, Unkeyable> {
+        let taken = self.store.take_back(target, why);
         self.graph_withdraw(target);
-        self.store.take_back(target, why)
+        taken
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found

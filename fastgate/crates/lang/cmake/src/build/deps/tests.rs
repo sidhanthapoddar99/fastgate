@@ -19,16 +19,11 @@ fn only_files_outside_the_build_count_and_only_of_this_build() {
     put("notes.txt", "a.c.o: /p/no.c\n");
     let none = BTreeMap::new();
     let run: Run<'_> = &|_, _| unreachable!("Make has no list of its own");
-    let (found, made) = read(&none, dir.path(), (0, 0), true, run).expect("the files");
+    let found = read(&none, dir.path(), None, run).expect("the files");
     assert_eq!(found.into_iter().collect::<Vec<_>>(), ["/p/a.c"]);
-    assert_eq!(made.into_iter().collect::<Vec<_>>(), ["gen/made.h"]);
-    let later = (crate::changes::now().0 + 60, 0);
-    assert!(
-        read(&none, dir.path(), later, true, run)
-            .expect("none")
-            .0
-            .is_empty()
-    );
+    let later = Some((crate::changes::now().0 + 60, 0));
+    let found = read(&none, dir.path(), later, run).expect("none");
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -67,9 +62,8 @@ fn ninja_is_asked_for_its_own_list() {
         said.lines().for_each(give);
         Ok(())
     };
-    let (found, made) = read(&entries, dir.path(), (0, 0), false, run).expect("the files");
+    let found = read(&entries, dir.path(), None, run).expect("the files");
     assert_eq!(found.into_iter().collect::<Vec<_>>(), ["/p/a.c"]);
-    assert_eq!(made.into_iter().collect::<Vec<_>>(), ["gen/made.h"]);
 }
 
 /// A Ninja folder with a log that names `a.o`, written now, and `b.o`, written an hour ago.
@@ -106,7 +100,7 @@ fn after_a_whole_build_ninja_is_asked_only_of_the_outputs_it_made() {
         give("    /p/a.h");
         Ok(())
     };
-    let (found, _) = read(&entries, dir.path(), a_minute_ago(), true, run).expect("the files");
+    let found = read(&entries, dir.path(), Some(a_minute_ago()), run).expect("the files");
     assert_eq!(found.into_iter().collect::<Vec<_>>(), ["/p/a.h"]);
     assert_eq!(*asked.borrow(), [["a.o"]]);
 }
@@ -126,7 +120,8 @@ fn a_cut_off_build_a_failed_question_or_an_unread_log_asks_for_every_output() {
                 false => Ok(()),
             }
         };
-        read(&entries, dir.path(), a_minute_ago(), whole, run).expect("the files");
+        let started = whole.then(a_minute_ago);
+        read(&entries, dir.path(), started, run).expect("the files");
         asked.into_inner()
     };
     let whole: Vec<Vec<String>> = vec![vec![]];
@@ -142,13 +137,9 @@ fn a_cut_off_build_a_failed_question_or_an_unread_log_asks_for_every_output() {
 fn a_build_that_made_nothing_asks_ninja_nothing() {
     let (dir, entries) = ninja_folder();
     let run: Run<'_> = &|_, _| unreachable!("nothing was made");
-    let later = (crate::changes::now().0 + 60, 0);
-    assert!(
-        read(&entries, dir.path(), later, true, run)
-            .expect("none")
-            .0
-            .is_empty()
-    );
+    let later = Some((crate::changes::now().0 + 60, 0));
+    let found = read(&entries, dir.path(), later, run).expect("none");
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]

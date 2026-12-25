@@ -24,7 +24,7 @@ os.environ["FG_LAB"] = "/nonexistent-lab"       # the modules below read it once
 sys.path.insert(0, str(SCRIPTS))
 import sweep  # noqa: E402
 
-CONFIG = "# toy\n"
+CONFIG = "id: toy\n"
 
 
 def until(condition, seconds, what):
@@ -58,21 +58,14 @@ class Lab(unittest.TestCase):
             subprocess.run(["git", "-C", str(source), *words], check=True)
         shutil.copyfile(HERE / "toy.sh", private / "repos/toy.sh")
         shutil.copy(HERE / "fake-fastgate.py", self.lab / "bin/fastgate")
-        self.config = private / "configs/toy/fastgate.toml"
-        boundaries = self.config.parent / ".fastgate/boundaries"
+        self.config = private / "configs/toy/.fastgate/fastgate.yaml"
+        boundaries = self.config.parent / "boundaries"
         boundaries.mkdir(parents=True)
-        (boundaries / "data.toml").write_text('paths = ["data/**"]\n[target.all]\nrunner = "command"\ncommand = ["true"]\n')
         self.config.write_text(CONFIG)
-        new = self.config.parent / ".fastgate"
-        (new / "fastgate.yaml").write_text("id: toy\n")
-        (new / "boundaries/data.yaml").write_text('paths: ["data/**"]\ncustom:\n  all: { type: test, run: ["true"] }\n')
+        (boundaries / "data.yaml").write_text('paths: ["data/**"]\ncustom:\n  all: { type: test, run: ["true"] }\n')
         self.env = {**os.environ, "FG_LAB": str(self.lab), "FG_RESULTS": str(self.lab / "results"), "FG_REFERENCE": "0",
                     "BENCH_PRIVATE_DIR": str(private), "FG_INSTANCE": "test", "PYTHONDONTWRITEBYTECODE": "1",
                     "PATH": f"{self.lab}/bin:{os.environ['PATH']}"}
-
-    def install(self, version):
-        """The fake says from now on that it is this version."""
-        (self.lab / "bin/version").write_text(version)
 
     def misbehave(self, **how):
         (self.lab / "fake.json").write_text(json.dumps(how))
@@ -215,23 +208,21 @@ class SampleEnv(unittest.TestCase):
 class Plans(unittest.TestCase):
     def test_every_plan_of_this_repo_names_only_what_exists(self):
         for plan in sorted((SCRIPTS / "plans").glob("*.json")):
-            # The long configs of the older series have the old form alone.
-            for version in ("0.8.1",) if plan.stem == "public" else ("0.8.1", "0.9.0"):
-                done = self.check(plan, version)
-                self.assertEqual(done.returncode, 0, f"{plan.name} with {version}: {done.stderr}")
+            done = self.check(plan)
+            self.assertEqual(done.returncode, 0, f"{plan.name}: {done.stderr}")
 
-    def check(self, plan, version):
-        with tempfile.TemporaryDirectory() as program:
-            shutil.copy(HERE / "fake-fastgate.py", f"{program}/fastgate")
-            Path(program, "version").write_text(version)
-            env = {key: value for key, value in os.environ.items() if key != "BENCH_PRIVATE_DIR"}
-            return subprocess.run([sys.executable, str(SCRIPTS / "runner.py"), str(plan), "--check"], text=True,
-                                  env={**env, "PATH": f"{program}:{env['PATH']}"}, capture_output=True, check=False)
+    def check(self, plan):
+        env = {key: value for key, value in os.environ.items() if key != "BENCH_PRIVATE_DIR"}
+        return subprocess.run([sys.executable, str(SCRIPTS / "runner.py"), str(plan), "--check"], text=True, env=env,
+                              capture_output=True, check=False)
 
-    def test_a_config_without_the_form_of_this_fastgate_stops_the_plan(self):
-        done = self.check(SCRIPTS / "plans/public.json", "0.9.0")
+    def test_a_tool_without_a_config_stops_the_plan(self):
+        with tempfile.TemporaryDirectory() as folder:
+            plan = Path(folder, "plan.json")
+            plan.write_text(json.dumps([{"repo": "ruff", "tools": ["fastgate-other"], "scenarios": ["cold"]}]))
+            done = self.check(plan)
         self.assertEqual(done.returncode, 2)
-        self.assertIn("ruff-long: missing config directory or historical design: no .fastgate/fastgate.yaml", done.stderr)
+        self.assertIn("ruff-other: no .fastgate/fastgate.yaml", done.stderr)
 
 
 class BrokenEdit(Lab):
@@ -257,45 +248,23 @@ class BrokenEdit(Lab):
 
 class Config(Lab):
     def test_renaming_a_boundary_retires_old_files_in_a_warm_checkout(self):
-        folder = self.config.parent / ".fastgate"
-        (self.config.parent / ".fastignore").write_text("scratch\n")
-        (folder / "reads.toml").write_text("# old\n")
+        folder = self.config.parent
+        wanted = folder.parent / ".fastignore"
+        wanted.write_text("scratch\n")
+        (folder / "languages").mkdir()
+        (folder / "languages/rust.yaml").write_text("# a setting\n")
         self.run_plan(["cold"], tools=["fastgate"])
-        ignore = self.lab / "tools/toy/fastgate/.fastignore"
-        self.assertEqual(ignore.read_text(), "scratch\n")
-        (self.config.parent / ".fastignore").unlink()
-        (folder / "reads.toml").unlink()
-        (folder / "boundaries/data.toml").rename(folder / "boundaries/new.toml")
-        self.run_plan(["unchanged"], tools=["fastgate"])
         checkout = self.lab / "tools/toy/fastgate"
-        self.assertFalse(ignore.exists())
-        self.assertEqual(sorted(p.name for p in (checkout / ".fastgate").rglob("*") if p.is_file()), ["new.toml"])
-        self.assertFalse(subprocess.check_output(["git", "-C", checkout, "status", "--porcelain", "--", ".fastgate"]))
-        # A checkout installed before file inventories were added has only the original receipt.
-        receipt = subprocess.check_output(["git", "-C", checkout, "rev-parse", "--path-format=absolute",
-                                           "--git-path", "fastgate-bench-config"], text=True).strip()
-        Path(receipt + ".files").unlink()
-        (folder / "boundaries/new.toml").rename(folder / "boundaries/data.toml")
+        ignore = checkout / ".fastignore"
+        self.assertEqual(ignore.read_text(), "scratch\n")
+        wanted.unlink()
+        (folder / "languages/rust.yaml").unlink()
+        (folder / "boundaries/data.yaml").rename(folder / "boundaries/new.yaml")
         self.run_plan(["unchanged"], tools=["fastgate"])
-        self.assertFalse((checkout / ".fastgate/boundaries/new.toml").exists())
-
-    def test_another_version_in_the_same_lab_gets_its_own_form_and_nothing_of_the_other(self):
-        (self.config.parent / ".fastignore").write_text("old\n")
-        (self.config.parent / ".fastignore-0.9").write_text("new\n")
-        checkout, home = self.lab / "tools/toy/fastgate", self.lab / "home/toy/fastgate/fastgate"
-        forms = {"0.8.1": ("toml", "old\n", ["boundaries/data.toml"]),
-                 "0.9.0": ("yaml", "new\n", ["boundaries/data.yaml", "fastgate.yaml"])}
-        for version in ("0.8.1", "0.9.0", "0.8.1"):
-            form, ignore, files = forms[version]
-            self.install(version)
-            self.run_plan(["cold"], tools=["fastgate"])
-            self.assertEqual(self.metrics("cold")["config_form"], form)
-            self.assertEqual((checkout / "fastgate.toml").exists(), form == "toml", version)
-            self.assertEqual((checkout / ".fastignore").read_text(), ignore)
-            folder = checkout / ".fastgate"
-            self.assertEqual(sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file()), files)
-            self.assertEqual([p.name for p in home.glob("fastgate.*")], [f"fastgate.{form}"])
-            self.assertFalse(subprocess.check_output(["git", "-C", checkout, "status", "--porcelain"]))
+        self.assertFalse(ignore.exists())
+        self.assertEqual(sorted(p.name for p in (checkout / ".fastgate").rglob("*") if p.is_file()),
+                         ["fastgate.yaml", "new.yaml"])
+        self.assertFalse(subprocess.check_output(["git", "-C", checkout, "status", "--porcelain"]))
 
     def test_a_changed_config_is_installed_again_and_its_hash_recorded(self):
         self.run_plan(["cold"], tools=["fastgate"])
@@ -304,7 +273,7 @@ class Config(Lab):
         events = self.run_plan(["cold"], tools=["fastgate"])
         after = self.metrics("cold")
         self.assertNotEqual(before["config_sha256"], after["config_sha256"])
-        self.assertEqual((self.lab / "tools/toy/fastgate/fastgate.toml").read_text(), CONFIG + "# changed\n")
+        self.assertEqual((self.lab / "tools/toy/fastgate/.fastgate/fastgate.yaml").read_text(), CONFIG + "# changed\n")
         self.assertEqual(events[-1]["event"], "done")
 
     def test_a_config_that_changes_while_the_plan_runs_reaches_the_next_sample(self):
@@ -316,7 +285,7 @@ class Config(Lab):
         said = [subprocess.run([sys.executable, "-c", program, str(SCRIPTS), str(checkout)], env=self.env, text=True,
                                capture_output=True, check=True).stdout.strip() for _ in range(2)]
         self.assertEqual(said, ["True", "False"])
-        self.assertTrue((checkout / "fastgate.toml").read_text().endswith("# later\n"))
+        self.assertTrue((checkout / ".fastgate/fastgate.yaml").read_text().endswith("# later\n"))
 
 
 class Limits(Lab):

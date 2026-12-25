@@ -19,7 +19,7 @@ const SIZES: [(u16, u16); 6] = [(80, 20), SMALL, (100, 30), FULL, WIDE, (200, 60
 
 fn commands(doc: &mut Status) -> &mut Commands {
     match &mut doc.commands {
-        Some(Part::Read(c)) => c,
+        Part::Read(c) => c,
         _ => panic!("the document has its commands"),
     }
 }

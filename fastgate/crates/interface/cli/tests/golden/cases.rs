@@ -2,45 +2,28 @@
 
 use super::{Recorder, check, compare};
 use crate::common::io_host::{IoHost, State};
-use crate::common::{LIGHT_JOBS, Sample, git};
+use crate::common::{LIGHT_JOBS, Sample, commit};
 use fastgate_base::test_wait::once;
 use std::fs;
 use std::process::Stdio;
 
-/// A passing and a failing command target, so `run` shows both verdicts.
-const TARGETS: &str = r#"
-[boundary.fixture]
-paths = ['**']
-[target.pass]
-boundary = 'fixture'
-runner = "command"
-command = ["true"]
-
-[target.fail]
-boundary = 'fixture'
-runner = "command"
-command = ["/bin/sh", "-c", "echo out; echo err >&2; exit 1"]
-"#;
+/// A passing and a failing command, so `run` shows both verdicts.
+const TARGETS: [(&str, &str); 1] = [(
+    "boundaries/app.yaml",
+    r#"paths: ['**']
+custom:
+  pass: { type: test, run: ["true"], reads: [] }
+  fail: { type: test, run: [/bin/sh, -c, "echo out; echo err >&2; exit 1"], reads: [] }
+"#,
+)];
 
 fn targets() -> Sample {
     with_targets(Sample::new())
 }
 
-/// [`targets`] without insights. They judge how long the last runs took, so on a busy machine a
-/// case that runs one target several times would say what the machine did.
-fn targets_without_insights() -> Sample {
-    let config = format!("{TARGETS}\n[general]\nshow-insights = false\n");
-    with_config(Sample::new(), &config)
-}
-
 fn with_targets(sample: Sample) -> Sample {
-    with_config(sample, TARGETS)
-}
-
-fn with_config(sample: Sample, config: &str) -> Sample {
-    let root = sample.dir.path();
-    crate::common::write_test_project(root.join("fastgate.toml"), config).expect("fixture config");
-    git(root, &["commit", "-qam", "two targets"]);
+    sample.config(&TARGETS);
+    commit(sample.dir.path(), "two targets");
     sample
 }
 
@@ -67,18 +50,21 @@ fn targets_on_disk() -> Sample {
 
 #[test]
 fn run() {
-    let sample = targets_without_insights();
+    let sample = targets();
     let mut r = Recorder::new(&sample);
-    r.both(&["run", "pass", "--no-cache"], &[LIGHT_JOBS]);
-    r.both(&["run", "fail", "--no-cache"], &[LIGHT_JOBS]);
+    r.both(&["run", "app.pass", "--no-cache"], &[LIGHT_JOBS]);
+    r.both(&["run", "app.fail", "--no-cache"], &[LIGHT_JOBS]);
     r.both(&["run", "--no-fail-fast", "--no-cache"], &[LIGHT_JOBS]);
     // The first run stores the pass that answers the two of the case.
-    sample.run_env(&["run", "pass"], &[LIGHT_JOBS, super::FIXED]);
-    r.both(&["run", "pass"], &[LIGHT_JOBS]);
+    sample.run_env(
+        &["run", "app.pass"],
+        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+    );
+    r.both(&["run", "app.pass"], &[LIGHT_JOBS]);
     r.both(&["run", "missing"], &[]);
-    r.both(&["run", "pass"], &[("FASTGATE_GUARD", "bogus")]);
+    r.both(&["run", "app.pass"], &[("FASTGATE_GUARD", "bogus")]);
     r.both(
-        &["run", "pass", "--no-cache"],
+        &["run", "app.pass", "--no-cache"],
         &[LIGHT_JOBS, ("FASTGATE_GUARD", "off")],
     );
     check("run", &r);
@@ -89,13 +75,16 @@ fn run_write_cap() {
     if !crate::common::fixture::readable_write_counter("golden::cases::run_write_cap") {
         return;
     }
-    let sample = targets_without_insights();
+    let sample = targets();
     // The recorded command already has a case count and a duration estimate.
-    let warm = sample.run_env(&["run", "pass", "--no-cache"], &[LIGHT_JOBS, super::FIXED]);
+    let warm = sample.run_env(
+        &["run", "app.pass", "--no-cache"],
+        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+    );
     assert!(warm.status.success(), "{warm:?}");
     let mut r = Recorder::new(&sample);
     r.both(
-        &["run", "pass", "--no-cache", "--write-cap", "1073741824"],
+        &["run", "app.pass", "--no-cache", "--write-cap", "1073741824"],
         &[LIGHT_JOBS],
     );
     check("run_write_cap", &r);
@@ -106,7 +95,10 @@ fn status() {
     let sample = targets();
     let mut r = Recorder::new(&sample);
     r.both(&["status"], &[]);
-    sample.run_env(&["run", "--no-fail-fast"], &[LIGHT_JOBS, super::FIXED]);
+    sample.run_env(
+        &["run", "--no-fail-fast"],
+        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+    );
     r.both(&["status"], &[]);
     check("status", &r);
 }
@@ -117,7 +109,10 @@ fn gate() {
     let mut r = Recorder::new(&sample);
     r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
     // The first gate stores the pass that answers the two of the case.
-    sample.run_env(&["gate", "--all"], &[LIGHT_JOBS, super::FIXED]);
+    sample.run_env(
+        &["gate", "--all"],
+        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+    );
     r.both(&["gate", "--all"], &[LIGHT_JOBS]);
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").expect("break the test");
     r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
@@ -160,10 +155,12 @@ fn exec(sample: &Sample, run: &str, threads: &str, command: &[&str]) -> std::pro
         "--",
     ];
     args.extend_from_slice(command);
+    let graph = super::default_run_graph();
     sample
         .command()
         .args(&args)
         .env(super::FIXED.0, super::FIXED.1)
+        .env(graph.0, graph.1)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -219,7 +216,10 @@ fn machine_status() {
     // The recorded status describes a checkout on tmpfs, with no disk to list.
     let sample = with_targets(Sample::in_target_folder(std::path::Path::new("/dev/shm")));
     let mut r = Recorder::new(&sample);
-    sample.run_env(&["run", "pass"], &[LIGHT_JOBS, super::FIXED]);
+    sample.run_env(
+        &["run", "app.pass"],
+        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+    );
     r.host();
     r.on(IoHost::new(State::Off));
     r.text(&["status", "--machine", "--json"], &[]);
@@ -232,7 +232,10 @@ fn the_write_counters_row_in_each_state() {
     let sample = Sample::new();
     let rows = State::ALL.map(|state| {
         let io = IoHost::new(state);
-        let (doc, out) = sample.json_env(&["status", "--machine"], &[io.env()]);
+        let (doc, out) = sample.json_env(
+            &["status", "--machine"],
+            &[io.env(), super::default_run_graph()],
+        );
         assert_eq!(out.status.code(), Some(0), "{doc}");
         let rows = doc["status"]["capabilities"].as_array().expect("rows");
         let row = rows.iter().find(|row| row["name"] == "io-accounting");
@@ -270,7 +273,10 @@ fn explain() {
 #[test]
 fn machine_activity() {
     let sample = targets();
-    sample.run_env(&["run", "pass"], &[LIGHT_JOBS, super::FIXED]);
+    sample.run_env(
+        &["run", "app.pass"],
+        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+    );
     let (plain, _) = sample.json(&["status", "--machine"]);
     assert!(
         plain["status"].get("activity").is_none(),

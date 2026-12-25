@@ -34,7 +34,8 @@ pub enum Endpoint {
     /// An abstract socket, and the coordinator that must be its peer.
     #[cfg(target_os = "linux")]
     Socket { name: String, coordinator: u32 },
-    /// An append-only file in a folder only this account can enter.
+    /// An append-only file in a folder only this account can enter. For a [`request`], the answer
+    /// comes in a file beside it.
     File { events: PathBuf },
 }
 

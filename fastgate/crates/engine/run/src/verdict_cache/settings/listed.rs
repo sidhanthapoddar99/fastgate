@@ -43,16 +43,23 @@ impl Listed for Seen<'_> {
     }
 }
 
+type PlacesKey = (&'static str, PathBuf, Vec<String>);
+type Places = Arc<BTreeSet<PathBuf>>;
+
 /// A look outside a run, with what each tool found in it.
 pub(super) struct Searched<'a> {
     checkout: &'a dyn Checkout,
     found: Mutex<BTreeMap<&'static str, Arc<[String]>>>,
+    places: Mutex<BTreeMap<PlacesKey, Places>>,
 }
 
 impl<'a> Searched<'a> {
     pub(super) fn of(checkout: &'a dyn Checkout) -> Self {
-        let found = Mutex::default();
-        Self { checkout, found }
+        Self {
+            checkout,
+            found: Mutex::default(),
+            places: Mutex::default(),
+        }
     }
 }
 
@@ -72,5 +79,15 @@ impl Listed for Searched<'_> {
             own.filter_map(slashes).collect()
         };
         Arc::clone(lock(&self.found).entry(tool).or_insert_with(search))
+    }
+
+    fn places(&self, own: &Own<'_>) -> Arc<BTreeSet<PathBuf>> {
+        let key = (own.tool, own.cwd.to_owned(), own.settings.to_vec());
+        if let Some(cached) = lock(&self.places).get(&key) {
+            return Arc::clone(cached);
+        }
+        let found = own.read(self.root());
+        lock(&self.places).insert(key, Arc::clone(&found));
+        found
     }
 }

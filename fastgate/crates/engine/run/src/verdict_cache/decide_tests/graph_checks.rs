@@ -8,10 +8,10 @@ use crate::verdict_cache::{Check, Checked, Coverage};
 use fastgate_cache::declared::Opens;
 use fastgate_graph::{Print, RunGraph, State, Work};
 
-/// `t` as a check, whose tool reads each file of the checkout.
-fn check(case: &mut Case) -> BTreeMap<String, Check> {
+/// `t.unit` as a check, whose tool reads each file of the checkout.
+pub(super) fn check(case: &mut Case) -> BTreeMap<String, Check> {
     let runs = &mut case.checkout.loaded.config.runs;
-    let run = runs.get_mut("t").unwrap();
+    let run = runs.get_mut("t.unit").unwrap();
     run.kind = RunKind::Command {
         argv: vec!["cargo".into()],
         junit: false,
@@ -25,11 +25,11 @@ fn check(case: &mut Case) -> BTreeMap<String, Check> {
             ..Opens::default()
         },
     };
-    BTreeMap::from([("t".to_owned(), check)])
+    BTreeMap::from([("t.unit".to_owned(), check)])
 }
 
 /// A run in which the check ends as `checked` says, and what the graph holds of its work then.
-fn ran(
+pub(super) fn ran(
     case: &Case,
     (id, checks): (&str, &BTreeMap<String, Check>),
     checked: Checked,
@@ -39,16 +39,20 @@ fn ran(
     let mut run = c.run(&c.home, &dir, &languages).with_checks(checks.clone());
     run.part_of(id);
     let _ = run.decide_all(&c.asked(&c.names[..1]));
-    let work: Option<Print> = run.pending.get("t").map(|pending| {
-        let work = run.graph_work("t", &pending.choice);
+    let work: Option<Print> = run.pending.get("t.unit").map(|pending| {
+        let work = run.graph_work("t.unit", &pending.choice);
         work.print()
     });
-    run.mark("t", Mark::Start);
+    run.mark("t.unit", Mark::Start);
     if checked.status == TargetStatus::Failed {
-        run.mark_red("t", None);
+        run.mark_red("t.unit", None);
     }
-    let ran = BTreeMap::from([("t".to_owned(), checked)]);
-    let note = run.finish_checks(ran, Ok(())).notes.remove("t").unwrap();
+    let ran = BTreeMap::from([("t.unit".to_owned(), checked)]);
+    let note = run
+        .finish_checks(ran, Ok(()))
+        .notes
+        .remove("t.unit")
+        .unwrap();
     let known = work.and_then(|work| {
         let mut found = Held::of(case).unwrap().graph.find(&[work]).unwrap();
         found.remove(0)
@@ -56,7 +60,7 @@ fn ran(
     (note, known)
 }
 
-fn covered(files: &[&str]) -> Option<Coverage> {
+pub(super) fn covered(files: &[&str]) -> Option<Coverage> {
     Some(Coverage {
         covered: files.iter().map(|file| (*file).to_owned()).collect(),
         read: BTreeSet::new(),
@@ -85,7 +89,7 @@ fn a_check_that_found_something_leaves_a_red_with_the_files_that_it_covered() {
     assert!(found.complete);
     let mut held = Held::of(&case).unwrap();
     let reads = held.texts(last.reads);
-    for (role, end) in [(1, "fastgate.toml"), (2, "bin/cargo"), (6, "files")] {
+    for (role, end) in [(2, "bin/cargo"), (6, "files")] {
         let is = |(own, text): &(u8, String)| *own == role && text.ends_with(end);
         assert!(reads.iter().any(is), "{end} as {role}: {reads:?}");
     }

@@ -5,6 +5,7 @@ use super::{DEEPEST, Line, Origin, Reader, argv, base, expand, python, script, s
 
 use super::Checkout;
 use fastgate_base::path::canonical;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 mod package;
 use std::path::{Component, Path, PathBuf};
@@ -106,10 +107,8 @@ impl Reader<'_> {
         // Only a script that a command starts with was there before it: a later part of its line may
         // run what an earlier one wrote. The program itself counts with the tools.
         if (line.origin, line.depth, line.inline) == (Origin::Call, 0, 0) {
-            let found = scripts[1..]
-                .iter()
-                .flat_map(|word| self.unlisted(line, word));
-            let found: Vec<_> = found.map(|path| (line.entry, path)).collect();
+            let found = scripts[1..].iter();
+            let found: Vec<_> = found.flat_map(|word| self.unlisted(line, word)).collect();
             self.found.unlisted.extend(found);
         }
         let modules = python::started(&line.words).filter(|_| line.origin == Origin::Call);
@@ -146,7 +145,8 @@ impl Reader<'_> {
     fn unlisted(&self, line: &Line, word: &str) -> Option<PathBuf> {
         let path = joined(self.files, line.folders.first()?, word)?;
         let here = || self.files.root().join(&path).is_file();
-        (!self.lists(&path) && !fastgate_base::forbidden(&path) && here()).then_some(path)
+        (!self.lists(&path) && !fastgate_base::forbidden(&path) && here())
+            .then(|| path.into_owned())
     }
 
     fn script_in(&mut self, folder: &Path, word: &str, line: &Line) {
@@ -182,10 +182,10 @@ impl Reader<'_> {
             for word in words {
                 let word = word.rsplit('=').next().unwrap_or(word);
                 if let Some(path) = joined(self.files, own, word)
-                    && !folders.contains(&path)
+                    && !folders.iter().any(|known| known == path.as_ref())
                     && self.files.holds_folder(&path)
                 {
-                    folders.push(path);
+                    folders.push(path.into_owned());
                 }
             }
         }
@@ -356,17 +356,48 @@ fn includes_a_variable(text: &str) -> bool {
         .any(|line| takes(line) && line.contains('$'))
 }
 
+/// Whether `word` is already a normalized relative path with no `.`, `..`, `:`, `\\`, `//`, or edge `/`.
+fn is_plain_relative(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('/')
+        && !word.ends_with('/')
+        && !word.contains(':')
+        && !word.contains('\\')
+        && !word.contains("//")
+        && word != "."
+        && word != ".."
+        && !word.starts_with("./")
+        && !word.starts_with("../")
+        && !word.contains("/./")
+        && !word.contains("/../")
+        && !word.ends_with("/.")
+        && !word.ends_with("/..")
+}
+
 /// `word` as a path from `folder`, or from the checkout's top for the whole path of something in it,
 /// without `.` and `..`. `None` when it leaves the checkout.
-pub(super) fn joined(files: &dyn Checkout, folder: &Path, word: &str) -> Option<PathBuf> {
-    let word = Path::new(word);
+pub(super) fn joined<'a>(
+    files: &dyn Checkout,
+    folder: &Path,
+    word: &'a str,
+) -> Option<Cow<'a, Path>> {
+    if word.is_empty() {
+        return None;
+    }
+    if folder.as_os_str().is_empty() && is_plain_relative(word) {
+        return Some(Cow::Borrowed(Path::new(word)));
+    }
+    let word_path = Path::new(word);
     let of_top = |path: &Path| Some(path.strip_prefix(files.root()).ok()?.to_owned());
-    let (mut out, own) = if word.is_absolute() {
+    let (mut out, own_buf);
+    let own: &Path = if word_path.is_absolute() {
         // A whole path may lead to the checkout through a link.
-        let own = of_top(word).or_else(|| of_top(&canonical(word).ok()?))?;
-        (PathBuf::new(), own)
+        own_buf = of_top(word_path).or_else(|| of_top(&canonical(word_path).ok()?))?;
+        out = PathBuf::new();
+        &own_buf
     } else {
-        (folder.to_owned(), word.to_owned())
+        out = folder.to_owned();
+        word_path
     };
     for part in own.components() {
         match part {
@@ -376,5 +407,5 @@ pub(super) fn joined(files: &dyn Checkout, folder: &Path, word: &str) -> Option<
             _ => return None,
         }
     }
-    (out != folder).then_some(out)
+    (out != folder).then_some(Cow::Owned(out))
 }

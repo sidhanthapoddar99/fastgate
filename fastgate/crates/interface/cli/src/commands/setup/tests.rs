@@ -44,7 +44,7 @@ fn at(form: &Form, key: &str) -> usize {
 
 #[test]
 fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme() {
-    let defaults = fastgate_workspace::config::global::GlobalFile::default();
+    let defaults = fastgate_workspace::config::form::keys::home::Home::default();
     let defs = defs(&EVERYTHING);
     let keys: Vec<&str> = defs.iter().map(|d| d.spot.name()).collect();
     assert_eq!(
@@ -76,7 +76,7 @@ fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme()
     assert_eq!(
         recommended("show-insights"),
         Some(Setting::Flag(
-            defaults.general.show_insights.is_none_or(|s| s.value)
+            defaults.show_insights.is_none_or(|s| s.value)
         ))
     );
     let kept = &defaults.retention;
@@ -420,7 +420,7 @@ fn the_recommended_options_of_several_settings_are_the_keys_to_take_out() {
 
 /// A home of an older fastgate has settings that a new file beside them would switch off.
 #[test]
-fn over_an_old_settings_file_setup_writes_nothing_and_names_the_migration() {
+fn over_an_old_settings_file_setup_writes_nothing_and_names_the_version_that_converts_it() {
     let dir = tempfile::tempdir().expect("temp");
     let located = located(dir.path());
     std::fs::create_dir_all(&located.path).expect("home");
@@ -430,8 +430,7 @@ fn over_an_old_settings_file_setup_writes_nothing_and_names_the_migration() {
         panic!("setup went on beside an old file");
     };
     assert_eq!(why[0].code.id, "FG2060");
-    let next = why[0].next_command();
-    assert_eq!(next, Some("fastgate config migrate --global"));
+    assert!(why[0].cause.contains("0.9.0"), "{}", why[0].cause);
     assert!(!located.path.join("fastgate.yaml").exists());
 }
 

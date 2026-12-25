@@ -436,16 +436,15 @@ pub(crate) fn filter_of<'f>(
     taken.then_some(own)
 }
 
-/// What each of `jobs` claims, when `copies` cases of one target can hold services of their own.
+/// What each of `jobs` claims.
 pub fn requests(
     loaded: &Loaded,
     jobs: impl Iterator<Item = JobId>,
     filter: Option<&Filter>,
-    copies: u32,
 ) -> Vec<(JobId, Claim)> {
     let jobs: Vec<_> = jobs.filter(|id| selected(loaded, id, filter)).collect();
     let claim = |id: &JobId| {
-        let mut claim = claim(loaded, id, copies)?;
+        let mut claim = claim(loaded, id)?;
         claim.after = earlier(loaded, id, &jobs);
         Some((id.clone(), claim))
     };
@@ -467,38 +466,26 @@ fn earlier(loaded: &Loaded, id: &JobId, jobs: &[JobId]) -> BTreeSet<JobId> {
     all
 }
 
-fn claim(loaded: &Loaded, id: &JobId, copies: u32) -> Option<Claim> {
-    let run = &loaded.config.runs[id.run_name()];
-    let names = &run.resources;
+fn claim(loaded: &Loaded, id: &JobId) -> Option<Claim> {
+    let names = &loaded.config.runs[id.run_name()].resources;
     if names.is_empty() {
         return None;
     }
-    // The places on a kept service are claimed before anyone knows `copies`.
-    let cases = |copies| (run.kind.case_resources()).then(|| loaded.case_limit(run, copies));
-    let (places, copies) = (cases(u32::MAX), cases(copies));
     let mut claim = Claim::default();
     for name in names {
         let spec = &loaded.project.resource[name].value;
-        let bytes = loaded.resource_memory(name);
         if spec.service.is_some() {
             claim.of_service(loaded, name);
             continue;
         }
+        let bytes = loaded.resource_memory(name);
         if spec.release.is_some() {
             claim.warm.insert(name.clone(), bytes);
         }
         if spec.share == Share::Run {
             claim.shared.insert(name.clone(), bytes);
         } else if spec.release.is_none() {
-            // The queue reserves a ranged pool apart from the fixed services.
-            let count = copies.or_else(|| spec.fixed_copies()).unwrap_or(0);
-            claim.private = bytes
-                .saturating_mul(count.into())
-                .saturating_add(claim.private);
-        } else if let Some(max) = &spec.max_copies
-            && let Some(count) = places.or_else(|| spec.fixed_copies())
-        {
-            claim.limited.insert(name.clone(), (count, max.value.get()));
+            claim.private = claim.private.saturating_add(bytes);
         }
     }
     Some(claim)

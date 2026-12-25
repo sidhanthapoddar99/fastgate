@@ -1,21 +1,23 @@
-//! A `tsc` target runs as `bun check` when Bun 1.5 or later is found for the project, and stays on
+//! A type check with tsc runs as `bun check` when Bun 1.5 or later is found for the project, and stays on
 //! tsc with a line that says why when it is not, or when the setup is one Bun cannot prove.
 
-use super::Project;
-use super::bun::BUN;
-use crate::common::guard_off;
+use super::bun::{BUN, UNIT, WEB, configure};
+use super::{Project, TSC};
+use crate::common::{guard_off, write_script};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-/// The project with a fake Bun first on `PATH`, and its `tsc` target left to the default checker.
-/// The fake prints `.git/bin/version` as its version, 1.5.0 when that is absent.
+/// A project that keeps tsc.
+const KEEPS_TSC: &str = "tools: { typecheck: { name: tsc, version: 7.0.2, run: [sh, ./tsc] } }\n";
+
+/// The project with a fake Bun first on `PATH`, and no word on its type checker, which is the
+/// TypeScript in the packages of `web/`. The fake prints `.git/bin/version` as its version, 1.5.0
+/// when that is absent.
 fn project() -> Project {
     let mut project = Project::new();
-    let config =
-        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
-    let config = config.replace("checker = 'tsc'", "checker = 'bun-check'");
-    project.write("fastgate.toml", &config);
+    configure(&project, "");
+    install(&project, "web");
     crate::common::commit(project.root(), "the default checker");
     // Only a change gives a unit work.
     project.write("web/a.ts", "export const a = 2\n");
@@ -35,6 +37,20 @@ fn project() -> Project {
     project
 }
 
+/// TypeScript as a package of the project in `folder`, with the fake tsc as its program.
+fn install(project: &Project, folder: &str) {
+    let manifest = "{ \"devDependencies\": { \"typescript\": \"7.0.2\" } }\n";
+    project.write(&format!("{folder}/package.json"), manifest);
+    let packages = project.root().join(folder).join("node_modules");
+    let package = "{ \"name\": \"typescript\", \"version\": \"7.0.2\" }\n";
+    project.write(
+        &format!("{folder}/node_modules/typescript/package.json"),
+        package,
+    );
+    fs::create_dir_all(packages.join(".bin")).expect("the programs");
+    write_script(&packages.join(".bin/tsc"), &format!("#!/bin/sh\n{TSC}"));
+}
+
 fn bun_calls(project: &Project) -> usize {
     let calls = fs::read_to_string(project.root().join(".git/bun.calls")).unwrap_or_default();
     calls.lines().count()
@@ -43,7 +59,11 @@ fn bun_calls(project: &Project) -> usize {
 /// The lines of the FG9018 notes the command gave.
 fn notes(doc: &Value) -> String {
     let text = doc.to_string();
-    assert_eq!(text.contains("FG9018"), text.contains("`ts`"), "{doc:#}");
+    assert_eq!(
+        text.contains("FG9018"),
+        text.contains("`web.typecheck`"),
+        "{doc:#}"
+    );
     text
 }
 
@@ -53,15 +73,13 @@ fn the_project_can_keep_tsc() {
         return;
     }
     let project = project();
-    let config =
-        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
-    project.write("fastgate.toml", &config.replace("'bun-check'", "'tsc'"));
-    let (doc, exit) = project.check("ts");
+    configure(&project, KEEPS_TSC);
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(bun_calls(&project), 0, "{doc:#}");
     assert!(!notes(&doc).contains("FG9018"), "{doc:#}");
     // The report still names the tsc it runs, as configured, since nothing verified it.
-    let checker = doc["checkers"]["ts"].as_str().unwrap_or_default();
+    let checker = doc["checkers"][UNIT].as_str().unwrap_or_default();
     assert!(
         checker.starts_with("tsc 7.0.2")
             && checker.contains("configured")
@@ -83,7 +101,7 @@ fn a_bun_in_a_private_folder_is_not_started_and_the_note_names_the_folder() {
     let dirs = std::iter::once(private).chain(std::env::split_paths(&path));
     let path = std::env::join_paths(dirs).expect("a PATH");
     project.env = vec![("PATH", path.into())];
-    let (doc, exit) = project.check("ts");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(bun_calls(&project), 0, "{doc:#}");
     let notes = notes(&doc);
@@ -94,7 +112,7 @@ fn a_bun_in_a_private_folder_is_not_started_and_the_note_names_the_folder() {
 }
 
 #[test]
-fn a_tsc_target_stays_on_tsc_and_says_why() {
+fn a_check_stays_on_tsc_and_says_why() {
     if guard_off() {
         return;
     }
@@ -122,7 +140,7 @@ fn a_tsc_target_stays_on_tsc_and_says_why() {
     for (file, text, why, case) in cases {
         let project = project();
         project.write(file, text);
-        let (doc, exit) = project.check("ts");
+        let (doc, exit) = project.check(UNIT);
         assert_eq!(exit, 0, "{case}: {doc:#}");
         assert_eq!(bun_calls(&project), 0, "{case}: {doc:#}");
         let notes = notes(&doc);
@@ -147,7 +165,7 @@ fn a_bun_check_warns_where_its_parity_with_tsc_is_weakest() {
         "web/node_modules/typescript/package.json",
         "{ \"version\": \"7.1.0\" }\n",
     );
-    let (doc, exit) = project.check("ts");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(bun_calls(&project), 1, "{doc:#}");
     let notes = notes(&doc);
@@ -167,14 +185,14 @@ fn a_transform_plugin_stops_the_check() {
     let plugins =
         "{ \"compilerOptions\": { \"plugins\": [{ \"transform\": \"typia/lib/transform\" }] } }\n";
     project.write("web/tsconfig.json", plugins);
-    let (doc, exit) = project.check("ts");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 3, "{doc:#}");
     assert_eq!(bun_calls(&project), 0, "{doc:#}");
     assert!(doc.to_string().contains("transform plugin"), "{doc:#}");
 }
 
 #[test]
-fn a_gate_checks_a_tsc_target_with_bun_and_no_state() {
+fn a_gate_checks_with_bun_and_no_state() {
     if guard_off() {
         return;
     }
@@ -186,18 +204,13 @@ fn a_gate_checks_a_tsc_target_with_bun_and_no_state() {
     assert_eq!(calls, "cold\n", "{text}");
 }
 
-/// Adds a `tsc` target `name` over the folder `name`, with `tsconfig` as its config.
-fn add_unit(project: &Project, name: &str, tsconfig: &str) {
-    let config =
-        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
-    let unit = format!(
-        "\n[target.{name}]\nboundary = 'fixture'\nrung = 'typecheck'\nlauncher = ['sh']\n\
-         runner = 'tsc'\nroot = '{name}'\nexecutable = './tsc'\nversion = '7.0.2'\n\
-         project-file = 'tsconfig.json'\nreads = ['{name}/**']\n"
-    );
-    project.write("fastgate.toml", &format!("{config}{unit}"));
-    let tsc = fs::read_to_string(project.root().join("web/tsc")).expect("the fake tsc");
-    project.write(&format!("{name}/tsc"), &tsc);
+/// Adds the boundary `name` over the TypeScript project in the folder `name`, with `tsconfig` as its
+/// config.
+fn add_boundary(project: &Project, name: &str, tsconfig: &str) {
+    let boundary =
+        format!("language: typescript\npaths: [{name}/**]\nformat: false\ntest: false\n");
+    project.write(&format!(".fastgate/boundaries/{name}.yaml"), &boundary);
+    install(project, name);
     project.write(&format!("{name}/tsconfig.json"), tsconfig);
     project.write(&format!("{name}/a.ts"), "export {}\n");
 }
@@ -211,41 +224,36 @@ fn an_unrelated_units_transform_plugin_stops_nothing() {
         return;
     }
     let project = project();
-    add_unit(&project, "other", TRANSFORM);
-    let (doc, exit) = project.check("ts");
+    add_boundary(&project, "other", TRANSFORM);
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(bun_calls(&project), 1, "{doc:#}");
-    let (doc, exit) = project.check("other");
+    let (doc, exit) = project.check("other.typecheck");
     assert_eq!(exit, 3, "the unit itself still stops: {doc:#}");
 }
 
-/// How often Bun was asked its version while `fastgate typecheck` checked the project, with
-/// `twin` as a second unit over the same folder or not.
+/// How often Bun was asked its version while `fastgate typecheck` checked the project, with a second
+/// check over the same folder or not.
 fn versions_asked(twin: bool) -> usize {
     let project = project();
     if twin {
-        let config =
-            crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
-        let unit = config
-            .split("[target.ts]")
-            .nth(1)
-            .and_then(|rest| rest.split("\n[").next())
-            .expect("the ts target");
-        project.write(
-            "fastgate.toml",
-            &format!("{config}\n[target.ts-again]{unit}\n"),
-        );
+        let both = "typecheck: { project: [web/tsconfig.json, web/tsconfig.node.json] }\n";
+        project.write(".fastgate/boundaries/web.yaml", &format!("{WEB}{both}"));
+        let config = fs::read(project.root().join("web/tsconfig.json")).unwrap();
+        fs::write(project.root().join("web/tsconfig.node.json"), config).unwrap();
     }
     let out = project.run(&["typecheck", "--json"]);
     let (doc, exit) = crate::common::document(&out);
     assert_eq!(exit, 0, "{doc:#}");
-    assert_eq!(bun_calls(&project), 1, "one check answers both: {doc:#}");
+    let units = doc["units"].as_array().expect("units").len();
+    assert_eq!(units, 1 + usize::from(twin), "{doc:#}");
+    assert_eq!(bun_calls(&project), units, "{doc:#}");
     let asked = fs::read_to_string(project.root().join(".git/bun.versions")).unwrap_or_default();
     asked.lines().count()
 }
 
 #[test]
-fn bun_is_asked_its_version_once_for_the_units_of_a_folder() {
+fn bun_is_asked_its_version_once_for_the_checks_of_a_folder() {
     if guard_off() {
         return;
     }
@@ -258,11 +266,9 @@ fn keeping_tsc_still_stops_on_a_transform_plugin_its_tsc_cannot_run() {
         return;
     }
     let project = project();
-    let config =
-        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
-    project.write("fastgate.toml", &config.replace("'bun-check'", "'tsc'"));
+    configure(&project, KEEPS_TSC);
     project.write("web/tsconfig.json", TRANSFORM);
-    let (doc, exit) = project.check("ts");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 3, "{doc:#}");
     assert!(doc.to_string().contains("transform plugin"), "{doc:#}");
 }
@@ -290,19 +296,15 @@ fn typescript_package(project: &Project, dir: &str, patched: bool) {
 }
 
 #[test]
-fn a_relative_path_entry_finds_the_tsc_of_the_units_folder() {
+fn a_relative_path_entry_finds_the_tsc_of_the_checks_folder() {
     if guard_off() {
         return;
     }
     let mut project = project();
-    let config =
-        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
-    let unit = "\n[target.plain]\nboundary = 'fixture'\nrung = 'typecheck'\nrunner = 'tsc'\nroot = 'web'\n\
-                version = '7.0.2'\nproject-file = 'tsconfig.json'\nreads = ['web/**']\n";
-    project.write(
-        "fastgate.toml",
-        &format!("{}{unit}", config.replace("'bun-check'", "'tsc'")),
-    );
+    // Without a path before it, the tool's own name is looked up on `PATH`.
+    let by_name = "tools: { typecheck: { name: tsc, version: 7.0.2, run: [tsc] } }\n";
+    configure(&project, by_name);
+    let _ = fs::remove_dir_all(project.root().join("web/node_modules"));
     project.write("web/tsconfig.json", TRANSFORM);
     typescript_package(&project, ".", true);
     typescript_package(&project, "web", false);
@@ -319,7 +321,7 @@ fn a_relative_path_entry_finds_the_tsc_of_the_units_folder() {
     project
         .env
         .push(("PATH", std::env::join_paths(dirs).expect("a PATH").into()));
-    let (doc, exit) = project.check("plain");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(
         exit, 3,
         "the patched tsc at the root is not the one web runs: {doc:#}"
@@ -327,20 +329,20 @@ fn a_relative_path_entry_finds_the_tsc_of_the_units_folder() {
     assert!(doc.to_string().contains("transform plugin"), "{doc:#}");
 }
 
-/// A `tsc` target runs as `bun check` when Bun 1.5 is found, without a note.
+/// A type check with tsc runs as `bun check` when Bun 1.5 is found, without a note.
 #[test]
 fn the_report_and_why_name_the_bun_and_where_it_came_from() {
     if guard_off() {
         return;
     }
     let project = project();
-    let (doc, exit) = project.check("ts");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(bun_calls(&project), 1, "{doc:#}");
     let noted = notes(&doc).contains("FG9018");
     assert!(!noted, "no note for a plain setup: {doc:#}");
     assert!(doc.to_string().contains("bun-check"), "{doc:#}");
-    let checker = doc["checkers"]["ts"]
+    let checker = doc["checkers"][UNIT]
         .as_str()
         .unwrap_or_default()
         .to_owned();
@@ -348,7 +350,7 @@ fn the_report_and_why_name_the_bun_and_where_it_came_from() {
         checker.contains("bun check 1.5.0") && checker.contains("PATH"),
         "{doc:#}"
     );
-    let out = project.run(&["why", "ts"]);
+    let out = project.run(&["why", UNIT]);
     let text = crate::common::stdout(&out);
     assert!(
         text.contains("bun check 1.5.0") && text.contains("PATH"),
@@ -356,7 +358,7 @@ fn the_report_and_why_name_the_bun_and_where_it_came_from() {
         crate::common::stderr(&out),
         out.status.code()
     );
-    let out = project.run(&["why", "ts", "--json"]);
+    let out = project.run(&["why", UNIT, "--json"]);
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON document");
     crate::common::conforms(&project.sample, &["why"], &doc);
     assert!(
@@ -371,8 +373,8 @@ fn the_report_and_why_name_the_bun_and_where_it_came_from() {
         "{doc:#}"
     );
     project.write("web/.bun-version", "1.5.0\n");
-    let (doc, _) = project.check("ts");
-    let checker = doc["checkers"]["ts"]
+    let (doc, _) = project.check(UNIT);
+    let checker = doc["checkers"][UNIT]
         .as_str()
         .unwrap_or_default()
         .to_owned();

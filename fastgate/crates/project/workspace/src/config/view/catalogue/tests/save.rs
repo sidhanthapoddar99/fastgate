@@ -231,7 +231,7 @@ fn a_home_that_has_only_the_old_file_gets_no_new_one() {
     let old = fastgate_base::config_files::OLD_MAIN;
     let place = Place::new().at_home(old, "[reserve]\ncpu = \"50%\"\n");
     let refused = place.save(Layer::Global, "reserve.memory", text("8GiB"));
-    let why = refused.expect_err("it waits for the migration");
-    assert!(why.contains("fastgate config migrate --global"), "{why}");
+    let why = refused.expect_err("the old settings wait");
+    assert!(why.contains("0.9.0"), "{why}");
     assert!(!place.home.join(HOME).exists());
 }

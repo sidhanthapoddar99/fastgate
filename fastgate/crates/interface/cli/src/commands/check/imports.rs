@@ -50,11 +50,32 @@ pub(super) fn warnings(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
     let Ok(owners) = Owners::new(&loaded.project) else {
         return Vec::new();
     };
-    let routes = Routes::new(&loaded.compiled);
-    let known = (tracked, &owners, &routes);
-    let groups = groups(loaded).into_iter();
-    let found = groups.flat_map(|(language, groups)| of(loaded, language, &groups, known));
-    found.collect()
+    let by_lang: Vec<_> = groups(loaded).into_iter().collect();
+    if by_lang.len() <= 1 {
+        let routes = Routes::new(&loaded.compiled);
+        return by_lang
+            .into_iter()
+            .flat_map(|(language, groups)| {
+                of(loaded, language, &groups, (tracked, &owners, &routes))
+            })
+            .collect();
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = by_lang
+            .iter()
+            .map(|(language, groups)| {
+                let owners = &owners;
+                scope.spawn(move || {
+                    let routes = Routes::new(&loaded.compiled);
+                    of(loaded, *language, groups, (tracked, owners, &routes))
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 fn groups(loaded: &Loaded) -> Groups<'_> {
@@ -99,13 +120,15 @@ fn of(
         Language::Web => js::scan(&sources, false),
     };
     let mut told = Vec::new();
-    for (boundary, names) in groups {
-        let Some(tests) = tests.get(*boundary) else {
+    for (&boundary, names) in groups {
+        let Some(tests) = tests.get(boundary) else {
             continue;
         };
         // Code imports data and styles too, so this asks for each file, not only for code.
-        let runs = names.iter().flat_map(|name| loaded.config.run_as(name));
-        let runs = runs.collect();
+        let runs: BTreeSet<_> = names
+            .iter()
+            .flat_map(|name| loaded.config.run_as(name))
+            .collect();
         let counts = |path: &str| routes.lead(path, &runs).is_ok_and(|leads| leads);
         let skips = |path: &str| loaded.project.fastignore.skips(Path::new(path), false);
         let mut left = reach.outward(tests, counts);

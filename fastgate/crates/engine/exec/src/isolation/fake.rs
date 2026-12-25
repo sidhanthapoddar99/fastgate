@@ -6,6 +6,7 @@
 mod keeper;
 pub mod log;
 pub mod profile;
+mod refuse;
 pub mod reported;
 pub mod scan;
 pub mod state;

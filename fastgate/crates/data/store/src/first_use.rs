@@ -5,7 +5,7 @@
 //! stamp with its own.
 
 use crate::layout::{Area, VERSION_FILE};
-use fastgate_base::config_files::OLD_MAIN;
+use fastgate_base::config_files::{OLD_ASIDE, OLD_MAIN};
 use fastgate_base::fs::atomic::TEMP_PREFIX;
 use fastgate_base::fs::io_fault;
 use fastgate_diag::{Diagnostic, Location, Result, codes::home as code};
@@ -42,6 +42,7 @@ pub fn scan(root: &Path) -> Result<Scan> {
         let name = entry.file_name().to_string_lossy().into_owned();
         let may_hold = name == Area::Config.name()
             || name == OLD_MAIN
+            || name == OLD_ASIDE
             || name == Area::Tui.name()
             || name == VERSION_FILE
             || name.starts_with(TEMP_PREFIX);
@@ -85,13 +86,16 @@ pub fn unknown_state(root: &Path, found: &Scan) -> Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::config_files::MAIN;
 
     #[test]
     fn a_new_home_holds_only_regular_files_by_the_allowed_names() {
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path();
         assert!(scan(root).expect("scan").is_clean());
-        std::fs::write(root.join("fastgate.toml"), "").expect("write");
+        std::fs::write(root.join(MAIN), "").expect("write");
+        std::fs::write(root.join(OLD_MAIN), "").expect("write");
+        std::fs::write(root.join(OLD_ASIDE), "").expect("write");
         std::fs::write(root.join(format!("{TEMP_PREFIX}1-x")), "").expect("write");
         assert!(scan(root).expect("scan").is_clean());
         std::fs::create_dir(root.join(format!("{TEMP_PREFIX}2-y"))).expect("mkdir");
@@ -122,9 +126,9 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_named_config_toml_is_state_not_a_config() {
+    fn a_folder_with_the_name_of_the_settings_is_state_and_no_config() {
         let dir = tempfile::tempdir().expect("temp");
-        std::fs::create_dir(dir.path().join("fastgate.toml")).expect("mkdir");
+        std::fs::create_dir(dir.path().join(MAIN)).expect("mkdir");
         let d = allowed(dir.path()).expect_err("unknown state");
         assert_eq!(d.code.id, code::UNKNOWN_STATE.id);
     }

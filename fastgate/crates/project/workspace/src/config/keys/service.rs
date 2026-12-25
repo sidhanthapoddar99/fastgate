@@ -61,6 +61,9 @@ pub struct ServiceDef {
     /// The time of all its commands of one phase, in milliseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit_ms: Option<u64>,
+    /// How many words `checks.wrap` prepended to every command of this service.
+    #[serde(skip)]
+    pub wrap_len: usize,
 }
 
 /// The name of the full path of the checkout in `{project}`. It never counts for a pass.

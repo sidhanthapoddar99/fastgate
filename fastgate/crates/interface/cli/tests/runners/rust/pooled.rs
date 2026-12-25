@@ -2,15 +2,14 @@
 //! its own process group, with only its own CPU counted, and a supervisor's failure reads as a
 //! supervisor started for that case alone would give it.
 
-use super::{TARGET, assert_tool, burning, project, run, run_with};
+use super::{LIB, assert_tool, burning, project, run, run_with, unit};
 use crate::common::Sample;
 use serde_json::Value;
 use std::fs;
 
-/// Runs every case of the target on one worker, so the cases share one supervisor.
+/// Runs every case of the check on one worker, so the cases share one supervisor.
 fn one_worker(sample: &Sample) {
-    let config = sample.dir.path().join("fastgate.toml");
-    crate::common::write_project(&config, format!("{TARGET}parallel = false\n")).unwrap();
+    unit(sample, &format!("{LIB}, parallel: false"));
 }
 
 /// The run's reason, for a run that could not supply a verdict.

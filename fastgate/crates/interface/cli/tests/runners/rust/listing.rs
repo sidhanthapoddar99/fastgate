@@ -1,6 +1,6 @@
 //! Each test binary's case list is asked for in parallel, and judged in the binaries' order.
 
-use super::{project, run_output};
+use super::{project, run_output, unit};
 use crate::common::{self, Sample, commit, write_script};
 use serde_json::Value;
 use std::fs;
@@ -23,12 +23,10 @@ fn four_binaries(wrapper: &str) -> Sample {
         &script,
         &wrapper.replace("TRACE", &trace.display().to_string()),
     );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.rust]\nrunner = 'rust'\nlib = true\ntests = true\nbudget = '30s'\n\
-         parallel = true\nwrap = ['./list-wrapper']\n",
-    )
-    .unwrap();
+    unit(
+        &sample,
+        "programs: [lib, tests], case-limit: 30s, parallel: true, wrap: ['./list-wrapper']",
+    );
     commit(root, "four test binaries");
     sample
 }
@@ -72,7 +70,7 @@ exec "$@"
         .collect();
     assert_eq!(
         messages,
-        ["target `rust`: fork-fixture::a_list did not finish listing its tests"],
+        ["target `rust.unit`: fork-fixture::a_list did not finish listing its tests"],
         "{result}"
     );
     let log = result["targets"][0]["log"].as_str().expect("target log");

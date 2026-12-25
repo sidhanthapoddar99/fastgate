@@ -1,7 +1,0 @@
-# Ruff b117d96a98. Each crate uses its Cargo dependencies. The unit and integration
-# targets share a boundary. ty_test and ty_python_semantic use each other during tests.
-# The custom harnesses run as complete Cargo commands. Markdown fixtures are test inputs.
-include = ["crates/**/resources/**/*.md", "crates/**/tests/**/*.md"]
-
-[test]
-budget = "2m"

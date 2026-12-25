@@ -32,8 +32,8 @@ pub struct Lease {
     raising: std::sync::Mutex<crate::scope::Raising>,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
-    /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
-    /// a lease of no threads and no memory, released with the run.
+    /// Slots this process claimed under an enclosing run that did not hold them. Each is a lease of no
+    /// threads and no memory, released with the run.
     claim_files: Vec<LeaseFile>,
     /// Claims of this registration already charged to the enclosing run.
     covered_claims: Vec<model::Ask>,
@@ -168,11 +168,6 @@ impl Lease {
             .prefix(&format!("{}+", self.run()))
             .suffix(crate::store::HANDED)
             .tempfile_in(std::path::absolute(self.store.dir("launch"))?)
-    }
-
-    /// Keep this lease's exact retirement proof for a dependent resource owner.
-    pub fn retain_tree(&self) -> fastgate_diag::Result<()> {
-        self.store.retain_tree(&self.registration())
     }
 
     pub fn threads(&self) -> u32 {
@@ -440,7 +435,7 @@ impl Lease {
         let mut slots = std::collections::BTreeMap::<&str, u32>::new();
         for (name, slot) in self.held_asks().flat_map(|a| &a.slots) {
             let count = slots.entry(name).or_default();
-            *count = count.saturating_add(slot.taken(threads));
+            *count = count.saturating_add(slot.count);
         }
         crate::lease_env::bindings(self.run(), threads, self.runner_memory(), slots)
     }
@@ -565,33 +560,6 @@ pub(crate) fn member_of(unit: &Handle) -> fastgate_diag::Result<bool> {
         Membership::Member => Ok(true),
         Membership::NotMember => Ok(false),
         Membership::Unknown(why) => Err(unread(why).into()),
-    }
-}
-
-impl crate::Queue {
-    /// Verify a broker setup process belongs to this registration's owned tree.
-    pub fn owns_current_process(&self, run: &fastgate_base::RunId) -> fastgate_diag::Result<bool> {
-        let Some(lease) = self.enclosing()? else {
-            return Ok(false);
-        };
-        Ok(lease.run() == run)
-    }
-
-    /// Identify a peer inside the caller's verified enclosing scope.
-    pub fn inherited_peer(&self, pid: u32) -> fastgate_diag::Result<Option<fastgate_base::RunId>> {
-        let Some(parent) = self.enclosing()? else {
-            return Ok(None);
-        };
-        let Some(slice) = parent.enclosing_slice()? else {
-            return Ok(None);
-        };
-        let _admission = self.store.admission()?;
-        let launch = self.store.registered_launch(&parent.registration())?;
-        let _pinned = launch.slice_ownership.pin(&slice).map_err(|why| {
-            fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::UNREADABLE_ENTRY, why)
-        })?;
-        let peer = crate::machine::cgroup::process(pid)?;
-        Ok(peer.starts_with(slice).then(|| parent.run().clone()))
     }
 }
 

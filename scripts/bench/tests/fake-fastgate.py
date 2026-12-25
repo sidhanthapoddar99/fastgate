@@ -2,7 +2,7 @@
 """Stands in for the fastgate program in the harness's tests: one target with one case per file in data/.
 
 A case fails when its file holds the word "broken". A pass is kept in FASTGATE_HOME under the file's
-content, as a careful tool does. A file `version` beside the program names the version it says it is.
+content, as a careful tool does.
 The lab's fake.json makes it misbehave:
   "blind": ["data/child"]   reuse the pass of this file whatever it holds now, which is the wrong pass to catch
   "hang": true              start a helper in a unit of its own, as fastgate does, then wait for ever
@@ -20,8 +20,7 @@ import time
 if sys.argv[1:3] == ["config", "show"]:
     sys.exit(0)
 if "--version" in sys.argv:
-    said = Path(__file__).with_name("version")
-    print("fastgate", said.read_text().strip() if said.exists() else "0.0.0-fake")
+    print("fastgate 0.0.0-fake")
     sys.exit(0)
 home = Path(os.environ["FASTGATE_HOME"])
 lab = home.parents[3]

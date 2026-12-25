@@ -151,7 +151,6 @@ fn a_group_that_runs_all_of_a_folder_needs_no_look_at_its_files() {
         let project = Project::new(&files);
         let loaded = project.loaded();
         write(project.root.path(), &[("api/zoo/deep/notes.txt", "")]);
-        let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        assert_eq!(loaded.unchanged(later), !looks, "{group}");
+        assert_eq!(loaded.unchanged(), !looks, "{group}");
     }
 }

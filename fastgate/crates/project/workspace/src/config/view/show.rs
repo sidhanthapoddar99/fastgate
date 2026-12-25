@@ -1,19 +1,14 @@
-//! `config show`: every value in force, with its source and the values it overrides.
+//! `config show`: every value in force, in the words of the files, with its source and the values
+//! it beat.
 
-mod global;
-mod written;
-
-pub use global::global;
-
-use crate::config::keys::global::{PASS_LIMIT, SHARED_SECTIONS};
-use crate::config::load::{LayerKind, Loaded};
+use crate::config::load::Loaded;
 use crate::config::tree::source::Source;
-use crate::config::tree::{Node, Value, join_index, join_key};
-use crate::config::view::files::{hide, is_secret};
+use crate::config::tree::{Node, Value, join_index};
+use crate::config::view::files::{Values, dotted, is_secret, shown};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-/// One leaf of the config.
+/// One value of the config. A list of plain values is one.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Row {
     /// The dotted key, such as `checks.limit` or `api.unit.reads`.
@@ -23,12 +18,8 @@ pub struct Row {
     /// When the value is not set but taken from another key, that key, such as `checks.limit` for
     /// the `api.unit.limit` of a group of tests.
     pub from_key: Option<String>,
-    /// Lower layers that set this key too, highest first. Each lost to `source`.
+    /// Lower places that set this key too, highest first. Each lost to `source`.
     pub overrides: Vec<Shadow>,
-    /// The key is an `env` entry whose name marks a secret, decided from the key's own steps,
-    /// because a quoted name can hold a `.` that the dotted key cannot tell apart.
-    #[serde(skip)]
-    pub secret: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -37,243 +28,101 @@ pub struct Shadow {
     pub source: Source,
 }
 
-/// Every value some layer set, with its source and what it overrides.
+/// Every value that a file, a variable or a flag sets, with its place and the values it beat.
 pub fn set_values(loaded: &Loaded) -> Vec<Row> {
-    if loaded.written().is_some() {
-        return written::set_values(loaded);
-    }
+    let values = Values::from(loaded);
     let mut rows = Vec::new();
-    leaves(&loaded.tree, &mut Vec::new(), &mut |path, node| {
+    values.each(&mut |names, entry, node| {
+        // The entries of a list of tables all count, whichever file they stand in.
+        let beaten = match entry {
+            Some(_) => Vec::new(),
+            None => values.beaten(names, node),
+        };
+        let beaten = beaten.into_iter();
+        let key = dotted(names);
         rows.push(Row {
-            key: dotted(path),
-            value: node.to_json(),
+            key: entry.map_or_else(|| key.clone(), |at| join_index(&key, at)),
+            value: shown(node, names),
             source: node.source.clone(),
             from_key: None,
-            overrides: shadows(loaded, path, &node.source),
-            secret: secret_path(path),
+            overrides: beaten
+                .map(|node| Shadow {
+                    value: shown(node, names),
+                    source: node.source.clone(),
+                })
+                .collect(),
         });
     });
-    reserve_flags(loaded, &mut rows);
-    mask(&mut rows);
     rows
 }
 
-fn reserve_flags(loaded: &Loaded, rows: &mut Vec<Row>) {
-    for layer in &loaded.layers {
-        if layer.kind == LayerKind::Reserve && layer.file.is_none() {
-            leaves(&layer.tree, &mut Vec::new(), &mut |path, node| {
-                rows.push(Row {
-                    key: dotted(path),
-                    value: node.to_json(),
-                    source: node.source.clone(),
-                    from_key: None,
-                    overrides: shadows(loaded, path, &node.source),
-                    secret: false,
-                });
+/// The same, with the normal value of each key that nothing sets and the value that a key takes
+/// from a wider place. A key whose normal value is nothing is left out. The schemas say which those
+/// are, so a build without the `schema` feature has only the values that something sets.
+#[cfg(feature = "schema")]
+pub fn effective(loaded: &Loaded) -> Vec<Row> {
+    use crate::config::view::files::{held::held, unset::unset};
+    let values = Values::from(loaded);
+    let mut rows = set_values(loaded);
+    for (at, shape) in unset(&values) {
+        let (Some(held), _) = held(&values, &at, &shape) else {
+            continue;
+        };
+        let nothing = match &held.value {
+            Json::Array(items) => items.is_empty(),
+            Json::Object(keys) => keys.is_empty(),
+            _ => false,
+        };
+        if !nothing {
+            rows.push(Row {
+                key: at.dotted(),
+                value: held.value,
+                source: held.source,
+                from_key: held.from_key,
+                overrides: Vec::new(),
             });
         }
     }
+    rows.sort_by(|a, b| a.key.cmp(&b.key));
+    rows
 }
 
-/// Hides every secret value in the rows: an `env` entry whose name marks a secret, and any URL's
-/// password, in the value in force and in the values it overrides. The key and its source stay.
-fn mask(rows: &mut [Row]) {
-    for row in rows {
-        let secret_key = row.secret;
-        let values =
-            std::iter::once(&mut row.value).chain(row.overrides.iter_mut().map(|s| &mut s.value));
-        for v in values {
-            if let Json::String(text) = v {
-                hide(text, secret_key);
-            }
-        }
-    }
+/// Every value that something sets, because this build knows no normal values.
+#[cfg(not(feature = "schema"))]
+pub fn effective(loaded: &Loaded) -> Vec<Row> {
+    set_values(loaded)
 }
 
-/// The values a view hides as secrets: each `env` or `build-env` entry whose name marks one, in
-/// every layer and every file, overridden or not. A text that holds the config files whole, such as
-/// an export, masks them.
+/// The values a view hides as secrets: each `env` entry whose name marks one, in every layer and
+/// every file, overridden or not. A text that holds the config files whole, such as an export, masks
+/// them.
 pub fn secret_values(loaded: &Loaded) -> Vec<String> {
     let mut values = Vec::new();
     let layers = loaded.layers.iter().map(|layer| &layer.tree);
-    for tree in layers.chain(loaded.levels()).chain(loaded.written()) {
-        leaves(tree, &mut Vec::new(), &mut |path, node| {
-            if let (true, Json::String(text)) = (secret_path(path), node.to_json()) {
-                values.push(text);
-            }
-        });
+    for tree in layers.chain(loaded.levels()).chain([loaded.written()]) {
+        secrets(tree, "", &mut values);
     }
     values
 }
 
-/// Every key in force, set or not: a key that no layer set shows its built-in default, or the value
-/// that it takes from a wider key. The schemas say which those are, so a build without the
-/// `schema` feature has only the values that something sets.
-pub fn effective(loaded: &Loaded) -> Vec<Row> {
-    if loaded.written().is_some() {
-        #[cfg(feature = "schema")]
-        return written::effective(loaded);
-        #[cfg(not(feature = "schema"))]
-        return written::set_values(loaded);
-    }
-    let mut rows = typed(loaded);
-    rows.extend(derived(loaded));
-    rows.sort_by(|a, b| a.key.cmp(&b.key));
-    reserve_flags(loaded, &mut rows);
-    mask(&mut rows);
-    rows
-}
-
-/// Every key of the typed project, with what set it.
-fn typed(loaded: &Loaded) -> Vec<Row> {
-    let typed = serde_json::to_value(&loaded.project).unwrap_or(Json::Null);
-    let mut rows = Vec::new();
-    json_leaves(&typed, &mut Vec::new(), &mut |path, value| {
-        let set = node_at(&loaded.tree, path);
-        rows.push(Row {
-            key: dotted(path),
-            value: value.clone(),
-            source: set.map_or(Source::Default, |n| n.source.clone()),
-            from_key: set.and_then(|n| {
-                n.original_key
-                    .clone()
-                    .filter(|k| k.starts_with("boundary."))
-            }),
-            overrides: set.map_or_else(Vec::new, |n| shadows(loaded, path, &n.source)),
-            secret: secret_path(path),
-        });
-    });
-    rows
-}
-
-/// The values that hold for a key that nobody set, and that the typed project has not.
-fn derived(loaded: &Loaded) -> Vec<Row> {
-    let mut rows = Vec::new();
-    if loaded.project.rust.test.profile.debug.is_none() {
-        rows.push(Row {
-            key: "rust.test.profile.debug".into(),
-            value: Json::from(0),
-            source: Source::Default,
-            from_key: None,
-            overrides: Vec::new(),
-            secret: false,
-        });
-    }
-    let tier = &loaded.project.general.tier;
-    for (name, target) in &loaded.project.target {
-        if target.value.tier.is_none() {
-            rows.push(Row {
-                key: join_key(&join_key("target", name), "tier"),
-                value: serde_json::to_value(tier.value).unwrap_or(Json::Null),
-                source: tier.source.clone(),
-                from_key: Some("general.tier".into()),
-                overrides: Vec::new(),
-                secret: false,
-            });
-        }
-    }
-    rows
-}
-
-/// The same key in lower layers. Rules, skipped cases and accepted findings are entries, not settings: one layer's rule `[2]` is not
-/// another's, so they have no shadows.
-fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
-    let Some(Step::Key(section)) = path.first() else {
-        return Vec::new();
-    };
-    let accepted = section == "vulnerabilities"
-        && matches!(path.get(1), Some(Step::Key(key)) if key == "accept");
-    if section == "rule" || section == "skip" || accepted {
-        return Vec::new();
-    }
-    let shared = section == "reserve"
-        || SHARED_SECTIONS.contains(&section.as_str())
-        || section == PASS_LIMIT[0];
-    loaded
-        .layers
-        .iter()
-        .rev()
-        .filter(|l| !matches!(l.kind, LayerKind::Global | LayerKind::Reserve) || shared)
-        .filter_map(|l| node_at(&l.tree, path))
-        .filter(|n| &n.source != winner)
-        .map(|n| Shadow {
-            value: n.to_json(),
-            source: n.source.clone(),
-        })
-        .collect()
-}
-
-/// Calls `f` on each leaf: a value that is not a table or a non-empty list. Each element of a
-/// list is its own leaf, because layers and includes can write the elements in different files.
-fn leaves(node: &Node, path: &mut Vec<Step>, f: &mut impl FnMut(&[Step], &Node)) {
+/// Adds each secret below `node`, which stands in the table `parent`.
+fn secrets(node: &Node, parent: &str, values: &mut Vec<String>) {
     match &node.value {
-        Value::Table(t) => {
-            for (k, e) in &t.entries {
-                path.push(Step::Key(k.clone()));
-                leaves(&e.node, path, f);
-                path.pop();
+        Value::Table(table) => {
+            for (name, entry) in &table.entries {
+                if is_secret(parent, name)
+                    && let Json::String(text) = entry.node.to_json()
+                {
+                    values.push(text);
+                }
+                secrets(&entry.node, name, values);
             }
         }
-        Value::Array(items) if !items.is_empty() => {
-            for (i, item) in items.iter().enumerate() {
-                path.push(Step::Index(i));
-                leaves(item, path, f);
-                path.pop();
+        Value::Array(items) => {
+            for item in items {
+                secrets(item, "", values);
             }
         }
-        _ => f(path, node),
+        _ => {}
     }
-}
-
-fn json_leaves(v: &Json, path: &mut Vec<Step>, f: &mut impl FnMut(&[Step], &Json)) {
-    match v {
-        Json::Object(map) => {
-            for (k, val) in map {
-                path.push(Step::Key(k.clone()));
-                json_leaves(val, path, f);
-                path.pop();
-            }
-        }
-        Json::Array(items) if !items.is_empty() => {
-            for (i, item) in items.iter().enumerate() {
-                path.push(Step::Index(i));
-                json_leaves(item, path, f);
-                path.pop();
-            }
-        }
-        Json::Null => {}
-        _ => f(path, v),
-    }
-}
-
-/// One step down a tree: a table key or an array index.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Step {
-    Key(String),
-    Index(usize),
-}
-
-/// Whether `path` is a variable whose name marks a secret.
-fn secret_path(path: &[Step]) -> bool {
-    matches!(path, [.., Step::Key(parent), Step::Key(name)] if is_secret(parent, name))
-}
-
-/// The node at a path in a tree.
-fn node_at<'a>(tree: &'a Node, path: &[Step]) -> Option<&'a Node> {
-    let parts: Vec<String> = path
-        .iter()
-        .map(|s| match s {
-            Step::Key(k) => k.clone(),
-            Step::Index(i) => i.to_string(),
-        })
-        .collect();
-    tree.at(&parts.iter().map(String::as_str).collect::<Vec<_>>())
-}
-
-/// `rule`, `2`, `paths` as `rule[2].paths`.
-fn dotted(path: &[Step]) -> String {
-    path.iter().fold(String::new(), |acc, step| match step {
-        Step::Key(k) => join_key(&acc, k),
-        Step::Index(i) => join_index(&acc, *i),
-    })
 }

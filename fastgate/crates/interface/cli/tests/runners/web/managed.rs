@@ -1,7 +1,7 @@
 //! A version manager starts Bun. A pass names the Bun that its tests ran with, so the key asks it as
 //! the runner starts it, and a Bun that is not installed yet is installed before the key is made.
 
-use super::{Project, TOOL};
+use super::{ALL, Project, TOOL};
 use crate::common::interrupt::interrupt_when;
 use crate::common::{code, commit, write, write_script};
 use serde_json::Value;
@@ -11,7 +11,7 @@ const REPORT: &str = r#"<testsuites tests="1"><testsuite name="a.test.ts" file="
 
 /// A committed project whose `bun` runs `before` first, with its own folder in `$dir`.
 pub(super) fn managed(before: &str) -> Project {
-    let project = Project::new("runner = 'bun'");
+    let project = Project::new("tool: bun");
     write(project.bin.path(), "report", REPORT);
     project.ends(0, "a.test.ts:\n(pass) adds\n");
     let head = "dir=$(dirname \"$0\")\n";
@@ -52,7 +52,7 @@ fi"#;
 fn a_bun_that_is_not_installed_yet_is_installed_once_and_its_first_pass_is_stored() {
     let project = managed(MISSING);
     // These only look.
-    for words in [&["plan", "web"][..], &["why", "web"], &["check"]] {
+    for words in [&["plan", "app.web"][..], &["why", "app.web"], &["check"]] {
         let out = project.sample.kept_command().args(words).output();
         code(&out.expect("fastgate"));
         assert_eq!(installs(project.bin.path()), 0, "{words:?}");
@@ -64,19 +64,20 @@ fn a_bun_that_is_not_installed_yet_is_installed_once_and_its_first_pass_is_store
     assert_eq!(installs(project.bin.path()), 1);
 }
 
-/// The run says once, for both targets, which tool gave no answer and what it said instead.
+/// The groups `web` and `other`, both with these keys.
+fn two_groups(project: &Project, keys: &str) {
+    let groups = ["web", "other"].map(|name| project.group(name, keys));
+    project.config(ALL, &groups.concat());
+    commit(project.sample.dir.path(), "two groups");
+}
+
+/// The run says once, for both checks, which tool gave no answer and what it said instead.
 #[test]
 fn a_bun_that_never_says_its_version_is_named_once() {
     let never = "test \"$*\" != --version || { echo \"${MISE_AUTO_INSTALL:-1}\" >> \"$dir/asked\"; echo 'no such tool' >&2; exit 1; }";
     let project = managed(never);
-    let path = format!("{}:/usr/bin:/bin", project.bin.path().display());
-    let target = |name| format!("[target.{name}]\nenv = {{ PATH = '{path}' }}\nrunner = 'bun'\n");
-    let config = ["web", "other"].map(target).concat();
-    project
-        .sample
-        .write("fastgate.toml", &crate::common::bounded(&config));
-    commit(project.sample.dir.path(), "two targets");
-    for (words, targets) in [(&[][..], 1), (&["other"], 2)] {
+    two_groups(&project, "tool: bun");
+    for (words, targets) in [(&[][..], 1), (&["app.other"], 2)] {
         let _ = std::fs::remove_file(project.bin.path().join("asked"));
         let (doc, exit) = project.run(words);
         assert_eq!(exit, 0, "{doc:#}");
@@ -120,16 +121,9 @@ fn a_tool_that_only_the_wrap_installs_is_installed_once_and_its_first_pass_is_st
     let script = script.replacen("$(dirname \"$0\")", &bin.display().to_string(), 1);
     write_script(&bin.join("away"), &script);
     std::fs::remove_file(bin.join("bun")).expect("not installed");
-    let config = project.sample.dir.path().join("fastgate.toml");
-    let text = crate::common::project_text(&config).expect("a config");
-    let wrap = format!(
-        "runner = 'bun'\nwrap = ['{}']",
-        bin.join("manager").display()
-    );
-    let text = text.replace("runner = 'bun'", &wrap);
-    project
-        .sample
-        .write("fastgate.toml", &crate::common::bounded(&text));
+    let wrap = bin.join("manager");
+    let keys = format!("tool: bun, wrap: ['{}']", wrap.display());
+    project.config(ALL, &project.group("web", &keys));
     commit(project.sample.dir.path(), "a wrap");
     let doc = runs(&project, "fresh");
     assert!(!doc.to_string().contains("FG4026"), "{doc:#}");
@@ -152,7 +146,9 @@ fn a_run_says_what_it_waits_for_and_its_stop_ends_the_start() {
     let log = (project.sample.home.path()).join("fastgate/logs/now/run.log");
     let told = || std::fs::read_to_string(&log).unwrap_or_default();
     let mut command = project.sample.kept_command();
-    command.args(["run", "web", "--json", "--log"]).arg(&log);
+    command
+        .args(["run", "app.web", "--json", "--log"])
+        .arg(&log);
     let began = std::time::Instant::now();
     let out = interrupt_when(&mut command, || told().contains(waits));
     assert_eq!(code(&out), 130, "{}", told());
@@ -168,17 +164,11 @@ const SILENT: &str = r#"if test -e "$dir/silent" && test "$*" = --version; then
   echo >> "$dir/asked"; echo 'waits for a lock' >&2; exec sleep 300
 fi"#;
 
-/// Two targets, each with the line `more`, and a Bun that fell silent after both had passed.
-fn silent(more: &str) -> Project {
+/// Two groups with these keys, and a Bun that fell silent after both had passed.
+fn silent(keys: &str) -> Project {
     let project = managed(SILENT);
-    let path = format!("{}:/usr/bin:/bin", project.bin.path().display());
-    let target =
-        |name| format!("[target.{name}]\nenv = {{ PATH = '{path}' }}\nrunner = 'bun'\n{more}\n");
-    let config = ["web", "other"].map(target).concat();
-    let sample = &project.sample;
-    sample.write("fastgate.toml", &crate::common::bounded(&config));
-    commit(sample.dir.path(), "two targets");
-    let (doc, exit) = project.run(&["other"]);
+    two_groups(&project, keys);
+    let (doc, exit) = project.run(&["app.other"]);
     assert_eq!(exit, 0, "{doc:#}");
     write(project.bin.path(), "silent", "");
     project
@@ -211,11 +201,11 @@ fn waited(project: &Project, names: &[&str]) -> (Value, usize, u64) {
     (doc, asked, ms)
 }
 
-/// The starter of the run, its coordinator and each worker look at the targets.
+/// The starter of the run, its coordinator and each worker look at the checks.
 #[test]
 fn a_bun_that_never_answers_is_waited_for_once_in_a_run() {
-    let project = silent("");
-    for names in [&["web", "other"][..], &["web"]] {
+    let project = silent("tool: bun");
+    for names in [&["app.web", "app.other"][..], &["app.web"]] {
         let (doc, asked, ms) = waited(&project, names);
         assert_eq!(asked, 1, "{names:?}: {doc:#}");
         assert!(ms >= 2000, "{ms}");
@@ -229,7 +219,8 @@ fn a_bun_that_never_answers_under_a_wrap_is_not_installed() {
     // A question of fastgate starts no install.
     let told = "case \"$*\" in *inside*) test \"$MISE_AUTO_INSTALL\" = 0 || echo >> \"$dir/installs\" ;; esac";
     let manager = crate::common::manager::Manager::new(told);
-    let project = silent(&manager.wrap());
-    let (doc, asked, _) = waited(&project, &["web", "other"]);
+    let wrap = manager.dir().join("manager");
+    let project = silent(&format!("tool: bun, wrap: ['{}']", wrap.display()));
+    let (doc, asked, _) = waited(&project, &["app.web", "app.other"]);
     assert_eq!((asked, installs(manager.dir())), (1, 0), "{doc:#}");
 }

@@ -81,6 +81,11 @@ impl IoPool {
         }
     }
 
+    /// Puts `work` on a worker if there is room now, and says whether there was. It never waits.
+    pub fn offer(&self, work: Work) -> io::Result<bool> {
+        Ok(self.workers()?.send.try_send(work).is_ok())
+    }
+
     /// Puts `work` on a worker, which runs it only while `deadline` has not passed, and gives the
     /// channel its answer comes on.
     fn submit<T: Send + 'static>(

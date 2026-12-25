@@ -2,7 +2,7 @@
 //! its script are such files.
 
 use super::super::whole::Project;
-use super::{asked, project};
+use super::{BOTH, asked, project};
 use crate::common::commit;
 
 /// `seed/types` in two files. The first one names the second.
@@ -22,7 +22,7 @@ fn a_gate_of_the_changes_asks_for_what_waits_for_a_changed_input_of_a_recipe() {
         commit(project.root(), "a script behind the script");
         gated(&project, "nothing changed", (0, 0, 0));
         if made_before {
-            let (got, report) = asked(&project, &["run"], &["t", "u"]);
+            let (got, report) = asked(&project, &["run"], &BOTH);
             assert_eq!(got, (1, 0, 0), "{report:#}");
             gated(&project, "nothing changed since", (0, 0, 0));
         }

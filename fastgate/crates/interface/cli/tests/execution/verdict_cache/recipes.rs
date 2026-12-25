@@ -11,18 +11,27 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-const CONFIG: &str = "[gate]\nwithout = ['lint', 'typecheck']\n\
-                      [recipe.types]\nrun = [['sh', 'seed/types']]\nreads = ['seed/input.txt']\n\
-                      writes = ['made/types']\n\
-                      [boundary.fixture]\npaths = ['note', 'data/**']\n\
-                      [target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['sh', 'note']\nrecipes = ['types']\n\
-                      [target.u]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['sh', 'note']\nrecipes = ['types']\n";
+/// Two checks of one script, which both need the recipe `types`.
+const APP: &str = "\
+paths: [note, 'data/**']
+custom:
+  unit: { type: test, run: [sh, note], reads: [], recipes: [types] }
+  more: { type: test, run: [sh, note], reads: [], recipes: [types] }
+";
+const BOTH: [&str; 2] = ["app.unit", "app.more"];
+const TYPES: &str = "\
+run:
+  - [sh, seed/types]
+reads: [seed/input.txt]
+writes: [made/types]
+";
 const MAKES: &str =
     "echo made >> 'GIT/made'\nmkdir -p made\nhead -n 1 seed/input.txt > made/types\n";
 const READS: &str = "echo run >> 'GIT/ran'\ngrep -q good made/types\n";
 
 fn project() -> Project {
-    let project = Project::command(CONFIG);
+    let config = [("boundaries/app.yaml", APP), ("recipes/types.yaml", TYPES)];
+    let project = Project::custom_with(&config);
     project.write(".gitignore", "/target\n/made\n");
     project.write("seed/input.txt", "good\n");
     project.write("seed/types", MAKES);
@@ -51,7 +60,7 @@ fn asked(project: &Project, words: &[&str], names: &[&str]) -> ((usize, usize, i
 
 #[test]
 fn a_block_runs_for_the_tests_that_must_run_and_its_content_decides_the_rest() {
-    for names in [&["t"][..], &["t", "u"]] {
+    for names in [&BOTH[..1], &BOTH] {
         let project = project();
         let all = names.len();
         let run = |words: &[&str]| {

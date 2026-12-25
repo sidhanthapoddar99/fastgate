@@ -1,7 +1,0 @@
-paths = ["crates/ruff_unicode_names2_generator/**"]
-uses = ["workspace"]
-
-[target.ruff_unicode_names2_generator]
-runner = "rust"
-packages = ["ruff_unicode_names2_generator"]
-lib = true

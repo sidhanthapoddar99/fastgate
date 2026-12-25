@@ -52,44 +52,8 @@ fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Rea
         &files,
         allowed,
         [(files.root().join(cwd), argv, &env)],
-        None,
     )
     .map_err(|why| why.0)
-}
-
-#[test]
-fn native_database_before_rename_alone_reaches_the_script_scan() {
-    use fastgate_workspace::config::{Find, LoadOptions, load, migrate::write_test_project};
-    let root = checkout(&[
-        ("setup.sh", "sh helper.sh"),
-        ("helper.sh", "docker compose up"),
-    ]);
-    write_test_project(
-        root.path().join("fastgate.toml"),
-        r#"
-[boundary.suite]
-paths = ["**"]
-[target.db]
-boundary = "suite"
-runner = "rust"
-database = "d"
-[database.d]
-image = "postgres:18"
-schemas = ["seed"]
-inputs = ["m.sql"]
-build-template = ["true"]
-before-rename = { command = ["sh", "setup.sh"] }
-"#,
-    )
-    .unwrap();
-    let loaded = load(&LoadOptions::files_only(Find::Upward(root.path().into()))).unwrap();
-    let commands = super::super::snapshot::hooks(&loaded, &loaded.config.runs["db"]);
-    let [command] = commands.as_slice() else {
-        panic!("expected only the before-rename hook");
-    };
-    let words = command.iter().map(String::as_str).collect::<Vec<_>>();
-    let why = from(root.path(), "", &words).expect_err("undeclared container");
-    assert!(why.contains("`docker` in `helper.sh`"), "{why}");
 }
 
 #[test]
@@ -258,44 +222,130 @@ fn a_mention_of_git_and_what_cannot_be_followed_ask_for_gits_state() {
 }
 
 #[test]
-fn a_command_that_reaches_a_database_session_always_runs() {
+fn facts_and_pass_decisions_agree_with_and_without_reasons() {
     let dir = checkout(&[
-        ("run.sh", "#!/bin/sh\nexec sh tools/each.sh\n"),
-        ("tools/each.sh", "fastgate wrap-db ./unit\n"),
-        ("copy.sh", "fastgate db copy > url\n"),
-        ("socket.sh", "./ask \"$FASTGATE_DB_CONTROL_SOCKET\"\n"),
-        ("hook.sh", "psql \"$FASTGATE_DB_URL\" -f seed.sql\n"),
-        ("db.sh", "./tool db session\n./db copy a b\n"),
+        ("plain.sh", "true\n"),
+        ("docker.sh", "docker ps\n"),
+        (
+            "docker_host.sh",
+            "docker --host unix:///var/run/docker.sock ps\n",
+        ),
+        ("podman.sh", "podman images\n"),
+        ("git.sh", "git describe --tags\n"),
+        ("eval.sh", "eval \"$1\"\n"),
+        ("ssh.sh", "ssh box true\n"),
+        ("kube.sh", "kubectl get pods\n"),
+        ("choose.sh", "pytest --lf\n"),
+        ("combo.sh", "sh docker.sh\nsh git.sh\nsh docker_host.sh\n"),
+        (
+            "py_docker.py",
+            "import subprocess\nsubprocess.run(['docker', 'ps'])\n",
+        ),
+        (
+            "py_host.py",
+            "import subprocess\nsubprocess.run(['docker', '--host', 'unix:///var/run/docker.sock', 'ps'])\n",
+        ),
     ]);
-    let says = |argv: &[&str]| from(dir.path(), "", argv).err().unwrap_or_default();
-    for (argv, word) in [
-        (
-            &["fastgate", "db", "session", "d", "--", "./unit"][..],
-            "`fastgate db`",
-        ),
-        (&["/opt/bin/fastgate", "db", "status"], "`fastgate db`"),
-        (&["sh", "run.sh"], "`wrap-db` in `tools/each.sh`"),
-        (&["sh", "copy.sh"], "`fastgate db` in `copy.sh`"),
-        (&["sh", "socket.sh"], "FASTGATE_DB_CONTROL_SOCKET"),
-        (
-            &["sh", "-c", "./ask $FASTGATE_DB_RUN_FILE"],
-            "FASTGATE_DB_RUN_FILE",
-        ),
-        (
-            &["./ask", "${FASTGATE_DB_WORKER_URLS}"],
-            "FASTGATE_DB_WORKER_URLS",
-        ),
-        (&["sh", "db.sh"], "`fastgate db` in `db.sh`"),
-    ] {
-        let why = says(argv);
-        assert!(why.contains(word), "{argv:?}: {why:?}");
-        assert!(why.contains("a database session"), "{argv:?}: {why:?}");
+    let repo = Repo::open(dir.path()).expect("a checkout");
+    let until = Instant::now() + Duration::from_secs(60);
+    let files = Files::look(
+        &repo,
+        &dir.path().join(".git/index-of-files"),
+        &Default::default(),
+        until,
+    )
+    .expect("a look");
+    let env = std::collections::BTreeMap::new();
+    let cases: &[&[&str]] = &[
+        &["true"],
+        &["docker", "ps"],
+        &["docker", "--host", "tcp://remote:2375", "ps"],
+        &["podman", "ps"],
+        &["git", "status"],
+        &["ssh", "box", "true"],
+        &["pytest", "--lf"],
+        &["sh", "plain.sh"],
+        &["sh", "docker.sh"],
+        &["sh", "docker_host.sh"],
+        &["sh", "podman.sh"],
+        &["sh", "git.sh"],
+        &["sh", "eval.sh"],
+        &["sh", "ssh.sh"],
+        &["sh", "kube.sh"],
+        &["sh", "choose.sh"],
+        &["sh", "combo.sh"],
+        &["python3", "py_docker.py"],
+        &["python3", "py_host.py"],
+    ];
+    for containers in [false, true] {
+        for everything in [false, true] {
+            let allowed = Allowed {
+                containers,
+                everything,
+            };
+            for &argv in cases {
+                let words: Vec<String> = argv.iter().map(|&w| w.to_owned()).collect();
+                let sources = super::Sources::default();
+                let full = super::walk(
+                    &sources,
+                    &files,
+                    allowed,
+                    true,
+                    [(files.root().to_path_buf(), words.clone(), &env)],
+                );
+                let light = super::walk(
+                    &sources,
+                    &files,
+                    allowed,
+                    false,
+                    [(files.root().to_path_buf(), words, &env)],
+                );
+                assert_eq!(full.found, light.found, "allowed={allowed:?} argv={argv:?}");
+                // When containers are disallowed, neither path may record an engine.
+                if !containers {
+                    assert!(
+                        full.found.engines.is_empty(),
+                        "allowed={allowed:?} argv={argv:?}: {:?}",
+                        full.found
+                    );
+                }
+            }
+        }
     }
-    for argv in [
-        &["sh", "hook.sh"][..],
-        &["./db", "copy", "a"],
-        &["fastgate", "run", "db"],
-    ] {
-        assert_eq!(says(argv), "", "{argv:?}");
-    }
+}
+
+#[test]
+fn first_computed_agrees_between_full_follow_and_follow_to_doubt() {
+    let dir = checkout(&[
+        (
+            "multi.sh",
+            "#!/bin/sh\n\"$FIRST\"\n:\n:\n:\n:\n:\n:\n:\n\"$TENTH\"\nsh a.sh\n",
+        ),
+        ("a.sh", "\"$LATER\"\n"),
+    ]);
+    let repo = Repo::open(dir.path()).expect("a checkout");
+    let until = Instant::now() + Duration::from_secs(60);
+    let files = Files::look(
+        &repo,
+        &dir.path().join(".git/index-of-files"),
+        &Default::default(),
+        until,
+    )
+    .expect("a look");
+    let env = std::collections::BTreeMap::new();
+    let words: Vec<String> = ["sh", "multi.sh"].into_iter().map(str::to_owned).collect();
+    let sources = super::Sources::default();
+    let full = super::followed(
+        &sources,
+        &files,
+        [(files.root().to_path_buf(), words.clone(), &env)],
+    );
+    let mut doubt = super::followed_to_doubt(
+        &sources,
+        &files,
+        [(files.root().to_path_buf(), words, &env)],
+    );
+    assert!(full.first_computed.is_some());
+    assert_eq!(full.first_computed, doubt.first_computed);
+    assert_eq!(full.first_computed, doubt.computed.pop_first());
 }

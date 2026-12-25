@@ -141,20 +141,25 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const CONFIG: &str = "[boundary.b]\npaths = ['**']\n\
-        [step.gen]\ncommand = ['true']\n[step.own]\ncommand = ['true']\n\
-        [target.one]\nboundary = 'b'\nrunner = 'rust'\nselection = 'opt-in'\nneeds = ['own']\n\
-        [target.two]\nboundary = 'b'\nrunner = 'rust'\nselection = 'opt-in'\nlib = true\n\
-        [target.other]\nboundary = 'b'\nrunner = 'command'\ncommand = ['true']\n\
-        [target.all]\nboundary = 'b'\nrunner = 'parts'\nparts = ['one', 'two']\nneeds = ['gen']\n";
+    /// Two Cargo projects. The tests of both are one check, and those of a library are another.
+    const BOUNDARY: &str = "language: rust\npaths: ['**']\nroot: [one, two]\n\
+        test:\n  unit: {}\n  lib: { packages: [two], programs: [lib] }\n\
+        custom:\n  other: { type: test, run: ['true'] }\n";
 
     fn asked(filter: Option<&str>, scopes: &[(&str, RustScope)]) -> Vec<Leaf> {
-        use fastgate_workspace::config::{Find, LoadOptions, load};
+        use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
         let root = tempfile::tempdir().expect("temp");
-        let file = root.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(&file, CONFIG).expect("config");
-        let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("load");
-        let names = ["all".into(), "other".into()];
+        for name in ["one", "two"] {
+            let folder = root.path().join(name);
+            std::fs::create_dir_all(folder.join("src")).expect("folder");
+            let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+            std::fs::write(folder.join("Cargo.toml"), manifest).expect("manifest");
+            std::fs::write(folder.join("src/lib.rs"), "").expect("library");
+        }
+        test_project::write(root.path(), &[("boundaries/b.yaml", BOUNDARY)]);
+        let find = Find::Upward(root.path().to_owned());
+        let loaded = load(&LoadOptions::files_only(find)).expect("load");
+        let names = ["b.unit", "b.lib", "b.other"].map(str::to_owned);
         let mut picked = crate::runview::named(&loaded, &names).expect("picked");
         let scopes = scopes.iter().cloned();
         picked.rust_scopes = scopes.map(|(name, s)| (name.to_owned(), s)).collect();
@@ -179,9 +184,9 @@ mod tests {
     }
 
     #[test]
-    fn each_leaf_says_what_was_asked_of_it_and_which_scripts_it_needs() {
+    fn each_leaf_says_what_was_asked_of_it() {
         let of_one = RustScope::Packages(vec!["core".into()]);
-        let of_two = RustScope::Integration {
+        let of_lib = RustScope::Integration {
             package: "core".into(),
             test: "api".into(),
         };
@@ -189,22 +194,27 @@ mod tests {
             packages: Some(vec!["core".into()]),
             ..doctests(true)
         };
-        let two = Question {
+        let lib = Question {
             packages: Some(vec!["core --test api".into()]),
             ..doctests(false)
         };
         assert_eq!(
-            asked(None, &[("one", of_one), ("two", of_two)]),
+            asked(None, &[("b.unit-one", of_one), ("b.lib", of_lib)]),
             [
-                leaf("all", Some("one"), one, &["gen", "own"]),
-                leaf("all", Some("two"), two, &["gen"]),
-                leaf("other", None, Question::default(), &[]),
+                leaf("b.unit", Some("b.unit-one"), one, &[]),
+                leaf("b.unit", Some("b.unit-two"), doctests(true), &[]),
+                leaf("b.lib", None, lib, &[]),
+                leaf("b.other", None, Question::default(), &[]),
             ]
         );
-        let filtered = asked(Some("one::core tests::a"), &[]);
+        let filtered = asked(Some("b.unit-one::core tests::a"), &[]);
         assert_eq!(filtered[0].question.doctests, Some(false), "a named test");
         let names: Vec<_> = filtered.iter().map(|l| l.part.as_deref()).collect();
-        assert_eq!(names, [Some("one"), None], "no case of the other part");
+        assert_eq!(
+            names,
+            [Some("b.unit-one"), None, None],
+            "no case of the other part"
+        );
         assert!(filtered.iter().all(|leaf| leaf.question.filtered));
     }
 

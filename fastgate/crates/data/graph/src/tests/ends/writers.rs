@@ -289,7 +289,8 @@ fn eight_writers_and_kills_leave_one_order_that_the_judge_accepts() {
     let next = |id: u64| told(folder.path(), notes.path(), id, counts);
     let mut ids = 0..;
     let mut writers: Vec<Kept> = ids.by_ref().take(WRITERS).map(next).collect();
-    let end = Instant::now() + Duration::from_millis(400 * seeds(3).end);
+    // In less time than three seeds give, too little happens to judge.
+    let end = Instant::now() + Duration::from_millis(400 * seeds(3).end.max(3));
     // A slow disk on a busy machine takes longer until enough has happened.
     let latest = end + Duration::from_secs(30);
     let mut folds = || {

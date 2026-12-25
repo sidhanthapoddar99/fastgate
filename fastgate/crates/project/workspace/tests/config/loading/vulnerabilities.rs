@@ -1,77 +1,49 @@
-//! `[vulnerabilities]`: a project's files say what its gate does, and the machine's file how the
-//! lists are kept. Neither takes the other's keys, and no personal file takes a project's.
+//! `vulnerabilities`: the project says what its gate does, and the home how this computer keeps the
+//! lists. Neither takes the other's keys.
 
-use crate::config::common::{Setup, TARGET};
+use crate::config::form::{MAIN, Project};
 use fastgate_workspace::config::load_global;
 
-const RULE: &str = "[vulnerabilities]\nfail-on = \"high\"\n";
-const MACHINE: &str = "[vulnerabilities]\nrefresh-days = 3\n";
-const ACCEPT: &str =
-    "[[vulnerabilities.accept]]\nid = \"CVE-1\"\nreason = \"r\"\nuntil = 2099-01-01\n";
+const API: (&str, &str) = (".fastgate/boundaries/api.yaml", "paths: ['**']\n");
+const HOME: &str = "fastgate.yaml";
 
 #[test]
 fn each_file_takes_only_its_own_keys() {
-    let project = format!("{MACHINE}{TARGET}");
-    for (files, global, place) in [
-        (
-            vec![("fastgate.toml", project.as_str())],
-            "",
-            "the global fastgate.toml",
-        ),
-        (
-            vec![("fastgate.toml", TARGET), ("fastgate.local.toml", RULE)],
-            "",
-            "a file it includes",
-        ),
-        (
-            vec![("fastgate.toml", TARGET), ("fastgate.local.toml", ACCEPT)],
-            "",
-            "a file it includes",
-        ),
-        (
-            vec![
-                ("fastgate.toml", TARGET),
-                (
-                    "fastgate.extra.json",
-                    r#"{"vulnerabilities": {"exclude": ["**"]}}"#,
-                ),
-            ],
-            "",
-            "a file it includes",
-        ),
-        (vec![("fastgate.toml", TARGET)], RULE, "fastgate.toml"),
+    let machine = "vulnerabilities: { refresh-days: 3 }\n";
+    let faults = Project::new(&[API, (MAIN, machine)]).faults();
+    let place = format!("{MAIN}:1: unknown key `vulnerabilities.refresh-days`");
+    assert!(
+        faults.len() == 1 && faults[0].starts_with(&place),
+        "{faults:?}"
+    );
+    for rule in [
+        "fail-on: high",
+        "exclude: ['**']",
+        "development: false",
+        "accept: [{ id: CVE-1, reason: r, until: 2099-01-01 }]",
     ] {
-        let s = Setup::new(&files, &[("fastgate.toml", global)]);
-        let faults = s.load(&[], &[]).expect_err("a key of another file");
-        assert_eq!(faults.len(), 1, "{files:?}: {faults:?}");
-        assert_eq!(faults[0].code.id, "FG2018", "{files:?}");
-        assert!(faults[0].cause.ends_with(place), "{}", faults[0].cause);
+        let text = format!("vulnerabilities: {{ {rule} }}\n");
+        let project = Project::new(&[API]).home(&[(HOME, &text)]);
+        let faults = project.load().map(|_| ()).expect_err(rule);
+        assert_eq!(faults.len(), 1, "{rule}: {faults:?}");
+        assert_eq!(faults[0].code.id, "FG2018", "{rule}");
+        let why = "can change a result, so it belongs in the project";
+        assert!(faults[0].cause.contains(why), "{}", faults[0].cause);
     }
-}
-
-#[test]
-fn accepted_advisories_of_an_included_file_join_the_projects_own() {
-    let main = format!("[general]\ninclude = [\"part.toml\"]\n{RULE}{ACCEPT}{TARGET}");
-    let part = ACCEPT.replace("CVE-1", "CVE-2");
-    let s = Setup::new(&[("fastgate.toml", &main), ("part.toml", &part)], &[]);
-    let loaded = s.load(&[], &[]).expect("loads");
-    let accepted = loaded.config.vulnerabilities.accept.iter();
-    let ids: Vec<_> = accepted.map(|accept| accept.id.as_str()).collect();
-    assert_eq!(ids, ["CVE-1", "CVE-2"]);
 }
 
 #[test]
 fn the_machines_keys_have_their_defaults_and_their_range() {
     let machine = |text: &str| {
-        let s = Setup::new(&[("fastgate.toml", TARGET)], &[("fastgate.toml", text)]);
-        load_global(s.home.path())
+        let project = Project::new(&[API]).home(&[(HOME, text)]);
+        load_global(project.home.path())
     };
     let kept = machine("").expect("loads").global.vulnerabilities;
     assert!(kept.enabled && !kept.npm_malware);
     assert_eq!(kept.refresh_days, 1);
-    let kept = machine(MACHINE).expect("loads").global.vulnerabilities;
-    assert_eq!(kept.refresh_days, 3);
-    let faults = machine("[vulnerabilities]\nrefresh-days = 31\n").expect_err("out of range");
+    let kept = machine("vulnerabilities: { refresh-days: 3 }\n");
+    assert_eq!(kept.expect("loads").global.vulnerabilities.refresh_days, 3);
+    let faults = machine("vulnerabilities: { refresh-days: 31 }\n").expect_err("out of range");
     assert!(
         faults[0].cause.contains("use 0 to 30"),
         "{}",
@@ -80,32 +52,22 @@ fn the_machines_keys_have_their_defaults_and_their_range() {
 }
 
 #[test]
-fn each_accepted_advisory_has_its_own_faults_in_its_own_file() {
-    let bad = |id: &str| ACCEPT.replace("\"r\"", "1").replace("CVE-1", id);
-    let main = format!(
-        "[general]\ninclude = [\"part.toml\"]\n{}{}{TARGET}",
-        bad("CVE-1"),
-        bad("CVE-2")
-    );
-    let s = Setup::new(
-        &[("fastgate.toml", &main), ("part.toml", &bad("CVE-3"))],
-        &[],
-    );
-    let faults = s
-        .load(&[], &[])
-        .expect_err("three reasons that are no text");
-    let mut places: Vec<_> = (faults.iter())
-        .filter_map(|fault| fault.location.as_ref())
-        .map(|at| {
-            let file = at.file.file_name().expect("a name").to_string_lossy();
-            format!("{file} {}", at.key.as_deref().unwrap_or_default())
-        })
-        .collect();
-    places.sort();
-    let expected = [
-        "fastgate.toml vulnerabilities.accept[0].reason",
-        "fastgate.toml vulnerabilities.accept[1].reason",
-        "part.toml vulnerabilities.accept[0].reason",
-    ];
-    assert_eq!(places, expected, "{faults:#?}");
+fn a_fault_of_an_accepted_advisory_stands_at_the_advisory() {
+    let entry = |id: usize, bad: usize| {
+        let reason = if id == bad { "[]" } else { "r" };
+        format!("    - {{ id: CVE-{id}, reason: {reason}, until: 2099-01-01 }}\n")
+    };
+    for bad in [0, 1] {
+        let list = format!("{}{}", entry(0, bad), entry(1, bad));
+        let text = format!("vulnerabilities:\n  accept:\n{list}");
+        let faults = Project::new(&[API, (MAIN, &text)]).faults();
+        let place = format!(
+            "{MAIN}:{}: `vulnerabilities.accept[{bad}].reason`: ",
+            bad + 3
+        );
+        assert!(
+            faults.len() == 1 && faults[0].starts_with(&place),
+            "{faults:?}"
+        );
+    }
 }

@@ -119,6 +119,12 @@ fn list() -> Outcome {
 }
 
 fn unknown(id: &str) -> Diagnostic {
+    if codes::is_retired(id) {
+        return Diagnostic::error(
+            &code::UNKNOWN_CODE,
+            format!("`{id}` is retired: only an older fastgate reports and explains it"),
+        );
+    }
     let ids: Vec<String> = codes::all().iter().map(|c| c.id.to_owned()).collect();
     suggest::unknown(
         &code::UNKNOWN_CODE,

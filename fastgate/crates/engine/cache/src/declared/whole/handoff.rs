@@ -17,7 +17,7 @@ pub(crate) struct WholeHandoff {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     without: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    made_steps: Vec<String>,
+    made_built: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     made_rewrites: Vec<String>,
     ignored: IgnoredHandoff,
@@ -121,10 +121,10 @@ impl Whole {
                 })
             }
         };
-        let (made_steps, made_rewrites) = self.made.to_handoff();
+        let (made_built, made_rewrites) = self.made.to_handoff();
         Some(WholeHandoff {
             without: self.kept.without().iter().cloned().collect(),
-            made_steps,
+            made_built,
             made_rewrites,
             ignored: self.ignored.to_handoff(),
             opens,
@@ -153,7 +153,7 @@ impl Whole {
         };
         let root = files.root().join(&place.repo.prefix);
         let made = Made::from_handoff(
-            handoff.made_steps,
+            handoff.made_built,
             handoff.made_rewrites,
             PathBuf::from(&place.repo.prefix),
             &root,
@@ -184,8 +184,7 @@ impl Whole {
         let without: BTreeSet<PathBuf> = handoff.without.into_iter().collect();
         Some(Self {
             kept: Kept::new(&files, without),
-            preparation: None,
-            parent_scope: None,
+            scoped: false,
             stamped: BTreeSet::new(),
             made,
             ignored: Arc::new(Ignored::from_handoff(handoff.ignored)),

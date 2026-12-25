@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The worktrees in view, each with the project that named it: the folder itself, every run and
-/// waiting run, and every run the store keeps.
+/// waiting run, and the newest runs the store keeps.
 pub(super) fn roots(
     folder: &std::path::Path,
     queue: &Part<QueueView>,
@@ -14,8 +14,8 @@ pub(super) fn roots(
 ) -> BTreeMap<PathBuf, String> {
     let mut roots = BTreeMap::new();
     if let Some(read) = read {
-        for run in &read.history.runs {
-            roots.insert(PathBuf::from(&run.worktree), run.project.clone());
+        for (worktree, project) in &read.worktrees {
+            roots.insert(PathBuf::from(worktree), project.clone());
         }
     }
     if let Some(q) = queue.read() {

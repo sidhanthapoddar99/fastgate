@@ -6,7 +6,14 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
 
-const TARGET: &str = "[boundary.fixture]\npaths = ['fastgate.toml']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const MAIN: &str = ".fastgate/fastgate.yaml";
+const API: &str = ".fastgate/boundaries/api.yaml";
+/// The check `api.words`.
+const WORDS: &str = "\
+paths: [api/**]
+custom:
+  words: { type: test, run: ['true'], reads: [] }
+";
 
 /// A project folder and a home folder, so no real global config or variable leaks in.
 struct Project {
@@ -27,6 +34,12 @@ impl Project {
         p.git(&["init", "-q"]);
         p.git(&["add", "-A"]);
         p
+    }
+
+    /// A project with the one check `api.words`. A file in `more` stands in the place of its own.
+    fn of_words(more: &[(&str, &str)]) -> Self {
+        let own = [(MAIN, ""), (API, WORDS), ("api/code", "1")];
+        Self::new(&[&own[..], more].concat())
     }
 
     fn git(&self, args: &[&str]) {
@@ -55,13 +68,12 @@ fn stderr(out: &Output) -> String {
 
 #[test]
 fn a_dangling_name_exits_2_as_the_config_topic_says() {
-    let p = Project::new(&[(
-        "fastgate.toml",
-        &format!("{TARGET}reaches = [\"nothing\"]\n"),
-    )]);
+    let p = Project::of_words(&[(API, &format!("{WORDS}uses: [nothing]\n"))]);
     let out = p.run(&["check"], &[]);
-    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
-    assert!(stderr(&out).contains("error[FG4002]"), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("no boundary is called `nothing`"), "{err}");
+    assert!(err.contains(&format!("{API}:4:")), "{err}");
     let topic = p.run(&["help", "config-files"], &[]);
     let topic = String::from_utf8_lossy(&topic.stdout)
         .split_whitespace()
@@ -76,10 +88,7 @@ fn a_dangling_name_exits_2_as_the_config_topic_says() {
 
 #[test]
 fn check_exits_0_on_a_clean_config_and_2_on_errors() {
-    let p = Project::new(&[(
-        "fastgate.toml",
-        &format!("[[rule]]\npaths = [\"**\"]\nowner = \"t\"\n{TARGET}"),
-    )]);
+    let p = Project::of_words(&[]);
     let out = p.run(&["check"], &[]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let said = String::from_utf8_lossy(&out.stdout);
@@ -88,33 +97,26 @@ fn check_exits_0_on_a_clean_config_and_2_on_errors() {
         "{said}"
     );
 
-    let bad = Project::new(&[(
-        "fastgate.toml",
-        "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\nboundry = []\n",
-    )]);
+    let misspelt = "paths: [api/**]\ncustom:\n  words:\n    type: test\n    run: ['true']\n    \
+                    reeds: []\n";
+    let bad = Project::of_words(&[(API, misspelt)]);
     let out = bad.run(&["check"], &[]);
     assert_eq!(out.status.code(), Some(2));
     let err = stderr(&out);
-    assert!(
-        err.contains("error[FG2010]: unknown key `target.t.boundry`"),
-        "{err}"
-    );
-    assert!(
-        err.contains("  --> .fastgate/boundaries/fixture.toml:5:1 (target.t.boundry)"),
-        "{err}"
-    );
-    assert!(err.contains("did you mean `boundary`?"), "{err}");
+    assert!(err.contains("error[FG2010]: unknown key `"), "{err}");
+    assert!(err.contains(&format!("  --> {API}:6:")), "{err}");
+    assert!(err.contains("did you mean `reads`?"), "{err}");
 
     let (doc, out) = bad.json(&["check", "--json"], &[]);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(doc["ok"], false);
     assert_eq!(doc["diagnostics"][0]["code"], "FG2010");
-    assert_eq!(doc["diagnostics"][0]["location"]["line"], 5);
+    assert_eq!(doc["diagnostics"][0]["location"]["line"], 6);
 }
 
 #[test]
 fn a_long_list_of_session_variables_is_cut() {
-    let p = Project::new(&[("fastgate.toml", TARGET)]);
+    let p = Project::of_words(&[]);
     let names: Vec<_> = (0..9).map(|n| format!("CLAUDE_CODE_X{n}")).collect();
     let env: Vec<_> = names.iter().map(|name| (name.as_str(), "1")).collect();
     let out = p.run(&["check"], &env);
@@ -128,11 +130,11 @@ fn a_long_list_of_session_variables_is_cut() {
 
 #[test]
 fn an_unknown_target_is_answered_with_the_ones_there_are() {
-    let p = Project::new(&[("fastgate.toml", TARGET)]);
+    let p = Project::of_words(&[]);
     let out = p.run(&["run", "something-else"], &[]);
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        stderr(&out).contains("the checks are: t"),
+        stderr(&out).contains("the checks are: api.words"),
         "{}",
         stderr(&out)
     );
@@ -148,115 +150,51 @@ fn check_with_no_project_file_exits_2() {
 
 #[test]
 fn check_reports_warnings_and_still_passes() {
-    let p = Project::new(&[(
-        "fastgate.toml",
-        &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
-    )]);
+    let p = Project::of_words(&[("outside/extra.rs", "")]);
     let out = p.run(&["check"], &[]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert!(stderr(&out).contains("warning[FG2021]"), "{}", stderr(&out));
-}
-
-#[test]
-fn check_lists_skipped_input_boundaries_and_names_the_keys_that_do_nothing() {
-    let target = TARGET.replace("['fastgate.toml']", "['fastgate.toml', 'app/**/*.rs']");
-    let p = Project::new(&[
-        (
-            "fastgate.toml",
-            &format!(
-                "[cache]\ndefault-excludes = false\n{target}cache-inputs = 'declared'\n\
-                 git-ignore = false\n"
-            ),
-        ),
-        (
-            ".gitignore",
-            "/app/generated/\n/app/fixtures/\n/app/node_modules/\n/unrelated/\n",
-        ),
-        ("app/generated/stale.rs", "ignored"),
-        (".fastignore", "!/app/fixtures/\n"),
-        ("app/fixtures/download.rs", "included"),
-        ("app/node_modules/native.rs", "managed"),
-        ("unrelated/stale.rs", "outside the owner glob"),
-    ]);
-    p.git(&["commit", "-qm", "declare ignored and restored folders"]);
-    let (doc, out) = p.json(&["check", "--json"], &[]);
-    assert_eq!(out.status.code(), Some(0), "{doc}");
-    let hints: Vec<_> = doc["hints"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(serde_json::Value::as_str)
-        .filter(|hint| hint.starts_with("declared input globs"))
-        .collect();
-    assert_eq!(hints.len(), 1, "{doc}");
-    let hint = hints[0];
-    assert!(
-        hint.starts_with("declared input globs skip Git-ignored \"app/generated/\""),
-        "{hint}"
-    );
-    assert!(hint.contains("`/app/generated` to `.fastignore`"), "{hint}");
-    assert!(hint.contains("`!/app/generated`"), "{hint}");
-    let notes = doc["diagnostics"].as_array().unwrap().iter();
-    let without_effect = notes.filter(|note| note["code"] == "FG2032");
-    let causes: Vec<_> = without_effect.map(|note| &note["cause"]).collect();
-    let keys = ["cache.default-excludes", "target.t.git-ignore"];
-    let keys = keys.map(|key| format!("`{key}` does nothing any more"));
-    assert_eq!(causes, keys.each_ref(), "{doc}");
+    assert!(stderr(&out).contains("warning[FG2046]"), "{}", stderr(&out));
 }
 
 #[test]
 fn config_show_names_the_source_of_every_value_in_every_layer() {
-    let p = Project::new(&[
-        (
-            "fastgate.toml",
-            &format!("[defaults]\nbudget = \"2s\"\n{TARGET}"),
-        ),
-        (
-            "fastgate.extra.json",
-            "{\"target\": {\"t\": {\"description\": \"x\"}}}",
-        ),
+    let local = ".fastgate/local/fastgate.yaml";
+    let p = Project::of_words(&[
+        (MAIN, "id: shown\nchecks:\n  case-limit: 2s\n"),
+        (local, "checks:\n  fail-fast: false\n"),
     ]);
-    std::fs::write(
-        p.home.path().join("fastgate.toml"),
-        "[defaults]\ntier = \"heavy\"\n",
-    )
-    .expect("write");
+    write(p.home.path(), "fastgate.yaml", "show-insights: false\n");
     let home = p.home.path().to_string_lossy().into_owned();
-    let env = [("FASTGATE_HOME", home.as_str()), ("FASTGATE_BUDGET", "4s")];
-    let (doc, out) = p.json(&["config", "show", "--json", "--budget", "5s"], &env);
+    let env = [
+        ("FASTGATE_HOME", home.as_str()),
+        ("FASTGATE_CASE_LIMIT", "4s"),
+    ];
+    let (doc, out) = p.json(&["config", "show", "--json", "--case-limit", "5s"], &env);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(doc["schema_version"], 1);
     let values = doc["values"].as_array().expect("values");
     let by_key = |k: &str| {
-        values
-            .iter()
-            .find(|v| v["key"] == k)
-            .unwrap_or_else(|| panic!("no {k}"))
+        let row = values.iter().find(|v| v["key"] == k);
+        row.unwrap_or_else(|| panic!("no {k}: {doc}"))
     };
-    let budget = by_key("test.budget");
-    assert_eq!(budget["value"], "5s");
-    assert_eq!(budget["source"]["kind"], "flag");
-    assert_eq!(budget["overrides"][0]["source"]["var"], "FASTGATE_BUDGET");
-    assert_eq!(budget["overrides"][1]["source"]["line"], 2);
-    let tier = by_key("general.tier");
+    let limit = by_key("checks.case-limit");
+    assert_eq!(limit["value"], "5s");
+    assert_eq!(limit["source"]["kind"], "flag");
+    let below = &limit["overrides"];
+    assert_eq!(below[0]["source"]["var"], "FASTGATE_CASE_LIMIT");
+    assert_eq!(below[1]["source"]["line"], 3);
+    let insights = by_key("show-insights")["source"]["file"].as_str();
     assert_eq!(
-        Path::new(tier["source"]["file"].as_str().expect("file")),
-        p.home.path().join("fastgate.toml")
+        Path::new(insights.expect("file")),
+        p.home.path().join("fastgate.yaml")
     );
-    assert_eq!(
-        by_key("target.t.description")["source"]["file"],
-        "fastgate.extra.json"
-    );
+    assert_eq!(by_key("checks.fail-fast")["source"]["file"], local);
     for v in values {
         assert_ne!(v["source"]["kind"], "default", "{v}");
     }
-    let layers: Vec<_> = doc["files"]
-        .as_array()
-        .expect("files")
-        .iter()
-        .map(|f| f["layer"].clone())
-        .collect();
-    assert_eq!(layers, ["global", "project", "include", "extra"]);
+    let files = doc["files"].as_array().expect("files").iter();
+    let layers: Vec<_> = files.map(|f| f["layer"].clone()).collect();
+    assert_eq!(layers, ["global", "project", "project", "local"]);
 }
 
 #[test]
@@ -275,7 +213,7 @@ fn config_explain_prints_the_key_and_fails_on_an_unknown_one() {
 #[test]
 fn a_variable_that_is_not_utf8_is_an_error_only_when_fastgate_reads_it() {
     use std::os::unix::ffi::OsStrExt;
-    let p = Project::new(&[("fastgate.toml", TARGET)]);
+    let p = Project::of_words(&[]);
     let bad = std::ffi::OsStr::from_bytes(b"\xff");
     let run = |name: &str| {
         Command::new(env!("CARGO_BIN_EXE_fastgate"))
@@ -289,15 +227,16 @@ fn a_variable_that_is_not_utf8_is_an_error_only_when_fastgate_reads_it() {
     };
     let out = run("SOME_OTHER_VAR");
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    let out = run("FASTGATE_TIER");
+    let out = run("FASTGATE_CASE_LIMIT");
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
-    assert!(stderr(&out).contains("FASTGATE_TIER"), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("FASTGATE_CASE_LIMIT"), "{err}");
 }
 
 #[test]
 fn an_unknown_fastgate_variable_is_a_warning() {
-    let p = Project::new(&[("fastgate.toml", TARGET)]);
-    let out = p.run(&["config", "show"], &[("FASTGATE_TEIR", "heavy")]);
+    let p = Project::of_words(&[]);
+    let out = p.run(&["config", "show"], &[("FASTGATE_CASE_LIMTI", "7s")]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(stderr(&out).contains("warning[FG2023]"), "{}", stderr(&out));
     let out = p.run(&["config", "show"], &[("FASTGATE_TMPFS_DIR", "/dev/shm")]);
@@ -307,7 +246,7 @@ fn an_unknown_fastgate_variable_is_a_warning() {
 /// The live view gives it to the fastgate that it starts in its stead.
 #[test]
 fn the_variable_that_says_where_a_person_was_in_the_view_is_no_unknown_one() {
-    let p = Project::new(&[("fastgate.toml", TARGET)]);
+    let p = Project::of_words(&[]);
     let out = p.run(&["config", "show"], &[("FASTGATE_VIEW", "page=Runs\n")]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(!stderr(&out).contains("FG2023"), "{}", stderr(&out));
@@ -315,23 +254,16 @@ fn the_variable_that_says_where_a_person_was_in_the_view_is_no_unknown_one() {
 
 #[test]
 fn the_config_flag_wins_over_its_variable() {
-    let p = Project::new(&[
-        ("fastgate.toml", TARGET),
-        (
-            "other/fastgate.toml",
-            "[defaults]\ntier = \"heavy\"\n[boundary.fixture]\npaths = ['**']\n[target.o]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
-        ),
-    ]);
-    let env = [("FASTGATE_CONFIG", "other/fastgate.toml")];
+    let other = "other/.fastgate/fastgate.yaml";
+    let p = Project::of_words(&[(other, ""), ("other/.fastgate/boundaries/shop.yaml", WORDS)]);
+    let env = [("FASTGATE_CONFIG", other)];
     let by_var = p.run(&["--json", "config", "show"], &env);
-    assert!(String::from_utf8_lossy(&by_var.stdout).contains("target.o.runner"));
-    let by_flag = p.run(
-        &["--json", "config", "show", "--config", "fastgate.toml"],
-        &env,
-    );
+    let text = String::from_utf8_lossy(&by_var.stdout);
+    assert!(text.contains("shop.words.run"), "{text}");
+    let by_flag = p.run(&["--json", "config", "show", "--config", MAIN], &env);
     let text = String::from_utf8_lossy(&by_flag.stdout);
     assert!(
-        text.contains("target.t.") && !text.contains("target.o."),
+        text.contains("api.words.") && !text.contains("shop.words."),
         "{text}"
     );
 }
@@ -343,7 +275,7 @@ fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
     let p = Project::new(&[]);
     let dir = p.dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
     std::fs::create_dir(&dir).expect("mkdir");
-    crate::common::write_test_project(dir.join("fastgate.toml"), TARGET).expect("write");
+    fastgate_workspace::config::test_project::write(&dir, &[("boundaries/api.yaml", WORDS)]);
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_fastgate"))
             .args(args)
@@ -366,18 +298,25 @@ fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
     assert!(doc.get("root").is_none());
 }
 
+/// The check `api.words` with this environment.
+fn words_with_env(env: &str) -> String {
+    format!(
+        "paths: [api/**]\ncustom:\n  words:\n    type: test\n    run: ['true']\n    env:\n{env}"
+    )
+}
+
 #[test]
 fn config_show_hides_secret_env_values_and_url_passwords_but_keeps_their_keys() {
-    let s = common::Sample::new();
-    let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
-                env = { API_TOKEN = \"tok-very-secret\", \"API_TOKEN.prod\" = \"low-secret-1\", DB = \"postgres://app:pw-hidden-1@db/x connect to 'https://other:pw'hidden-2@other.invalid/x'\", JOBS = \"4\" }\n";
-    common::write_project(s.dir.path().join("fastgate.toml"), text).expect("write");
+    let own = words_with_env(
+        "      API_TOKEN: tok-very-secret\n      PROD_TOKEN: low-secret-1\n      JOBS: '4'\n      \
+         DB: \"postgres://app:pw-hidden-1@db/x connect to 'https://other:pw'hidden-2@other.invalid/x'\"\n",
+    );
     // A later layer overrides one secret, so both its values must stay hidden.
-    std::fs::write(
-        s.dir.path().join("fastgate.extra.json"),
-        r#"{"target": {"t": {"env": {"API_TOKEN.prod": "high-secret-2"}}}}"#,
-    )
-    .expect("write");
+    let local = "custom:\n  words:\n    env:\n      PROD_TOKEN: high-secret-2\n";
+    let s = common::Sample::with_config(&[
+        ("boundaries/api.yaml", &own),
+        ("local/boundaries/api.yaml", local),
+    ]);
     for args in [
         vec!["config", "show"],
         vec!["config", "show", "--json"],
@@ -396,42 +335,34 @@ fn config_show_hides_secret_env_values_and_url_passwords_but_keeps_their_keys() 
             assert!(!all.contains(secret), "{args:?} shows {secret}: {all}");
         }
         for kept in [
-            "API_TOKEN.prod",
+            "API_TOKEN",
+            "PROD_TOKEN",
             "postgres://app:[redacted]@db/x",
             "https://other:[redacted]@other.invalid/x",
         ] {
             assert!(all.contains(kept), "{args:?} lost {kept}: {all}");
         }
-        assert!(
-            all.replace("API_TOKEN.prod", "").contains("API_TOKEN"),
-            "{args:?} lost the plain key: {all}"
-        );
     }
 }
 
 #[test]
 fn show_reports_the_checkout_local_source() {
-    let p = Project::new(&[
-        ("fastgate.toml", TARGET),
-        ("fastgate.local.toml", "[defaults]\nbudget = \"4s\"\n"),
-    ]);
+    let local = ".fastgate/local/fastgate.yaml";
+    let p = Project::of_words(&[(local, "checks:\n  case-limit: 4s\n")]);
     let (show, out) = p.json(&["config", "show", "--json"], &[]);
     assert_eq!(common::code(&out), 0, "{show:#}");
-    assert!(show["files"].as_array().expect("files").iter().any(|row| {
-        row["layer"] == "local"
-            && row["file"]
-                .as_str()
-                .unwrap()
-                .ends_with("fastgate.local.toml")
-    }));
+    let mut files = show["files"].as_array().expect("files").iter();
+    assert!(
+        files.any(|row| {
+            row["layer"] == "local" && row["file"].as_str().unwrap().ends_with(local)
+        }),
+        "{show:#}"
+    );
 }
 
 #[test]
 fn config_dir_is_global_and_show_reports_its_folder_and_source() {
-    let p = Project::new(&[
-        ("fastgate.toml", TARGET),
-        ("machine/fastgate.toml", "[defaults]\nbudget = \"4s\"\n"),
-    ]);
+    let p = Project::of_words(&[("machine/fastgate.yaml", "checks:\n  case-limit: 4s\n")]);
     let (doc, out) = p.json(&["--config-dir=machine", "config", "show", "--json"], &[]);
     assert_eq!(common::code(&out), 0, "{doc:#}");
     assert_eq!(doc["machine_folder"]["source"]["flag"], "--config-dir");
@@ -444,40 +375,12 @@ fn config_dir_is_global_and_show_reports_its_folder_and_source() {
 }
 
 #[test]
-fn the_local_file_loads_an_absolute_machine_path_and_home_prefixed_includes() {
-    let p = Project::new(&[(
-        "fastgate.toml",
-        &format!("[project]\ninclude = [\"~/part.toml\"]\n{TARGET}"),
-    )]);
-    write(p.home.path(), "part.toml", "[defaults]\nbudget = \"8s\"\n");
-    let settings = p.home.path().join("machine");
-    std::fs::create_dir(&settings).expect("machine folder");
-    write(&settings, "fastgate.toml", "[defaults]\nbudget = \"15s\"\n");
-    let config = format!("config-dir = {:?}\n", settings.to_str().unwrap());
-    write(p.dir.path(), "fastgate.local.toml", &config);
-    let (doc, out) = p.json(&["config", "show", "--json"], &[]);
-    assert_eq!(common::code(&out), 0, "{doc:#}");
-    let values = doc["values"].as_array().expect("effective values");
-    let budget = values
-        .iter()
-        .find(|row| row["key"] == "test.budget")
-        .expect("budget");
-    assert_eq!(budget["value"], "8s");
-    assert!(
-        budget["source"]["file"]
-            .as_str()
-            .unwrap()
-            .ends_with("/part.toml")
-    );
-}
-
-#[test]
 fn the_status_document_masks_the_config_as_config_show_does() {
-    let s = common::Sample::new();
-    let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
-                env = { API_TOKEN = \"tok-very-secret\", DB = \"postgres://app:pw-hidden-1@db/x\", \
-                AUTHORIZATION = \"Bearer hdr-hidden-2\" }\n";
-    common::write_project(s.dir.path().join("fastgate.toml"), text).expect("write");
+    let own = words_with_env(
+        "      API_TOKEN: tok-very-secret\n      DB: postgres://app:pw-hidden-1@db/x\n      \
+         AUTHORIZATION: Bearer hdr-hidden-2\n",
+    );
+    let s = common::Sample::with_config(&[("boundaries/api.yaml", &own)]);
     let out = s.run(&["status", "--machine", "--json"]);
     let all = format!("{}{}", common::stdout(&out), common::stderr(&out));
     assert_eq!(common::code(&out), 0, "{all}");
@@ -497,130 +400,55 @@ fn the_status_document_masks_the_config_as_config_show_does() {
             .map(|r| r["value"].clone())
             .unwrap_or_else(|| panic!("no row {key}: {rows:?}"))
     };
-    assert_eq!(value("target.t.env.API_TOKEN"), "[redacted]");
-    assert_eq!(value("target.t.env.DB"), "postgres://app:[redacted]@db/x");
+    assert_eq!(value("api.words.env.API_TOKEN"), "[redacted]");
+    assert_eq!(value("api.words.env.DB"), "postgres://app:[redacted]@db/x");
     // `AUTHORIZATION` joined the secret words when the two lists became one.
-    assert_eq!(value("target.t.env.AUTHORIZATION"), "[redacted]");
+    assert_eq!(value("api.words.env.AUTHORIZATION"), "[redacted]");
 }
 
 #[cfg(feature = "schema")]
 #[test]
-fn rust_test_profile_fields_report_their_own_values_and_sources() {
-    let project = Project::new(&[
-        (
-            "fastgate.toml",
-            &format!("{TARGET}\n[rust.test-profile]\nopt-level = 1\ndebug = 'limited'\n"),
-        ),
-        (
-            "fastgate.local.toml",
-            "[rust.test-profile]\nopt-level = 'z'\n",
-        ),
+fn rust_profile_fields_report_their_own_values_and_sources() {
+    let rust = ".fastgate/languages/rust.yaml";
+    let local = ".fastgate/local/languages/rust.yaml";
+    let project = Project::of_words(&[
+        (rust, "profile:\n  opt-level: 1\n  debug: limited\n"),
+        (local, "profile:\n  opt-level: z\n"),
     ]);
-    std::fs::write(
-        project.home.path().join("fastgate.toml"),
-        "[rust.test-profile]\nopt-level = 3\ndebug = true\nincremental = false\n",
-    )
-    .unwrap();
-    let env = [("FASTGATE_HOME", project.home.path().to_str().unwrap())];
-    let (show, output) = project.json(&["config", "show", "--effective", "--json"], &env);
+    let (show, output) = project.json(&["config", "show", "--effective", "--json"], &[]);
     assert!(output.status.success(), "{show}");
-    let fields = [
-        (
-            "opt-level",
-            serde_json::json!("z"),
-            "fastgate.local.toml",
-            2,
-        ),
-        ("debug", serde_json::json!("limited"), "fastgate.toml", 1),
-        ("incremental", serde_json::json!(false), "fastgate.toml", 0),
-    ];
-    for (field, value, file, overrides) in fields {
-        let key = format!("rust.test.profile.{field}");
-        let rows = show["values"].as_array().expect("config values");
-        let row = rows
-            .iter()
-            .find(|row| row["key"] == key)
-            .expect("profile row");
+    let rows = show["values"].as_array().expect("config values");
+    for (field, value, file, overrides) in
+        [("opt-level", "z", local, 1), ("debug", "limited", rust, 0)]
+    {
+        let key = format!("languages.rust.profile.{field}");
+        let row = rows.iter().find(|row| row["key"] == key);
+        let row = row.unwrap_or_else(|| panic!("no {key}: {show}"));
         assert_eq!(row["value"], value);
-        assert!(
-            row["source"]["file"].as_str().unwrap().ends_with(file),
-            "{row}"
-        );
+        assert_eq!(row["source"]["file"], file, "{row}");
         assert_eq!(row["overrides"].as_array().unwrap().len(), overrides);
     }
 }
 
 #[cfg(feature = "schema")]
 #[test]
-fn config_explain_for_target_reports_winner_and_losers() {
-    let project = Project::new(&[
-        (
-            "fastgate.toml",
-            "[rust.test]\nparallel = true\n[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
-        ),
-        ("fastgate.local.toml", "[test]\nparallel = false\n"),
-    ]);
-    let (doc, out) = project.json(
-        &["config", "explain", "api", "rust.test.parallel", "--json"],
-        &[],
-    );
+fn explain_shows_the_built_in_debug_level_and_the_projects_own() {
+    let key = "languages.rust.profile.debug";
+    let project = Project::of_words(&[]);
+    let (doc, out) = project.json(&["config", "explain", key, "--json"], &[]);
     assert_eq!(out.status.code(), Some(0), "{doc}");
-    assert_eq!(doc["applies"], true);
-    assert_eq!(doc["target"], "api");
-    assert_eq!(doc["value"], false);
-    assert_eq!(doc["winner"]["table"], "[test] parallel");
-    assert_eq!(doc["losers"][0]["table"], "[rust.test] parallel");
-    assert_eq!(
-        doc["losers"][0]["reason"],
-        "a higher file wins, even through a wider table"
-    );
-    assert_eq!(doc["in_pass_key"], true);
-    assert_eq!(doc["in_group_key"], false);
-
-    let text = project.run(&["config", "explain", "api", "rust.test.parallel"], &[]);
-    assert_eq!(text.status.code(), Some(0));
-    let stdout = String::from_utf8_lossy(&text.stdout);
-    assert!(
-        stdout.contains("rust.test.parallel = false   for target api"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("[test] parallel"), "{stdout}");
-    assert!(stdout.contains("[rust.test] parallel"), "{stdout}");
-}
-
-#[cfg(feature = "schema")]
-#[test]
-fn config_explain_for_target_reports_not_applicable_and_unknown_target() {
-    let project = Project::new(&[(
-        "fastgate.toml",
-        "[boundary.fixture]\npaths = ['**']\n[target.web]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
-    )]);
-    let (na_doc, na_out) = project.json(
-        &["config", "explain", "web", "rust.test.parallel", "--json"],
-        &[],
-    );
-    assert_eq!(na_out.status.code(), Some(0), "{na_doc}");
-    assert_eq!(na_doc["applies"], false);
-    assert!(
-        na_doc["not_applicable_reason"]
-            .as_str()
-            .is_some_and(|s| s.contains("command"))
-    );
-
-    let (bad_doc, bad_out) = project.json(
-        &["config", "explain", "missing", "test.budget", "--json"],
-        &[],
-    );
-    assert_eq!(bad_out.status.code(), Some(2), "{bad_doc}");
-    assert_eq!(bad_doc["diagnostics"][0]["code"], "FG6029");
+    assert_eq!(doc["default"], 0, "{doc}");
+    let rust = ".fastgate/languages/rust.yaml";
+    let project = Project::of_words(&[(rust, "profile: { debug: project }\n")]);
+    let (doc, out) = project.json(&["config", "explain", key, "--json"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{doc}");
+    assert_eq!(doc["value"], "project", "{doc}");
 }
 
 #[test]
 fn min_version_stops_the_cli_with_fg2035_before_other_errors() {
-    let project = Project::new(&[(
-        "fastgate.toml",
-        "[general]\nmin-version = \"99.0.0\"\n[future]\nunknown = true\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
-    )]);
+    let main = "min-version: 99.0.0\nfuture: { unknown: true }\n";
+    let project = Project::of_words(&[(MAIN, main)]);
     let (doc, out) = project.json(&["check", "--json"], &[]);
     assert_eq!(out.status.code(), Some(2), "{doc}");
     let diags = doc["diagnostics"].as_array().expect("diagnostics");
@@ -628,44 +456,36 @@ fn min_version_stops_the_cli_with_fg2035_before_other_errors() {
     assert_eq!(diags[0]["code"], "FG2035");
 }
 
+/// A run has a coordinator and workers, and each reads the home.
 #[test]
-fn global_deprecation_warning_appears_once_in_a_run() {
-    let project = Project::new(&[("fastgate.toml", TARGET)]);
-    let fg_home = project.home.path().join(".fastgate");
-    std::fs::create_dir_all(&fg_home).expect("mkdir .fastgate");
-    write(&fg_home, "fastgate.toml", "[defaults]\nbudget = \"10s\"\n");
+fn a_warning_about_the_home_appears_once_in_a_run() {
+    let project = Project::of_words(&[]);
+    let home = project.home.path().join(".fastgate");
+    write(&home, "fastgate.yaml", "future-key: true\n");
     let env = [("FASTGATE_GUARD", "off")];
-    let (doc, out) = project.json(&["run", "--json", "t"], &env);
+    let (doc, out) = project.json(&["run", "--json", "api.words"], &env);
     assert_eq!(out.status.code(), Some(0), "{doc}");
-    let count = doc["diagnostics"]
-        .as_array()
-        .expect("diagnostics")
-        .iter()
-        .filter(|d| d["code"] == "FG2033")
-        .count();
-    assert_eq!(count, 1, "{doc}");
+    let told = doc["diagnostics"].as_array().expect("diagnostics").iter();
+    let told = told.filter(|d| d["cause"].as_str().unwrap().contains("future-key"));
+    assert_eq!(told.count(), 1, "{doc}");
 
     let checked = project.run(&["check"], &env);
-    assert_eq!(checked.status.code(), Some(0), "{}", stderr(&checked));
-    assert_eq!(
-        stderr(&checked).matches("warning[FG2033]").count(),
-        1,
-        "{}",
-        stderr(&checked)
-    );
+    let err = stderr(&checked);
+    assert_eq!(checked.status.code(), Some(0), "{err}");
+    assert_eq!(err.matches("unknown key `future-key`").count(), 1, "{err}");
 }
 
-fn fast_and_slow_target() -> Project {
-    Project::new(&[(
-        "fastgate.toml",
-        "[boundary.fixture]\npaths = ['**']\n[target.a]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = false\n\
-         [target.b]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"sleep\", \"0.5\"]\n",
-    )])
+/// The checks `api.fast` and `api.slow`.
+fn fast_and_slow() -> Project {
+    let checks = "paths: [api/**]\ncustom:\n  \
+                  fast: { type: test, run: ['true'], reads: [] }\n  \
+                  slow: { type: test, run: [sleep, '0.5'], reads: [] }\n";
+    Project::of_words(&[(API, checks)])
 }
 
 #[test]
 fn set_overrides_reach_config_show_explain_and_plan() {
-    let project = fast_and_slow_target();
+    let project = fast_and_slow();
     let env = [("FASTGATE_GUARD", "off")];
     let (show_doc, show_out) = project.json(
         &[
@@ -673,9 +493,9 @@ fn set_overrides_reach_config_show_explain_and_plan() {
             "show",
             "--json",
             "--set",
-            "test.budget=12s",
+            "checks.case-limit=12s",
             "--set",
-            "target.b.budget=100ms",
+            "api.slow.case-limit=100ms",
         ],
         &env,
     );
@@ -685,7 +505,7 @@ fn set_overrides_reach_config_show_explain_and_plan() {
             .as_array()
             .expect("values")
             .iter()
-            .any(|row| row["key"] == "target.b.budget" && row["value"] == "100ms"),
+            .any(|row| row["key"] == "api.slow.case-limit" && row["value"] == "100ms"),
         "{show_doc}"
     );
 
@@ -695,21 +515,20 @@ fn set_overrides_reach_config_show_explain_and_plan() {
             &[
                 "config",
                 "explain",
-                "b",
-                "budget",
+                "api.slow",
+                "case-limit",
                 "--json",
                 "--set",
-                "target.b.budget=100ms",
+                "api.slow.case-limit=100ms",
             ],
             &env,
         );
         assert_eq!(exp_out.status.code(), Some(0), "{exp_doc}");
         assert_eq!(exp_doc["value"], "100ms");
-        assert_eq!(exp_doc["in_pass_key"], true);
     }
 
     let (plan_doc, plan_out) =
-        project.json(&["plan", "--json", "--set", "general.tier=heavy"], &env);
+        project.json(&["plan", "--json", "--set", "checks.fail-fast=false"], &env);
     assert_eq!(plan_out.status.code(), Some(0), "{plan_doc}");
 
     let (bad_doc, bad_out) =
@@ -718,10 +537,10 @@ fn set_overrides_reach_config_show_explain_and_plan() {
     assert_eq!(bad_doc["diagnostics"][0]["code"], "FG2038");
 }
 
-/// The coordinator and its workers must see the same value, so `b` runs out of its 100 ms.
+/// The coordinator and its workers must see the same value, so `api.slow` runs out of its 100 ms.
 #[test]
 fn a_set_override_reaches_a_runs_workers_and_its_report() {
-    let project = fast_and_slow_target();
+    let project = fast_and_slow();
     let env = [("FASTGATE_GUARD", "off")];
     let (run_doc, run_out) = project.json(
         &[
@@ -729,19 +548,23 @@ fn a_set_override_reaches_a_runs_workers_and_its_report() {
             "--json",
             "--no-fail-fast",
             "--set",
-            "target.b.budget=100ms",
-            "a",
-            "b",
+            "api.slow.case-limit=100ms",
+            "api.fast",
+            "api.slow",
         ],
         &env,
     );
-    let unjudged = crate::common::assert_timeout(&run_doc, crate::common::code(&run_out), "b");
-    assert_eq!(run_doc["set"], serde_json::json!(["target.b.budget=100ms"]));
+    let unjudged =
+        crate::common::assert_timeout(&run_doc, crate::common::code(&run_out), "api.slow");
+    assert_eq!(
+        run_doc["set"],
+        serde_json::json!(["api.slow.case-limit=100ms"])
+    );
     let targets = run_doc["targets"].as_array().expect("targets");
     let b = targets
         .iter()
-        .find(|t| t["name"] == "b")
-        .expect("target b row");
+        .find(|t| t["name"] == "api.slow")
+        .expect("the row of the slow check");
     assert_eq!(
         b["status"],
         if unjudged { "not_run" } else { "failed" },
@@ -750,102 +573,17 @@ fn a_set_override_reaches_a_runs_workers_and_its_report() {
     assert_eq!(b["settings"]["schema"], 2, "{b}");
     assert_eq!(b["settings"]["run"]["budget_ms"], 100, "{b}");
     assert_eq!(
-        b["settings"]["sources"]["budget"]["source"], "flag --set target.b.budget=100ms",
+        b["settings"]["sources"]["budget"]["source"], "flag --set api.slow.case-limit=100ms",
         "{b}"
     );
     assert_eq!(run_doc["failures"][0]["why"], "timed_out", "{run_doc}");
 }
 
-#[cfg(feature = "schema")]
-#[test]
-fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
-    let project = Project::new(&[(
-        "fastgate.toml",
-        "[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
-    )]);
-    let key = "languages.rust.profile.debug";
-    let (key_doc, key_out) = project.json(&["config", "explain", key, "--json"], &[]);
-    assert_eq!(key_out.status.code(), Some(0), "{key_doc}");
-    assert_eq!(key_doc["default"], 0, "{key_doc}");
-
-    let text = project.run(
-        &["config", "explain", "api", "rust.test.profile.debug"],
-        &[],
-    );
-    assert_eq!(text.status.code(), Some(0));
-    let out = String::from_utf8_lossy(&text.stdout);
-    assert!(
-        out.contains("rust.test.profile.debug = 0   for target api"),
-        "{out}"
-    );
-    assert!(out.contains("built-in"), "{out}");
-    assert!(
-        out.contains("to use the project's own value: debug = \"project\""),
-        "{out}"
-    );
-    assert!(out.contains("in the pass key: yes"), "{out}");
-    assert!(out.contains("in the build group: yes"), "{out}");
-
-    let deps = project.run(
-        &[
-            "config",
-            "explain",
-            "api",
-            "rust.test.profile.dependencies.debug",
-        ],
-        &[],
-    );
-    assert_eq!(deps.status.code(), Some(0));
-    let deps_out = String::from_utf8_lossy(&deps.stdout);
-    assert!(deps_out.contains("built-in"), "{deps_out}");
-    assert!(
-        deps_out.contains("to use the project's own value: debug = \"project\""),
-        "{deps_out}"
-    );
-
-    let opted_out = Project::new(&[(
-        "fastgate.toml",
-        "[rust.test.profile]\ndebug = \"project\"\n[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
-    )]);
-    let text2 = opted_out.run(
-        &["config", "explain", "api", "rust.test.profile.debug"],
-        &[],
-    );
-    assert_eq!(text2.status.code(), Some(0));
-    let out2 = String::from_utf8_lossy(&text2.stdout);
-    assert!(
-        out2.contains("rust.test.profile.debug = project   for target api"),
-        "{out2}"
-    );
-    assert!(!out2.contains("to use the project's own value"), "{out2}");
-}
-mod migrated;
-mod numbers;
 mod reserve;
-mod share;
 mod steps;
+#[cfg(feature = "schema")]
 mod versions;
 #[cfg(feature = "schema")]
 mod words;
-
-#[test]
-fn protected_ignored_glob_hints_do_not_repeat_secret_names() {
-    let p = Project::new(&[
-        (
-            "fastgate.toml",
-            &format!(
-                "{}cache-inputs = 'declared'\n",
-                TARGET.replace("['fastgate.toml']", "['fastgate.toml', 'app/**/*.rs']")
-            ),
-        ),
-        (".gitignore", "/app/*/\n"),
-        ("app/private-hint-12/input.rs", "ignored"),
-        ("app/generated/input.rs", "visible"),
-    ]);
-    let (doc, out) = p.json(&["check", "--json"], &[("GITHUB_TOKEN", "private-hint-12")]);
-    assert!(out.status.success());
-    assert!(doc["hints"].to_string().contains("generated"));
-    assert!(!doc.to_string().contains("private-hint-12"));
-}
 
 mod resources;

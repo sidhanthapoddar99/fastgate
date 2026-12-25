@@ -26,6 +26,7 @@ pub(crate) mod progress;
 pub(crate) mod proof;
 pub(crate) mod record;
 pub(crate) mod reused;
+pub(crate) mod settle;
 pub(crate) mod skip_list;
 pub(crate) mod stopped;
 pub(crate) mod untested;
@@ -125,31 +126,67 @@ pub(crate) fn automatic(
 /// The most targets an unknown name is answered with. `fastgate plan` lists them all.
 const MOST_NAMED: usize = 10;
 
+/// Resolves `asked` against `known` check names: an exact match wins, or a short name without `.`
+/// when exactly one `<boundary>.<name>` ends with it.
+pub(crate) fn resolve_name(asked: &str, known: &[String]) -> fastgate_diag::Result<String> {
+    if known.iter().any(|k| k == asked) {
+        return Ok(asked.to_owned());
+    }
+    if !asked.contains('.') {
+        let matches: Vec<&str> = known
+            .iter()
+            .filter(|k| k.split_once('.').is_some_and(|(_, own)| own == asked))
+            .map(String::as_str)
+            .collect();
+        if let [only] = matches.as_slice() {
+            return Ok((*only).to_owned());
+        }
+        if matches.len() > 1 {
+            return Err(Diagnostic::error(
+                &code::UNKNOWN_TARGET,
+                format!("more than one check is named `{asked}`"),
+            )
+            .note(format!("name one of: {}", matches.join(", ")))
+            .boxed());
+        }
+    }
+    let mut d = Diagnostic::error(
+        &code::UNKNOWN_TARGET,
+        format!("no check is named `{asked}`"),
+    );
+    if let Some(close) = crate::frame::suggest::closest(asked, known) {
+        d = d.note(format!("closest: {close}"));
+    } else if known.len() <= MOST_NAMED {
+        d = d.note(format!("the checks are: {}", known.join(", ")));
+    }
+    Err(d.boxed())
+}
+
 /// The targets named on the command line, each checked against the config.
 pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
     let known: Vec<String> = loaded.config.runs.keys().cloned().collect();
-    let mut faults = Vec::new();
-    for n in names.iter().filter(|n| !known.contains(n)) {
-        let mut d = Diagnostic::error(&code::UNKNOWN_TARGET, format!("no check is named `{n}`"));
-        if let Some(close) = crate::frame::suggest::closest(n, &known) {
-            d = d.note(format!("closest: {close}"));
-        } else if known.len() <= MOST_NAMED {
-            d = d.note(format!("the checks are: {}", known.join(", ")));
+    let (mut resolved, mut faults) = (Vec::with_capacity(names.len()), Vec::new());
+    for n in names {
+        match resolve_name(n, &known) {
+            Ok(name) => resolved.push(name),
+            Err(d) => faults.push(*d),
         }
-        faults.push(d);
     }
     if !faults.is_empty() {
         return Err(Failure(faults));
     }
     let left_out = known
         .iter()
-        .filter(|k| !names.contains(k))
+        .filter(|k| !resolved.contains(k))
         .map(|k| (k.clone(), "not named".to_owned()))
         .collect();
     // A name given twice runs once: two runs of one target in one run would share its log and
     // its row in the history.
     let mut seen = std::collections::BTreeSet::new();
-    let targets: Vec<String> = names.iter().filter(|n| seen.insert(*n)).cloned().collect();
+    let targets: Vec<String> = resolved
+        .into_iter()
+        .filter(|n| seen.insert(n.clone()))
+        .collect();
     Ok(Picked {
         header: match targets.len() {
             1 => "1 named check".to_owned(),
@@ -183,20 +220,14 @@ pub(crate) fn from_plan(
         if targets.contains(name) {
             continue;
         }
-        let why = if let Some(c) = plan.covered.iter().find(|c| &c.target.name == name) {
-            format!("covered by {}", c.by)
-        } else {
-            match t.selection {
-                SelectionKind::OptIn => {
-                    "`when: asked`: runs only by name or with `fastgate run --all`".to_owned()
-                }
-                SelectionKind::Affected if base.is_none() => {
-                    "`when: change`: runs only when changes reach it".to_owned()
-                }
-                _ => "the changes do not reach it".to_owned(),
+        let why = match t.selection {
+            SelectionKind::OptIn => "`when: asked`: runs only by name or with `fastgate run --all`",
+            SelectionKind::Affected if base.is_none() => {
+                "`when: change`: runs only when changes reach it"
             }
+            _ => "the changes do not reach it",
         };
-        left_out.push((name.clone(), why));
+        left_out.push((name.clone(), why.to_owned()));
     }
     Picked {
         targets,
@@ -214,7 +245,6 @@ pub(crate) fn from_plan(
         reasons: plan
             .run
             .iter()
-            .chain(plan.covered.iter().map(|covered| &covered.target))
             .map(|target| {
                 (
                     target.name.clone(),
@@ -532,16 +562,16 @@ pub(crate) fn pick(
         let mut picked = named(loaded, &all)?;
         picked.header = "every test in every boundary".into();
         if !one_case {
-            covered::leave_out(loaded, &mut picked, &[]);
+            covered::leave_out(loaded, &mut picked);
         }
         return Ok(picked);
     }
     let changed = m.get_one::<String>("changed").map(String::as_str);
     if !names.is_empty() {
         let _span = fastgate_base::trace::span("selection");
-        let mut picked = boundaries::explicit(loaded, opened, &names, (changed, sight))?;
+        let (mut picked, _typed) = boundaries::explicit(loaded, opened, &names, (changed, sight))?;
         if !one_case {
-            covered::leave_out(loaded, &mut picked, &names);
+            covered::leave_out(loaded, &mut picked);
         }
         return Ok(picked);
     }
@@ -629,7 +659,6 @@ pub(crate) fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnosti
         seen: Seen::default(),
         diagnostics: Vec::new(),
         stopped: None,
-        prepared: None,
     }
 }
 

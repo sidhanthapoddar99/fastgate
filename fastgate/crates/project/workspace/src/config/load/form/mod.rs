@@ -4,21 +4,23 @@
 
 mod counted;
 mod home;
+mod links;
 mod over;
 mod spots;
 mod whose;
 
-pub(super) use home::{HomeFiles, file as home_file, read as read_home};
+pub(super) use home::{HomeFiles, Wanted, file as home_file, read as read_home};
 pub(super) use spots::written;
 
-use super::layers::{Found, read_ignored, shown};
+use super::found::{Found, read_ignored, shown};
 use super::{
     ConfigFile, Enter, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER,
+    machine,
 };
 use crate::config::form::facts::{Facts, Seen};
 use crate::config::form::files::{self, Listings};
-use crate::config::form::{lower, tree, typed};
-use crate::config::tree::merge::{Policy, merge};
+use crate::config::form::{SINCE, lower, tree, typed};
+use crate::config::tree::merge::merge;
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, yaml_doc};
 use fastgate_base::config_files::MAIN;
@@ -30,20 +32,14 @@ pub(super) fn is_main(file: &Path) -> bool {
     file.ends_with(Path::new(PROJECT_FOLDER).join(MAIN))
 }
 
-/// Whether this program still reads the form of fastgate 0.8. Only a debug build does, for the
-/// fixtures of the tests that write it.
-pub(super) fn reads_old() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("FG_TEST_OLD_FORM").is_none_or(|v| v != "refuse")
-}
-
 /// The fault of a project that has only the files of the old form.
 pub(super) fn old_form(file: &Path) -> Diagnostic {
-    Diagnostic::error(
-        &codes::config::OLD_LAYOUT,
-        "this config has the form of fastgate 0.8. Run `fastgate config migrate`, read what it \
-         shows, then run it with `--write`",
-    )
-    .at(Location::file(file.to_owned()))
+    let why = format!(
+        "this config has the form of fastgate 0.8, which nothing reads any more. Fastgate {SINCE} \
+         is the last version that can turn it into the new form: with it, run `fastgate config \
+         migrate`, read what it shows, then run it with `--write`"
+    );
+    Diagnostic::error(&codes::config::OLD_LAYOUT, why).at(Location::file(file.to_owned()))
 }
 
 /// What a project's own files were read from, beside the files with a text.
@@ -102,10 +98,9 @@ pub(super) fn gather(
     found: &mut Found,
 ) -> Result<Gathered, Vec<Diagnostic>> {
     let mut over = over::Over::new(options);
-    let choice = over.machine_layers();
     let home = options.home.as_deref();
-    let folder = super::machine::choose(root, home, user_home, &choice, found);
-    let machine = super::machine_layers(folder.as_ref(), home, found);
+    let folder = machine::choose(root, (home, user_home), &over.config_dirs(), found);
+    let machine = machine::read(folder.as_ref(), home, found);
     let levels = levels(root, found)?;
     if let Some(old) = needs_newer(&levels.project, options) {
         return Err(vec![old]);
@@ -113,13 +108,20 @@ pub(super) fn gather(
     let mut merged = machine.base.clone();
     let mut layers = machine.layers;
     for level in [&levels.project, &levels.local] {
+        if level.is_empty_table() {
+            continue;
+        }
         found.faults.extend(typed::faults(level));
-        merge(&mut merged, level.clone(), Policy::Over, &mut Vec::new());
+        if merged.is_empty_table() {
+            merged = level.clone();
+        } else {
+            merge(&mut merged, level.clone());
+        }
     }
-    let [variables, flags] = over.named.clone();
     over.put(&mut merged);
     layers.extend(over.reserve());
     found.faults.append(&mut over.faults);
+    let [variables, flags] = over.named;
     if merged.source == Source::Default {
         merged.source = levels.project.source.clone();
     }
@@ -150,18 +152,17 @@ pub(super) fn gather(
         layers,
         machine_folder: folder,
         includes: levels.paths,
-        folder_globs: Vec::new(),
         made: Made {
             recipes: lowered.recipes,
             resources: lowered.resources,
-            sources: Some(Sources {
+            sources: Sources {
                 tree: merged,
                 levels: vec![machine.base, levels.project, levels.local, variables, flags],
                 listings: levels.listings,
                 code: facts.into_seen(),
                 names: lowered.names,
                 absent: lowered.absent,
-            }),
+            },
         },
     })
 }
@@ -213,25 +214,23 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
         let stray = Diagnostic::error(&codes::config::UNKNOWN_KEY, why);
         found.faults.push(stray.at(Location::file(shown)));
     }
+    links::check_folders(root, found);
     let mut levels = Levels {
         project: Node::empty_table(),
         local: Node::empty_table(),
         paths: Vec::new(),
         listings: listed.folders,
     };
-    for file in &listed.files {
-        found.files.insert(file.path.clone(), ConfigFile::Required);
-        let Some(text) = found.read_file(&file.path) else {
-            continue;
-        };
-        let level = match file.local {
-            true => &mut levels.local,
-            false => &mut levels.project,
-        };
-        let placed = yaml_doc::parse_file(&text, &shown(root, &file.path))
-            .and_then(|held| tree::place(level, file, held));
-        if let Err(fault) = placed {
-            found.faults.push(*fault);
+    let parsed = read_and_parse(root, &listed.files, found);
+    for (file, held) in listed.files.iter().zip(parsed) {
+        if let Some(held) = held {
+            let level = match file.local {
+                true => &mut levels.local,
+                false => &mut levels.project,
+            };
+            if let Err(fault) = held.and_then(|node| tree::place(level, file, node)) {
+                found.faults.push(*fault);
+            }
         }
         if file.local || file.kind != files::Kind::Project {
             levels.paths.push(file.path.clone());
@@ -241,17 +240,52 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
     Ok(levels)
 }
 
-/// Two boundaries whose names differ only in case are one file on some computers.
+/// Reads and parses every YAML config file, in parallel only when total input is large enough to
+/// pay for worker threads.
+fn read_and_parse(
+    root: &Path,
+    files: &[files::Found],
+    found: &mut Found,
+) -> Vec<Option<fastgate_diag::Result<Node>>> {
+    let mut texts = Vec::with_capacity(files.len());
+    let mut total_bytes = 0usize;
+    for file in files {
+        found.files.insert(file.path.clone(), ConfigFile::Required);
+        let text = found.read_file(&file.path);
+        total_bytes += text.as_ref().map_or(0, String::len);
+        texts.push(text);
+    }
+    let parse_one = |(file, text): (&files::Found, &Option<String>)| {
+        text.as_deref()
+            .map(|text| yaml_doc::parse_file(text, &shown(root, &file.path)))
+    };
+    let pairs: Vec<_> = files.iter().zip(&texts).collect();
+    if pairs.len() < 16 || total_bytes < 64 * 1024 {
+        return pairs.into_iter().map(parse_one).collect();
+    }
+    let threads = fastgate_base::threads::own_or_one().min(8);
+    let results = fastgate_base::parallel::ordered(&pairs, threads, |pair| parse_one(*pair));
+    results.into_iter().map(Option::unwrap_or_default).collect()
+}
+
+/// Two files whose names differ only in case are one file on some computers.
 fn twice(levels: &Levels, found: &mut Found) {
-    let mut seen: Vec<(String, &Source, &String)> = Vec::new();
-    for (name, node) in typed::named(&levels.project, files::Shelf::Boundaries) {
-        let plain = name.to_lowercase();
-        if let Some((_, first, other)) = seen.iter().find(|(held, ..)| *held == plain) {
-            let why = format!("boundary `{name}` has the name of `{other}`, which is in {first}");
-            let fault = Diagnostic::error(&codes::config::BAD_NAME, why);
-            found.faults.push(node.source.place(fault, name));
+    for (shelf, label) in [
+        (files::Shelf::Boundaries, "boundary"),
+        (files::Shelf::Resources, "resource file"),
+        (files::Shelf::Recipes, "recipe"),
+    ] {
+        let mut seen: Vec<(String, &Source, &String)> = Vec::new();
+        for (name, node) in typed::named(&levels.project, shelf) {
+            let plain = name.to_lowercase();
+            if let Some((_, first, other)) = seen.iter().find(|(held, ..)| *held == plain) {
+                let why =
+                    format!("{label} `{name}` has the name of `{other}`, which is in {first}");
+                let fault = Diagnostic::error(&codes::config::BAD_NAME, why);
+                found.faults.push(node.source.place(fault, name));
+            }
+            seen.push((plain, &node.source, name));
         }
-        seen.push((plain, &node.source, name));
     }
 }
 
@@ -260,7 +294,5 @@ fn needs_newer(project: &Node, options: &LoadOptions) -> Option<Diagnostic> {
     let entry = project.entry(&["min-version"])?;
     let mut general = Node::empty_table();
     general.put(&["general", "min-version"], entry.clone());
-    // No file of this form is too old yet, so a number from before the form asks nothing. The release
-    // that stops reading one of its keys names `OLDEST_CONFIG` here.
-    super::versions::check(&general, options.running_version.as_deref(), None)
+    super::versions::check(&general, options.running_version.as_deref())
 }

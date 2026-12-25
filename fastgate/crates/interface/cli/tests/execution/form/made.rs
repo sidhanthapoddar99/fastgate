@@ -37,7 +37,7 @@ fn project() -> Project {
 /// The warnings about what the check reads.
 fn told(report: &Value) -> Vec<&'static str> {
     let text = report.to_string();
-    let codes = ["FG2048", "FG2050", "FG4014"].into_iter();
+    let codes = ["FG2048", "FG4014"].into_iter();
     codes.filter(|code| text.contains(code)).collect()
 }
 

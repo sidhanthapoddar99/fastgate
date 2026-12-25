@@ -74,13 +74,6 @@ impl Kind {
         }
     }
 
-    fn initial_memory(self) -> u64 {
-        match self {
-            Self::Lint => 1 << 30,
-            Self::Typecheck => 4 << 30,
-        }
-    }
-
     fn whole_unit(self) -> bool {
         matches!(self, Self::Typecheck)
     }
@@ -224,13 +217,6 @@ fn load_pick(
             Some(&inventory.tracked),
             || Ok(&repo),
         )?);
-        notices.extend(super::plan::passed_over(
-            (&loaded, &repo),
-            (kind.rungs(), &[&names[..], &pick.commands[..]].concat()),
-            reference,
-            (&changed, &inventory),
-            sight,
-        )?);
     }
     Ok((loaded, repo, pick, seen))
 }
@@ -257,14 +243,14 @@ fn outcome(
     pick: &pick::Pick,
     results: &[UnitResult],
     skipped: &[String],
-    credit: &[&UnitResult],
+    borrowed: (&[&UnitResult], &[String]),
 ) -> Judged {
     let kind = pick.kind;
     let coverage::Decision {
         uncovered,
         credited,
         waived,
-    } = coverage::decide(loaded, pick, results, credit);
+    } = coverage::decide(loaded, pick, results, borrowed);
     let no_work = results.is_empty() && credited.is_empty() && uncovered.is_none();
     let summary = Summary::of(results);
     let exit = match summary.exit() {

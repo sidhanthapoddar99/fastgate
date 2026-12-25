@@ -1,9 +1,0 @@
-paths = [
-    "discovery/stackit/*",
-    "discovery/stackit/testdata/**",
-]
-uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
-
-[target.go-discovery-stackit]
-runner = "go"
-packages = ["./discovery/stackit"]

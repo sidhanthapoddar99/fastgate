@@ -9,6 +9,7 @@
 pub(super) mod uplifted;
 
 use super::messages::{FirstPartyMessage, TargetMsg, package_root_from_id};
+use crate::cargo_files::is_library;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -212,16 +213,9 @@ pub(super) fn locate_unit(
 }
 
 fn artifact_kind(target: &TargetMsg, test: bool, package: Option<&str>) -> Kind {
-    const LIBRARIES: [&str; 6] = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
-    let is = |kinds: &[&str]| {
-        target
-            .kind
-            .iter()
-            .any(|kind| kinds.contains(&kind.as_str()))
-    };
-    if !test && is(&["custom-build"]) {
+    if !test && target.kind.iter().any(|kind| kind == "custom-build") {
         Kind::Script
-    } else if !test && is(&LIBRARIES) {
+    } else if !test && is_library(&target.kind) {
         Kind::Library {
             package: package.unwrap_or_default().to_owned(),
             name: target.name.replace('-', "_"),

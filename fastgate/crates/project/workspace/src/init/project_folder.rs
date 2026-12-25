@@ -1,7 +1,8 @@
 //! The project's own `.fastgate/` folder, as a new project gets it.
 
 use crate::config::PROJECT_FOLDER;
-use crate::config::load::boundary_file;
+use crate::config::load::BOUNDARIES;
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes::config as code, codes::home};
 use std::io::ErrorKind;
@@ -17,7 +18,7 @@ pub struct NewFile {
 impl NewFile {
     /// The file of boundary `name`.
     pub fn boundary(name: &str, text: String) -> Self {
-        let path = format!("{}/{name}.yaml", boundary_file::FOLDER);
+        let path = format!("{BOUNDARIES}/{name}.yaml");
         Self { path, text }
     }
 }
@@ -46,9 +47,14 @@ pub fn first_boundary(root: &Path) -> fastgate_diag::Result<Option<String>> {
     first(root, ".yaml")
 }
 
-/// A file of the form that fastgate 0.8 read: one of `names`, or a boundary's.
-pub fn older_config(root: &Path, names: &[&str]) -> fastgate_diag::Result<Option<PathBuf>> {
-    let mut paths = names.iter().map(|name| root.join(name));
+/// One person's own settings beside [`OLD_MAIN`].
+const OLD_LOCAL: &str = "fastgate.local.toml";
+
+/// A file of the form that fastgate 0.8 read: one at the project root, or a boundary's.
+pub fn older_config(root: &Path) -> fastgate_diag::Result<Option<PathBuf>> {
+    let mut paths = [OLD_MAIN, OLD_LOCAL]
+        .map(|name| root.join(name))
+        .into_iter();
     if let Some(path) = paths.find(|path| std::fs::symlink_metadata(path).is_ok()) {
         return Ok(Some(path));
     }
@@ -56,10 +62,10 @@ pub fn older_config(root: &Path, names: &[&str]) -> fastgate_diag::Result<Option
 }
 
 fn first(root: &Path, end: &str) -> fastgate_diag::Result<Option<String>> {
-    if !folder(root, PROJECT_FOLDER)? || !folder(root, boundary_file::FOLDER)? {
+    if !folder(root, PROJECT_FOLDER)? || !folder(root, BOUNDARIES)? {
         return Ok(None);
     }
-    let path = root.join(boundary_file::FOLDER);
+    let path = root.join(BOUNDARIES);
     let unread = |e| Diagnostic::io(&code::UNREADABLE, &path, "read", &e);
     let mut names = Vec::new();
     for entry in std::fs::read_dir(&path).map_err(unread)? {
@@ -67,7 +73,7 @@ fn first(root: &Path, end: &str) -> fastgate_diag::Result<Option<String>> {
     }
     let names = names.iter().map(|name| name.to_string_lossy());
     let first = names.filter(|name| name.ends_with(end)).min();
-    Ok(first.map(|name| format!("{}/{name}", boundary_file::FOLDER)))
+    Ok(first.map(|name| format!("{BOUNDARIES}/{name}")))
 }
 
 /// Writes `files` below `root`, with a warning for each that a power cut may still take back. One

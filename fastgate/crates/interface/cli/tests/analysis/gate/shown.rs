@@ -2,8 +2,8 @@
 //! `execution::hanging` looks at. Here are the units of its other rungs, and the gate that has
 //! nothing to show.
 
-use super::command_units::unit;
-use super::{CONFIG, Sample, code, fifo, fixture, guard_off};
+use super::command_units::command_at;
+use super::{Sample, code, fifo, fixture, guard_off};
 use crate::common::{LIGHT_JOBS, commit, conforms, interrupt, stderr, stdout};
 use fastgate_base::test_wait::until;
 use serde_json::{Value, json};
@@ -17,15 +17,16 @@ fn paused() -> Sample {
     for name in ["lint", "types"] {
         fifo(&root.join(format!(".git/{name}.release")));
     }
-    let waits = "touch .git/lint.ready; cat .git/lint.release; test ";
-    let style = unit("app-style", "lint", "style.txt").replace("\"test ", &format!("\"{waits}"));
+    let waits = "touch .git/lint.ready; cat .git/lint.release";
+    let style = ("style", "lint", "app/style.txt");
+    let judges = format!(r#"{waits}; test "$(cat app/style.txt)" = ok"#);
+    command_at(&sample, style, &judges);
     let tsc = fs::read_to_string(root.join("app/tsc")).unwrap().replace(
         "echo check >>",
         "touch \"$top/.git/types.ready\"; cat \"$top/.git/types.release\"; echo check >>",
     );
     fs::write(root.join("app/tsc"), tsc).unwrap();
     fs::write(root.join("app/style.txt"), "ok\n").unwrap();
-    crate::common::write(root, "fastgate.toml", &format!("{CONFIG}{style}"));
     commit(root, "units that wait");
     sample
 }
@@ -60,19 +61,19 @@ fn the_queue_shows_the_unit_that_a_gate_runs_and_a_stop_names_it() {
     let mut gate = sample.command();
     gate.args(["gate", "--all", "--json"])
         .env(LIGHT_JOBS.0, LIGHT_JOBS.1);
-    let tests = json!(["app-tests", null, "queued"]);
-    let types = |state: &str| json!(["app-types", "typecheck", state]);
+    let tests = json!(["app.tests", null, "queued"]);
+    let types = |state: &str| json!(["app.typecheck", "typecheck", state]);
     let out =
         interrupt::interrupt_after_inspecting_barrier(&mut gate, &git.join("lint.ready"), || {
-            let seen = shows(&sample, &json!(["app-style", "lint", "running"]));
+            let seen = shows(&sample, &json!(["style.ok", "lint", "running"]));
             let seen = seen.as_array().unwrap();
             assert!(seen.contains(&tests), "{seen:?}");
             assert!(!seen.contains(&types("running")), "{seen:?}");
             fs::write(git.join("lint.release"), []).unwrap();
             let seen = shows(&sample, &types("running"));
             let ended = [
-                json!(["app-style", "lint", "passed"]),
-                json!(["app-lint", "lint", "passed"]),
+                json!(["style.ok", "lint", "passed"]),
+                json!(["scripts.lint", "lint", "passed"]),
             ];
             let seen = seen.as_array().unwrap();
             assert!(ended.iter().all(|row| seen.contains(row)), "{seen:?}");
@@ -85,7 +86,10 @@ fn the_queue_shows_the_unit_that_a_gate_runs_and_a_stop_names_it() {
         .filter_map(|note| note.as_str()?.strip_prefix("ran until the stop: "))
         .collect();
     assert_eq!(ran.len(), 1, "{doc:#}");
-    assert!(ran[0].starts_with("typecheck app-types, for "), "{ran:?}");
+    assert!(
+        ran[0].starts_with("typecheck app.typecheck, for "),
+        "{ran:?}"
+    );
 }
 
 /// Only its summary, because nothing of it ran.

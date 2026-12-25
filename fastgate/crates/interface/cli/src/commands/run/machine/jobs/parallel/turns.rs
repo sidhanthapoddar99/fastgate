@@ -5,8 +5,7 @@
 //! - Targets whose runner keeps the folder to itself until its last test has ended. The second one
 //!   would only wait for it, with its threads held.
 
-use super::super::super::again;
-use crate::commands::run::Stands;
+use crate::commands::run::{Stands, keyed_leaf};
 use fastgate_run::language::Languages;
 use fastgate_run::verdict_cache::built_in;
 use fastgate_workspace::config::{JobId, Loaded, RunKind};
@@ -33,8 +32,8 @@ impl Turns {
                 return built_in(&words, run.cwd.as_deref().unwrap_or(root), &run.env);
             }
             let env = || {
-                let (leaf, place) = (again::leaf(config, id), (root, config, languages));
-                Some(again::keyed_leaf(leaf, (lease, Stands::Inside), place)?.1)
+                let place = (root, config, languages);
+                Some(keyed_leaf(id.run_name(), (lease, Stands::Inside), place)?.1)
             };
             let language = languages.of(run);
             let folder = language.and_then(|language| language.build_folder(root, run, &env));

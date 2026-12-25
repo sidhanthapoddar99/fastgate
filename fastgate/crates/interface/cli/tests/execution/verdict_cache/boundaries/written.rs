@@ -2,19 +2,14 @@
 //! file it writes and reads back, which keeps a pass only where the config says the run writes it.
 
 use super::super::left_behind::left;
-use super::{project, run};
+use super::{front, project_with, run};
 use crate::common::{Sample, commit};
 use serde_json::Value;
 
 #[test]
 fn ignored_open_during_a_rewrite_cannot_stamp_the_later_bytes() {
-    let sample = project("web/input");
-    let file = sample.dir.path().join("fastgate.toml");
-    let config = crate::common::project_text(file).unwrap().replace(
-        r#"["cat", "web/input"]"#,
-        r#"["sh", "-c", "cat web/dist/input && echo later >> web/dist/input"]"#,
-    );
-    sample.write("fastgate.toml", &config);
+    let command = r#"[sh, -c, "cat web/dist/input && echo later >> web/dist/input"]"#;
+    let sample = project_with(&front(command, ""));
     sample.write(".gitignore", "/web/dist/\n");
     sample.write("web/dist/input", "before");
     commit(sample.dir.path(), "rewrite omitted input");
@@ -30,13 +25,8 @@ fn ignored_open_during_a_rewrite_cannot_stamp_the_later_bytes() {
 
 #[test]
 fn excluded_output_can_be_reopened_and_removed_during_the_test() {
-    let sample = project("web/input");
-    let path = sample.dir.path().join("fastgate.toml");
-    let cmd = r#"["sh", "-ec", "echo query > web/data/queries.active && cat web/data/queries.active && rm web/data/queries.active"]"#;
-    let config = crate::common::project_text(path)
-        .unwrap()
-        .replace(r#"["cat", "web/input"]"#, cmd);
-    sample.write("fastgate.toml", &config);
+    let cmd = r#"[sh, -ec, "echo query > web/data/queries.active && cat web/data/queries.active && rm web/data/queries.active"]"#;
+    let sample = project_with(&front(cmd, ""));
     sample.write(".fastignore", "/web/data/\n");
     sample.write(".gitignore", "/web/data/\n");
     sample.write("web/data/prior", "old");
@@ -51,18 +41,12 @@ fn excluded_output_can_be_reopened_and_removed_during_the_test() {
 const OUTPUT: &str = "web/types/vendor/test.d.ts";
 
 /// The project whose `ui` writes [`OUTPUT`] and reads it back, the same bytes on every run, with
-/// `extra` added to its target table.
-fn writes_then_reads(extra: &str) -> Sample {
-    let sample = project("web/input");
-    let file = sample.dir.path().join("fastgate.toml");
-    let config = crate::common::project_text(file)
-        .unwrap()
-        .replace(
-            r#"["cat", "web/input"]"#,
-            &format!(r#"["sh", "-ec", "mkdir -p web/types/vendor && cat web/input > {OUTPUT} && cat {OUTPUT}"]"#),
-        )
-        .replace("[target.ui]\n", &format!("[target.ui]\n{extra}"));
-    sample.write("fastgate.toml", &config);
+/// `line` added to the check.
+fn writes_then_reads(line: &str) -> Sample {
+    let command = format!(
+        r#"[sh, -ec, "mkdir -p web/types/vendor && cat web/input > {OUTPUT} && cat {OUTPUT}"]"#
+    );
+    let sample = project_with(&front(&command, line));
     sample.write(".gitignore", "/web/types/\n");
     commit(
         sample.dir.path(),
@@ -83,7 +67,7 @@ fn stored(doc: &Value) -> bool {
 /// write from another program's, so the run stores no pass and names both settling lines, and the
 /// earlier pass stays. Adding the file to `.fastignore` then lets the pass be stored and reused.
 #[test]
-fn an_ignored_file_a_test_writes_over_and_reads_back_needs_an_exclude_or_rewrites() {
+fn an_ignored_file_a_test_writes_over_and_reads_back_needs_an_exclude_or_writes() {
     let sample = writes_then_reads("");
     assert!(stored(&run(&sample, "fresh")));
     run(&sample, "reused");
@@ -98,11 +82,8 @@ fn an_ignored_file_a_test_writes_over_and_reads_back_needs_an_exclude_or_rewrite
     let cause = warning
         .and_then(|d| d["cause"].as_str())
         .unwrap_or_else(|| panic!("{doc}"));
-    let rewrites = format!("[target.ui]\nrewrites = [\"{OUTPUT}\"]");
-    assert!(
-        cause.contains(OUTPUT) && cause.contains(&rewrites),
-        "{cause}"
-    );
+    let writes = format!("custom:\n  ui:\n    writes: [\"{OUTPUT}\"]");
+    assert!(cause.contains(OUTPUT) && cause.contains(&writes), "{cause}");
     super::super::whole::assert_hint(cause, OUTPUT);
     let name = format!("/{OUTPUT}");
     sample.write("admin/input", "first");
@@ -114,12 +95,12 @@ fn an_ignored_file_a_test_writes_over_and_reads_back_needs_an_exclude_or_rewrite
     run(&sample, "reused");
 }
 
-/// The same bytes written on every run: a committed `rewrites` line for the file stores the pass
+/// The same bytes written on every run: a committed `writes` line for the file stores the pass
 /// on a later fresh run too, and the next run reuses it. The line puts the file in the key, and
 /// the file the first run created stands as that run left it, so the second run reuses too.
 #[test]
 fn an_ignored_file_a_test_writes_over_with_the_same_bytes_keeps_a_declared_pass() {
-    let sample = writes_then_reads(&format!("rewrites = [\"{OUTPUT}\"]\n"));
+    let sample = writes_then_reads(&format!("writes: [{OUTPUT}]"));
     let doc = run(&sample, "fresh");
     assert!(stored(&doc), "{doc}");
     // The next run reuses, so the first one warns of nothing it left.
@@ -131,27 +112,19 @@ fn an_ignored_file_a_test_writes_over_with_the_same_bytes_keeps_a_declared_pass(
     run(&sample, "reused");
 }
 
-/// The `front` boundary of [`project`], running `command`, that says it writes `rewrites` again.
-fn rewriting(sample: &Sample, command: &str, rewrites: Option<&str>) {
-    let file = sample.dir.path().join("fastgate.toml");
-    let mut config = crate::common::project_text(file)
-        .unwrap()
-        .replace(r#"["cat", "web/input"]"#, command);
-    if let Some(path) = rewrites {
-        let paths = "paths = [\"web/**\", \"admin/**\", \"overlap/**\"]\n";
-        config = config.replacen(paths, &format!("{paths}rewrites = [\"{path}\"]\n"), 1);
-    }
-    sample.write("fastgate.toml", &config);
+/// The project whose `ui` runs `command`, and says that it writes `path` again.
+fn rewriting(command: &str, path: Option<&str>) -> Sample {
+    let line = path.map(|path| format!("writes: [{path}]"));
+    project_with(&front(command, &line.unwrap_or_default()))
 }
 
 /// A test that reads an ignored file and writes it back the same may have read other bytes in
-/// between, so only a boundary that says its run writes the file keeps the pass.
+/// between, so only a check that says it writes the file keeps the pass.
 #[test]
 fn ignored_input_rewritten_with_the_same_bytes_keeps_a_pass_only_when_declared() {
-    let command = r#"["sh", "-ec", "cat web/types/vendor/header && cat web/input > web/types/vendor/header && cat web/types/vendor/header"]"#;
+    let command = r#"[sh, -ec, "cat web/types/vendor/header && cat web/input > web/types/vendor/header && cat web/types/vendor/header"]"#;
     for declared in [None, Some("web/types/vendor/header")] {
-        let sample = project("web/input");
-        rewriting(&sample, command, declared);
+        let sample = rewriting(command, declared);
         sample.write(".gitignore", "/web/types/\n");
         sample.write("web/types/vendor/header", "first");
         commit(
@@ -187,10 +160,9 @@ fn ignored_input_rewritten_with_the_same_bytes_keeps_a_pass_only_when_declared()
 /// content, so its hit needs no watch.
 #[test]
 fn an_oversized_ignored_rewrite_keeps_a_pass_only_when_declared() {
-    let command = r#"["sh", "-ec", "head -c1 web/dist/data >/dev/null && printf x | dd of=web/dist/data conv=notrunc status=none"]"#;
+    let command = r#"[sh, -ec, "head -c1 web/dist/data >/dev/null && printf x | dd of=web/dist/data conv=notrunc status=none"]"#;
     for declared in [None, Some("web/dist/data")] {
-        let sample = project("web/input");
-        rewriting(&sample, command, declared);
+        let sample = rewriting(command, declared);
         sample.write(".gitignore", "/web/dist/\n");
         sample.write("web/dist/data", "x");
         std::fs::OpenOptions::new()

@@ -15,12 +15,12 @@ mod named;
 mod opens;
 mod owners;
 mod pool;
-pub(crate) mod preparation;
 mod project;
 mod scan;
 mod seen;
 mod stamp;
 mod store;
+mod untracked;
 
 pub use changes::Changed;
 pub use git::HEAD_LOG;
@@ -270,14 +270,6 @@ impl Files {
     /// The digest of every file, made once.
     pub fn whole(&self) -> [u8; 32] {
         *self.whole.get_or_init(|| self.digest(&|_| true))
-    }
-
-    /// The digest of every file but those in `minus`.
-    pub fn digest_without(&self, minus: &BTreeSet<PathBuf>) -> [u8; 32] {
-        match minus.is_empty() {
-            true => self.whole(),
-            false => self.digest(&|path| !minus.contains(path)),
-        }
     }
 
     /// The file at `path`, or `None` when Git would not list it. A tracked file that is gone from

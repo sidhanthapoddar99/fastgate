@@ -23,6 +23,14 @@ pub(super) fn lists_configs(query: &ToolQuery) -> bool {
     query.args == ["config", "ls", "--json"] && lists_folders(Path::new(&query.program))
 }
 
+pub(super) fn is_mise_folders(query: &ToolQuery) -> bool {
+    query.args == ["bin-paths"] && lists_folders(Path::new(&query.program))
+}
+
+pub(super) fn is_mise_ls(query: &ToolQuery) -> bool {
+    query.args == ["ls", "--current", "--json"] && lists_folders(Path::new(&query.program))
+}
+
 /// Whether mise ended with `status` and `said` this because it does not know the question of
 /// [`configs`], as before 2024.10.8. Every other failure says nothing about its release.
 pub(super) fn is_too_old(status: ExitStatus, said: &Said) -> bool {
@@ -64,6 +72,35 @@ impl Answers {
         self.ask(&toolset::folders(mise, cwd), effective, env)
     }
 
+    /// The deciding folder for `mise` starting from `cwd`: the highest ancestor whose config files
+    /// govern `cwd` identically, or `cwd` itself if any config file is cwd-sensitive or unsure.
+    pub(in crate::verdict_cache) fn mise_effective_cwd(
+        &self,
+        mise: &str,
+        cwd: &Path,
+        (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> std::path::PathBuf {
+        let anchor = self.places.mise_anchor(cwd, env);
+        if anchor == cwd {
+            return anchor;
+        }
+        let key = (mise.to_owned(), anchor.clone(), effective.to_vec());
+        let cell = {
+            let mut safe = self
+                .mise_safe
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::sync::Arc::clone(safe.entry(key).or_default())
+        };
+        let ok = *cell.get_or_init(|| {
+            matches!(
+                self.mise_configs(mise, &anchor, (effective, env)),
+                Ok(Some(answer)) if crate::verdict_cache::mise::listed_cwd_safe(&answer, env)
+            )
+        });
+        if ok { anchor } else { cwd.to_owned() }
+    }
+
     /// Which file the version manager `manager` starts for `name` in `cwd`. While mise answers the first
     /// of these questions, it lists its config files too, so that no look waits for them later.
     pub(in crate::verdict_cache) fn choice(
@@ -74,8 +111,11 @@ impl Answers {
     ) -> Result<Option<String>, String> {
         let ask = |query: &ToolQuery| self.ask(query, effective, env);
         let choose = || manager_choice((manager, name), cwd, ask);
-        let lists = lists_folders(manager).then(|| configs(&manager.to_string_lossy(), cwd));
-        let known = |lists: &ToolQuery| self.mises(cwd, effective).contains(&lists.program);
+        let anchor = lists_folders(manager).then(|| self.places.mise_anchor(cwd, env));
+        let lists = anchor
+            .as_deref()
+            .map(|dir| configs(&manager.to_string_lossy(), dir));
+        let known = |lists: &ToolQuery| self.mises(&lists.cwd, effective).contains(&lists.program);
         match lists.filter(|lists| !known(lists)) {
             Some(lists) => std::thread::scope(|both| {
                 both.spawn(|| ask(&lists));

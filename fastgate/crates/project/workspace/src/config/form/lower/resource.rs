@@ -42,11 +42,11 @@ pub fn services(
 ) -> Services {
     let mut made = Services::default();
     for (file, resource) in files {
+        crate::config::build::names::check_name(file, resource, "resource", faults);
         for (own, service) in resource.value.parts() {
-            let def = placed(
-                &resource.value.services[own],
-                def(file, own, service, around),
-            );
+            let at = &resource.value.services[own];
+            crate::config::build::names::check_name(own, at, "service", faults);
+            let def = placed(at, def(file, own, service, around));
             made.defs.insert(full(file, own), def);
         }
     }
@@ -236,10 +236,6 @@ fn def(file: &str, own: &str, service: Service, around: Around<'_>) -> ResourceD
             .map(|at| placed(at, start))
             .unwrap_or_default(),
         stop: lines.all(end),
-        copies: None,
-        max_copies: None,
-        memory: None,
-        identity: None,
         inputs: service.reads.clone().unwrap_or_default(),
         service: Some(special(file, own, service, around)),
     }
@@ -274,6 +270,7 @@ fn special(file: &str, own: &str, service: Service, around: Around<'_>) -> Servi
         writes: service.writes,
         keep: around.keep.iter().map(|name| name.value.clone()).collect(),
         limit_ms: limit,
+        wrap_len: around.wrap.len(),
     }
 }
 

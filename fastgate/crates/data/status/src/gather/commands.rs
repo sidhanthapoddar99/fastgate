@@ -2,7 +2,7 @@
 //! for another project's list.
 
 use super::disks::Kept;
-use crate::doc::{Commands, Listed, Part};
+use crate::doc::{Commands, Listed, Part, Shared};
 use crate::read::commands::{Read, read};
 use crate::stored::Stored;
 use fastgate_analytics::store::StoreStamp;
@@ -81,7 +81,7 @@ impl Reader {
         })
     }
 
-    pub(super) fn part(&self) -> Part<Commands> {
+    pub(super) fn part(&self) -> Part<Shared<Commands>> {
         match self.0.as_ref().map(|(stored, _)| &stored.read) {
             Some(Ok(Some(Read {
                 commands: Some(commands),

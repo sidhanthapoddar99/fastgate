@@ -103,12 +103,8 @@ fn a_report_gives_each_target_its_costs_and_the_parts_fill_the_whole_time() {
     let ms = Duration::from_millis;
     let waits = Waits {
         others: Some(ms(7)),
-        broker: Some(ms(0)),
     };
-    assert_eq!(
-        api.waits, waits,
-        "without a database it waits for no broker"
-    );
+    assert_eq!(api.waits, waits);
     assert_eq!(api.span, Some((ms(50), ms(150))), "on the report's clock");
     assert_eq!(api.cases.expect("cases").not_run, 2);
     assert_eq!(command.reused[0].origin, "r0");
@@ -146,7 +142,7 @@ fn a_run_with_nothing_to_do_is_not_kept_and_one_that_could_not_work_is() {
     let broken = json!({"diagnostics": [
         {"severity": "warning", "cause": "old key", "location": null},
         {"severity": "error", "cause": "the key `x` is unknown",
-         "location": {"file": "fastgate.toml", "line": 3, "column": 1, "key": "x"}},
+         "location": {"file": ".fastgate/boundaries/api.yaml", "line": 3, "column": 1, "key": "x"}},
     ]});
     let command = run(&broken, &stages, 2).expect("kept");
     let [failed] = command.failures.as_slice() else {
@@ -154,7 +150,10 @@ fn a_run_with_nothing_to_do_is_not_kept_and_one_that_could_not_work_is() {
     };
     assert_eq!(failed.status, "not_run");
     assert_eq!(failed.cause.target, "run");
-    assert_eq!(failed.cause.location.as_deref(), Some("fastgate.toml:3:1"));
+    assert_eq!(
+        failed.cause.location.as_deref(),
+        Some(".fastgate/boundaries/api.yaml:3:1")
+    );
     assert_eq!(failed.cause.lines, ["the key `x` is unknown"]);
     assert_eq!(
         command.parts.expect("parts").ready,
@@ -346,7 +345,8 @@ fn a_run_that_was_stopped_says_what_it_does_not_know() {
 
 #[test]
 fn a_stopped_run_keeps_what_was_asked_its_cases_and_the_files_that_changed() {
-    use crate::runview::record::{History, Pending, settle};
+    use crate::runview::record::{History, Pending};
+    use crate::runview::settle::Leaves;
     use fastgate_run::session::{Report, TargetReport};
     use fastgate_run::verdict::{CaseStatus, Judged, TargetStatus};
     use fastgate_run::{CaseId, CaseResult, Reported};
@@ -374,7 +374,6 @@ fn a_stopped_run_keeps_what_was_asked_its_cases_and_the_files_that_changed() {
             std::time::SystemTime::now(),
             &report,
         )],
-        configured: Default::default(),
     };
     let mut row = self::target("api", "not_run");
     row["proof"] = json!({"build": "alone"});
@@ -383,7 +382,12 @@ fn a_stopped_run_keeps_what_was_asked_its_cases_and_the_files_that_changed() {
     let whole = Duration::from_millis(200);
     let mut costs = of("run", origin, &doc, &[], (&stages, whole, 130)).expect("costs");
     costs.tracked = Some(Default::default());
-    settle(Some(history), Some(costs), 130);
+    let leaves = Leaves {
+        history: Some(history.after(130)),
+        costs: Some(costs),
+        ..Leaves::default()
+    };
+    leaves.settle(130);
     let reader = fastgate_analytics::timings::open_reader(&home).expect("reader");
     let reader = reader.expect("a store");
     let kept = commands::records(&reader, "r-1")
@@ -398,7 +402,7 @@ fn a_stopped_run_keeps_what_was_asked_its_cases_and_the_files_that_changed() {
     );
     let changed = kept.records.changed.expect("git answered");
     assert_eq!(changed.count, 0);
-    let runs = fastgate_analytics::timings::recent_runs_known(&reader, 10, &mut Default::default());
+    let runs = fastgate_analytics::timings::recent_runs(&reader, 10);
     assert!(runs.expect("runs").is_empty(), "no time of a stopped run");
 }
 

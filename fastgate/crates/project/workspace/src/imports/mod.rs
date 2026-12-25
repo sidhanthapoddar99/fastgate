@@ -75,7 +75,8 @@ impl Paths {
         let own = folders
             .iter()
             .map(|(path, range)| ((*path).to_owned(), range));
-        let mut tails: HashMap<String, Vec<Range<usize>>> = HashMap::new();
+        let mut tails: HashMap<String, Vec<Range<usize>>> =
+            HashMap::with_capacity(names.len().saturating_mul(3));
         for (path, range) in own.chain(linked) {
             for tail in tails_of(&path) {
                 tails
@@ -101,6 +102,11 @@ impl Paths {
         let mut links = self.links.iter();
         find(path)
             .or_else(|| links.find_map(|(link, to)| find(&format!("{to}{}", below(path, link)?))))
+    }
+
+    /// Whether any listed file or folder ends with `tail`.
+    fn has_ending(&self, tail: &str) -> bool {
+        self.tails.contains_key(tail)
     }
 
     /// Everything whose path is or ends with `tail`: files, and all files of folders.
@@ -192,6 +198,9 @@ pub(crate) fn starts_word(text: &str, at: usize) -> bool {
 
 /// Whether one of `names` is called in the text, as in `os.walk(`.
 pub(crate) fn calls(text: &str, names: &[&str]) -> bool {
+    if !text.as_bytes().contains(&b'(') {
+        return false;
+    }
     names.iter().any(|name| {
         let mut places = text.match_indices(name);
         places.any(|(at, _)| starts_word(text, at) && text[at + name.len()..].starts_with('('))

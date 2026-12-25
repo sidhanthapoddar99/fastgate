@@ -1,9 +1,10 @@
 //! I1 and I2: work is placed and recorded before it runs.
 
-use super::harness::{self, SUBJECTS, Subject, folder, made, pid_in};
+use super::harness::{self, SUBJECTS, Subject, folder, made, pid_in, shell};
 use crate::isolation::Claim;
 use crate::isolation::fake::log::{self, Call};
 use crate::isolation::handle::{Handle, Membership};
+use crate::producer::Placement;
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -21,35 +22,36 @@ fn held_then_placed(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
     let ran = dir.path().join("ran");
+    let mut held = None;
     // The workload's first instruction names it, its second stops it, so what it is a member of
     // can be read before it does anything else.
-    let held = made.spawn(
+    let running = made.target.start(
         dir.path(),
-        "echo $$ > \"$1\"; kill -STOP $$; exec sleep 150",
-        &[&ran],
+        &shell("echo $$ > \"$1\"; kill -STOP $$; exec sleep 150", &[&ran]),
+        &[],
+        &mut |pid| {
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!ran.exists(), "the workload ran before its release");
+            assert_eq!(
+                made.membership(made.target.handle(), pid),
+                Membership::Member,
+                "the held process is already in its unit"
+            );
+            held = Some(pid);
+        },
     );
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(!ran.exists(), "the workload ran before its release");
-    assert_eq!(
-        made.backend
-            .membership(made.target.handle(), held.identity()),
-        Membership::Member,
-        "the held process is already in its unit"
-    );
-    let running = held.release().expect("released");
     let pid = pid_in(&ran);
-    assert_eq!(
-        pid, running.identity.pid,
-        "the workload runs as the held process"
-    );
+    assert_eq!(Some(pid), held, "the workload runs as the held process");
+    assert_eq!(pid, running.id());
     assert!(
         harness::comes(|| stopped(pid)),
         "the workload stopped itself"
     );
-    assert_eq!(made.membership(&made.target, pid), Membership::Member);
-    made.retire_target();
-    let mut child = running.child;
-    child.wait().expect("reap the workload");
+    assert_eq!(
+        made.membership(made.target.handle(), pid),
+        Membership::Member
+    );
+    made.end(running);
 }
 
 fn stopped(pid: u32) -> bool {
@@ -83,15 +85,10 @@ fn recorded_first(subject: Subject) {
         .create(None, &subject.lease_spec(), &record)
         .expect("the lease's unit");
     assert_eq!(names.borrow().last(), Some(&named(lease.handle())));
-    let target = backend
-        .create(Some(&lease), &harness::target_spec(0), &record)
-        .expect("the target's unit");
-    assert_eq!(names.borrow().last(), Some(&named(target.handle())));
 
     for failing in [1, 2] {
         refused_record_leaves_nothing(subject, failing);
     }
-    drop(target);
     drop(lease);
     if matches!(subject, Subject::Fake(_)) {
         fake_calls_in_order(subject);
@@ -212,15 +209,13 @@ fn active(name: &str) -> bool {
     )
 }
 
-/// The fake's own log shows the order: made, recorded, started, let run, retired and stopped,
-/// then its evidence read.
+/// The fake's own log shows the order: made, recorded, started, let run, killed, retired, then its
+/// evidence read.
 fn fake_calls_in_order(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
-    made.retire_target();
-    let _ = made.target.seen(made.target.kind().retirement());
-    running.child.wait().expect("reap the workload");
+    let running = made.run(dir.path(), "exec sleep 150", &[]);
+    made.end(running);
     let (Handle::Fake { id: lease }, Handle::Fake { id: target }) =
         (made.lease.handle(), made.target.handle())
     else {
@@ -228,18 +223,22 @@ fn fake_calls_in_order(subject: Subject) {
     };
     let (lease, target) = (*lease, *target);
     let calls = log::calls(target);
-    assert_eq!(
-        calls[..5],
-        [
-            Call::Create(target),
-            Call::Record(target),
-            Call::Spawn(target),
-            Call::Release(target),
-            Call::Retire(target),
-        ],
-        "{calls:?}"
-    );
-    assert!(calls[5..].contains(&Call::Stop(target)), "{calls:?}");
+    let started = match made.target.home().placement() {
+        // Creation places the workload at once, so its handoff comes first.
+        Placement::Atomic => [Call::Authorize(target), Call::ProducerStart(target)],
+        Placement::Marker | Placement::Suspended => {
+            [Call::ProducerStart(target), Call::Authorize(target)]
+        }
+    };
+    assert_eq!(calls[..2], [Call::Create(target), Call::Record(target)]);
+    assert_eq!(calls[2..4], started, "{calls:?}");
+    let ended = [
+        Call::Release(target),
+        Call::Kill(target),
+        Call::Stop(target),
+    ];
+    assert_eq!(calls[4..7], ended, "{calls:?}");
+    assert!(calls[7..].contains(&Call::Retire(target)), "{calls:?}");
     assert_eq!(calls.last(), Some(&Call::Evidence(target)));
     assert_eq!(
         log::calls(lease),

@@ -15,10 +15,7 @@ impl RustRunner<'_> {
         filter: Option<&Filter>,
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
-        (member, database): (
-            &pool::slots::Member,
-            Option<&fastgate_run::database::TargetDatabase<'_>>,
-        ),
+        member: &pool::slots::Member,
         mut planned: Planned<'_>,
     ) -> fastgate_diag::Result<Executed> {
         let (metadata, deadline) = (planned.metadata, planned.deadline);
@@ -60,8 +57,6 @@ impl RustRunner<'_> {
             ctx,
             deadline,
             fail_fast: matches!(self.schedule, Schedule::FailFast),
-            case_wrap: &self.settings.case_wrap,
-            database,
             member,
             width: planned.width,
             doctests: beside.as_ref(),
@@ -71,7 +66,7 @@ impl RustRunner<'_> {
         native.built = built;
         let begun = beside.and_then(docs::beside::Doctests::into_begun);
         self.doctests(ctx, filter, phase, sink, planned, &mut native, begun);
-        Ok(native)
+        super::part::reached(self, ctx, filter, member, planned, &libdir, native)
     }
 
     /// Runs the target's doctests after its cases, when it runs them and nothing failed to run, or
@@ -137,7 +132,7 @@ impl RustRunner<'_> {
 
 /// The built `binaries` with the variables each of their processes gets. The loader, the package's
 /// identity and the threads a case is told of have the final word over `runtime`.
-fn configured(
+pub(super) fn configured(
     binaries: Vec<cargo::Binary>,
     runtime: &[(String, String)],
     width: u32,

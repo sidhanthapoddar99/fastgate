@@ -127,21 +127,8 @@ impl UnitResult {
         self
     }
 
-    pub fn with_stale_build_guard(mut self, guard: Option<crate::StaleBuildGuard>) -> Self {
-        self.stale_build_guard = guard.map(Box::new);
-        self
-    }
-
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    /// Reports the same checked evidence under another name without charging its execution again.
-    /// The caller must have verified that both names select the same invocation.
-    pub fn reported_as(mut self, name: &str) -> Self {
-        self.name = name.to_owned();
-        self.millis = 0;
-        self
     }
 
     pub fn tool(&self) -> &str {

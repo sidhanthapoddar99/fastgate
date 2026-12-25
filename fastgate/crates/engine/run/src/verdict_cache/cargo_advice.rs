@@ -1,7 +1,7 @@
 //! A profile directory can change without leaving a file behind. Mention
 //! dep-info only for a visible file, never on the strength of a folder stamp.
 use crate::process::redact::Redactor;
-use fastgate_cache::{declared::may_read_ignored, ordinary::PreparationChange};
+use fastgate_cache::declared::may_read_ignored;
 use fastgate_workspace::{
     boundary::Scope,
     config::{Loaded, RunKind},
@@ -9,67 +9,6 @@ use fastgate_workspace::{
     select::Pattern,
 };
 use std::path::Path;
-
-pub(super) fn advise(
-    note: &mut PreparationChange,
-    loaded: &Loaded,
-    repo: &Repo,
-    redactor: &Redactor,
-) {
-    if let Some(text) = note
-        .paths
-        .iter()
-        .find_map(|name| program(loaded, repo, redactor, Path::new(name), false))
-    {
-        note.remedy.push(' ');
-        note.remedy.push_str(&text);
-        return;
-    }
-    let Some((root, dep)) = note
-        .paths
-        .iter()
-        .filter_map(|name| cargo_path(name, loaded, repo))
-        .max_by_key(|(_, dep)| *dep)
-    else {
-        return;
-    };
-    let Some(name) = fastgate_base::path::slashes(root) else {
-        return;
-    };
-    if name.contains(['`', '\n', '\r']) {
-        return;
-    }
-    if dep {
-        note.remedy
-            .push_str(" A changed .d file is probable Cargo dep-info.");
-    }
-    note.remedy.push_str(&format!(
-        " Keep Cargo scratch in `{name}` separate from files that tests read."
-    ));
-    if let Some(hint) = loaded.project.fastignore.unused_folder_hint(root)
-        && !consumed(loaded, &name)
-    {
-        note.remedy.push(' ');
-        note.remedy.push_str(&hint);
-    }
-}
-
-fn cargo_path<'a>(name: &'a str, loaded: &Loaded, repo: &Repo) -> Option<(&'a Path, bool)> {
-    let local = Path::new(name).strip_prefix(&repo.prefix).ok()?;
-    let full =
-        fastgate_base::fs::link::within(&loaded.root, &loaded.root.join(local), |_, link| !link)?;
-    let meta = full.symlink_metadata().ok()?;
-    let dep = meta.is_file() && local.extension().is_some_and(|ext| ext == "d");
-    if !dep && !meta.is_dir() {
-        return None;
-    }
-    let root = local
-        .ancestors()
-        .skip(usize::from(dep))
-        .take_while(|at| !at.as_os_str().is_empty())
-        .find(|at| fastgate_base::ignored::cargo_builds_in(&loaded.root.join(at)))?;
-    Some((root, dep))
-}
 
 /// The suggestion affects the whole project, including unselected targets.
 fn consumed(loaded: &Loaded, root: &str) -> bool {
@@ -88,9 +27,6 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
         .flat_map(|t| t.inputs())
         .cloned()
         .collect();
-    for db in model.databases.values() {
-        reads.extend(db.globs.iter().chain(&db.files).cloned());
-    }
     for (_, prereq) in loaded.config.all_prerequisites() {
         reads.extend(prereq.read_patterns());
     }
@@ -116,25 +52,47 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
                 .any(mentions)
             || Scope::new(&loaded.project, name)
                 .ok()
-                .is_none_or(|scope| scope.may_include(root))
+                .is_none_or(|scope| scope.may_take_back_below(root))
             || tool_reads(&run.kind, cwd, &absolute)
         {
             return true;
         }
     }
-    loaded
+    recipe_or_resource_reads(loaded, root, &absolute)
+}
+
+fn recipe_or_resource_reads(loaded: &Loaded, root: &str, absolute: &Path) -> bool {
+    let in_recipes = loaded
         .config
         .all_prerequisites()
         .into_iter()
         .any(|(_, prereq)| {
             let cwd = prereq.cwd(&loaded.root);
-            cwd.starts_with(&absolute)
+            cwd.starts_with(absolute)
                 || prereq
                     .arg_words()
                     .into_iter()
                     .chain(prereq.env_values())
-                    .any(|word| mentions_tree(&cwd, word, &absolute, root))
-        })
+                    .any(|word| mentions_tree(&cwd, word, absolute, root))
+        });
+    if in_recipes {
+        return true;
+    }
+    loaded.project.resource.values().any(|resource| {
+        let spec = &resource.value;
+        let ends = spec.release.iter().flat_map(|lines| &lines.value);
+        let words = spec
+            .commands()
+            .chain(ends)
+            .flat_map(|cmd| cmd.run.value.iter());
+        let env = spec
+            .service
+            .iter()
+            .flat_map(|service| service.env.values().map(|v| &v.value));
+        words
+            .chain(env)
+            .any(|word| mentions_tree(&loaded.root, word, absolute, root))
+    })
 }
 
 // Native lint, format and typecheck units are separate from test runs.

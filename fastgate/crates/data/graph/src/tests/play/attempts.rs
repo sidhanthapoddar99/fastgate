@@ -65,12 +65,11 @@ impl Check {
             work: what.work,
             proof,
             asked: Print::ABSENT,
-            mine: None,
         };
         let accepted = self.both.accept(&[chosen]).expect("an answer")[0];
-        let found = found.is_some_and(|work| !work.answers(None).is_empty());
-        assert_eq!(accepted, found, "`accept` and `find` disagree");
-        found
+        let counts = found.as_ref().is_some_and(|work| !work.proofs.is_empty());
+        assert_eq!(accepted, counts, "`accept` and `find` disagree");
+        found.is_some_and(|work| !work.answers(None).is_empty())
     }
 
     fn green_now(&mut self) {
@@ -147,7 +146,7 @@ fn a_green_that_started_before_a_failure_and_ends_after_it_does_not_answer() {
 }
 
 #[test]
-fn an_open_attempt_blocks_all_but_its_own_until_it_stops() {
+fn an_open_attempt_stops_a_new_answer_and_ends_none_until_it_is_red() {
     let mut check = Check::new();
     let old = check.start(check.full, 1);
     check.judged(old, State::Green);
@@ -157,16 +156,17 @@ fn an_open_attempt_blocks_all_but_its_own_until_it_stops() {
         work: check.full.work,
         proof: Print::from_key(check.full.work.key() ^ 1),
         asked: Print::ABSENT,
-        mine: Some(mine.started),
     };
     assert_eq!(check.both.accept(&[chosen]).expect("an answer"), [true]);
     let same_run = check.start(check.filtered, 2);
-    assert_eq!(check.both.accept(&[chosen]).expect("an answer"), [false]);
     for attempt in [mine, same_run] {
         let stopped = end(attempt, How::Stopped);
         check.both.add(&stopped).expect("a stop");
     }
     assert!(check.answers(check.full), "a clean stop leaves nothing");
+    let failed = check.start(check.filtered, 3);
+    check.both.add(&red(failed.scope)).expect("a red");
+    assert_eq!(check.both.accept(&[chosen]).expect("an answer"), [false]);
 }
 
 #[test]

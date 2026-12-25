@@ -6,10 +6,9 @@ use crate::capabilities::{
     Applied, CapEvidence, Declared, Enforcement, Escape, Kind, Limit, Measure, NotApplied,
     OwnerDeath, PeakKind, Probed, Proof, Reach, Readings,
 };
-use crate::isolation::spec::{Level, UnitSpec};
+use crate::isolation::spec::UnitSpec;
 use crate::isolation::systemd::lease;
 use crate::isolation::types::CpuClass;
-use crate::isolation::unit::CreateFault;
 use std::path::Path;
 use std::time::Duration;
 
@@ -277,42 +276,6 @@ impl Driver {
             declared.writes = Probed::Unread(WHY.into());
         }
         declared
-    }
-
-    /// Why the imitated backend refuses to make a unit for `spec`, nested in a unit when `nested`,
-    /// in the words the real Linux backends give: a nested unit that asks a limit of its own, a
-    /// lease nested in a process group, a process group asked for any limit or for swap off, and a
-    /// systemd run slice asked for more than a run's own unit or to leave swap on, through the very
-    /// check the real slice's creation runs.
-    pub(crate) fn refusal(&self, nested: bool, spec: &UnitSpec) -> Option<CreateFault> {
-        use crate::isolation::unit::{
-            refuse_beyond_nested, refuse_beyond_run, refuse_limits, refuse_slice,
-        };
-        if !nested && self.profile == Profile::LinuxSystemd {
-            return refuse_slice(spec).err();
-        }
-        let what = match self.profile {
-            Profile::LinuxSystemd => "a systemd unit",
-            Profile::LinuxGroup => "a process group",
-            Profile::Windows => "a Job",
-            Profile::Macos => "a process group in a session",
-        };
-        let refused = match (nested, spec.name.level, self.profile) {
-            (true, _, Profile::LinuxGroup) => refuse_beyond_nested(spec, what),
-            (true, Level::Lease, _) => Ok(()),
-            (true, _, _) => refuse_limits(spec, what),
-            (false, _, Profile::LinuxGroup) => refuse_beyond_run(spec, what),
-            (false, _, _) => Ok(()),
-        };
-        if let Err(fault) = refused {
-            return Some(fault);
-        }
-        match self.profile {
-            Profile::LinuxGroup if spec.swap_off => Some(CreateFault::Unsubmitted(
-                "a process group cannot turn swap off".into(),
-            )),
-            _ => None,
-        }
     }
 
     /// Writes into unit `id`'s folder what the imitated OS reports once it set the limits `spec`

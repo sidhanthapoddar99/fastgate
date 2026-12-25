@@ -145,14 +145,15 @@ fn a_launcher_cannot_start_the_command_after_its_registration_has_been_reclaimed
     assert_eq!(record.stage, fastgate_queue::store::Stage::Admitted);
 }
 
+/// A launch that waits for memory, or `None` when the machine was too slow to begin it within `cap`.
 fn blocked_launch(
     root: &std::path::Path,
     cap: Duration,
-) -> (
+) -> Option<(
     fastgate_queue::Lease,
     fastgate_queue::Started,
     std::path::PathBuf,
-) {
+)> {
     use fastgate_queue::launch::StartWait;
 
     let mut queue = helper::queue(root);
@@ -161,13 +162,18 @@ fn blocked_launch(
     std::fs::write(&queue.meminfo, "MemAvailable: 524288 kB\n").expect("below the floor");
     let request = helper::request("memory-gate", "p", Class::Suite, 1);
     let mut lease = queue.admit(request, Wait::No, &mut |_| {}).expect("lease");
-    let launch = helper::started(lease.launch_with_memory_wait(
+    let launch = lease.launch_with_memory_wait(
         &["touch".into(), "started".into()],
         StartWait::For(cap),
         |cmd| {
             cmd.current_dir(root);
         },
-    ));
+    );
+    let late = "start deadline expired";
+    if (launch.as_ref()).is_err_and(|why| why.cause.contains(late)) {
+        return None;
+    }
+    let launch = helper::started(launch);
     let record = queue
         .store
         .launch_record(lease.run())
@@ -178,7 +184,7 @@ fn blocked_launch(
         .root()
         .join("launch")
         .join(record.ack.expect("receipt"));
-    (lease, *launch, receipt)
+    Some((lease, *launch, receipt))
 }
 
 #[test]
@@ -186,7 +192,8 @@ fn an_admitted_launch_waits_for_memory_and_starts_once_room_returns() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
     let root = dir.path();
-    let (_lease, launch, receipt) = blocked_launch(root, Duration::from_secs(10));
+    let blocked = blocked_launch(root, Duration::from_secs(10));
+    let (_lease, launch, receipt) = blocked.expect("the launch starts");
     await_receipt(&receipt, |line| line == "waiting-memory");
     assert!(!root.join("started").exists());
     let recovered = root.join("recovered");
@@ -204,7 +211,9 @@ fn an_admitted_launch_still_below_its_floor_at_the_deadline_never_starts() {
     let _one = serial();
     let said = [200, 1_000, 5_000].into_iter().find_map(|ms| {
         let dir = tempfile::tempdir().expect("temp");
-        let (_lease, launch, receipt) = blocked_launch(dir.path(), Duration::from_millis(ms));
+        let blocked = blocked_launch(dir.path(), Duration::from_millis(ms));
+        assert!(!dir.path().join("started").exists());
+        let (_lease, launch, receipt) = blocked?;
         let finished = launch.wait();
         assert!(!dir.path().join("started").exists());
         let waits = std::fs::read_to_string(&receipt).is_ok_and(|s| s.contains("waiting-memory"));

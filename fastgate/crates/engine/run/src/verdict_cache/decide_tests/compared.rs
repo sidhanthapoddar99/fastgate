@@ -4,6 +4,7 @@ use super::told::{Asks, Case};
 use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::check::Checks;
+use fastgate_base::config_files::MAIN;
 use fastgate_cache::maintenance::trim_passes;
 use fastgate_cache::ordinary::VerdictNote;
 use fastgate_cache::ordinary::compared::{Afterwards, Compared, Together};
@@ -11,23 +12,29 @@ use fastgate_store::run_graphs;
 
 /// Switches the graphs of the machine of `case` off, or on again.
 fn keeps_graphs(case: &Case, does: bool) {
-    let config = case.checkout.home.root().join("fastgate.toml");
+    let config = case.checkout.home.root().join(MAIN);
     match does {
         true => fs::remove_file(config).unwrap(),
-        false => fs::write(config, "[cache]\nrun-graph = \"off\"\n").unwrap(),
+        false => fs::write(config, "run-graph: \"off\"\n").unwrap(),
     }
 }
 
+/// Pins the machine of `case` to `beside`, so passes decide and the graph only compares.
+fn pin_beside(case: &Case) {
+    let config = case.checkout.home.root().join(MAIN);
+    fs::write(config, "run-graph: \"beside\"\n").unwrap();
+}
+
 /// Removes every pass as a clean-up for room does. Nothing ended them, so the graph still answers.
-fn lose_the_passes(case: &Case) {
+pub(super) fn lose_the_passes(case: &Case) {
     trim_passes(&case.checkout.home, &case.checkout.project, 0).unwrap();
 }
 
-/// The note of a run of `t` that starts it, unless a pass answers it.
-fn run(case: &Case, asks: Asks, report: impl FnOnce() -> TargetReport) -> VerdictNote {
+/// The note of a run of `t.unit` that starts it, unless a pass answers it.
+pub(super) fn run(case: &Case, asks: Asks, report: impl FnOnce() -> TargetReport) -> VerdictNote {
     let start = |run: &mut Run<'_>| {
-        if run.pending.contains_key("t") {
-            run.mark("t", Mark::Start);
+        if run.pending.contains_key("t.unit") {
+            run.mark("t.unit", Mark::Start);
         }
     };
     case.note(asks, report, start)
@@ -42,7 +49,7 @@ fn why(compared: &Compared) -> (Together, &str) {
 }
 
 /// The lines that say that a green would have been wrong.
-fn alarms(case: &Case) -> Vec<String> {
+pub(super) fn alarms(case: &Case) -> Vec<String> {
     let logs = super::graph::logs(case.checkout.dir.path()).into_iter();
     let texts = logs.map(|log| fs::read_to_string(log).unwrap());
     texts.filter(|text| text.contains("WRONG GREEN")).collect()
@@ -70,8 +77,11 @@ fn an_unchanged_run_reads_the_graph_and_writes_nothing() {
     let note = run(&case, Asks::All, || case.green());
     assert_eq!(note.state, VerdictState::Reused);
     let origin = note.origin.clone();
+    let decided = fastgate_workspace::config::run_graph(case.checkout.home.root())
+        == fastgate_workspace::config::keys::global::RunGraph::Decide;
     let expected = Compared {
         origin,
+        decided,
         ..Compared::new(Together::BothReuse)
     };
     assert_eq!(note.graph, Some(expected));
@@ -111,9 +121,9 @@ fn a_failure_without_a_result_is_told_from_an_attempt_that_was_stopped() {
     let after = |report: TargetReport| {
         let red = report.status == TargetStatus::Failed;
         let end = |run: &mut Run<'_>| {
-            run.mark("t", Mark::Start);
+            run.mark("t.unit", Mark::Start);
             if red {
-                run.mark("t", Mark::Red { since: None });
+                run.mark("t.unit", Mark::Red { since: None });
             }
         };
         case.note(Asks::All, || report, end);
@@ -144,7 +154,9 @@ fn a_pass_from_before_the_graph_is_one_that_only_the_passes_know() {
 /// The whole target covers its parts for both.
 #[test]
 fn a_part_is_answered_by_the_whole_and_chosen_cases_are_not_compared() {
+    // Beside-mode comparison skips chosen cases, while decide mode actively asks the graph for them.
     let case = Case::new();
+    pin_beside(&case);
     run(&case, Asks::All, || case.green());
     let part = compared(&case, Asks::Package, || case.green());
     assert_eq!(part.result, Together::BothReuse);
@@ -153,13 +165,14 @@ fn a_part_is_answered_by_the_whole_and_chosen_cases_are_not_compared() {
     assert_eq!(why(&chosen), (Together::NotCompared, not));
 
     let case = Case::new();
+    pin_beside(&case);
     run(&case, Asks::Package, || case.green());
     let whole = compared(&case, Asks::All, || case.green());
     let other = "its result is of other packages or cases";
     assert_eq!(why(&whole), (Together::BothRun, other));
 }
 
-/// A green end of `t` with one more case.
+/// A green end of `t.unit` with one more case.
 fn with_case(case: &Case, id: &str) -> TargetReport {
     let mut report = case.green();
     let mut new = report.cases[0].clone();
@@ -171,7 +184,9 @@ fn with_case(case: &Case, id: &str) -> TargetReport {
 /// A test may name its cases by what it reads, such as an address with its password.
 #[test]
 fn a_comparison_names_no_secret() {
+    // Tests beside-mode redaction of `compared.others` on the fresh run when only the graph would reuse.
     let case = Case::new();
+    pin_beside(&case);
     run(&case, Asks::All, || case.green());
     lose_the_passes(&case);
     let end = || with_case(&case, "https://user:private@case.invalid");
@@ -196,7 +211,9 @@ fn what_only_the_graph_would_have_reused_is_laid_beside_the_fresh_run() {
         (super::graph::stopped, Afterwards::Unknown, &[]),
     ];
     for (end, afterwards, others) in ends {
+        // Tests beside-mode `afterwards` verdicts laid beside the fresh run when passes alone decide.
         let case = Case::new();
+        pin_beside(&case);
         let first = run(&case, Asks::All, || case.green());
         assert_eq!(first.state, VerdictState::Fresh);
         lose_the_passes(&case);
@@ -209,18 +226,23 @@ fn what_only_the_graph_would_have_reused_is_laid_beside_the_fresh_run() {
         assert!(keys.graph.contains_key("action") && keys.passes.contains_key("action"));
         let alarms = alarms(&case);
         assert_eq!(!alarms.is_empty(), afterwards == Afterwards::WrongGreen);
-        assert!(alarms.iter().all(|line| line.contains("`t`")), "{alarms:?}");
+        assert!(
+            alarms.iter().all(|line| line.contains("`t.unit`")),
+            "{alarms:?}"
+        );
     }
 }
 
 /// A red over files that moved says nothing of the green over those from before.
 #[test]
 fn a_red_over_files_that_moved_is_no_wrong_green() {
+    // Tests beside-mode `Afterwards::Red` when passes run fresh after passes are trimmed.
     let case = Case::new();
+    pin_beside(&case);
     run(&case, Asks::All, || case.green());
     lose_the_passes(&case);
     let write = |run: &mut Run<'_>| {
-        run.mark("t", Mark::Start);
+        run.mark("t.unit", Mark::Start);
         case.checkout.write("read.txt", "moved\n");
     };
     let note = case.note(Asks::All, || case.red(), write);
@@ -233,7 +255,9 @@ fn a_red_over_files_that_moved_is_no_wrong_green() {
 /// The graph's row lacks a file that the build read. The passes know it, and it changed.
 #[test]
 fn a_file_that_the_graph_missed_is_named_with_what_the_passes_saw() {
+    // Tests beside-mode `WrongGreen` detection and alarm when passes run fresh on a file the graph missed.
     let case = Case::new();
+    pin_beside(&case);
     let blind = || {
         let mut report = case.green();
         report.compiled_inputs.as_mut().unwrap().files.clear();
@@ -243,7 +267,7 @@ fn a_file_that_the_graph_missed_is_named_with_what_the_passes_saw() {
     lose_the_passes(&case);
     keeps_graphs(&case, false);
     run(&case, Asks::All, || case.green());
-    keeps_graphs(&case, true);
+    pin_beside(&case);
     fs::write(&case.read, "after").unwrap();
     let only = compared(&case, Asks::All, || case.red());
     assert_eq!(only.result, Together::OnlyGraphReuses);
@@ -285,10 +309,11 @@ fn a_coordinator_compares_only_what_it_reuses() {
     let mut coordinator = drawn_run(asked);
     coordinator.graph_leaves_misses();
     coordinator.decide_all(&c.asked(&c.names));
-    assert_eq!(coordinator.graph_replies().len(), 1, "`u` has no result");
+    let replies = coordinator.graph_replies().len();
+    assert_eq!(replies, 1, "`u.unit` has no result");
     coordinator.decide_all(&c.asked(&c.names));
     let notes = coordinator.keep_reused();
     assert_eq!(notes.len(), 1);
-    let compared = notes["t"].graph.as_ref().expect("a comparison");
+    let compared = notes["t.unit"].graph.as_ref().expect("a comparison");
     assert_eq!(compared.result, Together::BothReuse);
 }

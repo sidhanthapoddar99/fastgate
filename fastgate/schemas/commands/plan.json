@@ -67,28 +67,6 @@
           },
           "description": "The targets a run would check, in name order."
         },
-        "covered": {
-          "type": "array",
-          "description": "Selected targets that do not run, because a target in their covered-by runs.",
-          "items": {
-            "allOf": [
-              {
-                "$ref": "#/$defs/target"
-              },
-              {
-                "type": "object",
-                "required": [
-                  "covered_by"
-                ],
-                "properties": {
-                  "covered_by": {
-                    "type": "string"
-                  }
-                }
-              }
-            ]
-          }
-        },
         "opt_in": {
           "type": "array",
           "description": "The targets of this rung that the plan leaves out because they run only by name. Absent with --explain.",
@@ -129,7 +107,6 @@
           "outcome",
           "run_exit",
           "targets",
-          "covered",
           "paths"
         ]
       }
@@ -170,7 +147,7 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "description": "The rule's place in the rule list, from 0: every [[rule]] in file order, then each target's owns."
+          "description": "The line's place in the list of boundary lines, from 0: the boundaries in name order, each with its `paths` in order."
         },
         "glob": {
           "type": "string",
@@ -207,9 +184,7 @@
         "kind": {
           "enum": [
             "reads",
-            "database",
             "owner",
-            "selects",
             "unowned",
             "outside-root",
             "no-target-reached",
@@ -221,6 +196,7 @@
             "ignored-reach",
             "every-target",
             "compiled-in",
+            "not-green",
             "tracked-link-changed",
             "hidden-index-entry",
             "cargo-graph",
@@ -244,7 +220,7 @@
             "string",
             "null"
           ],
-          "description": "The boundary that owns the path, or for kind database the test database the path builds or serves."
+          "description": "The boundary that owns the path."
         },
         "via": {
           "type": "array",
@@ -262,7 +238,7 @@
               "type": "null"
             }
           ],
-          "description": "The target's reads glob, for kind reads, the database's input glob or command path that matched, for kind database, the data-readers glob that names the package, for kind cargo-graph, or the `.fastignore` line that keeps an ignored file the target may read, for kind ignored-declared."
+          "description": "The target's reads glob, for kind reads, or the `.fastignore` line that keeps an ignored file the target may read, for kind ignored-declared."
         }
       }
     },
@@ -272,7 +248,6 @@
         "name",
         "rung",
         "selection",
-        "tier",
         "last_time",
         "paths",
         "reasons"
@@ -295,12 +270,6 @@
             "default",
             "affected",
             "opt-in"
-          ]
-        },
-        "tier": {
-          "enum": [
-            "fast",
-            "heavy"
           ]
         },
         "last_time": {
@@ -367,7 +336,6 @@
         "owner",
         "also_owned",
         "readers",
-        "databases",
         "shadowed"
       ],
       "properties": {
@@ -429,35 +397,12 @@
             }
           }
         },
-        "databases": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": [
-              "target",
-              "database",
-              "pattern"
-            ],
-            "properties": {
-              "target": {
-                "type": "string"
-              },
-              "database": {
-                "type": "string"
-              },
-              "pattern": {
-                "$ref": "#/$defs/pattern"
-              }
-            }
-          },
-          "description": "The targets whose test database the path builds or serves, with the database and its input glob or command path that matched."
-        },
         "shadowed": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/rule"
           },
-          "description": "Later rules that also match the path but lose to the first."
+          "description": "Always empty: no boundary hides the lines of another one. `also_owned` names the others."
         }
       }
     }

@@ -54,7 +54,6 @@ pub(super) fn told() -> Command {
     });
     t.waits = Waits {
         others: Some(Duration::from_millis(11)),
-        broker: Some(Duration::from_millis(12)),
     };
     t.held = Held {
         queued: Some(Duration::from_millis(13)),

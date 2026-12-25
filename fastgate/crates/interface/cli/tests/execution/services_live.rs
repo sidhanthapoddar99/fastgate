@@ -1,5 +1,6 @@
 //! The PostgreSQL service of the skill's templates, with a real server in Docker: here as
-//! `fastgate run` uses it, and in `words` each word of its script by itself.
+//! `fastgate run` uses it, and in `words` each word of its script by itself. Docker is required, and
+//! a test fails without it. Docker fetches the image that the script names by itself.
 
 use crate::common::{LIGHT_JOBS, assert_reused, commit, fixture, stderr, write};
 use fastgate_base::test_wait::until;
@@ -214,7 +215,6 @@ impl Shop {
 }
 
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn each_test_has_a_copy_and_a_server_stays_until_a_migration_changes() {
     let shop = Shop::new();
     shop.green(&[]);
@@ -245,7 +245,6 @@ fn each_test_has_a_copy_and_a_server_stays_until_a_migration_changes() {
 }
 
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn the_run_after_a_killed_one_ends_what_was_left() {
     let shop = Shop::new();
     fs::write(shop.log("hold"), "").unwrap();
@@ -269,7 +268,6 @@ fn the_run_after_a_killed_one_ends_what_was_left() {
 
 /// Linux ends one process of the server, and PostgreSQL starts anew.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn a_server_without_memory_is_named_and_leaves_no_pass() {
     let shop = Shop::new();
     fs::write(shop.log("hungry"), "").unwrap();

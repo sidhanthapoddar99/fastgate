@@ -11,7 +11,7 @@ const WIDE: (u16, u16) = (160, 48);
 
 fn commands(doc: &mut Status) -> &mut Commands {
     match &mut doc.commands {
-        Some(Part::Read(c)) => c,
+        Part::Read(c) => c,
         _ => panic!("the document has its commands"),
     }
 }

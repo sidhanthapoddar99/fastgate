@@ -31,9 +31,8 @@ fn a_gate_keeps_which_units_a_pass_answered_and_why_the_others_ran() {
     gate(&[]);
     let first = newest(&project, said);
     let all = [
-        "py|passed|0|first|",
-        "ts|passed|0|first|",
-        "ty|passed|0|first|",
+        "py.typecheck|passed|0|first|",
+        "ts.typecheck|passed|0|first|",
     ];
     assert_eq!(first, all);
     let took = newest(&project, "CAST(time_ns AS TEXT)");
@@ -45,13 +44,12 @@ fn a_gate_keeps_which_units_a_pass_answered_and_why_the_others_ran() {
     assert_eq!(
         newest(&project, said),
         [
-            "py|passed|1|none|",
-            "ts|passed|0|changed|files",
-            "ty|passed|1|none|"
+            "py.typecheck|passed|1|none|",
+            "ts.typecheck|passed|0|changed|files",
         ]
     );
     let saved = newest(&project, "CAST(time_ns AS TEXT)");
-    assert_eq!((&saved[0], &saved[2]), (&took[0], &took[2]), "of the first");
+    assert_eq!(saved[0], took[0], "of the first");
 
     let (doc, _) = project.sample.json(&["analyze", "graph"]);
     let checks = &doc["graph"]["kinds"][1];
@@ -61,6 +59,6 @@ fn a_gate_keeps_which_units_a_pass_answered_and_why_the_others_ran() {
         ["/times", "/time/recorded", "/core/recorded"].map(number)
     };
     // Nobody measures the processor time of a check.
-    assert_eq!(told("both_run"), [Some(4), Some(4), Some(0)], "{doc}");
-    assert_eq!(told("both_reuse"), [Some(2), Some(2), Some(0)], "{doc}");
+    assert_eq!(told("both_run"), [Some(3), Some(3), Some(0)], "{doc}");
+    assert_eq!(told("both_reuse"), [Some(1), Some(1), Some(0)], "{doc}");
 }

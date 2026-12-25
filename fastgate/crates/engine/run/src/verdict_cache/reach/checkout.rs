@@ -5,7 +5,7 @@ use super::source::LARGEST;
 use fastgate_base::fs::regular;
 use fastgate_cache::files::{Files, Kind};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -67,6 +67,12 @@ pub(in crate::verdict_cache) struct Names {
     root: PathBuf,
     /// Sorted.
     all: Vec<String>,
+    /// O(1) lookup for exact file paths.
+    files: HashSet<String>,
+    /// O(1) lookup for every ancestor folder of a file in `all`.
+    folders: HashSet<String>,
+    /// Cached `symlink_metadata().is_ok_and(|m| !m.is_dir())` for paths present in `files`.
+    non_dirs: Mutex<HashMap<PathBuf, bool>>,
     digests: Mutex<BTreeMap<PathBuf, Option<[u8; 32]>>>,
 }
 
@@ -74,9 +80,24 @@ impl Names {
     pub(in crate::verdict_cache) fn new(root: PathBuf, mut all: Vec<String>) -> Self {
         all.sort_unstable();
         all.dedup();
+        let mut files = HashSet::with_capacity(all.len());
+        let mut folders = HashSet::new();
+        for name in &all {
+            files.insert(name.clone());
+            let mut prefix = name.as_str();
+            while let Some((dir, _)) = prefix.rsplit_once('/') {
+                if !folders.insert(dir.to_owned()) {
+                    break;
+                }
+                prefix = dir;
+            }
+        }
         Self {
             root,
             all,
+            files,
+            folders,
+            non_dirs: Mutex::default(),
             digests: Mutex::default(),
         }
     }
@@ -86,11 +107,11 @@ impl Names {
     }
 
     fn holds(&self, path: &str) -> bool {
-        self.all.binary_search_by(|name| (**name).cmp(path)).is_ok()
+        self.files.contains(path)
     }
 
     fn below(&self, folder: &Path) -> &[String] {
-        let Some(folder) = fastgate_base::path::slashes(folder) else {
+        let Some(folder) = fastgate_base::path::slashes_cow(folder) else {
             return &[];
         };
         let folder = format!("{folder}/");
@@ -141,9 +162,23 @@ impl Checkout for Names {
     }
 
     fn lists(&self, path: &Path) -> bool {
-        let named = fastgate_base::path::slashes(path).is_some_and(|name| self.holds(&name));
-        let there = || self.root.join(path).symlink_metadata();
-        named && !fastgate_base::forbidden(path) && there().is_ok_and(|meta| !meta.is_dir())
+        let Some(name) = fastgate_base::path::slashes_cow(path) else {
+            return false;
+        };
+        if !self.holds(&name) || fastgate_base::forbidden(path) {
+            return false;
+        }
+        let mut cache = self.non_dirs.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&ok) = cache.get(path) {
+            return ok;
+        }
+        let ok = self
+            .root
+            .join(path)
+            .symlink_metadata()
+            .is_ok_and(|meta| !meta.is_dir());
+        cache.insert(path.to_owned(), ok);
+        ok
     }
 
     fn executable(&self, path: &Path) -> bool {
@@ -151,7 +186,8 @@ impl Checkout for Names {
     }
 
     fn holds_folder(&self, path: &Path) -> bool {
-        !self.below(path).is_empty()
+        fastgate_base::path::slashes_cow(path)
+            .is_some_and(|name| self.folders.contains(name.as_ref()))
     }
 
     fn under(&self, path: &Path) -> Vec<PathBuf> {

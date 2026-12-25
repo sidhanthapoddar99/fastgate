@@ -1,70 +1,56 @@
 //! Supervised runs and their shared resources.
 
 use crate::common;
-use fastgate_base::test_wait::{HUNG, LOOK};
-use std::path::{Path, PathBuf};
-use std::time::Instant;
+use serde_json::json;
+
+const BIN: &str = env!("CARGO_BIN_EXE_fastgate");
+
+/// A project of these commands, each run only by name, on a machine of this size.
+fn nested(sample: &common::Sample, machine: &str, checks: &[(&str, serde_json::Value)]) {
+    let mut boundary = String::from("paths: ['**']\ncustom:\n");
+    for (name, run) in checks {
+        let check = format!("  {name}: {{ type: test, when: asked, run: {run}, reads: [] }}\n");
+        boundary.push_str(&check);
+    }
+    sample.write(".fastgate/boundaries/all.yaml", &boundary);
+    sample.machine(machine);
+}
 
 #[test]
-fn simultaneous_children_of_a_serial_grant_debit_with_and_without_the_hint() {
+fn simultaneous_children_of_a_grant_debit_with_and_without_the_hint() {
     if common::guard_off() {
         return;
     }
     let sample = common::Sample::new();
     let root = sample.dir.path();
-    std::fs::create_dir(root.join("outside")).unwrap();
     std::fs::write(
         root.join("outer.sh"),
         r#"
 set -eu
 printf '%s\n' "$FASTGATE_LEASE" > outer-grant
-"$1" run first --json > first-result &
+"$1" run all.first --json > first-result &
 first=$!
-env -u FASTGATE_LEASE "$1" run second --json > second-result &
+env -u FASTGATE_LEASE "$1" run all.second --json > second-result &
 second=$!
 wait "$first"
 wait "$second"
 "#,
     )
     .unwrap();
-    let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fastgate")).unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            r#"
-[machine]
-cpu = "2"
-memory = "2GiB"
-
-[external.serial]
-root = "outside"
-targets = ["outer"]
-
-[target.outer]
-runner = "command"
-command = ["sh", "outer.sh", {bin}]
-
-[target.first]
-runner = "command"
-command = ["sh", "-ec", 'printf "%s\n" "$FASTGATE_LEASE" > first-grant']
-
-[target.second]
-runner = "command"
-command = ["sh", "-ec", 'printf "%s\n" "$FASTGATE_LEASE" > second-grant']
-"#
-        ),
-    )
-    .unwrap();
-    let (doc, out) = sample.json(&["run", "outer"]);
+    let grant = |name: &str| format!("printf '%s\\n' \"$FASTGATE_LEASE\" > {name}-grant");
+    nested(
+        &sample,
+        "cpu=2 memory=2GiB",
+        &[
+            ("outer", json!(["sh", "outer.sh", BIN])),
+            ("first", json!(["sh", "-ec", grant("first")])),
+            ("second", json!(["sh", "-ec", grant("second")])),
+        ],
+    );
+    let (doc, out) = sample.json(&["run", "all.outer"]);
     let child_receipts = ["first-result", "second-result"]
         .map(|name| std::fs::read_to_string(root.join(name)).unwrap_or_default());
     assert_eq!(common::code(&out), 0, "{doc}\n{child_receipts:?}");
-    assert!(
-        doc["diagnostics"]
-            .to_string()
-            .contains("shared external resources"),
-        "{doc}"
-    );
     let grants: std::collections::BTreeSet<_> = ["outer-grant", "first-grant", "second-grant"]
         .into_iter()
         .map(|name| std::fs::read_to_string(root.join(name)).unwrap())
@@ -79,7 +65,6 @@ fn queue_exec_discovering_an_application_grant_debits_and_respects_no_wait() {
     }
     let sample = common::Sample::new();
     let root = sample.dir.path();
-    std::fs::create_dir(root.join("outside")).unwrap();
     std::fs::write(
         root.join("exec-child.sh"),
         r#"
@@ -107,28 +92,9 @@ env -u FASTGATE_LEASE "$1" queue exec --run second --memory 128MiB -- sh -ec '
 ' > second-result
 "#,
     ).unwrap();
-    let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fastgate")).unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            r#"
-[machine]
-cpu = "1"
-memory = "1GiB"
-
-[external.serial]
-root = "outside"
-targets = ["outer"]
-
-[target.outer]
-runner = "command"
-command = ["sh", "exec-child.sh", {bin}]
-timeout = "45s"
-"#
-        ),
-    )
-    .unwrap();
-    let (doc, out) = sample.json(&["run", "outer"]);
+    let outer = json!(["sh", "exec-child.sh", BIN]);
+    nested(&sample, "cpu=1 memory=1GiB", &[("outer", outer)]);
+    let (doc, out) = sample.json(&["run", "all.outer"]);
     let read = |name| std::fs::read_to_string(root.join(name)).unwrap_or_default();
     assert_eq!(
         common::code(&out),
@@ -142,37 +108,4 @@ timeout = "45s"
     assert_eq!(read("second-grant"), "second\n");
     assert!(read("refused").contains("FG8004"), "{}", read("refused"));
     assert_ne!(read("outer-grant"), "first\n");
-}
-pub(super) fn await_prepare_log(
-    child: &mut std::process::Child,
-    runs: &Path,
-    step: &str,
-    marker: &str,
-) -> Option<PathBuf> {
-    let cutoff = Instant::now() + HUNG;
-    loop {
-        if let Some(log) = prepare_log_at_barrier(runs, step, marker) {
-            return Some(log);
-        }
-        if child.try_wait().unwrap().is_some() || Instant::now() >= cutoff {
-            return None;
-        }
-        std::thread::sleep(LOOK);
-    }
-}
-
-fn prepare_log_at_barrier(runs: &Path, step: &str, marker: &str) -> Option<PathBuf> {
-    std::fs::read_dir(runs)
-        .ok()?
-        .filter_map(Result::ok)
-        .find_map(|project| {
-            std::fs::read_dir(project.path())
-                .ok()?
-                .filter_map(Result::ok)
-                .find_map(|run| {
-                    let path = run.path().join(format!("step.{step}.log"));
-                    let log = std::fs::read_to_string(&path).ok()?;
-                    log.lines().any(|line| line == marker).then_some(path)
-                })
-        })
 }

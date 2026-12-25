@@ -9,12 +9,13 @@ use super::{
     shown::Shown,
 };
 use crate::commands::cache::daily::make_room;
+use crate::commands::resources::funding;
 use crate::commands::{open_ends, queue, run};
 use crate::frame::events::worker::Relay;
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
-use fastgate_base::RunId;
+use fastgate_base::{RunId, sync::lock};
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::Guard;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
@@ -25,6 +26,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::sync::Mutex;
 
 mod admission;
 mod begin;
@@ -99,6 +101,8 @@ struct Earlier {
     waited: Waited,
     /// Why the gate begins again, for the one who watches it.
     why: String,
+    /// How many times the gate restarted to reserve services for late-starting checks.
+    service_retries: u8,
 }
 
 /// Selects the gate's work from the files as they are now, and supervises it.
@@ -186,8 +190,13 @@ fn work(
     )?;
     let relay = (ctx.event_address).and_then(|to| Relay::open(to, lease.run().as_str()));
     let waited = RefCell::new(answered.waited.clone());
+    let times = Mutex::new(Vec::new());
+    let ctx = Ctx {
+        gate_times: Some(&times),
+        ..ctx.clone()
+    };
     let work = Work {
-        ctx,
+        ctx: &ctx,
         relay: relay.as_ref(),
         args,
         mode,
@@ -204,8 +213,9 @@ fn work(
         drawn: &worker.drawn(),
         waited: &waited,
     };
-    work.run(&lease, tests, ground, report)?;
-    Ok(machine.warnings)
+    let ran = work.run(&lease, tests, ground, report);
+    report.pending_timings = std::mem::take(&mut *lock(&times));
+    ran.map(|()| machine.warnings)
 }
 
 fn verify_worker(
@@ -273,11 +283,6 @@ fn supervise(
         Some(&project),
     ));
     let worktree = runview::canonical_worktree(&inputs.loaded.root)?;
-    warnings.extend(crate::commands::cache::record_limit(
-        &home,
-        &project,
-        &inputs.loaded,
-    ));
     fastgate_store::logs::started::Started::now("gate").keep(&home, &project, &worktree);
     let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
@@ -316,7 +321,6 @@ fn supervise(
     if let Some(earlier) = again {
         return Ok(Round::Again(Box::new(earlier)));
     }
-    report.refresh_insights(&home, &project, &inputs.loaded);
     Ok(Round::Ended(warnings))
 }
 
@@ -350,7 +354,12 @@ impl Coordinator<'_, '_> {
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<Option<Earlier>, Failure> {
-        let Earlier { held, stopped, .. } = earlier;
+        let Earlier {
+            held,
+            stopped,
+            service_retries,
+            ..
+        } = earlier;
         let in_vain = RefCell::new(earlier.waited);
         let loaded = &self.inputs.loaded;
         let queue = &self.queue;
@@ -431,16 +440,10 @@ impl Coordinator<'_, '_> {
                 stopped,
                 waited: in_vain.take(),
                 why: format!("{changed} while the gate waited, so it chose its work again"),
+                service_retries,
             }));
         }
-        let databases = crate::commands::db::workers::reserve(
-            loaded,
-            &left.targets,
-            None,
-            !admission.test_only,
-            0,
-            &mut lease,
-        )?;
+        funding::reserve(loaded, &left.targets, None, &mut lease)?;
         report.lease = Some(id.to_string());
         if let Some(shown) = &report.shown {
             shown.granted(queue, &lease, interrupt);
@@ -454,7 +457,6 @@ impl Coordinator<'_, '_> {
             binding,
             answered,
             drawn,
-            databases,
             seen: self.inputs.seen.clone(),
             files: ground.began().map(str::to_owned),
         };
@@ -465,6 +467,7 @@ impl Coordinator<'_, '_> {
             width: run::gate_width(loaded, &left, admission.test_only),
             targets: left.targets,
             before: stopped,
+            service_retries,
         };
         let ran = self.launch_worker(
             (&mut lease, &plan),
@@ -477,11 +480,23 @@ impl Coordinator<'_, '_> {
             open_ends::end_lost(place, id.as_str(), interrupt.requested());
         }
         in_vain.borrow_mut().reopen();
-        Ok(ran?.map(|stopped| Earlier {
-            held: None,
-            waited: in_vain.take(),
-            why: stopped.said().cause,
-            stopped: Some(stopped),
+        Ok(ran?.map(|retry| match retry {
+            worker::Retry::Memory(stopped) => Earlier {
+                held: None,
+                waited: in_vain.take(),
+                why: stopped.said().cause,
+                stopped: Some(*stopped),
+                service_retries,
+            },
+            worker::Retry::ServiceReservation => Earlier {
+                held: None,
+                waited: in_vain.take(),
+                why: "a check with a service had to run after a file changed, so the gate \
+                      reserved its service"
+                    .into(),
+                stopped: None,
+                service_retries: service_retries + 1,
+            },
         }))
     }
 }

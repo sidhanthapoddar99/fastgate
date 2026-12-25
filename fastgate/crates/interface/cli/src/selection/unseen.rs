@@ -7,7 +7,7 @@
 use fastgate_cache::files::ignored::{Counted, Recheck};
 use fastgate_cache::ordinary::Results;
 use fastgate_cache::ordinary::counted::Record;
-use fastgate_workspace::boundary::{Scope, includes};
+use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Changes, Pattern, Unseen};
@@ -18,15 +18,15 @@ use told::Found;
 pub(crate) use told::{Seen, Sight};
 
 mod built;
+mod not_green;
 mod told;
 
-/// Both declared reads and step inputs use the same Git listing, only when needed.
+/// What Git ignores, listed only when needed.
 pub(crate) struct Candidates<'a> {
     repo: &'a Repo,
     /// The links that Git lists and that are no change.
     links: &'a [String],
     ignored: OnceCell<Option<Vec<String>>>,
-    members: OnceCell<Option<Vec<String>>>,
 }
 
 impl<'a> Candidates<'a> {
@@ -35,7 +35,6 @@ impl<'a> Candidates<'a> {
             repo,
             links,
             ignored: OnceCell::new(),
-            members: OnceCell::new(),
         }
     }
 
@@ -48,36 +47,42 @@ impl<'a> Candidates<'a> {
             .get_or_init(|| self.repo.ignored_candidates().ok())
             .as_deref()
     }
-
-    pub(super) fn step_entries(&self) -> Option<impl Iterator<Item = &String>> {
-        let members = self
-            .members
-            .get_or_init(|| self.repo.unverified_members())
-            .as_deref()?;
-        Some(members.iter().chain(self.ignored()?))
-    }
 }
 
-/// The targets that a file Git never lists gives a reason to look up, and those whose records show
-/// no change.
+/// The targets that a file Git never lists gives a reason to look up, and those whose records show no
+/// change. For a gate also those that are not green in this checkout.
 pub(crate) fn unseen(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
     changes: &Changes,
     sight: Sight<'_>,
 ) -> Seen {
-    let look = |save| look(loaded, candidates, changes, save);
+    let store = || crate::runview::kept_results(loaded, Some(candidates.repo));
+    let look = |save| changed(loaded, candidates, changes, (store(), save));
     match sight {
         Sight::ReadOnly => look(false),
         Sight::Save(None) => look(true),
         Sight::Save(Some(first)) => first.clone().and(look(true)),
+        Sight::Gate => {
+            let known = store().map(|store| not_green::Known::read(loaded, &store));
+            // Beside any other reason, so the gate can tell a failure that its change can have caused.
+            let (mut seen, known) = (look(true), known.unwrap_or_default());
+            seen.found.extend(known.found);
+            seen.packages = known.packages;
+            seen
+        }
         Sight::Told(seen) => seen.clone(),
     }
 }
 
-fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: bool) -> Seen {
+/// The targets that count a file which Git never lists and that may have changed.
+fn changed(
+    loaded: &Loaded,
+    candidates: &Candidates<'_>,
+    changes: &Changes,
+    (store, save): (Option<Results>, bool),
+) -> Seen {
     let repo = candidates.repo;
-    let store = crate::runview::kept_results(loaded, Some(repo));
     let records = records(loaded, store.as_ref());
     let mut seen = Seen {
         found: declared(loaded, candidates, &records),
@@ -208,19 +213,14 @@ fn unowned(
 
 /// The targets whose config spells a path into ignored files, for themselves or for the whole
 /// project. A file that appears where Git ignores it, with no change Git sees, is no ordinary
-/// edit: a target is looked up for one only where a read or a boundary `include` names a path
-/// into an ignored folder. A wildcard that only reaches one, such as `web/**` over an install,
-/// looks nothing up, and the target's key still catches the file on its next run. A `.fastignore`
-/// `!` line spells the ignored files it keeps, so it looks up the targets that may read them.
+/// edit: a target is looked up for one only where a read names a path into an ignored folder. A
+/// wildcard that only reaches one, such as `web/**` over an install, looks nothing up, and the
+/// target's key still catches the file on its next run. A `.fastignore` `!` line spells the ignored
+/// files it keeps, so it looks up the targets that may read them.
 fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>) -> Vec<Found> {
     let kept = Kept::new(loaded, candidates);
     let spells = |name: &str| {
-        let mut globs: Vec<_> = own(loaded, name).cloned().collect();
-        if scope(loaded, name).is_some() {
-            let file = Path::new(fastgate_base::config_files::OLD_MAIN);
-            let includes = includes(&loaded.project, &loaded.compiled, name).into_iter();
-            globs.extend(includes.map(|glob| Pattern::in_file(glob, file)));
-        }
+        let globs = own(loaded, name).cloned().collect();
         spells(candidates, records.get(name), globs)
     };
     let declares = |name: &str| match kept.line(name) {
@@ -349,8 +349,8 @@ fn own<'a>(loaded: &'a Loaded, target: &str) -> impl Iterator<Item = &'a Pattern
     loaded.config.model.targets[target].inputs()
 }
 
-/// What the key of `target` counts by the reads and rewrites of other units: those it covers or
-/// follows, and the `parts` targets that run it.
+/// What the key of `target` counts by the reads and rewrites of other units: the parts it runs,
+/// and the `parts` targets that run it.
 fn of_others(loaded: &Loaded, target: &str) -> Vec<Pattern> {
     let leads = loaded.compiled.leads();
     let suites = leads.suites().iter().filter(|suite| suite.runs(target));

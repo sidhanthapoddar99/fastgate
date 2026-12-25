@@ -1,13 +1,13 @@
 //! One run of several targets: the share of the machine taken before any prepare and held until
-//! every process tree retired, the steps run once each before the targets that need them, then
-//! each target in turn at the run's full width.
+//! every process tree retired, then each target in turn at the run's full width.
 //!
 //! With the guard on, the whole run lives in one slice with swap off, stopped on every return path
 //! and on a signal. With it off, fastgate reaps and kills its children's trees through `/proc`. A
-//! fault in one target or step is that target's result: the targets that finished keep theirs.
+//! fault in one target is that target's result: the targets that finished keep theirs.
 
 mod around;
-mod environment;
+mod behind_recipe;
+pub(crate) mod environment;
 mod fail_fast;
 pub(crate) mod go_flags;
 pub mod graph;
@@ -17,24 +17,21 @@ pub(crate) mod resources;
 mod reuse;
 pub use resources::{
     GenerationGuard, ResourceFault, ResourceGrant, RunServices, SharedRequest, SharedTicket,
-    check_programs, copies_on, end_inside, ends_with_its_service, forget_copy, is_lost,
-    recover_resource, resource_order, service_content,
+    check_programs, end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource,
+    resource_order, service_content,
 };
-mod steps;
 mod target;
 mod watchers;
 
-pub(crate) use environment::inherited;
 pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
 pub use go_flags::GoFlags;
 pub(crate) use parts::case_name;
 pub use parts::{PartReport, StopReason, reused_part};
 pub(crate) use resources::resource_order::filter_of;
 pub use reuse::{keyed_environment, may_reuse, reused_report};
-pub use steps::Prepared;
 
 use crate::case::{CaseId, Reported};
-use crate::contract::{BuilderCompiler, CasePriority, Filter, ToolReplay};
+use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::skips::SkipList;
@@ -43,7 +40,7 @@ use crate::verdict_cache::{self, Mark};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::room::Room;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::process::guard::{self, Guard};
+use fastgate_exec::process::guard::Guard;
 use fastgate_exec::process::left::Left;
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
@@ -84,8 +81,6 @@ pub struct Request<'a> {
     pub machine: &'a dyn Machine,
     pub case_key: &'a (dyn Fn(&str) -> Option<String> + Sync),
     pub scratch: &'a fastgate_exec::scratch::Scratch,
-    /// Preparation verified by the coordinator of this leaf.
-    pub prepared: Option<&'a Prepared>,
     pub build_cache: &'a crate::placement::Placement,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
@@ -100,6 +95,8 @@ pub struct Request<'a> {
     /// Whether another worker of this run may store a pass from a build this one makes, so a
     /// builder that stores none itself still names its compiler.
     pub shares_passes: bool,
+    /// The threads of the one target that this process works for, when they can change while it runs.
+    pub slots: Option<&'a dyn crate::contract::Slots>,
     /// Hears which tests have run for a while. Nothing the run does depends on it.
     pub hears: &'a crate::running::Hears<'a>,
     /// The blocks of the project's recipes, which run before their targets do.
@@ -142,6 +139,9 @@ pub struct TargetReport {
     pub shared_build: Option<crate::contract::SharedBuild>,
     /// The test executables the runner built and ran, as each was when its build ended.
     pub binaries: Vec<crate::contract::BuiltBinary>,
+    /// Files that say that the build folder still holds the build of the tests, each with the digest
+    /// of its content then.
+    pub held_by: Vec<(PathBuf, [u8; 32])>,
     /// What the stale-build guard emptied and rebuilt, when it fired.
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party compiled and build-script inputs observed during this target's build.
@@ -181,9 +181,6 @@ pub struct Waits {
     /// test slot or memory that other targets of the run held, or until the machine had room to
     /// start its command. `None` when nobody measured it.
     pub others: Option<Duration>,
-    /// How long at least one of its cases waited for a place among the test database broker's own
-    /// connections, which other runs held, whatever ran beside it. `None` without a database.
-    pub broker: Option<Duration>,
 }
 
 impl Waits {
@@ -191,10 +188,6 @@ impl Waits {
     fn and(self, other: Self) -> Self {
         Self {
             others: self.others.zip(other.others).map(|(a, b)| a + b),
-            broker: match (self.broker, other.broker) {
-                (Some(a), Some(b)) => Some(a + b),
-                (a, b) => a.or(b),
-            },
         }
     }
 }
@@ -203,9 +196,6 @@ impl Waits {
 pub struct ReusedPass {
     pub origin: String,
     pub passed: usize,
-    /// The content of the ignored files that its steps left, where the pass rests on it. No report
-    /// shows it.
-    pub after_steps: Option<String>,
     /// In a run that keeps to some cases, what else its report says of them.
     pub chosen: Option<ChosenCases>,
 }
@@ -247,6 +237,7 @@ impl TargetReport {
             binaries: Vec::new(),
             stale_guard: None,
             compiled_inputs: None,
+            held_by: Vec::new(),
             in_run_queue_ms: None,
             waits: Waits::default(),
             left_running: None,
@@ -277,6 +268,7 @@ impl TargetReport {
             build_mode: self.build_mode,
             shared_build: self.shared_build.clone(),
             compiled_inputs: self.compiled_inputs.clone(),
+            held_by: self.held_by.clone(),
             ..Self::unmeasured(
                 &self.name,
                 self.status,
@@ -286,15 +278,12 @@ impl TargetReport {
         }
     }
 
-    /// The leaves of the target that reused a pass, each with the steps that run before it.
-    pub fn reused_leaves<'a>(
-        &'a self,
-        needs: &'a [String],
-    ) -> impl Iterator<Item = (&'a str, &'a [String], &'a ReusedPass)> {
+    /// The leaves of the target that reused a pass, by name.
+    pub fn reused_leaves(&self) -> impl Iterator<Item = (&str, &ReusedPass)> {
         let own = self.reused.iter().filter(|_| self.parts.is_empty());
-        let own = own.map(|pass| (self.name.as_str(), &[][..], pass));
+        let own = own.map(|pass| (self.name.as_str(), pass));
         let parts = self.parts.iter();
-        own.chain(parts.filter_map(move |part| Some((part.name(), needs, part.reused()?))))
+        own.chain(parts.filter_map(|part| Some((part.name(), part.reused()?))))
     }
 
     /// How many packages rested, because the change that the run is over cannot reach them.
@@ -343,7 +332,7 @@ pub fn exit_of(targets: &[TargetReport]) -> u8 {
     targets.iter().map(TargetReport::exit).max().unwrap_or(3)
 }
 
-/// One step's result.
+/// One recipe's result.
 pub struct StepReport {
     pub name: String,
     pub passed: bool,
@@ -383,8 +372,6 @@ pub struct Report {
     /// Faults of the run itself, such as a unit that could not be stopped.
     pub diagnostics: Vec<Diagnostic>,
     pub stopped: Option<Stopped>,
-    /// What the run's shared steps left for the leaves that need them, when it ran them.
-    pub prepared: Option<Prepared>,
 }
 
 impl Report {
@@ -428,77 +415,32 @@ pub fn run(
     // The passes of a run of other cases say nothing of this one.
     let cache = cache.filter(|cache| cache.keeps_to(req.filter));
     verify_assignment(req)?;
-    graph::verify_serial_recipe(
-        &req.config.graph,
-        req.targets,
-        req.part.map(String::as_str),
-        req.filter,
-    )?;
-    let _shared_outputs = if uses_shared_paths(req) {
-        if matches!(req.guard, Guard::Off) {
-            return Err(guard::unavailable(
-                "shared step paths need a recoverable run slice",
-            ));
-        }
-        Some(req.scratch.lock_shared_outputs()?)
-    } else {
-        None
-    };
     let mut serial = resources::Serial::new(req)?;
     let mut faults = Vec::new();
-    let mut report = supervised(req, |share, homes, watch, done| {
-        let (mut targets, stopped) = each_target(
-            req,
-            share,
-            homes,
-            watch,
-            (done, &mut serial),
-            progress,
-            cache,
-        );
+    let mut report = supervised(req, |share, homes, watch| {
+        let (mut targets, stopped) =
+            each_target(req, share, homes, watch, &mut serial, progress, cache);
         faults = serial.close(req);
         owned::hold_if_stopping();
         if req.filter.is_some() {
             spare_filter_misses(&mut targets);
         }
-        (targets, stopped, None)
+        (targets, stopped)
     })?;
     report.diagnostics.extend(faults);
     Ok(report)
 }
 
-/// Runs the shared steps `names` once for every leaf of the run that needs them, and leaves their
-/// files in `staging`. They run in this run's own unit, as a target does, so their time limit and
-/// the proof that their tree ended reach only them. `fresh` says whether they check their services
-/// afresh, because a leaf that needs them may reuse no pass.
-pub fn prepare(
-    req: &Request<'_>,
-    names: &[String],
-    (staging, fresh): (std::path::PathBuf, bool),
-    progress: &mut dyn FnMut(Event<'_>),
-) -> fastgate_diag::Result<Report> {
-    verify_assignment(req)?;
-    let mut report = supervised(req, |share, homes, _, done| {
-        let steps = (names, staging, fresh);
-        let prepared = steps::shared(req, steps, (homes, share), (done, progress));
-        (Vec::new(), None, Some(prepared))
-    })?;
-    let failure =
-        (report.prepared.as_ref()).and_then(|prepared| steps::failure(prepared, &report.steps));
-    report.diagnostics.extend(failure);
-    Ok(report)
-}
-
-/// What a supervised run did: its targets, why it stopped, and the shared steps it ran.
-type Ran = (Vec<TargetReport>, Option<Stopped>, Option<Prepared>);
+/// What a supervised run did: its targets, and why it stopped.
+type Ran = (Vec<TargetReport>, Option<Stopped>);
 
 /// Runs `work` on the run's share, in its own unit when it gets one, with its watchers on, and
 /// reports it once every tree it started has retired.
 fn supervised(
     req: &Request<'_>,
-    work: impl FnOnce(&dyn Share, Option<&RunUnit>, &LoadWatch, &mut steps::Done) -> Ran,
+    work: impl FnOnce(&dyn Share, Option<&RunUnit>, &LoadWatch) -> Ran,
 ) -> fastgate_diag::Result<Report> {
-    // Targets and their prepare steps are serialized in this supervisor.
+    // Targets are serialized in this supervisor.
     let _adopting =
         owned::adopt_orphans().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let share = req.machine.reserve()?;
@@ -511,10 +453,9 @@ fn supervised(
             return Err(d);
         }
     };
-    let mut done = steps::Done::default();
     // Where the run makes no unit of its own, the lease's unit holds its targets.
     let homes = slice.as_ref().or_else(|| share.unit());
-    let (targets, stopped, prepared) = work(share.as_ref(), homes, &watch, &mut done);
+    let (targets, stopped) = work(share.as_ref(), homes, &watch);
     let seen = watch.stop();
     // The slice stops, and the share is let go, only after every tree has retired.
     if let Some(slice) = slice
@@ -534,13 +475,12 @@ fn supervised(
         no_work: None,
         targets,
         filter: req.filter.map(|f| kept_filter(req.config, f)),
-        steps: done.reports,
+        steps: Vec::new(),
         width,
         queue: "machine".into(),
         seen,
         diagnostics,
         stopped,
-        prepared,
     })
 }
 
@@ -555,7 +495,6 @@ fn verify_assignment(req: &Request<'_>) -> fastgate_diag::Result<()> {
         parent: parent.clone(),
         name: part.clone(),
     };
-    // A local worker still runs the parent's and the selected part's own needs.
     if req
         .config
         .graph
@@ -575,41 +514,12 @@ fn assignment_fault(part: &str) -> Box<Diagnostic> {
     .into()
 }
 
-fn uses_shared_paths(req: &Request<'_>) -> bool {
-    req.targets
-        .iter()
-        .flat_map(|target| req.config.execution_names(target))
-        .any(|name| {
-            req.config
-                .external
-                .iter()
-                .any(|external| external.targets.contains(name))
-                || req
-                    .config
-                    .runs
-                    .get(name)
-                    .into_iter()
-                    .flat_map(|run| &run.needs)
-                    .filter_map(|step| req.config.steps.get(step))
-                    .any(shared_paths)
-        })
-}
-
-/// Steps that need the account's output lock stay under a single supervisor.
-pub fn shared_paths(step: &fastgate_workspace::config::Step) -> bool {
-    !step.outputs.is_empty()
-        || step.inputs.iter().any(|path| {
-            Path::new(&path.glob).is_absolute() || path.glob.contains(['*', '?', '[', '{'])
-        })
-}
-
-/// The secrets known to the run, including credentials in its targets, steps and filter.
+/// The secrets known to the run, including credentials in its targets, recipes and filter.
 pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process::redact::Redactor {
     let vars = config
         .runs
         .values()
         .flat_map(|r| &r.env)
-        .chain(config.steps.values().flat_map(|s| &s.env))
         .map(|(k, v)| (k.as_str(), v.as_str()));
     let target_args = config
         .runs
@@ -687,14 +597,14 @@ fn pressure(
     }
 }
 
-/// Runs each target in order, each after the steps it needs. A fault in one target is that
-/// target's report. A failing case can stop admission to later targets.
+/// Runs each target in order. A fault in one target is that target's report. A failing case can
+/// stop admission to later targets.
 fn each_target(
     req: &Request<'_>,
     share: &dyn Share,
     slice: Option<&RunUnit>,
     watch: &LoadWatch,
-    (done, serial): (&mut steps::Done, &mut resources::Serial),
+    serial: &mut resources::Serial,
     progress: &mut dyn FnMut(Event<'_>),
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> (Vec<TargetReport>, Option<Stopped>) {
@@ -735,7 +645,6 @@ fn each_target(
         let mut stage = Stage {
             serial,
             watch,
-            done,
             progress,
             phase: &mut phase,
         };
@@ -775,7 +684,7 @@ fn each_target(
     (targets, stopped)
 }
 
-/// Runs one whole target, after the steps it needs, unless its verified pass still matches.
+/// Runs one whole target, unless its recipe failed or its verified pass still matches.
 fn run_target(
     req: &Request<'_>,
     t: &target::In<'_>,
@@ -783,9 +692,9 @@ fn run_target(
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> TargetReport {
     if let Some(by) = (req.recipes).and_then(|(blocks, moment)| blocks.blocked(t.name, moment)) {
-        return steps::behind_recipe(t.name, by);
+        return behind_recipe::behind_recipe(t.name, by);
     }
-    let pass = reuse::look_up(req, [*t], &[], cache.as_deref_mut(), stage.done).remove(t.name);
+    let pass = reuse::look_up(req, [*t], cache.as_deref_mut()).remove(t.name);
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }
@@ -795,30 +704,7 @@ fn run_target(
     if let Some(cache) = cache.as_deref_mut() {
         cache.audit_steps_of(t.name);
     }
-    let ran = steps::run_needed(
-        req,
-        t.run,
-        cache.as_deref_mut(),
-        (stage.done, stage.progress),
-        t.slice,
-        t.share,
-    );
-    if let Some((step, why)) = ran {
-        return steps::blocked(req, t.name, &step, why.as_deref());
-    }
-    if let Some(reused) = reused_after_steps(t, cache.as_deref_mut()) {
-        return reused;
-    }
     launch(req, t, stage, cache).report
-}
-
-/// The report of `t` when a pass matches now that its steps have run.
-fn reused_after_steps(
-    t: &target::In<'_>,
-    mut cache: Option<&mut verdict_cache::Run<'_>>,
-) -> Option<TargetReport> {
-    let pass = cache.as_deref_mut()?.look_up_after_steps(t.name);
-    reused_by(t, pass, cache)
 }
 
 /// The report of `t` when it reuses `pass` and its log can name the run that made it.
@@ -877,7 +763,6 @@ fn launch(
     let mut stage = Stage {
         serial: stage.serial,
         watch: stage.watch,
-        done: stage.done,
         progress: &mut watched,
         phase: stage.phase,
     };
@@ -947,11 +832,6 @@ fn start(
         t.part.map(|part| part.parent),
         cache.as_deref(),
     );
-    // Before the watch begins, which then no longer says what it watches.
-    let programs = cache
-        .as_deref()
-        .filter(|_| replay != ToolReplay::Off)
-        .and_then(|cache| cache.programs(t.name));
     if let Some(cache) = cache.as_deref_mut() {
         cache.target_starts(t.name);
     }
@@ -959,19 +839,12 @@ fn start(
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
-    let watch = (stage.watch, programs.as_ref(), replay);
-    // Parts may follow their parent's steps or another part. Even the target's own steps
-    // run between lookup and launch, and can change a tool's answer.
+    let watch = (stage.watch, replay);
+    // Another part or target may have run between lookup and launch, and can change a tool's answer.
     let probes = cache
         .as_deref()
-        .filter(|_| {
-            req.targets.len() == 1
-                && t.part.is_none()
-                && t.run.needs.is_empty()
-                && t.run.wrap.is_empty()
-        })
+        .filter(|_| req.targets.len() == 1 && t.part.is_none() && t.run.wrap.is_empty())
         .and_then(|cache| cache.probes(t.name));
-    let test_files = cache.as_deref().and_then(|cache| cache.test_files(t.name));
     let looked = cache.as_deref();
     let leads_back = match t.run.wrap.is_empty() {
         true => Some(true),
@@ -986,7 +859,7 @@ fn start(
             watch,
             stage.progress,
             stage.phase,
-            (probes, test_files, leads_back),
+            (probes, leads_back),
         )
     });
     let leaf = match workers {
@@ -998,9 +871,6 @@ fn start(
     }
     if let Some(cache) = cache {
         cache.target_ends(t.name);
-        if let Some(programs) = programs {
-            cache.keep_programs(&leaf.report, programs);
-        }
     }
     leaf
 }
@@ -1009,7 +879,6 @@ fn start(
 struct Stage<'a> {
     serial: &'a mut resources::Serial,
     watch: &'a LoadWatch,
-    done: &'a mut steps::Done,
     progress: &'a mut dyn FnMut(Event<'_>),
     phase: &'a mut Phase,
 }

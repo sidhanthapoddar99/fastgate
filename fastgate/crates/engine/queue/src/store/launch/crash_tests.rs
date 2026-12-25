@@ -14,8 +14,11 @@ use fastgate_exec::isolation::handle::Handle;
 use fastgate_exec::isolation::spec::UnitSpec;
 use fastgate_exec::isolation::stop::StopReason;
 use fastgate_exec::isolation::{Backend, Claim, Unit, poll};
+use fastgate_exec::process::owned;
+use fastgate_exec::producer::{Gate, Home, Producer, Spec};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command};
+use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(in crate::store) const PROFILES: [Profile; 4] = [
@@ -179,24 +182,64 @@ fn lease_spec(profile: Profile) -> UnitSpec {
 /// taken for that of its unit.
 pub(in crate::store) const PATIENCE: Duration = Duration::from_secs(60);
 
+/// How long a stop asks before it kills.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// What runs in a fake lease, in the home of one of its targets as a run holds it. Nobody reaps
+/// its process, so its ID stays its own.
+pub(in crate::store) struct Workload {
+    home: Home,
+    leader: Producer,
+}
+
+impl Workload {
+    pub(in crate::store) fn id(&self) -> u32 {
+        self.leader.id()
+    }
+
+    pub(in crate::store) fn runs(&self) -> bool {
+        runs(self.id())
+    }
+}
+
 /// A fake lease with one released workload in it.
 pub(in crate::store) fn running(
     backend: &Backend,
     profile: Profile,
     dir: &std::path::Path,
-) -> (Unit, Child) {
+) -> (Unit, Workload) {
     let lease = backend
         .create(None, &lease_spec(profile), &|_| Ok(()))
         .expect("a lease unit");
-    let mut command = Command::new("sleep");
-    command.arg("150");
-    let child = backend
-        .spawn(&lease, &command, &dir.join("marker"))
-        .expect("held")
-        .release()
-        .expect("released")
-        .child;
-    (lease, child)
+    let home = Home::target(Some(&lease), 0, None, STOP_GRACE).expect("a target's home");
+    let leader = start_sleep(&home, dir);
+    (lease, Workload { home, leader })
+}
+
+/// Starts a workload that sleeps longer than any test waits.
+fn start_sleep(home: &Home, dir: &std::path::Path) -> Producer {
+    // A process has one scratch folder at a time, and each test here brings its own.
+    static STARTS: Mutex<()> = Mutex::new(());
+    let _one = STARTS.lock().unwrap_or_else(PoisonError::into_inner);
+    owned::own_scratch(dir);
+    let argv = ["sleep", "150"].map(String::from);
+    let spec = Spec {
+        argv: &argv,
+        env: Vec::new(),
+        unexported: &[],
+        removed: &[],
+        isolated: false,
+        low: false,
+        cwd: dir,
+        marker: dir.join("marker"),
+    };
+    let mut placed = |_| Ok(());
+    let mut gate = Gate {
+        deadline: Some(Instant::now() + PATIENCE),
+        check: None,
+        placed: &mut placed,
+    };
+    home.start(&spec, &mut gate).expect("the workload starts")
 }
 
 /// Whether `pid` still runs: it exists and is no zombie waiting to be reaped.
@@ -208,10 +251,9 @@ pub(in crate::store) fn runs(pid: u32) -> bool {
     })
 }
 
-pub(in crate::store) fn finish(lease: &Unit, mut child: Child) {
-    let _ = lease.retire(StopReason::Cancel, Duration::from_secs(2));
-    let _ = child.kill();
-    let _ = child.wait();
+pub(in crate::store) fn finish(lease: &Unit, work: Workload) {
+    let _ = lease.retire(StopReason::Cancel, STOP_GRACE);
+    let _ = work.home.kill();
 }
 
 /// Each fake profile's unit, its launcher dead: a backend whose kernel ends a dead owner's tree
@@ -222,7 +264,7 @@ fn a_fake_unit_keeps_its_room_after_its_supervisor_crashes() {
     for profile in PROFILES {
         let backend = fake(profile, &[Fault::SupervisorCrash]);
         let dir = tempfile::tempdir().expect("scratch");
-        let (lease, mut child) = running(&backend, profile, dir.path());
+        let (lease, work) = running(&backend, profile, dir.path());
         let phase = LaunchPhase::Started {
             supervisor: Some(dead_supervisor()),
             unit: Some(lease.handle().clone()),
@@ -230,7 +272,7 @@ fn a_fake_unit_keeps_its_room_after_its_supervisor_crashes() {
         let ask = |unit: &Handle, who: Option<&Identity>| backend.presence(unit, who);
         let occupancy = || free(phase.unit_presence(&ask).expect("a unit"));
         if profile.declared().owner_death == OwnerDeath::KernelKill {
-            let pid = child.id();
+            let pid = work.id();
             let ended = poll::wait(PATIENCE, || {
                 // Read the room before the process: a freed room seen while it still runs is a
                 // fault, and a process that stops running never runs again.
@@ -246,13 +288,10 @@ fn a_fake_unit_keeps_its_room_after_its_supervisor_crashes() {
             );
         } else {
             std::thread::sleep(Duration::from_millis(300));
-            assert!(
-                child.try_wait().expect("asked").is_none(),
-                "the tree runs on"
-            );
+            assert!(work.runs(), "the tree runs on");
             assert_eq!(occupancy(), Liveness::Alive, "{profile:?}");
         }
-        finish(&lease, child);
+        finish(&lease, work);
     }
 }
 
@@ -268,7 +307,7 @@ fn a_fake_unit_keeps_its_room_for_a_prober_in_another_session() {
         };
         let backend = fake(profile, faults);
         let dir = tempfile::tempdir().expect("scratch");
-        let (lease, child) = running(&backend, profile, dir.path());
+        let (lease, work) = running(&backend, profile, dir.path());
         let ask = |unit: &Handle, who: Option<&Identity>| backend.presence(unit, who);
         let with = |supervisor| LaunchPhase::Started {
             supervisor,
@@ -286,7 +325,7 @@ fn a_fake_unit_keeps_its_room_for_a_prober_in_another_session() {
             Liveness::Alive
         };
         assert_eq!(free(dead), expected, "{profile:?}");
-        finish(&lease, child);
+        finish(&lease, work);
     }
 }
 

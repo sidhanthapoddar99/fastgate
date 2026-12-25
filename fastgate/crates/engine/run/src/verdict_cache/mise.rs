@@ -8,7 +8,7 @@
 mod once;
 
 use super::Unkeyable;
-use super::apart::{Apart, Before};
+use super::before_wrap::Before;
 use super::inside::{Inside, Launch, Says, Under};
 use super::snapshot::Reader;
 use super::tools::Answers;
@@ -81,25 +81,24 @@ pub(super) fn all_ask<'a>(places: &'a [Place<'a>], answers: &'a Answers) -> Vec<
 /// Where the programs of a target start.
 pub(super) struct Places<'a> {
     pub(super) own: Place<'a>,
-    /// The project's folder, for each step that starts apart.
-    pub(super) apart: Vec<Place<'a>>,
     /// Where each program before a `wrap` starts.
     pub(super) before: Vec<Place<'a>>,
+    /// Where service commands and their scripts start.
+    pub(super) services: Option<Place<'a>>,
 }
 
 impl<'a> Places<'a> {
     pub(super) fn new(
         (cwd, launch): (&'a Path, Launched<'a>),
-        (root, apart): (&'a Path, &'a [Apart]),
         before: &'a [Before<'_>],
+        services: Option<(&'a Path, Launched<'a>)>,
     ) -> Self {
-        let apart = (apart.iter()).map(|it| Place::new(root, (&it.effective, &it.env)));
-        let before = (before.iter()).map(|it| (it.asked, &it.launch));
+        let before = (before.iter()).map(|it| (it.cwd, &it.launch));
         let before = before.map(|(cwd, it)| Place::new(cwd, (&it.effective, &it.env)));
         Self {
             own: Place::new(cwd, launch),
-            apart: apart.collect(),
             before: before.collect(),
+            services: services.map(|(cwd, launch)| Place::new(cwd, launch)),
         }
     }
 }
@@ -124,8 +123,10 @@ impl Reader<'_> {
     ) -> Result<ByMise, Unkeyable> {
         let mut wrappers = Wrappers::of(inputs, paths);
         let (mut sets, mut tools) = (Vec::new(), Vec::new());
-        let of_steps = places.apart.iter().chain(&places.before);
-        for place in std::iter::once(&places.own).chain(of_steps) {
+        for place in std::iter::once(&places.own)
+            .chain(&places.before)
+            .chain(&places.services)
+        {
             for mise in place.mises().iter() {
                 let mise = mise.to_string_lossy();
                 let listed = self.answers.mise_configs(&mise, place.cwd, place.launch);
@@ -141,8 +142,41 @@ impl Reader<'_> {
                 }
                 let versions = versions(&folders.unwrap_or_default());
                 if listed.sets() {
-                    let inside = self.mise_sets(&mise, place, (&listed, &versions))?;
-                    sets.push(inside.digest(self.answers.keys(), &self.loaded.root));
+                    let effective_cwd = match listed.cwd_sensitive() {
+                        true => place.cwd.to_owned(),
+                        false => self
+                            .answers
+                            .mise_effective_cwd(&mise, place.cwd, place.launch),
+                    };
+                    let removes: BTreeSet<_> = listed
+                        .configs
+                        .values()
+                        .flat_map(|config| &config.removes)
+                        .cloned()
+                        .collect();
+                    let decides = once::decides(
+                        (&mise, &removes),
+                        &effective_cwd,
+                        place.launch,
+                        (&listed, &versions),
+                    );
+                    let digest = match decides.and_then(|key| self.answers.shared_mise_env(key)) {
+                        Some(digest) => digest,
+                        None => {
+                            let inside = self.mise_sets(
+                                &mise,
+                                &effective_cwd,
+                                place,
+                                (&listed, &removes, decides),
+                            )?;
+                            let digest = inside.digest(self.answers.keys(), &self.loaded.root);
+                            if let Some(key) = decides {
+                                self.answers.record_mise_env(key, digest.clone());
+                            }
+                            digest
+                        }
+                    };
+                    sets.push(digest);
                 }
                 tools.push(text_digest(&versions, &self.loaded.root));
             }
@@ -158,29 +192,27 @@ impl Reader<'_> {
         })
     }
 
-    /// What `mise` sets and takes away with the config files `listed` and the tools in `versions`.
+    /// What `mise` sets and takes away with the config files `listed` and the deciding `cwd`.
     fn mise_sets(
         &self,
         mise: &str,
+        cwd: &Path,
         place: &Place<'_>,
-        (listed, versions): (&Listed, &str),
+        (listed, removes, decides): (&Listed, &BTreeSet<String>, Option<[u8; 32]>),
     ) -> Result<Arc<Inside>, Unkeyable> {
         let words = [mise, "env", "--json"].map(str::to_owned);
-        let removes = listed.configs.values().flat_map(|config| &config.removes);
-        let removes: BTreeSet<_> = removes.cloned().collect();
         let moves = listed.moves();
         let (effective, env) = place.launch;
         let under = Under {
             wrap: &words,
-            says: Says::Mise(&removes),
-            cwd: place.cwd,
+            says: Says::Mise(removes),
+            cwd,
             launch: &Launch {
                 effective: effective.to_vec(),
                 env: env.clone(),
             },
             steady: &|name| !moves || self.steady(name),
         };
-        let decides = once::decides((mise, &removes), place, (listed, versions));
         once::once(decides, || {
             self.answers.inside(&under).map_err(Unkeyable::new)
         })
@@ -207,6 +239,8 @@ struct Listed {
     /// Whether mise takes variables from a file that is no config file, or sets one for a tool that
     /// the folder of the tool does not tell.
     variables: bool,
+    /// Whether mise takes variables from a non-config file (such as `.env` or `MISE_ENV_FILE`).
+    env_files: bool,
     /// Whether nobody knows the config files or the tools, so mise may set any variable.
     unknown: bool,
 }
@@ -218,6 +252,7 @@ impl Listed {
             configs: BTreeMap::new(),
             files: Vec::new(),
             variables: false,
+            env_files: false,
             unknown: true,
         }
     }
@@ -233,17 +268,20 @@ impl Listed {
             tools: Vec<String>,
         }
         let entries: Vec<Entry> = serde_json::from_str(answer).map_err(|_| unread())?;
+        let has_env_file = env.contains_key("MISE_ENV_FILE");
         let mut all = Self {
             configs: BTreeMap::new(),
             files: entries.iter().map(|entry| entry.path.clone()).collect(),
             // Not every release of mise lists that file.
-            variables: env.contains_key("MISE_ENV_FILE"),
+            variables: has_env_file,
+            env_files: has_env_file,
             unknown: false,
         };
         for Entry { path, tools } in entries {
             all.variables |= tools.iter().any(|it| IN_ONE_FOLDER.contains(&it.as_str()));
             if tools.is_empty() && !is_config(&path, env) {
                 all.variables = true;
+                all.env_files = true;
                 continue;
             }
             // Any other config file says only versions.
@@ -261,9 +299,20 @@ impl Listed {
         self.unknown || self.configs.values().any(|config| config.moves)
     }
 
+    /// Whether mise's answer for these configs may depend on the working folder below them.
+    fn cwd_sensitive(&self) -> bool {
+        self.unknown || self.env_files || self.configs.values().any(|config| config.cwd_sensitive)
+    }
+
     fn sets(&self) -> bool {
         self.variables || self.unknown || self.configs.values().any(|config| config.sets)
     }
+}
+
+/// Whether the config files listed by `mise config ls --json` are independent of the working
+/// folder below them, so sibling folders without their own config files can share one answer.
+pub(super) fn listed_cwd_safe(answer: &str, env: &BTreeMap<String, String>) -> bool {
+    Listed::read(answer, env).is_ok_and(|listed| !listed.cwd_sensitive())
 }
 
 fn text(path: &Path) -> Option<String> {
@@ -271,7 +320,7 @@ fn text(path: &Path) -> Option<String> {
 }
 
 /// Whether `path` has a name by which mise finds its config files, or one that a variable gives it.
-fn is_config(path: &Path, env: &BTreeMap<String, String>) -> bool {
+pub(super) fn is_config(path: &Path, env: &BTreeMap<String, String>) -> bool {
     let text = |name: Option<&OsStr>| name.unwrap_or_default().to_string_lossy().into_owned();
     let (file, folder) = (text(path.file_name()), path.parent().unwrap_or(path));
     let given = |ending: &str, is: &Path| {

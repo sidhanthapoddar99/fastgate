@@ -48,6 +48,8 @@ pub(crate) enum Role {
     Opened = 19,
     OpenedFolder = 20,
     OpenedLink = 21,
+    /// A retained JUnit report written by a command, kept in fastgate's home.
+    Report = 22,
     // What the run found.
     Passed = 32,
     Skipped = 33,
@@ -98,8 +100,21 @@ impl Role {
         match self {
             Self::BuiltFromFolder | Self::OpenedFolder => InputKind::CompiledDir,
             Self::BuiltThroughLink | Self::OpenedLink => InputKind::CompiledLink,
+            Self::Report => InputKind::NativeContent,
             _ => InputKind::CompiledBytes,
         }
+    }
+
+    /// The role of what a run found that bears `number`.
+    pub(super) fn found_of(number: u8) -> Option<Self> {
+        let all = [
+            Self::Passed,
+            Self::Skipped,
+            Self::Failed,
+            Self::Covered,
+            Self::Ran,
+        ];
+        all.into_iter().find(|role| *role as u8 == number)
     }
 
     /// The role beside the work that bears `number`.
@@ -111,6 +126,7 @@ impl Role {
             Self::Opened,
             Self::OpenedFolder,
             Self::OpenedLink,
+            Self::Report,
         ];
         all.into_iter().find(|role| *role as u8 == number)
     }
@@ -134,6 +150,10 @@ pub(super) enum Says {
     Pass = 6,
     /// What the run found that no file holds, each fact by its name.
     Facts = 7,
+    /// What a run needs of a green to answer from it, beside the list of what it found.
+    Verdict = 8,
+    /// Which files say that a build folder still holds the build that its tests came from.
+    Held = 9,
 }
 
 #[test]
@@ -165,6 +185,7 @@ fn a_number_keeps_its_meaning() {
         (R::Opened, 19),
         (R::OpenedFolder, 20),
         (R::OpenedLink, 21),
+        (R::Report, 22),
         (R::Passed, 32),
         (R::Skipped, 33),
         (R::Failed, 34),
@@ -179,6 +200,8 @@ fn a_number_keeps_its_meaning() {
         (Says::Origin, 5),
         (Says::Pass, 6),
         (Says::Facts, 7),
+        (Says::Verdict, 8),
+        (Says::Held, 9),
     ];
     let same = kinds.iter().all(|(kind, number)| *kind as u8 == *number)
         && roles.iter().all(|(role, number)| *role as u8 == *number)

@@ -3,7 +3,7 @@
 use super::{Resolver, Spec, wide_parallel_paths};
 use crate::config::build::duration;
 use crate::config::de::{Sink, read};
-use crate::config::keys::project::{OneTarget, Rung, Runner, Tier};
+use crate::config::keys::project::{Rung, Runner};
 use crate::config::keys::share_builds::ShareBuilds;
 use crate::config::keys::test_profile::{
     DebugInfo, PackageProfile, ProfileScalar, ProfileValue, TestProfile,
@@ -16,8 +16,8 @@ use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-impl Resolver {
-    /// The value that wins one setting, by the rule `config explain` shows.
+impl Resolver<'_> {
+    /// The value that wins one setting.
     fn winner(&self, named_path: Option<&[&str]>, wide_paths: &[&[&str]]) -> Option<&Node> {
         self.resolve(&Spec {
             named_path,
@@ -37,16 +37,6 @@ impl Resolver {
         self.setting(None, wide).unwrap_or(true)
     }
 
-    pub fn tier(&self) -> Tier {
-        self.setting(None, &[&["general", "tier"]])
-            .unwrap_or_default()
-    }
-
-    pub fn target_tier(&self, target: &str) -> Tier {
-        self.setting(Some(&["target", target, "tier"]), &[&["general", "tier"]])
-            .unwrap_or_default()
-    }
-
     pub fn show_insights(&self) -> bool {
         self.flag(&[&["general", "show-insights"]])
     }
@@ -59,7 +49,7 @@ impl Resolver {
         self.budget(&[&["test", "budget"]], faults)
     }
 
-    pub fn target_fast_budget(&self, runner: Runner, faults: &mut Vec<Diagnostic>) -> Duration {
+    pub fn target_budget(&self, runner: Runner, faults: &mut Vec<Diagnostic>) -> Duration {
         self.budget(wide_budget_paths(runner), faults)
     }
 
@@ -69,15 +59,6 @@ impl Resolver {
         let wide = wide_parallel_paths(runner, rung);
         self.setting(Some(&["target", target, "parallel"]), wide)
             .unwrap_or(true)
-    }
-
-    pub fn rust_build_once(&self) -> bool {
-        self.flag(&[&["rust", "test", "build-once"]])
-    }
-
-    pub fn rust_one_target(&self) -> OneTarget {
-        self.setting(None, &[&["rust", "test", "one-target"]])
-            .unwrap_or_default()
     }
 
     pub fn rust_share_builds(&self) -> ShareBuilds {
@@ -138,11 +119,13 @@ impl Resolver {
 
     /// Every entry under `[rust.test.profile.package]`, lowest layer first.
     fn profile_packages(&self) -> impl Iterator<Item = (&LayerKind, &String, &Entry)> {
-        self.layers.iter().flat_map(|(kind, tree)| {
-            tree.at(&["rust", "test", "profile", "package"])
-                .and_then(Node::table)
-                .into_iter()
-                .flat_map(move |table| table.entries.iter().map(move |(n, e)| (kind, n, e)))
+        self.layers.iter().flat_map(|(kind, trees)| {
+            trees.iter().flat_map(move |tree| {
+                tree.at(&["rust", "test", "profile", "package"])
+                    .and_then(Node::table)
+                    .into_iter()
+                    .flat_map(move |table| table.entries.iter().map(move |(n, e)| (kind, n, e)))
+            })
         })
     }
 
@@ -153,9 +136,8 @@ impl Resolver {
             .collect()
     }
 
-    /// Crates named under `[rust.test.profile.package.<name>]` in project, include, extra, local
-    /// or `--set` layers (excluding global-only entries, which are ignored when a project lacks
-    /// that crate).
+    /// Crates named under `[rust.test.profile.package.<name>]` by the project. One that only this
+    /// computer names is left out, because a project may not have that crate.
     pub fn rust_test_profile_strict_packages(&self) -> BTreeMap<String, Source> {
         self.profile_packages()
             .filter(|(kind, ..)| !matches!(kind, LayerKind::Global | LayerKind::Reserve))
@@ -205,7 +187,7 @@ pub fn wide_budget_paths(runner: Runner) -> &'static [&'static [&'static str]] {
         Runner::Vitest | Runner::Jest | Runner::Bun => {
             &[&["typescript", "test", "budget"], &["test", "budget"]]
         }
-        Runner::Command | Runner::Cmake | Runner::Dotnet | Runner::Unity => &[&["test", "budget"]],
+        Runner::Command | Runner::Cmake | Runner::Dotnet => &[&["test", "budget"]],
         _ => &[],
     }
 }

@@ -120,7 +120,7 @@ fn the_details_of_a_run_say_its_version_and_unknown_where_nothing_says_it() {
         panic!("a queue");
     };
     queue.running.iter_mut().for_each(|run| run.fastgate = None);
-    let Some(Part::Read(commands)) = &mut old.commands else {
+    let Part::Read(commands) = &mut old.commands else {
         panic!("runs");
     };
     commands

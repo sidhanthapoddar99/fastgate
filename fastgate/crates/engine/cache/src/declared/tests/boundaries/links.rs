@@ -1,16 +1,12 @@
-//! A narrow include makes the walk visit a folder normally left to its package manager.
+//! A line that keeps one file makes the walk visit a folder normally left to its package manager.
 use super::*;
 use std::os::unix::fs::symlink;
 
 fn installed() -> tempfile::TempDir {
     let repo = fixture();
     let root = repo.path();
-    let config = CONFIG.replace(
-        "[boundary.ui]",
-        "[boundary.ui]\ninclude=['front/node_modules/.bin/keep']\nignore=['front/alias']",
-    );
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+    let keep = "!/front/node_modules/.bin/keep\n";
+    fs::write(root.join(".fastignore"), keep).unwrap();
     fs::write(
         root.join(".gitignore"),
         "/front/node_modules/\n/front/alias\n",
@@ -63,7 +59,7 @@ fn omitted_bin_link_must_not_escape_through_another_link() {
 }
 
 #[test]
-fn omitted_loose_link_may_reach_a_dependency_in_scope() {
+fn an_ignored_loose_link_may_reach_a_dependency_in_scope() {
     let repo = installed();
     let root = repo.path();
     symlink("../base/util.rs", root.join("front/alias")).unwrap();
@@ -108,15 +104,13 @@ fn an_unlisted_hop_between_identical_launchers_changes_the_key_and_revision() {
         let before = scoped(root).unwrap();
         let unchanged = scoped(root).unwrap();
         assert_eq!(key(&before), key(&unchanged));
-        before.verify_verdict_unchanged(&unchanged, None).unwrap();
+        verified(&before, &unchanged, None).unwrap();
         swap(right);
         assert_ne!(key(&before), key(&scoped(root).unwrap()), "{first}");
         swap(left);
         let restored = scoped(root).unwrap();
         assert_eq!(key(&before), key(&restored));
-        let why = before
-            .verify_verdict_unchanged(&restored, None)
-            .unwrap_err();
+        let why = verified(&before, &restored, None).unwrap_err();
         assert!(why.0.contains(".bin/oxlint"), "{first}: {why:?}");
         fs::remove_file(alias).unwrap();
         fs::remove_file(hop).unwrap();

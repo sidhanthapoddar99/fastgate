@@ -4,13 +4,13 @@
 
 use super::slots::Launch;
 use super::workers::Desk;
-use crate::builds::turn::{Next, Takes};
 use crate::jobs::CASE_BYTES;
 use crate::runner::harness::{Case, Completed};
 use crate::runner::{incomplete, remaining};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::CaseId;
+use fastgate_schedule::run_table::{Next, Takes};
 use std::collections::BTreeSet;
 
 /// The turn of a case that runs again: it needs a slot of its own, as one that failed the last time.

@@ -1,9 +1,0 @@
-paths = [
-    "notifier/*",
-    "notifier/testdata/**",
-]
-uses = ["pkg-config"]
-
-[target.go-notifier]
-runner = "go"
-packages = ["./notifier"]

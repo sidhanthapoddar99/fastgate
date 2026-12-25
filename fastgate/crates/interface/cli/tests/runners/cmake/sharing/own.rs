@@ -3,7 +3,7 @@
 
 use super::{LIB_LISTS, Shared};
 use crate::common::{assert_reused, write};
-use crate::runners::cmake::project::{CONFIG, SHARED, passes};
+use crate::runners::cmake::project::{ALONE, SHARED, passes};
 use std::fs;
 use std::path::Path;
 
@@ -34,11 +34,11 @@ fn a_source_that_names_its_own_path_opens_its_own_files() {
 fn the_skip_list_leaves_one_test_out_in_each_worktree() {
     let test = "#include \"limit.h\"\nint main(int n, char **) { return limit() == 10 && n == 1 ? 0 : 1; }\n";
     let lists = format!("{LIB_LISTS}add_test(NAME fails COMMAND limit_test more)\n");
-    let skip = "[[skip]]\ncase = 'limit_test fails'\nreason = 'r'\nuntil = 2999-01-01\n";
+    let skip = "- { case: limit_test fails, reason: r, until: 2999-01-01 }\n";
     let files = [
         ("lib/limit_test.cpp", test),
         ("lib/CMakeLists.txt", &lists),
-        (".fastgate/skip.toml", skip),
+        (".fastgate/skip.yaml", skip),
     ];
     let Some(shared) = Shared::of(&files) else {
         return;
@@ -56,7 +56,7 @@ fn the_skip_list_leaves_one_test_out_in_each_worktree() {
         assert_eq!(left_out, "limit_test fails", "{doc:#}");
     }
     // A person who names the test gets it.
-    let asked = ["c", "--case", "limit_test fails"];
+    let asked = ["c.unit", "--case", "limit_test fails"];
     let (doc, exit) = shared.project.run_in(&shared.other, &asked, &[]);
     assert_eq!((exit, &doc["cases"]["failed"]), (1, &1.into()), "{doc:#}");
 }
@@ -69,7 +69,7 @@ fn each_worktree_reads_its_own_private_files_as_without_sharing() {
   std::string read;
   std::ifstream(words[1]) >> read;
   return read == MINE && read == DATA ? 0 : 1; }\n";
-    let private = "${CMAKE_SOURCE_DIR}/.fastgate/local";
+    let private = "${CMAKE_SOURCE_DIR}/own";
     let lists = LIB_LISTS.replace("COMMAND limit_test", "COMMAND limit_test PRIVATE/data.txt")
         + "configure_file(PRIVATE/data.txt ${CMAKE_BINARY_DIR}/data.txt)
 file(STRINGS ${CMAKE_BINARY_DIR}/data.txt data)
@@ -78,36 +78,35 @@ target_include_directories(limit_test PRIVATE PRIVATE)\n";
     let lists = lists
         .replace("PRIVATE/", &format!("{private}/"))
         .replace("PRIVATE PRIVATE", &format!("PRIVATE {private}"));
-    for config in [CONFIG, SHARED] {
+    for language in [ALONE, SHARED] {
         let files = [
             ("lib/limit_test.cpp", test),
             ("lib/CMakeLists.txt", &lists),
-            (".fastgate/.gitignore", "local/\n"),
-            ("fastgate.toml", config),
+            (".gitignore", "own/\n"),
         ];
-        let Some(shared) = Shared::of(&files) else {
+        let Some(shared) = Shared::with_language(language, &files) else {
             return;
         };
         let main = shared.project.sample.dir.path();
         let header = |root: &Path, text: &str| {
             let line = format!("#define MINE \"{text}\"\n");
-            write(root, ".fastgate/local/mine.h", &line);
+            write(root, "own/mine.h", &line);
         };
-        let data = |root: &Path, text: &str| write(root, ".fastgate/local/data.txt", text);
-        let run = |root: &Path| shared.project.run_in(root, &["c"], &[]);
+        let data = |root: &Path, text: &str| write(root, "own/data.txt", text);
+        let run = |root: &Path| shared.project.run_in(root, &["c.unit"], &[]);
         for (root, text) in [(main, "main"), (&shared.other, "other")] {
             header(root, text);
             data(root, text);
             passes(&run(root));
         }
-        assert_eq!(shared.asked().is_empty(), config == CONFIG);
+        assert_eq!(shared.asked().is_empty(), language == ALONE);
         // A change there ends the stored pass and reaches the compile, the configure and the test.
         header(&shared.other, "next");
         let (doc, exit) = run(&shared.other);
-        assert_eq!(exit, 1, "{config}{doc:#}");
+        assert_eq!(exit, 1, "{language}{doc:#}");
         data(&shared.other, "next");
         let (doc, exit) = run(&shared.other);
-        assert_eq!(exit, 0, "{config}{}", doc["failures"]);
-        assert_reused(&run(main).0, &["c"]);
+        assert_eq!(exit, 0, "{language}{}", doc["failures"]);
+        assert_reused(&run(main).0, &["c.unit"]);
     }
 }

@@ -11,8 +11,8 @@ use crate::sharing::{self, Sharing};
 use call::{Ended, Place};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
-    Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx, Runner,
-    ToolObservation,
+    Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx, Runner, SkipCounts,
+    ToolObservation, judged_cases,
 };
 use fastgate_run::session::Phase;
 use fastgate_run::{CaseId, CaseResult, Reported};
@@ -26,9 +26,6 @@ mod apart;
 mod call;
 pub(crate) mod lanes;
 mod leftovers;
-#[cfg(target_os = "linux")]
-mod programs;
-mod reds;
 
 pub(crate) struct CmakeRunner<'a> {
     pub suite: &'a Suite,
@@ -183,14 +180,14 @@ impl CmakeRunner<'_> {
         fastgate_base::trace::record_list_call();
         let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
         let argv = self.ctest(built, &["--show-only=json-v1".to_owned()]);
-        // Listing runs no test, so it is a question; one a plain child cannot answer is asked
-        // under the guard, whose log keeps what CTest said.
-        let printed = match ctx.launcher.ask_plainly(&argv, ctx.run.timeout) {
-            Some(printed) => printed,
-            None => listed_under_guard(ctx, &argv)?,
-        };
+        // Listing runs no test, so it is a question.
+        let said = ctx.launcher.ask(&argv, ctx.target_cap())?;
+        if said.exit != Some(0) {
+            let why = format!("CTest could not list the tests (exit {:?})", said.exit);
+            return Err(fault(ctx, &why));
+        }
         ctx.launcher.freeze()?;
-        Tests::read(&printed, &built.dir).map_err(|why| fault(ctx, &why))
+        Tests::read(&said.printed, &built.dir).map_err(|why| fault(ctx, &why))
     }
 
     fn test(
@@ -220,39 +217,19 @@ impl CmakeRunner<'_> {
             ctx,
             built,
             tests: &tests,
-            reds: reds::Reds::new(ctx.target, built),
             width,
         };
-        #[cfg(target_os = "linux")]
-        let (decided, kept) = {
-            let _decide = fastgate_base::trace::target_span("cmake_programs_decide", ctx.target);
-            programs::decide(&place, &mut chosen)
-        };
-        #[cfg(not(target_os = "linux"))]
-        let kept: Vec<CaseResult> = Vec::new();
         // CTest reads a choice of no test as a choice of every test.
-        let ran = match chosen.is_empty() {
-            true => Ok((Ended::of_nothing().end, Vec::new(), apart::Again(false))),
-            false => self.run(&place, &chosen, sink),
+        let (mut end, warnings) = match chosen.is_empty() {
+            true => (Ended::of_nothing().end, Vec::new()),
+            false => self.run(&place, &chosen, sink)?,
         };
-        place.reds.all_ended();
-        let (mut end, warnings, again) = ran?;
-        let rows = end.report.rows().unwrap_or_default();
-        place.reds.hear_last(rows, ctx.run.budget);
-        #[cfg(target_os = "linux")]
-        if let (Some(decided), Some(rows)) = (decided, end.report.rows()) {
-            let _settle = fastgate_base::trace::target_span("cmake_programs_settle", ctx.target);
-            programs::settle(&place, decided, rows, again);
-        }
-        #[cfg(not(target_os = "linux"))]
-        let apart::Again(_) = again;
-        end.no_cases &= kept.is_empty();
         if let Report::Read(rows) = &mut end.report {
             rows.extend(left_out);
-            rows.extend(kept);
         }
         let rows = end.report.rows().unwrap_or_default();
-        let cases = Listing::Cases(selected(ids, rows, filter));
+        // A disabled test, or one that asked to be skipped, is no failure to CTest.
+        let cases = Listing::Cases(judged_cases(&ids, rows, filter, SkipCounts::AllAsked));
         let mut executed = Executed::new(cases, Some(end), Vec::new());
         executed.warnings = warnings;
         Ok(executed)
@@ -285,21 +262,6 @@ fn failed(row: &CaseResult) -> bool {
     matches!(row.reported, Reported::Failed | Reported::TimedOut)
 }
 
-/// The cases to judge. A disabled test, or one that asked to be skipped, is no failure to CTest, so
-/// it is counted as skipped beside the others. When nothing else was chosen it stays, and has no
-/// result, because then nothing ran.
-fn selected(ids: Vec<CaseId>, rows: &[CaseResult], filter: Option<&Filter>) -> Vec<CaseId> {
-    let skipped = |id: &CaseId| {
-        let mut rows = rows.iter();
-        rows.any(|row| row.id == *id && row.reported == Reported::Skipped)
-    };
-    let chosen = |id: &&CaseId| filter.is_none_or(|filter| filter.matches(id));
-    if ids.iter().filter(chosen).all(skipped) {
-        return ids;
-    }
-    ids.into_iter().filter(|id| !skipped(id)).collect()
-}
-
 /// Why CTest lists no test. A project often builds its tests only when an option is on.
 fn no_tests(ctx: &RunCtx<'_>, dir: &std::path::Path) -> Diagnostic {
     let cache = std::fs::read_to_string(dir.join("CMakeCache.txt")).unwrap_or_default();
@@ -311,11 +273,11 @@ fn no_tests(ctx: &RunCtx<'_>, dir: &std::path::Path) -> Diagnostic {
         .max_by_key(|name| name.contains("BUILD"));
     let why = match option {
         Some(name) => format!(
-            "the option `{name}` is off. If it holds the tests back, set `configure = \
-             [\"-D{name}=ON\"]` in the target"
+            "the option `{name}` is off. If it holds the tests back, set `configure: {{ flags: \
+             [-D{name}=ON] }}` in the language's file"
         ),
-        None => "if an option holds the tests back, turn it on with `configure = \
-                 [\"-D<option>=ON\"]` in the target"
+        None => "if an option holds the tests back, turn it on with `configure: { flags: \
+                 [-D<option>=ON] }` in the language's file"
             .to_owned(),
     };
     Diagnostic::error(
@@ -326,19 +288,4 @@ fn no_tests(ctx: &RunCtx<'_>, dir: &std::path::Path) -> Diagnostic {
 
 fn fault(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
     ctx.cannot_start(why).boxed()
-}
-
-/// What CTest printed for `argv` as a supervised child, or why it could not list the tests.
-fn listed_under_guard(ctx: &RunCtx<'_>, argv: &[String]) -> fastgate_diag::Result<String> {
-    let mut printed = String::new();
-    let ended = ctx.launcher.run(argv, &[], ctx.target_cap(), &mut |line| {
-        printed.push_str(line);
-        printed.push('\n');
-        false
-    })?;
-    if ended.exit != Some(0) {
-        let why = format!("CTest could not list the tests (exit {:?})", ended.exit);
-        return Err(fault(ctx, &why));
-    }
-    Ok(printed)
 }

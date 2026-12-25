@@ -1,13 +1,12 @@
 //! Turns a read [`ProjectFile`] into the [`Config`] the rest of fastgate uses: the selection
 //! model, what each target runs, and the defaults. Checks that need one entry at a time live here;
-//! checks that need the whole model, such as whether a name in `reaches` exists, belong to the
-//! model's own validation in `fastgate-select`.
+//! those that need the whole model belong to [`Compiled`](crate::select::Compiled).
 
 use super::graph::RunGraph;
 use super::join::{Place, Resolver};
 use super::names::{check_name, check_target};
-use super::paths::{ExternalInput, Paths};
-use super::rules::{boundaries, explicit_rule, patterns};
+use super::paths::Paths;
+use super::rules::{boundaries, patterns};
 use super::runs::{Run, RunKind, Step, check_needs, run_of, step_of};
 use super::settings::{BuildSettings, resolve_target};
 use crate::config::de::Sourced;
@@ -17,8 +16,7 @@ use crate::config::keys::share_builds::ShareBuilds;
 use crate::config::keys::skip::EndDate;
 use crate::config::keys::target::CacheInputs;
 use crate::config::load::Layer;
-use crate::select::model::{Group, Name};
-use crate::select::{GroupEdges, Model, Rung, Target, Tier};
+use crate::select::{Model, Name, Rung, Target};
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -40,8 +38,6 @@ pub struct Config {
     pub keeps_tsc: bool,
     /// `[cache] pass-env`: inherited names kept in both `inherit` and `strict` modes.
     pub pass_env: Vec<String>,
-    /// `general.tier`.
-    pub tier: Tier,
     /// `test.budget`.
     pub budget: Duration,
     /// `test.fail-fast`.
@@ -52,7 +48,7 @@ pub struct Config {
     pub gate_without: Vec<crate::config::keys::gate::GateRung>,
     /// The rungs that no boundary has a check for, although `gate.without` doesn't name them.
     pub gate_empty: Vec<crate::config::keys::gate::GateRung>,
-    /// `gate.without-paths`: the changed sources each rung leaves unchecked on purpose.
+    /// The changed sources that each rung leaves unchecked on purpose.
     pub gate_without_paths: super::gate::WithoutPaths,
     /// `[merge]`: where `fastgate merge` lands branches and the commands around it.
     pub merge: Merge,
@@ -75,7 +71,6 @@ pub struct Config {
     pub open_secrets: BTreeSet<String>,
     /// The blocks that make files which targets read.
     pub recipes: super::recipes::Recipes,
-    pub external: Vec<ExternalInput>,
     /// `[rust]`: how the Rust test targets of one Cargo workspace build.
     pub rust: RustBuilds,
 }
@@ -83,10 +78,6 @@ pub struct Config {
 /// `[rust]` resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RustBuilds {
-    /// Targets that agree build with one Cargo call.
-    pub build_once: bool,
-    /// What a run that selects exactly one target of a group builds.
-    pub one_target: project::OneTarget,
     /// Which checkouts take turns on the project's Cargo build folders in fastgate's home.
     pub share_builds: ShareBuilds,
 }
@@ -94,8 +85,6 @@ pub struct RustBuilds {
 impl Default for RustBuilds {
     fn default() -> Self {
         Self {
-            build_once: true,
-            one_target: project::OneTarget::default(),
             share_builds: ShareBuilds::Auto,
         }
     }
@@ -135,7 +124,7 @@ impl Config {
         if step.inputs.is_empty() && step.outputs.is_empty() {
             return Ok(());
         }
-        super::paths::verify_step(root, &self.external, step)
+        super::paths::verify_step(root, step)
     }
 }
 
@@ -187,38 +176,25 @@ fn share_manifests(runs: &mut BTreeMap<String, Run>) {
 /// Per-target winning setting places, kept on `Loaded` beside `Config` for `run --json`.
 pub type SettingSources = BTreeMap<String, BTreeMap<String, Place>>;
 
-/// Builds the config and its per-target winning setting places, or every fault found on the way.
+/// Builds the config, or every fault found on the way.
 pub fn resolve(
     file: &ProjectFile,
     layers: &[Layer],
     root: &Path,
     home: Option<&Path>,
-) -> Result<(Config, SettingSources), Vec<Diagnostic>> {
+) -> Result<Config, Vec<Diagnostic>> {
     let mut faults = Vec::new();
-    let paths = Paths::new(root, home, file, &mut faults);
+    let paths = Paths::new(root, home);
     let resolver = Resolver::new(layers);
     let budget = resolver.default_budget(&mut faults);
-    let default_tier = resolver.tier();
     let log = log_of(&file.log, root, home, &mut faults);
     let mut model = Model {
         fastignore: file.fastignore.clone(),
         ignore_untracked: patterns(&file.selection.ignore_untracked, &mut faults),
-        rules: file
-            .rule
-            .iter()
-            .filter_map(|r| explicit_rule(r, &mut faults))
-            .collect(),
         ..Model::default()
     };
-    for (name, group) in &file.group {
-        check_name(name, group, "group", &mut faults);
-        if let Some(g) = group_of(group, &mut faults) {
-            model.groups.insert(name.clone(), g);
-        }
-    }
     boundaries(file, &mut model, &mut faults);
     let mut runs = BTreeMap::new();
-    let mut setting_sources = BTreeMap::new();
     let mut checks = BTreeMap::new();
     let strip_session_env: Vec<_> = file
         .cache
@@ -257,31 +233,25 @@ pub fn resolve(
             fresh_results.insert(name.clone());
         }
         check_target(name, target, &mut faults);
+        for path in &target.value.looks {
+            if path.value.contains(['*', '?', '[', ']', '{', '}']) {
+                faults.push(path.diagnostic(
+                    &codes::config::BAD_VALUE,
+                    "this is a glob; `looks` names plain paths",
+                ));
+            }
+        }
         check_lease_env(&target.value.env, &mut faults);
         super::resources::target(file, &target.value, &mut faults);
-        let effective_tier = resolver.target_tier(name);
-        let mut t = target_of(target, effective_tier, &mut faults);
-        let database = target.value.database.as_ref();
-        if let Some((name, db)) = database.and_then(|name| file.database.get_key_value(&name.value))
-        {
-            t.database = Some(name.clone());
-            model
-                .databases
-                .entry(name.clone())
-                .or_insert_with(|| super::database::paths(&db.value, root));
-        }
-        let heavy = t.tier == Tier::Heavy;
+        let t = target_of(target, &mut faults);
         if let Some(tool) = target.value.runner.tool() {
             checks.extend(
                 super::checks::resolve(name, target, tool, &resolver, &mut faults)
                     .map(|check| (name.clone(), check)),
             );
         } else {
-            faults.extend(super::runs::not_built(target));
-            let fast_budget = resolver.target_fast_budget(target.value.runner, &mut faults);
-            if let Some(mut run) = run_of(target, heavy, fast_budget, &paths, &mut faults) {
-                let database = run.database.as_ref().and_then(|n| file.database.get(n));
-                run.connections_per_case = database.map(|db| db.value.connections_per_case());
+            let budget = resolver.target_budget(target.value.runner, &mut faults);
+            if let Some(mut run) = run_of(target, budget, &paths, &mut faults) {
                 apply_joined_run(
                     name,
                     &resolver,
@@ -289,10 +259,8 @@ pub fn resolve(
                     &strict_profile_packages,
                     (target.value.runner, &mut run),
                 );
-                super::resources::pytest_batch(file, &target.value, &mut run, &mut faults);
-                let (effective, sources) = resolve_target(&resolver, name, &target.value, &run);
-                run.settings = effective;
-                setting_sources.insert(name.clone(), sources);
+                super::services::group(file, &target.value, &run, &mut faults);
+                run.settings = resolve_target(&target.value, &run);
                 runs.insert(name.clone(), run);
             }
         }
@@ -300,18 +268,14 @@ pub fn resolve(
     }
     share_manifests(&mut runs);
     model.parts = parts_of(&runs);
-    for def in file.database.values() {
-        faults.extend(super::database::merged_faults(def));
-    }
     super::runs::check_parts(&file.target, &mut faults);
-    super::runs::check_databases(file, &mut faults);
     super::resources::check(file, &mut faults);
     let today = EndDate::at(std::time::SystemTime::now());
     super::skips::apply(file, today, &mut runs, &mut faults);
     let vulnerabilities =
         super::vulnerabilities::resolve(&file.vulnerabilities, today, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
-    made_from((file, root), &runs, &steps, &mut model);
+    made_from((file, root), &runs, &mut model);
     let recipes = super::recipes::recipes_of(file, &paths, &mut faults);
     let after = super::after::of(file, &mut faults);
     for (name, target) in &mut model.targets {
@@ -319,58 +283,46 @@ pub fn resolve(
             .made_from
             .extend(super::recipes::made_from(&recipes, name));
     }
-    super::recipes::forgotten(&recipes, &model.targets, &mut faults);
+    super::recipes::forgotten(file, &recipes, &model.targets, &mut faults);
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
     let gate_empty: Vec<_> = file.gate.empty.iter().map(|rung| rung.value).collect();
     let none = [&gate_without[..], &gate_empty[..]].concat();
-    let gate_without_paths = super::gate::without_paths(&file.gate, &none, &mut faults);
+    let gate_without_paths = super::gate::unchecked(&file.gate.unchecked, &none, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
-    Ok((
-        Config {
-            project_id: file.general.id.as_ref().map(|s| s.value.clone()),
-            show_insights: resolver.show_insights(),
-            strip_session_env,
-            reuse: file.cache.reuse.value,
-            keeps_tsc: resolver.typescript_keeps_tsc(),
-            strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
-            pass_env,
-            tier: default_tier,
-            budget,
-            fail_fast: resolver.fail_fast(),
-            log,
-            gate_without,
-            gate_empty,
-            gate_without_paths,
-            merge: Merge::of(&file.merge),
-            vulnerabilities,
-            model: model.into(),
-            fresh_results,
-            graph: RunGraph::compile(&runs, &after),
-            runs,
-            checks,
-            steps,
-            open_secrets: super::resources::open_secrets(file),
-            recipes,
-            external: paths.external,
-            rust: RustBuilds {
-                build_once: resolver.rust_build_once(),
-                one_target: resolver.rust_one_target(),
-                share_builds: resolver.rust_share_builds(),
-            },
+    Ok(Config {
+        project_id: file.general.id.as_ref().map(|s| s.value.clone()),
+        show_insights: resolver.show_insights(),
+        strip_session_env,
+        reuse: file.cache.reuse.value,
+        keeps_tsc: resolver.typescript_keeps_tsc(),
+        strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
+        pass_env,
+        budget,
+        fail_fast: resolver.fail_fast(),
+        log,
+        gate_without,
+        gate_empty,
+        gate_without_paths,
+        merge: Merge::of(&file.merge),
+        vulnerabilities,
+        model: model.into(),
+        fresh_results,
+        graph: RunGraph::compile(&runs, &after),
+        runs,
+        checks,
+        steps,
+        open_secrets: super::resources::open_secrets(file),
+        recipes,
+        rust: RustBuilds {
+            share_builds: resolver.rust_share_builds(),
         },
-        setting_sources,
-    ))
+    })
 }
 
-/// Says for each target what its steps and resources are made from, inside the checkout.
-fn made_from(
-    (file, root): (&ProjectFile, &Path),
-    runs: &BTreeMap<String, Run>,
-    steps: &BTreeMap<String, Step>,
-    model: &mut Model,
-) {
+/// Says for each target what its resources are made from, inside the checkout.
+fn made_from((file, root): (&ProjectFile, &Path), runs: &BTreeMap<String, Run>, model: &mut Model) {
     for (name, run) in runs {
         let Some(target) = model.targets.get_mut(name) else {
             continue;
@@ -379,9 +331,9 @@ fn made_from(
         let resources = resources
             .into_iter()
             .filter_map(|name| file.resource.get(name));
-        let made = resources.flat_map(|resource| super::resources::inputs(resource, root));
-        target.made_from = super::runs::inputs(steps, &run.needs);
-        target.made_from.extend(made);
+        target.made_from = resources
+            .flat_map(|resource| super::resources::inputs(resource, root))
+            .collect();
     }
 }
 
@@ -396,7 +348,7 @@ fn parts_of(runs: &BTreeMap<String, Run>) -> BTreeMap<String, Vec<String>> {
 
 fn apply_joined_run(
     name: &str,
-    resolver: &Resolver,
+    resolver: &Resolver<'_>,
     test_profile: &crate::config::TestProfile,
     strict_profile_packages: &BTreeMap<String, crate::config::Source>,
     (runner, run): (Runner, &mut Run),
@@ -495,43 +447,14 @@ fn names(list: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Name> {
         .collect()
 }
 
-fn group_of(group: &Sourced<project::GroupDef>, faults: &mut Vec<Diagnostic>) -> Option<Group> {
-    let def = &group.value;
-    let edges = match (&def.reaches, &def.selects) {
-        (Some(r), None) => GroupEdges::Reaches(names(r, faults)),
-        (None, Some(s)) => GroupEdges::Selects(names(s, faults)),
-        (both, _) => {
-            let cause = if both.is_some() {
-                "the group sets both `reaches` and `selects`; keep one"
-            } else {
-                "the group sets neither `reaches` nor `selects`; an empty group is `reaches = []`"
-            };
-            faults.push(group.diagnostic(&codes::config::GROUP_EDGES, cause));
-            return None;
-        }
-    };
-    Some(Group {
-        edges,
-        description: def.description.clone(),
-        source: location(group, faults),
-    })
-}
-
-fn target_of(
-    target: &Sourced<TargetDef>,
-    default_tier: Tier,
-    faults: &mut Vec<Diagnostic>,
-) -> Target {
+fn target_of(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Target {
     let def = &target.value;
+    let reads: Vec<_> = def.reads.iter().chain(&def.looks).cloned().collect();
     Target {
         rung: def.rung,
         selection: def.selection,
-        tier: def.tier.unwrap_or(default_tier),
-        reaches: names(&def.reaches, faults),
-        reads: patterns(&def.reads, faults),
+        reads: patterns(&reads, faults),
         rewrites: patterns(&def.rewrites, faults),
-        database: None,
-        covered_by: names(&def.covered_by, faults),
         follows: if def.rung != Rung::Test && def.follows.is_empty() {
             names(def.boundary.as_slice(), faults)
         } else {

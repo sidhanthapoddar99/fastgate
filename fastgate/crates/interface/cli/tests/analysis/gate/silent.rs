@@ -14,15 +14,17 @@ const UNITS: [(&str, &str); 3] = [("style", "lint"), ("cases", "test"), ("rules"
 /// A gate with a command on three rungs, each under the `wrap` of `manager`. All have passed. From
 /// then on the `wrap` answers no question, and still starts the commands.
 fn silent(manager: &Manager) -> Sample {
-    let sample = Sample::new();
+    let main = format!(
+        "gate: {{ without: [typecheck] }}\nchecks:\n  {}\n",
+        manager.wrap()
+    );
+    let sample = Sample::with_config(&[("fastgate.yaml", &main)]);
     let root = sample.dir.path();
-    let units = UNITS.map(|(name, rung)| {
+    for (name, rung) in UNITS {
         let path = format!("read/{name}.txt");
         write(root, &path, "ok\n");
-        unit_at(name, rung, &path) + &manager.wrap() + "\n"
-    });
-    let config = units.concat() + "[gate]\nwithout = ['typecheck']\n";
-    write(root, "fastgate.toml", &config);
+        unit_at(&sample, name, rung, &path);
+    }
     commit(root, "a command on three rungs");
     gate_with_env(&sample, &["--all"], 0, &[]);
     manager.sets("case $1 in */sh) ;; *) sleep 300 ;; esac");

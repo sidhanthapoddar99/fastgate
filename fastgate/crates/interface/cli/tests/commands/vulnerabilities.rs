@@ -25,11 +25,14 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 "#;
 
+/// Every command needs a boundary, also one that only reads the lockfiles.
+const BOUNDARY: &[(&str, &str)] = &[("boundaries/all.yaml", "paths: ['**']\n")];
+
 const COMMAND: &[&str] = &["vulnerabilities"];
 
 /// A project with a lockfile, and the address of a list about its packages.
 fn project() -> (Sample, Osv, String) {
-    let sample = Sample::without_repo("");
+    let sample = Sample::without_repo(BOUNDARY);
     sample.write("Cargo.lock", LOCK);
     fastgate_base::test_git::git(sample.dir.path(), &["init", "-q"]);
     let osv = Osv::new();
@@ -155,7 +158,7 @@ fn the_live_views_refresh_reads_a_list_that_is_not_due() {
 
 #[test]
 fn a_project_outside_git_is_unknown_in_plain_words() {
-    let sample = Sample::without_repo("");
+    let sample = Sample::without_repo(BOUNDARY);
     sample.write("Cargo.lock", LOCK);
     let (doc, out) = sample.json(COMMAND);
     assert_eq!(code(&out), 3, "{doc:#}");
@@ -247,10 +250,11 @@ fn a_run_ends_with_one_line_while_a_slow_refresh_goes_on() {
 #[test]
 fn a_machine_that_checks_nothing_says_so_and_never_says_safe() {
     let (sample, osv, address) = project();
-    let global = sample.home.path().join("fastgate/fastgate.toml");
-    let text = std::fs::read_to_string(&global).unwrap_or_default();
-    let off = format!("{text}\n[vulnerabilities]\nenabled = false\n");
-    std::fs::write(global, off).expect("written");
+    let home = sample.home.path().join("fastgate");
+    let off = "reserve: { disk-floor: 0KiB }\nvulnerabilities: { enabled: false }\n";
+    std::fs::write(home.join("fastgate.yaml"), off).expect("the settings");
+    // Settings of an older fastgate beside them only cost a warning.
+    let _ = std::fs::remove_file(home.join("fastgate.toml"));
     let (doc, out) = sample.json(COMMAND);
     assert_eq!(code(&out), 3, "{doc:#}");
     conforms(&sample, COMMAND, &doc);

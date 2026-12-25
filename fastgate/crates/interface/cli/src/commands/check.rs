@@ -5,12 +5,10 @@ mod absent;
 mod compiled;
 mod declared;
 mod imports;
-mod old_files;
 mod reads;
 mod rungs;
 mod same;
 mod steps;
-mod unnamed;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -18,6 +16,7 @@ use crate::selection::{self, boundaries::unowned};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::boundary::Tracking;
+use fastgate_workspace::config::OLDEST_CONFIG;
 use serde::Serialize;
 use std::path::Path;
 
@@ -70,7 +69,6 @@ pub(crate) const SPEC: Spec = Spec {
         ],
         schema: Some(include_str!("../../../../../schemas/commands/check.json")),
         env: None,
-        wrapper: false,
     }],
     env: CONFIG_VARS,
 };
@@ -110,32 +108,100 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             return Err(Failure(diagnostics));
         }
     };
-    let (tree, tracked) = selection::tree(&loaded, &loaded.compiled);
+    let (around, import_notes, rest_notes, hints) = check_passes(&loaded)?;
+    diagnostics.extend(around);
+    diagnostics.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
+    let every = loaded.config.runs.keys();
+    diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
+    diagnostics.extend(import_notes);
+    diagnostics.extend(rest_notes);
+    let told = diagnostics.into_iter().map(not_itself).collect();
+    Ok(report(&summary(&loaded), &versions(&loaded), told, &hints))
+}
+
+type CheckPasses = (
+    Vec<Diagnostic>,
+    Vec<Diagnostic>,
+    Vec<Diagnostic>,
+    Vec<String>,
+);
+
+/// Runs the independent read-only check passes in parallel once tracked files are listed,
+/// keeping every diagnostic group in its exact order.
+fn check_passes(loaded: &fastgate_workspace::config::Loaded) -> Result<CheckPasses, Failure> {
+    let (tracked, unignored, tree_err) = match selection::tracked_files(loaded) {
+        Ok((files, unignored)) => (files, unignored, None),
+        Err(note) => (Vec::new(), Vec::new(), Some(*note)),
+    };
+    let shared_look = fastgate_run::verdict_cache::look_names(loaded).ok();
+    let look_ref = shared_look.as_ref();
+    std::thread::scope(|scope| {
+        let imports = scope.spawn(|| imports::warnings(loaded, &tracked));
+        let tree = scope.spawn(|| match tree_err {
+            Some(note) => vec![note],
+            None => {
+                let mut notes = selection::tree_with_tracked(loaded, &loaded.compiled, &tracked);
+                notes.extend(unignored);
+                notes
+            }
+        });
+        let recipes = scope.spawn(|| {
+            look_ref
+                .map(|look| fastgate_run::verdict_cache::check_recipes_in(loaded, look))
+                .unwrap_or_default()
+        });
+        let scripts = scope.spawn(|| {
+            look_ref
+                .map(|look| fastgate_run::verdict_cache::check_scripts_in(loaded, look))
+                .unwrap_or_default()
+        });
+        let uncovered = scope.spawn(|| {
+            let found = fastgate_workspace::init::scan(&loaded.root, &tracked);
+            fastgate_workspace::init::uncovered(&found, loaded)
+        });
+        let around = boundary_notes(loaded, &tracked, look_ref)?;
+        let rest = recipes.join().unwrap_or_default();
+        let script_notes = scripts.join().unwrap_or_default();
+        let tree_notes = tree.join().unwrap_or_default();
+        let (rest_notes, mut hints) = findings_with_look(
+            loaded,
+            rest,
+            tree_notes,
+            &tracked,
+            look_ref,
+            Some(script_notes),
+        );
+        hints.extend(uncovered.join().unwrap_or_default());
+        let import_notes = imports.join().unwrap_or_default();
+        Ok((around, import_notes, rest_notes, hints))
+    })
+}
+
+fn boundary_notes(
+    loaded: &fastgate_workspace::config::Loaded,
+    tracked: &[String],
+    look_ref: Option<&fastgate_run::verdict_cache::Look>,
+) -> Result<Vec<Diagnostic>, Failure> {
     let repo = || fastgate_workspace::git::Repo::open_kept(&loaded.root);
-    let mut around = selection::boundaries::warnings(&loaded, &[], Some(&tracked), repo)?;
+    let strict_unowned = loaded.project.gate.unowned_code;
+    let mut around = selection::boundaries::warnings_with_look(
+        loaded,
+        &[],
+        Some(tracked),
+        repo,
+        look_ref,
+        strict_unowned,
+    )?;
     let new = repo().and_then(|repo| repo.first_new()).unwrap_or_default();
     let new = new.iter().map(|path| (path.as_str(), Tracking::Untracked));
     let every = tracked
         .iter()
         .map(|path| (path.as_str(), Tracking::Tracked));
-    let every = every.chain(new);
-    if let Some(fault) = unowned::fault(&loaded, every) {
+    if let Some(fault) = unowned::fault_with_look(loaded, every.chain(new), look_ref) {
         around.retain(|note| note.code != fault.code);
         around.push(fault);
     }
-    diagnostics.extend(around);
-    diagnostics.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
-    let every = loaded.config.runs.keys();
-    diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
-    // It reads all code of a language. The gate asks for its check each time, so it goes without.
-    diagnostics.extend(imports::warnings(&loaded, &tracked));
-    // It follows every command to its end. In a gate, each check that would start asks it itself.
-    diagnostics.extend(fastgate_run::verdict_cache::check_recipes(&loaded));
-    diagnostics.extend(old_files::warning(&loaded));
-    let (diagnostics, mut hints) = all_findings(&loaded, diagnostics, tree, &tracked);
-    hints.extend(old_files::hint(&loaded));
-    let told = diagnostics.into_iter().map(not_itself).collect();
-    Ok(report(&summary(&loaded), &versions(&loaded), told, &hints))
+    Ok(around)
 }
 
 /// `note` with another next command where it names this one, which is just running.
@@ -167,7 +233,15 @@ fn check_loaded(
     tree: Vec<Diagnostic>,
     tracked: &[String],
 ) -> Outcome {
-    let (diagnostics, hints) = all_findings(loaded, diagnostics, tree, tracked);
+    let shared_look = fastgate_run::verdict_cache::look_names(loaded).ok();
+    let (diagnostics, hints) = all_findings(
+        loaded,
+        diagnostics,
+        tree,
+        tracked,
+        shared_look.as_ref(),
+        None,
+    );
     report(&summary(loaded), &versions(loaded), diagnostics, &hints)
 }
 
@@ -177,10 +251,19 @@ fn all_findings(
     diagnostics: Vec<Diagnostic>,
     tree: Vec<Diagnostic>,
     tracked: &[String],
+    look: Option<&fastgate_run::verdict_cache::Look>,
+    precomputed_scripts: Option<Vec<Diagnostic>>,
 ) -> (Vec<Diagnostic>, Vec<String>) {
     let found = fastgate_workspace::init::scan(&loaded.root, tracked);
     let uncovered = fastgate_workspace::init::uncovered(&found, loaded);
-    let (diagnostics, mut hints) = findings(loaded, diagnostics, tree, tracked);
+    let (diagnostics, mut hints) = findings_with_look(
+        loaded,
+        diagnostics,
+        tree,
+        tracked,
+        look,
+        precomputed_scripts,
+    );
     hints.extend(uncovered);
     (diagnostics, hints)
 }
@@ -190,7 +273,7 @@ fn versions(loaded: &fastgate_workspace::config::Loaded) -> Versions<'_> {
     Versions {
         written_for: loaded.written_for(),
         running: crate::version::read(),
-        reads_from: loaded.reads_from(),
+        reads_from: OLDEST_CONFIG,
     }
 }
 
@@ -201,7 +284,7 @@ fn summary(loaded: &fastgate_workspace::config::Loaded) -> Summary<'_> {
         file: &loaded.file,
         boundaries: loaded.project.boundary.len(),
         targets: model.targets.len(),
-        groups: model.groups.len(),
+        groups: model.boundaries.len(),
         rules: model.rules.len(),
     }
 }
@@ -209,23 +292,44 @@ fn summary(loaded: &fastgate_workspace::config::Loaded) -> Summary<'_> {
 /// Every diagnostic and every hint about a loaded config and the files of its project.
 pub(super) fn findings(
     loaded: &fastgate_workspace::config::Loaded,
+    diagnostics: Vec<Diagnostic>,
+    tree: Vec<Diagnostic>,
+    tracked: &[String],
+) -> (Vec<Diagnostic>, Vec<String>) {
+    let shared_look = fastgate_run::verdict_cache::look_names(loaded).ok();
+    findings_with_look(
+        loaded,
+        diagnostics,
+        tree,
+        tracked,
+        shared_look.as_ref(),
+        None,
+    )
+}
+
+fn findings_with_look(
+    loaded: &fastgate_workspace::config::Loaded,
     mut diagnostics: Vec<Diagnostic>,
     tree: Vec<Diagnostic>,
     tracked: &[String],
+    look: Option<&fastgate_run::verdict_cache::Look>,
+    precomputed_scripts: Option<Vec<Diagnostic>>,
 ) -> (Vec<Diagnostic>, Vec<String>) {
     let git_ok = tree
         .iter()
         .all(|note| note.severity != fastgate_diag::Severity::Error);
     diagnostics.extend(loaded.warnings.iter().cloned());
     diagnostics.extend(tree);
-    if git_ok {
-        diagnostics.extend(fastgate_lang_rust::cargo::readers::check(loaded, tracked));
-    }
     diagnostics.extend(fastgate_run::verdict_cache::check_data_names(loaded));
     diagnostics.extend(fastgate_run::verdict_cache::check_resource_inputs(loaded));
     diagnostics.extend(fastgate_run::session::check_programs(loaded));
-    diagnostics.extend(fastgate_run::verdict_cache::check_scripts(loaded));
-    reads_table(loaded, git_ok, tracked, &mut diagnostics);
+    if let Some(script_notes) = precomputed_scripts {
+        diagnostics.extend(script_notes);
+    } else if let Some(look) = look {
+        diagnostics.extend(fastgate_run::verdict_cache::check_scripts_in(loaded, look));
+    } else {
+        diagnostics.extend(fastgate_run::verdict_cache::check_scripts(loaded));
+    }
     diagnostics.extend(same::warnings(loaded));
     diagnostics.extend(compiled::warnings(loaded));
     diagnostics.extend(rungs::warnings(loaded, tracked));
@@ -237,60 +341,16 @@ pub(super) fn findings(
     ));
     hints.extend(absent::hints(loaded));
     hints.extend(retry_hints(&loaded.config.runs));
-    declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
+    declared::inspect(loaded, git_ok, &mut hints);
     hints.extend(steps::hints(loaded, tracked));
     let runs = loaded.config.runs.keys().map(String::as_str);
     hints.extend(super::recipes::always(loaded, runs));
-    hints.extend(fastgate_run::verdict_cache::trusted_reads(loaded));
-    hints.extend(unnamed::hint(loaded));
+    if let Some(look) = look {
+        hints.extend(fastgate_run::verdict_cache::trusted_reads_in(loaded, look));
+    } else {
+        hints.extend(fastgate_run::verdict_cache::trusted_reads(loaded));
+    }
     (diagnostics, hints)
-}
-
-/// What does not fit in the reads table: an entry that cannot be read, a glob that matches no
-/// tracked file, a program the project does not build, or a package without its own entry.
-fn reads_table(
-    loaded: &fastgate_workspace::config::Loaded,
-    git_ok: bool,
-    tracked: &[String],
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    use fastgate_reuse::table::{Language, Table};
-    let table = match Table::load(&loaded.root) {
-        Ok(Some(table)) => table,
-        Ok(None) => return,
-        Err(faults) => return diagnostics.extend(faults),
-    };
-    if git_ok {
-        diagnostics.extend(table.unmatched(&loaded.root, tracked));
-    }
-    diagnostics.extend(fastgate_run::verdict_cache::check_suite_reads(
-        loaded, &table,
-    ));
-    if let Some(rust) = table.section(Language::Rust) {
-        diagnostics.extend(fastgate_lang_rust::cargo::readers::check_table(
-            loaded, rust,
-        ));
-    }
-    if let Some(go) = table.section(Language::Go) {
-        diagnostics.extend(go_table(loaded, go));
-    }
-}
-
-/// What the Go language finds in the table's `[go]` section, which it is handed as plain entries.
-fn go_table(
-    loaded: &fastgate_workspace::config::Loaded,
-    go: &fastgate_reuse::table::Section,
-) -> Vec<Diagnostic> {
-    use fastgate_lang_go::table::{Entry, Section, check_table};
-    let entries = go.entries().iter().map(|entry| Entry {
-        package: entry.program.package(),
-        source: &entry.source,
-    });
-    let section = Section {
-        file: fastgate_reuse::table::FILE,
-        entries: entries.collect(),
-    };
-    check_table(loaded, &section)
 }
 
 fn retry_hints(

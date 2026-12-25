@@ -1,5 +1,0 @@
-paths = [
-    "Cargo.toml",
-    "Cargo.lock",
-    ".cargo/**",
-]

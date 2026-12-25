@@ -6,7 +6,7 @@ const GIB: u64 = 1 << 30;
 fn a_resource_ask_starts_at_one_thread_with_no_claims() {
     let ask = Ask::resources(8, GIB);
     assert_eq!((ask.threads_min, ask.threads_max, ask.memory), (1, 8, GIB));
-    assert!(ask.slots.is_empty() && ask.locks.is_empty() && !ask.alone);
+    assert!(ask.slots.is_empty() && !ask.alone);
 }
 
 #[test]

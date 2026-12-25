@@ -1,4 +1,0 @@
-paths = ["**"]
-
-[target.js]
-runner = "jest"

@@ -5,19 +5,8 @@ use super::*;
 use crate::common::busy::until_beside;
 
 /// The target ignores SIGTERM and has a child in a session of its own, which no process group
-/// reaches. `quick` is the next run, which clears what a killed one recorded.
-const CONFIG: &str = r#"
-[target.sleeper]
-runner = "command"
-command = ["sh", "-c", "trap '' TERM; setsid sleep 600 & printf '%s\\n' \"$!\" > detached.pid; printf '%s\\n' \"$$\" > child.pid.tmp && mv child.pid.tmp child.pid && exec sleep 600"]
-budget = "30s"
-timeout = "600s"
-
-[target.quick]
-runner = "command"
-command = ["true"]
-budget = "30s"
-"#;
+/// reaches.
+const DETACHES: &str = "trap '' TERM; setsid sleep 600 & echo $! > detached.pid; ";
 
 /// A run that sleeps, with every process that a kill must reach.
 struct Asleep {
@@ -31,14 +20,12 @@ struct Asleep {
 impl Asleep {
     /// `None` where the machine has no user systemd, so the lease has no slice.
     fn start() -> Option<Self> {
-        let sample = Sample::new();
-        sample.write("fastgate.toml", &crate::common::bounded(CONFIG));
-        commit(sample.dir.path(), "a sleeper with a detached child");
+        let sample = sample_with(&format!("{DETACHES}{SLEEPS}"));
         let queue_root = sample.runtime().join("fastgate/queue");
         let mut guard = Cleanup::new(queue_root.clone());
         let mut starter = sample
             .command()
-            .args(["run", "sleeper", "--json"])
+            .args(["run", "api.sleeper", "--json"])
             .stdin(Stdio::null())
             .stdout(answer_file(&sample))
             .stderr(Stdio::null())
@@ -104,7 +91,7 @@ impl Asleep {
         let answer = self.starter.wait().expect("the starter ends");
         assert_ne!(answer.code(), Some(0), "a killed run never passes");
         until("the lease's unit goes", || !self.lease.exists());
-        let next = self.sample.run(&["run", "quick", "--json"]);
+        let next = self.sample.run(&["run", "api.quick", "--json"]);
         assert_eq!(next.status.code(), Some(0), "{next:?}");
         let records: Vec<_> = fs::read_dir(self.sample.scratch())
             .expect("read the scratch root")
@@ -181,27 +168,25 @@ fn a_queued_runs_target_is_bound_to_the_launcher_whose_end_leaves_nothing_of_the
 /// other's slice, and the end of one leaves the other's target alone.
 #[test]
 fn two_runs_in_one_lease_keep_their_targets_apart() {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            r#"
-[target.waits]
-runner = "command"
-command = ["sh", "-c", "touch waits-started; while [ ! -e quick-ended ]; do sleep 0.05; done"]
-budget = "60s"
-
-[target.quick]
-runner = "command"
-command = ["sh", "-c", "while [ ! -e waits-started ]; do sleep 0.05; done"]
-budget = "60s"
-"#,
-        ),
-    );
+    let api = "\
+paths: ['**']
+custom:
+  waits:
+    type: test
+    run: [sh, -c, 'touch waits-started; while [ ! -e quick-ended ]; do sleep 0.05; done']
+    reads: []
+    case-limit: 60s
+  quick:
+    type: test
+    run: [sh, -c, 'while [ ! -e waits-started ]; do sleep 0.05; done']
+    reads: []
+    case-limit: 60s
+";
+    let sample = Sample::with_config(&[("boundaries/api.yaml", api)]);
     commit(sample.dir.path(), "two runs in one lease");
     let fastgate = env!("CARGO_BIN_EXE_fastgate");
     let both = format!(
-        "'{fastgate}' run waits & '{fastgate}' run quick; quick=$?; touch quick-ended; \
+        "'{fastgate}' run api.waits & '{fastgate}' run api.quick; quick=$?; touch quick-ended; \
          wait $! && exit $quick"
     );
     let out = sample.run(&["queue", "exec", "--threads", "2", "--", "sh", "-c", &both]);
@@ -215,34 +200,28 @@ fn a_run_killed_in_a_shared_lease_is_cleaned_up_while_the_lease_lives() {
     if crate::common::guard_off() {
         return;
     }
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            r#"
-[target.killed]
-runner = "command"
-command = ["sh", "-c", "setsid sleep 600 </dev/null >/dev/null 2>&1 & echo $! > detached.tmp; echo $$ > leader.pid; mv detached.tmp detached.pid; while [ ! -e release-killed ]; do sleep 0.05; done"]
-budget = "60s"
-
-[target.other]
-runner = "command"
-command = ["sh", "-c", "touch other-started; while [ ! -e release-other ]; do sleep 0.05; done"]
-budget = "60s"
-
-[target.quick]
-runner = "command"
-command = ["true"]
-budget = "30s"
-"#,
-        ),
-    );
+    let api = "\
+paths: ['**']
+custom:
+  killed: { type: test, run: [sh, killed.sh], reads: [], case-limit: 60s }
+  other:
+    type: test
+    run: [sh, -c, 'touch other-started; while [ ! -e release-other ]; do sleep 0.05; done']
+    reads: []
+    case-limit: 60s
+  quick: { type: test, run: ['true'], reads: [], case-limit: 30s }
+";
+    let sample = Sample::with_config(&[("boundaries/api.yaml", api)]);
+    let killed = "setsid sleep 600 </dev/null >/dev/null 2>&1 & echo $! > detached.tmp; \
+                  echo $$ > leader.pid; mv detached.tmp detached.pid; \
+                  while [ ! -e release-killed ]; do sleep 0.05; done\n";
+    sample.write("killed.sh", killed);
     commit(sample.dir.path(), "a run killed in a shared lease");
     let at = |name: &str| sample.dir.path().join(name);
     let fastgate = env!("CARGO_BIN_EXE_fastgate");
     let both = format!(
-        "'{fastgate}' run killed & echo $! > coordinator.tmp; mv coordinator.tmp coordinator.pid; \
-         '{fastgate}' run other"
+        "'{fastgate}' run api.killed & echo $! > coordinator.tmp; mv coordinator.tmp coordinator.pid; \
+         '{fastgate}' run api.other"
     );
     let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
     let mut shell = sample
@@ -272,7 +251,7 @@ budget = "30s"
     fs::write(at("release-killed"), "").expect("let the command end");
     assert_exits(&leader, "the killed run's command");
 
-    let next = sample.run(&["run", "quick", "--json"]);
+    let next = sample.run(&["run", "api.quick", "--json"]);
     assert_eq!(next.status.code(), Some(0), "{next:?}");
     assert_exits(&detached, "the killed run's detached child");
     guard.sleeper_pid = None;

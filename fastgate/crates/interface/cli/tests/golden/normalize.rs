@@ -5,7 +5,7 @@
 //! and stable value, stays as the command printed it.
 
 use crate::common::Sample;
-use fastgate_workspace::config::{OLDEST_CONFIG, OLDEST_TOML};
+use fastgate_workspace::config::OLDEST_CONFIG;
 use regex::{Captures, Regex};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -115,8 +115,6 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
     static ALL: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     ALL.get_or_init(|| {
         [
-            // Advice about how long the last runs took, which a busy machine alone can cause.
-            (r"(?s),\n  \x22insights\x22: [\[{]\n.*?\n  [\]}]", ""),
             // What set the end of a run, which it says once that took 5 seconds.
             (r"(?m)^.* set the end of the run\n", ""),
             (
@@ -312,13 +310,10 @@ impl Masks {
 /// The oldest config a build reads is a constant of its code, not its version, so it stays as
 /// printed even when it equals the running version, which `mask` hides.
 fn with_oldest_kept(text: &str, mask: impl FnOnce(&str) -> String) -> String {
-    let kept = [OLDEST_CONFIG, OLDEST_TOML].map(|oldest| {
-        [
-            format!("\"reads_from\": \"{oldest}\""),
-            format!("reads configs from {oldest} on"),
-        ]
-    });
-    let kept = kept.concat();
+    let kept = [
+        format!("\"reads_from\": \"{OLDEST_CONFIG}\""),
+        format!("reads configs from {OLDEST_CONFIG} on"),
+    ];
     let held = |at: usize| format!("\u{0}kept-{at}\u{0}");
     let mut out = text.to_owned();
     for (at, printed) in kept.iter().enumerate() {
@@ -358,13 +353,7 @@ fn masked(text: &str) -> String {
 }
 
 #[test]
-fn advice_and_a_hex_name_without_a_letter_are_masked() {
-    let advice = "{\n  \"ok\": true,\n  \"insights\": [\n    {\n      \"files\": []\n    }\n  ],\n  \"next\": []\n}";
-    assert_eq!(masked(advice), "{\n  \"ok\": true,\n  \"next\": []\n}");
-    let of_a_gate = advice
-        .replace(": [\n    {", ": {\n    \"top\": {")
-        .replace("}\n  ],", "}\n  },");
-    assert_eq!(masked(&of_a_gate), masked(advice));
+fn a_hex_name_without_a_letter_is_masked() {
     assert_eq!(
         masked("<project-name>-790371414696"),
         "<project-name>-<hex>"

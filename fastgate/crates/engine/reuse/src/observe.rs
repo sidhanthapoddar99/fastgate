@@ -124,17 +124,6 @@ pub struct Watched<'a> {
     pub cache: Option<Marker<'a>>,
 }
 
-/// Folders that are watched with everything under them, or not at all when that is more than `bound`
-/// folders, so that nobody has to guess which ones are watched. More is a gap.
-#[derive(Clone, Copy)]
-pub struct Together<'a> {
-    /// Whether a folder is one of them. Nobody asks it of a folder below one.
-    pub holds: &'a dyn Fn(&Path) -> bool,
-    /// Which folders below one not to enter or watch, in the place of [`Watched::prune`].
-    pub prune: &'a dyn Fn(&Path) -> bool,
-    pub bound: usize,
-}
-
 /// A file whose name in a folder's listing asks `marks` whether the folder is a cache. A folder
 /// without the name costs no question, so no file is opened for it.
 #[derive(Clone, Copy)]
@@ -149,24 +138,11 @@ impl Observer {
         Self::arm_bounded(watched, FOLDERS)
     }
 
-    /// [`Observer::arm`] that takes the folders of `together` as one.
-    #[cfg(target_os = "linux")]
-    pub fn arm_together(watched: Watched<'_>, together: Together<'_>) -> Self {
-        Self {
-            armed: linux::Armed::arm(watched, FOLDERS, Some(together), false),
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    pub fn arm_together(_: Watched<'_>, _: Together<'_>) -> Self {
-        Self {}
-    }
-
     /// [`Observer::arm`] that watches at most `bound` folders.
     #[cfg(target_os = "linux")]
     pub fn arm_bounded(watched: Watched<'_>, bound: usize) -> Self {
         Self {
-            armed: linux::Armed::arm(watched, bound, None, false),
+            armed: linux::Armed::arm(watched, bound, false),
         }
     }
 
@@ -179,7 +155,7 @@ impl Observer {
     #[cfg(target_os = "linux")]
     pub fn arm_wide(watched: Watched<'_>) -> Self {
         Self {
-            armed: linux::Armed::arm(watched, WIDE, None, true),
+            armed: linux::Armed::arm(watched, WIDE, true),
         }
     }
 

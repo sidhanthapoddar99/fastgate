@@ -13,11 +13,13 @@
 //! another target's feature on in the target's own package.
 
 mod call;
+pub(super) use call::for_build;
 pub(crate) use call::tests_from;
 
 use super::cargo::{self, Artifact, Build, BuildMessages, BuiltTarget};
 use super::held::Held;
 use super::{Planned, incomplete, shared};
+use crate::cargo_files::is_library;
 use crate::jobs::Funding;
 use crate::metadata::runner::{Metadata, Target};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -51,7 +53,7 @@ pub(super) fn build(
         return Ok(None);
     };
     // Asked before the build only when the answer decides it, because it can ask the compiler.
-    let held = || Held::of(ctx, &words, planned, &build_dir);
+    let held = || Held::of(ctx, settings, &words, planned, &build_dir);
     if group.only_held && !held().is_some_and(|held| held.is_there()) {
         ctx.launcher
             .note("fastgate: this build folder does not hold the target's whole build");
@@ -88,8 +90,12 @@ pub(super) fn build(
         )?
     };
     let (mut parsed, finished) = cargo::judged(ctx, &shared_out.made.captured)?;
-    if finished && shared_out.shared_build.is_none() {
-        held().inspect(Held::keep);
+    let mut held_by = Vec::new();
+    if finished && let Some(held) = held() {
+        if shared_out.shared_build.is_none() {
+            held.keep();
+        }
+        held_by = held.signs();
     }
     let build = match judge(
         &call,
@@ -134,6 +140,7 @@ pub(super) fn build(
             shared: shared_out.shared_build,
             stale_guard: shared_out.made.stale_guard,
             compiled_inputs,
+            held_by,
             ..Built::default()
         },
     }))
@@ -249,7 +256,7 @@ fn ticked(names: &[&str]) -> String {
 
 /// The group's one Cargo command: the target's own settings with the call's packages, features
 /// and target kinds.
-fn command(settings: &RustBuild, call: &call::Call<'_>) -> Vec<String> {
+pub(super) fn command(settings: &RustBuild, call: &call::Call<'_>) -> Vec<String> {
     let shared = RustBuild {
         packages: call.packages.clone(),
         features: call.features.clone(),
@@ -330,7 +337,7 @@ fn selects(targets: &RustTargets, target: &Target) -> bool {
         return false;
     };
     let by_default = targets.is_default() || targets.tests;
-    by_default && target.test && (library(&target.kind) || TESTABLE.contains(&kind.as_str()))
+    by_default && target.test && (is_library(&target.kind) || TESTABLE.contains(&kind.as_str()))
         || named(targets, &target.kind, &target.name)
 }
 
@@ -344,22 +351,13 @@ pub(super) fn takes(own: &BTreeSet<String>, targets: &RustTargets, artifact: &Ar
 
 /// Whether explicitly named kinds take a target of this kind and name.
 fn named(targets: &RustTargets, kind: &[String], name: &str) -> bool {
-    targets.lib && library(kind)
+    targets.lib && is_library(kind)
         || targets.bins && kind.first().is_some_and(|kind| kind == "bin")
         || kind.first().is_some_and(|kind| kind == "test")
             && targets.named.iter().any(|n| n == name)
 }
 
 const TESTABLE: [&str; 4] = ["bin", "test", "bench", "example"];
-
-fn library(kind: &[String]) -> bool {
-    kind.iter().any(|kind| {
-        matches!(
-            kind.as_str(),
-            "lib" | "rlib" | "dylib" | "proc-macro" | "cdylib" | "staticlib"
-        )
-    })
-}
 
 /// The target's failure: Cargo reported a compile error in one of its own packages.
 fn failed(ctx: &RunCtx<'_>, broken: &[&str], error: Option<ToolError>) -> Build {

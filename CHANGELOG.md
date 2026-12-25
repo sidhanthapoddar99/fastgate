@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.9.1
+
+Added
+
+- **Windows PowerShell installer (`install.ps1`):** one line installs fastgate on Windows x86_64 and arm64 in PowerShell 5.1 or 7 without Git Bash, verifies `SHA256SUMS`, takes `-Version` and `-To`, shows how to add the folder to `PATH`, and leaves an existing program untouched on any failure.
+- **`fastgate update` replaces itself on Windows:** the running program is put aside first, rolled back if the swap fails, and cleared on the next start of fastgate.
+- **mise support and guard:** projects can pin fastgate releases in `mise.toml` with `"github:sidhanthapoddar99/fastgate" = "<version>"`. When mise installed fastgate, `fastgate update` refuses to replace it (FG1031) and points to `mise upgrade`.
+- **`run-graph: decide` in the `fastgate.yaml` of fastgate's home, as a trial:** the run graph alone says what runs and what is reused, instead of the kept passes. The normal value stays `beside`, where the graph is only compared. The first run after the change runs everything once.
+
+Removed
+
+- **`fastgate plan --json` has no `covered` and no `tier` any more.** No setting of the new config leads to either: `covered` was always empty, and `tier` always `fast`. A reason of the kind `selects` is gone with them. A script that reads one of these can drop it.
+- **The names of 0.8 for the limits and the tiers are gone.** `--budget`, `--timeout` and `--tier` are unknown flags: write `--case-limit` and `--limit`, and for a tier `when: asked` on the group. `FASTGATE_BUDGET`, `FASTGATE_TIMEOUT`, `FASTGATE_TIER` and `FASTGATE_SEED_BUILDS` get the warning for a variable that nothing reads (`FG2023`).
+- **Error codes that only the old config could cause are retired.** `fastgate explain` still says what each one meant, and no number is ever used again.
+- **`fastgate config migrate` is gone.** 0.9.0 is the last version that converts a `fastgate.toml`. A project that has not moved stops with one error (`FG2057`), which says so.
+- **`shared_units` is gone from the results of `lint`, `format` and `typecheck`, and `shared_clippy` from those of the gate.** Boundaries that ask for the same check are one check with one name, so no result has a second name to tell. That counts for a further run under `also` too: one that asks for the same as another run is that one check and has no name of its own.
+
+Changed
+
+- `fastgate check` and `fastgate config show` run much faster on large projects: config loading avoids redundant tree clones and computes per-target setting trails on demand, `check` shares one checkout listing without hashing non-script files, follows commands and reads/scans JavaScript and TypeScript imports across threads, and caches tool-settings lookups.
+- A check's short name alone (such as `fastgate run unit` or `fastgate why unit`) resolves when only one check in the project has that short name.
+- Missing format tools now appear in the gate's and `fastgate lint`'s `no tool in the project:` line alongside missing lint and type-check tools, matching `fastgate check`.
+- `fastgate init` in a Rust project without `Cargo.lock` suggests `cargo generate-lockfile` before the first run.
+- `mise` and `rustup` are asked once per run for folders sharing the same deciding config files and environment, with in-flight waiting across threads and digest handoff to worker processes.
+
+Fixed
+
+- **A line with `!` in the `paths` of a boundary could stop the gate with exit 3** (`FG4021`), when the file that it takes out belongs to another boundary. Now the checks of that other boundary run, and no error comes.
+- `fastgate why` says when a check has no `reads` instead of claiming `reuse: false`.
+- `fastgate check` warns (`FG6024`) for a missing path-based service program when no earlier `run` step or recipe builds it.
+- Config loading refuses a recipe and a service that touch the same file when either writes it, validates service `writes` globs, and refuses a group whose service (directly or through `depends-on`) reads a recipe output without naming that recipe (`FG2013`).
+- A narrowed run of a multi-package Rust group without any test stays red instead of passing green.
+- A lint, format, or type check whose files are all left out by `except` is no longer created, reported as missing a tool by `fastgate check`, or started by `fastgate gate`.
+- A check with a service that enters a gate late after a file change reserves its service memory cleanly instead of failing with `FG6024`.
+- When Clippy is missing or does not pass on the lint rung, the gate's typecheck rung explains that it could not borrow a pass from that lint check instead of emitting `FG9014`, and automatic-check selection messages say `check` and name opt-in checks accurately.
+- **A cacheable green group that kept no pass in the first round now joins the last round** beside groups whose reused passes were taken back (`FG6036`), instead of ending the run in exit 3. If files keep moving during the last round, the run still refuses green and ends in exit 3.
+
 ## 0.9.0
 
 A new config. It is YAML in one folder, `.fastgate/`, and most of what an old one said now comes by itself: a part of your code needs two lines, where it lies and its language, and gets lint, format, type check and tests. Generated files, services and your own commands have a file of their own each.

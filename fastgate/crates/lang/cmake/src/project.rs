@@ -54,9 +54,8 @@ pub(crate) struct Project<'a> {
     pub build_type: Option<&'a str>,
     /// Words of the configure call.
     pub words: &'a [String],
-    /// What the config says that programs read while CMake is configured, and where they only look
-    /// whether something is there.
-    pub promised: (&'a [String], &'a [String]),
+    /// What the programs that the configure call starts read, when the config says it.
+    pub promise: Option<Promise>,
     /// Worktrees may share what the compilers made.
     pub share: bool,
 }
@@ -68,8 +67,8 @@ impl<'a> Project<'a> {
             preset,
             build_type,
             configure,
-            reads,
-            looks,
+            configure_reads,
+            configure_looks,
             share_compiles,
         } = &suite.tool
         else {
@@ -80,20 +79,9 @@ impl<'a> Project<'a> {
             preset: preset.as_deref(),
             build_type: build_type.as_deref(),
             words: configure,
-            promised: (reads, looks),
+            promise: Promise::of(configure_reads, configure_looks),
             share: *share_compiles,
         })
-    }
-
-    /// What the project at `root` promises that a configure's programs read, if it does.
-    pub(crate) fn promise(&self, root: &Path) -> Option<Promise> {
-        match self.promised {
-            ([], []) => Promise::of_table(root),
-            (reads, looks) => Some(Promise {
-                reads: reads.to_vec(),
-                looks: looks.to_vec(),
-            }),
-        }
     }
 
     /// The folder of the top `CMakeLists.txt`.

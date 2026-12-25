@@ -1,6 +1,7 @@
 //! A machine of 16 threads, of which the reserve keeps 4.
 
 use super::*;
+use crate::lease::growth::tests::one_slot;
 use crate::store::{LeaseFile, Store, TicketFile};
 use crate::{Probe, Queue};
 use fastgate_base::amount::Amount;
@@ -369,12 +370,17 @@ fn a_run_that_went_below_its_grant_no_longer_says_what_its_threads_use() {
     assert_eq!(lone.lease.held_threads(), None);
 }
 
-/// Only a run that can give threads back takes any of the reserve. The usual growth, which never
-/// gives any back, stays within the usual budget on a machine that lends too.
+/// Only a run that can give threads back takes any of the reserve. The first step, which never gives
+/// any back, stays within the usual budget on a machine that lends too.
 #[test]
-fn the_usual_growth_takes_nothing_of_the_reserve() {
+fn the_usual_part_takes_nothing_of_the_reserve() {
     let lone = Lone::new();
-    assert_eq!(lone.events.grow(&lone.lease, 12, 64), 12);
+    let now = Use {
+        width: 12,
+        wanted: 64,
+    };
+    let usual = lone.events.within_usual(&lone.lease, now, &|| true);
+    assert_eq!(usual.expect("the lock"), 12);
     assert_eq!(lone.adjust(12, 12), 16);
 }
 
@@ -393,20 +399,19 @@ fn a_loan_stays_within_the_memory_the_run_has() {
     assert!(lone.store.scan().unwrap().damaged.is_empty());
 }
 
-/// A run that waits for a lock takes no thread meanwhile, so it keeps nobody narrow. The next one at
-/// the lock finds its floor free, a quarter of the budget.
+/// A run that waits for a slot takes no thread meanwhile, so it keeps nobody narrow. The next one at
+/// the slot finds its floor free, a quarter of the budget.
 #[test]
-fn a_waiter_at_a_lock_does_not_keep_a_run_down_that_gave_way() {
+fn a_waiter_at_a_slot_does_not_keep_a_run_down_that_gave_way() {
     let lone = Lone::half();
-    let at_the_lock = |run: &str, seq| {
+    let at_the_slot = |run: &str, seq| {
         let mut ticket = ticket(run, (1, 64), seq);
         ticket.who.project = "other".into();
-        let locks = &mut ticket.ask.locks;
-        locks.insert("db".into(), model::LockMode::Exclusive);
+        ticket.ask.slots.insert("db".into(), one_slot());
         ticket
     };
-    let _holds = lone.runs(at_the_lock("holds", 3), 2);
-    let _waits = lone.waits(&at_the_lock("waits", 4));
+    let _holds = lone.runs(at_the_slot("holds", 3), 2);
+    let _waits = lone.waits(&at_the_slot("waits", 4));
     assert_eq!(lone.adjust(6, 6), 6, "it is down");
     assert!(!lone.events.borrows());
     assert_eq!(lone.adjust(6, 6), 7, "two are held and three kept");

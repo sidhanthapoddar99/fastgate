@@ -8,17 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The most targets a hint names before it counts the rest.
 const SHOWN: usize = 3;
 
-/// The steps and recipes without `reads` that run before `target`.
-pub(super) fn unsaid(loaded: &Loaded, target: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    for (name, prereq) in loaded.config.prerequisites(target) {
-        if prereq.reads_unknown() && !names.iter().any(|known| known == name) {
-            names.push(name.to_owned());
-        }
-    }
-    names
-}
-
 /// Names each such step or recipe before a target whose boundary leaves out a file that Git lists.
 pub(super) fn hints(loaded: &Loaded, tracked: &[String]) -> Vec<String> {
     let mut before = BTreeMap::<&str, BTreeSet<&str>>::new();

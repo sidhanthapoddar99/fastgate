@@ -1,6 +1,0 @@
-paths = [
-    "go.mod",
-    "go.sum",
-    "Makefile",
-    "Makefile.common",
-]

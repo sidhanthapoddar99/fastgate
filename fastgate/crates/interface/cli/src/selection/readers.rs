@@ -58,8 +58,7 @@ impl Readers {
     }
 
     fn planned<'p>(&mut self, plan: Plan, all: impl Iterator<Item = &'p String> + Clone) {
-        let covered = plan.covered.into_iter().map(|covered| covered.target);
-        for unit in plan.run.into_iter().chain(covered) {
+        for unit in plan.run {
             for reason in unit.reasons {
                 match reason.path {
                     Some(path) => self.add(&unit.name, path),

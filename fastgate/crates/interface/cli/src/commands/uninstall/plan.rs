@@ -2,13 +2,11 @@
 //! counts as a home only when it holds a `VERSION` file, so a wrong `FASTGATE_HOME` never names a
 //! folder of the person's own for removal.
 
+use crate::commands::cache::old_servers::{CONTAINERS, FOLDER};
 use fastgate_store::{Area, Home, Located, VERSION_FILE};
 use serde::Serialize;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-
-/// Lists the Docker containers the home whose database folder is the path started.
-pub(super) type Containers = fn(&Path) -> fastgate_diag::Result<Vec<String>>;
 
 /// Where to look, as this process's environment and build say.
 #[derive(Debug)]
@@ -29,7 +27,6 @@ pub(super) struct Sources {
     pub path: Option<OsString>,
     /// The system manager drop-in a person may have installed for exact write accounting.
     pub drop_in: Option<PathBuf>,
-    pub containers: Containers,
 }
 
 /// What uninstall removes, in order, and what it leaves.
@@ -148,7 +145,7 @@ impl Plan {
             self.leave(root.display().to_string(), why);
             return Ok(());
         }
-        self.containers(&Area::Db.path(root), sources.containers);
+        self.old_servers(&root.join(FOLDER));
         if !keep_cache {
             self.add(Kind::Home, root);
             return Ok(());
@@ -170,25 +167,17 @@ impl Plan {
         Ok(())
     }
 
-    /// Names each test database container the home started, which stays in Docker.
-    fn containers(&mut self, db: &Path, list: Containers) {
-        match list(db) {
-            Ok(names) => {
-                for name in names {
-                    let why = format!(
-                        "a test database container this home started; remove it with `docker rm -f {name}`"
-                    );
-                    self.leave(name, why);
-                }
-            }
-            Err(d) => {
-                let why = format!(
-                    "the test database containers this home started could not be listed ({}); \
-                     look for them with `docker ps -a`",
-                    d.cause
-                );
-                self.leave(db.display().to_string(), why);
-            }
+    /// Names the containers that an older fastgate may have left, when its records of them are
+    /// there. Nothing else says so once the records are gone.
+    fn old_servers(&mut self, records: &Path) {
+        if std::fs::read_dir(records).is_ok_and(|mut entries| entries.next().is_some()) {
+            let why = format!(
+                "`{}` says that an older fastgate started test databases, and a container of one \
+                 may still run; find it with `docker ps -a --filter name={CONTAINERS}` and \
+                 remove it with `docker rm -f <name>`",
+                records.display()
+            );
+            self.leave(format!("{CONTAINERS}*"), why);
         }
     }
 

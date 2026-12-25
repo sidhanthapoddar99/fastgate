@@ -1,64 +1,51 @@
-//! A service killed at its memory limit fails the test it served, and the message names the key.
+//! A server that was killed at its memory limit: the message names the key, and nobody starts the
+//! same one again at once.
+use super::service::fixture;
 use super::*;
 
-/// The words that tell fastgate a service was killed for memory.
-const KILL: &str = "echo \"the server was killed for memory at 64 MiB\"";
-const NAMED: [&str; 3] = ["`web`", "killed for memory", "`container-memory`"];
+const RUN: &[&str] = &["run", "api.own", "--no-cache", "--json"];
 
-/// Runs `a` against `recipe`. The run must fail with the line that names the resource, its limit
-/// and its key, and store no pass.
-fn fails_and_stores_nothing(recipe: &str, targets: &[&str]) {
-    with_fixture(recipe, |p, log, env| {
-        let args = [&["run"], targets, &["--json"]].concat();
-        for runs in 1..=2 {
-            let (doc, out) = p.json(&args, env);
-            assert!(!out.status.success(), "{doc:#}");
-            let said = doc["diagnostics"].to_string();
-            for word in NAMED.iter().chain(&["64.0 MiB"]) {
-                assert!(said.contains(word), "{word} in {said}");
-            }
-            let ran = fs::read_to_string(log).unwrap().lines().count();
-            assert_eq!(ran, runs * targets.len(), "no pass was stored: {doc:#}");
-        }
-        let (left, out) = p.json(&["resources", "status", "--json"], env);
-        assert!(out.status.success(), "{left}");
-        let rows = left["resources"].as_array().unwrap();
-        assert!(rows.is_empty(), "the copy was given back: {left}");
-    });
+#[track_caller]
+fn names_the_key(doc: &Value) {
+    let told = doc["diagnostics"].to_string();
+    for word in [
+        "`database.fake` was killed for memory",
+        "`container-memory`",
+    ] {
+        assert!(told.contains(word), "{word}: {told}");
+    }
 }
 
-fn with_stop(step: &str) -> String {
-    let stop = format!("stop:\n  - run: [sh, -c, '{step}']\n");
-    format!("memory: 64MiB\n{}", PRIVATE.replace("stop: []\n", &stop))
-}
-
-#[test]
-fn a_stop_that_reports_a_kill_retires_the_copy_and_fails_a_passing_test() {
-    fails_and_stores_nothing(&with_stop(KILL), &["a"]);
-}
-
-#[test]
-fn a_shared_service_that_was_killed_fails_the_clients_of_its_run() {
-    let shared = format!("share: run\n{}", with_stop(KILL));
-    fails_and_stores_nothing(&shared, &["a", "b"]);
+/// A line of the script that finds its server killed.
+fn killed_in(p: &Project, word: &str) {
+    let finds = "    test ! -f \"$EVENTS/oom\" || { echo 'the server was killed for memory' >&2; exit 1; }\n";
+    edit(p, "service.sh", word, &format!("{word}{finds}"));
 }
 
 #[test]
 fn a_start_that_fails_after_a_kill_names_the_key() {
-    let step = format!("  - run: [sh, -c, '{KILL} >&2; exit 1']\n");
-    for memory in ["memory: 64MiB\n", ""] {
-        let recipe = format!(
-            "{memory}{}",
-            PRIVATE.replace("start:\n", &format!("start:\n{step}"))
-        );
-        with_fixture(&recipe, |p, log, env| {
-            let (doc, out) = p.json(&["run", "a", "--json"], env);
-            assert!(!out.status.success() && !log.exists(), "{doc:#}");
-            let said = doc["diagnostics"].to_string();
-            for word in NAMED {
-                assert!(said.contains(word), "{word} in {said}");
-            }
-            assert_eq!(said.contains("with 64.0 MiB for it"), !memory.is_empty());
-        });
-    }
+    fixture(|p, state, env| {
+        killed_in(p, "start)\n");
+        mark(state, "oom");
+        names_the_key(&failed(p, RUN, env));
+        assert_eq!(said(state, "test"), Vec::<String>::new());
+        assert_eq!(said(state, "start"), Vec::<String>::new());
+    });
+}
+
+/// A new one would meet the same limit. The run after that starts it.
+#[test]
+fn a_kept_server_that_was_killed_is_ended_and_not_started_again_in_the_same_run() {
+    fixture(|p, state, env| {
+        killed_in(p, "    say \"ready $DB_NAME\"\n");
+        passed(p, RUN, env);
+        assert_eq!(kept(p, env), 1);
+        mark(state, "oom");
+        names_the_key(&failed(p, RUN, env));
+        assert_eq!(said(state, "start").len(), 1, "no second server");
+        assert_eq!(said(state, "remove").len(), 1);
+        unmark(state, "oom");
+        passed(p, RUN, env);
+        assert_eq!(said(state, "start").len(), 2);
+    });
 }

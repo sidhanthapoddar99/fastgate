@@ -114,7 +114,7 @@ _slot_gate_reason() {
   fi
   if flock -n -s "$fd"; then exec {fd}<&-; return 0; fi
   exec {fd}<&-
-  holder=$(sed -n 's/^checkout=//p' "$file" 2>/dev/null | head -n 1)
+  holder=$(sed -n 's/^checkout=//p' "$file" 2>/dev/null | awk 'NR==1')
   if [[ $file == "$slot"/* || -z $holder || $holder == "$slot" ]]; then
     echo "a gate run holds the gate lock: ${file#"$slot"/}${holder:+ (checkout $holder)}"
   fi

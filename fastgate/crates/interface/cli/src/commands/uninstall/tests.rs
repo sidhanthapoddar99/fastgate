@@ -54,7 +54,6 @@ impl Account {
             program: Some(self.program.clone()),
             path: Some(OsString::from(self.user.join(".local/bin"))),
             drop_in: Some(self.root.join("etc/60-fastgate-io-accounting.conf")),
-            containers: |_| Ok(Vec::new()),
         }
     }
 }
@@ -103,7 +102,7 @@ fn fastgate_home_elsewhere_adds_the_default_home_and_skips_a_folder_without_vers
     let a = Account::new();
     let elsewhere = open_home(&a.root.join("elsewhere"));
     std::fs::create_dir(a.user.join(".fastgate")).expect("not a home yet");
-    std::fs::write(a.user.join(".fastgate/fastgate.toml"), "").expect("settings");
+    std::fs::write(a.user.join(".fastgate/fastgate.yaml"), "").expect("settings");
 
     let plan = Plan::find(&a.sources(Some(&a.root.join("elsewhere"))), false).expect("plan");
 
@@ -150,7 +149,7 @@ fn a_default_folder_that_holds_only_the_queue_goes_as_the_queue() {
 fn keep_cache_keeps_the_cache_and_version_and_lists_every_other_entry() {
     let a = Account::new();
     let home = open_home(&a.user.join(".fastgate"));
-    std::fs::write(home.root().join("fastgate.toml"), "").expect("settings");
+    std::fs::write(home.root().join("fastgate.yaml"), "").expect("settings");
 
     let plan = Plan::find(&a.sources(None), true).expect("plan");
 
@@ -166,7 +165,7 @@ fn keep_cache_keeps_the_cache_and_version_and_lists_every_other_entry() {
                 .into_owned()
         })
         .collect();
-    assert!(entries.contains(&"fastgate.toml".to_owned()), "{entries:?}");
+    assert!(entries.contains(&"fastgate.yaml".to_owned()), "{entries:?}");
     assert!(entries.contains(&"runs".to_owned()), "{entries:?}");
     assert!(!entries.contains(&"cache".to_owned()), "{entries:?}");
     assert!(!entries.contains(&"VERSION".to_owned()), "{entries:?}");
@@ -215,7 +214,8 @@ fn a_folder_inside_another_item_is_listed_once() {
 #[test]
 fn what_stays_is_named_with_how_to_remove_it() {
     let a = Account::new();
-    open_home(&a.user.join(".fastgate"));
+    let home = a.user.join(".fastgate");
+    open_home(&home);
     let other = a.root.join("other");
     std::fs::create_dir(&other).expect("other");
     std::fs::write(other.join("fastgate"), "another").expect("another copy");
@@ -223,7 +223,11 @@ fn what_stays_is_named_with_how_to_remove_it() {
     std::fs::write(a.root.join("etc/60-fastgate-io-accounting.conf"), "").expect("drop-in");
     let mut sources = a.sources(None);
     sources.path = std::env::join_paths([a.user.join(".local/bin"), other.clone()]).ok();
-    sources.containers = |_| Ok(vec!["fastgate-pg-a".to_owned()]);
+    let records = home.join("db");
+    std::fs::create_dir(&records).expect("an empty folder of an older fastgate");
+    let left = |sources: &Sources| Plan::find(sources, false).expect("plan").left;
+    assert!(left(&sources).iter().all(|l| l.what != "fastgate-pg-*"));
+    std::fs::create_dir(records.join("0123456789abcdef")).expect("the record of a server");
 
     let plan = Plan::find(&sources, false).expect("plan");
 
@@ -231,22 +235,10 @@ fn what_stays_is_named_with_how_to_remove_it() {
     let copy = other.join("fastgate").display().to_string();
     let drop_in = a.root.join("etc/60-fastgate-io-accounting.conf");
     let drop_in = drop_in.display().to_string();
-    assert_eq!(what, ["fastgate-pg-a", copy.as_str(), drop_in.as_str()]);
-    assert!(plan.left[0].why.contains("docker rm -f fastgate-pg-a"));
-
-    sources.containers = |_| {
-        Err(fastgate_diag::Diagnostic::error(
-            &fastgate_diag::codes::db::NO_DOCKER,
-            "docker is not on PATH",
-        )
-        .boxed())
-    };
-    let plan = Plan::find(&sources, false).expect("plan");
-    assert!(
-        plan.left[0].why.contains("docker is not on PATH"),
-        "{:?}",
-        plan.left
-    );
+    assert_eq!(what, ["fastgate-pg-*", copy.as_str(), drop_in.as_str()]);
+    let why = &plan.left[0].why;
+    assert!(why.contains(&records.display().to_string()), "{why}");
+    assert!(why.contains("docker rm -f"), "{why}");
 }
 
 #[test]
@@ -289,17 +281,16 @@ fn a_removal_takes_every_item_and_leaves_the_project_files() {
     let a = Account::new();
     open_home(&a.user.join(".fastgate"));
     let project = a.user.join("project");
-    std::fs::create_dir_all(project.join(".fastgate/boundaries")).expect("project");
-    fastgate_workspace::config::migrate::write_test_project(project.join("fastgate.toml"), "")
-        .expect("config");
+    let boundary = ("boundaries/api.yaml", "paths: ['**']\n");
+    fastgate_workspace::config::test_project::write(&project, &[boundary]);
     let mut plan = Plan::find(&a.sources(None), false).expect("plan");
 
     assert!(remove(&mut plan).is_empty());
 
     assert!(plan.items.iter().all(|i| i.removed && !i.path.exists()));
     assert!(!a.program.exists());
-    assert!(project.join("fastgate.toml").exists());
-    assert!(project.join(".fastgate/boundaries").exists());
+    assert!(project.join(".fastgate/fastgate.yaml").exists());
+    assert!(project.join(".fastgate/boundaries/api.yaml").exists());
     let shown = text(&plan, Done::Removed, Entries::default());
     assert!(shown.contains("fastgate is uninstalled."), "{shown}");
     assert!(shown.contains("its own .fastgate/ folder"), "{shown}");

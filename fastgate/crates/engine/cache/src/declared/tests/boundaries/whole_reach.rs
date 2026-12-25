@@ -3,24 +3,24 @@
 
 use super::*;
 
-/// The key's parts of target `t` that reaches all it owns, taken through the extended look.
+/// The key's parts of check `t` that reaches all it owns, taken through the extended look.
 fn reaching(root: &Path) -> Result<[(&'static str, [u8; 32]); 3], Unkeyable> {
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
     request.over = Sees::Everything;
     request.around.reach_all = true;
     let at = boundary_look(&request)?;
-    let wide = at.reaching_all(request.project, "t", deadline())?;
+    let wide = at.reaching_all(request.project, asked(&request), deadline())?;
     let wide = wide.expect("the boundary's look leaves docs out");
     // The look of a moment is extended once, whoever asks.
-    let again = at.reaching_all(request.project, "t", deadline())?;
+    let again = at.reaching_all(request.project, asked(&request), deadline())?;
     assert!(Arc::ptr_eq(&wide, &again.expect("the same look")));
     assert!(
-        wide.reaching_all(request.project, "t", deadline())?
+        wide.reaching_all(request.project, asked(&request), deadline())?
             .is_none()
     );
     let mut inputs = collect_shared_verdict(&request, &Derived::default(), &wide, deadline())?;
-    inputs.scope_to_boundary(&request, "t", &wide.outputs(&request)?)?;
+    inputs.scope_to_boundary(&request, asked(&request), &wide.outputs(&request)?)?;
     let whole = inputs.whole();
     assert!(whole.unlisted(whole.ignored()).reach);
     Ok(inputs.whole().parts())
@@ -54,7 +54,7 @@ fn a_look_that_was_not_extended_keeps_no_key() {
     let mut inputs =
         collect_shared_verdict(&request, &Derived::default(), &at, deadline()).unwrap();
     let why = inputs
-        .scope_to_boundary(&request, "t", &at.outputs(&request).unwrap())
+        .scope_to_boundary(&request, asked(&request), &at.outputs(&request).unwrap())
         .expect_err("the look lacks the docs' bytes");
     assert!(why.0.contains("missing boundary input"), "{}", why.0);
 }
@@ -71,15 +71,19 @@ fn the_extended_look_asks_git_nothing_and_names_what_moved() {
     request.over = Sees::Everything;
     request.around.reach_all = true;
     let at = boundary_look(&request).unwrap();
-    let asked = crate::files::tests::asked();
-    let wide = at.reaching_all(request.project, "t", deadline()).unwrap();
+    let looks = crate::files::tests::asked();
+    let wide = at
+        .reaching_all(request.project, asked(&request), deadline())
+        .unwrap();
     assert!(wide.expect("an extended look").moved().is_empty());
-    assert_eq!(crate::files::tests::asked(), asked, "the first moment");
+    assert_eq!(crate::files::tests::asked(), looks, "the first moment");
     fs::write(root.join("front/README.md"), "edited").unwrap();
     let next = at.next(deadline()).unwrap();
-    let asked = crate::files::tests::asked();
-    let wide = next.reaching_all(request.project, "t", deadline()).unwrap();
-    assert_eq!(crate::files::tests::asked(), asked, "the moment after");
+    let looks = crate::files::tests::asked();
+    let wide = next
+        .reaching_all(request.project, asked(&request), deadline())
+        .unwrap();
+    assert_eq!(crate::files::tests::asked(), looks, "the moment after");
     let doc = PathBuf::from("front/README.md");
     assert!(!next.moved().contains(&doc));
     assert_eq!(*wide.expect("an extended look").moved().as_slice(), [doc]);
@@ -137,7 +141,9 @@ fn the_views_of_one_moment_share_one_ignored_inventory() {
     request.over = Sees::Everything;
     request.around.reach_all = true;
     let at = boundary_look(&request).unwrap();
-    let wide = at.reaching_all(request.project, "t", deadline()).unwrap();
+    let wide = at
+        .reaching_all(request.project, asked(&request), deadline())
+        .unwrap();
     let wide = wide.expect("the boundary's look leaves docs out");
     let full = at.checkout(deadline()).unwrap().expect("a scoped look");
     let views: [&Listing<'_>; 3] = [&at, &wide, &full];

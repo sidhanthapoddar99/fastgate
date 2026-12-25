@@ -11,7 +11,6 @@
 //!
 //! The folder [`OBJECTS`] beside them holds the compiled files that those builds share.
 
-pub mod unnamed;
 pub mod upkeep;
 
 use crate::asked::Asked;
@@ -20,7 +19,6 @@ use crate::sharing::paths::LINK;
 use fastgate_base::fs::{atomic, flock, regular, upkeep as kept};
 use fastgate_exec::process::owned;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,23 +32,11 @@ pub(crate) const DIGEST: usize = 12;
 /// used them.
 pub(crate) const OBJECTS: &str = "compiled";
 pub(crate) const USED: &str = "used";
-/// The folder of the passes that test programs keep under their own keys, which every checkout of
-/// the project shares.
-pub(crate) const PASSES: &str = "program-passes";
-/// Where fastgate before 0.7.3 keeps its own. It takes a pass by the key alone, and reads no mark of a
-/// red end.
-pub(crate) const UNMARKED: &str = "passes";
 /// The link to this fastgate, the settings of `fastgate __compile` and the line each of its calls
 /// notes.
 pub(crate) const FASTGATE: &str = "fastgate";
 pub(crate) const SETTINGS: &str = "compile.json";
 pub(crate) const COMPILES: &str = "compiles.log";
-/// The files that the build made and compiled and that a test opened too, beside `build`.
-#[cfg(target_os = "linux")]
-pub(crate) const OPENED: &str = "opened";
-/// What the last run found of each test's key, beside `build`.
-#[cfg(target_os = "linux")]
-pub(crate) const LOOKED: &str = "looked.json";
 /// Where CMake writes what a configure call does, beside `build`.
 pub(crate) const TRACE: &str = "trace.json";
 const MAX_RECORD: usize = 256 << 20;
@@ -92,10 +78,6 @@ pub(crate) struct Record {
     pub clean: bool,
     pub build: Build,
     pub files: Files,
-    /// The files that the build made and its compilers read, by their paths from the build folder.
-    /// `None` in a record from before fastgate kept them, so the next run asks for all.
-    #[serde(default)]
-    pub made: Option<BTreeSet<String>>,
 }
 
 /// A build folder this run has to itself. Its lock goes when this is dropped.
@@ -187,8 +169,6 @@ impl Folder {
     /// that are gone.
     pub(crate) fn empty(&self) -> Result<(), String> {
         remove(&self.dir.join(RECORD), |path| fs::remove_file(path))?;
-        #[cfg(target_os = "linux")]
-        remove(&self.dir.join(OPENED), |path| fs::remove_file(path))?;
         remove(&self.build(), |path| fs::remove_dir_all(path))
     }
 

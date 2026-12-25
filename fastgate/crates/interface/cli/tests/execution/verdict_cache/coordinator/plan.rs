@@ -1,7 +1,6 @@
 //! The coordinator keys a reused pass by the run's Cargo plan, as a worker does: a pass `alpha`
-//! stored while it built alone is never reused by a run in which `alpha` builds with its group,
-//! and a pass stored from its group's build is never reused by a run that builds it alone, even
-//! when both runs select as many targets and the coordinator is the one deciding.
+//! stored while it built alone is never reused by a run in which `alpha` builds with its group, even
+//! when both runs select as many checks and the coordinator is the one deciding.
 
 use super::{a_worker_ran, executions, run_targets, workspace_with};
 use crate::common::{Sample, assert_moved, assert_reused, target};
@@ -19,7 +18,7 @@ fn run(project: &Sample, names: &[&str]) -> Value {
 /// `gamma` builds with another profile, so it never joins `alpha`'s group.
 fn workspace() -> Sample {
     workspace_with(|name| match name {
-        "gamma" => "profile = 'release'\n".to_owned(),
+        "gamma" => "    build-type: release\n".to_owned(),
         _ => String::new(),
     })
 }
@@ -28,7 +27,7 @@ fn workspace() -> Sample {
 /// where the coordinator reuses every one of them, which starts no worker.
 fn stored_and_reused(project: &Sample, names: &[&str], build: &str) {
     let first = run(project, names);
-    assert_eq!(target(&first, "alpha")["rust_build"], build, "{first}");
+    assert_eq!(target(&first, "alpha.unit")["rust_build"], build, "{first}");
     let settled = run(project, names);
     assert_reused(&settled, names);
     assert!(
@@ -43,16 +42,20 @@ fn ran_fresh(project: &Sample, names: &[&str], build: &str) {
     let before = executions(project).len();
     let report = run(project, names);
     assert_eq!(
-        target(&report, "alpha")["cache"]["state"],
+        target(&report, "alpha.unit")["cache"]["state"],
         "fresh",
         "alpha built as {build} matched a pass built the other way: {report}"
     );
-    assert_moved(&report, "alpha", "action");
-    assert_eq!(target(&report, "alpha")["rust_build"], build, "{report}");
+    assert_moved(&report, "alpha.unit", "action");
+    assert_eq!(
+        target(&report, "alpha.unit")["rust_build"],
+        build,
+        "{report}"
+    );
     assert!(
         executions(project)[before..]
             .iter()
-            .any(|name| name == "alpha"),
+            .any(|name| name == "alpha.unit"),
         "alpha ran its case: {report}"
     );
 }
@@ -60,13 +63,6 @@ fn ran_fresh(project: &Sample, names: &[&str], build: &str) {
 #[test]
 fn a_pass_built_alone_is_never_reused_by_the_coordinator_for_a_group_build() {
     let project = workspace();
-    stored_and_reused(&project, &["alpha", "gamma"], "alone");
-    ran_fresh(&project, &["alpha", "beta"], "group");
-}
-
-#[test]
-fn a_pass_from_the_group_build_is_never_reused_by_the_coordinator_for_an_alone_build() {
-    let project = workspace();
-    stored_and_reused(&project, &["alpha", "beta"], "group");
-    ran_fresh(&project, &["alpha", "gamma"], "alone");
+    stored_and_reused(&project, &["alpha.unit", "gamma.unit"], "alone");
+    ran_fresh(&project, &["alpha.unit", "beta.unit"], "group");
 }

@@ -1,6 +1,6 @@
 //! A rustfmt unit splits a long list of files into calls that run at the same time.
 
-use super::{CONFIG, fs, project, report_with_env};
+use super::{NATIVE, fs, project, report_with_env};
 use crate::common::Sample;
 use serde_json::Value;
 
@@ -21,7 +21,7 @@ fn many_files(faults: &[(usize, &str)]) -> Sample {
 /// The format unit's row of a lint over the changed files, which ends with `exit`.
 #[track_caller]
 fn format(sample: &Sample, exit: i32, env: &[(&str, &str)]) -> Value {
-    let doc = report_with_env(sample, &["lint", "format"], exit, env);
+    let doc = report_with_env(sample, &["lint", "app.format"], exit, env);
     doc["units"][0].clone()
 }
 
@@ -44,8 +44,8 @@ fn two_batches_run_at_the_same_time() {
 fn batches_report_what_one_call_reports_and_one_thread_makes_it_one() {
     let sample = many_files(&[(110, "formatter-fault"), (5, "formatter-fault")]);
     let side_by_side = |parallel: bool| {
-        let config = format!("{CONFIG}\n[format]\nparallel = {parallel}\n");
-        crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
+        let main = format!("checks: {{ limit: 15s, parallel: {parallel} }}\n");
+        sample.config(&[("fastgate.yaml", &main), ("boundaries/app.yaml", NATIVE)]);
     };
     side_by_side(true);
     let batches = format(&sample, 1, &[]);

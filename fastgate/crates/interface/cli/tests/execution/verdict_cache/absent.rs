@@ -22,7 +22,7 @@ fn a_build_inside_an_existing_folder_beside_absent_inputs_keeps_its_pass() {
     let f = Fixture::new();
     f.write(".gitignore", "/node_modules/\n/target/\n");
     fs::create_dir(f.root().join("target")).unwrap();
-    assert!(!f.root().join("fastgate.local.toml").exists());
+    assert!(!f.root().join("optional.in").exists());
     let first = f.run_held(|f| fs::create_dir_all(f.root().join("target/debug")).unwrap());
     assert!(stored(&first), "{first}");
     next_reuses(&f, &first);
@@ -59,8 +59,9 @@ fn a_search_folder_that_gains_an_unrelated_file_during_the_run_keeps_its_pass() 
 
 #[test]
 fn an_absent_config_that_appears_between_runs_runs_fresh() {
-    Fixture::new().changed("configuration", |f| {
-        f.write("fastgate.local.toml", "# now present\n")
+    Fixture::new().changed("settings", |f| {
+        let local = ".fastgate/local/fastgate.yaml";
+        f.write(local, "checks: { env: { MORE: 'yes' } }\n");
     });
 }
 
@@ -78,7 +79,6 @@ fn a_tool_that_appears_earlier_on_the_search_path_runs_fresh() {
 fn an_absent_input_that_appears_during_the_run_stores_no_pass() {
     for (name, text) in [
         ("optional.in", "now present"),
-        ("fastgate.local.toml", "# now present\n"),
         // A file new to a folder a glob lists is caught by listing the folder again.
         ("migrations/002.sql", "select 2;"),
     ] {

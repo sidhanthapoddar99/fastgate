@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(crate) use deps::{MAX_CALLS, NextAction};
-pub(crate) use messages::output_dirs;
+pub(crate) use messages::{output_dirs, output_dirs_for};
 pub(crate) use observed::{ObservedInputs, other_members};
 pub(crate) use state::{forget_gone, has_records, store_dir};
 

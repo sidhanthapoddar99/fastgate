@@ -6,7 +6,7 @@ use crate::declared::listing::{Listing, everywhere};
 use crate::declared::{Owned, Request, Scopes, config_named, explicit};
 use crate::files::Files;
 use fastgate_workspace::config::FastIgnore;
-use fastgate_workspace::select::{Compiled, Pattern, Rule, RuleAction, Suite};
+use fastgate_workspace::select::{Pattern, Suite};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -101,8 +101,8 @@ pub(super) fn kept(
     Ok(Kept::new(files, without.cloned().collect()))
 }
 
-/// The scopes of the request's targets in the project at `root`, with what its runner and its steps
-/// read.
+/// The scopes of the request's targets in the project at `root`, with what its runner
+/// reads.
 pub(super) fn scopes(
     request: &Request<'_>,
     root: &Path,
@@ -117,7 +117,7 @@ pub(super) fn scopes(
     Scopes::new(targets, request.project, &reads, owned)
 }
 
-/// What the target, its runner and its steps read, and what a `parts` target of the target's reads
+/// What the target and its runner read, and what a `parts` target of the target's reads
 /// and none of its parts names. A listed file among the last counts by [`Owned`], which knows
 /// whether a part holds it. A check tool opens only what its unit reads.
 pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
@@ -152,26 +152,15 @@ fn suites<'a>(request: &Request<'a>) -> impl Iterator<Item = &'a Suite> {
 /// The files that nobody reads.
 fn covered(listing: &Listing<'_>, until: Instant) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let place = &listing.place;
-    let rules = &place.compiled.model().rules;
-    let ignores = |rule: &Rule| matches!(rule.action, RuleAction::Ignore);
-    if place.exclude.is_empty() && !rules.iter().any(ignores) {
+    if place.exclude.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let config = (place.compiled, &place.exclude);
-    let covered = |path: &Path, rules: &[usize]| unread(config, path, rules);
+    let covered = |path: &Path, rules: &[usize]| unread(&place.exclude, path, rules);
     listing.files().decided(place.compiled, covered, until)
 }
 
 /// Whether the config says that no check reads the listed file at `path`, relative to the checkout's
-/// top, as the selection decides it: the first of the `rules` that decide whose it is says so, or
-/// `.fastignore` where there is none.
-pub(in crate::declared) fn unread(
-    (compiled, exclude): (&Compiled, &FastIgnore),
-    path: &Path,
-    rules: &[usize],
-) -> bool {
-    match rules {
-        [rule, ..] => matches!(compiled.model().rules[*rule].action, RuleAction::Ignore),
-        [] => exclude.skips(path, false),
-    }
+/// top, as the selection decides it: none of the `rules` counts it, and `.fastignore` leaves it out.
+pub(in crate::declared) fn unread(exclude: &FastIgnore, path: &Path, rules: &[usize]) -> bool {
+    rules.is_empty() && exclude.skips(path, false)
 }

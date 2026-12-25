@@ -3,11 +3,11 @@ use crate::model::runs::outcome;
 use crate::testing::{Stage, story};
 use crate::theme::{Scheme, Theme};
 use fastgate_status::outcome::{FAILED, INTERRUPTED, NOT_RUN, PASSED};
-use fastgate_status::{Activity, Part, Status};
+use fastgate_status::{Activity, Part, Shared, Status};
 
 fn with(activity: Part<Activity>) -> Status {
     let mut doc = story();
-    doc.activity = activity;
+    doc.activity = activity.map(Shared::from);
     doc
 }
 
@@ -62,6 +62,7 @@ fn days_without_numbers_are_missing_and_never_zero() {
 fn a_count_no_run_kept_is_unknown() {
     let mut doc = story();
     if let Part::Read(a) = &mut doc.activity {
+        let a: &mut Activity = a;
         for b in a
             .days
             .iter_mut()

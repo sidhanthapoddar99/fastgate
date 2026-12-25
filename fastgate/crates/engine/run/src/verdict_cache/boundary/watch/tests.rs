@@ -71,12 +71,10 @@ fn an_ordinary_route_must_stay_open_from_its_own_watch_entry() {
 /// What a plan holds, which only a host that can watch plans at all.
 #[cfg(all(test, target_os = "linux"))]
 mod plans {
-    use super::{Outputs, Reach, Watch, outputs, planned, top};
-    use fastgate_workspace::config::FastIgnore;
+    use super::{Reach, Watch, outputs, planned, top};
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
-    use fastgate_workspace::select::Pattern;
+    use fastgate_workspace::config::test_project;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
 
     /// A name of the shared list of caches, a tool's root and a path `.fastignore` takes out are
     /// outputs, so no watch plans them. Every other ignored entry is planned.
@@ -99,47 +97,28 @@ mod plans {
         assert_eq!(entries, kept);
     }
 
-    /// The folder a step says it makes is planned however its glob is written, and so is a file
-    /// that it makes beside files Git lists. A folder that the target's own tool writes is not,
-    /// although it is named by a glob too.
-    #[test]
-    fn what_a_step_makes_is_planned_and_what_a_tool_writes_is_not() {
-        let (_dir, root) = top();
-        let glob = |glob: &str| Pattern::in_file(glob.to_owned(), &root);
-        let step = ["web/dist", "lib/*/dist/**", "gen/*", "app/made.txt"].map(glob);
-        let made = [&step[..], &[glob("**/artifacts")]].concat();
-        let exclude = FastIgnore::default();
-        let outputs = Outputs::new(&root, Path::new(""), &[], &exclude, &made).unwrap();
-        let makes = fastgate_cache::declared::maker(&root, &step).unwrap();
-        let kept = [
-            "web/dist",
-            "lib/one/dist",
-            "gen/x.txt",
-            "app/made.txt",
-            "other",
-        ];
-        let left_out = ["web/artifacts", "coverage"];
-        let entries = [&kept[..], &left_out[..]].concat();
-        let entries: Vec<PathBuf> = entries.iter().map(PathBuf::from).collect();
-        let of = (&Arc::new(outputs), Arc::new(makes) as _);
-        let planned = match Watch::plan(&root, &entries, of, &Reach::checkout()) {
-            Watch::Planned(plan) => plan.entries,
-            _ => Vec::new(),
-        };
-        assert_eq!(planned, kept.map(|entry| root.join(entry)));
-    }
-
-    /// A target watches only the ignored entries under its own lane and the lanes it uses, never
+    /// A check watches only the ignored entries under its own boundary and the ones that it uses, never
     /// another boundary's, and nothing outside the project in a subfolder of the checkout.
     #[test]
-    fn a_target_watches_only_ignored_entries_in_its_reach() {
+    fn a_check_watches_only_ignored_entries_in_its_reach() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("fastgate.toml");
-        let text = "[boundary.shared]\npaths=['lib/**']\n[boundary.a]\npaths=['a/**','top.log']\nuses=['shared']\n\
-                    [boundary.b]\npaths=['b/**']\n[target.ta]\nboundary='a'\nrunner='go'\n\
-                    [target.tb]\nboundary='b'\nrunner='go'\n";
-        fastgate_workspace::config::migrate::write_test_project(&file, text).unwrap();
-        let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
+        let boundary = |name: &str, paths: &str, uses: &str| {
+            let text =
+                format!("language: go\npaths: [{paths}]\nuses: [{uses}]\ntest: {{ t: {{}} }}\n");
+            (format!("boundaries/{name}.yaml"), text)
+        };
+        let config = [
+            (
+                "boundaries/shared.yaml".to_owned(),
+                "paths: ['lib/**']\n".to_owned(),
+            ),
+            boundary("a", "'a/**', top.log", "shared"),
+            boundary("b", "'b/**'", ""),
+        ];
+        let config = config.each_ref().map(|(at, text)| (&**at, &**text));
+        test_project::write(dir.path(), &config);
+        let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
+        let loaded = load(&options).unwrap();
         let uncovered: Vec<PathBuf> = [
             "proj/a/dist",
             "proj/a/run.log",
@@ -156,8 +135,12 @@ mod plans {
         let plan = |target: &str| {
             let reach = Reach::of(&loaded, "proj/", target);
             let none = outputs(Path::new("/top"), &[], &[]);
-            let none = (&none, Arc::new(|_: &Path| false) as _);
-            match Watch::plan(Path::new("/top"), &uncovered, none, &reach) {
+            match Watch::plan(
+                Path::new("/top"),
+                &uncovered,
+                (&none, std::sync::Arc::new(|_| false)),
+                &reach,
+            ) {
                 Watch::Planned(plan) => plan.entries,
                 _ => Vec::new(),
             }
@@ -169,7 +152,7 @@ mod plans {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            plan("ta"),
+            plan("a.t"),
             under(&[
                 "proj/a/dist",
                 "proj/a/run.log",
@@ -177,7 +160,7 @@ mod plans {
                 "proj/top.log"
             ])
         );
-        assert_eq!(plan("tb"), under(&["proj/b/dist", "proj/b/run.log"]));
+        assert_eq!(plan("b.t"), under(&["proj/b/dist", "proj/b/run.log"]));
     }
 }
 

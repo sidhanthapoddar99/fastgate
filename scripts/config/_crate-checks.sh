@@ -1,5 +1,6 @@
 # The Rust workspace's crate rules, sourced by config/check.sh: every dependency edge between workspace
-# packages is listed in the allowed-edges file, a crate depends only on crates listed above it there,
+# packages is listed in the allowed-edges file and every edge listed there is one a crate has, a crate
+# depends only on crates listed above it there,
 # nothing depends on a placeholder crate, and no crate re-exports another workspace crate's items,
 # because a re-export lets a third crate use an edge the file does not list. Each function reports
 # through check.sh's fail and could_not_run, and reports could-not-run whenever a tool it reads through
@@ -67,6 +68,22 @@ crate_edges_layering() {
   done
 }
 
+# crate_edges_unused — every edge the file allows is one a package has, because an edge nobody uses lets
+# a later dependency in without a look at the layering. Reads the caller's `allowed`, `line_of`,
+# `member` and `used`.
+crate_edges_unused() {
+  local key dep
+  local -a deps
+  for key in "${!allowed[@]}"; do
+    [[ -v member[$key] ]] || continue
+    read -r -a deps <<< "${allowed[$key]}"
+    for dep in "${deps[@]}"; do
+      [[ $dep == '*' || -v used["$key $dep"] ]] \
+        || fail "$CRATE_EDGES_FILE:${line_of[$key]}: $key lists $dep, but its Cargo.toml does not depend on it — remove it from the line"
+    done
+  done
+}
+
 # crate_is_placeholder <dir> — 0 when the package's src/ holds only lib.rs and that file holds nothing
 # but comments, inner attributes and blank lines: a crate kept for a later stage that has no code yet.
 # 1 when it holds code; 2 when its files could not be read.
@@ -80,13 +97,13 @@ crate_is_placeholder() {
 }
 
 # check_crate_edges <metadata json> — every edge between workspace packages, of every kind and on every
-# platform, is in the allowed-edges file, the file lists each package below every package it may
-# depend on, every workspace package has a line there, and no package depends on a placeholder crate,
-# because a placeholder holds no code to use. A path dependency is matched to the member by its folder,
+# platform, is in the allowed-edges file, the file lists no edge that no package has and each package
+# below every package it may depend on, every workspace package has a line there, and no package
+# depends on a placeholder crate, because a placeholder holds no code to use. A path dependency is matched to the member by its folder,
 # so a registry crate with a member's name is not taken for the member.
 check_crate_edges() {
   local metadata=$1 pkg dir dep kind target what members edges status last_key=''
-  local -A allowed=() line_of=() member=() placeholder=()
+  local -A allowed=() line_of=() member=() placeholder=() used=()
   [[ -f $CRATE_EDGES_FILE ]] || { fail "$CRATE_EDGES_FILE is missing — it lists the dependency edges each workspace package may have"; return; }
   members=$(jq -r '.packages[] | [.name, (.manifest_path | sub("/Cargo.toml$"; ""))] | @tsv' <<< "$metadata") \
     || { could_not_run "could not read the workspace packages from cargo metadata with jq — the crate dependency check did not run"; return; }
@@ -114,6 +131,7 @@ check_crate_edges() {
   done
   while IFS=$'\t' read -r pkg dep kind target; do
     [[ -n $pkg && $dep != "$pkg" ]] || continue
+    used["$pkg $dep"]=1
     what=$kind; [[ -n $target ]] && what+=", $target"
     if [[ -v placeholder[$dep] ]]; then
       fail "$pkg depends on $dep ($what), a placeholder crate whose src/ holds only a lib.rs with no code — remove the dependency until $dep holds code"
@@ -121,6 +139,7 @@ check_crate_edges() {
     [[ " ${allowed[$pkg]-} " == *" * "* || " ${allowed[$pkg]-} " == *" $dep "* ]] && continue
     fail "$pkg depends on $dep ($what), an edge $CRATE_EDGES_FILE does not allow — remove the dependency, or add it to $pkg's line if the layering allows it"
   done <<< "$edges"
+  crate_edges_unused
 }
 
 # The re-export scanner, an awk program run over a crate's source files with `names` set to the

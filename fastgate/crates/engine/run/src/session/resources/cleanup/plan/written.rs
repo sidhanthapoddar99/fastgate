@@ -19,13 +19,12 @@ pub(super) enum Written {
 }
 
 impl Written {
-    pub(super) fn of(spec: &ResourceDef, kept: bool) -> Option<Self> {
-        spec.service.as_ref()?;
+    pub(super) fn of(spec: &ResourceDef, kept: bool) -> Self {
         // A service that lives for one run ends itself and its only copy together.
-        Some(match kept || spec.release.is_none() {
+        match kept || spec.release.is_none() {
             true => Self::Values,
             false => Self::Copies,
-        })
+        }
     }
 
     /// The variables for each time that the commands run.

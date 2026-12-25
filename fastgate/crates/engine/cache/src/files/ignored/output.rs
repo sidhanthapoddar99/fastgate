@@ -51,7 +51,7 @@ impl Output {
         index: &Path,
         opens: Option<&Opens>,
         guard_programs: bool,
-    ) -> Result<(Read, Cover), Stop> {
+    ) -> Result<Read, Stop> {
         let _timer = fastgate_base::trace::span("cache_ignored_stamps");
         let names = opens.map(|opens| self.names(look, opens));
         let small = self.loose.len() <= READ_LOOSE;
@@ -101,7 +101,7 @@ impl Output {
         let names = names.into_iter().flatten();
         read.files.extend(names.map(|path| (path, named())));
         keep(index, look, &known, found, &self.cover);
-        Ok((read, self.cover))
+        Ok(read)
     }
 }
 

@@ -1,4 +1,0 @@
-paths = ["**"]
-
-[target.python]
-runner = "pytest"

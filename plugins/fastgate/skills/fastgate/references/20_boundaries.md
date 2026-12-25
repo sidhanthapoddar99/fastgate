@@ -92,7 +92,7 @@ typecheck:
 | `false` | all three | this check is off for the boundary |
 | `except` | all three | files that are not checked. An edit to one still runs the tests. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
 | `flags` | all three | more words for the tool. Only options, no paths, and not those that fastgate sets: edits, report, exit code, threads. See below what each tool takes |
-| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform` and `features`. It takes nothing from the first one |
+| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform` and `features`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
 | `platform`, `features`, `all-targets`, `no-deps` | `lint`, `typecheck` | Rust only |
 | `project` | `typecheck` | the project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Normal: the `tsconfig.json` at the root of the code or above it |
 | `recipes` | `typecheck` | its own recipes. The ones at the top are for tests only. When it reads a file that a recipe makes and does not name the recipe, it gives no pass and says which one is missing |
@@ -232,6 +232,8 @@ A run over a change, such as `fastgate run --changed main`, takes these:
 4. Within a group of Rust or Go tests, only the packages that the change reaches.
 5. For a file of the config: the checks that use the boundary, the recipe or the service in it. For any other file in `.fastgate/`, every check. Those whose settings are still the same answer from their pass.
 
+`fastgate gate` also takes every check that was not green when it last ran in this checkout, also after you commit. It asks only for what was red: a group of Rust tests for those packages, and a linter over changed files for those files. A green run over at least as much ends this. A check with `when: asked` stays out. `fastgate run --changed` never takes more for an older failure.
+
 `fastgate plan --explain <path>` says what one path runs, and `fastgate why api.unit --changed main` says why. A file that no check counts runs nothing.
 
 ## Languages
@@ -309,7 +311,7 @@ A JavaScript boundary takes these too. `javascript.yaml` holds only what differs
 | Key in `c.yaml` | Meaning |
 |---|---|
 | `preset` | a configure preset of `CMakePresets.json` |
-| `configure` | `flags`: more words for the configure call, such as `-DBUILD_TESTING=ON`, without `-B` and `-S`. `reads`, `looks`: what a program opens while CMake is configured |
+| `configure` | `flags`: more words for the configure call, such as `-DBUILD_TESTING=ON`, without `-B` and `-S`. `reads`, `looks`: what a program opens while CMake is configured. Name all that it opens or nothing: with none, an edit to any file configures again, and with some, only an edit to one of those does |
 | `build-type` | `Debug`, `Release` |
 | `share-compiles` | worktrees share compiled files. Normal `true`. `false` when a test opens files through `__FILE__` in a header |
 

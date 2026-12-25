@@ -1,5 +1,5 @@
 use fastgate_base::RunId;
-use fastgate_schedule::model::{LockMode, Ticket};
+use fastgate_schedule::model::Ticket;
 use fastgate_schedule::schedule::{Live, Reason, machine_charge};
 
 /// Live grants using the named resource. The plan can also offer room to
@@ -31,17 +31,9 @@ pub(super) fn holding(t: &Ticket, reason: &Reason, leases: &[Live]) -> Vec<RunId
                                 .as_ref()
                                 .is_some_and(|slice| slice.starts_with(dir)))
                 }
-                Reason::Lock { name } => {
-                    let asked = t.ask.locks.get(name);
-                    peer.ask.locks.get(name).is_some_and(|held| {
-                        asked == Some(&LockMode::Exclusive) || *held == LockMode::Exclusive
-                    })
+                Reason::Slot { name, .. } => {
+                    peer.ask.slots.get(name).is_some_and(|slot| slot.count > 0)
                 }
-                Reason::Slot { name, .. } => peer
-                    .ask
-                    .slots
-                    .get(name)
-                    .is_some_and(|slot| slot.taken(live.lease.grant.threads) > 0),
                 Reason::RunsAlone => !peer.ask.claims_only(),
                 Reason::BehindAlone { run } | Reason::Builds { run } => peer.run == *run,
                 _ => false,

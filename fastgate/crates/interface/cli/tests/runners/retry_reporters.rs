@@ -87,30 +87,21 @@ fn a_clean_pass_proves_zero_retries(fixture: &Sample) {
 }
 
 fn run_reporter(fixture: &Sample) -> (Value, std::process::Output) {
-    fixture.json_with_closed_inheritance(&["run", "t"], &[LIGHT_JOBS])
+    fixture.json_with_closed_inheritance(&["run", "js.retries"], &[LIGHT_JOBS])
 }
 
 fn report_rows(doc: &Value) -> Vec<Value> {
     let dir = Path::new(doc["run_dir"].as_str().unwrap());
-    serde_json::from_slice(&fs::read(dir.join("t").join("report.json")).unwrap()).unwrap()
+    serde_json::from_slice(&fs::read(dir.join("js.retries").join("report.json")).unwrap()).unwrap()
 }
 
 fn configure(fixture: &Sample, args: &[&str]) {
-    write(
-        fixture,
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            r#"[boundary.lane-t]
-paths = ["*.py", "*.js", "*.mjs", "package.json", "package-lock.json", "tests/**"]
-[target.t]
-runner = "command"
-junit = true
-command = {}
-boundary = 'lane-t'
-"#,
-            serde_json::to_string(args).unwrap()
-        )),
+    let run = serde_json::to_string(args).unwrap();
+    let js = format!(
+        "paths: ['*.py', '*.js', '*.mjs', package.json, package-lock.json, 'tests/**']\n\
+         custom:\n  retries: {{ type: test, report: junit, run: {run} }}\n"
     );
+    fixture.config(&[("boundaries/js.yaml", &js)]);
 }
 
 fn write(fixture: &Sample, relative: &str, content: &str) {

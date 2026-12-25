@@ -1,7 +1,7 @@
 //! A portable verdict uses one immutable selector per input state.
 
 use super::steady_names::steady_name;
-use super::{PassCounts, Results, checkout_id, feed, ignored, recipe};
+use super::{PassCounts, Results, checkout_id, feed, recipe};
 use crate::Unkeyable;
 use crate::declared::Whole;
 use crate::graph::Role;
@@ -241,17 +241,6 @@ impl Results {
         scope: VerdictScope<'a>,
         shared: SharedParts<'_>,
     ) -> KeyedInputs<'a> {
-        self.keyed_inputs_with_global(scope, shared, None)
-    }
-
-    /// The caller may key a machine file by its common settings when it keys
-    /// the remaining settings per consumer. Still watch the complete file.
-    pub fn keyed_inputs_with_global<'a>(
-        &'a self,
-        scope: VerdictScope<'a>,
-        shared: SharedParts<'_>,
-        global: Option<&(PathBuf, [u8; 32])>,
-    ) -> KeyedInputs<'a> {
         let SharedParts {
             environment,
             configs,
@@ -264,7 +253,7 @@ impl Results {
         let mut parts: BTreeMap<String, String> = BTreeMap::new();
         parts.insert("repository scope".into(), repository_part(keys, scope));
         parts.insert("environment".into(), environment_part);
-        parts.extend(input_parts(keys, root, inputs, configs, global));
+        parts.extend(input_parts(keys, root, inputs, configs));
         // A target that declares its inputs has none of these parts, so its pass never answers for
         // one that sees the whole checkout.
         for (name, digest) in whole.iter().flat_map(|whole| whole.parts()) {
@@ -372,7 +361,6 @@ fn input_parts(
     root: &Path,
     inputs: &[InputStamp],
     configs: &[PathBuf],
-    global: Option<&(PathBuf, [u8; 32])>,
 ) -> Vec<(String, String)> {
     // Each config's path as an input names it, worked out once for every input. A project can have
     // a hundred of them, and each target counts them all.
@@ -387,10 +375,7 @@ fn input_parts(
         let hash = stamps.entry(part).or_default();
         feed(hash, b"path", path.as_os_str().as_encoded_bytes());
         feed(hash, b"kind", kind.name().as_bytes());
-        let digest = global
-            .filter(|(file, _)| file == path)
-            .map_or_else(|| input.digest(), |(_, digest)| digest);
-        feed(hash, b"digest", digest);
+        feed(hash, b"digest", input.digest());
     }
     stamps
         .into_iter()
@@ -408,7 +393,7 @@ fn fact_parts(
     let mut tools = Sha256::new();
     let mut any = false;
     for (name, value) in facts {
-        if name.starts_with("resource ") || name == ignored::STEPS {
+        if name.starts_with("resource ") {
             parts.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
         } else {
             any = true;

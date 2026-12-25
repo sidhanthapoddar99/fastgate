@@ -78,7 +78,6 @@ impl Ready {
         folder: &Claimed,
         cwd: &Path,
         cap: Duration,
-        copy: Option<&fastgate_run::database::Copy>,
     ) -> Done {
         let own = launcher.native_case_folder(folder, "pytest")?;
         let ended = launcher
@@ -88,7 +87,7 @@ impl Ready {
                 argv: &self.argv,
                 extra_env: &self.env,
                 own_values: false,
-                copy,
+                copy: None,
                 cap,
                 bytes: MAX_OUTPUT,
                 low: false,

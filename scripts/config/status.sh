@@ -39,7 +39,7 @@ done
 step "docker"
 case "$(docker_state)" in
   ok)         ok "engine running — compose $(docker compose version --short 2>/dev/null || echo '?')" ;;
-  missing)    warn "docker not installed (needed for the test PostgreSQL that fastgate starts)" ;;
+  missing)    warn "docker not installed (needed for the tests that start a container)" ;;
   stopped)    warn "docker installed but the engine is not running — start it (systemctl start docker · Docker Desktop)" ;;
   no-compose) warn "docker compose plugin missing (docker-compose-plugin ≥ 2.24)" ;;
 esac

@@ -105,19 +105,18 @@ impl Sample {
     pub(crate) fn target(target: &TargetCost) -> Self {
         let waited = waited(target);
         let own = own_time(target);
-        // Other cases of the target can have run while one waited for the broker.
-        let broker = waited.and(target.waits.broker);
         let work = phase(target, |p| {
             Some(p.build.unwrap_or_default() + p.test.unwrap_or_default())
         });
-        let without = |time: Duration| Some(time.saturating_sub(broker?));
+        // A target that does not say what it waited can have waited the whole time.
+        let surely = |time: Duration| waited.map(|_| time);
         Self {
             time: Some(own),
-            surely: without(own),
+            surely: surely(own),
             waited,
             core: core_time(target),
             work,
-            surely_work: work.and_then(without),
+            surely_work: work.and_then(surely),
             cases: judged(target.cases.as_ref()),
         }
     }

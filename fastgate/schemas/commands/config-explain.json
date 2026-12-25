@@ -1,95 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate config explain --json",
-  "description": "What one config key does and what is in force for it, or which file and table won a setting for one target of a config in the old form.",
-  "$defs": {
-    "place": {
-      "type": "object",
-      "properties": {
-        "value": {},
-        "file": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "line": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "column": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "table": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "value",
-        "file",
-        "line",
-        "column",
-        "table"
-      ],
-      "additionalProperties": false
-    },
-    "loser": {
-      "type": "object",
-      "properties": {
-        "value": {},
-        "file": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "line": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "column": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "table": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source": {
-          "type": "string"
-        },
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "value",
-        "file",
-        "line",
-        "column",
-        "table",
-        "reason"
-      ],
-      "additionalProperties": false
-    }
-  },
+  "description": "What one config key does and what is in force for it.",
   "allOf": [
     {
       "$ref": "envelope.json"
@@ -207,46 +119,6 @@
             "string",
             "null"
           ]
-        },
-        "target": {
-          "type": "string"
-        },
-        "applies": {
-          "type": "boolean"
-        },
-        "not_applicable_reason": {
-          "type": "string"
-        },
-        "winner": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/place"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "losers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/loser"
-          }
-        },
-        "reason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "built_in": {
-          "description": "The built-in default value, or null when there is none."
-        },
-        "in_pass_key": {
-          "type": "boolean"
-        },
-        "in_group_key": {
-          "type": "boolean"
         }
       },
       "if": {
@@ -260,35 +132,17 @@
         ]
       },
       "then": {
-        "oneOf": [
-          {
-            "required": [
-              "key",
-              "files",
-              "description",
-              "kind",
-              "allowed",
-              "default",
-              "pattern",
-              "keys",
-              "env",
-              "flag"
-            ]
-          },
-          {
-            "required": [
-              "key",
-              "target",
-              "applies",
-              "value",
-              "winner",
-              "losers",
-              "reason",
-              "built_in",
-              "in_pass_key",
-              "in_group_key"
-            ]
-          }
+        "required": [
+          "key",
+          "files",
+          "description",
+          "kind",
+          "allowed",
+          "default",
+          "pattern",
+          "keys",
+          "env",
+          "flag"
         ]
       }
     }

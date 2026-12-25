@@ -2,8 +2,8 @@
 //! for the builds of others, or for the memory they hold, and runs nothing itself: that time
 //! belongs to the others, which have limits of their own. While anything of the target runs, the
 //! clock goes on, so a build or a case that hangs still meets the deadline. So does whatever
-//! fastgate itself does for the target, such as a copy of its database with the project's hooks,
-//! or the proof that a command's processes are gone. A command that waits until the machine has
+//! fastgate itself does for the target, such as a fresh copy of a service for one of its cases, or
+//! the proof that a command's processes are gone. A command that waits until the machine has
 //! room to start it waits for others too.
 //!
 //! Each thread that works for a target beside its other threads says so with [`running`]. A thread

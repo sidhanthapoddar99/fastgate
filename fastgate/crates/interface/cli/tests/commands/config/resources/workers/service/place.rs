@@ -71,12 +71,6 @@ pub(super) fn log(state: &Path) -> String {
     log.lines().collect::<Vec<_>>().join(", ")
 }
 
-/// How many services fastgate still keeps.
-pub(super) fn kept(p: &Project, env: &[(&str, &str)]) -> usize {
-    let (left, _) = p.json(&["resources", "status", "--json"], env);
-    left["resources"].as_array().unwrap().len()
-}
-
 #[test]
 fn a_service_with_a_place_of_its_own_choice_ends_before_its_next_version_starts() {
     places(|p, state, env| {

@@ -43,30 +43,13 @@ pub struct Failure {
     pub duration: Option<Duration>,
 }
 
-/// The failed cases of the runs a reader already read, by run. A run, its targets and its cases
-/// are written in one transaction and never changed after, so a later read asks only for the runs
-/// it has not seen, through the case tables' run index, instead of scanning every case row.
-/// Pruning only removes a target's rows, so a kept failure of a target its run no longer has is
-/// dropped.
-#[derive(Debug, Default)]
-pub struct KnownFailures(BTreeMap<String, Vec<Failure>>);
-
-/// The newest `limit` runs of every project, newest first. It reads the failed cases only of runs
-/// `known` does not hold, and leaves in `known` the failures of the runs read now.
-pub fn recent_runs_known(
-    reader: &Reader,
-    limit: usize,
-    known: &mut KnownFailures,
-) -> fastgate_diag::Result<Vec<RecentRun>> {
-    reader.in_one_snapshot(|reader| recent_runs_now(reader, limit, known))
+/// The newest `limit` runs of every project, newest first, in one snapshot of the store.
+pub fn recent_runs(reader: &Reader, limit: usize) -> fastgate_diag::Result<Vec<RecentRun>> {
+    reader.in_one_snapshot(|reader| recent_runs_now(reader, limit))
 }
 
-fn recent_runs_now(
-    reader: &Reader,
-    limit: usize,
-    known: &mut KnownFailures,
-) -> fastgate_diag::Result<Vec<RecentRun>> {
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX).to_string();
+fn recent_runs_now(reader: &Reader, limit: usize) -> fastgate_diag::Result<Vec<RecentRun>> {
+    let limit = sql_limit(limit);
     let mut runs = runs(reader, &limit)?;
     let at: BTreeMap<String, usize> = runs
         .iter()
@@ -78,48 +61,46 @@ fn recent_runs_now(
             runs[i].targets.push(target);
         }
     }
-    attach_failures(reader, &mut runs, known)?;
+    attach_failures(reader, &mut runs)?;
     Ok(runs)
 }
 
-/// Gives each run its failed cases: kept ones for runs `known` holds, read ones for the rest.
-/// `known` is left holding the runs given.
-fn attach_failures(
-    reader: &Reader,
-    runs: &mut [RecentRun],
-    known: &mut KnownFailures,
-) -> fastgate_diag::Result<()> {
-    let unseen: Vec<&str> = runs
-        .iter()
-        .map(|r| r.id.as_str())
-        .filter(|id| !known.0.contains_key(*id))
-        .collect();
-    let mut fresh: BTreeMap<String, Vec<Failure>> = unseen
-        .iter()
-        .map(|id| ((*id).to_owned(), Vec::new()))
-        .collect();
+fn sql_limit(limit: usize) -> String {
+    i64::try_from(limit).unwrap_or(i64::MAX).to_string()
+}
+
+/// Gives each run the failed cases of the targets it still has: pruning removes a target's rows
+/// and can leave its failures behind for a while.
+fn attach_failures(reader: &Reader, runs: &mut [RecentRun]) -> fastgate_diag::Result<()> {
     // In chunks, so a store with very many runs stays inside SQLite's parameter limit; each
     // run's rows come from one chunk, in order.
-    for chunk in unseen.chunks(500) {
-        for (run, failure) in failures(reader, chunk)? {
-            fresh.entry(run).or_default().push(failure);
+    for chunk in runs.chunks_mut(500) {
+        let ids: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
+        let mut found: BTreeMap<String, Vec<Failure>> = BTreeMap::new();
+        for (run, failure) in failures(reader, &ids)? {
+            found.entry(run).or_default().push(failure);
+        }
+        for run in chunk {
+            run.failures = found.remove(&run.id).unwrap_or_default();
+            let targets = &run.targets;
+            run.failures
+                .retain(|f| targets.iter().any(|t| t.target == f.target));
         }
     }
-    let mut kept = BTreeMap::new();
-    for run in runs.iter_mut() {
-        let all = fresh
-            .remove(&run.id)
-            .or_else(|| known.0.remove(&run.id))
-            .unwrap_or_default();
-        run.failures = all
-            .iter()
-            .filter(|f| run.targets.iter().any(|t| t.target == f.target))
-            .cloned()
-            .collect();
-        kept.insert(run.id.clone(), all);
-    }
-    known.0 = kept;
     Ok(())
+}
+
+/// The worktree and the project of each of the newest `limit` runs, newest first.
+pub fn recent_worktrees(
+    reader: &Reader,
+    limit: usize,
+) -> fastgate_diag::Result<Vec<(String, String)>> {
+    query(
+        reader,
+        "SELECT worktree, project FROM run ORDER BY started_ms DESC, id DESC LIMIT ?1",
+        &[sql_limit(limit)],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
 }
 
 /// The newest `limit` runs, newest first, with no targets yet.
@@ -220,7 +201,7 @@ mod tests {
     use crate::{Store, store::MIGRATIONS};
 
     #[test]
-    fn kept_failures_match_a_fresh_read_and_a_pruned_targets_failure_is_dropped() {
+    fn a_pruned_targets_failure_is_dropped_and_each_run_names_its_worktree() {
         let dir = tempfile::tempdir().expect("temp");
         let path = dir.path().join("store.sqlite");
         let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
@@ -235,28 +216,25 @@ mod tests {
         };
         let cases = [failed("t", "bad-t"), failed("u", "bad-u")];
         record(&mut store, &run("r0", 0), &[target(1), u], &cases, 1).expect("r0");
-        let mut known = KnownFailures::default();
         let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-        let first = recent_runs_known(&reader, 10, &mut known).expect("first");
+        let first = recent_runs(&reader, 10).expect("first");
         assert_eq!(first[0].failures.len(), 2);
         // Keeping one run of `t` prunes r0's `t` rows; r0 stays for its `u`.
-        record(
-            &mut store,
-            &run("r1", 1),
-            &[target(1)],
-            &[case("good", 5)],
-            1,
-        )
-        .expect("r1");
+        let mut r1 = run("r1", 1);
+        r1.worktree = "/other".into();
+        record(&mut store, &r1, &[target(1)], &[case("good", 5)], 1).expect("r1");
         let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-        let again = recent_runs_known(&reader, 10, &mut known).expect("again");
-        let fresh = recent_runs_known(&reader, 10, &mut KnownFailures::default()).expect("fresh");
-        assert_eq!(again, fresh, "the kept failures match a fresh read");
+        let again = recent_runs(&reader, 10).expect("again");
         let r0 = again
             .iter()
             .find(|r| r.id == "r0")
             .expect("r0 keeps target u");
         let targets: Vec<&str> = r0.failures.iter().map(|f| f.target.as_str()).collect();
         assert_eq!(targets, ["u"]);
+        let named = |r: &RecentRun| (r.worktree.clone(), r.project.clone());
+        let worktrees = recent_worktrees(&reader, 10).expect("worktrees");
+        assert_eq!(worktrees, again.iter().map(named).collect::<Vec<_>>());
+        let newest = recent_worktrees(&reader, 1).expect("the newest");
+        assert_eq!(newest, [("/other".to_owned(), r1.project)]);
     }
 }

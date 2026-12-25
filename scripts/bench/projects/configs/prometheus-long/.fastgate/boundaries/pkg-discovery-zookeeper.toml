@@ -1,9 +1,0 @@
-paths = [
-    "discovery/zookeeper/*",
-    "discovery/zookeeper/testdata/**",
-]
-uses = ["pkg-discovery", "pkg-util-strutil", "pkg-util-treecache"]
-
-[target.go-discovery-zookeeper]
-runner = "go"
-packages = ["./discovery/zookeeper"]

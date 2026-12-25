@@ -7,20 +7,21 @@
 mod doctests;
 mod local;
 
+use crate::builds::notes::Builds;
+use crate::cargo_files::config_base;
 use crate::metadata::{
     Query,
     graph::{Metadata, Package},
 };
 use fastgate_base::executable::{candidates, relative_entry};
 use fastgate_base::ignored::CARGO_TAG;
-use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, ToolQuery};
-use fastgate_workspace::config::{Run, RunKind};
+use fastgate_base::toolchain_files;
+use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, TestsFrom, ToolQuery};
+use fastgate_run::placement::Placement;
+use fastgate_workspace::config::{Run, RunKind, RustBuild};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-
-/// The files that name a folder's toolchain, first the one that wins.
-pub(crate) const TOOLCHAIN_FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
 
 /// The keys of a config's `build` table, also read from the environment, that name a program Cargo
 /// runs around the compiler or for doctests.
@@ -33,6 +34,18 @@ pub fn inputs(
     run: &Run,
     env: &BTreeMap<String, String>,
     ask: &Ask<'_>,
+) -> Result<PassInputs, String> {
+    inputs_with(root, run, env, ask, (&Builds::none(), None))
+}
+
+/// [`inputs`] with access to the run's build-folder notes and settled build placement, so a target
+/// whose build folder decides between its group's build and its own knows which build it makes.
+pub(crate) fn inputs_with(
+    root: &Path,
+    run: &Run,
+    env: &BTreeMap<String, String>,
+    ask: &Ask<'_>,
+    (builds, placement): (&Builds<'_>, Option<&Placement>),
 ) -> Result<PassInputs, String> {
     let RunKind::Rust(test) = &run.kind else {
         return Err("the target is not a Rust target".into());
@@ -63,15 +76,13 @@ pub fn inputs(
     let text = text?;
     let unread = "Cargo metadata could not be read";
     let metadata: Metadata = serde_json::from_str(&text).map_err(|_| unread)?;
-    // The runner asks the same of the same answer of Cargo, which only a guest's build needs.
-    let tests_from = match test.build.group.as_deref().filter(|group| group.guest) {
-        Some(group) => {
-            let metadata = serde_json::from_str(&text).map_err(|_| unread)?;
-            let own = (&test.build.packages[..], &test.build.targets);
-            crate::runner::tests_from(group, own, &metadata)
-        }
-        None => None,
-    };
+    let rustc = rustc?;
+    let tests_from = decide_tests_from(
+        (root, run, &test.build),
+        (&text, &rustc),
+        env,
+        (builds, placement),
+    )?;
     let mut found = Found::default();
     let workspace = canonical(&metadata.workspace_root)?;
     let members = local::members(&metadata)?;
@@ -91,16 +102,16 @@ pub fn inputs(
         .files
         .extend(metadata.packages.iter().map(|p| p.manifest_path.clone()));
     let group = match &test.build.group {
-        Some(group) => Some(group_inputs(
+        Some(group) if group.is_shared() => Some(group_inputs(
             &metadata, &members, &manifest, group, &mut found,
         )?),
-        None => None,
+        _ => None,
     };
     let runtime = settings(&cwd, env, &mut found)?;
     if test.runs_doctests() {
         doctested(ask, (root, &cwd, &manifest), &metadata, &mut found);
     }
-    let mut facts = vec![Fact::plain("cargo", cargo?), Fact::plain("rustc", rustc?)];
+    let mut facts = vec![Fact::plain("cargo", cargo?), Fact::plain("rustc", rustc)];
     if !runtime.is_empty() {
         // The config files already key the values. Record which defaults actually
         // apply without binding relative paths to this checkout's absolute root.
@@ -142,6 +153,47 @@ pub fn inputs(
         ignored: Ignored::OwnPackages,
         ..PassInputs::default()
     })
+}
+
+/// Which build gives `run` its tests when its group allows either its own build or the group's.
+/// For an `only_held` group, asks the build folder once whether it holds the group's build.
+fn decide_tests_from(
+    (root, run, build): (&Path, &Run, &RustBuild),
+    (text, rustc): (&str, &str),
+    env: &BTreeMap<String, String>,
+    (builds, placement): (&Builds<'_>, Option<&Placement>),
+) -> Result<Option<TestsFrom>, String> {
+    let Some(group) = build.group.as_deref().filter(|group| group.either()) else {
+        return Ok(None);
+    };
+    let unread = "Cargo metadata could not be read";
+    let runner_meta = serde_json::from_str(text).map_err(|_| unread)?;
+    let from = if group.guest {
+        let own = (&build.packages[..], &build.targets);
+        crate::runner::tests_from(group, own, &runner_meta)
+    } else {
+        None
+    };
+    if group.guest && from != Some(TestsFrom::HeldBuild) {
+        return Ok(from);
+    }
+    if !group.only_held || !builds.has_home() {
+        return Ok(from);
+    }
+    let held = crate::runner::group_is_held(
+        builds,
+        root,
+        run,
+        (build, group),
+        (&runner_meta, rustc),
+        env,
+        placement,
+    );
+    Ok(Some(match held {
+        Some(true) => TestsFrom::GroupBuild,
+        Some(false) => TestsFrom::OwnBuild,
+        None => TestsFrom::HeldBuild,
+    }))
 }
 
 /// Adds the files that the doctests of the packages in `found.folders` can read. `metadata` lists no
@@ -202,7 +254,7 @@ fn keyable_folders(root: &Path, folders: &BTreeSet<PathBuf>) -> bool {
 }
 
 /// Each package of `metadata` whose folder is in `folders`, with that folder.
-pub(crate) fn local_packages<'m>(
+fn local_packages<'m>(
     metadata: &'m Metadata,
     folders: &BTreeSet<PathBuf>,
 ) -> Vec<(&'m Package, PathBuf)> {
@@ -214,23 +266,6 @@ pub(crate) fn local_packages<'m>(
         Some((package, folder.to_owned()))
     };
     metadata.packages.iter().filter_map(folder).collect()
-}
-
-/// Why each package among `local` needs an entry of its own in the reads table, by its name: its
-/// build may read files that no tool names.
-pub(crate) fn promises(local: &[(&Package, PathBuf)]) -> BTreeMap<String, &'static str> {
-    let mut why = BTreeMap::new();
-    for (package, _) in local {
-        for kind in package.targets.iter().flat_map(|target| &target.kind) {
-            let reason = match kind.as_str() {
-                "custom-build" => "has a build script, which can read files that no tool names",
-                "proc-macro" => "is a proc macro, which can read files that no tool names",
-                _ => continue,
-            };
-            why.entry(package.name.clone()).or_insert(reason);
-        }
-    }
-    why
 }
 
 /// The files and folders found so far, and where each program that the settings name was found. A
@@ -365,23 +400,22 @@ fn settings(
                 config.display()
             ));
         }
-        // Cargo reads a path in a config from the folder that holds the config's own folder.
-        let base = config.parent().and_then(Path::parent).unwrap_or(cwd);
+        let base = config_base(config).unwrap_or(cwd);
         for words in programs(doc) {
             found.program(base, search, home, words)?;
         }
         Ok(())
     })?;
-    toolchain_files(cwd, found)?;
+    nearest_toolchain(cwd, found)?;
     Ok(runtime)
 }
 
 /// Records the toolchain files from `cwd` up to the first folder that has one, because rustup
 /// looks no further up.
-fn toolchain_files(cwd: &Path, found: &mut Found) -> Result<(), String> {
+fn nearest_toolchain(cwd: &Path, found: &mut Found) -> Result<(), String> {
     for folder in cwd.ancestors() {
         let mut names = false;
-        for name in TOOLCHAIN_FILES {
+        for name in toolchain_files::NAMES {
             names |= found.file(&folder.join(name), false)?;
         }
         if names {

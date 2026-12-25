@@ -1,6 +1,6 @@
 //! A pass whose run created ignored files that its config says the run writes.
 
-use super::{Pending, Run, snapshot::Snapshot};
+use super::{Choice, Pending, Run, snapshot::Snapshot};
 use crate::session::TargetReport;
 use fastgate_cache::declared::Created;
 use fastgate_cache::ordinary::{PassKeys, VerdictKey};
@@ -16,6 +16,18 @@ impl CreatedKeys {
         PassKeys {
             pass: &self.pass,
             failed: &self.failed,
+        }
+    }
+
+    /// What the target would have been looked up with over the files that its run left. `found` is
+    /// what it was looked up with.
+    pub(super) fn choice(&self, found: &Choice) -> Choice {
+        Choice {
+            key: self.pass.clone(),
+            grouped: None,
+            failed: self.failed.clone(),
+            sampled: None,
+            ..found.clone()
         }
     }
 }

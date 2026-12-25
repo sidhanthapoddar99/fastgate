@@ -202,6 +202,13 @@ impl<'a> Writing<'a> {
         Ok(())
     }
 
+    /// Writes a green that an older graph has shown to count. No attempt is open for it, so a process
+    /// that dies at any time leaves none.
+    pub(super) fn carried(&mut self, owner: Owner, green: &Outcome) -> Answer<()> {
+        self.names([owner.name].into_iter())?;
+        self.judged(owner, Seq(self.seq.0 + 1), green)
+    }
+
     /// Ends an attempt with no outcome. One that has ended already says nothing.
     fn close(&mut self, owner: Owner, started: Seq, how: u8, is_open: bool) {
         if is_open {

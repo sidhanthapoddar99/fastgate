@@ -1,5 +1,6 @@
 //! Prove which private temporary directories belong to the enclosing launch.
 
+use super::folder::QUEUE_PREFIX;
 use super::*;
 use fastgate_base::fs::flock::FileLock;
 use std::fs::TryLockError;

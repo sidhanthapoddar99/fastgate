@@ -202,7 +202,7 @@ mod tests {
         }
     }
 
-    /// `cargo build` in a step opens these of a build that is done.
+    /// `cargo build` opens these of a build that is done.
     #[test]
     fn a_library_for_rustc_and_a_note_count_by_the_same_sources() {
         let dir = checkout(&[

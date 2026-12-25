@@ -95,13 +95,20 @@ fn draft(s: &Sample, path: &str, what: &str, env: &[(&str, &str)]) -> (Value, Pa
     (doc, file)
 }
 
+/// A project whose one check `api.unit` runs these words.
+fn running(words: &str) -> Sample {
+    let api =
+        format!("paths: ['**']\ncustom:\n  unit: {{ type: test, run: {words}, reads: [] }}\n");
+    Sample::with_config(&[("boundaries/api.yaml", &api)])
+}
+
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).expect("the drafted report")
 }
 
 #[test]
 fn a_draft_holds_the_facts_writes_one_file_and_sends_nothing() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let (doc, file) = draft(&s, &path, WHAT, &[]);
     assert_eq!(
@@ -121,7 +128,7 @@ fn a_draft_holds_the_facts_writes_one_file_and_sends_nothing() {
         "## The run",
         "## Doctor",
         "## Config",
-        "target.t.command",
+        "api.unit.run",
     ] {
         assert!(text.contains(part), "the report holds {part}:\n{text}");
     }
@@ -137,7 +144,7 @@ fn a_draft_holds_the_facts_writes_one_file_and_sends_nothing() {
 
 #[test]
 fn a_draft_leaves_out_the_home_the_checkout_names_and_secrets() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let home = s.home.path().display().to_string();
     let checkout = s.dir.path().canonicalize().expect("checkout");
@@ -213,11 +220,7 @@ fn a_draft_leaves_out_the_home_the_checkout_names_and_secrets() {
 
 #[test]
 fn a_failed_run_s_codes_and_only_its_codes_look_for_open_issues() {
-    let s = Sample::new();
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded("[target.t]\nrunner = \"command\"\ncommand = [\"false\"]\n"),
-    );
+    let s = running("['false']");
     let path = fake_gh(&s, true);
     let out = s.run_env(&["run"], &[("PATH", &path)]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
@@ -252,7 +255,7 @@ fn a_failed_run_s_codes_and_only_its_codes_look_for_open_issues() {
 
 #[test]
 fn a_run_that_is_not_there_is_an_error_and_writes_nothing() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let out = s.run_env(
         &[
@@ -274,7 +277,7 @@ fn a_run_that_is_not_there_is_an_error_and_writes_nothing() {
 
 #[test]
 fn without_gh_a_draft_is_still_written_and_says_nothing_was_searched() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let (doc, file) = draft(&s, &without_gh(&s), WHAT, &[]);
     assert!(file.is_file());
     assert_eq!(doc["gh"], "missing");
@@ -289,7 +292,7 @@ fn issue_created(s: &Sample) -> bool {
 
 #[test]
 fn a_logged_in_gh_gets_exactly_the_drafted_file_and_its_title() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let (_, file) = draft(&s, &path, WHAT, &[]);
     let file_arg = file.display().to_string();
@@ -311,7 +314,7 @@ fn a_logged_in_gh_gets_exactly_the_drafted_file_and_its_title() {
 #[test]
 fn without_a_logged_in_gh_the_person_gets_a_link_and_nothing_is_sent() {
     for logged_out in [true, false] {
-        let s = Sample::new();
+        let s = Sample::of_the_examples();
         let path = if logged_out {
             fake_gh(&s, false)
         } else {
@@ -339,7 +342,7 @@ fn without_a_logged_in_gh_the_person_gets_a_link_and_nothing_is_sent() {
 
 #[test]
 fn with_no_terminal_and_no_yes_nothing_is_sent() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let (_, file) = draft(&s, &path, WHAT, &[]);
     let file_arg = file.display().to_string();
@@ -352,7 +355,7 @@ fn with_no_terminal_and_no_yes_nothing_is_sent() {
 
 #[test]
 fn a_body_over_github_s_limit_or_a_file_that_is_no_report_is_refused_before_gh() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let long = s.home.path().join("long.md");
     std::fs::write(&long, format!("# Too long\n\n{}\n", "é".repeat(65_536))).expect("long");
@@ -371,7 +374,7 @@ fn a_body_over_github_s_limit_or_a_file_that_is_no_report_is_refused_before_gh()
 
 #[test]
 fn a_gh_that_fails_to_create_the_issue_is_an_error() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let (_, file) = draft(&s, &path, WHAT, &[]);
     let bin = s.home.path().join("gh-bin/gh");

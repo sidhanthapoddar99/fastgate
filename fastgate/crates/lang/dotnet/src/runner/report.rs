@@ -6,7 +6,9 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::junit::number_duplicates;
 use fastgate_run::case::trx::{self, Test};
 use fastgate_run::command::whole_end;
-use fastgate_run::contract::{Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd};
+use fastgate_run::contract::{
+    Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, SkipCounts, judged_rows,
+};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::{CaseId, CaseResult, Reported};
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,7 +45,7 @@ pub(super) fn executed(
         Err(why) => Report::Unreadable(why),
         Ok(mut rows) => {
             let all = rows.iter().any(failed);
-            ids = judged(&rows, filter);
+            ids = judged_rows(&rows, filter, SkipCounts::AllFiltered);
             rows.retain(|row| filter.is_none_or(|filter| filter.matches(&row.id)));
             rows.iter().for_each(|row| sink.case(row.clone()));
             // What nobody asked for, or the fault of the build, explains the exit.
@@ -101,18 +103,6 @@ fn whole(found: Found, heard: &Heard, explained: bool) -> Result<Vec<CaseResult>
 
 fn failed(row: &CaseResult) -> bool {
     matches!(row.reported, Reported::Failed | Reported::TimedOut)
-}
-
-/// The cases that must give a result. One that skips itself is counted apart, unless the run asks
-/// for nothing else, because then nothing proves what was asked.
-fn judged(rows: &[CaseResult], filter: Option<&Filter>) -> Vec<CaseId> {
-    let skipped = |row: &&CaseResult| row.reported == Reported::Skipped;
-    let mut asked = rows
-        .iter()
-        .filter(|row| filter.is_some_and(|f| f.matches(&row.id)));
-    let only_skipped = filter.is_some() && asked.all(|row| skipped(&row));
-    let counts = rows.iter().filter(|row| only_skipped || !skipped(row));
-    counts.map(|row| row.id.clone()).collect()
 }
 
 fn entries(folder: &Path) -> Result<Vec<PathBuf>, String> {

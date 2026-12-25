@@ -23,23 +23,15 @@ pub(super) use source::Sources;
 mod recipes;
 
 use super::self_selecting::base;
-use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_RUN_FILE_ENV, DB_WORKER_URLS_ENV};
 use fastgate_cache::Unkeyable;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-/// The variables that lead a command to the database session that it runs in.
-pub(super) const SESSION_NAMES: [&str; 3] =
-    [DB_RUN_FILE_ENV, DB_CONTROL_SOCKET_ENV, DB_WORKER_URLS_ENV];
 
 /// How many scripts may lie between a command and a word.
 const DEEPEST: u8 = 4;
 
 /// Programs whose state is in no file of the checkout, beside those that start containers.
 const ELSEWHERE: [&str; 3] = ["kubectl", "scp", "ssh"];
-
-/// What `fastgate db` does with a session and its copies.
-const SESSION: [&str; 3] = ["copy", "drop", "session"];
 
 /// Words that ask Git for the name of the branch, which two checkouts of one commit differ in.
 const BRANCH: [&str; 4] = ["--abbrev-ref", "--show-current", "branch", "symbolic-ref"];
@@ -62,6 +54,8 @@ pub(super) struct Reach {
     /// A command may ask Git something, so the state of the repository is an input.
     pub(super) git: bool,
     pub(super) computed: BTreeSet<String>,
+    /// The first computed site encountered in traversal order (matches `followed_to_doubt`).
+    pub(super) first_computed: Option<String>,
     /// A literal script was listed, but outside the original content scope.
     pub(super) needs_checkout: bool,
     /// Every source the scan read must still count after the boundary is applied.
@@ -70,15 +64,12 @@ pub(super) struct Reach {
     pub(super) programs: BTreeSet<String>,
     pub(super) declarations: BTreeSet<(String, String)>,
     pub(super) data_files: BTreeSet<PathBuf>,
-    /// The scripts that the words of each command name and that Git does not list, by the place
-    /// of the command, relative to the checkout's top. Nothing in them was followed.
-    pub(super) unlisted: BTreeSet<(usize, PathBuf)>,
+    /// The scripts that the words of a command name and that Git does not list, relative to the
+    /// checkout's top. Nothing in them was followed.
+    pub(super) unlisted: BTreeSet<PathBuf>,
     declared_paths: BTreeSet<PathBuf>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
-    /// The words and engines that each command reached, by its place among the commands, so a
-    /// check that asks a tool asks it only in the context of the commands that reach it.
-    by_command: BTreeMap<usize, (BTreeSet<String>, BTreeSet<&'static str>)>,
 }
 
 #[derive(Default)]
@@ -192,6 +183,9 @@ struct Reader<'a> {
     /// folder with the same environment.
     contexts: Vec<usize>,
     allowed: Allowed,
+    /// When false (`followed` / `followed_to_doubt`), refusal reasons and per-command word tables
+    /// are never read, so skip computing them.
+    record_reasons: bool,
     queue: Vec<Line>,
     /// What was followed: a file, with the recipes taken from it.
     seen: BTreeMap<Visit, BTreeMap<PathBuf, u8>>,
@@ -209,19 +203,12 @@ pub(super) fn reach<'a, 'e: 'a>(
     files: &'a dyn Checkout,
     allowed: Allowed,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
-    preparation: Option<&mut Option<Unkeyable>>,
 ) -> Result<Reach, Unkeyable> {
-    let reader = walk(sources, files, allowed, commands);
-    if !reader.reasons.is_empty() {
-        let why = reader.explain();
-        // Shared steps still need the file proof of an always-fresh
-        // command. Return its veto before any pass lookup is possible.
-        let Some(refusal) = preparation else {
-            return Err(why);
-        };
-        refusal.get_or_insert(why);
+    let reader = walk(sources, files, allowed, true, commands);
+    match reader.reasons.is_empty() {
+        true => Ok(reader.found),
+        false => Err(reader.explain()),
     }
-    Ok(reader.found)
 }
 
 /// As [`reach`] for commands that run before a check. They make or start something, so one of them
@@ -231,7 +218,7 @@ pub(super) fn followed<'a, 'e: 'a>(
     files: &'a dyn Checkout,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reach {
-    walk(sources, files, FREE, commands).found
+    walk(sources, files, FREE, false, commands).found
 }
 
 /// As [`followed`], up to the first name that nobody can follow. Then every file counts, and what
@@ -241,7 +228,7 @@ pub(super) fn followed_to_doubt<'a, 'e: 'a>(
     files: &'a dyn Checkout,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reach {
-    let mut reader = started(sources, files, FREE, commands);
+    let mut reader = started(sources, files, FREE, false, commands);
     while reader.found.computed.is_empty() && reader.step() {}
     reader.found
 }
@@ -255,9 +242,10 @@ fn walk<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a dyn Checkout,
     allowed: Allowed,
+    record_reasons: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reader<'a> {
-    let mut reader = started(sources, files, allowed, commands);
+    let mut reader = started(sources, files, allowed, record_reasons, commands);
     while reader.step() {}
     reader
 }
@@ -267,6 +255,7 @@ fn started<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a dyn Checkout,
     allowed: Allowed,
+    record_reasons: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reader<'a> {
     let mut reader = Reader {
@@ -275,6 +264,7 @@ fn started<'a, 'e: 'a>(
         envs: Vec::new(),
         contexts: Vec::new(),
         allowed,
+        record_reasons,
         queue: Vec::new(),
         seen: BTreeMap::new(),
         found: Reach::default(),
@@ -322,7 +312,10 @@ impl Reader<'_> {
         }
         self.judge(&line);
         self.follow(&line);
-        self.found.saw(line.entry, line.words);
+        if self.found.first_computed.is_none() && !self.found.computed.is_empty() {
+            self.found.first_computed = self.found.computed.first().cloned();
+        }
+        self.found.words.extend(line.words);
         true
     }
 
@@ -360,10 +353,8 @@ impl Reader<'_> {
             return;
         }
         self.found.git = true;
-        self.found.computed.insert(format!(
-            "{}:{at}",
-            line.from.as_deref().unwrap_or("command")
-        ));
+        let site = format!("{}:{at}", line.from.as_deref().unwrap_or("command"));
+        self.found.computed.insert(site);
     }
 
     fn enqueue(&mut self, mut line: Line) {
@@ -384,7 +375,7 @@ impl Reader<'_> {
                 return;
             }
             self.candidates(&line, &line.words, Origin::Arguments);
-            self.found.saw(line.entry, line.words.drain(..skip));
+            self.found.words.extend(line.words.drain(..skip));
             for word in &mut line.words {
                 if word.contains('$') {
                     *word = expand(word, self.envs[line.entry]);
@@ -441,13 +432,19 @@ impl Reader<'_> {
         words: impl IntoIterator<Item = &'w String>,
         origin: Origin,
     ) {
-        let words = words
-            .into_iter()
-            .flat_map(|w| split(&expand(w, self.envs[parent.entry])).collect::<Vec<_>>())
-            .collect::<Vec<_>>();
-        if !words.is_empty() {
+        let env = self.envs[parent.entry];
+        let mut out = Vec::new();
+        for w in words {
+            if w.contains('$') {
+                let expanded = expand(w, env);
+                out.extend(split(&expanded));
+            } else {
+                out.extend(split(w));
+            }
+        }
+        if !out.is_empty() {
             self.queue.push(Line {
-                words,
+                words: out,
                 origin,
                 ..parent.clone()
             });
@@ -513,11 +510,11 @@ impl Reader<'_> {
             {
                 for folder in &parent.folders {
                     if let Some(next) = follow::joined(self.files, folder, dir)
-                        && !folders.contains(&next)
+                        && !folders.iter().any(|known| known == next.as_ref())
                     {
                         self.found.data_in(&next, &commands.declared);
                         if self.files.holds_folder(&next) {
-                            folders.push(next);
+                            folders.push(next.into_owned());
                         }
                     }
                 }
@@ -529,7 +526,7 @@ impl Reader<'_> {
                     .filter_map(|dir| follow::joined(self.files, dir, cwd))
                 {
                     self.found.data_in(&next, &commands.declared);
-                    at.push(next);
+                    at.push(next.into_owned());
                 }
             }
             self.enqueue(Line {
@@ -542,34 +539,6 @@ impl Reader<'_> {
 }
 
 impl Reach {
-    /// The words and engines that the commands `of` picks reached, and nothing else. It keeps
-    /// them per command, so a second pick narrows the first.
-    pub(super) fn reached_by(&self, of: impl Fn(usize) -> bool) -> Self {
-        let mut reached = Self::default();
-        for (entry, (words, engines)) in self.by_command.iter().filter(|(entry, _)| of(**entry)) {
-            reached.saw(*entry, words.iter().cloned());
-            for engine in engines {
-                reached.starts(*entry, engine);
-            }
-        }
-        reached
-    }
-
-    /// Records that the command at `entry` reached `words`.
-    fn saw(&mut self, entry: usize, words: impl IntoIterator<Item = String>) {
-        let by_command = &mut self.by_command.entry(entry).or_default().0;
-        for word in words {
-            by_command.insert(word.clone());
-            self.words.insert(word);
-        }
-    }
-
-    /// Records that the command at `entry` starts the container engine `engine`.
-    fn starts(&mut self, entry: usize, engine: &'static str) {
-        self.by_command.entry(entry).or_default().1.insert(engine);
-        self.engines.insert(engine);
-    }
-
     pub(super) fn data_note(&self) -> String {
         self.declarations
             .iter()
@@ -584,6 +553,7 @@ impl Reach {
     pub(super) fn limited(mut self, said: bool) -> Self {
         if said && !self.computed.is_empty() {
             self.computed.clear();
+            self.first_computed = None;
             self.git = self.programs.iter().any(|name| base(name) == "git");
         }
         self
@@ -596,8 +566,7 @@ impl Reach {
 }
 
 /// `text` with the value of each variable that the target's environment has, and without the names
-/// of the others, so `$ROOT/x.sh` still names the script. A name that leads to a database session
-/// stays, because the session is there only when the command runs.
+/// of the others, so `$ROOT/x.sh` still names the script.
 fn expand(text: &str, env: &BTreeMap<String, String>) -> String {
     let mut parts = text.split('$');
     let mut out = parts.next().unwrap_or_default().to_owned();
@@ -608,8 +577,7 @@ fn expand(text: &str, env: &BTreeMap<String, String>) -> String {
             .unwrap_or(bare.len());
         let (name, rest) = bare.split_at(end);
         let closed = rest.strip_prefix(['}', ')']);
-        let value = env.get(name).map(String::as_str);
-        let value = value.unwrap_or_else(|| if names_session(name) { name } else { "" });
+        let value = env.get(name).map_or("", String::as_str);
         match (bare.len() == part.len(), closed) {
             (true, _) => out.extend([value, rest]),
             (false, Some(rest)) => out.extend([value, rest]),
@@ -637,10 +605,6 @@ fn script(text: &str) -> Vec<String> {
     let lines = text.lines().filter(|line| !comment(line));
     let words = lines.flat_map(|line| line.split([',', '[', ']', '{', '}']));
     words.flat_map(split).collect()
-}
-
-fn names_session(word: &str) -> bool {
-    SESSION_NAMES.iter().any(|name| word.contains(name))
 }
 
 #[cfg(test)]

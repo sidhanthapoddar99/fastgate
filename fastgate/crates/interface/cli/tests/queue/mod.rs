@@ -25,13 +25,19 @@ use std::time::{Duration, Instant};
 /// Nothing is reserved, so
 /// edit runs ignore the machine's other load and only fastgate's own leases decide who waits.
 pub(crate) const GLOBAL: &str =
-    "[reserve]\ncpu = \"0\"\nmemory = \"0%\"\nmemory-floor = \"1MiB\"\ndisk-floor = '0KiB'\n";
+    "reserve:\n  cpu: '0'\n  memory: 0%\n  memory-floor: 1MiB\n  disk-floor: 0KiB\n";
 
 pub(crate) fn sample() -> Sample {
     let s = Sample::new();
-    let home = s.home.path().join("fastgate");
-    std::fs::write(home.join("fastgate.toml"), GLOBAL).expect("global config");
+    set_home(&s, GLOBAL);
     s
+}
+
+/// Writes the settings of the sample's machine, in the place of those before.
+pub(crate) fn set_home(s: &Sample, settings: &str) {
+    write(s.home.path(), "fastgate/fastgate.yaml", settings);
+    // Another call of the same test may have taken it away.
+    let _ = std::fs::remove_file(s.home.path().join("fastgate/fastgate.toml"));
 }
 
 /// Resolve a payload's verified exec scope and slice from the manager and the kernel.
@@ -235,8 +241,7 @@ pub(crate) fn reserve_caller_width(s: &Sample) -> String {
     let host = queue(s)["machine"]["threads"].as_u64().expect("host CPUs");
     let own = u64::from(fastgate_queue::machine::own_threads().expect("caller CPUs"));
     let reserve = host.saturating_sub(own);
-    let policy = GLOBAL.replace("cpu = \"0\"", &format!("cpu = \"{reserve}\""));
-    write(s.home.path(), "fastgate/fastgate.toml", &policy);
+    set_home(s, &GLOBAL.replace("'0'", &format!("'{reserve}'")));
     queue(s)["budget"]["threads"]
         .as_u64()
         .expect("threads")

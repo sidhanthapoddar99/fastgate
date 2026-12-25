@@ -2,13 +2,14 @@
 
 use super::{Kind, coverage, no_tool::NoTool};
 use crate::frame::spec::{self, Failure};
+use crate::selection::older::Older;
 use crate::selection::unseen::{Seen, Sight};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::keys::target::CacheInputs;
-use fastgate_workspace::config::{EXTRA_FILE, Loaded};
+use fastgate_workspace::config::{Loaded, is_config_file};
 use fastgate_workspace::git::{Changed, Hidden, Inventory, Repo};
 use fastgate_workspace::select::{Changes, SelectionKind, UnverifiedInput};
 use serde::Serialize;
@@ -64,12 +65,16 @@ pub(in crate::commands) struct Pick {
 pub(super) struct UnitPick {
     pub name: String,
     scope: UnitScope,
+    /// Since when the unit has not been green here, when no change leads to it.
+    older: Option<i64>,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
 enum UnitScope {
     Full,
     Changed,
+    /// The changed files, and those that the unit was not green over here.
+    With(BTreeSet<String>),
 }
 
 impl UnitPick {
@@ -79,7 +84,8 @@ impl UnitPick {
         } else {
             UnitScope::Changed
         };
-        Self { name, scope }
+        let older = None;
+        Self { name, scope, older }
     }
 }
 
@@ -147,7 +153,6 @@ fn picks<const N: usize>(
         Some(&inventory.tracked),
         &changes,
         &candidates,
-        None,
     );
     let look = || crate::selection::unseen::unseen(loaded, &candidates, &changes, sight);
     let seen = target.is_none().then(look);
@@ -200,7 +205,7 @@ fn picks<const N: usize>(
         && picked
             .iter()
             .flat_map(|(_, _, selected)| &selected.units)
-            .any(|unit| matches!(unit.scope, UnitScope::Full))
+            .any(|unit| !matches!(unit.scope, UnitScope::Changed))
     {
         files = inventory.present(repo)?;
     }
@@ -211,7 +216,7 @@ fn picks<const N: usize>(
         let include_files = has_paths
             || units
                 .iter()
-                .any(|unit| matches!(unit.scope, UnitScope::Full));
+                .any(|unit| !matches!(unit.scope, UnitScope::Changed));
         Pick {
             kind,
             base: changed.base.clone(),
@@ -238,6 +243,7 @@ fn picks<const N: usize>(
             whole: false,
         }
         .project_inventory(loaded)
+        .with_changed()
     });
     Ok((picks, seen))
 }
@@ -287,18 +293,30 @@ pub(in crate::commands) fn full(
 /// Refuses a config with no unit of `kind`, native or command, that a change or a full run can
 /// select, and no unit on another rung of the gate that lends to it.
 pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Result<(), Failure> {
-    if loaded.config.model.targets.iter().any(|(name, target)| {
-        on_rung(kind, loaded, name)
-            && target.selection != fastgate_workspace::select::SelectionKind::OptIn
-    }) || coverage::has_lender(kind, loaded)
-    {
-        Ok(())
-    } else {
-        Err(failure(format!(
-            "the config declares no default or affected {} unit",
-            kind.label()
-        )))
+    let mut any = false;
+    for (name, target) in &loaded.config.model.targets {
+        if on_rung(kind, loaded, name) {
+            any = true;
+            if target.selection != fastgate_workspace::select::SelectionKind::OptIn {
+                return Ok(());
+            }
+        }
     }
+    if coverage::has_lender(kind, loaded) {
+        return Ok(());
+    }
+    let why = if any {
+        format!(
+            "every {} check is opt-in, so none runs automatically",
+            kind.label()
+        )
+    } else {
+        format!(
+            "the config has no {} check that runs automatically",
+            kind.label()
+        )
+    };
+    Err(failure(why))
 }
 
 /// The gate rung's answer when the config has no unit for it, or `None` when it has one, also one
@@ -325,7 +343,7 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
         return None;
     }
     let why = format!(
-        "the config has no {} unit, so nothing was checked; add one, or write `gate: {{ without: [{}] }}` in `.fastgate/fastgate.yaml` when the project has none on purpose",
+        "the config has no {} check, so nothing was checked; add one, or write `gate: {{ without: [{}] }}` in `.fastgate/fastgate.yaml` when the project has none on purpose",
         kind.label(),
         rung.name()
     );
@@ -367,11 +385,27 @@ impl Pick {
 
     pub(in crate::commands) fn no_work(&self, loaded: &Loaded) -> bool {
         self.units.is_empty()
-            || (self.paths.is_empty()
-                && self
-                    .jobs(loaded)
-                    .iter()
-                    .all(|job| matches!(job.scope, Scope::Changed(_))))
+            || (self.jobs(loaded).iter())
+                .all(|job| matches!(job.scope, Scope::Changed(paths) if paths.is_empty()))
+    }
+
+    /// The units that no change leads to.
+    pub(in crate::commands) fn older(&self) -> Older {
+        let older = self
+            .units
+            .iter()
+            .filter_map(|unit| Some((unit.name.clone(), unit.older?)));
+        older.collect()
+    }
+
+    /// Gives each unit that was not green over some files the changed ones beside them.
+    fn with_changed(mut self) -> Self {
+        for unit in &mut self.units {
+            if let UnitScope::With(files) = &mut unit.scope {
+                files.extend(self.paths.iter().cloned());
+            }
+        }
+        self
     }
 
     /// Whether stored passes could answer every unit: each runs whole and may keep a pass.
@@ -392,7 +426,11 @@ impl Pick {
     }
 
     pub(super) fn short_capture_batch(&self, jobs: &[Job<'_>]) -> bool {
-        self.paths.len() == 1 && self.outside.is_empty() && short_capture_jobs(jobs)
+        let short = |job: &Job<'_>| !matches!(job.scope, Scope::Changed(paths) if paths.len() > 1);
+        self.paths.len() == 1
+            && self.outside.is_empty()
+            && jobs.iter().all(short)
+            && short_capture_jobs(jobs)
     }
 
     /// The names of the units this pick checks.
@@ -408,9 +446,10 @@ impl Pick {
                 Job {
                     unit: &check.unit,
                     limit: check.timeout,
-                    scope: match picked.scope {
+                    scope: match &picked.scope {
                         UnitScope::Full => Scope::Full,
                         UnitScope::Changed => Scope::Changed(&self.paths),
+                        UnitScope::With(files) => Scope::Changed(files),
                     },
                 }
             })
@@ -547,11 +586,7 @@ fn changed_configs<const N: usize>(
     let mut watched = watched_configs(loaded);
     let mut global: BTreeSet<_> = watched.intersection(&paths).cloned().collect();
     for path in &paths {
-        let file = Path::new(path);
-        let rule = file.is_relative()
-            && file.ends_with(".fastignore")
-            && !changed.untracked.contains(path);
-        if rule || loaded.declares_include(file)? {
+        if is_config_file(Path::new(path)) {
             global.insert(path.clone());
             watched.insert(path.clone());
         }
@@ -638,10 +673,8 @@ fn config_units<'a>(
 }
 
 fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
-    let extra = loaded.file.with_file_name(EXTRA_FILE);
     loaded
         .config_files()
-        .chain([extra.as_path()])
         .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
         .chain(loaded.project.fastignore.files().map(str::to_owned))
         .collect()

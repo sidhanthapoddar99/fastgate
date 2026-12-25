@@ -4,7 +4,7 @@ use crate::frame::spec::{Failure, Outcome};
 use fastgate_base::config_files::MAIN;
 use fastgate_base::fs::atomic;
 use fastgate_tui::logo::{Terminal, drawn};
-use fastgate_workspace::config::form::home::{old_alone, wants_migration};
+use fastgate_workspace::config::form::home::{not_read, old_alone};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -37,10 +37,10 @@ pub(crate) fn make() -> Result<(Made, Vec<fastgate_diag::Diagnostic>), Failure> 
     let home = fastgate_store::Home::open(&located)?;
     let mut warnings = home.warnings().to_vec();
     let old = old_alone(home.root());
-    // A new file beside the old one would stand in the way of the one that is made from it.
+    // With a new file beside it, nothing would say any more that the old one waits.
     let (settings, settings_created) = match old {
         Some(old) => {
-            warnings.push(wants_migration(&old));
+            warnings.push(not_read(&old));
             (old, false)
         }
         None => {

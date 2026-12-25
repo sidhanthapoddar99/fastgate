@@ -1,6 +1,6 @@
 //! A command of a service is a plain line: the one that ends it runs as it is written, as `run` does.
-use super::super::warm::GC;
-use super::place::{PLACES, kept, log, places};
+use super::super::{GC, kept};
+use super::place::{PLACES, log, places};
 use super::*;
 
 /// Programs that start another one and need the files of the project, as the real ones do.
@@ -141,6 +141,40 @@ fn a_program_that_is_not_there_is_named_by_check_with_its_line() {
         // A file that `run` builds can still be missing.
         end_with(p, state, "[bin/ender, end]");
         let (doc, _) = p.json(&["check", "--json"], env);
+        assert!(!doc.to_string().contains("FG6024"), "{doc:#}");
+    });
+}
+
+/// A service program named by path warns with FG6024 when neither an earlier `run` step nor a
+/// recipe builds it, and stays quiet when a recipe writes that file.
+#[test]
+fn a_missing_path_program_of_a_service_warns_without_a_recipe() {
+    starters(|p, state, env| {
+        let root = p.dir.path();
+        let services = PLACES.replace("ROOT", state.to_str().unwrap()).replacen(
+            "[sh, place.sh, start]",
+            "[./bin/missing, start]",
+            1,
+        );
+        common::write(root, ".fastgate/resources/places.yaml", &services);
+        let (doc, out) = p.json(&["check", "--json"], env);
+        assert!(out.status.success(), "{doc:#}");
+        let told: Vec<_> = doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "FG6024")
+            .collect();
+        assert_eq!(told.len(), 1, "{doc:#}");
+        assert!(told[0].to_string().contains("./bin/missing"), "{doc:#}");
+        // When a recipe writes that path, `check` stays quiet.
+        common::write(
+            root,
+            ".fastgate/recipes/build.yaml",
+            "run: [sh, -c, 'true']\nreads: [place.sh]\nwrites: [bin/missing]\n",
+        );
+        let (doc, out) = p.json(&["check", "--json"], env);
+        assert!(out.status.success(), "{doc:#}");
         assert!(!doc.to_string().contains("FG6024"), "{doc:#}");
     });
 }

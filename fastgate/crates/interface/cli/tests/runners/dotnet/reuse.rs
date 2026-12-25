@@ -1,4 +1,4 @@
-//! When a .NET target reuses its pass, so `dotnet` does not start at all.
+//! When a .NET check reuses its pass, so `dotnet` does not start at all.
 
 use super::*;
 use crate::common::manager::Manager;
@@ -20,10 +20,10 @@ fn passing() -> Project {
 fn reused(project: &Project, dir: &Path) -> bool {
     let before = project.calls().len();
     let mut command = project.sample.kept_command();
-    let out = command.current_dir(dir).args(["run", "net", "--json"]);
+    let out = command.current_dir(dir).args(["run", "net.unit", "--json"]);
     let (doc, code) = document(&out.output().expect("run fastgate"));
     assert_eq!(code, 0, "{doc:#}");
-    let reused = !target(&doc, "net")["reused"].is_null();
+    let reused = !target(&doc, "net.unit")["reused"].is_null();
     assert_eq!(reused, project.calls().len() == before, "{doc:#}");
     reused
 }
@@ -50,8 +50,8 @@ fn a_build_folder_that_holds_a_tracked_file_keeps_the_pass_too() {
     let project = passing();
     let dir = project.sample.dir.path();
     project.sample.write("A/bin/tool.txt", "one");
-    project.configure("[cache]", "include = ['A/bin/tool.txt']\n[cache]");
-    git(dir, &["add", "fastgate.toml", ".fastgate"]);
+    project.sample.write(".fastignore", "!A/bin/tool.txt\n");
+    git(dir, &["add", ".fastignore"]);
     git(dir, &["add", "-f", "A/bin/tool.txt"]);
     git(dir, &["commit", "-qm", "a tool"]);
     assert!(!reused(&project, dir));
@@ -158,7 +158,7 @@ fn a_floating_version_runs_fresh_and_says_why() {
         assert!(!reused(&project, dir));
     }
     let (doc, _) = project.run(&[]);
-    let why = target(&doc, "net")["cache"]["why"].to_string();
+    let why = target(&doc, "net.unit")["cache"]["why"].to_string();
     assert!(
         why.contains("1.*") && why.contains("packages.lock.json"),
         "{doc:#}"
@@ -171,14 +171,14 @@ fn a_floating_version_runs_fresh_and_says_why() {
 /// The build reads each file the variable names, so their content holds the pass, and a file that
 /// is not there yet holds it too.
 #[test]
-fn the_files_a_target_adds_after_the_sdk_hold_its_pass() {
+fn the_files_a_check_adds_after_the_sdk_hold_its_pass() {
     let project = passing();
     let dir = project.sample.dir.path();
     let beside = tempfile::tempdir().expect("a folder");
     let theirs = beside.path().join("their.targets");
-    let named = format!("env = {{ {AFTER_SDK} = '{}', ", theirs.display());
-    project.configure("env = { ", &named);
-    commit(dir, "the target names its additional SDK input");
+    let named = format!("env: {{ {AFTER_SDK}: '{}', ", theirs.display());
+    project.configure("env: { ", &named);
+    commit(dir, "the check names its additional SDK input");
     assert!(!reused(&project, dir));
     assert!(reused(&project, dir));
     std::fs::write(&theirs, "<Project/>").expect("a file");
@@ -188,12 +188,12 @@ fn the_files_a_target_adds_after_the_sdk_hold_its_pass() {
     assert!(!reused(&project, dir), "the file changed");
 }
 
-/// The key looks for `dotnet` from the folder the target starts in, as the target does, so a
+/// The key looks for `dotnet` from the folder the check starts in, as the check does, so a
 /// relative entry of `PATH` leads both to the same program.
 #[cfg(unix)]
 #[test]
-fn a_relative_search_path_keys_the_dotnet_the_target_starts() {
-    let project = Project::new("cwd = 'sub'");
+fn a_relative_search_path_keys_the_dotnet_the_check_starts() {
+    let project = Project::new("root: sub");
     project.reports("one", A, &[("Adds", "Passed")]);
     let root = project.sample.dir.path();
     let search = format!("{}:/usr/bin:/bin", project.bin.path().display());
@@ -217,12 +217,15 @@ fn a_relative_search_path_keys_the_dotnet_the_target_starts() {
 
 /// The program and the SDK stay the same, and only the settings of the `wrap` say another value.
 #[test]
-fn another_value_that_the_wrap_sets_runs_the_target_again() {
+fn another_value_that_the_wrap_sets_runs_the_check_again() {
     let project = passing();
     let dir = project.sample.dir.path();
     let manager = Manager::new("FLAVOUR=one");
-    let wrap = format!("runner = 'dotnet'\n{}", manager.wrap());
-    project.configure("runner = 'dotnet'", &wrap);
+    let wrap = format!(
+        "wrap: ['{}']\ntest: ",
+        manager.dir().join("manager").display()
+    );
+    project.configure("test: ", &wrap);
     commit(dir, "a wrap");
     assert!(!reused(&project, dir));
     assert!(reused(&project, dir));
@@ -237,7 +240,7 @@ fn another_value_that_the_wrap_sets_runs_the_target_again() {
 fn a_pass_rests_on_the_settings_above_the_boundary() {
     let project = passing();
     let dir = project.sample.dir.path();
-    project.configure("paths = ['**']", "paths = ['A/**']");
+    project.configure("['**']", "['A/**']");
     project.sample.write("Directory.Build.props", "<Project/>");
     commit(dir, "settings of every project");
     assert!(!reused(&project, dir));
@@ -262,7 +265,7 @@ fn a_pass_rests_on_the_settings_above_the_boundary() {
 fn a_pass_rests_on_nugets_settings_by_their_time_alone() {
     let project = passing();
     let dir = project.sample.dir.path();
-    project.configure("paths = ['**']", "paths = ['A/**']");
+    project.configure("['**']", "['A/**']");
     project.sample.write("nuget.config", "<configuration/>");
     commit(dir, "the project alone");
     assert!(!reused(&project, dir));

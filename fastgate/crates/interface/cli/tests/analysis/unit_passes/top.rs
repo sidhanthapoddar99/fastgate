@@ -1,11 +1,14 @@
 //! Units that start at the top of the checkout, so every file lies below their folder.
 
-use super::{ALL, Project, UNITS};
+use super::{ALL, Project, boundary};
 use std::fs;
 
-/// The three tools and their sources at the top, with a README beside them.
+/// The tool of `unit` and its sources at the top, with a README beside them.
 fn at_the_top(unit: &str) -> Project {
-    let project = Project::new();
+    let project = match unit {
+        "ty" => Project::with_ty(),
+        _ => Project::new(),
+    };
     let root = project.root();
     for folder in ["web", "app"] {
         for entry in fs::read_dir(root.join(folder)).unwrap() {
@@ -20,20 +23,14 @@ fn at_the_top(unit: &str) -> Project {
         }
         fs::remove_dir_all(root.join(folder)).unwrap();
     }
-    let (_, text) = UNITS.iter().find(|(name, _)| *name == unit).unwrap();
-    let text = text
-        .replace("root = 'web'\n", "")
-        .replace("root = 'app'\n", "");
-    let text = text
-        .replace("['a.py']", "['.']")
-        .replace("['b.py']", "['.']");
-    let text = text.replace("web/", "").replace("app/", "");
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            "[target.{unit}]\nrung = 'typecheck'\nlauncher = ['sh']\n{text}"
-        )),
-    );
+    for name in project.units() {
+        let file = format!(".fastgate/boundaries/{name}.yaml");
+        let language = if name == "ts" { "typescript" } else { "python" };
+        match name == unit {
+            true => project.write(&file, &boundary(language, ".", "**")),
+            false => fs::remove_file(root.join(file)).unwrap(),
+        }
+    }
     project.write("README.md", "one\n");
     project
 }

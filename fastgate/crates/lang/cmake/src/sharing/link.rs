@@ -2,5 +2,5 @@
 //! taken from the store instead of linked again.
 
 pub(crate) mod cache;
-pub(crate) mod elf;
+mod elf;
 pub(crate) mod words;

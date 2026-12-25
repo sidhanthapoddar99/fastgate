@@ -275,13 +275,13 @@
       "additionalProperties": false,
       "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set"],
       "properties": {
-        "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across refreshes."},
+        "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across looks."},
         "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The key's short form, which fastgate improve set takes."},
-        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed", "gone"], "description": "gone: ten refreshes in a row missed it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a gate found the suggestion since."},
-        "seen": {"type": "integer", "minimum": 0, "description": "How many gate refreshes held it."},
+        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed", "gone"], "description": "gone: ten runs or gates in a row ended without it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a later run or gate still shows it."},
+        "seen": {"type": "integer", "minimum": 0, "description": "How many looks for suggestions held it. A look takes in every run and gate since the one before it."},
         "first_ms": {"type": "integer", "minimum": 0},
         "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-        "missing": {"type": "integer", "minimum": 0, "description": "How many refreshes in a row missed it since it was last seen."},
+        "missing": {"type": "integer", "minimum": 0, "description": "How many runs and gates ended without it since it was last seen."},
         "first": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that first found it. null when that is not known, as for one from before fastgate kept it."},
         "last": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that last found it, null in the same way."},
         "set": {
@@ -291,7 +291,7 @@
               "additionalProperties": false,
               "required": ["by", "at_ms", "fastgate"],
               "properties": {
-                "by": {"enum": ["person", "fastgate"], "description": "fastgate sets fixed by itself once ten refreshes in a row miss it."},
+                "by": {"enum": ["person", "fastgate"], "description": "fastgate sets fixed by itself once ten runs and gates in a row ended without it."},
                 "at_ms": {"type": "integer", "minimum": 0},
                 "fastgate": {"type": ["string", "null"], "description": "The version of fastgate that wrote it; null when that is not known."}
               }
@@ -475,7 +475,6 @@
         "run_graph": { "$ref": "#/$defs/run_graph" },
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
-        "shared_units": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each unit that asked for the same check as another one, with the unit whose run answered for it." },
         "checkers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each TypeScript type-check unit's checker: bun check with its version, the Bun's path and where it came from (the pin file, or PATH), or tsc and why." },
         "lint_credit": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "In a gate's typecheck rung: each lint unit whose verified pass, such as Clippy's, covered changed source files that no unit of the rung covered, with those files. A whole run lists the unit with no files when the rung has no unit of its own." },
         "waived": { "type": "array", "items": { "type": "object", "required": ["path", "rule"], "additionalProperties": false, "properties": { "path": { "type": "string" }, "rule": { "type": "string" } } }, "description": "In a gate's lint or typecheck rung: each changed source that no unit checked and that a person left out, with `except` or by turning the check off, with the glob. Absent when the rung left nothing out." },
@@ -496,7 +495,7 @@
           "items": {
             "type": "object",
             "properties": {
-              "check": { "enum": ["lint", "typecheck"] },
+              "check": { "enum": ["lint", "format", "typecheck"] },
               "boundary": { "type": "string" }
             },
             "required": ["check", "boundary"],
@@ -544,6 +543,11 @@
         "origin": { "type": "string", "description": "The run that made the pass. In a `fresh` row a pass matched and could not answer, and `why` says why not." },
         "changed": { "type": "array", "items": { "type": "string" }, "description": "The parts of the key that differ from the last decision in this checkout, or in `compared_with` when it is present." },
         "compared_with": { "type": "string", "description": "The other worktree whose last run `changed` compares with. Present when no earlier run is recorded in this checkout and another worktree has one." },
+        "programs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "For a CMake target whose tests keep passes of their own: how many kept theirs, which parts of the keys of the others changed since the last run, and which files of their working folders. One line each."
+        },
         "preparation": {
           "type": "object",
           "description": "Input changes across shared step execution. The named step identifies the recipe. Another process may have written the files.",
@@ -574,11 +578,6 @@
             },
             "unverified_count": { "type": "integer", "minimum": 1, "description": "How many consumers lack a revision on either side of the steps, the ones `unverified` names included." }
           }
-        },
-        "programs": {
-          "type": "array",
-          "items": { "type": "string" },
-          "description": "For a CMake target whose tests keep passes of their own: how many kept theirs, which parts of the keys of the others changed since the last run, and which files of their working folders. One line each."
         },
         "changed_ignored": {
           "type": "object",
@@ -625,13 +624,17 @@
     },
     "compared": {
       "type": "object",
-      "description": "What the project's run graph would have done, beside what the passes did. The passes alone decide. Absent where no graph was asked.",
+      "description": "What the project's run graph did or would have done, beside what the passes did. Absent where no graph was asked.",
       "required": ["result"],
       "additionalProperties": false,
       "properties": {
         "result": {
           "enum": ["both_reuse", "both_run", "only_passes_reuse", "only_graph_reuses", "not_compared"],
           "description": "A pass that is run to check it counts as one that the passes reuse."
+        },
+        "decided": {
+          "type": "boolean",
+          "description": "True when the run graph decided this target rather than only looking on beside the passes. Absent when false."
         },
         "why": { "type": "string", "description": "Why the graph would have run it, or why nobody can say what it would have done." },
         "origin": { "type": "string", "description": "The run whose result the graph would have given." },
@@ -1483,7 +1486,7 @@
         },
         "can_be_waiting": {
           "type": "boolean",
-          "description": "A clear difference can be a wait for others: the slower side does not say what it waited, or its waits for the database broker are long enough to make it."
+          "description": "A clear difference can be a wait for others: the slower side does not say what it waited."
         }
       }
     },

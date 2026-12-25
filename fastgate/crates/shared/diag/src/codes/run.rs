@@ -27,17 +27,6 @@ does not read would do nothing without a word, so it is an error. Remove it, or 
     next: Some("fastgate config schema --boundary"),
 };
 
-pub const HEAVY_WITHOUT_BUDGET: Code = Code {
-    id: "FG6003",
-    exit: ExitClass::Usage,
-    title: "a heavy-tier target sets no budget",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A fast-tier target \
-takes `test.budget` for each test case. A heavy-tier target holds slow cases on purpose, such as \
-sweeps and real limits, so the fast budget would fail them and no other number is written down. \
-Set `budget` on the target, such as `budget = \"5m\"`; raising a budget is a recorded decision.",
-    next: Some("fastgate config explain checks.case-limit"),
-};
-
 pub const CASE_FAILED: Code = Code {
     id: "FG6010",
     exit: ExitClass::Failed,
@@ -208,7 +197,7 @@ pub const SERIAL_PARTS: Code = Code {
     id: "FG6015",
     exit: ExitClass::CouldNotRun,
     title: "the selection uses the serial run",
-    explain: "Targets and parts share one run when preparation or shared resources require it.",
+    explain: "Targets and parts share one run when shared resources require it.",
     next: Some("fastgate config show"),
 };
 
@@ -246,11 +235,12 @@ pub const REUSED_PASS_MOVED: Code = Code {
     title: "the files of a reused pass changed during the run",
     explain: "A target was answered from its last pass, and other targets of the same run then \
 ran. The files the answered target depends on changed meanwhile, so its pass says nothing about \
-the code as it is now, and it is deleted. When every other target passed and kept its pass, the \
-run starts the target once at the end, its result counts, and this is a warning. Otherwise the run \
-ends here: run again, and the next run starts the target. When a run writes such a file each time, \
-the target runs each time. Name the file or its folder in `.fastignore` if no test reads it, or \
-give the target `reuse: false`.",
+the code as it is now, and it is deleted. When every other target passed, the run starts the \
+target once at the end along with any cacheable target that kept no pass earlier; if all of them \
+settle over a still tree, their results count and this is a warning. Otherwise the run ends here: \
+run again, and the next run starts the target. When a run writes such a file each time, the \
+target runs each time. Name the file or its folder in `.fastignore` if no test reads it, or give \
+the target `reuse: false`.",
     next: Some("fastgate run"),
 };
 
@@ -311,22 +301,6 @@ Until then the target's pass is not stored.",
     next: Some("fastgate help config-files"),
 };
 
-pub const PROJECT_DRIVER: Code = Code {
-    id: "FG6043",
-    exit: ExitClass::Usage,
-    title: "the project driver selects its own test inputs",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. The final `{args}` hands selection to a project command. Its results are valid for this run. To reuse passes, remove the driver and set `paths` and `args` on the native runner.",
-    next: Some("fastgate help config-files"),
-};
-
-pub const BUN_EXTRA_ARGS: Code = Code {
-    id: "FG6044",
-    exit: ExitClass::Usage,
-    title: "extra Bun arguments can change the selected test files",
-    explain: "This target runs fresh. To reuse passes of single files, remove `flags`. Set `bunfig` for a config of its own.",
-    next: Some("fastgate config schema --boundary"),
-};
-
 pub const OTHER_COMPILER: Code = Code {
     id: "FG6045",
     exit: ExitClass::Usage,
@@ -346,21 +320,6 @@ another release. A target's `wrap` can choose a Rust too. The message says so wh
 the `wrap` name another release, and when the shell chose another one and the words name none, as \
 with `mise exec --`. The warning never changes the exit code.",
     next: Some("rustup show active-toolchain"),
-};
-
-pub const MAY_NOT_FIT: Code = Code {
-    id: "FG6046",
-    exit: ExitClass::Failed,
-    title: "a file changed between a run's recipes and its targets",
-    explain: "A recipe read or made a file, or may have, and then somebody changed the file before \
-the targets that need the recipe started. The targets ran with what the recipe made from the old \
-file, so their results may not fit the files as they are now. No pass was stored for them. Run \
-again to test the current files. If a recipe itself writes the file, name it in the recipe's \
-`writes`. If another target writes it, such as a program in Cargo's target folder, name what each \
-recipe reads in its `reads`: a recipe without them may have read every file, or looked for one \
-that is new. If no test reads the file, add it to `.fastignore`. The warning never changes the \
-exit code.",
-    next: Some("fastgate run"),
 };
 
 pub const PASS_NOT_WITHDRAWN: Code = Code {
@@ -407,7 +366,6 @@ pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
     &FOREIGN_KEY,
-    &HEAVY_WITHOUT_BUDGET,
     &CASE_FAILED,
     &FLAKY_CASE,
     &OVER_BUDGET,
@@ -433,10 +391,7 @@ pub const ALL: &[&Code] = &[
     &RUN_WRITES_INPUT,
     &SKIP_MATCHES_NOTHING,
     &RUN_LEAVES_INPUT,
-    &PROJECT_DRIVER,
-    &BUN_EXTRA_ARGS,
     &OTHER_COMPILER,
-    &MAY_NOT_FIT,
     &PASS_NOT_WITHDRAWN,
     &MAKES_NOTHING,
     &RECIPE_UNKEPT,

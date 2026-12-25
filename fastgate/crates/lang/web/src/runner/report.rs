@@ -4,7 +4,8 @@
 use fastgate_base::process::ending::crash;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
-    Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
+    Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, SkipCounts, ToolObservation,
+    judged_rows,
 };
 use fastgate_run::judge::said::Folders;
 use fastgate_run::judge::tool_error::ToolError;
@@ -86,7 +87,7 @@ pub(super) fn executed(
     let silent = rows.is_empty() && outside.is_none() && results.fault.is_none() && !ended.killed;
     let inventory = match filter {
         Some(filter) if silent => Listing::Missed(filter.missed(ctx.target)),
-        _ => Listing::Cases(judged(filter, &rows)),
+        _ => Listing::Cases(judged_rows(&rows, filter, SkipCounts::ByName)),
     };
     // An error outside the cases has its own fault, which explains the exit when no case does.
     let exit = match ended.exit {
@@ -112,16 +113,6 @@ pub(super) fn executed(
         )
     }));
     executed
-}
-
-/// The cases that must give a result. One that skips itself is counted apart, unless the run asks
-/// for it by name, because then nothing else proves what was asked.
-fn judged(filter: Option<&Filter>, rows: &[CaseResult]) -> Vec<CaseId> {
-    let by_name = matches!(filter, Some(Filter::Case(_)));
-    rows.iter()
-        .filter(|row| by_name || row.reported != Reported::Skipped)
-        .map(|row| row.id.clone())
-        .collect()
 }
 
 fn outside(ctx: &RunCtx<'_>, tool: &str, errors: &[String]) -> Option<Diagnostic> {

@@ -20,15 +20,11 @@ struct Project {
 impl Project {
     /// `manifest` is that of the workspace, and `boundaries` are the files of that folder.
     fn new(manifest: &str, boundaries: &[(&str, &str)]) -> Self {
-        let sample = Sample::new();
+        let all = "checks: { env: { MODE: fast }, wrap: [env, WRAPPED=yes] }\n";
+        let sample = Sample::with_config(&[("fastgate.yaml", all)]);
         let notes = sample.dir.path().join(".git/ran");
         let project = Self { sample, notes };
         let root = project.root();
-        // The template's own config has the form of before.
-        std::fs::remove_dir_all(root.join(".fastgate")).expect("removed");
-        let _ = std::fs::remove_file(root.join("fastgate.toml"));
-        let all = "checks: { env: { MODE: fast }, wrap: [env, WRAPPED=yes] }\n";
-        project.sample.write(".fastgate/fastgate.yaml", all);
         project.sample.write(".gitignore", "target\n");
         for (name, text) in boundaries {
             let text = format!("{QUIET}{text}");
@@ -207,6 +203,28 @@ fn a_list_without_any_test_stays_red() {
     bare("pub fn second() {}\n");
     let text = project.ended(&CHANGED, 1);
     assert!(text.contains("it selected no test case"), "{text}");
+}
+
+/// A group of several Rust packages where none has any test must stay red when narrowed to one
+/// edited package, matching a whole run of the group.
+#[test]
+fn a_group_of_several_packages_without_any_test_stays_red_when_narrowed() {
+    let own = "language: rust\npaths: [rust/low/**, rust/apart/**, rust/Cargo.*]\n";
+    let project = Project::new(MEMBERS, &[("own", own)]);
+    project
+        .sample
+        .write("rust/apart/src/lib.rs", "pub fn a() {}\n");
+    project
+        .sample
+        .write("rust/low/src/lib.rs", "pub fn b() {}\n");
+    commit(project.root(), "two bare crates without tests");
+    let whole = project.ended(&["run", "own.unit"], 1);
+    assert!(whole.contains("it selected no test case"), "{whole}");
+    project
+        .sample
+        .write("rust/apart/src/lib.rs", "pub fn a() -> i32 { 1 }\n");
+    let narrowed = project.ended(&CHANGED, 1);
+    assert!(narrowed.contains("it selected no test case"), "{narrowed}");
 }
 
 /// Cargo reads its settings from the folder that it starts in. Here only those in `rust/` say where

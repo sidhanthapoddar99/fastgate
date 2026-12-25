@@ -9,7 +9,7 @@
 //! for a single tool invocation.
 
 mod agreed;
-mod databases;
+mod folder;
 mod kept;
 pub(super) mod managers;
 mod mise;
@@ -19,6 +19,7 @@ mod toolchain;
 pub(super) mod toolset;
 mod under;
 mod waited;
+pub use folder::rustup_deciding_folder;
 pub(super) use under::start_wrap;
 
 pub use missing::Told;
@@ -106,6 +107,15 @@ pub(crate) fn ask_managers_within<'a>(
 
 type Asked = (ToolQuery, Vec<(OsString, OsString)>);
 type AnswerCell = Arc<OnceLock<Result<String, String>>>;
+type MiseSafeKey = (String, std::path::PathBuf, Vec<(OsString, OsString)>);
+
+pub(super) fn is_rustup_which(query: &ToolQuery) -> bool {
+    shared::is_manager_which(query)
+        && Path::new(&query.program)
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("rustup"))
+}
 
 /// Each question's answer, by the question and its effective environment, safe to query from
 /// several threads at once.
@@ -113,6 +123,8 @@ pub(super) struct Answers {
     keys: CaseKeys,
     /// Taken when this phase began.
     began: Mark,
+    places: folder::Places,
+    mise_safe: Mutex<BTreeMap<MiseSafeKey, Arc<OnceLock<bool>>>>,
     local: Mutex<BTreeMap<Asked, AnswerCell>>,
     shared: Option<SharedMetadata>,
     /// The `cargo metadata` answers this phase records to hand to workers, or `None` while nobody
@@ -123,8 +135,6 @@ pub(super) struct Answers {
     moment: Mutex<Moment>,
     /// What the phase before answered, for the questions whose answer it settles.
     earlier: Option<Earlier>,
-    /// The state of each test database at each look.
-    databases: databases::States,
     /// Questions answered in this phase from `shared` rather than executed locally.
     shared_keys: Mutex<BTreeSet<Asked>>,
     /// Verified tool-probe stamps from this phase, moved into `earlier` on `next_phase()`.
@@ -178,6 +188,8 @@ impl Probes<'_> {
         if env != self.launched {
             return None;
         }
+        let folded = self.answers.fold_rust_version(query, env);
+        let query = folded.as_ref().unwrap_or(query);
         let asked = (query.clone(), self.effective.to_vec());
         if let Some(found) = self
             .answers
@@ -206,12 +218,13 @@ impl Answers {
         Self {
             keys,
             began: Mark::now(),
+            places: folder::Places::default(),
+            mise_safe: Mutex::default(),
             local: Mutex::new(BTreeMap::new()),
             shared: None,
             recorded: None,
             moment: Mutex::default(),
             earlier: None,
-            databases: databases::States::default(),
             shared_keys: Mutex::default(),
             stamps: Mutex::default(),
             unshareable_probe: AtomicBool::new(false),
@@ -229,8 +242,41 @@ impl Answers {
         }
     }
 
+    pub(super) fn with_root(&mut self, root: std::path::PathBuf) {
+        self.places.set_root(root);
+    }
+
     pub(super) fn keys(&self) -> &CaseKeys {
         &self.keys
+    }
+
+    /// Looks up a coordinator-recorded `mise env --json` digest for `decides`, while no command
+    /// has started in this process.
+    pub(in crate::verdict_cache) fn shared_mise_env(
+        &self,
+        decides: [u8; 32],
+    ) -> Option<Option<String>> {
+        if !Mark::BEGINNING.quiet() {
+            return None;
+        }
+        let key = fastgate_base::hex::encode(self.keys.for_result(&decides));
+        self.shared.as_ref()?.mise_env.get(&key).cloned()
+    }
+
+    /// Records a `mise env --json` digest for workers when this phase records shared metadata.
+    pub(in crate::verdict_cache) fn record_mise_env(
+        &self,
+        decides: [u8; 32],
+        digest: Option<String>,
+    ) {
+        if let Some(recorded) = &self.recorded {
+            let key = fastgate_base::hex::encode(self.keys.for_result(&decides));
+            recorded
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .mise_env
+                .insert(key, digest);
+        }
     }
 
     pub(super) fn has_unshareable_probe(&self) -> bool {
@@ -290,7 +336,6 @@ impl Answers {
     /// its answer names what a run at that moment would have started, and the second look reads the
     /// named program once more.
     pub(super) fn begin_confirmation(&mut self) {
-        self.databases.forget();
         self.wraps.forget_but_mise();
         let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
         let (managers, local): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(local)
@@ -320,8 +365,12 @@ impl Answers {
     /// Discards confirmation state after a failed confirmation while keeping coordinator records
     /// captured for unrelated missed siblings intact.
     pub(super) fn discard_confirmation(&mut self) {
-        self.databases.forget();
         self.wraps.forget();
+        self.places.clear();
+        self.mise_safe
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         self.earlier = None;
         self.local
             .get_mut()
@@ -349,8 +398,12 @@ impl Answers {
 
     fn ask_again(&mut self) {
         self.began = Mark::now();
-        self.databases.forget();
         self.wraps.forget();
+        self.places.clear();
+        self.mise_safe
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         let moment = self
             .moment
             .get_mut()
@@ -386,17 +439,6 @@ impl Answers {
     /// The marks that the look after the run rests on, when one of them is new.
     pub(super) fn agreed(&self) -> Option<Agreed> {
         self.agreed.seen()
-    }
-
-    /// The state of the test database `name` at the look `files`, which `by` tells, asked once for
-    /// every target that names it.
-    pub(super) fn database_state(
-        &self,
-        name: &str,
-        files: &Arc<Files>,
-        by: Option<&dyn crate::database::Databases>,
-    ) -> Result<String, String> {
-        self.databases.state(name, files, by)
     }
 
     /// Notes that a snapshot of this phase took the look `files` at the checkout.
@@ -542,6 +584,22 @@ impl Answers {
         Some(answer.to_owned())
     }
 
+    fn fold_rust_version(
+        &self,
+        query: &ToolQuery,
+        env: &BTreeMap<String, String>,
+    ) -> Option<ToolQuery> {
+        if !shared::is_foldable_rust_version(query, env) {
+            return None;
+        }
+        let anchor = self.places.rustup_anchor(&query.cwd, env);
+        (anchor != query.cwd).then(|| {
+            let mut folded = query.clone();
+            folded.cwd = anchor;
+            folded
+        })
+    }
+
     fn answer(
         &self,
         query: &ToolQuery,
@@ -549,6 +607,8 @@ impl Answers {
         limit: Duration,
         kept: impl FnOnce() -> Option<String>,
     ) -> Result<String, String> {
+        let folded = self.fold_rust_version(query, env);
+        let query = folded.as_ref().unwrap_or(query);
         let asked = (query.clone(), effective.to_vec());
         let cell = {
             let mut local = self.local.lock().unwrap_or_else(PoisonError::into_inner);
@@ -642,6 +702,54 @@ impl Answers {
         .clone()
     }
 
+    /// Delegates a version-manager query to its deciding ancestor folder when safe to do so.
+    fn delegated(
+        &self,
+        query: &ToolQuery,
+        (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
+        limit: Duration,
+    ) -> Option<Result<String, String>> {
+        if is_rustup_which(query) {
+            let anchor = self.places.rustup_anchor(&query.cwd, env);
+            if let Some(mut asked) = toolchain::compiler_of(query) {
+                asked.cwd = anchor.clone();
+                if let Some(program) = self
+                    .ask_within(&asked, effective, env, limit)
+                    .ok()
+                    .and_then(|said| toolchain::beside(query, &said))
+                {
+                    return Some(Ok(program));
+                }
+            }
+            if anchor != query.cwd {
+                let mut folded = query.clone();
+                folded.cwd = anchor;
+                return Some(self.ask_within(&folded, effective, env, limit));
+            }
+            return None;
+        }
+        if mise::lists_configs(query) || mise::is_mise_ls(query) {
+            let anchor = self.mise_effective_cwd(&query.program, &query.cwd, (effective, env));
+            if anchor != query.cwd {
+                let mut folded = query.clone();
+                folded.cwd = anchor;
+                return Some(self.ask_within(&folded, effective, env, limit));
+            }
+            return None;
+        }
+        if mise::is_mise_folders(query) {
+            let anchor = self.mise_effective_cwd(&query.program, &query.cwd, (effective, env));
+            if anchor != query.cwd {
+                let mut folded = query.clone();
+                folded.cwd = anchor;
+                if let Ok(out) = self.ask_within(&folded, effective, env, limit) {
+                    return Some(Ok(out));
+                }
+            }
+        }
+        None
+    }
+
     /// What the tool says now. Before a run, the folders that mise lists say which programs it
     /// starts. After it, mise says so itself, and an answer that its folders do not give is an
     /// error, so no pass rests on them. One question for the same facts is enough. Rustup names every
@@ -652,10 +760,8 @@ impl Answers {
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         limit: Duration,
     ) -> Result<String, String> {
-        let compiler = toolchain::compiler_of(query)
-            .and_then(|asked| self.ask_within(&asked, effective, env, limit).ok());
-        if let Some(program) = compiler.and_then(|said| toolchain::beside(query, &said)) {
-            return Ok(program);
+        if let Some(answer) = self.delegated(query, (effective, env), limit) {
+            return answer;
         }
         let folders = toolset::folders_of(query)
             .and_then(|asked| self.ask_within(&asked, effective, env, limit).ok());
@@ -669,6 +775,14 @@ impl Answers {
             && self.agreed.holds(mark)
         {
             return given.clone();
+        }
+        if given.is_some() {
+            let anchor = self.mise_effective_cwd(&query.program, &query.cwd, (effective, env));
+            if anchor != query.cwd {
+                let mut folded = query.clone();
+                folded.cwd = anchor;
+                return self.ask_within(&folded, effective, env, limit);
+            }
         }
         let question = shared::key_digest(&self.keys, query, effective);
         let late = reason(query, LATE);
@@ -789,21 +903,6 @@ fn run_with(
         return Err(failed(if too_old { mise::TOO_OLD } else { NO_ANSWER }));
     }
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
-}
-
-/// The folder to ask a target's tools from, chosen once per look. A step that the target needs
-/// may make its `cwd`, so until it does the nearest folder above that exists answers: it holds
-/// every config file a tool finds by walking up, and an answer asked there is kept under that
-/// folder, never under `cwd`. A target with no steps, or a `cwd` that is there, asks in `cwd`.
-pub(super) fn asked_from(cwd: &Path, prepared: bool) -> &Path {
-    let absent = |dir: &Path| matches!(dir.try_exists(), Ok(false));
-    if !prepared || !absent(cwd) {
-        return cwd;
-    }
-    cwd.ancestors()
-        .skip(1)
-        .find(|dir| !absent(dir))
-        .unwrap_or(cwd)
 }
 
 #[cfg(test)]

@@ -28,6 +28,12 @@ pub(super) fn check(
             faults.push(input.diagnostic(&code::BAD_VALUE, why));
         }
     }
+    for write in &service.writes {
+        let own = write.value.strip_prefix('!').unwrap_or(&write.value);
+        if let Err(why) = crate::select::matcher::project_glob(own) {
+            faults.push(write.diagnostic(&code::BAD_VALUE, why));
+        }
+    }
     for line in def.commands() {
         command(line, service, faults);
     }
@@ -213,7 +219,6 @@ fn tool(kind: &RunKind) -> &'static str {
         SuiteTool::Bun { .. } => "Bun",
         SuiteTool::Cmake { .. } => "CTest",
         SuiteTool::Dotnet { .. } => "dotnet test",
-        SuiteTool::Unity { .. } => "Unity",
     }
 }
 

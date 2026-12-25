@@ -13,7 +13,6 @@ mod analyze;
 pub(crate) mod cache;
 pub(crate) mod check;
 pub(crate) mod config;
-pub(crate) mod db;
 pub(crate) mod doctor;
 pub(crate) mod drift;
 pub(crate) mod explain;
@@ -48,7 +47,6 @@ pub(crate) mod uninstall;
 pub(crate) mod update;
 pub(crate) mod vulnerabilities;
 pub(crate) mod why;
-pub(crate) mod wrap_db;
 
 /// Every registered command, in registration order.
 pub(crate) const ALL: &[&Spec] = &[
@@ -80,9 +78,7 @@ pub(crate) const ALL: &[&Spec] = &[
     &uninstall::SPEC,
     &cache::SPEC,
     &projects::SPEC,
-    &db::SPEC,
     &resources::SPEC,
-    &wrap_db::SPEC,
     &queue::SPEC,
     &report::SPEC,
     &export::SPEC,

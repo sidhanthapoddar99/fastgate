@@ -26,12 +26,11 @@ use super::rows;
 use fastgate_analytics::commands::{
     self, Beside, Command, LANE_WAIT, Listed, Measured, Proof, Records, Span, spent_in, split,
 };
-use fastgate_analytics::insights::Snapshot;
 use fastgate_base::starter::Starter;
 use fastgate_base::trace::TracePacket;
 use fastgate_base::widths::Widths;
 use fastgate_store::{Home, ProjectId, logs::started::Started};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -65,7 +64,7 @@ impl Origin {
     /// The checkout of the current folder, for a command that failed before it knew its project,
     /// such as one with a broken config. `None` outside a repository and where no home is kept yet,
     /// because a failed command makes neither.
-    pub(crate) fn here() -> Option<Self> {
+    fn here() -> Option<Self> {
         let home = Home::existing(&fastgate_store::locate().ok()?).ok()??;
         let repo = fastgate_workspace::git::Repo::open(&std::env::current_dir().ok()?).ok()?;
         Some(Self {
@@ -83,6 +82,13 @@ impl Origin {
             ended: Ended::default(),
             saved: LastSave::default(),
         })
+    }
+
+    /// Where a command that ended with `exit` ran: the `known` place, or the current folder for one
+    /// that failed before it knew its project, because nobody would learn of it otherwise.
+    pub(crate) fn of_ended(known: Option<Self>, exit: u8) -> Option<Self> {
+        let failed = !matches!(exit, 0 | STOPPED);
+        known.or_else(|| failed.then(Self::here).flatten())
     }
 
     /// What the queue granted the command: `memory` bytes and `threads`.
@@ -125,11 +131,20 @@ pub(crate) struct Costs {
     tracked: Option<saved::Saved>,
     /// The code of its first error.
     pub code: Option<String>,
-    /// The suggestions it found at its end, when it looked for them.
-    pub held: Option<Snapshot>,
 }
 
 impl Costs {
+    /// Adds to the report of the command what names it for later ones, what it held and what set
+    /// its end.
+    pub(crate) fn describe(&self, doc: &mut Value) {
+        doc["short_id"] = json!(self.command.short_id);
+        doc["fastgate"] = json!(self.command.fastgate);
+        doc["widths"] = json!(self.command.widths);
+        if let Some(end) = self.end_set_by() {
+            doc["end_set_by"] = end;
+        }
+    }
+
     /// What the command leaves beside its costs. `last` says when the last kept command of a
     /// project's checkout started before a moment, or nothing when the store cannot tell.
     pub(crate) fn records(
@@ -160,20 +175,26 @@ impl Costs {
             .collect()
     }
 
-    /// The command as it ended. `fastgate last` learns how it ended too, until its report is kept.
+    /// Tells `fastgate last` how the command ended, for as long as no report of it is kept. So this
+    /// comes before the report, which takes it back.
+    pub(crate) fn tell_end(&self, exit: u8) {
+        // An interrupted run has kept its report by now.
+        if exit == STOPPED {
+            return;
+        }
+        let command = &self.command;
+        Started::now(&command.command)
+            .ended(command.started_ms, exit, self.code.clone())
+            .keep(
+                &self.origin.home,
+                &self.origin.project,
+                Path::new(&command.worktree),
+            );
+    }
+
+    /// The command as it ended.
     pub(crate) fn settled(mut self, exit: u8) -> Command {
         self.command.exit = exit;
-        // An interrupted run has kept its report by now.
-        if exit != STOPPED {
-            let command = &self.command;
-            Started::now(&command.command)
-                .ended(command.started_ms, exit, self.code)
-                .keep(
-                    &self.origin.home,
-                    &self.origin.project,
-                    Path::new(&command.worktree),
-                );
-        }
         self.command
     }
 }
@@ -291,7 +312,6 @@ pub(crate) fn of(
             .find(|row| row["severity"] == "error")
             .and_then(|row| row["code"].as_str())
             .map(str::to_owned),
-        held: None,
         records,
         tracked: uncommitted.tracked,
         command: Command {

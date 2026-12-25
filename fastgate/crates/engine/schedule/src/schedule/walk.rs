@@ -3,7 +3,7 @@
 
 use super::{Live, Reason, Verdict, Waiter};
 use super::{charges::Charges, room::Room};
-use crate::model::{CgroupMemory, LockMode, Ticket};
+use crate::model::CgroupMemory;
 use fastgate_base::RunId;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -49,8 +49,6 @@ pub(super) struct Walk<'a> {
     pub starts_first: bool,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
     pub spent: BTreeMap<PathBuf, Charges>,
-    /// Each lock the waiters ask for, with when each asked, its run and its mode.
-    pub claims: std::rc::Rc<BTreeMap<String, Vec<Claim>>>,
     pub child_rooms: &'a BTreeMap<crate::model::Registration, Result<u64, String>>,
 }
 
@@ -64,28 +62,6 @@ pub(super) struct Pass<'a> {
     pub leases: &'a [Live],
     /// The waiters after it, with the budget each plans on.
     pub behind: Vec<(&'a Waiter, crate::model::Budget)>,
-}
-
-/// One waiter's claim on a lock: its registration order, run ID, and mode.
-pub(super) struct Claim {
-    seq: u64,
-    run: RunId,
-    mode: LockMode,
-}
-
-/// Each lock the waiters ask for, with when each asked, its run and its mode.
-pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
-    let mut out: BTreeMap<String, Vec<_>> = BTreeMap::new();
-    for t in waiters.iter().map(|w| &w.ticket) {
-        for (name, mode) in &t.ask.locks {
-            out.entry(name.clone()).or_default().push(Claim {
-                seq: t.seq,
-                run: t.run.clone(),
-                mode: *mode,
-            });
-        }
-    }
-    out
 }
 
 impl Walk<'_> {
@@ -196,13 +172,7 @@ impl Walk<'_> {
             let first = self.ahead_below.entry(dir.clone());
             first.or_insert_with(|| t.run.clone());
         }
-        if starved
-            && self.room.attainable(t)
-            && !matches!(
-                reason,
-                Reason::BehindLock { .. } | Reason::BehindAlone { .. }
-            )
-        {
+        if starved && self.room.attainable(t) && !matches!(reason, Reason::BehindAlone { .. }) {
             self.room.hold_slots(t);
             self.room.hold_share(t);
         }
@@ -225,7 +195,6 @@ impl Walk<'_> {
         if !matches!(below, Err(Reason::Cgroup { room, .. }) if left < room) {
             below.clone()?;
         }
-        self.lock_order(t)?;
         let threads = self.room.fits(t, self.bound(w))?;
         below?;
         let below = || w.bounds.iter().find_map(|b| self.ahead_below.get(&b.dir));
@@ -250,25 +219,6 @@ impl Walk<'_> {
         };
         self.room.fit_child(&w.ticket, parent, available)
     }
-
-    /// Whether a run that asked earlier waits for a lock `t` asks for in a mode that conflicts:
-    /// conflicting claims go in the order they arrived, whatever the class, and readers pass
-    /// readers.
-    fn lock_order(&self, t: &Ticket) -> Result<(), Reason> {
-        for (name, mode) in &t.ask.locks {
-            let earlier = self.claims.get(name).into_iter().flatten().find(|claim| {
-                (claim.seq, &claim.run) < t.arrival()
-                    && (claim.mode == LockMode::Exclusive || *mode == LockMode::Exclusive)
-            });
-            if let Some(claim) = earlier {
-                return Err(Reason::BehindLock {
-                    name: name.clone(),
-                    run: claim.run.clone(),
-                });
-            }
-        }
-        Ok(())
-    }
 }
 
 /// Whether every cgroup above the waiter has room for `need`, after what is spent under it.
@@ -292,8 +242,8 @@ fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, Charges>, need: u64) -> Result<(
 }
 
 /// Whether `reason` is room every run shares, so a starved run waiting on it holds back the
-/// runs after it. Its project's share, a slot or a lock are not: holding others back would free none
-/// of them for it. Nor is the room below a memory limit, which only the runs below it share.
+/// runs after it. Its project's share or a slot are not: holding others back would free neither for
+/// it. Nor is the room below a memory limit, which only the runs below it share.
 pub(super) fn shared(reason: &Reason) -> bool {
     matches!(
         reason,

@@ -100,14 +100,11 @@ impl Blocks<'_> {
         Ok(RunKind::Rust(RustTest {
             build,
             doc_only: false,
-            case_wrap: Vec::new(),
-            filter: None,
             case_prefixes: Vec::new(),
             names: Default::default(),
             flags: Vec::new(),
             run_ignored: Default::default(),
             parallel: true,
-            data_readers: None,
         }))
     }
 }
@@ -127,10 +124,8 @@ fn asked(kind: RunKind, folder: PathBuf) -> Run {
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
-        database: None,
         resources: Vec::new(),
         resource_env: BTreeMap::new(),
         requests: Default::default(),
-        connections_per_case: None,
     }
 }

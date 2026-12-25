@@ -21,10 +21,7 @@ pub(in crate::graph) enum Fact {
     Resource {
         /// What the key of the work holds of it.
         key: String,
-        /// Stands for what its own command said that it is, such as the ID of an image.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        identity: Option<String>,
-        /// Stands for its description in the config, with the memory that it may take.
+        /// Stands for its description in the config.
         settings: String,
         /// Whether other targets of the run used the same copy.
         shared: bool,
@@ -40,7 +37,6 @@ pub enum RunFact<'v> {
     Resource {
         /// What the key of the work holds of it, which tells nobody what it was made from.
         key: &'v str,
-        identity: Option<&'v str>,
         settings: &'v str,
         shared: bool,
     },
@@ -66,12 +62,10 @@ impl Results {
             RunFact::Private(value) => Fact::Print(print(value)),
             RunFact::Resource {
                 key,
-                identity,
                 settings,
                 shared,
             } => Fact::Resource {
                 key: key.to_owned(),
-                identity: identity.map(print),
                 settings: print(settings),
                 shared,
             },

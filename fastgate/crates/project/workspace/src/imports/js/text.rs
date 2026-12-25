@@ -1,6 +1,9 @@
 //! What the text of a JavaScript file says about its imports.
 
 use crate::imports::starts_word;
+use aho_corasick::AhoCorasick;
+use std::borrow::Cow;
+use std::sync::OnceLock;
 
 /// The words in front of a text that make it an import.
 const IMPORTS: [&str; 12] = [
@@ -40,8 +43,35 @@ pub(super) fn imports(head: &str) -> bool {
     })
 }
 
+/// Keywords that can make a line compute an import name, matched in one pass before deeper checks.
+const COMPUTED_HINTS: [&str; 13] = [
+    "createRequire(",
+    "import.meta.glob",
+    "require.context",
+    "import",
+    "require",
+    "require.resolve",
+    "requireActual",
+    "requireMock",
+    "importActual",
+    "importMock",
+    "doMock",
+    "unstable_mockModule",
+    "import.meta.resolve",
+];
+
+fn computed_matcher() -> &'static AhoCorasick {
+    static MATCHER: OnceLock<AhoCorasick> = OnceLock::new();
+    MATCHER.get_or_init(|| {
+        AhoCorasick::new(COMPUTED_HINTS).expect("static computed import hints compile")
+    })
+}
+
 /// Whether an import on this line takes something other than one plain text.
 pub(super) fn computed(line: &str, rest: &str) -> bool {
+    if !computed_matcher().is_match(line) {
+        return false;
+    }
     // A `require` that gets another name is not seen when it is called.
     let renamed = line.contains("createRequire(") && !line.contains("require =");
     if renamed || line.contains("import.meta.glob") || line.contains("require.context") {
@@ -83,8 +113,11 @@ fn method(before: &str, name: &str) -> bool {
 }
 
 /// The text with every `import type ... from "..."` blanked, because no code is left of it.
-pub(super) fn without_types(text: &str) -> String {
-    let mut out = text.to_owned();
+pub(super) fn without_types(text: &str) -> Cow<'_, str> {
+    if !text.contains("type") {
+        return Cow::Borrowed(text);
+    }
+    let mut out: Option<String> = None;
     for word in ["import", "export"] {
         for (at, _) in text
             .match_indices(word)
@@ -99,11 +132,12 @@ pub(super) fn without_types(text: &str) -> String {
                 .map(|c| if c == '\n' { c } else { ' ' })
                 .collect();
             if blank.len() == range.len() {
-                out.replace_range(range, &blank);
+                out.get_or_insert_with(|| text.to_owned())
+                    .replace_range(range, &blank);
             }
         }
     }
-    out
+    out.map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
 /// Where ` type { a, b as c } from "x"` ends, when the text starts with exactly that.

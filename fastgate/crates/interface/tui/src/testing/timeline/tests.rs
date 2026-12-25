@@ -3,14 +3,14 @@
 
 use super::{SECONDS, at};
 use crate::testing::story;
-use fastgate_status::{Commands, Part, QueueView, Status};
+use fastgate_status::{Commands, QueueView, Status};
 
 fn queue(doc: &Status) -> &QueueView {
     doc.queue.read().expect("the queue was read")
 }
 
 fn commands(doc: &Status) -> &Commands {
-    let c = doc.commands.as_ref().and_then(Part::read);
+    let c = doc.commands.read();
     c.expect("the commands were read")
 }
 

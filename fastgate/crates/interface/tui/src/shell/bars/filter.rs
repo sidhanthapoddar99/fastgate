@@ -320,7 +320,7 @@ fn temporary(app: &App, short: bool) -> Option<Piece> {
         false => ("hidden", Role::Dim),
     };
     let (text, role) = match (cx.temporary(), &cx.doc.temporary) {
-        (0, Some(Part::Unknown { .. })) => ("temporary unknown".to_owned(), Role::Warn),
+        (0, Part::Unknown { .. }) => ("temporary unknown".to_owned(), Role::Warn),
         (0, _) => return None,
         _ if short => (format!("{number} {state}"), role),
         _ => (format!("{number} temporary {state}"), role),

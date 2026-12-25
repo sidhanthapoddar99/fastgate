@@ -1,9 +1,9 @@
 //! How much of a run's grant its builds and test processes share.
 
 use super::is_gate;
-use crate::frame::worker::{BuildFolder, WorkerPlan};
+use crate::frame::worker::BuildFolder;
 use fastgate_queue::lease::Lease;
-use fastgate_run::machine::Allowance;
+use fastgate_schedule::run_table::Allowance;
 use fastgate_workspace::config::Loaded;
 
 /// The memory the run's builds and test processes share: what its builds' folder and its services
@@ -43,17 +43,9 @@ fn left(grant: u64, copies: u64, whole: bool, threads: u32) -> Allowance {
 
 /// What the services that the run starts for `targets` take of its own grant. That is none where
 /// their memory is split off the grant, as [`Lease::external_memory`] says.
-pub(super) fn shared_copies(
-    lease: &Lease,
-    plan: Option<&WorkerPlan>,
-    loaded: &Loaded,
-    targets: &[String],
-) -> u64 {
+pub(super) fn shared_copies(lease: &Lease, loaded: &Loaded, targets: &[String]) -> u64 {
     if !fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
         return 0;
-    }
-    if let Some(work) = plan.and_then(WorkerPlan::databases) {
-        return work.resources;
     }
     // The run reserved this same amount before it started. If it cannot be read again, nothing is
     // left for a build or a case, and each says so.

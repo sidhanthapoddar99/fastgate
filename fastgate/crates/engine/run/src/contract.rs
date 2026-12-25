@@ -5,11 +5,9 @@
 use crate::case::{CaseId, CaseResult};
 use crate::process::Launcher;
 use fastgate_reuse::compiled::CompiledInputs;
-use fastgate_reuse::program::{Mode, Passes, Under};
 use fastgate_workspace::config::Run;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// What a runner's list step names, because tools list at different grains: one lists every
@@ -49,6 +47,13 @@ pub struct CasePriority {
     pub p95: Option<Duration>,
 }
 
+/// The threads of a target whose runner starts its test processes one by one, as its run counts them.
+pub trait Slots: Sync {
+    /// The target goes on with `wanted` processes, on one thread each. Gives how many of them may run,
+    /// which is always one at least. The threads beyond `wanted` go to the run's other work.
+    fn hold(&self, wanted: u32) -> u32;
+}
+
 /// What a runner reads about the target it runs.
 pub struct RunCtx<'a> {
     /// The project root, the base of every path in the config.
@@ -67,8 +72,8 @@ pub struct RunCtx<'a> {
     pub left_out: &'a [CaseId],
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
-    /// Private copies chosen at admission, including the controller of a ranged pool.
-    pub pool_copies: Option<u32>,
+    /// Where that can change while the target runs.
+    pub(crate) slots: Option<&'a dyn Slots>,
     /// The histories of cases in their runner's case IDs.
     pub case_order: &'a [CasePriority],
     /// The files the run's change holds, relative to `root`, empty for a run over no change. A
@@ -85,13 +90,8 @@ pub struct RunCtx<'a> {
     /// Whether a shared build record should carry the builder's compiler version answer.
     pub builder_compiler: BuilderCompiler<'a>,
     pub(crate) probes: Option<crate::verdict_cache::Probes<'a>>,
-    /// What the runner may do with each test program's own pass, `None` when the run reuses no
-    /// pass of the target.
-    pub programs: Option<&'a Programs>,
     /// Whether fastgate's own program can start under the target's `wrap`.
     pub leads_back: crate::verdict_cache::LeadsBack<'a>,
-    /// Exact list selected from the initial snapshot, when one was taken.
-    pub test_files: Option<&'a [String]>,
     /// How to handle test results saved by the runner itself.
     pub replay: ToolReplay,
     /// The target that this one is a part of.
@@ -101,6 +101,14 @@ pub struct RunCtx<'a> {
 }
 
 impl RunCtx<'_> {
+    /// How many of `wanted` test processes may run now, on one thread each, and always one at least.
+    /// The target keeps a thread for each of those. A runner asks again when it has work for another
+    /// number of them, and what it needs no more goes to the run's other work.
+    pub fn hold(&self, wanted: u32) -> u32 {
+        let own = || wanted.clamp(1, self.width.max(1));
+        self.slots.map_or_else(own, |slots| slots.hold(wanted))
+    }
+
     /// The target as the run names it, which is the whole one for a part.
     pub fn whole_target(&self) -> &str {
         self.part_of.unwrap_or(self.target)
@@ -118,70 +126,6 @@ pub enum ToolReplay {
     Off,
 }
 
-/// What a run lets a runner do with a test program's own pass.
-pub struct Programs {
-    pub mode: Mode,
-    /// The digest of the part of the target's key that no file holds: its action, settings and
-    /// environment, written as the target's key writes them. A program's key holds it, so a pass
-    /// is kept only under the same. It holds the names of the ignored entries that the run watches
-    /// too, because a test never ran beside a new one.
-    pub settled: String,
-    /// Those entries. The watch tells what a test opens there, so no key counts what lies in them.
-    pub watched: Vec<PathBuf>,
-    sample: fastgate_cache::ordinary::SampleRate,
-    left: Mutex<Vec<(Passes, Vec<Under>)>>,
-    told: Mutex<Vec<String>>,
-}
-
-impl Programs {
-    pub(crate) fn new(
-        mode: Mode,
-        (settled, watched): (String, Vec<PathBuf>),
-        sample: fastgate_cache::ordinary::SampleRate,
-    ) -> Self {
-        Self {
-            mode,
-            settled,
-            watched,
-            sample,
-            left: Mutex::default(),
-            told: Mutex::default(),
-        }
-    }
-
-    /// Leaves with the run the passes of tests that passed while their keys held. The run keeps them
-    /// once it knows that the tests read no ignored file that nothing names.
-    pub fn leave(&self, passes: Passes, under: Vec<Under>) {
-        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-        left.push((passes, under));
-    }
-
-    /// Says for `fastgate why` what the runner found of the tests' passes, one line at a time.
-    pub fn tell(&self, line: String) {
-        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        told.push(line);
-    }
-
-    /// Every line that a runner told.
-    pub(crate) fn told(&self) -> Vec<String> {
-        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut told)
-    }
-
-    /// Every pass that a runner left.
-    pub(crate) fn left(self) -> Vec<(Passes, Vec<Under>)> {
-        self.left
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Whether the run checks this kept pass by running its program, at the rate it checks a
-    /// target's. A draw that cannot be made checks.
-    pub fn draw(&self) -> bool {
-        self.sample.sample().unwrap_or(true)
-    }
-}
-
 /// The file in a run's folder that is there once a build of the run in the checkout's own folder has
 /// ended. A run that would build in the same folder waits for it in the queue.
 pub const BUILT: &str = "first-build-ended";
@@ -196,18 +140,6 @@ impl RunCtx<'_> {
         ) {
             let _ = std::fs::File::create(self.invocation_folder.path().join(BUILT));
         }
-    }
-
-    /// Ask a tool before the first workload, taking its answer from the target's lookup
-    /// only when the question and the whole environment are the same. Without a fallback
-    /// timeout this only reads the lookup, leaving the caller to handle a miss.
-    pub fn ask_initial(
-        &self,
-        query: &crate::language::ToolQuery,
-        fallback: Option<Duration>,
-    ) -> Option<String> {
-        self.launcher
-            .ask_with(query, fallback, self.probes.as_ref())
     }
 
     /// Report why this target could not start. The runner decides whether the cause
@@ -270,6 +202,8 @@ pub enum Listing {
 
 mod filter;
 pub use filter::Filter;
+mod judged;
+pub use judged::{SkipCounts, judged_cases, judged_rows};
 
 /// Where results go as each case ends, so a killed run keeps what finished and progress is live.
 pub trait ResultSink {
@@ -363,6 +297,9 @@ pub struct Built {
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party inputs compiled into or named by build scripts of this target's build.
     pub compiled_inputs: Option<CompiledInputs>,
+    /// Files that say that the build folder still holds this build, while each of them has the content
+    /// of this digest. Empty when the runner has no such files.
+    pub held_by: Vec<(PathBuf, [u8; 32])>,
 }
 
 /// Whether a shared build record needs the builder's compiler version answer.

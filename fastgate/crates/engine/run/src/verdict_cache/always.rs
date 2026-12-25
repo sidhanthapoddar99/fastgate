@@ -10,8 +10,7 @@
 //! end stores a new one, and only while that mark is still the last. So a run that is stopped,
 //! killed or never reports leaves no pass, whatever the cause. A target that never started, as in a
 //! run that waits for its turn, keeps its pass. Any other end than a green one is marked by the
-//! target's name alone and ends the passes of every checkout, and so is a step it needs that
-//! failed.
+//! target's name alone and ends the passes of every checkout.
 //!
 //! One limit is accepted. The mark of a start is not flushed to the disk, so a power cut in the second
 //! after it can lose it. A run that is killed, or stopped after a failed case, leaves its block, which
@@ -43,6 +42,12 @@ pub enum Always {
 pub fn always_runs(loaded: &Loaded, target: &str) -> bool {
     let defined = loaded.project.target.get(target);
     defined.is_some_and(|target| target.value.cache_inputs == CacheInputs::Never)
+}
+
+/// Whether `target` always runs because it has no `reads`, rather than `reuse: false`.
+pub(super) fn missing_reads(loaded: &Loaded, target: &str) -> bool {
+    let defined = loaded.project.target.get(target);
+    defined.is_some_and(|target| target.value.says_reads == Some(false))
 }
 
 /// What the key of a target holds beside its own inputs: for one that always runs, `everything` of

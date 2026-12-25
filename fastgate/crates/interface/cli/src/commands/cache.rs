@@ -4,6 +4,7 @@ pub(crate) mod by_days;
 pub(crate) mod daily;
 mod inspect;
 pub(crate) mod old_builds;
+pub(crate) mod old_servers;
 
 use super::load_args::HOME_VAR;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -132,21 +133,6 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
         ),
         _ => unreachable!("known cache subcommand"),
     }
-}
-
-pub(crate) fn record_limit(
-    home: &Home,
-    project: &ProjectId,
-    loaded: &fastgate_workspace::config::Loaded,
-) -> Option<Diagnostic> {
-    fastgate_cache::maintenance::record_pass_limit(home, project, loaded.pass_limit_override())
-        .err()
-        .map(|e| {
-            Diagnostic::warning(
-                &codes::home::HOME_IO,
-                format!("could not save the pass limit for {project}: {e}"),
-            )
-        })
 }
 
 fn policy(global: &fastgate_workspace::config::load::LoadedGlobal) -> Policy {

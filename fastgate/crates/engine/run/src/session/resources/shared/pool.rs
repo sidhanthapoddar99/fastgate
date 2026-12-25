@@ -97,7 +97,6 @@ impl RunServices {
         memory: u64,
         fixed: bool,
         filter: Option<&crate::contract::Filter>,
-        copies: u32,
     ) -> Result<Self, String> {
         if !loaded
             .project
@@ -114,7 +113,6 @@ impl RunServices {
                 lifetime = lifetime.saturating_add(loaded.config.runs[id.run_name()].timeout);
             }),
             filter,
-            copies,
         );
         if !selected
             .iter()

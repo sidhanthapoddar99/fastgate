@@ -1,6 +1,6 @@
 //! Which checkouts share their builds when the project says nothing, and how quiet that is.
 
-use super::{Lab, RUN, Report, commit, release, write};
+use super::{Lab, RUN, Report, TESTS, commit, release};
 use crate::common::git;
 use serde_json::Value;
 use std::fs;
@@ -15,15 +15,7 @@ impl Lab {
     /// A project whose config does not name the setting.
     pub(super) fn silent() -> Option<Self> {
         let lab = Self::new()?;
-        let config =
-            crate::common::project_text(lab.first().join("fastgate.toml")).expect("config");
-        let config = config.replace("rust.test.share-builds = true\n", "");
-        assert!(!config.contains("share-builds"));
-        write(
-            lab.first(),
-            "fastgate.toml",
-            &crate::common::bounded(config),
-        );
+        lab.config(TESTS, &[]);
         commit(lab.first());
         Some(lab)
     }
@@ -56,13 +48,13 @@ fn a_linked_worktree_shares_by_default_and_no_other_checkout_does() {
         kept_to_itself(&lab, root, &lab.run(root));
     }
     let linked = lab.checkout("linked", 2);
-    let off = "rust.test.share-builds=false";
+    let off = "languages.rust.share-builds=false";
     let report = lab.report(&linked, &[&RUN[..], &["--set", off]].concat());
     kept_to_itself(&lab, &linked, &report);
     fs::remove_dir_all(linked.join("target")).expect("the worktree's own builds");
     lab.run(&linked).built_in(1, 0);
     assert!(!linked.join("target/debug/build").exists());
-    let on = "rust.test.share-builds=true";
+    let on = "languages.rust.share-builds=true";
     let report = lab.report(first, &[&RUN[..], &["--set", on]].concat());
     report.built_in(1, 0);
 }
@@ -86,7 +78,7 @@ fn a_run_that_did_not_ask_to_share_is_quiet_when_it_cannot() {
         !String::from_utf8_lossy(&text).contains("build lane"),
         "{text:?}"
     );
-    let asked = run(&["--set", "rust.test.share-builds=true"]);
+    let asked = run(&["--set", "languages.rust.share-builds=true"]);
     asked.built_outside("`RUSTC_WRAPPER` is set");
     assert!(warns(&asked), "{asked:?}");
 }
@@ -96,12 +88,12 @@ fn a_run_that_did_not_ask_to_share_starts_in_time_when_every_lane_stays_busy() {
     let Some(lab) = Lab::silent() else { return };
     let (a, b) = (lab.checkout("a", 1), lab.checkout("b", 2));
     lab.run(&a).built_in(1, 0);
-    let off = "rust.test.share-builds=false";
+    let off = "languages.rust.share-builds=false";
     let warm = lab.report(&b, &[&RUN[..], &["--set", off]].concat());
     warm.built_outside(NO_RAM);
     lab.patience(Duration::from_secs(600));
     let holder = lab.hold(&a);
-    let soon = [&RUN[..], &["--set", "target.app.timeout=16s"]].concat();
+    let soon = [&RUN[..], &["--set", "app.unit.limit=16s"]].concat();
     let report = lab.report(&b, &soon);
     release(&a, holder);
     report.built_outside("every build lane stayed busy");

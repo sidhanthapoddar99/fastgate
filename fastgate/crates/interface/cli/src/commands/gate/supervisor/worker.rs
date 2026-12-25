@@ -15,16 +15,22 @@ use fastgate_queue::launch::{Interrupt, Role, StartWait};
 use std::io::Write;
 use std::time::Duration;
 
+/// Why a gate worker asks the supervisor for another round.
+pub(super) enum Retry {
+    Memory(Box<Before>),
+    ServiceReservation,
+}
+
 impl Coordinator<'_, '_> {
     /// Runs the worker to its end and settles its report. A worker that was stopped at its own memory
-    /// limit gives back the stop when another round may run in its place.
+    /// limit, or whose late-starting check needs a service reservation, asks for another round.
     pub(super) fn launch_worker(
         &self,
         (lease, plan): (&mut Lease, &crate::frame::WorkerPlan),
         (timeout, interrupt): (Duration, &Interrupt),
         (report, warnings): (&mut Report, &mut Vec<Diagnostic>),
         mut learns: Learns<'_>,
-    ) -> Result<Option<Before>, Failure> {
+    ) -> Result<Option<Retry>, Failure> {
         // Only the inherited stdout handle reaches the worker. It first holds what the tools told this
         // gate so far, and the worker's report goes on after it.
         let mut capture = tempfile::tempfile().map_err(io_fault)?;
@@ -72,9 +78,23 @@ impl Coordinator<'_, '_> {
         if settled.is_err() {
             report.tell_failed(&failed);
         }
-        let cleanup = crate::commands::db::retire_workers(lease);
+        let cleanup = crate::commands::resources::recovery::finish(lease);
         if stop.is_some() && !report.is_red() && failed.is_empty() {
             stopped_everywhere(self.home, self.project, lease.run().as_str());
+        }
+        if report.needs_service_reservation
+            && settled.is_ok()
+            && cleanup.is_ok()
+            && !report.is_red()
+            && failed.is_empty()
+            && !interrupt.requested()
+        {
+            if learns.service_retries < 2 {
+                return Ok(Some(Retry::ServiceReservation));
+            }
+            return Err(super::fault(
+                "a check with a service needed a fresh reservation while files kept changing",
+            ));
         }
         let again = stop.as_mut().and_then(|stop| stop.again.take());
         if let Some(stopped) = again
@@ -85,7 +105,7 @@ impl Coordinator<'_, '_> {
             && !interrupt.requested()
         {
             report.add([stopped.said()]);
-            return Ok(Some(stopped));
+            return Ok(Some(Retry::Memory(Box::new(stopped))));
         }
         let twice = learns.before.is_some();
         if let Some(sample) = green.filter(|_| settled.is_ok() && cleanup.is_ok()) {

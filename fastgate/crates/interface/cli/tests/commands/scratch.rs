@@ -21,8 +21,16 @@ fn the_next_run_sweeps_a_guarded_producer_after_the_cli_is_killed() {
     }
 }
 
+/// Gives the sample one check, `api.unit`, that runs these words, with `more` options.
+fn running(sample: &Sample, words: &str, more: &str) {
+    let api = format!(
+        "paths: ['**']\ncustom:\n  unit: {{ type: test, run: {words}, reads: []{more} }}\n"
+    );
+    sample.config(&[("boundaries/api.yaml", &api)]);
+}
+
 fn recover(guard: &str) {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let runtime = tempfile::tempdir_in("/dev/shm").expect("private tmpfs runtime");
     let address = if guard == "required" {
         let actual =
@@ -37,21 +45,17 @@ fn recover(guard: &str) {
         String::new()
     };
     let marker = s.dir.path().join("producer");
-    let project = s.dir.path().join("producer.toml");
-    crate::common::write_project(
-        &project,
-        format!(
-            "[target.e]\nrunner = \"command\"\njunit = true\ncommand = [\"sh\", \"-c\", \
-             \"echo raw-producer-output > \\\"$FASTGATE_JUNIT\\\"; printf '%s\\\\n%s\\\\n' \
-             \\\"$$\\\" \\\"$FASTGATE_JUNIT\\\" > '{}'; exec sleep 600\"]\n",
-            marker.display(),
-        ),
-    )
-    .expect("write config");
+    let script = format!(
+        "echo raw-producer-output > \"$FASTGATE_JUNIT\"\n\
+         printf '%s\\n%s\\n' \"$$\" \"$FASTGATE_JUNIT\" > '{}'\nexec sleep 600\n",
+        marker.display(),
+    );
+    s.write("produce.sh", &script);
+    running(&s, "[sh, produce.sh]", ", report: junit");
     let stderr = s.dir.path().join("recovery-run.stderr");
     let mut child = s
         .command()
-        .args(["run", "--config", project.to_str().expect("path")])
+        .args(["run"])
         .env("XDG_RUNTIME_DIR", runtime.path())
         .env("DBUS_SESSION_BUS_ADDRESS", &address)
         .env("FASTGATE_GUARD", guard)
@@ -115,10 +119,8 @@ fn recover(guard: &str) {
         raw.is_file(),
         "the process died before it could clean its output"
     );
-    // The producer's config shares the folder, so it replaced the sample's boundaries.
-    let own = s.dir.path().join("fastgate.toml");
-    let text = common::project_text(&own).expect("the sample's config");
-    common::write_test_project(&own, text).expect("the sample's config again");
+    // The next run has another check, so it starts no producer.
+    running(&s, "['true']", "");
     let next_runtime = tempfile::tempdir_in("/dev/shm").expect("new runtime");
     let out = s.run_env(
         &["run", "--json"],
@@ -180,7 +182,7 @@ fn the_recovery_fixture_refuses_to_kill_a_pid_with_a_different_start_time() {
 fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
     use std::os::unix::process::CommandExt;
 
-    let sample = Sample::new();
+    let sample = Sample::of_the_examples();
     let root = scratch_root(&sample);
     let stale = orphan(&root, "prior-boot-fixture");
     let mut child = Command::new("sleep")
@@ -260,7 +262,7 @@ fn orphan(root: &Path, name: &str) -> PathBuf {
 
 #[test]
 fn an_unretirable_scope_record_warns_and_both_guard_modes_start() {
-    let sample = Sample::new();
+    let sample = Sample::of_the_examples();
     let path = orphan(&scratch_root(&sample), "unretirable-scope");
     let boot = fastgate_base::process::boot_id().expect("boot ID");
     let scope = path.join("scope");
@@ -299,8 +301,8 @@ fn an_unretirable_scope_record_warns_and_both_guard_modes_start() {
 
 #[test]
 fn a_home_inside_a_scratch_root_keeps_its_history() {
-    let outer = Sample::new();
-    let inner = Sample::new();
+    let outer = Sample::of_the_examples();
+    let inner = Sample::of_the_examples();
     let secret = "fixture-scratch-token-value";
     let home = scratch_root(&outer).join(format!("another-home-{secret}"));
     common::fixture::configure_home(&home);
@@ -310,7 +312,7 @@ fn a_home_inside_a_scratch_root_keeps_its_history() {
     ];
     let run = inner.run_env(&["run", "--json"], &inner_env);
     assert_eq!(code(&run), 0, "{}", common::stdout(&run));
-    let before = inner.run_env(&["times", "t", "--json"], &inner_env);
+    let before = inner.run_env(&["times", "api.unit", "--json"], &inner_env);
     assert_eq!(code(&before), 0, "{}", common::stdout(&before));
 
     let before_doc: serde_json::Value = serde_json::from_slice(&before.stdout).expect("JSON");
@@ -322,7 +324,7 @@ fn a_home_inside_a_scratch_root_keeps_its_history() {
     assert_eq!(code(&sweep), 0, "{}", common::stdout(&sweep));
     assert!(home.is_dir(), "the sweep deleted another configured home");
     assert!(!home.join(".lock").exists(), "the sweep touched the home");
-    let after = inner.run_env(&["times", "t", "--json"], &inner_env);
+    let after = inner.run_env(&["times", "api.unit", "--json"], &inner_env);
     assert_eq!(code(&after), 0, "{}", common::stdout(&after));
     assert_eq!(before.stdout, after.stdout, "the home history changed");
     let doc: serde_json::Value = serde_json::from_slice(&sweep.stdout).expect("JSON");
@@ -347,7 +349,7 @@ fn a_home_inside_a_scratch_root_keeps_its_history() {
 
 #[test]
 fn a_failed_raw_cleanup_leaves_the_claim_for_the_next_sweep() {
-    let sample = Sample::new();
+    let sample = Sample::of_the_examples();
     let path = orphan(&scratch_root(&sample), "interrupted-retirement");
     // A file in place of a producer directory makes recursive raw cleanup fail.
     let raw = path.join("producer-unexpected");
@@ -427,7 +429,7 @@ fn mode_of(path: &Path) -> Option<u32> {
 /// was left at, and changes nothing while the run's lock is held.
 #[test]
 fn a_sweep_clears_raw_output_at_every_mode_without_following_links() {
-    let sample = Sample::new();
+    let sample = Sample::of_the_examples();
     let root = scratch_root(&sample);
     // The first run has no `.lock` file; each other one is locked and cannot be listed, searched
     // or written.
@@ -484,25 +486,18 @@ fn a_sweep_clears_raw_output_at_every_mode_without_following_links() {
 fn an_account_without_a_runtime_folder_keeps_its_scratch_on_the_memory_disk() {
     use std::os::unix::fs::PermissionsExt;
 
-    let sample = Sample::new();
+    let sample = Sample::of_the_examples();
     let folder = |mode| {
         let folder = tempfile::tempdir_in("/dev/shm").expect("a folder in RAM");
         std::fs::set_permissions(folder.path(), PermissionsExt::from_mode(mode)).expect("mode");
         folder
     };
     let (runtime, memory) = (folder(0o755), folder(0o700));
-    crate::common::write_project(
-        sample.dir.path().join("fastgate.toml"),
-        r#"[target.t]
-runner = "command"
-junit = true
-command = ["sh", "-c", """
-echo "$FASTGATE_JUNIT" > junit-path
+    let script = r#"echo "$FASTGATE_JUNIT" > junit-path
 echo '<testsuite><testcase classname="c" name="n" time="0.01"/></testsuite>' > "$FASTGATE_JUNIT"
-"""]
-"#,
-    )
-    .expect("config");
+"#;
+    sample.write("report.sh", script);
+    running(&sample, "[sh, report.sh]", ", report: junit");
     let out = sample.run_env(
         &["run", "--json"],
         &[
@@ -534,7 +529,7 @@ echo '<testsuite><testcase classname="c" name="n" time="0.01"/></testsuite>' > "
 
 #[test]
 fn a_disk_backed_private_runtime_refuses_the_run_before_producers() {
-    let sample = Sample::new();
+    let sample = Sample::of_the_examples();
     use std::os::unix::fs::PermissionsExt;
 
     let unavailable = tempfile::Builder::new()
@@ -549,14 +544,7 @@ fn a_disk_backed_private_runtime_refuses_the_run_before_producers() {
         "the fixture needs a non-tmpfs filesystem"
     );
     let expected = sample.dir.path().join("producer-was-started");
-    crate::common::write_project(
-        sample.dir.path().join("fastgate.toml"),
-        r#"[target.t]
-runner = "command"
-command = ["touch", "producer-was-started"]
-"#,
-    )
-    .expect("config");
+    running(&sample, "[touch, producer-was-started]", "");
     let out = sample.run_env(
         &["run", "--json"],
         &[

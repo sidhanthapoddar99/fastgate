@@ -5,6 +5,7 @@ mod cargo;
 mod docs;
 mod group;
 pub(crate) use group::tests_from;
+pub(crate) use held::group_is_held;
 mod harness;
 mod held;
 pub mod ids;
@@ -17,7 +18,7 @@ mod pretty;
 pub(crate) mod shared;
 pub(crate) mod test_profile;
 
-use crate::builds::turn::Turns;
+use crate::builds::turn;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
@@ -25,7 +26,6 @@ use fastgate_run::contract::{
     BuiltBinary, Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
     RunEnd, Runner, Schedule, ToolObservation,
 };
-use fastgate_run::database::{Databases, TargetDatabase};
 use fastgate_run::placement::Placement;
 use fastgate_run::process::clock;
 use fastgate_run::session::{Move, NativeStop, Phase};
@@ -38,7 +38,6 @@ pub struct RustRunner<'a> {
     settings: &'a RustTest,
     schedule: Schedule<'a>,
     funding: Option<crate::jobs::Funding>,
-    databases: Option<&'a dyn Databases>,
     builds: Option<&'a crate::builds::notes::Builds<'a>>,
 }
 
@@ -48,7 +47,6 @@ impl<'a> RustRunner<'a> {
             settings,
             schedule: Schedule::Full,
             funding: None,
-            databases: None,
             builds: None,
         }
     }
@@ -61,12 +59,6 @@ impl<'a> RustRunner<'a> {
     /// How widely the run funds the target's builds beyond its own share.
     pub fn funded(mut self, funding: Option<crate::jobs::Funding>) -> Self {
         self.funding = funding;
-        self
-    }
-
-    /// Who serves the target's test database.
-    pub fn served(mut self, databases: Option<&'a dyn Databases>) -> Self {
-        self.databases = databases;
         self
     }
 
@@ -170,17 +162,13 @@ impl Runner for RustRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> Executed {
         match self.run(ctx, filter, phase, sink) {
-            Ok(found) => part::reached(&self.settings.build, ctx.target, found),
+            Ok(found) => found,
             Err(why) => Executed::stopped(*why),
         }
     }
 
-    /// A filter takes the place of the target's own, which kept some of its cases out of the whole
-    /// run and out of its names.
     fn recalls(&self, _: (&Path, &str), filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
-        let named = self.settings.filter.is_none();
-        let asked = || (!is_doc(case) || docs::takes(filter)).then(|| filter.matches(case));
-        named.then(asked).flatten()
+        (!is_doc(case) || docs::takes(filter)).then(|| filter.matches(case))
     }
 }
 
@@ -275,20 +263,7 @@ impl RustRunner<'_> {
             return Ok(executed);
         }
         let member = self.member(ctx, most, deadline)?;
-        let database = TargetDatabase::of(ctx, self.databases, move || clock::real(deadline));
-        let mut executed = self.native(
-            ctx,
-            filter,
-            phase,
-            sink,
-            (&member, database.as_ref()),
-            planned,
-        );
-        let closed = database.map(|database| database.close());
-        if let Ok(executed) = &mut executed {
-            executed.faults.extend(closed.unwrap_or_default());
-        }
-        executed
+        self.native(ctx, filter, phase, sink, &member, planned)
     }
 
     /// The target's place among the run's targets, with at most `most` launches at once.
@@ -300,7 +275,7 @@ impl RustRunner<'_> {
     ) -> fastgate_diag::Result<pool::slots::Member> {
         let open = |funding: &crate::jobs::Funding| {
             let (allowance, slots) = (funding.allowance?, funding.width);
-            let turns = Turns::open(shared::turn::place(ctx), allowance, slots);
+            let turns = turn::open(shared::turn::place(ctx), allowance, slots);
             Some(turns.map(|turns| (turns, (funding.member.clone(), funding.place))))
         };
         let run = self.funding.as_ref().and_then(open).transpose();
@@ -322,17 +297,10 @@ impl RustRunner<'_> {
         filter: Option<&'f Filter>,
         left_out: &'f [CaseId],
     ) -> harness::Choice<'f> {
-        let configured_filter = if filter.is_none() && !matches!(self.schedule, Schedule::Around(_))
-        {
-            self.settings.filter.as_deref()
-        } else {
-            None
-        };
         harness::Choice {
             mode: self.settings.run_ignored,
             prefixes: &self.settings.case_prefixes,
             names: &self.settings.names,
-            configured_filter,
             filter,
             left_out,
         }

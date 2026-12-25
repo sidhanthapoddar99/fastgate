@@ -1,26 +1,29 @@
-//! Runs the built binary in a sample project with two commits on `main` and a small
-//! fastgate.toml. The fixture gives it its own HOME, FASTGATE_HOME, queue runtime, and
+//! Runs the built binary in a sample project with two commits on `main` and a small config. The
+//! fixture gives it its own HOME, FASTGATE_HOME, queue runtime, and
 //! runner scratch directory.
 
 #![allow(dead_code)]
 
 mod boundaries;
-pub(crate) use boundaries::{bounded, machine_of, project_text, write_project, write_test_project};
+pub(crate) use boundaries::{write_project, write_test_project};
 pub(crate) mod build_notes;
 pub(crate) mod busy;
 pub(crate) mod cargo;
 mod examples;
 pub(crate) mod fixture;
+mod form;
 pub(crate) mod go_seed;
 mod history;
 pub(crate) mod interrupt;
 pub(crate) mod io_host;
 pub(crate) mod looks;
 pub(crate) mod manager;
+pub(crate) mod python_env;
+mod recipe_logs;
 pub(crate) mod recorder;
+mod run_graph;
 pub(crate) mod sample_repo;
 mod scripts;
-mod step_logs;
 pub(crate) mod terminal;
 pub(crate) mod tools;
 
@@ -132,7 +135,7 @@ pub(crate) struct Sample {
 impl Drop for Sample {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            let text = step_logs::captured(self.home.path());
+            let text = recipe_logs::captured(self.home.path());
             if !text.is_empty() {
                 eprint!("{text}");
             }
@@ -157,17 +160,14 @@ impl Sample {
     }
 
     /// A private project folder and home for commands that do not use Git.
-    pub(crate) fn without_repo(config: &str) -> Self {
+    pub(crate) fn without_repo(config: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir_in("/dev/shm").expect("project without Git");
         let home = Self::tmp_home();
         let views = Self::tmp_home();
         let sample = Self::private_paths(dir, home, views);
         fixture::configure_home(&sample.home.path().join("fastgate"));
-        crate::common::write_test_project(
-            sample.dir.path().join("fastgate.toml"),
-            format!("[project]\nid = \"fixture\"\n{}", bounded(config)),
-        )
-        .expect("a project with an explicit identity");
+        let identity = [("fastgate.yaml", "id: fixture\n")];
+        sample.config(&[&identity, config].concat());
         sample
     }
 
@@ -235,8 +235,6 @@ impl Sample {
     ) -> Self {
         let sample = Self::private_paths(dir, home, views);
         sample_repo::populate(sample.dir.path());
-        let config = sample.dir.path().join("fastgate.toml");
-        boundaries::written_from(&config, sample_repo::CONFIG);
         sample
     }
 
@@ -484,6 +482,9 @@ fn command(program: &Path, home: &Path, runtime: &Path) -> Command {
         .env("FG_TEST_RUNTIME", scratch_runtime(runtime))
         .envs(guard_env())
         .envs(NO_NETWORK);
+    if let Some(mode) = std::env::var_os("FG_TEST_RUN_GRAPH") {
+        cmd.env("FG_TEST_RUN_GRAPH", mode);
+    }
     fixture_admission(&mut cmd);
     cmd
 }
@@ -608,23 +609,6 @@ pub(crate) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no row for {name}: {doc}"))
 }
 
-/// Checks that the run `out` started the step `step`, that the step failed and blocked the target
-/// `target` (FG6025), and that no stored pass answered for it.
-#[track_caller]
-pub(crate) fn assert_step_blocked(out: &Output, step: &str, target_name: &str) -> Value {
-    let doc = assert_json_exit(out, 3);
-    let steps = doc["steps"].as_array().cloned().unwrap_or_default();
-    let ran = steps
-        .iter()
-        .any(|s| s["name"] == step && s["passed"] == false);
-    assert!(ran, "the step `{step}` ran and failed: {doc}");
-    assert!(doc["diagnostics"].to_string().contains("FG6025"), "{doc}");
-    let row = target(&doc, target_name);
-    assert_eq!(row["status"], "not_run", "{doc}");
-    assert!(row["reused"].is_null(), "no stored pass answered: {doc}");
-    doc
-}
-
 /// Checks that each of the targets `names` reused a stored pass in the run that `doc` reports.
 #[track_caller]
 pub(crate) fn assert_reused(doc: &Value, names: &[&str]) {
@@ -663,7 +647,7 @@ pub(crate) fn code(out: &Output) -> i32 {
 
 /// The catalog `fastgate help --json` prints.
 pub(crate) fn catalog() -> Value {
-    let (doc, out) = Sample::without_repo("").json(&["help"]);
+    let (doc, out) = Sample::without_repo(&[]).json(&["help"]);
     assert_eq!(code(&out), 0);
     doc["catalog"].clone()
 }

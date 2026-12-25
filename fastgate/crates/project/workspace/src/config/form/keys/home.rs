@@ -26,8 +26,8 @@ pub struct Home {
     pub check_updates: Option<Sourced<bool>>,
     /// Show hints after a run, such as a test that got slower. Normal: `true`.
     pub show_insights: Option<Sourced<bool>>,
-    /// Whether each run writes down what its checks read and gave, beside the passes: `beside` or
-    /// `off`. Normal: `beside`.
+    /// Whether each run writes down what its checks read and gave: `off`, `beside` the passes, or so
+    /// that this record can `decide` what runs. Normal: `beside`.
     pub run_graph: Option<Sourced<RunGraph>>,
     /// What stays free for other programs, and how the runs share the rest.
     pub reserve: Reserve,

@@ -2,6 +2,7 @@
 //! beside them, from the moment the group starts, so a test seldom waits for one.
 mod hands;
 use super::{Fresh, Hold, place::Places};
+use crate::process::clock;
 use crate::session::resources::{Batch, ResourceFault, Session, Workers};
 use fastgate_base::{fs::flock::FileLock, sync::lock};
 use fastgate_resources::Entry;
@@ -17,6 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// How long the end of a copy may take when the time of the tests is over.
+const ENDING: Duration = Duration::from_secs(60);
+
 /// How long a group makes none ahead after it found the service's stock full.
 const FULL: Duration = Duration::from_millis(50);
 
@@ -25,7 +29,8 @@ pub(in crate::session::resources) struct Shelf {
     pub(in crate::session::resources) name: String,
     /// How many of the group's tests can start at once.
     width: u32,
-    until: Mutex<Instant>,
+    /// When the time of the tests is over, on their target's clock.
+    deadline: Mutex<Instant>,
     capture: Arc<Session>,
     state: Mutex<State>,
     changed: Condvar,
@@ -164,7 +169,7 @@ impl Shelf {
         Self {
             name: name.to_owned(),
             width,
-            until: until.into(),
+            deadline: (clock::now() + until.saturating_duration_since(Instant::now())).into(),
             capture,
             state: Mutex::new(state),
             changed: Condvar::new(),
@@ -173,7 +178,12 @@ impl Shelf {
     }
 
     fn until(&self) -> Instant {
-        *lock(&self.until)
+        clock::real(*lock(&self.deadline))
+    }
+
+    /// Gives the tests so much more time.
+    fn extend(&self, more: Duration) {
+        *lock(&self.deadline) += more;
     }
 
     /// Says how many tests the group had in earlier runs.

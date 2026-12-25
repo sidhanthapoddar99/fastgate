@@ -1,5 +1,5 @@
-//! What each `wrap` changes, asked once per phase for all targets and steps that start under it with
-//! the same variables, in the same folder.
+//! What each `wrap` changes, asked once per phase for all targets that start under it with the same
+//! variables, in the same folder.
 
 use super::super::inside::{Inside, Says, Under};
 use super::{Answers, MAX_BYTES, command, shared};
@@ -121,6 +121,19 @@ impl Answers {
         let refused = self.wraps.refused.lock();
         let refused = refused.unwrap_or_else(PoisonError::into_inner);
         refused.contains(&(wrap.to_vec(), cwd.to_owned()))
+    }
+}
+
+impl crate::verdict_cache::Run<'_> {
+    /// Whether the look at the target found that its `wrap` starts fastgate's own program on the
+    /// files of this run, or `None` when no look asked.
+    pub(crate) fn leads_back(&self, name: &str) -> Option<bool> {
+        if let Some(pending) = self.pending.get(name) {
+            return Some(pending.before.leads_back);
+        }
+        let run = self.loaded.config.runs.get(name)?;
+        let cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
+        self.answers.refused_wrap(&run.wrap, cwd).then_some(false)
     }
 }
 

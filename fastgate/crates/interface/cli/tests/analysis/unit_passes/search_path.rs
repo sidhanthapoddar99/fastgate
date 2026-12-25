@@ -1,28 +1,51 @@
 //! A folder on `PATH` whose path holds a name fastgate never opens, such as the folder of an
 //! agent session, and what it does to the passes.
 
-use super::{ALL, MYPY, Project, TSC, TY};
+use super::{MYPY, Project, TSC, TY, check_of, languages};
 use crate::common::{commit, write_script};
 use std::path::{Path, PathBuf};
 
+/// Variables that each command of a project gets.
+type Env = Vec<(&'static str, PathBuf)>;
+
 const NOT_PRIVATE: &str = "case $PATH in *cswap*) echo 'a private folder' >&2; exit 9 ;; esac";
 
-/// The project with tools that are scripts, which `env` starts with the first `sh` on `PATH`, as an
-/// installed npm program starts with `node`. Each runs `first` before it does its work.
-fn project(first: &str) -> Project {
-    let project = Project::new();
-    let file = project.root().join("fastgate.toml");
-    let config = crate::common::project_text(&file).unwrap();
-    project.write("fastgate.toml", &config.replace("launcher = ['sh']\n", ""));
-    for (tool, text) in [("web/tsc", TSC), ("app/mypy", MYPY), ("app/ty", TY)] {
+/// The two projects with tools that are scripts, which `env` starts with the first `sh` on `PATH`, as
+/// an installed npm program starts with `node`. Each runs `first` before it does its work.
+fn projects(first: &str) -> [Project; 2] {
+    let scripts = [("web/tsc", TSC), ("app/mypy", MYPY), ("app/ty", TY)].map(|(tool, text)| {
         let text = format!("#!/usr/bin/env sh\n{first}\n{text}");
-        write_script(&project.root().join(tool), &text);
+        (tool, text)
+    });
+    both(|project| {
+        started_by(project, |tool| format!("./{tool}"));
+        for (tool, text) in &scripts {
+            write_script(&project.root().join(tool), text);
+        }
+        commit(project.root(), "tools that start by themselves");
+        project.write("web/a.ts", "export const a = 3\n");
+        project.write("app/a.py", "a = 3\n");
+        project.write("app/b.py", "b = 3\n");
+    })
+}
+
+/// The project of mypy and the one of ty, after `edit`.
+fn both(edit: impl Fn(&Project)) -> [Project; 2] {
+    let projects = [Project::new(), Project::with_ty()];
+    projects.iter().for_each(edit);
+    projects
+}
+
+/// The tool that checks the project's Python.
+fn python_tool(project: &Project) -> &'static str {
+    if project.python == "ty" { "ty" } else { "mypy" }
+}
+
+/// Starts each tool of the project by the words that `run` gives for it.
+fn started_by(project: &Project, run: impl Fn(&str) -> String) {
+    for (name, text) in languages(python_tool(project), run) {
+        project.write(&format!(".fastgate/{name}"), &text);
     }
-    commit(project.root(), "tools that start by themselves");
-    project.write("web/a.ts", "export const a = 3\n");
-    project.write("app/a.py", "a = 3\n");
-    project.write("app/b.py", "b = 3\n");
-    project
 }
 
 /// The session folder of `account` below `outside`, and a `PATH` that starts with it.
@@ -39,13 +62,14 @@ fn session(outside: &Path, account: &str) -> (PathBuf, PathBuf) {
 /// Two agents that take turns in one checkout, each with a folder of its own first on `PATH`.
 #[test]
 fn a_private_folder_on_the_search_path_neither_reaches_a_tool_nor_costs_a_pass() {
-    let mut project = project(NOT_PRIVATE);
     let outside = tempfile::tempdir().unwrap();
-    project.env = vec![("PATH", session(outside.path(), "one").1)];
-    project.all(&ALL, "the folder holds another program");
-    project.all(&[], "nothing changed");
-    project.env = vec![("PATH", session(outside.path(), "two").1)];
-    project.all(&[], "another session's folder");
+    for mut project in projects(NOT_PRIVATE) {
+        project.env = vec![("PATH", session(outside.path(), "one").1)];
+        project.all(&project.units(), "the folder holds another program");
+        project.all(&[], "nothing changed");
+        project.env = vec![("PATH", session(outside.path(), "two").1)];
+        project.all(&[], "another session's folder");
+    }
 }
 
 /// The one warning about `program`, which names all its `units` and `folder`.
@@ -60,7 +84,8 @@ fn warned(doc: &serde_json::Value, units: &[&str], program: &str, folder: &Path)
     assert_eq!(said.len(), 1, "{program}: {doc:#}");
     assert_eq!(said[0]["severity"], "warning", "{doc:#}");
     let cause = said[0]["cause"].as_str().unwrap();
-    for word in [units, &[&folder.display().to_string()]].concat() {
+    let checks = units.iter().map(|unit| check_of(unit));
+    for word in checks.chain([folder.display().to_string()]) {
         assert!(cause.contains(&format!("`{word}`")), "{word}: {cause}");
     }
 }
@@ -69,44 +94,36 @@ fn warned(doc: &serde_json::Value, units: &[&str], program: &str, folder: &Path)
 /// program the person's shell does not start. No key can hold the first one, so no pass stands.
 #[test]
 fn a_program_that_a_private_folder_puts_first_runs_and_leaves_no_pass() {
-    let mut project = project("[ \"$COPY\" = private ] || { echo 'another sh' >&2; exit 9; }");
     let outside = tempfile::tempdir().unwrap();
     let (private, path) = session(outside.path(), "one");
     write_script(
         &private.join("sh"),
         "#!/bin/sh\nCOPY=private exec /bin/sh \"$@\"\n",
     );
-    project.env = vec![("PATH", path)];
-    for _ in 0..2 {
-        let doc = project.all(&ALL, "nothing can key its interpreter");
-        warned(&doc, &ALL, "sh", &private);
+    for mut project in projects("[ \"$COPY\" = private ] || { echo 'another sh' >&2; exit 9; }") {
+        project.env = vec![("PATH", path.clone())];
+        let units = project.units();
+        for _ in 0..2 {
+            let doc = project.all(&units, "nothing can key its interpreter");
+            warned(&doc, &units, "sh", &private);
+        }
     }
 }
 
 /// A virtual environment at `.env` that the shell has activated, with the tools in it.
 #[test]
 fn a_tool_in_a_private_folder_runs_beside_the_passes_of_another_copy() {
-    let mut project = Project::new();
-    let file = project.root().join("fastgate.toml");
-    let mut config = crate::common::project_text(&file).unwrap();
     let copies = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let environment = outside.path().join(".env");
     let private = environment.join("bin");
     std::fs::create_dir_all(&private).unwrap();
     std::fs::write(environment.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
-    config = config.replace("launcher = ['sh']\n", "");
     for (tool, text) in [("tsc", TSC), ("mypy", MYPY), ("ty", TY)] {
-        config = config.replace(&format!("'./{tool}'"), &format!("'{tool}'"));
         write_script(&copies.path().join(tool), &format!("#!/bin/sh\n{text}"));
         let text = format!("#!/bin/sh\necho {tool} >> ../.git/private\n{text}");
         write_script(&private.join(tool), &text);
     }
-    project.write("fastgate.toml", &config);
-    commit(project.root(), "tools by their bare names");
-    project.write("web/a.ts", "export const a = 3\n");
-    project.write("app/a.py", "a = 3\n");
-    project.write("app/b.py", "b = 3\n");
     let host = std::env::var_os("PATH").unwrap();
     let host = || std::env::split_paths(&host);
     let path = |first: &[&Path]| {
@@ -118,22 +135,39 @@ fn a_tool_in_a_private_folder_runs_beside_the_passes_of_another_copy() {
         ("PATH", path(&[&private, copies.path()])),
         ("VIRTUAL_ENV", environment.clone()),
     ];
+    let projects = both(|project| {
+        started_by(project, str::to_owned);
+        commit(project.root(), "tools by their bare names");
+        project.write("web/a.ts", "export const a = 3\n");
+        project.write("app/a.py", "a = 3\n");
+        project.write("app/b.py", "b = 3\n");
+    });
+    for project in projects {
+        beside_the_passes(project, (&plain, &active), &private);
+    }
+}
+
+/// The passes with the variables `plain` stand while a check with `active` starts the tools of the
+/// folder `private`.
+fn beside_the_passes(mut project: Project, (plain, active): (&Env, &Env), private: &Path) {
     let calls = project.root().join(".git/private");
     let started = || std::fs::read_to_string(&calls).unwrap_or_default();
-    project.env.clone_from(&plain);
-    project.all(&ALL, "another copy");
+    let units = project.units();
+    let tools = ["tsc", python_tool(&project)];
+    project.env.clone_from(plain);
+    project.all(&units, "another copy");
     assert_eq!(started(), "", "no private copy started");
-    project.env.clone_from(&active);
+    project.env.clone_from(active);
     for _ in 0..2 {
-        let doc = project.all(&ALL, "nothing can key the private copy");
-        for (unit, tool) in ALL.into_iter().zip(["tsc", "mypy", "ty"]) {
-            warned(&doc, &[unit], tool, &private);
+        let doc = project.all(&units, "nothing can key the private copy");
+        for (unit, tool) in units.into_iter().zip(tools) {
+            warned(&doc, &[unit], tool, private);
         }
     }
-    for tool in ["tsc", "mypy", "ty"] {
+    for tool in tools {
         assert!(started().contains(tool), "the private {tool} ran");
     }
-    project.env.clone_from(&plain);
+    project.env.clone_from(plain);
     project.all(&[], "the passes of the other copy stand");
 }
 
@@ -143,18 +177,21 @@ fn a_tool_in_a_private_folder_runs_beside_the_passes_of_another_copy() {
 fn a_folder_that_appears_during_the_check_does_not_reach_the_tool() {
     let outside = tempfile::tempdir().unwrap();
     let late = outside.path().join("late");
-    let mut project = project(&format!(
+    let first = format!(
         "case $PATH in *{late}*) echo 'the late folder' >&2; exit 9 ;; esac\nmkdir -p {late}",
         late = late.display()
-    ));
+    );
     let host = std::env::var_os("PATH").unwrap();
     let dirs = std::iter::once(late.clone()).chain(std::env::split_paths(&host));
-    project.env = vec![("PATH", std::env::join_paths(dirs).unwrap().into())];
-    for unit in ALL {
-        let _ = std::fs::remove_dir(&late);
-        let (doc, exit) = project.check(unit);
-        assert_eq!(exit, 0, "{unit}: {doc:#}");
-        assert!(late.is_dir(), "{unit} made the folder");
+    let path = PathBuf::from(std::env::join_paths(dirs).unwrap());
+    for mut project in projects(&first) {
+        project.env = vec![("PATH", path.clone())];
+        for unit in project.units() {
+            let _ = std::fs::remove_dir(&late);
+            let (doc, exit) = project.check(unit);
+            assert_eq!(exit, 0, "{unit}: {doc:#}");
+            assert!(late.is_dir(), "{unit} made the folder");
+        }
     }
 }
 
@@ -162,16 +199,15 @@ fn a_folder_that_appears_during_the_check_does_not_reach_the_tool() {
 /// the main checkout. Neither stops a check, and nothing in them is read.
 #[test]
 fn a_private_folder_or_link_in_the_checkout_neither_stops_a_check_nor_costs_its_pass() {
-    let project = project("");
     let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join(".env"), "A=1\n").unwrap();
-    project.write(".git/info/exclude", ".env\n");
-    project.write(".env/lib/a.py", "a = 1\n");
-    fastgate_base::fs::link::symlink(
-        &outside.path().join(".env"),
-        &project.root().join("web/.env"),
-    )
-    .unwrap();
-    project.all(&ALL, "an environment and a link");
-    project.all(&[], "nothing changed");
+    let file = outside.path().join(".env");
+    std::fs::write(&file, "A=1\n").unwrap();
+    for project in projects("") {
+        project.write(".git/info/exclude", ".env\n");
+        project.write(".env/lib/a.py", "a = 1\n");
+        let link = project.root().join("web/.env");
+        fastgate_base::fs::link::symlink(&file, &link).unwrap();
+        project.all(&project.units(), "an environment and a link");
+        project.all(&[], "nothing changed");
+    }
 }

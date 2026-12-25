@@ -1,5 +1,5 @@
-//! What a selection returns: the targets to run, the targets covered by them, what happened to each
-//! changed path, and the reason behind every choice.
+//! What a selection returns: the targets to run, what happened to each changed path, and the reason
+//! behind every choice.
 
 use crate::boundary::Tracking;
 use crate::select::hand::Reasons;
@@ -63,7 +63,8 @@ impl Place {
     }
 }
 
-/// A rule as a reason names it: its place in the rule list and the glob that matched.
+/// The paths of a boundary as a reason names them: their place in the rule list and the glob that
+/// matched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleRef {
     /// The rule's index in the model's rule list, from 0.
@@ -79,20 +80,9 @@ pub enum Why {
     ToolConfig,
     /// The target's `reads` matched the path, whatever the path's owner.
     Reads { pattern: Pattern },
-    /// The path builds or serves the test database `database` that the target's cases run on,
-    /// whatever the path's owner. It reaches nothing else, so it narrows no other target.
-    Database { database: String, pattern: Pattern },
-    /// The path's owner is the target, or reaches it. `via` is each `reaches` step after the owner,
-    /// ending with the target, so it is empty when the owner is the target itself. `@default` is a
-    /// step of its own.
+    /// The path's boundary, `owner`, reaches the target. `via` is each step after the boundary: the
+    /// boundaries that use it, and then the target.
     Owner {
-        rule: RuleRef,
-        owner: String,
-        via: Vec<String>,
-    },
-    /// The path's owner, or a group the owner reaches, selects the target directly. `via` is as for
-    /// [`Why::Owner`].
-    Selects {
         rule: RuleRef,
         owner: String,
         via: Vec<String>,
@@ -116,13 +106,7 @@ pub enum Why {
         from: Option<String>,
         package: String,
     },
-    /// The Rust target says that `package` reads the changed data file, which `from` holds.
-    CargoReader {
-        from: Option<String>,
-        package: String,
-        pattern: Pattern,
-    },
-    /// The changed file takes every package of a Rust target that says who reads its data files.
+    /// The changed file takes every package of a Rust target.
     CargoEvery { because: &'static str },
     /// Cargo's inventory could not be read, so include the automatic Rust target.
     CargoGraphUnavailable,
@@ -132,8 +116,8 @@ pub enum Why {
     Follows { name: String },
 }
 
-/// How a target's pass counts a file that no rule or read of the config leads from: one that Git
-/// never lists, or a changed path.
+/// What no boundary or read of the config leads from: how a target's pass counts a file that Git
+/// never lists, or a changed path, and that the target is not green.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Unseen {
     /// The config names ignored files for the target, so a new one may count.
@@ -148,6 +132,9 @@ pub enum Unseen {
     Reach,
     /// A build of the target read the changed path, which its boundaries and reads leave out.
     Compiled,
+    /// No change leads there, and nothing says that the target is green: its last end in this
+    /// checkout was not. `since_ms` is when the first of those ends was, in milliseconds since 1970.
+    NotGreen { since_ms: i64 },
 }
 
 /// A path or input label with no earlier state and the targets that consume it.
@@ -171,29 +158,21 @@ pub struct Planned {
     pub reasons: Vec<Reason>,
 }
 
-/// A selected target that does not run, because a target it names in `covered-by` runs its work.
-/// It keeps its own reasons, so a later results cache can keep its inputs in the covering target's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Covered {
-    pub target: Planned,
-    pub by: String,
-}
-
 /// What happened to one changed path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fate {
-    /// A rule gave the path an owner.
+    /// The path belongs to the boundary `owner`.
     Owned { rule: RuleRef, owner: String },
-    /// A rule ignores the path. A target's `reads` may still select it.
+    /// A boundary's paths hold the path, which counts nowhere. A target's `reads` may still select
+    /// it.
     Ignored { rule: RuleRef },
-    /// No rule matched the path.
+    /// No boundary holds the path.
     Unowned,
     /// The path is outside the project root.
     OutsideRoot,
 }
 
-/// One changed path: its fate, the targets whose `reads` matched it, and the later rules that
-/// also matched it but lost to the first.
+/// One changed path: its fate and the targets whose `reads` matched it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathTrace {
     pub path: String,
@@ -201,30 +180,13 @@ pub struct PathTrace {
     /// Other boundaries that consume the same file.
     pub also_owned: Vec<(RuleRef, String)>,
     pub readers: Vec<(String, Pattern)>,
-    /// The targets whose test database the path builds or serves, each with the database's name
-    /// and the input or command word that matched.
-    pub databases: Vec<(String, String, Pattern)>,
-    pub shadowed: Vec<RuleRef>,
 }
 
 impl PathTrace {
-    /// Leaves out the readers and databases of the targets on another rung.
+    /// Leaves out the readers on another rung.
     pub(in crate::select) fn keep_rung(&mut self, model: &Model, rung: Rung) {
         let kept = |name: &str| model.targets[name].rung == rung;
         self.readers.retain(|(name, _)| kept(name));
-        self.databases.retain(|(name, ..)| kept(name));
-    }
-
-    /// Each target whose test database the path builds or serves, with the reason that says so.
-    pub fn database_reasons(&self) -> impl Iterator<Item = (String, Reason)> + '_ {
-        self.databases.iter().map(|(target, database, pattern)| {
-            let why = Why::Database {
-                database: database.clone(),
-                pattern: pattern.clone(),
-            };
-            let path = Some(self.path.clone());
-            (target.clone(), Reason { path, why })
-        })
     }
 }
 
@@ -260,8 +222,6 @@ pub struct Plan {
     pub outcome: Outcome,
     /// The targets to run, in name order.
     pub run: Vec<Planned>,
-    /// Selected targets that do not run, because a covering target runs.
-    pub covered: Vec<Covered>,
     /// What selects the targets that this plan does not take, each of which runs by name alone. A
     /// command that names one takes it from here.
     pub(in crate::select) by_name: Reasons,
@@ -270,9 +230,9 @@ pub struct Plan {
     pub(in crate::select) full_run: Vec<Reason>,
     /// Every changed path, in the order given, with its fate.
     pub paths: Vec<PathTrace>,
-    /// Every target and group a changed path reached, with the paths that reached it: each owner,
-    /// every name its `reaches` lead to, opt-in ones included, each target a `selects` group picks,
-    /// and each target whose `reads` matched. A check rung's units follow these names.
+    /// Every target and boundary a changed path reached, with the paths that reached it: the path's
+    /// own boundaries, those that use them, their targets, opt-in ones included, and each target
+    /// whose `reads` matched. A check rung's units follow these names.
     pub reached: BTreeMap<String, BTreeSet<String>>,
     /// The targets that a file which Git never lists reached through another one, so nothing may
     /// narrow them.
@@ -293,10 +253,9 @@ impl Plan {
         self.by_name.keys().map(String::as_str)
     }
 
-    /// Takes the picked targets out again: those that run and those covered.
+    /// Takes the picked targets out again.
     pub(in crate::select) fn take_picked(&mut self) -> Reasons {
-        let covered = self.covered.drain(..).map(|c| c.target);
-        let picked = self.run.drain(..).chain(covered);
+        let picked = self.run.drain(..);
         picked.map(|target| (target.name, target.reasons)).collect()
     }
 

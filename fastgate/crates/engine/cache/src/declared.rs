@@ -1,7 +1,6 @@
 //! The inputs of a target: the files of the checkout that it can see, and the tools it is run with.
 
 mod boundary;
-mod excludes;
 mod explicit;
 mod handoff;
 mod listing;
@@ -15,9 +14,16 @@ mod verdict_tools;
 mod whole;
 mod wrappers;
 
-/// Does Git's collapsed inventory contain a possible input for these reads?
-pub fn may_read_ignored(reads: &[fastgate_workspace::select::Pattern], entries: &[String]) -> bool {
-    may_read_paths(reads, &[], entries, |_| false)
+/// Whether one of `entries`, Git's listing of ignored paths with a trailing `/` for a folder listed
+/// whole, can hold an input that `reads` name.
+pub fn may_read_ignored(reads: &[Pattern], entries: &[String]) -> bool {
+    let Ok(scope) = crate::globs::GlobScope::new(reads) else {
+        return true;
+    };
+    entries.iter().any(|entry| {
+        let path = Path::new(entry.trim_end_matches('/'));
+        entry == "/" || scope.includes(path) || entry.ends_with('/') && scope.can_contain(path)
+    })
 }
 
 /// Whether one of `globs` spells a path into what Git ignores, from `entries`, Git's listing of
@@ -42,50 +48,25 @@ pub fn spells_ignored(globs: &[Pattern], entries: &[String]) -> bool {
     })
 }
 
-/// A changed file or a collapsed or linked tree may supply an input. The
-/// caller knows which untracked entries could lead to a folder.
-pub fn may_read_paths<'a>(
-    reads: &[Pattern],
-    changed: &'a [String],
-    entries: impl IntoIterator<Item = &'a String>,
-    could_be_tree: impl Fn(&Path) -> bool,
-) -> bool {
-    let Ok(scope) = crate::globs::GlobScope::new(reads) else {
-        return true;
-    };
-    // The old side of a deletion is absent from the current link index.
-    // A changed prefix can have carried every descendant of the glob.
-    changed.iter().chain(entries).any(|entry| {
-        let path = Path::new(entry.trim_end_matches('/'));
-        entry == "/"
-            || scope.includes(path)
-            || scope.can_contain(path) && (entry.ends_with('/') || could_be_tree(path))
-    })
-}
-
 pub use crate::files::Opens;
-pub use crate::files::preparation::{Preparation, Unindexed};
-pub use excludes::ignored_hints;
 pub use explicit::explicit_inputs;
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::{Unasked, Which, in_folders, lists_folders, manager_reads, noting};
-pub use mise_config::MiseConfig;
+pub use mise_config::{MiseConfig, rustup_overrides};
 pub(crate) use owned::{Owned, deciding};
 pub use programs::{program, program_in, search};
 pub use stamps::Stamps;
 pub(crate) use stamps::from_project;
 pub use unowned::{of_every_target, unowned};
 pub use verdict_tools::{interpreter, interpreter_chain};
-pub use whole::{
-    Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Unlike, Whole, maker, makes, only_ignored,
-};
+pub use whole::{Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Whole, maker, makes};
 pub use wrappers::may_be_wrapped;
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
-use fastgate_base::forbidden;
+use fastgate_base::{forbidden, toolchain_files};
 use fastgate_workspace::select::{Compiled, Led, Pattern};
 use std::{
     collections::BTreeSet,
@@ -118,16 +99,16 @@ pub enum Sees {
     Folders,
 }
 
-/// What a target's runner and the steps it needs add to its declaration.
+/// What a target's runner adds to its declaration.
 #[derive(Clone, Copy, Default)]
 pub struct Around<'a> {
     /// Programs the target may start, each an input wherever the search path finds it. The places
     /// before it are inputs too, so one that appears there later is a change.
     pub programs: &'a [&'a str],
-    /// Globs the runner or a step reads beyond the declaration.
+    /// Globs the runner reads beyond the declaration.
     pub reads: &'a [Pattern],
-    /// Globs the steps write before the target starts. A file of theirs that Git ignores is no
-    /// input, because what the steps read decides it.
+    /// Globs that the target's build writes. A file of theirs that Git ignores is no input, because
+    /// what the build reads decides it.
     pub made: &'a [Pattern],
     /// What the units of the other boundaries that count for the target make there.
     pub made_beside: &'a [Pattern],
@@ -149,13 +130,13 @@ pub struct Around<'a> {
     /// Whether the target counts only what its own boundaries, reads and rules reach, also in a
     /// look that holds more files for the targets beside it.
     pub own: bool,
-    /// What starts in an environment other than the target's, a step or a `wrap`, whose programs are
+    /// What starts in an environment other than the target's, such as a `wrap`, whose programs are
     /// found as it finds them.
     pub elsewhere: &'a [Elsewhere<'a>],
 }
 
-/// Where a step or a `wrap` that starts in its own environment finds its programs: from the folder it
-/// starts in, with its own search path and version managers.
+/// Where a `wrap`, or anything else that starts in its own environment, finds its programs: from the
+/// folder it starts in, with its own search path and version managers.
 #[derive(Clone, Copy)]
 pub struct Elsewhere<'a> {
     /// The programs it starts itself. Each must be found, and each is read whole with the
@@ -203,7 +184,6 @@ fn config_named(compiled: &Compiled, targets: &BTreeSet<&str>) -> Vec<Pattern> {
 pub struct RunInputs {
     stamps: Vec<InputStamp>,
     whole: Whole,
-    proof: std::sync::OnceLock<Result<std::sync::Arc<Preparation>, Unkeyable>>,
 }
 
 impl RunInputs {
@@ -229,7 +209,6 @@ impl RunInputs {
 
     /// Add inputs resolved specifically for this runner.
     pub fn include(&mut self, inputs: impl IntoIterator<Item = InputStamp>) {
-        self.proof.take();
         self.stamps.extend(inputs);
         self.stamps.sort_unstable();
         self.stamps.dedup();
@@ -237,20 +216,7 @@ impl RunInputs {
 
     /// A hit needs two equal inventories. Publication tolerates newly produced ignored files under
     /// the original input key, and a declared file that the run wrote with what it held.
-    pub fn verify_verdict_unchanged(
-        &self,
-        after: &Self,
-        outputs: Option<&mut Outputs>,
-    ) -> Result<(), Unkeyable> {
-        self.verify_with_names(
-            after,
-            outputs,
-            &|path| crate::files::ignored::visible_path(path, |_| false),
-            &|_| None,
-        )
-    }
-
-    /// The display policy affects only explanations, never comparison or admission.
+    /// `visible` and `advice` affect only explanations, never comparison or admission.
     pub fn verify_with_names(
         &self,
         after: &Self,
@@ -264,7 +230,7 @@ impl RunInputs {
             return Err(refusal("the declared inputs changed during the command"));
         }
         let again = |(was, now): (&InputStamp, &InputStamp)| {
-            !was.same_observation(now) && !self.whole.step_writes(was)
+            !was.same_observation(now) && !self.whole.build_writes(was)
         };
         if self.stamps.iter().zip(&after.stamps).any(again) {
             return Err(refusal(
@@ -275,7 +241,7 @@ impl RunInputs {
     }
 
     /// Feeds every stamp with its filesystem observation into `hash`, matching everything
-    /// [`verify_verdict_unchanged`](Self::verify_verdict_unchanged) compares but the stamps of the
+    /// [`verify_with_names`](Self::verify_with_names) compares but the stamps of the
     /// folders of declared reads, which [`Self::folder_stamps`] gives.
     pub fn feed_verdict_state(&self, hash: &mut sha2::Sha256) {
         use sha2::Digest;
@@ -284,29 +250,6 @@ impl RunInputs {
             stamp.feed_verdict_state(hash);
         }
         self.whole.feed_state(hash);
-    }
-
-    /// [`Self::feed_verdict_state`] without the ignored files and folders that `leaves_out` accepts,
-    /// each relative to the checkout's top.
-    pub fn feed_beside(&self, hash: &mut sha2::Sha256, leaves_out: &dyn Fn(&Path) -> bool) {
-        use sha2::Digest;
-        hash.update((self.stamps.len() as u64).to_le_bytes());
-        for stamp in &self.stamps {
-            stamp.feed_verdict_state(hash);
-        }
-        self.whole.feed_beside(hash, leaves_out);
-    }
-
-    /// The digest of what the ignored files hold, but not of the paths that `leaves_out` accepts, each
-    /// relative to the checkout's top.
-    pub fn ignored_beside(&self, leaves_out: &dyn Fn(&Path) -> bool) -> [u8; 32] {
-        self.whole.ignored_beside(leaves_out)
-    }
-
-    /// Whether `path`, relative to the checkout's top, counts as a file or folder that Git ignores,
-    /// that no package manager installed and that no command of the target or its steps names.
-    pub fn loosely_ignored(&self, path: &Path) -> bool {
-        self.whole.loosely_ignored(path)
     }
 
     /// The digest of the stamps of the folders of declared reads, which
@@ -396,17 +339,13 @@ pub fn collect_shared_verdict(
     let inputs = content.chain(exact).chain(named);
     let inputs = inputs.chain(tools).chain(programs);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
-    Ok(RunInputs {
-        stamps,
-        whole,
-        proof: Default::default(),
-    })
+    Ok(RunInputs { stamps, whole })
 }
 
-/// The files, relative to the checkout's top, that the globs of a step or the reads table name
-/// beyond what the config says of the target. Each is stamped on its own, because a look for the
-/// target alone leaves out its bytes. A look that has them for a target beside it says the same,
-/// so no key depends on what else a run asks for.
+/// The files, relative to the checkout's top, that the globs of the runner or a recipe name beyond
+/// what the config says of the target. Each is stamped on its own, because a look for the target
+/// alone leaves out its bytes. A look that has them for a target beside it says the same, so no
+/// key depends on what else a run asks for.
 fn additional_reads(
     request: &Request<'_>,
     listing: &Listing<'_>,
@@ -449,10 +388,12 @@ fn inside(root: &Path, folders: &[PathBuf]) -> Result<Vec<PathBuf>, Unkeyable> {
 }
 
 pub(crate) fn settings(path: &Path) -> bool {
+    let name = path.file_name().and_then(OsStr::to_str);
     path.ends_with(".cargo/config")
         || path.ends_with(".cargo/config.toml")
+        || name.is_some_and(|name| toolchain_files::NAMES.contains(&name))
         || matches!(
-            path.file_name().and_then(OsStr::to_str),
+            name,
             Some(
                 "Cargo.lock"
                     | "bun.lock"
@@ -468,8 +409,6 @@ pub(crate) fn settings(path: &Path) -> bool {
                     | ".mise.toml"
                     | "mise.toml"
                     | ".tool-versions"
-                    | "rust-toolchain.toml"
-                    | "rust-toolchain"
             )
         )
 }

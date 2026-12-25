@@ -200,31 +200,12 @@ impl CapacityEvents {
         self.ceiling
     }
 
-    /// The width of the run after a look for more, at least the `width` it has. Replan only on a
-    /// release event or the initial subscription. A queue that cannot be read or told now only
-    /// keeps the run on that width.
-    pub fn grow(&self, lease: &Lease, width: u32, wanted: u32) -> u32 {
-        self.grow_while(lease, width, wanted, &|| true)
-    }
-
-    /// As [`CapacityEvents::grow`], but the wait for the lock ends as soon as `runs` says that the
-    /// work has ended.
-    pub fn grow_while(
+    /// The width of the run within the usual budget, at least the one it has now, with the memory for
+    /// it. Existing waiters go first. Every check and the new width commit share one lock.
+    fn within_usual(
         &self,
         lease: &Lease,
-        width: u32,
-        wanted: u32,
-        runs: &dyn Fn() -> bool,
-    ) -> u32 {
-        self.grown(lease, width, wanted, runs).unwrap_or(width)
-    }
-
-    /// Existing waiters go first. Every check and the new width commit share one lock.
-    fn grown(
-        &self,
-        lease: &Lease,
-        width: u32,
-        wanted: u32,
+        Use { width, wanted }: Use,
         runs: &dyn Fn() -> bool,
     ) -> Result<u32> {
         self.pending.store(false, Ordering::Release);

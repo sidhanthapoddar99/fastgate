@@ -177,9 +177,8 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
         Err(fault) => (report.refused(fault), Vec::new()),
     };
     report.name_running(&ran.unwrap_or_default());
-    let costs = report.costs(ctx.admission.evidence());
-    crate::runview::record::settle(None, costs, report.exit());
-    Ok(report.publish(ctx.json, warnings))
+    let leaves = report.leaves(ctx.admission.evidence());
+    Ok(report.publish(ctx.json, warnings, leaves))
 }
 
 /// Apply the same empty-selection verdict in either worker.

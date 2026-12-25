@@ -19,24 +19,6 @@ mod runners;
 mod sliceless;
 mod uninstall;
 
-#[cfg(not(target_os = "linux"))]
-#[test]
-fn the_unsupported_db_broker_refuses_before_opening_the_home() {
-    let base = tempfile::tempdir().expect("test directory");
-    let home = base.path().join("unused-home");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_fastgate"))
-        .args(["db", "status", "--json"])
-        // In a project with its config in `.fastgate/`, the command names that project's services.
-        .current_dir(base.path())
-        .env("FASTGATE_HOME", &home)
-        .output()
-        .expect("fastgate starts");
-    assert_eq!(output.status.code(), Some(3));
-    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON diagnostic");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG7021");
-    assert!(!home.exists());
-}
-
 /// The write cap's refusal off Linux keeps its words, so the plan that replaces it says the same.
 #[cfg(not(target_os = "linux"))]
 #[test]
@@ -44,13 +26,16 @@ fn a_write_cap_off_linux_is_refused_with_its_pinned_words() {
     let base = tempfile::tempdir().expect("test directory");
     let project = base.path().join("project");
     std::fs::create_dir(&project).expect("project folder");
-    fastgate_workspace::config::migrate::write_test_project(
-        project.join("fastgate.toml"),
-        "[project]\nid = \"fixture\"\n[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
-    )
-    .expect("fixture config");
+    let api = "paths: ['**']\ncustom: { unit: { type: test, run: ['true'], reads: [] } }\n";
+    fastgate_workspace::config::test_project::write(
+        &project,
+        &[
+            ("fastgate.yaml", "id: fixture\n"),
+            ("boundaries/api.yaml", api),
+        ],
+    );
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_fastgate"))
-        .args(["run", "t", "--write-cap", "1", "--json"])
+        .args(["run", "api.unit", "--write-cap", "1", "--json"])
         .current_dir(&project)
         .env("FASTGATE_HOME", base.path().join("home"))
         .output()

@@ -11,7 +11,7 @@ const OPEN: &str = "7 esc tab enter";
 
 fn seen(doc: &mut Status) -> &mut Vulnerabilities {
     match &mut doc.vulnerabilities {
-        Some(Part::Read(seen)) => seen,
+        Part::Read(seen) => seen,
         _ => panic!("the story has packages"),
     }
 }
@@ -52,9 +52,9 @@ fn the_committed_screens() {
     let one = Some("harbor");
     let mut off = story();
     seen(&mut off).projects.clear();
-    off.vulnerabilities = Some(Part::None {
+    off.vulnerabilities = Part::None {
         why: "this machine checks no project, because `enabled = false`".into(),
-    });
+    };
     let mut never = story();
     for list in &mut seen(&mut never).lists {
         (list.refreshed_ms, list.error) = (None, None);

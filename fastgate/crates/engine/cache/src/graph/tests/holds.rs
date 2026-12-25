@@ -8,7 +8,7 @@ use fastgate_workspace::git::Repo;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-fn git(root: &Path, args: &[&str]) {
+pub(super) fn git(root: &Path, args: &[&str]) {
     let ran = fastgate_base::test_git::command(root).args(args).output();
     let ran = ran.expect("git starts");
     let why = String::from_utf8_lossy(&ran.stderr);
@@ -21,7 +21,7 @@ impl Case {
     }
 
     /// What the files of the checkout are now, which Git lists.
-    fn over(&self) -> Over {
+    pub(super) fn over(&self) -> Over {
         let repo = Repo::open(self.root()).expect("a checkout");
         let index = self.fixture.home.root().join("index");
         let until = Instant::now() + Duration::from_secs(60);
@@ -77,7 +77,6 @@ fn facts(case: &Case, root: &Path) -> Facts {
                 "resource db",
                 RunFact::Resource {
                     key: "the key's own digest",
-                    identity: Some("private-build"),
                     settings: "postgres with hunter2",
                     shared: true,
                 },
@@ -116,12 +115,9 @@ fn a_row_names_each_fact_and_tells_no_secret() {
         (&"the key's own digest".into(), &true.into())
     );
     let written = case.written();
-    for secret in ["hunter2", "private-build"] {
-        let found = written
-            .windows(secret.len())
-            .any(|it| it == secret.as_bytes());
-        assert!(!found, "{secret} is in the graph");
-    }
+    let secret = b"hunter2";
+    let found = written.windows(secret.len()).any(|it| it == secret);
+    assert!(!found, "a secret is in the graph");
 }
 
 /// The project's own folder in a value counts alike in each of them.

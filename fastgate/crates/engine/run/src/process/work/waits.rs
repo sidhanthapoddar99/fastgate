@@ -119,7 +119,7 @@ fn a_start_that_waits_stops_the_targets_clock_only_while_no_command_runs() {
 }
 
 /// A thread that works for the target is on the target's time whatever it does, also when none of its
-/// commands runs: a hook of its database that hangs still meets the target's limit. While its own
+/// commands runs: work of fastgate itself that hangs still meets the target's limit. While its own
 /// start waits, it runs nothing.
 #[test]
 fn what_a_thread_of_the_target_does_is_time_of_the_target_except_its_waits() {

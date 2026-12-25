@@ -1,6 +1,5 @@
-use super::{judged, named, place};
+use super::{named, place};
 use fastgate_run::case::trx::Test;
-use fastgate_run::contract::Filter;
 use fastgate_run::{CaseId, CaseResult, Reported};
 
 fn test(module: &str, class: &str, name: &str) -> Test {
@@ -82,17 +81,4 @@ fn a_test_is_named_with_its_class_once() {
         "A N.C.Adds [#2]",
     ];
     assert_eq!(said, expected);
-}
-
-#[test]
-fn a_skipped_test_counts_only_when_nothing_else_was_asked_for() {
-    let row = |name: &str, reported| CaseResult::new(CaseId(name.into()), reported, None);
-    let rows = [
-        row("A x", Reported::Passed),
-        row("A later", Reported::Skipped),
-    ];
-    let count = |filter: Option<Filter>| judged(&rows, filter.as_ref()).len();
-    assert_eq!(count(None), 1);
-    assert_eq!(count(Some(Filter::Holds(vec!["x".into()]))), 1);
-    assert_eq!(count(Some(Filter::Case(CaseId("A later".into())))), 2);
 }

@@ -3,6 +3,7 @@ use fastgate_base::format::bytes;
 use fastgate_queue::builds::{self, Budget, Holding, Inventory};
 use fastgate_queue::{Store, machine};
 use fastgate_store::Area;
+use fastgate_workspace::config::form::keys::home::Home;
 use fastgate_workspace::config::global::RamSection;
 use serde::Serialize;
 use std::fmt::Write;
@@ -73,7 +74,7 @@ impl Report {
         &mut self,
         args: &ArgMatches,
         home: &std::path::Path,
-        global: &fastgate_workspace::config::global::GlobalFile,
+        global: &Home,
     ) -> Result<(), String> {
         let seen = machine::probe().map_err(|d| d.cause)?;
         let limits = crate::commands::queue::limits(&global.reserve).map_err(|d| d.cause)?;

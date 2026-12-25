@@ -10,19 +10,16 @@
 mod parallel;
 mod settings;
 
-pub use parallel::{
-    is_wide_parallel_key, names, reads_table, runs_tests, tables_meet, wide_parallel_paths,
-    wide_parallel_tables,
-};
+pub use parallel::wide_parallel_paths;
 pub use settings::{wide_budget_paths, wide_clippy_all_targets_paths, wide_clippy_no_deps_paths};
 
 use crate::config::load::{Layer, LayerKind, shared};
-use crate::config::tree::merge::{Policy, merge};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, Value};
 use serde::Serialize;
+use std::borrow::Cow;
 
-/// One value and where it was set, for `config explain <target> <key>`.
+/// One value and where it was set, for a run's report.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Place {
     pub value: serde_json::Value,
@@ -65,40 +62,27 @@ pub struct Spec<'a> {
     pub in_group_key: bool,
 }
 
-/// Logical precedence layers (lowest first), with `Project` + `Include` combined into one tree.
-pub struct Resolver {
-    layers: Vec<(LayerKind, Node)>,
+/// The layers that set something, lowest first, borrowing project trees without cloning.
+pub struct Resolver<'a> {
+    layers: Vec<(LayerKind, Vec<Cow<'a, Node>>)>,
 }
 
-impl Resolver {
-    /// Builds logical layers from `Loaded.layers`, merging `Project` and `Include` into a single
-    /// project layer, one person's local files into another, and keeping only shared sections from `Global`.
-    pub fn new(layers: &[Layer]) -> Self {
-        let mut out: Vec<(LayerKind, Node)> = Vec::new();
-        for layer in layers {
-            match layer.kind {
-                LayerKind::Reserve => {}
-                LayerKind::Global => {
-                    out.push((LayerKind::Global, shared(&layer.tree)));
-                }
-                LayerKind::Project | LayerKind::Include | LayerKind::Local => {
-                    let kind = match layer.kind {
-                        LayerKind::Local => LayerKind::Local,
-                        _ => LayerKind::Project,
-                    };
-                    if let Some((_, part)) = out.last_mut().filter(|(k, _)| *k == kind) {
-                        let mut ignored = Vec::new();
-                        merge(part, layer.tree.clone(), Policy::Disjoint, &mut ignored);
-                    } else {
-                        out.push((kind, layer.tree.clone()));
-                    }
-                }
-                LayerKind::Extra | LayerKind::Env | LayerKind::Flags => {
-                    out.push((layer.kind.clone(), layer.tree.clone()));
-                }
-            }
+fn layer_at<'n>(trees: &'n [Cow<'_, Node>], path: &[&str]) -> Option<&'n Node> {
+    trees.iter().find_map(|tree| tree.at(path))
+}
+
+impl<'l> Resolver<'l> {
+    /// Takes the layers of `Loaded.layers` that hold settings, and of this computer's only what
+    /// projects share with it.
+    pub fn new(layers: &'l [Layer]) -> Self {
+        let layers = layers.iter().filter_map(|layer| match layer.kind {
+            LayerKind::Global => Some((LayerKind::Global, vec![Cow::Owned(shared(&layer.tree))])),
+            LayerKind::Project => Some((LayerKind::Project, vec![Cow::Borrowed(&layer.tree)])),
+            LayerKind::Reserve | LayerKind::Include => None,
+        });
+        Self {
+            layers: layers.collect(),
         }
-        Self { layers: out }
     }
 
     /// Resolves one setting by the join rule, returning the winning tree node (if any file/env/flag
@@ -143,9 +127,9 @@ impl Resolver {
     }
 
     fn wide_losers(&self, spec: &Spec<'_>, losers: &mut Vec<Loser>, reason: &str) {
-        for (_, tree) in self.layers.iter().rev() {
+        for (_, trees) in self.layers.iter().rev() {
             for &path in spec.wide_paths {
-                if let Some(node) = tree.at(path) {
+                if let Some(node) = layer_at(trees, path) {
                     losers.push(Loser {
                         place: node_place(node, path),
                         reason: reason.into(),
@@ -157,7 +141,8 @@ impl Resolver {
 
     fn boundary(&self, target: &str) -> Option<&str> {
         let mut layers = self.layers.iter().rev();
-        let declaration = layers.find_map(|(_, tree)| tree.at(&["target", target, "boundary"]))?;
+        let declaration =
+            layers.find_map(|(_, trees)| layer_at(trees, &["target", target, "boundary"]))?;
         match &declaration.value {
             Value::String(name) => Some(name),
             _ => None,
@@ -175,7 +160,7 @@ impl Resolver {
             .layers
             .iter()
             .rev()
-            .filter_map(|(_, tree)| tree.at(path))
+            .filter_map(|(_, trees)| layer_at(trees, path))
         {
             let place = node_place(node, path);
             if winner.is_some() {
@@ -192,12 +177,12 @@ impl Resolver {
     fn finish_wide<'a, 's>(&'a self, spec: &Spec<'s>) -> (Option<&'a Node>, Trail) {
         type WideHit<'n, 'p> = (usize, &'p [&'p str], &'n Node);
         let mut by_layer: Vec<(usize, Vec<WideHit<'a, 's>>)> = Vec::new();
-        for (layer_idx, (_, tree)) in self.layers.iter().enumerate() {
+        for (layer_idx, (_, trees)) in self.layers.iter().enumerate() {
             let entries: Vec<_> = spec
                 .wide_paths
                 .iter()
                 .enumerate()
-                .filter_map(|(rank, &path)| Some((rank, path, tree.at(path)?)))
+                .filter_map(|(rank, &path)| Some((rank, path, layer_at(trees, path)?)))
                 .collect();
             if !entries.is_empty() {
                 by_layer.push((layer_idx, entries));

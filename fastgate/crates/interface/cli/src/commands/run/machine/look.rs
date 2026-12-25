@@ -42,38 +42,41 @@ impl Work<'_> {
             return Answered::default();
         };
         let _span = fastgate_base::trace::span("coordinator_reuse");
-        self.deciding(home, &dir, args, None, |verdicts, planned, languages| {
-            let Some(mut verdicts) = verdicts else {
-                return Answered::default();
-            };
-            if let Some(earlier) = self.answered {
-                verdicts.waited_before(&earlier.waited);
-                // A look that no draw went before draws its own.
-                if !earlier.sampled.is_empty() {
-                    verdicts.sample(&earlier.sampled);
+        let placement = super::builds::disk_only(home, self);
+        self.deciding_placed(
+            home,
+            &dir,
+            args,
+            None,
+            placement,
+            |verdicts, planned, languages| {
+                let Some(mut verdicts) = verdicts else {
+                    return Answered::default();
+                };
+                if let Some(earlier) = self.answered {
+                    verdicts.waited_before(&earlier.waited);
+                    // A look that no draw went before draws its own.
+                    if !earlier.sampled.is_empty() {
+                        verdicts.sample(&earlier.sampled);
+                    }
                 }
-            }
-            let names = self.picked.targets.iter();
-            let leaves = names.map(|name| (name.clone(), Vec::new()));
-            // There is no lease yet, and no key holds what one grants.
-            let lease = (&[][..], Stands::Outside);
-            let mut asked = self.asked(leaves, lease, (planned, languages), &verdicts);
-            asked.retain(|(name, ..)| !verdicts.only_keeps(name));
-            // A partial answer cannot hand off stepped targets. When a
-            // part or a mandatory fresh run already guarantees a partial
-            // answer, let the coordinator decide those consumers together.
-            if asked.len() < self.picked.targets.len() {
-                asked.retain(|(name, ..)| !planned.has_prerequisites(name));
-            }
-            let asked: Vec<_> = asked
-                .into_iter()
-                .map(|(name, env, _)| (name, env))
-                .collect();
-            if asked.is_empty() {
-                return Answered::default();
-            }
-            verdicts.answer(&self.picked.targets, &asked, inspected)
-        })
+                let leaves = self.picked.targets.iter().map(String::as_str);
+                // There is no lease yet, and no key holds what one grants.
+                let lease = (&[][..], Stands::Outside);
+                let mut asked = self.asked(leaves, lease, (planned, languages), &verdicts);
+                asked.retain(|(name, _)| !verdicts.only_keeps(name));
+                // A partial answer cannot hand off stepped targets. When a
+                // part or a mandatory fresh run already guarantees a partial
+                // answer, let the coordinator decide those consumers together.
+                if asked.len() < self.picked.targets.len() {
+                    asked.retain(|(name, _)| !planned.has_prerequisites(name));
+                }
+                if asked.is_empty() {
+                    return Answered::default();
+                }
+                verdicts.answer(&asked, inspected)
+            },
+        )
     }
 
     /// Leaves in `answered` what the worker of the other targets is told. It decides the rest again.
@@ -108,7 +111,7 @@ impl Work<'_> {
             shadow: &BTreeMap::new(),
             explain_cache: self.explain_cache,
             runs: &self.loaded.config.runs,
-            setting_sources: &self.loaded.setting_sources,
+            setting_sources: self.loaded.setting_sources(),
             lease: None,
             reserve: &self.loaded.reserve.effective,
             set_overrides: &set_overrides,
@@ -156,6 +159,7 @@ pub(in crate::commands::run) fn finished(
         let missed = report.missed_texts(filter, |text| show.apply(text));
         report.diagnostics.extend(missed);
     }
+    work.keep_ends(home, &super::ends::of(&report));
     let (outcome, row) = work.reused_outcome(home, (&dir, work.run_id), &report, &notes);
     tell(ctx, work, answered);
     let mut outcome = outcome
@@ -235,6 +239,5 @@ pub(super) fn reused_run(targets: Vec<TargetReport>) -> Report {
         seen: Default::default(),
         diagnostics: Vec::new(),
         stopped: None,
-        prepared: None,
     }
 }

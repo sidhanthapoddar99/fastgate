@@ -6,7 +6,7 @@ use fastgate_lang_rust::cargo::Widen;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{
-    Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why, every_automatic,
+    Changes, Plan, Planned, Reason, SelectionKind, Unseen, UnverifiedInput, Why, every_automatic,
     for_rung_with_inputs_and_configs, with_unseen,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,10 +43,7 @@ pub(super) fn selected<'a>(
     widen: &mut Option<Widen<'a>>,
 ) -> Result<Selected, Failure> {
     if !super::has_units(kind, loaded) {
-        return Err(failure(format!(
-            "the config declares no {} unit",
-            kind.label()
-        )));
+        return Err(failure(format!("the config has no {} check", kind.label())));
     }
     let compiled = &loaded.compiled;
     let select =
@@ -146,27 +143,6 @@ fn runnable(
             commands.push(unit.name);
         }
     }
-    for covered in lane.covered {
-        if !native(&covered.target.name) {
-            // A cover is native evidence for native units only: a command unit stays selected,
-            // so a rung that cannot run it says so rather than passing it unseen.
-            commands.push(covered.target.name);
-            continue;
-        }
-        let pick = planned(kind, loaded, covered.target, global);
-        // A declared cover can only replace full native evidence when its own invocation
-        // can establish the same check across the full set.
-        if matches!(pick.scope, UnitScope::Full)
-            && !run.get(&covered.by).is_some_and(|by: &UnitPick| {
-                matches!(by.scope, UnitScope::Full)
-                    && loaded.config.checks[&by.name]
-                        .unit
-                        .same_invocation(&loaded.config.checks[&pick.name].unit)
-            })
-        {
-            run.insert(pick.name.clone(), pick);
-        }
-    }
     (run.into_values().collect(), commands)
 }
 
@@ -177,6 +153,10 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
     let full = kind.whole_unit()
         || tool == fastgate_workspace::check::Tool::Clippy
         || unit.reasons.iter().any(|r| match r.why {
+            Why::Unseen {
+                by: Unseen::NotGreen { .. },
+                ..
+            } => r.path.is_none(),
             Why::FullRun
             | Why::UnverifiedInput
             | Why::Unseen { .. }
@@ -191,12 +171,31 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
                 !fastgate_workspace::check::paths::within_operands(check, path).unwrap_or(false)
             }),
             Why::Owner { .. }
-            | Why::Database { .. }
-            | Why::Selects { .. }
             | Why::Follows { .. }
             | Why::CargoGraph { .. }
-            | Why::CargoReader { .. }
             | Why::CargoEvery { .. } => false,
         });
-    UnitPick::new(unit.name, full)
+    let older = crate::selection::older::since(&unit.reasons);
+    let mut pick = UnitPick::new(unit.name, full);
+    pick.older = older;
+    let files: BTreeSet<_> = unit
+        .reasons
+        .into_iter()
+        .filter_map(not_green_over)
+        .collect();
+    if !full && !files.is_empty() {
+        pick.scope = UnitScope::With(files);
+    }
+    pick
+}
+
+/// The file that a unit was not green over, when the reason says so.
+fn not_green_over(reason: Reason) -> Option<String> {
+    match reason.why {
+        Why::Unseen {
+            by: Unseen::NotGreen { .. },
+            ..
+        } => reason.path,
+        _ => None,
+    }
 }

@@ -1,15 +1,17 @@
 //! Recover one registration at a time. A later stop must never overlap
 //! a surviving helper from an interrupted collector.
 mod admission;
+mod ending;
 mod helper;
 mod stuck;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
 use crate::frame::usage_error::quote;
 pub(in crate::commands) use admission::for_admission;
+pub(in crate::commands) use ending::{finish, with_launch_error};
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_exec::process::capture::Session;
-use fastgate_queue::{Lease, Store};
+use fastgate_queue::Store;
 use fastgate_resources::{Entry, Journal};
 use fastgate_run::session::{ResourceFault, is_lost};
 use fastgate_schedule::model::Registration;
@@ -594,27 +596,6 @@ fn a_drain_keeps_all_matching_stop_reasons() {
         .error(&COMMAND_NOT_RUN, str::to_owned);
     assert_eq!(error.notes, ["failed one", "failed two"]);
     assert!(error.cause.contains("stop for one") && error.cause.contains("stop for two"));
-}
-
-pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
-    if lease.external_memory() == 0 {
-        return Ok(());
-    }
-    let keys = lease.services_to_retire()?;
-    if !keys.iter().any(|k| k.starts_with(Entry::PREFIX)) {
-        return Ok(());
-    }
-    let home = Home::open(&fastgate_store::locate()?)?;
-    let retired = Retired {
-        store: lease.store(),
-        registration: &lease.registration(),
-    };
-    let mut report = Report {
-        automatic: true,
-        ..Default::default()
-    };
-    report.inspect(root(home.root())?, &retired, keys, true, &|| Ok(()))?;
-    report.checked()
 }
 
 /// Collect before publishing the request. A new run may take all

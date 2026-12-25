@@ -23,7 +23,6 @@ Holds everything fastgate knows about CMake and CTest, behind the run crate's `L
    - A timeout, a `RUN_SERIAL` test, and a run with more than 20 such failures get no second attempt.
    - A test of the record counts no more when its command or a property changes in CTest's list, when it is gone, or after 30 days. One that failed alone leaves it with its first pass. Then it runs beside others again.
 8. **What a pass rests on** (`inputs.rs`, `changes.rs`). `inputs.rs` gives what can be asked before a build. After it, the run hands over every file that the compilers read, as Ninja's and Make's dependency files name them: the system's headers and the compiler's own too, each with the hash of its bytes. When one of them changed or cannot be read, or the build tool names none, no pass is kept.
-9. **A pass for each program** (`runner/programs.rs`, Linux only). A test that the `reads` and `looks` of its group vouch for keeps a pass of its own under `cache/<project>/cmake/passes`, which every checkout of the project shares, through `fastgate-reuse`'s `program` module. Its key holds the program's bytes, each library the system's loader lists for it with `--list` in the test's working folder under the test's variables (`programs/loader.rs`), its working folder by content but for CMake's files and the other tests' programs, each path its command, a flag's value, `ENVIRONMENT` or `REQUIRED_FILES` names, inside or outside the checkout, by content or as absent (`programs/named.rs`), the entries' reads, its command and properties, CMake's version and the target's settings, all with paths named by where they really lie in the build folder or the checkout, the link of a shared build included (`programs/places.rs`, `programs/facts.rs`). A path or a loader line it cannot be sure of keeps no pass. A kept pass takes the test out of the `ctest` call. A pass is kept only from a first attempt within its budget whose key is the same after the run, and none from a run in which a test ran a second time. Every end of a test that is not such a pass ends all passes it has, in every run, also one that keeps none (`runner/reds.rs`): it leaves a mark for the test, which stands in the name of each pass made after it. When a key changed during the run, the log names the parts that changed and the files of each working folder that did (`programs/changed.rs`). Fixture tests, `DEPENDS`, tests that others run after, `ENVIRONMENT_MODIFICATION`, programs the loader does not start and folders outside the build and the checkout run as before. The programs whose command and variables name no file are listed for `fastgate check` (`folder/unnamed.rs`), because their passes rest on the entry alone.
 
 ## Compiles and links that worktrees share
 
@@ -65,12 +64,12 @@ A test without a `TIMEOUT` of its own is stopped at three times the target's bud
 - A file that a new file hides through `__has_include`, when nothing of that name was compiled before.
 - A settings file outside the checkout that a toolchain file includes.
 - For a kept pass: a library or a CMake package outside the checkout whose file changed while every header stayed, unless the linker's own dependency file names it.
-- For a program's own pass: a file the test opens outside its working folder by a name of its own, a program it starts or a library it loads with `dlopen`, that the group's `reads` and `looks` leave out. These two are the project's promise for them.
 
 ## Depends on
 
 - `fastgate-run`, for the `Language` trait this crate fills, the runner contract, the case results and the thread width a target is given.
 - `fastgate-workspace`, for the typed run config and for Git's list of the checkout's files.
+- `fastgate-reuse`, for the globs and looks of `configure`, and for the type of what a build read.
 - `fastgate-exec`, to stop waiting for a folder when the run is stopped.
 - `fastgate-base`, for file locks, private files and the search for programs.
 - `fastgate-diag`, for the diagnostics a run reports.

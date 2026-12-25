@@ -20,8 +20,6 @@ pub(in crate::verdict_cache) struct SnapshotHandoff {
     computed: BTreeSet<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     wrapped: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    test_files: Option<Vec<String>>,
     leads_back: bool,
     #[serde(deserialize_with = "Option::deserialize")]
     tests_from: Option<TestsFrom>,
@@ -43,7 +41,6 @@ impl Snapshot {
             warning,
             computed,
             wrapped,
-            test_files,
             leads_back,
             tests_from,
             files,
@@ -52,26 +49,18 @@ impl Snapshot {
             outputs,
             // The target's note, which goes with it, ends with these words.
             data_note: _,
-            // The coordinator is done with these: it has decided, made the build folders, and tells
-            // each worker behind a step where the others build.
+            // The coordinator is done with these: it has decided and made the build folders.
             draft: _,
             unbuilt: _,
-            builds: _,
             // Each is a hash of the fields above.
             digest: _,
             toolchain: _,
-            // Steps run before this target, and its worker looks after them.
-            unsaid: None,
-        } = self
-        else {
-            return None;
-        };
+        } = self;
         Some(SnapshotHandoff {
             looked: *looked,
             warning: warning.clone(),
             computed: computed.clone(),
             wrapped: wrapped.clone(),
-            test_files: test_files.clone(),
             leads_back: *leads_back,
             tests_from: *tests_from,
             inputs: inputs.to_handoff(files, target, max_bytes)?,
@@ -94,7 +83,6 @@ impl Snapshot {
             warning,
             computed,
             wrapped,
-            test_files,
             leads_back,
             tests_from,
             inputs,
@@ -110,7 +98,6 @@ impl Snapshot {
             looked,
             computed,
             wrapped,
-            test_files,
             leads_back,
             tests_from,
             ..Self::new(warning, Arc::clone(files), inputs, facts, outputs)

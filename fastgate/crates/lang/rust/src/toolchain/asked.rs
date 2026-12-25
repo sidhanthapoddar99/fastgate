@@ -190,7 +190,7 @@ fn ask_words(
 }
 
 /// The folder of the toolchain whose `rustc` starts in `cwd` with the variables `get`. A run asks
-/// once for each folder, also when several checks need it at the same time.
+/// once for each deciding folder, also when several checks need it at the same time.
 pub(super) fn home(cwd: &Path, get: &Get<'_>) -> Option<PathBuf> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _turn = lock(&ONE_AT_A_TIME);
@@ -198,11 +198,30 @@ pub(super) fn home(cwd: &Path, get: &Get<'_>) -> Option<PathBuf> {
         .into_iter()
         .filter_map(|name| Some((name.to_owned(), get(name)?.into_string().ok()?)))
         .collect();
-    let question = question(cwd, ("rustc".as_ref(), HOME), &set);
+    let anchor = if starts_rustup(cwd, "rustc", get) {
+        let mut env = BTreeMap::new();
+        for name in [
+            "PATH",
+            "RUSTUP_HOME",
+            "RUSTUP_TOOLCHAIN",
+            "HOME",
+            "USERPROFILE",
+        ] {
+            if let Some(value) = get(name).or_else(|| std::env::var_os(name))
+                && let Ok(text) = value.into_string()
+            {
+                env.insert(name.to_owned(), text);
+            }
+        }
+        fastgate_run::verdict_cache::rustup_deciding_folder(cwd, &env)
+    } else {
+        cwd.to_owned()
+    };
+    let question = question(&anchor, ("rustc".as_ref(), HOME), &set);
     if let Some(home) = lock(&KNOWN).homes.get(&question) {
         return home.clone();
     }
-    let said = ask_words((cwd, "rustc", HOME), get, &set).version();
+    let said = ask_words((&anchor, "rustc", HOME), get, &set).version();
     let home = said.map(|said| PathBuf::from(said.trim_end()));
     let home = home.filter(|home| home.is_absolute());
     lock(&KNOWN).homes.insert(question, home.clone());

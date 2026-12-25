@@ -1,6 +1,6 @@
 //! A lane that other runs left in any state serves the next one, and a project has few lanes.
 
-use super::{Lab, release, write};
+use super::{Lab, SHARES, release, write};
 use crate::common::conforms;
 use serde_json::{Value, json};
 use std::fs;
@@ -196,7 +196,7 @@ fn a_run_removes_the_lanes_that_no_run_took_for_a_month_but_the_held_one() {
         names
     };
     // Any run that starts a test does it, also one that builds nothing.
-    let quick = || assert_eq!(lab.report(&b, &["run", "--no-cache", "quick"]).exit, 0);
+    let quick = || assert_eq!(lab.report(&b, &["run", "--no-cache", "app.quick"]).exit, 0);
     let a_day_later = || crate::common::looks::a_day_later(&lab.home());
     a_day_later();
     last_used(1, 32);
@@ -222,13 +222,8 @@ fn a_run_removes_the_lanes_that_no_run_took_for_a_month_but_the_held_one() {
 #[test]
 fn a_run_of_doctests_alone_fills_a_lane() {
     let Some(lab) = Lab::new() else { return };
-    let config = crate::common::project_text(lab.first().join("fastgate.toml")).expect("config");
-    let config = config.replace("\"app\"],", "\"app\"], doc = true,");
-    write(
-        lab.first(),
-        "fastgate.toml",
-        &crate::common::bounded(config),
-    );
+    let doctests = "test: { unit: { packages: [app], programs: [doc] } }\n";
+    lab.config(doctests, &[SHARES]);
     lab.run(lab.first()).built_in(1, 0);
     assert!(lab.cold().1);
 }

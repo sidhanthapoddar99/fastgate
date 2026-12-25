@@ -6,11 +6,22 @@ use crate::common::{LIGHT_JOBS, Sample, code, commit, conforms, git, git_command
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// What `[merge]` says in the samples: land on main, write the version command's words, and print
-/// a next step once landed.
-const MERGE: &str = "\n[merge]\ninto = \"main\"\nversion = [\"sh\", \"-c\", \"echo \\\"$*\\\" > VERSION\", \"version\", \"{base}\"]\nafter = [\"sh\", \"-c\", \"echo next: open the release PR\"]\n";
+#[cfg(unix)]
+mod linked;
+mod nested;
 
-/// The gate fixture with `[merge]` set, the branch `feature` checked out in `.worktrees/slot-1`,
+/// The project's main file, which says how to merge.
+const MAIN: &str = ".fastgate/fastgate.yaml";
+
+/// What `merge` says in the samples: land on main, write the version command's words, and print a
+/// next step once landed.
+const MERGE: &str = r#"merge:
+  into: main
+  version: [sh, -c, 'echo "$*" > VERSION', version, '{base}']
+  after: [sh, -c, 'echo next: open the release PR']
+"#;
+
+/// The gate fixture with `merge` set, the branch `feature` checked out in `.worktrees/slot-1`,
 /// which git ignores, and a `release` branch at the start. Each catalog example of `merge` runs
 /// on it in turn.
 pub(crate) fn sample() -> (Sample, PathBuf) {
@@ -19,8 +30,7 @@ pub(crate) fn sample() -> (Sample, PathBuf) {
     // fastgate's own commits need a name, which a fixture has no global config for.
     git(root, &["config", "user.name", "t"]);
     git(root, &["config", "user.email", "t@example.invalid"]);
-    let config = std::fs::read_to_string(root.join("fastgate.toml")).unwrap();
-    crate::common::write(root, "fastgate.toml", &format!("{config}{MERGE}"));
+    crate::common::write(root, MAIN, MERGE);
     let ignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
     crate::common::write(root, ".gitignore", &format!("{ignore}/.worktrees/\n"));
     commit(root, "log nowhere, and land on main");
@@ -77,9 +87,9 @@ fn tip(dir: &Path, rev: &str) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-/// An ignored local file changes a target in the branch's checkout: the gate's definition is not all
-/// in the commit, which is rare and allowed, so the gate warns and names the target, and the merge's
-/// own report repeats it.
+/// An ignored local file changes a boundary in the branch's checkout: the gate's definition is not
+/// all in the commit, which is rare and allowed, so the gate warns and names the boundary, and the
+/// merge's own report repeats it.
 #[test]
 fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
     if guard_off() {
@@ -88,18 +98,15 @@ fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
     let diverged = Diverged::new("pass\n");
     let root = diverged.sample.dir.path();
     let base = tip(root, "main");
-    crate::common::write(root, ".git/info/exclude", "fastgate.local.toml\n");
-    crate::common::write(
-        &diverged.slot,
-        "fastgate.local.toml",
-        "[target.app-tests]\ncommand = [\"/bin/sh\", \"-c\", \"true\"]\n",
-    );
+    crate::common::write(root, ".git/info/exclude", ".fastgate/local/\n");
+    let local = ".fastgate/local/boundaries/app.yaml";
+    crate::common::write(&diverged.slot, local, "limit: 5m\n");
     let doc = diverged.merge(0);
     let warned = |list: &Value| {
         let cause = |d: &Value| d["cause"].as_str().map(str::to_owned);
         let mut warnings = list.as_array().into_iter().flatten();
         warnings.any(|d| {
-            d["severity"] == "warning" && cause(d).is_some_and(|m| m.contains("`app-tests`"))
+            d["severity"] == "warning" && cause(d).is_some_and(|m| m.contains("boundary `app`"))
         })
     };
     assert!(warned(&doc["gate"]["diagnostics"]), "the gate: {doc:#}");
@@ -157,59 +164,6 @@ fn a_red_gate_lands_nothing_and_names_the_checkout_to_fix() {
     assert!(doc["merge"]["landed"].is_null(), "{doc:#}");
 }
 
-/// A project in `tools/sub` whose only test fails, with `[merge]` landing on main.
-const NESTED: &str = "[machine]\nmemory = \"1GiB\"\ncpu = \"2\"\n\n[boundary.sub]\npaths = [\"**\"]\n\n[target.sub-tests]\nrunner = \"command\"\ncommand = [\"/bin/sh\", \"-c\", \"exit 1\"]\ncache-inputs = \"declared\"\nboundary = \"sub\"\n\n[merge]\ninto = \"main\"\n";
-
-#[test]
-fn the_merge_gates_the_project_it_was_started_on() {
-    if guard_off() {
-        return;
-    }
-    let diverged = Diverged::new("pass\n");
-    let root = diverged.sample.dir.path();
-    crate::common::write(root, "tools/sub/fastgate.toml", NESTED);
-    commit(root, "a nested project whose test fails");
-    let base = tip(root, "main");
-    let args = ["merge", "feature", "--config", "tools/sub/fastgate.toml"];
-    let (doc, out) = diverged.sample.json_env(&args, &[LIGHT_JOBS]);
-    assert_eq!(code(&out), 1, "the nested project's gate is red: {doc:#}");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG3026", "{doc:#}");
-    let gated = doc["gate"]["root"].as_str().unwrap_or_default();
-    assert!(gated.ends_with("slot-1/tools/sub"), "{doc:#}");
-    assert_eq!(tip(root, "main"), base, "main did not move");
-}
-
-/// The project file is a link the branch points elsewhere: main's `fastgate.toml` leads to
-/// `green.toml`, and the branch's leads to `red.toml`, whose gate cannot pass, because it leaves
-/// out a rung that has a unit. Both files stay in both.
-#[cfg(unix)]
-#[test]
-fn the_merge_gates_the_config_the_branchs_link_selects() {
-    if guard_off() {
-        return;
-    }
-    let diverged = Diverged::new("pass\n");
-    let (root, slot) = (diverged.sample.dir.path(), &diverged.slot);
-    let green = std::fs::read_to_string(root.join("fastgate.toml")).unwrap();
-    let red = format!("{green}\n[gate]\nwithout = [\"lint\"]\n");
-    crate::common::write(root, "green.toml", &green);
-    crate::common::write(root, "red.toml", &red);
-    std::fs::remove_file(root.join("fastgate.toml")).unwrap();
-    std::os::unix::fs::symlink("green.toml", root.join("fastgate.toml")).unwrap();
-    commit(root, "the project file is a link to green.toml");
-    git(slot, &["merge", "-q", "--no-edit", "main"]);
-    std::fs::remove_file(slot.join("fastgate.toml")).unwrap();
-    std::os::unix::fs::symlink("red.toml", slot.join("fastgate.toml")).unwrap();
-    commit(slot, "the branch selects red.toml");
-    let base = tip(root, "main");
-    let (doc, out) = diverged
-        .sample
-        .json_env(&["merge", "feature"], &[LIGHT_JOBS]);
-    assert_ne!(code(&out), 0, "the branch's config cannot pass: {doc:#}");
-    assert_eq!(doc["stopped_at"], "gate", "{doc:#}");
-    assert_eq!(tip(root, "main"), base, "main did not move");
-}
-
 /// A hook that runs once main moved puts an ignored file where the branch adds a tracked one: the
 /// landing stands, and the merge says the main checkout's files did not follow, and how to look,
 /// never a raw move that would overwrite the file.
@@ -247,36 +201,6 @@ fn a_landing_whose_checkout_cannot_follow_says_it_landed() {
     assert_eq!(kept, "mine\n", "the ignored file is kept");
 }
 
-/// The branch's tracked project link selects an ignored local config: the commit does not hold
-/// what the gate would read, so nothing lands.
-#[cfg(unix)]
-#[test]
-fn a_tracked_link_to_an_ignored_config_lands_nothing() {
-    if guard_off() {
-        return;
-    }
-    let diverged = Diverged::new("pass\n");
-    let (root, slot) = (diverged.sample.dir.path(), &diverged.slot);
-    let green = std::fs::read_to_string(slot.join("fastgate.toml")).unwrap();
-    crate::common::write(root, ".git/info/exclude", "local.toml\n");
-    crate::common::write(slot, "local.toml", &green);
-    std::fs::remove_file(slot.join("fastgate.toml")).unwrap();
-    std::os::unix::fs::symlink("local.toml", slot.join("fastgate.toml")).unwrap();
-    commit(slot, "the project file links to an ignored local config");
-    let base = tip(root, "main");
-    let (doc, out) = diverged
-        .sample
-        .json_env(&["merge", "feature"], &[LIGHT_JOBS]);
-    assert_ne!(code(&out), 0, "the commit lacks its config: {doc:#}");
-    assert_eq!(doc["stopped_at"], "gate", "{doc:#}");
-    let said = doc.to_string();
-    assert!(
-        said.contains("local.toml") && said.contains("does not track"),
-        "{doc:#}"
-    );
-    assert_eq!(tip(root, "main"), base, "main did not move");
-}
-
 /// Git moves main, then dies with no answer while the repository cannot be read: the merge says
 /// it does not know, never that nothing landed, and leaves the checkout's index as it was.
 #[cfg(unix)]
@@ -307,43 +231,6 @@ fn a_landing_whose_answer_and_ref_are_lost_is_unknown() {
         staged.status.success() && staged.stdout.is_empty(),
         "the index is the old commit's"
     );
-}
-
-/// The branch's project link reaches its config through a folder link that only the branch's
-/// checkout has, and git ignores: the commit alone cannot select that config, so nothing lands.
-#[cfg(unix)]
-#[test]
-fn an_ignored_folder_link_on_the_way_to_the_config_lands_nothing() {
-    if guard_off() {
-        return;
-    }
-    let diverged = Diverged::new("pass\n");
-    let (root, slot) = (diverged.sample.dir.path(), &diverged.slot);
-    let green = std::fs::read_to_string(slot.join("fastgate.toml")).unwrap();
-    crate::common::write(root, ".git/info/exclude", "selected\n");
-    crate::common::write(slot, "green/gate.toml", &green);
-    std::fs::remove_file(slot.join("fastgate.toml")).unwrap();
-    std::os::unix::fs::symlink("selected/gate.toml", slot.join("fastgate.toml")).unwrap();
-    commit(
-        slot,
-        "the project file reaches its config through `selected`",
-    );
-    std::os::unix::fs::symlink("green", slot.join("selected")).unwrap();
-    let base = tip(root, "main");
-    let (doc, out) = diverged
-        .sample
-        .json_env(&["merge", "feature"], &[LIGHT_JOBS]);
-    assert_ne!(
-        code(&out),
-        0,
-        "the commit cannot select its config: {doc:#}"
-    );
-    let said = doc.to_string();
-    assert!(
-        said.contains("selected") && said.contains("does not track"),
-        "{doc:#}"
-    );
-    assert_eq!(tip(root, "main"), base, "main did not move");
 }
 
 /// The merge's own report goes to a new file in the branch's checkout while the version command

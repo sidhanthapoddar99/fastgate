@@ -2,6 +2,7 @@
 //! run.
 
 mod after;
+mod agree;
 mod asked;
 mod beside;
 mod checkout;
@@ -11,20 +12,29 @@ mod hidden;
 mod languages;
 mod left_out;
 mod made;
-mod moved;
 mod names;
+mod not_green;
+mod not_green_packages;
 mod owners;
 mod passes;
 mod platform;
+#[cfg(target_os = "linux")]
+mod printed_line;
+mod reads;
 mod recipe_ends;
 mod request;
 mod reuse;
 mod service_again;
 mod service_alone;
 mod service_copies;
+mod service_crate;
+mod service_memory;
 mod service_words;
 mod settings;
+mod short_name;
 mod shown;
+#[cfg(unix)]
+mod starts;
 mod two_lines;
 mod typescript;
 mod unnamed;
@@ -67,7 +77,11 @@ struct Project {
 
 impl Project {
     fn new(files: &[(&str, &str)]) -> Self {
-        let sample = Sample::new();
+        Self::of(Sample::new(), files)
+    }
+
+    /// [`Self::new`] with the folders of `sample`.
+    fn of(sample: Sample, files: &[(&str, &str)]) -> Self {
         let root = sample.dir.path();
         // The template's own config has the form of before.
         std::fs::remove_dir_all(root.join(".fastgate")).expect("removed");

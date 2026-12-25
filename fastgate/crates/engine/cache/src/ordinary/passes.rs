@@ -28,6 +28,7 @@ mod withdraw;
 
 pub use aged::Aged;
 pub use blocks::Block;
+pub(crate) use lookup::verify_artifacts;
 pub use lookup::{BoundLookup, Lookup};
 pub(super) use record::Made;
 pub use take_back::{Distrust, Why};
@@ -134,7 +135,8 @@ impl Results {
         }
     }
 
-    /// Whether any pass of `project` is stored, so that a first run hashes nothing to look for one.
+    /// Whether anything may answer a run of `project`, so that a first run hashes nothing to look for
+    /// it: a stored pass, or its run graph where that decides.
     pub fn holds_a_pass(home: &Home, project: &ProjectId) -> bool {
         let folder = Self::open_read_only(home, project).map(|results| results.folder);
         let entries = folder
@@ -145,6 +147,7 @@ impl Results {
             .flatten()
             .flatten()
             .any(|entry| entry.file_name().to_string_lossy().starts_with(PASS))
+            || crate::graph::may_answer(home, project)
     }
 }
 
@@ -232,6 +235,19 @@ impl Passes<'_> {
     /// pass costs, and `store` asks again.
     pub fn may_store(&self, attempt: &Attempt, keys: PassKeys<'_>) -> Result<(), NotStored> {
         self.locked(attempt, keys, |_| self.not_ended(attempt, keys))?
+    }
+
+    /// Whether a result in the run graph may answer in the place of a pass at the end of the look of
+    /// `attempt`: the target reuses results, a failure from here on can end them, and nothing did so
+    /// since the look that made `keys`.
+    pub fn may_answer(&self, attempt: &Attempt, keys: PassKeys<'_>) -> Result<(), &'static str> {
+        if !self.store.takes_blocks() {
+            return Err(NO_BLOCKS);
+        }
+        self.may_store(attempt, keys).map_err(|why| match why {
+            NotStored::RedHere | NotStored::Ended => "a failure ended the result during lookup",
+            NotStored::Unwritten(_) => "the target's reuse was turned off during lookup",
+        })
     }
 
     /// Keeps the pass `pass`, which a run proved for `keys`, with the `artifacts` beside its inputs

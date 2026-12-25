@@ -1,5 +1,6 @@
 //! The variable that spares a test process insta's search for the workspace.
 
+use super::rust_pool::boundary;
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{Sample, assert_json_exit, commit, write};
 
@@ -7,11 +8,7 @@ const NAME: &str = "INSTA_WORKSPACE_ROOT";
 
 /// A workspace whose one test passes only when the variable holds `expected`. `None` wants it unset.
 fn sample(dependency: &str, expected: Option<&str>) -> Sample {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded("[target.rust]\nrunner = \"rust\"\n"),
-    );
+    let sample = Sample::with_config(&[("boundaries/rust.yaml", &boundary("unit: {}"))]);
     let source = format!(
         "#[test] fn sees_it() {{ assert_eq!(std::env::var({NAME:?}).ok().as_deref(), {}); }}",
         match expected {
@@ -32,11 +29,13 @@ fn sample(dependency: &str, expected: Option<&str>) -> Sample {
     sample
 }
 
-/// Runs the target green, with `given` as the outer value of the variable.
+/// Runs the tests green, with `given` as the outer value of the variable.
 #[track_caller]
 fn passes(sample: &Sample, given: Option<&str>) {
     let mut command = sample.kept_command();
-    command.env_remove(NAME).args(["run", "--json", "rust"]);
+    command
+        .env_remove(NAME)
+        .args(["run", "--json", "rust.unit"]);
     command.envs(given.map(|value| (NAME, value)));
     assert_json_exit(&command.output().expect("fastgate runs"), 0);
 }
@@ -54,13 +53,8 @@ fn a_project_without_insta_gets_no_variable() {
 #[test]
 fn a_value_the_project_sets_stays() {
     let own = sample("insta", Some("/its/own"));
-    let config =
-        "[target.rust]\nrunner = \"rust\"\nenv = { INSTA_WORKSPACE_ROOT = \"/its/own\" }\n";
-    write(
-        own.dir.path(),
-        "fastgate.toml",
-        &crate::common::bounded(config),
-    );
+    let rust = boundary("unit: { env: { INSTA_WORKSPACE_ROOT: /its/own } }");
+    own.config(&[("boundaries/rust.yaml", &rust)]);
     passes(&own, None);
 
     passes(

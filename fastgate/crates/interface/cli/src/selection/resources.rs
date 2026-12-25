@@ -56,7 +56,7 @@ pub(crate) fn unproved(
         };
         let movement = resources.iter().find_map(|name| changed.get(name).cloned());
         if movement.is_none() && parents.len() == 1 {
-            candidates.push((leaf, parents[0]));
+            candidates.push(leaf);
         }
         selected.insert(leaf, movement.unwrap_or_else(|| path(&resources[0])));
     }
@@ -87,11 +87,7 @@ pub(crate) fn unproved(
         .collect()
 }
 
-fn confirmed(
-    loaded: &Loaded,
-    repo: &Repo,
-    candidates: &[(&str, &str)],
-) -> Option<BTreeSet<String>> {
+fn confirmed(loaded: &Loaded, repo: &Repo, candidates: &[&str]) -> Option<BTreeSet<String>> {
     let (home, project) = crate::runview::kept_home(loaded, Some(repo))?;
     let dir = Claimed::open_private(home.root()).ok()?;
     crate::languages::of_project((loaded, &home, &project), None, |languages| {
@@ -107,101 +103,11 @@ fn confirmed(
             shadow: false,
             repo: repo.clone(),
         };
+        let place = (loaded.root.as_path(), &loaded.config, languages);
         let asked = candidates
             .iter()
-            .filter_map(|&(name, parent)| request(loaded, languages, name, parent))
+            .filter_map(|name| keyed_leaf(name, (&[], Stands::Outside), place))
             .collect();
         Some(Run::confirmed_resources(scope, asked))
     })
-}
-
-fn request(
-    loaded: &Loaded,
-    languages: &fastgate_run::language::Languages<'_>,
-    name: &str,
-    parent: &str,
-) -> Option<fastgate_run::verdict_cache::Asked> {
-    let above = if name == parent {
-        Vec::new()
-    } else {
-        loaded.config.runs[parent].needs.clone()
-    };
-    let place = (loaded.root.as_path(), &loaded.config, languages);
-    keyed_leaf((name.to_owned(), above), (&[], Stands::Outside), place)
-}
-
-/// A boundary edit can remove the last use. Narrow only when removing the resource
-/// lists makes the old and new parsed documents equal. All other config edits
-/// keep their existing selection, including unknown ownership and changed steps.
-pub(super) fn bindings(
-    loaded: &Loaded,
-    repo: &Repo,
-    base: &str,
-    changes: &Changes,
-) -> Option<super::inputs::Inputs> {
-    if loaded.project.resource.is_empty()
-        && !changes
-            .paths
-            .iter()
-            .any(|p| p.starts_with(".fastgate/resources/"))
-    {
-        return None;
-    }
-    let files: Vec<_> = changes
-        .paths
-        .iter()
-        .map(String::as_str)
-        .filter(|p| {
-            fastgate_workspace::config::load::boundary_file::name_of(std::path::Path::new(p))
-                .is_some()
-        })
-        .collect();
-    let old = repo.declarations_at(base, &files)?;
-    let mut affected = super::inputs::Inputs::new();
-    for (path, before) in files.into_iter().zip(old) {
-        let bytes = loaded.loaded_bytes(&loaded.root.join(path))?;
-        let (old, left) = without_bindings(&before)?;
-        let (now, right) = without_bindings(std::str::from_utf8(bytes).ok()?)?;
-        if old != now || left == right {
-            return None;
-        }
-        let owners = changed_owners(loaded, &left, &right);
-        affected.insert(path.to_owned(), owners);
-    }
-    Some(affected)
-}
-
-fn changed_owners(
-    loaded: &Loaded,
-    left: &BTreeMap<String, toml::Value>,
-    right: &BTreeMap<String, toml::Value>,
-) -> BTreeSet<String> {
-    let mut owners = BTreeSet::new();
-    let changed = left
-        .iter()
-        .filter_map(|(name, prior)| (right.get(name) != Some(prior)).then_some(name.as_str()))
-        .collect::<BTreeSet<_>>();
-    for parent in loaded.config.runs.keys() {
-        let leaves = loaded.config.graph.leaves(parent).unwrap_or_default();
-        if leaves
-            .iter()
-            .any(|leaf| changed.contains(leaf.id.run_name()))
-        {
-            owners.insert(parent.clone());
-        }
-    }
-    owners
-}
-
-fn without_bindings(text: &str) -> Option<(toml::Table, BTreeMap<String, toml::Value>)> {
-    let mut doc: toml::Table = toml::from_str(text).ok()?;
-    let default = doc
-        .remove("resources")
-        .unwrap_or_else(|| toml::Value::Array(Vec::new()));
-    let mut lists = BTreeMap::new();
-    for (name, target) in doc.get_mut("target")?.as_table_mut()?.iter_mut() {
-        let own = target.as_table_mut()?.remove("resources");
-        lists.insert(name.clone(), own.unwrap_or_else(|| default.clone()));
-    }
-    Some((doc, lists))
 }

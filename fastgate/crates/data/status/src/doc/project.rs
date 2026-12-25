@@ -3,13 +3,16 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Each project the store or the queue knows, with what it ran and what it holds.
+/// What the projects ran and hold.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Analytics {
-    pub projects: Vec<ProjectStats>,
+    /// Each project the store or the queue knows. `None` in a live view, because no page shows
+    /// these numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<ProjectStats>>,
     /// The build folders of every worktree the views know. It is walked rarely, because a build
     /// folder can hold a million files.
-    pub builds: super::Part<Builds>,
+    pub builds: super::Part<super::Shared<Builds>>,
     pub read_at_ms: u64,
 }
 
@@ -78,7 +81,7 @@ pub struct ConfigRow {
     pub key: String,
     /// The value as JSON text, with secrets masked.
     pub value: String,
-    /// Where it came from, such as `fastgate.toml:4:1` or `built-in default`.
+    /// Where it came from, such as `.fastgate/fastgate.yaml:4:1` or `built-in default`.
     pub source: String,
     /// How many lower layers it overrides.
     pub overrides: u32,

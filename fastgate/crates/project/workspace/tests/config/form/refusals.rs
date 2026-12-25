@@ -672,6 +672,35 @@ fn the_home_takes_only_what_changes_no_result() {
     );
 }
 
+/// How much memory a service gets is a matter of the computer, so only its home says it.
+#[test]
+fn the_memory_of_every_service_is_a_size_in_the_home_alone() {
+    let api = (API, "paths: [api/**]\n");
+    let memory = |size: &str| format!("resources: {{ container-memory: {size} }}\n");
+    let home = |size: &str| Project::new(&[api]).home(&[("fastgate.yaml", &memory(size))]);
+    for size in ["0MiB", "50%", "invalid"] {
+        let faults = home(size).faults();
+        let place = "fastgate.yaml:1: `resources.container-memory`: use a positive size";
+        assert!(
+            faults.len() == 1 && faults[0].contains(place),
+            "{size}: {faults:?}"
+        );
+    }
+    let loaded = home("256MiB").loaded();
+    assert_eq!(loaded.container_memory(), 256 << 20);
+    let told = super::texts(&loaded.warnings);
+    assert!(
+        !told.iter().any(|text| text.contains("container-memory")),
+        "{told:?}"
+    );
+    let faults = Project::new(&[api, (MAIN, &memory("256MiB"))]).faults();
+    let place = format!("{MAIN}:1: unknown key `resources`");
+    assert!(
+        faults.len() == 1 && faults[0].contains(&place),
+        "{faults:?}"
+    );
+}
+
 /// The files of `local/` win over the project's, and the command line wins over both. A list and a
 /// value are replaced, and a table keeps what the higher level leaves out.
 #[test]
@@ -718,5 +747,29 @@ fn a_set_that_names_nothing_is_a_fault_with_the_nearest_key() {
             faults.len() == 1 && faults[0].contains(says),
             "{set}: {faults:?}"
         );
+    }
+}
+
+/// A report and the history keep the refusal, and the value can hold a secret.
+#[test]
+fn a_refused_set_names_its_key_and_never_its_value() {
+    let project = Project::new(&[(API, "paths: [api/**]\n")]);
+    for (set, named) in [
+        (
+            "apx.env.API_TOKEN=s3cr3t-value",
+            "`--set apx.env.API_TOKEN`: ",
+        ),
+        ("api.env[0]=s3cr3t-value", "`--set api.env[0]`: "),
+        ("reserve.warp=s3cr3t-value", "`--set reserve.warp`: "),
+        ("=s3cr3t-value", "`--set`: "),
+        ("s3cr3t-value", "`--set`: "),
+    ] {
+        let faults = project.set(&[set]).map(|_| ()).expect_err(set);
+        let said = super::texts(&faults);
+        assert!(
+            said.len() == 1 && said[0].starts_with(named),
+            "{set}: {said:?}"
+        );
+        assert!(!format!("{faults:?}").contains("s3cr3t"), "{faults:?}");
     }
 }

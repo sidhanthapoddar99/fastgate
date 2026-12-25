@@ -7,10 +7,10 @@ use fastgate_lang_go::Go;
 use fastgate_lang_python::Python;
 use fastgate_lang_rust::jobs::Funding;
 use fastgate_lang_rust::language::Rust;
-use fastgate_lang_unity::Unity;
 use fastgate_lang_web::Web;
 use fastgate_queue::Lease;
 use fastgate_run::language::Languages;
+use fastgate_run::placement::Placement;
 use fastgate_store::{CacheShare, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 
@@ -48,7 +48,6 @@ pub(crate) struct Running<'a> {
     pub(crate) only_go_source: bool,
     pub(crate) funding: Option<Funding>,
     pub(crate) lease: &'a Lease,
-    pub(crate) databases: Option<&'a crate::frame::worker::DatabaseWork>,
     /// Shows what a service waits for.
     pub(crate) teller: Option<std::sync::Arc<crate::commands::resources::Teller<'a>>>,
 }
@@ -56,13 +55,23 @@ pub(crate) struct Running<'a> {
 /// Give a lookup or worker the same languages. They borrow the lazy cache folders for the
 /// duration of `use_languages`, so a lookup opens only the folders it needs.
 pub(crate) fn of_project<T>(
+    project: (&Loaded, &Home, &ProjectId),
+    running: Option<Running<'_>>,
+    use_languages: impl FnOnce(&Languages<'_>) -> T,
+) -> T {
+    of_project_placed(project, running, None, use_languages)
+}
+
+/// [`of_project`] with a settled Rust build-folder `placement`, when the run already knows it.
+pub(crate) fn of_project_placed<T>(
     (loaded, home, project): (&Loaded, &Home, &ProjectId),
     running: Option<Running<'_>>,
+    placement: Option<Placement>,
     use_languages: impl FnOnce(&Languages<'_>) -> T,
 ) -> T {
     let fresh = running.as_ref().is_some_and(|run| run.fresh);
     let only_go_source = running.as_ref().is_some_and(|run| run.only_go_source);
-    let lease = running.as_ref().map(|run| (run.lease, run.databases));
+    let lease = running.as_ref().map(|run| run.lease);
     let shared = running.as_ref().and_then(|r| r.shared);
     let teller = running.as_ref().and_then(|r| r.teller.clone());
     let funding = running.and_then(|run| run.funding);
@@ -77,21 +86,20 @@ pub(crate) fn of_project<T>(
     let cmake = Cmake::new(&cmake_builds);
     let jest_cache = || folder(CacheShare::Jest);
     let web = Web::new(&jest_cache, fresh);
-    let databases = crate::commands::db::Databases::new(loaded, home, lease);
     let notes = || folder(CacheShare::Builds);
     let rust = Rust::with_funding(funding)
-        .with_databases(&databases)
-        .with_notes(&notes);
+        .with_notes(&notes)
+        .with_placement(placement);
     let pytest = || folder(CacheShare::Pytest);
-    let python = Python::new(&pytest).with_databases(&databases);
-    let mut languages = run(&go, &python, &web, &cmake, &rust).with_databases(&databases);
+    let python = Python::new(&pytest);
+    let mut languages = run(&go, &python, &web, &cmake, &rust);
     let grant = crate::commands::resources::Grant::new(loaded, home, project, lease)
         .with_shared(shared)
         .telling(teller);
     if !loaded.project.resource.is_empty() {
         languages = languages.with_resources(loaded, &grant);
     }
-    languages = languages.under(lease.map(|(lease, _)| lease.run().as_str().to_owned()));
+    languages = languages.under(lease.map(|lease| lease.run().as_str().to_owned()));
     languages.go_flags = FLAGS.clone();
     use_languages(&languages)
 }
@@ -130,7 +138,6 @@ fn run<'a>(
         .with(web)
         .with(cmake)
         .with(&Dotnet)
-        .with(&Unity)
         .with_builds(rust)
 }
 
@@ -143,12 +150,28 @@ pub(crate) fn register_lint() {
 mod tests {
     use super::*;
     use fastgate_run::contract::Schedule;
-    use fastgate_workspace::config::{Find, LoadOptions, SuiteTool, load};
+    use fastgate_workspace::config::{Find, LoadOptions, RunKind, SuiteTool, load, test_project};
 
-    /// The config loader refuses a test tool until its language crate has a runner for it, so no
-    /// target is accepted that nothing can run.
+    /// The boundary whose tests `tool` runs, and a file that makes its project.
+    fn boundary_of(tool: &str) -> (String, &'static str) {
+        let (language, file) = match tool {
+            "pytest" => ("python", "test_a.py"),
+            "vitest" | "jest" | "bun" => ("typescript", "a.test.ts"),
+            "cmake" => ("c", "CMakeLists.txt"),
+            "dotnet" => ("csharp", "a.csproj"),
+            _ => panic!("no language of the config has the tests of {tool}"),
+        };
+        let group = match language {
+            "typescript" => format!("{{ tool: {tool} }}"),
+            _ => "{}".to_owned(),
+        };
+        let text = format!("language: {language}\npaths: ['**']\ntest:\n  t: {group}\n");
+        (text, file)
+    }
+
+    /// A target that nothing can run would start no test and still look green.
     #[test]
-    fn the_loader_takes_a_suite_exactly_when_its_language_can_run_it() {
+    fn each_test_tool_that_the_config_can_name_has_a_language_that_runs_it() {
         let folder = || unreachable!("no target runs");
         let go = Go::new(&folder, &folder, false);
         let python = Python::new(&folder);
@@ -156,21 +179,20 @@ mod tests {
         let cmake = Cmake::new(&folder);
         let languages = run(&go, &python, &web, &cmake, &LINT);
         for tool in SuiteTool::NAMES {
+            let (boundary, file) = boundary_of(tool);
             let dir = tempfile::tempdir().expect("project folder");
-            let file = dir.path().join("fastgate.toml");
-            fastgate_workspace::config::migrate::write_test_project(&file, format!("[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"{tool}\"\n")).expect("config");
-            match load(&LoadOptions::files_only(Find::File(file))) {
-                Ok(loaded) => {
-                    let run = &loaded.config.runs["t"];
-                    let language = languages.of(run).expect("a language of its own");
-                    let runner = language.runner(run, Schedule::Full);
-                    assert!(runner.is_some(), "{tool} loads and nothing runs it");
-                }
-                Err(faults) => {
-                    let codes: Vec<_> = faults.iter().map(|fault| fault.code.id).collect();
-                    assert_eq!(codes, ["FG2040"], "{tool}");
-                }
-            }
+            std::fs::write(dir.path().join(file), "").expect("a file of the project");
+            test_project::write(dir.path(), &[("boundaries/fixture.yaml", &boundary)]);
+            let find = Find::Upward(dir.path().to_owned());
+            let loaded = load(&LoadOptions::files_only(find)).expect(tool);
+            let target = &loaded.config.runs["fixture.t"];
+            let RunKind::Suite(suite) = &target.kind else {
+                panic!("{tool} is a suite");
+            };
+            assert_eq!(suite.tool.name(), tool);
+            let language = languages.of(target).expect("a language of its own");
+            let runner = language.runner(target, Schedule::Full);
+            assert!(runner.is_some(), "{tool} loads and nothing runs it");
         }
     }
 }

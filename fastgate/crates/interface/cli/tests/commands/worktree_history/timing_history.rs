@@ -5,8 +5,8 @@ use std::{fmt::Write, fs};
 /// About what ruff, pydantic and Polly have.
 #[test]
 fn a_large_suite_keeps_its_timing_history() {
-    let sample = junit_sample(&["t"], 12_000, "");
-    let run = run(&sample, &["t"], 12_000);
+    let sample = junit_sample(&["api.unit"], 12_000, "");
+    let run = run(&sample, &["api.unit"], 12_000);
     assert_eq!(
         run["diagnostics"].as_array().map(Vec::len),
         Some(0),
@@ -14,20 +14,23 @@ fn a_large_suite_keeps_its_timing_history() {
         run["diagnostics"]
     );
     let (status, _) = sample.json(&["status"]);
-    assert_eq!(status["worktree"]["targets"]["t"]["status"], "passed");
+    assert_eq!(
+        status["worktree"]["targets"]["api.unit"]["status"],
+        "passed"
+    );
 }
 
 #[test]
 fn timing_history_warns_when_the_worker_report_cannot_carry_it() {
-    let sample = junit_sample(&["t"], 12_000, &"long_".repeat(300));
-    let run = run(&sample, &["t"], 12_000);
+    let sample = junit_sample(&["api.unit"], 12_000, &"long_".repeat(300));
+    let run = run(&sample, &["api.unit"], 12_000);
     assert_omitted(&sample, &run, "worker report limit", 1);
 }
 
 #[test]
 fn timing_history_warns_when_the_combined_budget_cannot_hold_it() {
-    let sample = junit_sample(&["a", "b", "c"], 5_000, &"long_".repeat(200));
-    let run = run(&sample, &["a", "b", "c"], 15_000);
+    let sample = junit_sample(&["api.a", "api.b", "api.c"], 5_000, &"long_".repeat(200));
+    let run = run(&sample, &["api.a", "api.b", "api.c"], 15_000);
     assert_omitted(&sample, &run, "combined timing limit", 1);
 }
 
@@ -45,20 +48,17 @@ fn junit_sample(targets: &[&str], count: usize, name: &str) -> Sample {
     }
     xml.push_str("</testsuite>");
     fs::write(root.join("cases.xml"), xml).unwrap();
-    let config = targets
-        .iter()
-        .map(|target| {
-            format!(
-                r#"
-[target.{target}]
-runner = "command"
-junit = true
-command = ["/bin/sh", "-ec", 'cat cases.xml > "$FASTGATE_JUNIT"']
-"#
-            )
-        })
-        .collect::<String>();
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    let mut api = String::from("paths: ['**']\ncustom:\n");
+    for target in targets {
+        let name = target.strip_prefix("api.").expect("a check of `api`");
+        writeln!(
+            api,
+            "  {name}: {{ type: test, reads: [], report: junit, \
+             run: [/bin/sh, -ec, 'cat cases.xml > \"$FASTGATE_JUNIT\"'] }}"
+        )
+        .unwrap();
+    }
+    sample.config(&[("boundaries/api.yaml", &api)]);
     sample
 }
 

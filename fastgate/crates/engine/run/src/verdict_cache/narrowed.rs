@@ -13,7 +13,7 @@
 
 use super::Run;
 use super::filtered::CHOSEN;
-use super::graph::group_of;
+use super::graph::{ByGraph, group_of};
 use crate::language::TestsFrom;
 use fastgate_cache::declared::Stamps;
 use fastgate_cache::graph::{self, Built};
@@ -28,6 +28,8 @@ pub(super) struct Builds {
     pub(super) alone: VerdictKey,
     /// For a build that the target shares with its group, when the build folder decides.
     pub(super) grouped: Option<VerdictKey>,
+    /// Whether `alone` is of the group's build too, because the run makes no other.
+    pub(super) only_grouped: bool,
 }
 
 impl Builds {
@@ -76,8 +78,12 @@ const OF_EITHER: &str = "the build folder decides whether this run takes the tes
 
 impl Keys {
     /// How a pass of the group's build, when `grouped`, or else of the target's own stands to the
-    /// run.
-    fn stands(&self, grouped: bool) -> Stands {
+    /// run. A `builds` that has only one build (such as the whole target of a narrowed single
+    /// target without a shared group) always stands as `Same`.
+    fn stands(&self, builds: &Builds, grouped: bool) -> Stands {
+        if builds.grouped.is_none() && !builds.only_grouped {
+            return Stands::Same;
+        }
         match (self.tests_from, grouped) {
             (Some(TestsFrom::OwnBuild), true) => Stands::Other(OF_GROUP),
             (Some(TestsFrom::GroupBuild), false) => Stands::Other(OF_OWN),
@@ -96,13 +102,14 @@ impl Keys {
         };
         for builds in self.whole.iter().chain([&self.own]) {
             for (key, grouped) in builds.each().zip([false, true]) {
-                let of = match self.stands(grouped) {
+                let of = match self.stands(builds, grouped) {
                     Stands::Same => &mut all.sure,
                     Stands::Held => &mut all.if_held,
                     Stands::Other(_) => continue,
                 };
                 of.push(group_of(key));
-                of.extend((!grouped).then_some(Built::Alone));
+                let alone = !grouped && !builds.only_grouped;
+                of.extend(alone.then_some(Built::Alone));
             }
         }
         all
@@ -130,6 +137,8 @@ pub(super) struct Place {
     /// Whether a run can repeat what it proves, and so check it. A run may build the target
     /// another way than its group did, and one that a change narrows starts only some packages.
     pub(super) checkable: bool,
+    /// The result in the run graph that answers, when no pass does.
+    pub(super) by_graph: Option<Box<ByGraph>>,
 }
 
 /// The first look at a target's stored passes.
@@ -141,6 +150,13 @@ pub(super) struct Found {
 }
 
 impl Run<'_> {
+    /// The reuse mode of `target`: its own `reuse`, or the project's.
+    pub(super) fn target_reuse(&self, target: &str) -> Reuse {
+        let own = self.loaded.project.target.get(target);
+        let own = own.and_then(|at| at.value.reuse.as_ref());
+        own.map_or(self.loaded.config.reuse, |at| at.value)
+    }
+
     /// Looks for a pass of `target`: that of the whole target, which may answer a part, and then
     /// that of what the run makes. Of each, one that the target built alone comes before one that
     /// this checkout made with the target's group, whose build its folder holds, but where the run's
@@ -157,16 +173,14 @@ impl Run<'_> {
         let filtered = self.filters.on(target).is_some();
         let narrowed = filtered || self.scoped.contains_key(target);
         let (mut refused, mut own) = (None, None);
-        let own_reuse = self.loaded.project.target.get(target);
-        let own_reuse = own_reuse.and_then(|at| at.value.reuse.as_ref());
-        let reuse = own_reuse.map_or(self.loaded.config.reuse, |at| at.value);
+        let reuse = self.target_reuse(target);
         let whole = keys.whole.iter().map(|builds| (builds, true));
         for (builds, whole) in whole.chain([(&keys.own, false)]) {
             if !whole && narrowed && reuse == Reuse::Whole {
                 return Err("`reuse` is `whole`, so no part keeps a pass".into());
             }
             for (key, grouped) in builds.each().zip([false, true]) {
-                let stands = keys.stands(grouped);
+                let stands = keys.stands(builds, grouped);
                 let checkable = stands == Stands::Same && (!whole || filtered);
                 // The run needs one look of its own, also where no pass can answer it.
                 let own_look = !whole && !grouped;
@@ -196,6 +210,7 @@ impl Run<'_> {
                     key: key.clone(),
                     whole,
                     checkable,
+                    by_graph: None,
                 };
                 match decision {
                     Lookup::Hit(_) | Lookup::Sample(_) => {
@@ -237,7 +252,9 @@ impl Run<'_> {
             Lookup::Sample(pass) => (pass, Lookup::Sample),
             none => return none,
         };
-        match self.recalled(target, pass) {
+        let names = pass.names.as_ref();
+        let names = names.and_then(|names| self.store.case_names(names));
+        match self.recalled(target, pass, names) {
             Ok(Some(pass)) => kept(pass),
             Ok(None) => Lookup::none(),
             Err(why) => Lookup::Miss(why.to_owned()),

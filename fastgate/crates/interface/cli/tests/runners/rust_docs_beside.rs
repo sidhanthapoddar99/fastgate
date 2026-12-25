@@ -1,6 +1,7 @@
-//! A target's doctests beside its native cases, from the second run on: the same cases and results
-//! as after them, within the target's own threads, and ended with them.
+//! A check's doctests beside its native cases, from the second run on: the same cases and results
+//! as after them, within the check's own threads, and ended with them.
 
+use super::rust_pool::boundary;
 use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::{Sample, build_notes, code, document, fixture, interrupt, write};
 use serde_json::Value;
@@ -38,7 +39,7 @@ pub fn meet(own: &str, other: &str) {
         thread::sleep(Duration::from_millis(10));
     }
 }
-/// Fails when more than the target's two threads run a case or a doctest.
+/// Fails when more than the check's two threads run a case or a doctest.
 fn counted(name: &str, work: impl FnOnce()) {
     if env::var_os("FIXTURE_COUNT").is_none() { return work(); }
     let running = marks().join("running");
@@ -92,12 +93,12 @@ mod tests {
 struct Project(Sample);
 
 impl Project {
+    /// `extra` is more keys of its one group, such as `, parallel: false`.
     fn new(extra: &str) -> Self {
-        let sample = Sample::new();
+        let rust = boundary(&format!("all: {{ case-limit: 20s{extra} }}"));
+        let sample = Sample::with_config(&[("boundaries/rust.yaml", &rust)]);
+        sample.machine("cpu=2");
         let root = sample.dir.path();
-        let config =
-            format!("[machine]\ncpu = '2'\n[target.all]\nrunner = 'rust'\nbudget = '20s'\n{extra}");
-        write(root, "fastgate.toml", &crate::common::bounded(config));
         write(
             root,
             "Cargo.toml",
@@ -145,7 +146,7 @@ impl Project {
             .first()
             .cloned()
             .unwrap_or_else(|| home.join("no notes"));
-        folder.join("all")
+        folder.join("rust.all")
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> (Value, i32, String) {
@@ -160,7 +161,7 @@ impl Project {
         let out = fixture::run(root, &home, &args, env);
         let (doc, exit) = document(&out);
         let log = doc["targets"][0]["log"].as_str().expect("a log");
-        let log = fs::read_to_string(log).expect("the target's log");
+        let log = fs::read_to_string(log).expect("the check's log");
         (doc, exit, log)
     }
 
@@ -176,7 +177,7 @@ impl Project {
 }
 
 #[test]
-fn doctests_run_beside_the_cases_within_the_targets_threads_and_report_the_same() {
+fn doctests_run_beside_the_cases_within_the_checks_threads_and_report_the_same() {
     let project = Project::known("", 3_600_000);
     let after = project.run(&["--no-fail-fast"], &[]).0["cases"].clone();
     for guard in GUARDS {
@@ -223,7 +224,7 @@ fn doctests_that_outlast_the_cases_a_filter_or_one_thread_run_after_them() {
         assert!(log.contains("Doc-tests"), "{log}");
         project.remember(1);
     }
-    let project = Project::known("parallel = false\n", 1);
+    let project = Project::known(", parallel: false", 1);
     let (doc, exit, log) = project.run(&[], &[]);
     assert_eq!(exit, 0, "{doc}");
     assert!(!log.contains(BESIDE), "{log}");
@@ -254,8 +255,8 @@ fn a_failed_case_ends_the_doctests_beside_it_and_reports_none_of_them() {
 }
 
 #[test]
-fn the_targets_time_limit_ends_doctests_beside_the_cases_as_after_them() {
-    let project = Project::known("timeout = '12s'\n", 1);
+fn the_checks_time_limit_ends_doctests_beside_the_cases_as_after_them() {
+    let project = Project::known(", limit: 12s", 1);
     let known = fs::read_to_string(project.record()).unwrap();
     let slow = ("FIXTURE_DOC_MS", "60000");
     for guard in GUARDS {

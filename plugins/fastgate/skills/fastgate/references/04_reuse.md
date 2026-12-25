@@ -178,6 +178,8 @@ Cargo decides by file times whether a crate is fresh. fastgate compares the cont
 - a file that a proc macro reads without telling the compiler;
 - a vendored package that a person edited by hand. Use a `[patch]` path instead.
 
+`reads` alone does not repair the first two: an edit to a named file starts the tests again, but on what Cargo built before.
+
 After an edit to a C header outside a Go package's folder, run with `--no-cache`.
 
 ## What the worktrees of one repository share
@@ -194,16 +196,25 @@ All worktrees of one repository are one project. Two clones are two, also with t
 
 ## The run graph
 
-fastgate writes down what each check read, found and gave: the run graph, in its home at `run-graphs/`. All worktrees of a project share one. For now the kept passes decide what runs, and the graph is asked beside them. `run-graph: off` in `~/.fastgate/fastgate.yaml` switches it off for all projects.
+fastgate writes down what each check read, found and gave: the run graph, in its home at `run-graphs/`. All worktrees of a project share one. Normally the kept passes decide what runs, and the graph is asked beside them. `run-graph` in `~/.fastgate/fastgate.yaml` holds for all projects: `beside` is normal, `off` writes and asks nothing, and `decide` lets the graph say what runs (§ Let the graph decide).
 
 - It keeps names of files and digests, no content and no value of a variable.
 - `run_graph` in `--json` and one line of `fastgate why` say what the graph would have done. `fastgate analyze graph` adds up many runs (`19_analyze.md`).
 - `WRONG GREEN` in `run-graph.log` means that the graph would have called something green that was red. The run told you the red, so you missed nothing. Report it: it is a fault in fastgate.
 - Trouble with the graph never makes a run red. A graph that no run used for 31 days goes by itself.
 
+### Let the graph decide
+
+With `run-graph: decide` only a green in the graph answers a check. `cache.why` says "the run graph decides, and …" where a kept pass would have answered and the graph did not.
+
+- The passes are still written, so `beside` is the way back. The change starts nothing by itself, and a red that a run saw before it counts after it.
+- It answers more: the graph keeps older greens too, so files that were green within 30 days answer at once.
+- It runs more in three cases, which cost time and never give a wrong answer. A check runs while another run of the same work has not ended. A Rust check that you run alone takes the green of its group's build only while the build folder still holds that build. All checks run once when the graph was damaged.
+- The passes still decide for a check that always runs, for `fastgate plan`, for `--cache-shadow`, for the tests that a CMake check keeps passes of one by one, and for a gate's stored answer for a whole commit.
+
 ## Cleaning up
 
-fastgate cleans up by itself, once a day after an answer: old passes, logs and reports, build folders in its home that nobody used, and old incremental Rust builds.
+fastgate cleans up by itself, once a day after an answer: old passes, logs and reports, build folders in its home that nobody used, old incremental Rust builds, and the test databases that an older fastgate left running in Docker.
 
 - `fastgate cache status` lists what each project stores. `fastgate cache prune` shows what a cleanup by hand would remove, and `--apply` does it. `--project <id>` limits both.
 - `fastgate projects` lists the projects, with what goes at the next cleanup. `fastgate projects remove` takes a whole one out (`03_commands.md`).

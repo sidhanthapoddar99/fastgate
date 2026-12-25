@@ -116,7 +116,7 @@ pub fn unknown_key(sink: &Sink, key_source: &Source, key: String, allowed: &[&st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::tree::toml_doc;
+    use crate::config::tree::yaml_doc;
     use serde::Deserialize;
     use std::path::Path;
 
@@ -131,25 +131,25 @@ mod tests {
     }
 
     fn doc(text: &str) -> Node {
-        toml_doc::parse(text, Path::new("t.toml")).expect("parses")
+        yaml_doc::parse_file(text, Path::new("t.yaml")).expect("parses")
     }
 
     #[test]
     fn sourced_values_know_their_place_and_key() {
-        let node = doc("[t]\nname = \"a\"\nlist = [\"x\", \"y\"]\n");
+        let node = doc("t:\n  name: a\n  list: [x, y]\n");
         let sink = Sink::default();
         let t: Thing = read(node.at(&["t"]).expect("t"), "t", &sink).expect("reads");
         assert!(sink.is_empty());
         assert_eq!(t.name.value, "a");
         assert_eq!(t.name.key, "t.name");
-        assert_eq!(t.name.source.to_string(), "t.toml:2:8");
+        assert_eq!(t.name.source.to_string(), "t.yaml:2:9");
         assert_eq!(t.list[1].key, "t.list[1]");
-        assert_eq!(t.list[1].source.to_string(), "t.toml:3:14");
+        assert_eq!(t.list[1].source.to_string(), "t.yaml:3:13");
     }
 
     #[test]
     fn every_unknown_key_is_reported_and_the_rest_still_reads() {
-        let node = doc("name = \"a\"\nnaem = 1\nlits = []\n");
+        let node = doc("name: a\nnaem: 1\nlits: []\n");
         let sink = Sink::default();
         let t: Option<Thing> = read(&node, "", &sink);
         assert!(t.is_some());
@@ -164,24 +164,24 @@ mod tests {
 
     #[test]
     fn a_wrong_type_points_at_the_value() {
-        let node = doc("name = \"a\"\nlist = [\"x\", 3]\n");
+        let node = doc("name: a\nlist: [x, [3]]\n");
         let sink = Sink::default();
         assert!(read::<Thing>(&node, "", &sink).is_none());
         let d = &sink.into_diagnostics()[0];
         assert_eq!(d.code.id, "FG2011");
-        assert_eq!(d.cause, "`list[1]`: expected a string, found integer `3`");
-        assert_eq!(d.location.as_ref().and_then(|l| l.column), Some(14));
+        assert_eq!(d.cause, "`list[1]`: expected a string, found an array");
+        assert_eq!(d.location.as_ref().and_then(|l| l.column), Some(11));
     }
 
     #[test]
     fn a_missing_key_points_at_its_table() {
-        let node = doc("[t]\nlist = []\n");
+        let node = doc("t: { list: [] }\n");
         let sink = Sink::default();
         assert!(read::<Thing>(node.at(&["t"]).expect("t"), "t", &sink).is_none());
         let d = &sink.into_diagnostics()[0];
         assert_eq!(d.code.id, "FG2012");
         assert_eq!(d.cause, "`t.name` is required");
-        // A table's place is its header.
+        // A table's place is where it starts.
         assert_eq!(d.location.as_ref().and_then(|l| l.line), Some(1));
     }
 }

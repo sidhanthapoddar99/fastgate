@@ -171,6 +171,7 @@ impl<'a> Walk<'a> {
 
     fn passes(&self, name: &str, path: &Path) -> bool {
         name == ".git"
+            || fastgate_base::ignored::ctest_note(path)
             || self.caches == Caches::Pass
                 && (cache(name) || path.is_dir() && fastgate_cache::outputs::tagged(path))
     }

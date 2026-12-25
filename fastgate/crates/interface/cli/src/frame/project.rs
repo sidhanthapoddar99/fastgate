@@ -1,6 +1,6 @@
 //! Project commands must find the project's own file before they access the home or the queue. A
-//! config that a flag names is that file, or in the older form lies beside it, so it can't stand in
-//! for a project that is not there.
+//! config that a flag names lies in the project's folder, so it can't stand in for a project that is
+//! not there.
 
 use super::spec::{Failure, Project, Spec};
 use crate::selection::missing;
@@ -45,20 +45,6 @@ fn named(args: &ArgMatches) -> Option<PathBuf> {
     let flag = args.try_get_one::<PathBuf>("config").ok().flatten();
     flag.cloned()
         .or_else(|| std::env::var_os(CONFIG_ENV).map(PathBuf::from))
-}
-
-/// Whether `args`, the environment or this folder name a project with its config in `.fastgate/`.
-/// A folder without a project is none.
-pub(crate) fn is_in_new_form(args: &ArgMatches) -> bool {
-    let file = match named(args) {
-        Some(path) => std::path::absolute(path).ok().map(|path| beside(&path)),
-        None => {
-            let start = std::env::current_dir().ok();
-            let found = start.and_then(|start| find(&Find::Upward(start)).ok());
-            found.map(|(_, file)| file)
-        }
-    };
-    file.is_some_and(|file| file.ends_with(PROJECT) && file.is_file())
 }
 
 /// The main file of the project that the file `named` belongs to.
@@ -128,7 +114,6 @@ mod tests {
             [
                 "analyze",
                 "cache",
-                "db",
                 "doctor",
                 "explain",
                 "export",
@@ -143,8 +128,7 @@ mod tests {
                 "setup",
                 "tui",
                 "uninstall",
-                "update",
-                "wrap-db"
+                "update"
             ]
         );
     }
