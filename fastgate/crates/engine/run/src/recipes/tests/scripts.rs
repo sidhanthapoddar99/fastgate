@@ -180,3 +180,24 @@ fn an_ignored_script_named_by_a_recipe_selects_and_reruns_it() {
     );
     assert_eq!(project.make(), ["gen"]);
 }
+
+/// Most often a command names an ignored folder because it writes there, and a walk through it
+/// costs as much as it holds. So only `reads` make its files count.
+#[test]
+fn an_ignored_folder_that_a_command_names_counts_only_by_reads() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let files = [
+        (".gitignore", "gen.out\n/build/\n"),
+        ("build/deep/a", "one\n"),
+    ];
+    for (reads, due) in [("reads: [in]", &NONE[..]), ("reads: [in, build]", &["gen"])] {
+        let run = "[sh, -c, 'echo gen >> RAN; ls \"$0\"; echo > gen.out', build]";
+        let project = reading(reads, run, "", &files);
+        assert_eq!(project.make(), ["gen"], "{reads}");
+        assert_eq!(project.make(), NONE, "{reads}");
+        project.write("build/deep/a", "two\n");
+        assert_eq!(project.make(), due, "{reads}");
+    }
+}

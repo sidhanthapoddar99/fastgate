@@ -58,7 +58,9 @@ impl Blocks<'_> {
     }
 
     /// The files that the block says and that are in no list of Git: those behind a link to a
-    /// folder, because Git lists the link alone, and those that `reads` name in full.
+    /// folder, because Git lists the link alone, those that `reads` name in full, and each script
+    /// that a command names. A folder that a command names is most often where the block writes, so
+    /// only `reads` make what lies there count.
     pub(super) fn unlisted(
         &self,
         block: &Block,
@@ -66,8 +68,9 @@ impl Blocks<'_> {
         names: &Names,
     ) -> Result<BTreeSet<String>, String> {
         let folders = names.folders(self.root).filter(|name| said.holds(name));
+        let scripts = (said.named.iter()).filter(|name| self.root.join(name).is_file());
         let ignored = plain(block)
-            .chain(&said.named)
+            .chain(scripts)
             .filter(|name| !names.has_below(name));
         let mut found = BTreeSet::new();
         for name in folders.chain(ignored) {
@@ -154,7 +157,7 @@ impl Blocks<'_> {
                 return None;
             }
             let text = slashes(path)?;
-            if makes(&text) || names.all.binary_search(&text).is_ok() {
+            if names.all.binary_search(&text).is_ok() || makes(&text) {
                 return None;
             }
             Some((text, stamp))
