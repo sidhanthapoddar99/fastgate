@@ -83,9 +83,6 @@ fn run(sample: &Sample) -> (Value, i32, [u64; 3]) {
     let packages = std::env::var_os("NUGET_PACKAGES").map(PathBuf::from);
     let packages = packages.or_else(|| Some(std::env::home_dir()?.join(".nuget/packages")));
     command.env("NUGET_PACKAGES", packages.expect("a home"));
-    // NuGet's lock over that folder lies in its scratch folder, normally below a run's own `TMPDIR`.
-    let scratch = concat!(env!("CARGO_TARGET_TMPDIR"), "/nuget");
-    command.env("NUGET_SCRATCH", scratch);
     let out = command.args(["run", "net.unit", "--no-fail-fast", "--json"]);
     let (doc, exit) = document(&out.output().expect("run fastgate"));
     let counts = ["passed", "failed", "skipped"];

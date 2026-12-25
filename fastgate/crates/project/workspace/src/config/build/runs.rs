@@ -44,6 +44,10 @@ pub struct Run {
     pub wrap: Vec<String>,
     /// Variables set for every child.
     pub env: BTreeMap<String, String>,
+    /// Inherited shell variables kept for this target (project and boundary combined).
+    pub pass_env: Vec<String>,
+    /// Inherited shell variables removed for this target (project and boundary combined).
+    pub strip_session_env: Vec<String>,
     /// The budget of one case. `None` only for a command with no JUnit file and no `budget` of its
     /// own, which is one case limited by the target's timeout alone.
     pub budget: Option<Duration>,
@@ -364,6 +368,7 @@ pub struct StepPath {
 pub(super) fn run_of(
     target: &Sourced<TargetDef>,
     usual_budget: Duration,
+    (project_pass, project_strip): (&[String], &[String]),
     paths: &Paths<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Run> {
@@ -405,6 +410,8 @@ pub(super) fn run_of(
         cwd,
         wrap,
         env: paths.rooted(&def.env),
+        pass_env: effective_vars(project_pass, &def.pass_env, &def.strip_session_env),
+        strip_session_env: effective_vars(project_strip, &def.strip_session_env, &def.pass_env),
         budget,
         needs: def.needs.iter().map(|n| n.value.clone()).collect(),
         timeout: timeout_of(def.timeout.as_ref(), faults),
@@ -615,6 +622,26 @@ fn strings(list: &[Sourced<String>]) -> Vec<String> {
     list.iter().map(|s| s.value.clone()).collect()
 }
 
+/// Effective variable names for one target: the project's list without names overridden by the
+/// boundary's opposite list, plus the boundary's own names.
+fn effective_vars(
+    project: &[String],
+    own: &[Sourced<String>],
+    overridden: &[Sourced<String>],
+) -> Vec<String> {
+    let mut out: Vec<String> = project
+        .iter()
+        .filter(|name| !overridden.iter().any(|item| item.value == **name))
+        .cloned()
+        .collect();
+    for item in own {
+        if !out.iter().any(|known| known == &item.value) {
+            out.push(item.value.clone());
+        }
+    }
+    out
+}
+
 fn rust_kind(
     target: &Sourced<TargetDef>,
     different_cwd: bool,
@@ -769,6 +796,12 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("preset", def.preset.is_some(), false),
         ("configure", !def.configure.is_empty(), false),
         ("share-compiles", def.share_compiles.is_some(), false),
+        ("pass-env", !def.pass_env.is_empty(), runner.runs_tests()),
+        (
+            "strip-session-env",
+            !def.strip_session_env.is_empty(),
+            runner.runs_tests(),
+        ),
     ];
     let unread = keys
         .iter()

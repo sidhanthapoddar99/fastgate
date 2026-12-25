@@ -18,6 +18,7 @@ pub(crate) mod failures;
 pub(crate) mod faults;
 pub(crate) mod listed;
 pub(crate) mod model;
+pub(crate) mod not_asked;
 pub(crate) mod order;
 pub(crate) mod output;
 pub(crate) mod overlap;

@@ -36,8 +36,12 @@ const ROWS: [(&str, &str, [bool; 2], &str); 12] = [
     ("reads", "[notes]", [true, true], ""),
     ("recipes", "[make]", [true, false], ""),
     ("resources", "[data]", [true, false], ""),
-    // The names of all boundaries reach every check, so none of these two shows it alone.
-    ("variables", "{ keep: [TERM] }", [false, false], ""),
+    (
+        "variables",
+        "{ keep: [TERM], remove: [NOISE] }",
+        [true, true],
+        "",
+    ),
 ];
 
 /// The project with `checks`, with `top` as the last line of its boundary, and `own` in its group and its `custom`.

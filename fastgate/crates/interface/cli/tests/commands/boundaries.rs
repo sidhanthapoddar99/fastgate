@@ -152,14 +152,32 @@ fn project_presence_uses_the_chosen_directory_and_stops_at_a_nested_checkout() {
 }
 
 #[test]
-fn named_boundary_and_all_are_unions_including_opt_in_targets() {
+fn named_boundary_leaves_out_opt_in_targets_while_explicit_name_and_all_include_them() {
     let sample = sample("");
-    let client = ["client.browser", "client.dashboard"];
-    selected(&sample, &["run", "client", "client.browser"], &client);
+    let doc = selected(
+        &sample,
+        &["run", "client", "client.browser"],
+        &["client.browser"],
+    );
+    assert_eq!(
+        doc["only_when_asked"]["targets"],
+        serde_json::json!(["client.dashboard"])
+    );
+    selected(
+        &sample,
+        &["run", "client", "client.dashboard"],
+        &["client.browser", "client.dashboard"],
+    );
     for args in [
         &["run", "--all"][..],
         &["--all"],
-        &["run", "server.api", "client", "server.api"],
+        &[
+            "run",
+            "server.api",
+            "client",
+            "client.dashboard",
+            "server.api",
+        ],
     ] {
         selected(
             &sample,
@@ -167,6 +185,11 @@ fn named_boundary_and_all_are_unions_including_opt_in_targets() {
             &["client.browser", "client.dashboard", "server.api"],
         );
     }
+    selected(
+        &sample,
+        &["run", "server.api", "client", "server.api"],
+        &["client.browser", "server.api"],
+    );
     for args in [
         &["run", "--all", "server.api"],
         &["run", "missing", "client.browser"],
@@ -212,7 +235,7 @@ fn boundary_warnings_are_independent_and_the_root_is_a_valid_start() {
     let doc = selected(
         &sample,
         &["run", "client", "--dir", "apps/admin"],
-        &["client.browser", "client.dashboard"],
+        &["client.browser"],
     );
     assert!(
         !warning(&doc, "FG2044") && !warning(&doc, "FG2045"),
@@ -321,4 +344,35 @@ fn a_protected_name_among_the_ignored_files_is_only_counted() {
         told["cause"].as_str().unwrap().contains("protected"),
         "{told}"
     );
+}
+
+#[test]
+fn why_answers_in_a_project_without_any_test() {
+    let sample = Sample::new();
+    sample.write("scripts/check.sh", "echo ok\n");
+    sample.config(&[
+        ("fastgate.yaml", "checks: { reuse: true }\n"),
+        (
+            "boundaries/repo.yaml",
+            "paths: [scripts/**]\ncustom:\n  links:\n    type: check\n    run: [sh, scripts/check.sh]\n    reads: []\n",
+        ),
+    ]);
+    commit(sample.dir.path(), "check only");
+
+    let (doc, out) = sample.json(&["why", "repo.links"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(doc["target"], "repo.links", "{doc:#}");
+    assert_eq!(doc["explanation"]["selection"]["selected"], true, "{doc:#}");
+
+    let (doc, out) = sample.json(&["why", "repo.links", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(
+        doc["explanation"]["selection"]["selected"], false,
+        "{doc:#}"
+    );
+
+    sample.write("scripts/check.sh", "echo edited\n");
+    let (doc, out) = sample.json(&["why", "repo.links", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(doc["explanation"]["selection"]["selected"], true, "{doc:#}");
 }

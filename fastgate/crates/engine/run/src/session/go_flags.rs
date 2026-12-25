@@ -134,6 +134,7 @@ impl GoFlags {
         &self,
         command: Command<'_>,
         env: &mut Env,
+        vars: (&[String], &[String]),
         isolated: bool,
     ) -> fastgate_diag::Result<()> {
         let failed = |why: String| Diagnostic::error(&code::CANNOT_START, why).boxed();
@@ -144,7 +145,7 @@ impl GoFlags {
             self.effective(command, env)
         } else {
             let configured = (env.clone(), &*env);
-            super::environment::kept_for(command.cwd, configured, &[], Some(&go_reads))
+            super::environment::kept_for(command.cwd, configured, vars, Some(&go_reads))
                 .and_then(|inherited| self.effective(command, &inherited))
         };
         let mut flags = match answer {
@@ -223,13 +224,15 @@ fn original(
     languages: &Languages<'_>,
     root: &Path,
     config: &Config,
-    own: &Env,
+    run: &Run,
 ) -> Result<Env, String> {
+    let vars = (&run.pass_env[..], &run.strip_session_env[..]);
     if config.strict_env {
-        super::environment::strict(config, languages, root, own, own.clone()).map_err(|d| d.cause)
+        super::environment::strict(languages, root, &run.env, vars, run.env.clone())
+            .map_err(|d| d.cause)
     } else {
-        let configured = (own.clone(), own);
-        super::environment::kept_for(root, configured, &config.pass_env, Some(&go_reads))
+        let configured = (run.env.clone(), &run.env);
+        super::environment::kept_for(root, configured, vars, Some(&go_reads))
     }
 }
 
@@ -238,8 +241,8 @@ impl Languages<'_> {
     /// dispatch. A worker reports a failed lookup only if it reaches that launch.
     pub fn prepare_command_flags(&self, root: &Path, config: &Config, id: &JobId) {
         let run = &config.runs[id.run_name()];
-        let probe = |command: Command<'_>, own: &Env| {
-            if let Ok(env) = original(self, root, config, own) {
+        let probe = |command: Command<'_>| {
+            if let Ok(env) = original(self, root, config, run) {
                 let _ = self.go_flags.effective(command, &env);
             }
         };
@@ -247,7 +250,7 @@ impl Languages<'_> {
         let target =
             Command::target(root, run).filter(|c| !matches!(c.cwd.try_exists(), Ok(false)));
         if let Some(command) = target {
-            probe(command, &run.env);
+            probe(command);
         }
     }
 }
@@ -315,7 +318,9 @@ mod tests {
             let mut env = Env::from([("PATH".to_owned(), self.search())]);
             env.extend(own.iter().map(|&(name, value)| (name.into(), value.into())));
             let cwd = self.dir.path();
-            let guarded = self.flags.guard(Command { cwd, program }, &mut env, true);
+            let guarded = self
+                .flags
+                .guard(Command { cwd, program }, &mut env, (&[], &[]), true);
             guarded.map_err(|why| why.to_string())?;
             Ok(env.remove("GOFLAGS"))
         }

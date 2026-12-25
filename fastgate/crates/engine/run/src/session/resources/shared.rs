@@ -115,8 +115,8 @@ impl SharedService {
         self.workers.servers.iter().any(|s| s.ended())
     }
 
-    fn lost_fault(&self) -> ResourceFault {
-        let lost = self.workers.lost();
+    fn lost_fault(&self, grant: &dyn ResourceGrant) -> ResourceFault {
+        let lost = self.workers.lost(Some(grant));
         lost.unwrap_or_else(|| "exited before launch".into())
     }
 

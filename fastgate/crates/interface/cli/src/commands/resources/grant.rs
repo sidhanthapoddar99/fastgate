@@ -288,4 +288,12 @@ impl ResourceGrant for Grant<'_> {
             .as_ref()
             .is_none_or(|probe| probe.placed().unwrap_or(true))
     }
+    fn record_kill(&self, name: &str, had: u64) -> Option<u64> {
+        let lease = self.lease?;
+        let machine = fastgate_queue::machine_memory().ok()?;
+        lease
+            .store()
+            .record_service_kill(self.project.as_str(), name, had, machine)
+            .ok()
+    }
 }

@@ -1,5 +1,6 @@
 //! Shared selection and supervised execution for native Git-based checks.
 
+mod commands;
 mod execution;
 mod gate;
 mod history;
@@ -40,7 +41,7 @@ impl Kind {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Lint => "lint or format",
             Self::Typecheck => "typecheck",
@@ -204,8 +205,7 @@ fn load_pick(
         repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
-    let (pick, seen) = pick::pick(kind, (&loaded, &repo, sight), &changed, &inventory, target)?;
-    let mut pick = pick.require_native(kind)?;
+    let (mut pick, seen) = pick::pick(kind, (&loaded, &repo, sight), &changed, &inventory, target)?;
     let chosen = crate::selection::checkers(&mut loaded, &pick.names())?;
     pick.warnings.extend(chosen.notes);
     pick.checkers = chosen.checkers;
@@ -384,6 +384,8 @@ fn check_context<'a>(
             report_limits: Some(REPORT_LIMITS),
             publication_baseline: Some(observed.baseline()),
             receipts: Some(&observed.receipts),
+            pass_env: &loaded.config.pass_env,
+            strip_session_env: &loaded.config.strip_session_env,
             ..control
         },
     }

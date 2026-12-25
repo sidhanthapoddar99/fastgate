@@ -103,7 +103,7 @@ fn command_units_run_on_their_rungs_and_fail_them() {
 }
 
 #[test]
-fn a_lone_rung_still_refuses_a_command_unit_and_names_the_gate() {
+fn a_lone_rung_runs_its_command_units() {
     if guard_off() {
         return;
     }
@@ -116,8 +116,7 @@ fn a_lone_rung_still_refuses_a_command_unit_and_names_the_gate() {
         fs::write(root.join("app").join(file), "changed\n").unwrap();
         let out = sample.run(&[rung]);
         let said = format!("{}{}", stdout(&out), stderr(&out));
-        assert_eq!(code(&out), 3, "{rung}: {said}");
-        assert!(said.contains(&format!("`{unit}`")), "{rung}: {said}");
-        assert!(said.contains("`fastgate gate` runs it"), "{rung}: {said}");
+        assert_eq!(code(&out), 1, "{rung}: {said}");
+        assert!(said.contains(unit), "{rung}: {said}");
     }
 }

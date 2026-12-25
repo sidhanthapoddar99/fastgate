@@ -296,3 +296,52 @@ fn typecheck_uses_its_whole_unit_memory_estimate_up_to_the_project_cap() {
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["memory_bytes"], 2_u64 << 30, "{doc}");
 }
+
+#[test]
+fn lint_and_typecheck_run_custom_commands_of_their_kind() {
+    let sample = Sample::with_config(&[(
+        "boundaries/app.yaml",
+        "paths: [app/**]\n\
+         custom:\n  \
+           my-types: { type: typecheck, run: [sh, -c, 'grep -qv broken app/code.txt'], reads: [] }\n  \
+           my-lint: { type: lint, run: [sh, -c, 'grep -qv badlint app/code.txt'], reads: [] }\n  \
+           my-fmt: { type: format, run: [sh, -c, 'grep -qv badfmt app/code.txt'], reads: [] }\n",
+    )]);
+    write(sample.dir.path(), "app/code.txt", "ok\n");
+    commit(sample.dir.path(), "custom checks");
+
+    write(sample.dir.path(), "app/code.txt", "ok2\n");
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(doc["outcome"], "checked", "{doc:#}");
+    assert_eq!(doc["commands"]["targets"][0]["name"], "app.my-types");
+    crate::common::conforms(&sample, &["typecheck"], &doc);
+
+    let (doc, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(doc["outcome"], "checked", "{doc:#}");
+    let mut lint_names: Vec<_> = doc["commands"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    lint_names.sort();
+    assert_eq!(lint_names, ["app.my-fmt", "app.my-lint"], "{doc:#}");
+    crate::common::conforms(&sample, &["lint"], &doc);
+
+    write(sample.dir.path(), "app/code.txt", "broken\n");
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 1, "{doc:#}");
+    crate::common::conforms(&sample, &["typecheck"], &doc);
+
+    let text_out = sample.run(&["typecheck"]);
+    assert_eq!(code(&text_out), 1);
+    let stdout = String::from_utf8_lossy(&text_out.stdout);
+    assert!(stdout.contains("app.my-types"), "{stdout}");
+
+    write(sample.dir.path(), "app/code.txt", "badlint\n");
+    let (doc, out) = sample.json(&["lint", "app.my-lint"]);
+    assert_eq!(code(&out), 1, "{doc:#}");
+    crate::common::conforms(&sample, &["lint"], &doc);
+}

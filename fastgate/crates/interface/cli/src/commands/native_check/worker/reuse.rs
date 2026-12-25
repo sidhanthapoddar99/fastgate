@@ -186,7 +186,7 @@ impl<'a> Ground<'a> {
     ) -> Option<Self> {
         let began = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
         let stands = scope.lease.map_or(Stands::Outside, |_| Stands::Inside);
-        let environment = environment(&loaded.root, stands);
+        let environment = environment(&loaded.root, &loaded.config, stands);
         let keyable = environment.is_some();
         let mut ground = Self {
             loaded: loaded.clone(),
@@ -462,16 +462,30 @@ impl<'a> Ground<'a> {
 /// Every variable a tool can see. `None` when one is not text, so nothing can be keyed. No tool
 /// sees what the caller's shell or systemd set for one process. The search path is the one the
 /// tools of the project at `root` get.
-fn environment(root: &Path, stands: Stands) -> Option<BTreeMap<String, String>> {
+fn environment(
+    root: &Path,
+    config: &fastgate_workspace::config::Config,
+    stands: Stands,
+) -> Option<BTreeMap<String, String>> {
+    let filtered = fastgate_workspace::config::session_environment::Filtered::of(
+        &config.pass_env,
+        &config.strip_session_env,
+    );
     let unseen = |name: &str| LAUNCHER_STRIPPED_NAMES.contains(&name) || stands.hides(name);
-    let text = |(name, value): (std::ffi::OsString, std::ffi::OsString)| {
-        Some((
-            fold_name(name.into_string().ok()?),
-            value.into_string().ok()?,
-        ))
-    };
-    let mut all: BTreeMap<_, _> = std::env::vars_os().map(text).collect::<Option<_>>()?;
-    all.retain(|name, _| !unseen(name));
+    let mut all = BTreeMap::new();
+    for (raw_name, value) in std::env::vars_os() {
+        if filtered.gone.iter().any(|gone| gone == &raw_name) {
+            continue;
+        }
+        let name = fold_name(raw_name.into_string().ok()?);
+        if unseen(&name) {
+            continue;
+        }
+        all.insert(name, value.into_string().ok()?);
+    }
+    if let Some(want) = filtered.locale {
+        all.insert("LC_ALL".into(), want.into());
+    }
     if let Some(search) = fastgate_base::search_path::own(root).ok()? {
         all.insert("PATH".into(), search.into_string().ok()?);
     }
@@ -499,6 +513,8 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
         cwd: Some(cwd),
         wrap: Vec::new(),
         env: BTreeMap::new(),
+        pass_env: Vec::new(),
+        strip_session_env: Vec::new(),
         budget: None,
         needs: Vec::new(),
         timeout: DEFAULT_TIMEOUT,

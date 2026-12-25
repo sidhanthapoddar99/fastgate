@@ -39,8 +39,15 @@ impl Enter {
             keep: texts(&kept_names(form)),
             remove: texts(&form.project.value.checks.variables.remove),
         };
+        let boundary_remove = form
+            .boundaries
+            .values()
+            .flat_map(|at| &at.value.variables.remove);
         let right = named.keep.iter().all(|name| can_pass(name))
-            && named.remove.iter().all(|name| can_strip(name));
+            && named.remove.iter().all(|name| can_strip(name))
+            && boundary_remove
+                .into_iter()
+                .all(|name| can_strip(&name.value));
         match right {
             true => (self.early)(root, &named),
             false => Ok(()),

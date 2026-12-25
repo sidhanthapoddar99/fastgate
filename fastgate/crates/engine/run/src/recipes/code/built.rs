@@ -116,6 +116,8 @@ fn asked(kind: RunKind, folder: PathBuf) -> Run {
         cwd: Some(folder),
         wrap: Vec::new(),
         env: BTreeMap::new(),
+        pass_env: Vec::new(),
+        strip_session_env: Vec::new(),
         budget: None,
         needs: Vec::new(),
         timeout: DEFAULT_TIMEOUT,

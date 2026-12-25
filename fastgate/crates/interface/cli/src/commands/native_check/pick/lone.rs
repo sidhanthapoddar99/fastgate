@@ -6,7 +6,7 @@ use crate::frame::spec::Failure;
 use crate::selection::unseen::{Seen, Sight};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Changed, Inventory, Repo};
-use fastgate_workspace::select::Rung;
+use fastgate_workspace::select::{Rung, SelectionKind};
 use std::collections::BTreeSet;
 
 pub(in crate::commands) fn pick(
@@ -17,7 +17,10 @@ pub(in crate::commands) fn pick(
     target: Option<&str>,
 ) -> Result<(Pick, Option<Seen>), Failure> {
     let loaded = place.0;
-    let own = |name: &str| on_rung(kind, loaded, name) && loaded.config.checks.contains_key(name);
+    let own = |name: &str| {
+        on_rung(kind, loaded, name)
+            && (loaded.config.checks.contains_key(name) || loaded.config.runs.contains_key(name))
+    };
     let boundary = target.filter(|name| !own(name));
     let names: BTreeSet<_> = match (target, boundary) {
         (Some(_), None) => BTreeSet::new(),
@@ -48,13 +51,25 @@ pub(in crate::commands) fn pick(
     Ok((pick, seen))
 }
 
-/// The native checks that do what `kind` asks for, for one boundary or for all.
+/// The checks (built-in or `custom`) that do what `kind` asks for, for one boundary or for all.
 fn checks_of<'a>(kind: Kind, loaded: &'a Loaded, boundary: Option<&'a str>) -> BTreeSet<&'a str> {
     let rungs = kind.rungs().iter();
-    rungs
+    let mut found: BTreeSet<&'a str> = rungs
         .flat_map(|rung| loaded.checks_for(word(*rung), boundary))
         .filter(|name| loaded.config.checks.contains_key(*name))
-        .collect()
+        .collect();
+    if let Some(boundary) = boundary {
+        for (name, target) in &loaded.config.model.targets {
+            if kind.rungs().contains(&target.rung)
+                && target.selection != SelectionKind::OptIn
+                && loaded.config.runs.contains_key(name)
+                && crate::selection::boundaries::of(loaded, name) == Some(boundary)
+            {
+                found.insert(name.as_str());
+            }
+        }
+    }
+    found
 }
 
 /// The kind of a check in a boundary's own words.
@@ -73,6 +88,10 @@ impl Pick {
     fn join(&mut self, other: Self, wanted: impl Fn(&str) -> bool) {
         let units = other.units.into_iter();
         self.units.extend(units.filter(|unit| wanted(&unit.name)));
+        let commands = other.commands.into_iter();
+        self.commands.extend(commands.filter(|name| wanted(name)));
+        self.commands.sort();
+        self.commands.dedup();
         self.configuration.extend(other.configuration);
         self.changed_configs.extend(other.changed_configs);
         self.paths.extend(other.paths);

@@ -251,6 +251,10 @@ pub(crate) fn report_text(doc: &Value) -> String {
             out.push('\n');
         }
     }
+    if let Some(line) = doc["only_when_asked"]["line"].as_str() {
+        out.push_str(line);
+        out.push('\n');
+    }
     if let Some(line) = doc["vulnerabilities"]["line"].as_str() {
         out.push_str(line);
         out.push('\n');

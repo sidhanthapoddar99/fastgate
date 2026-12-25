@@ -34,7 +34,7 @@ custom:
     reads: ["**/*.md"]
 ```
 
-Only Markdown files count for `links`, so editing source code leaves it alone. (`looks` takes plain paths, not globs, so `looks: ["**"]` is refused.)
+Only Markdown files count for `links`, so editing source code leaves it alone. Where a check only tests whether a file or folder exists (not its content), use `looks` instead of `reads`: `looks` takes plain paths, ignores content edits, runs on add/remove/rename, and gives no `FG4014` for a folder (`looks: ["**"]` is refused because `looks` takes plain paths, not globs).
 
 `reads: ["**"]` is right for a check that looks at every file, such as a search for secrets. Keep that one quick.
 
@@ -63,7 +63,7 @@ test:
 
 ## A folder where one file changes all the time
 
-A folder of data often holds a log, a lock, a cache or a report beside the files that matter. Name the kind of file: `reads: [testdata/**/*.json]`, or move busy run output outside `testdata` (or into `.fastignore`).
+A folder of data often holds a log, a lock, a cache or a report beside the files that matter. Name the kind of file: `reads: [testdata/**/*.json]`, leave out the busy part with a `!` line (`reads: [testdata/**, "!testdata/tmp/**"]`; `!` lines never warn with `FG4014`), or move busy run output outside `testdata` (or into `.fastignore`).
 
 ## Too narrow: a green that is wrong
 

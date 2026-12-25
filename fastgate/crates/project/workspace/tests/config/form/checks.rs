@@ -329,6 +329,49 @@ fn a_typecheck_whose_files_are_all_left_out_by_except_is_no_check() {
 }
 
 #[test]
+fn a_typescript_typecheck_whose_files_are_all_left_out_by_except_is_no_check() {
+    let loaded = Project::new(&[
+        (
+            ".fastgate/languages/typescript.yaml",
+            "lint: false\nformat: false\ntypecheck:\n  except: ['scripts/*.ts']\n",
+        ),
+        (
+            ".fastgate/boundaries/ctl.yaml",
+            "paths: [scripts/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        (
+            ".fastgate/boundaries/web.yaml",
+            "paths: [web/**]\nlanguage: typescript\ntest: false\n",
+        ),
+        ("scripts/a.ts", "export const a: number = 1;\n"),
+        ("scripts/README.md", "# scripts\n"),
+        ("scripts/tsconfig.json", "{}\n"),
+        (
+            "scripts/package.json",
+            r#"{"name":"scripts","devDependencies":{"typescript":"5.0.0"}}"#,
+        ),
+        ("web/b.ts", "export const b: number = 2;\n"),
+        ("web/tsconfig.json", "{}\n"),
+        (
+            "web/package.json",
+            r#"{"name":"web","devDependencies":{"typescript":"5.0.0"}}"#,
+        ),
+    ])
+    .loaded();
+    assert!(!loaded.config.checks.contains_key("ctl.typecheck"));
+    assert!(loaded.checks_for("typecheck", Some("ctl")).is_empty());
+    assert!(loaded.absent().iter().all(|a| a.boundary != "ctl"));
+    assert!(loaded.config.checks.contains_key("web.typecheck"));
+    assert!(
+        loaded
+            .config
+            .gate_without_paths
+            .waives(GateRung::Typecheck, "scripts/a.ts")
+            .is_some()
+    );
+}
+
+#[test]
 fn a_boundary_with_one_file_left_after_except_still_gets_its_check() {
     let ts = Project::new(&[
         (
@@ -373,26 +416,177 @@ fn a_boundary_with_one_file_left_after_except_still_gets_its_check() {
         ["scripts", "!scripts/skip.py"]
     );
 
-    // Where the tool's own project file decides the files (`tsc`, Clippy), `except` does not drop the check.
+    // A `tsc` boundary with one source file left after `except` still gets its type check.
     let tsc = Project::new(&[
         (
             ".fastgate/languages/typescript.yaml",
-            "lint: false\nformat: false\ntypecheck:\n  except: [web/**]\n",
+            "lint: false\nformat: false\ntypecheck:\n  except: [web/skip.ts]\n",
         ),
         (
             ".fastgate/boundaries/web.yaml",
             "paths: [web/**]\nlanguage: typescript\ntest: false\n",
         ),
         ("web/tsconfig.json", "{}\n"),
-        ("web/a.ts", "export const a = 1;\n"),
+        ("web/skip.ts", "export const a = 1;\n"),
+        ("web/keep.ts", "export const b = 2;\n"),
     ])
     .loaded();
     assert!(tsc.config.checks.contains_key("web.typecheck"));
 
-    let clippy = workspace(&[(
-        ".fastgate/boundaries/api.yaml",
-        "language: rust\npaths: [api/**]\ntest: false\nformat: false\nlint: { except: [api/**] }\n",
-    )])
+    let clippy = workspace(&[
+        ("api/src/skip.rs", ""),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
+             lint: { except: [api/src/skip.rs] }\n",
+        ),
+    ])
     .loaded();
     assert!(clippy.config.checks.contains_key("api.lint"));
+}
+
+#[test]
+fn a_data_file_in_another_crate_selects_the_boundary_without_pulling_that_crate_into_clippy() {
+    use fastgate_workspace::select::{Changes, Rung, for_rung, select};
+
+    let loaded = workspace(&[
+        ("core/data/schema.json", "{}\n"),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**, core/data/schema.json, core/assets/*.json]\ntest: false\n",
+        ),
+    ])
+    .loaded();
+    assert_eq!(
+        loaded.config.checks["api.lint"].unit.args,
+        ["--package=api"]
+    );
+    let changes = Changes {
+        paths: vec!["core/data/schema.json".into()],
+        ..Changes::default()
+    };
+    let plan = for_rung(
+        &loaded.compiled,
+        select(&loaded.compiled, &changes).expect("select"),
+        Rung::Lint,
+    )
+    .expect("rung");
+    let names: Vec<_> = plan.run_names().collect();
+    assert_eq!(names, ["api.lint"]);
+}
+
+#[test]
+fn except_on_a_whole_cargo_package_takes_it_out_of_clippy_and_typecheck() {
+    let both = workspace(&[(
+        ".fastgate/boundaries/api.yaml",
+        "language: rust\npaths: [api/**, core/**]\ntest: false\nformat: false\n\
+         lint: { except: [core/**] }\ntypecheck: { except: [core/**] }\n",
+    )])
+    .loaded();
+    assert_eq!(args(&both, "api.lint"), ["--package=api"]);
+    assert!(!both.config.checks.contains_key("api.typecheck"));
+    assert_eq!(
+        Vec::from_iter(both.checks_for("typecheck", Some("api"))),
+        ["api.lint"]
+    );
+
+    let lint_only = workspace(&[(
+        ".fastgate/boundaries/api.yaml",
+        "language: rust\npaths: [api/**, core/**]\ntest: false\nformat: false\n\
+         lint: { except: [core/**] }\n",
+    )])
+    .loaded();
+    assert_eq!(args(&lint_only, "api.lint"), ["--package=api"]);
+    assert_eq!(
+        args(&lint_only, "api.typecheck"),
+        ["--package=api", "--package=core"]
+    );
+
+    let all_out = workspace(&[(
+        ".fastgate/boundaries/api.yaml",
+        "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
+         lint: { except: [api/**] }\ntypecheck: { except: [api/**] }\n",
+    )])
+    .loaded();
+    assert!(!all_out.config.checks.contains_key("api.lint"));
+    assert!(!all_out.config.checks.contains_key("api.typecheck"));
+    assert!(all_out.absent().is_empty());
+
+    let partial = workspace(&[
+        ("api/src/skip.rs", ""),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
+             lint: { except: [api/src/skip.rs] }\n",
+        ),
+    ])
+    .loaded();
+    assert_eq!(args(&partial, "api.lint"), ["--package=api"]);
+}
+
+#[test]
+fn alone_keeps_a_check_in_a_tool_call_of_its_own() {
+    let both = workspace(&[
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**]\ntest: false\n\
+             lint: { alone: true }\nformat: { alone: true }\ntypecheck: { alone: true }\n",
+        ),
+        (
+            ".fastgate/boundaries/core.yaml",
+            "language: rust\npaths: [core/**]\ntest: false\n",
+        ),
+    ])
+    .loaded();
+    assert_eq!(args(&both, "api.lint"), ["--package=api"]);
+    assert_eq!(args(&both, "core.lint"), ["--package=core"]);
+    assert!(!both.config.checks.contains_key("api.typecheck"));
+    assert_eq!(
+        Vec::from_iter(both.checks_for("typecheck", Some("api"))),
+        ["api.lint"]
+    );
+    assert!(both.config.checks.contains_key("api.format"));
+    assert!(both.config.checks.contains_key("core.format"));
+
+    // typecheck: { alone: true } is not absorbed by a shared lint call covering other crates
+    let tc_only = workspace(&[
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
+             typecheck: { alone: true }\n",
+        ),
+        (
+            ".fastgate/boundaries/core.yaml",
+            "language: rust\npaths: [core/**]\ntest: false\nformat: false\n",
+        ),
+    ])
+    .loaded();
+    assert_eq!(
+        args(&tc_only, "lint.rust"),
+        ["--package=api", "--package=core"]
+    );
+    assert_eq!(args(&tc_only, "api.typecheck"), ["--package=api"]);
+
+    // also entry with alone: true stays separate from another boundary's matching also entry
+    let also = workspace(&[
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
+             lint:\n  also:\n    extra: { features: [f], alone: true }\n",
+        ),
+        (
+            ".fastgate/boundaries/core.yaml",
+            "language: rust\npaths: [core/**]\ntest: false\nformat: false\n\
+             lint:\n  also:\n    extra: { features: [f] }\n",
+        ),
+    ])
+    .loaded();
+    assert_eq!(
+        args(&also, "api.lint-extra"),
+        ["--features=f", "--package=api"]
+    );
+    assert_eq!(
+        args(&also, "core.lint-extra"),
+        ["--features=f", "--package=core"]
+    );
 }

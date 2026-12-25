@@ -19,10 +19,60 @@ pub(crate) fn unverified_with_tracked(
     runners(loaded, tracked, changes, &mut inputs);
     super::counted::add(loaded, candidates.repo(), (changes, tracked), &mut inputs);
     config_files(loaded, tracked, changes, &mut inputs);
+    to_unverified(inputs)
+}
+
+/// Inputs triggered by the explicit paths passed to `fastgate plan --explain`, without pulling in
+/// unrelated uncommitted or untracked files from the checkout.
+pub(crate) fn for_explained(
+    loaded: &Loaded,
+    repo: Option<&fastgate_workspace::git::Repo>,
+    changes: &Changes,
+) -> Vec<UnverifiedInput> {
+    let mut inputs = Inputs::new();
+    if let Some(repo) = repo {
+        super::counted::add(loaded, repo, (changes, None), &mut inputs);
+    } else {
+        super::counted::searching(loaded, changes, &mut inputs);
+    }
+    let files: BTreeSet<String> = changes
+        .paths
+        .iter()
+        .filter(|path| is_config_file(Path::new(path)))
+        .cloned()
+        .collect();
+    add_config_users(loaded, files, false, &mut inputs);
+    explained_resources(loaded, changes, &mut inputs);
+    to_unverified(inputs)
+}
+
+fn to_unverified(inputs: Inputs) -> Vec<UnverifiedInput> {
     inputs
         .into_iter()
         .map(|(label, targets)| UnverifiedInput { label, targets })
         .collect()
+}
+
+fn explained_resources(loaded: &Loaded, changes: &Changes, inputs: &mut Inputs) {
+    if loaded.project.resource.is_empty() || changes.paths.is_empty() {
+        return;
+    }
+    let changed = fastgate_run::verdict_cache::resource_changes(loaded, &changes.paths);
+    if changed.is_empty() {
+        return;
+    }
+    for name in selectable(loaded) {
+        for part in loaded.config.execution_names(name) {
+            let Some(run) = loaded.config.runs.get(part) else {
+                continue;
+            };
+            for resource in loaded.resource_closure(&run.resources) {
+                if let Some(path) = changed.get(&resource) {
+                    add(inputs, name, Path::new(path));
+                }
+            }
+        }
+    }
 }
 
 /// The targets that a change can select.
@@ -54,8 +104,12 @@ fn config_files(
     let run = loaded.is_overridden().then(|| own(&loaded.file)).flatten();
     let known = run.is_some();
     let files: BTreeSet<String> = here.chain(changed.cloned()).chain(run).collect();
+    add_config_users(loaded, files, known, inputs);
+}
+
+fn add_config_users(loaded: &Loaded, files: BTreeSet<String>, all: bool, inputs: &mut Inputs) {
     for file in files {
-        let users = loaded.users_of(Path::new(&file)).filter(|_| !known);
+        let users = loaded.users_of(Path::new(&file)).filter(|_| !all);
         let users = selectable(loaded)
             .filter(|name| users.as_ref().is_none_or(|users| users.contains(name)))
             .map(str::to_owned);

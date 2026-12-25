@@ -62,7 +62,7 @@ pub(super) fn add(
 
 /// The first changed Python file, for each type check that says which folders it searches and not
 /// which files it read there, such as that of ty. Its pass answers where the file was no input.
-fn searching(loaded: &Loaded, changes: &Changes, inputs: &mut Inputs) {
+pub(super) fn searching(loaded: &Loaded, changes: &Changes, inputs: &mut Inputs) {
     let is_python = |path: &&String| path.ends_with(".py") || path.ends_with(".pyi");
     let Some(path) = changes.paths.iter().find(is_python) else {
         return;

@@ -20,7 +20,14 @@ fn target(root: &Path, body: &str) -> Result<Run, Vec<Diagnostic>> {
     assert!(faults.is_empty(), "{body}: {faults:#?}");
     let paths = Paths::new(root, None);
     let budget = Duration::from_secs(30);
-    run_of(&project.target["t"], budget, &paths, &mut faults).ok_or(faults)
+    run_of(
+        &project.target["t"],
+        budget,
+        (&[], &[]),
+        &paths,
+        &mut faults,
+    )
+    .ok_or(faults)
 }
 
 fn suite(root: &Path, body: &str) -> Suite {

@@ -211,7 +211,7 @@ impl Reader<'_> {
                 effective: effective.to_vec(),
                 env: env.clone(),
             },
-            steady: &|name| !moves || self.steady(name),
+            steady: &|name| !moves || self.steady(&self.loaded.config.pass_env, name),
         };
         once::once(decides, || {
             self.answers.inside(&under).map_err(Unkeyable::new)

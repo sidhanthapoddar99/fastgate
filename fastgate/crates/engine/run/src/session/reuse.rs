@@ -110,11 +110,12 @@ fn whole_environment(
     run: &Run,
     configured: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
+    let vars = (&run.pass_env[..], &run.strip_session_env[..]);
     if config.strict_env {
-        environment::strict(config, languages, root, &run.env, configured)
+        environment::strict(languages, root, &run.env, vars, configured)
             .map_err(|fault| fault.cause)
     } else {
-        environment::kept(root, configured, &run.env, &config.pass_env)
+        environment::kept(root, configured, &run.env, vars)
     }
 }
 

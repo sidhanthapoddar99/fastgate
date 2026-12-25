@@ -110,3 +110,18 @@ fn a_file_of_no_boundary_gives_no_warning() {
     let files = tracked(&["src/a.rs", "vendor/a", "web/a.js", "Makefile", "docs/a.md"]);
     assert!(check_tree(&c, &files, &|_, _| false).is_empty());
 }
+
+#[test]
+fn a_negated_reads_glob_gives_no_fg4014() {
+    let c = M::new()
+        .boundary("api-files", &["src/**"], &["api"])
+        .target_with(
+            "api",
+            SelectionKind::Default,
+            &["docs/**", "!docs/draft/**"],
+        )
+        .compile();
+    let files = tracked(&["src/a.rs", "docs/api.md"]);
+    let found = check_tree(&c, &files, &|_, _| false);
+    assert!(found.is_empty(), "{found:#?}");
+}

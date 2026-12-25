@@ -365,6 +365,7 @@ impl Setup<'_> {
             self.grant.home(),
             entry,
             self.guard,
+            Some(self.grant),
             &workers.capture,
             Some(true),
             |_| self.grant.stop_check(),

@@ -31,6 +31,7 @@ pub(super) fn execute(
     parent: &Claimed,
     (name, expected): (&str, &str),
     generation: Option<&Claimed>,
+    grant: Option<&dyn super::ResourceGrant>,
     capture: &Session,
     check: WorkCheck<'_>,
 ) -> Result<Option<ResourceFault>, ResourceFault> {
@@ -39,7 +40,7 @@ pub(super) fn execute(
     for place in plan.places(parent, generation) {
         let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;
         let ended = match plan.commands(place, parent, &copy, generation) {
-            Ok(commands) => attempt(commands, (&plan, name), &copy, capture, check)?,
+            Ok(commands) => attempt(commands, (&plan, name), grant, &copy, capture, check)?,
             Err(why) => Ended::Badly(why.into()),
         };
         match ended {
@@ -75,6 +76,7 @@ enum Ended {
 fn attempt(
     commands: impl Iterator<Item = Result<Command, String>>,
     (plan, name): (&Plan, &str),
+    grant: Option<&dyn super::ResourceGrant>,
     copy: &Claimed,
     capture: &Session,
     check: WorkCheck<'_>,
@@ -100,7 +102,7 @@ fn attempt(
             failed = true;
             said.extend(output.last(&fault::secrets(&cmd)));
         } else if killed.is_none() && !output.is_empty() {
-            killed = fault::kill(name, &cmd, output.last(&fault::secrets(&cmd))).err();
+            killed = fault::kill(name, &cmd, output.last(&fault::secrets(&cmd)), grant).err();
         }
     }
     if failed {

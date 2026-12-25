@@ -15,12 +15,20 @@ pub struct Changes {
     pub outside: Vec<String>,
     /// Those of `paths` that Git does not track. Every other path counts as tracked.
     pub untracked: BTreeSet<String>,
+    /// Those of `paths` whose content changed while staying at the same path and kind. `looks`
+    /// paths ignore these and react only to additions, removals, renames or type changes.
+    pub content_only: BTreeSet<String>,
 }
 
 impl Changes {
     /// What Git says of one of `paths`.
     pub fn tracking(&self, path: &str) -> Tracking {
         Tracking::of(self.untracked.contains(path))
+    }
+
+    /// True when `path` only had its content edited at the same path and kind.
+    pub fn is_content_only(&self, path: &str) -> bool {
+        self.content_only.contains(path)
     }
 }
 
@@ -163,6 +171,8 @@ pub struct Planned {
 pub enum Fate {
     /// The path belongs to the boundary `owner`.
     Owned { rule: RuleRef, owner: String },
+    /// The path is a fastgate config file; editing it selects the checks that use it.
+    Config,
     /// A boundary's paths hold the path, which counts nowhere. A target's `reads` may still select
     /// it.
     Ignored { rule: RuleRef },
