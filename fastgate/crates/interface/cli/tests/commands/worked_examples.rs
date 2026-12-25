@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use trees::tree;
 
 /// The file that every project's config has.
-const MAIN: &str = ".fastgate/fastgate.yaml";
+pub(super) const MAIN: &str = ".fastgate/fastgate.yaml";
 
 /// The sections the page must hold, in order, so a dropped example fails too.
 const SECTIONS: [&str; 5] = [
@@ -58,7 +58,11 @@ fn every_worked_example_loads() {
         let sample = Sample::new();
         let root = sample.dir.path();
         super::templates::bare(root);
-        for (path, text) in files.iter().chain(tree(title)) {
+        for (path, text) in files
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .chain(tree(title).iter().copied())
+        {
             write(root, path, text);
         }
         git(root, &["add", "-A"]);
@@ -86,14 +90,34 @@ fn sections(page: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// Every fenced `yaml` block in `text`, dedented by the opening fence's leading spaces.
+pub(super) fn yaml_blocks(text: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut current: Option<(usize, String)> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if let Some((base, ref mut body)) = current {
+            if trimmed == "```" {
+                blocks.push(std::mem::take(body));
+                current = None;
+            } else {
+                let cut = indent.min(base);
+                body.push_str(&line[cut..]);
+                body.push('\n');
+            }
+        } else if trimmed == "```yaml" {
+            current = Some((indent, String::new()));
+        }
+    }
+    assert!(current.is_none(), "an unclosed yaml code block");
+    blocks
+}
+
 /// Each YAML block of a section, as the file its first line names and the block's text. A block
 /// that names no file is an error in the page, because the test could not place it.
-fn files<'a>(title: &str, text: &'a str) -> Vec<(&'a str, &'a str)> {
-    let blocks: Vec<&str> = text
-        .split("```yaml\n")
-        .skip(1)
-        .map(|rest| rest.split_once("```").expect("a closed code block").0)
-        .collect();
+fn files(title: &str, text: &str) -> Vec<(String, String)> {
+    let blocks = yaml_blocks(text);
     assert!(!blocks.is_empty(), "{title}: no YAML block");
     blocks
         .into_iter()
@@ -104,14 +128,15 @@ fn files<'a>(title: &str, text: &'a str) -> Vec<(&'a str, &'a str)> {
                 .and_then(|line| line.strip_prefix("# "))
                 .and_then(|line| line.split_whitespace().next())
                 .filter(|path| path.ends_with(".yaml"))
-                .unwrap_or_else(|| panic!("{title}: a YAML block whose first line names no file"));
+                .unwrap_or_else(|| panic!("{title}: a YAML block whose first line names no file"))
+                .to_owned();
             (path, block)
         })
         .collect()
 }
 
 /// The checks that a boundary file names itself: each key one level below `test:` and `custom:`.
-fn named_checks(path: &str, text: &str) -> Vec<String> {
+pub(super) fn named_checks(path: &str, text: &str) -> Vec<String> {
     let boundary = path
         .strip_prefix(".fastgate/boundaries/")
         .and_then(|name| name.strip_suffix(".yaml"));
