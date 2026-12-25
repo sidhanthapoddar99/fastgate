@@ -10,14 +10,16 @@
 //! - A package whose entry is a build output: all its code, and the output itself.
 //! - Configs of the test tool above a test, and every file in a `__mocks__` folder.
 
-use super::graph::{Graph, Reach, Why, follow};
+use super::graph::{Graph, Reach, Why};
 use super::{Paths, Sources, file_name, folder, upward, within};
 use packages::{ENDINGS, Packages};
-use std::collections::{BTreeSet, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod files;
 mod packages;
 mod text;
+mod waves;
 
 const TEST_FOLDERS: [&str; 9] = [
     "test",
@@ -95,14 +97,13 @@ pub fn scan(sources: &Sources<'_>, told: bool) -> Reach {
         !told || configs.contains(at) || sources.tests.contains(path) || within(path, &TEST_FOLDERS)
     };
     let strict = (0..paths.names.len()).filter(strict).collect();
-    let mut scan = Scan {
+    let scan = Scan {
         paths,
         packages,
-        graph,
         groups,
-        outputs: HashMap::new(),
         strict,
         side,
+        configs,
     };
     let mocks = sources
         .files
@@ -111,13 +112,10 @@ pub fn scan(sources: &Sources<'_>, told: bool) -> Reach {
         .cloned();
     let always: BTreeSet<String> = sources.always.iter().cloned().chain(mocks).collect();
     let starts = sources.tests.iter().chain(&always);
-    let starts = starts.filter_map(|path| scan.paths.at(path)).collect();
-    follow(starts, |at| {
-        scan.look(sources, &configs, at);
-        scan.graph.after(at)
-    });
+    let starts: Vec<usize> = starts.filter_map(|path| scan.paths.at(path)).collect();
+    waves::follow(&scan, sources, starts, &mut graph);
     let code = scan.paths.names.iter().map(|path| is_code(path)).collect();
-    Reach::new(&always, &sources.tests, scan.paths, scan.graph, code)
+    Reach::new(&always, &sources.tests, scan.paths, graph, code)
 }
 
 /// The configs that some test is set up by, and the files that the caller says all tests load.
@@ -176,44 +174,69 @@ fn groups(
 struct Scan {
     paths: Paths,
     packages: Packages,
-    graph: Graph,
     groups: Vec<(usize, usize)>,
-    /// The node for each build output that some file loads.
-    outputs: HashMap<String, usize>,
     side: BTreeSet<String>,
     /// The files where an import that leads nowhere reaches everything.
     strict: BTreeSet<usize>,
+    configs: BTreeSet<usize>,
 }
 
 impl Scan {
-    /// Adds the edges of one node: what a file names, and the configs above a test.
-    fn look(&mut self, sources: &Sources<'_>, configs: &BTreeSet<usize>, at: usize) {
-        let Some(path) = self.paths.names.get(at).cloned() else {
-            return;
+    /// Collects the outgoing edges of one node when bytes are pre-loaded (thread-safe).
+    fn look_preloaded(
+        &self,
+        files: &BTreeMap<String, Option<&[u8]>>,
+        tests: &BTreeSet<String>,
+        at: usize,
+    ) -> files::NodeOut {
+        let Some(path) = self.paths.names.get(at) else {
+            return files::NodeOut::default();
         };
-        let test = sources.tests.contains(&path);
-        if file_name(&path) == "package.json" {
-            self.jest(at);
-        } else if is_code(&path) || configs.contains(&at) {
-            match sources.bytes(&path) {
+        self.look_with(at, path, tests.contains(path), |p| {
+            files.get(p).and_then(|opt| *opt).map(Cow::Borrowed)
+        })
+    }
+
+    /// Collects the outgoing edges of one node, reading lazily when needed.
+    fn look(&self, sources: &Sources<'_>, at: usize) -> files::NodeOut {
+        let Some(path) = self.paths.names.get(at) else {
+            return files::NodeOut::default();
+        };
+        self.look_with(at, path, sources.tests.contains(path), |p| sources.bytes(p))
+    }
+
+    fn look_with<'b>(
+        &self,
+        at: usize,
+        path: &str,
+        test: bool,
+        read: impl FnOnce(&str) -> Option<Cow<'b, [u8]>>,
+    ) -> files::NodeOut {
+        let mut out = files::NodeOut::default();
+        if file_name(path) == "package.json" {
+            self.jest(at, &mut out);
+        } else if is_code(path) || self.configs.contains(&at) {
+            match read(path) {
                 // A declaration file leaves no code.
                 Some(_) if path.ends_with(".d.ts") => {}
                 Some(bytes) => {
                     let text = String::from_utf8_lossy(&bytes);
-                    self.file(at, &text::without_types(&text), test);
+                    let clean = text::without_types(&text);
+                    self.file(at, &clean, test, &mut out);
                 }
-                None if is_code(&path) => self.graph.widen(at, 0, "the file was not read"),
+                None if is_code(path) => out.widen(0, "the file was not read"),
                 None => {}
             }
         }
         if test {
-            let above: BTreeSet<&str> = upward(folder(&path)).collect();
-            for config in configs {
+            let above: BTreeSet<&str> = upward(folder(path)).collect();
+            for config in &self.configs {
                 if above.contains(folder(&self.paths.names[*config])) {
-                    self.graph.edge(at, *config, 0, Why::Setup);
+                    out.edge(*config, 0, Why::Setup);
                 }
             }
         }
+        out
     }
 }
 

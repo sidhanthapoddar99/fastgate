@@ -98,18 +98,39 @@ fn of(
         Language::Python => python::scan(&sources),
         Language::Web => js::scan(&sources, false),
     };
-    let mut told = Vec::new();
-    for (boundary, names) in groups {
-        let Some(tests) = tests.get(*boundary) else {
-            continue;
+    let entries: Vec<(&str, &[&str])> = groups
+        .iter()
+        .map(|(&boundary, names)| (boundary, names.as_slice()))
+        .collect();
+    let find_left = |&(boundary, names): &(&str, &[&str]), routes: &Routes<'_>| {
+        let Some(tests) = tests.get(boundary) else {
+            return Vec::new();
         };
         // Code imports data and styles too, so this asks for each file, not only for code.
-        let runs = names.iter().flat_map(|name| loaded.config.run_as(name));
-        let runs = runs.collect();
+        let runs: BTreeSet<_> = names
+            .iter()
+            .flat_map(|name| loaded.config.run_as(name))
+            .collect();
         let counts = |path: &str| routes.lead(path, &runs).is_ok_and(|leads| leads);
         let skips = |path: &str| loaded.project.fastignore.skips(Path::new(path), false);
         let mut left = reach.outward(tests, counts);
         left.retain(|step| !skips(&step.to));
+        left
+    };
+    let all_left: Vec<Vec<Step>> = if entries.len() <= 2 {
+        entries.iter().map(|e| find_left(e, routes)).collect()
+    } else {
+        let threads = fastgate_base::threads::own_or_one().min(8).min(entries.len());
+        fastgate_base::parallel::ordered(&entries, threads, |entry| {
+            let local_routes = Routes::new(&loaded.compiled);
+            find_left(entry, &local_routes)
+        })
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect()
+    };
+    let mut told = Vec::new();
+    for ((boundary, names), mut left) in entries.into_iter().zip(all_left) {
         if language == Language::Python {
             left.retain(|step| python::is_found(&sources, step));
         }
