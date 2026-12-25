@@ -322,11 +322,7 @@ pub fn resolve(
 }
 
 /// Says for each target what its resources are made from, inside the checkout.
-fn made_from(
-    (file, root): (&ProjectFile, &Path),
-    runs: &BTreeMap<String, Run>,
-    model: &mut Model,
-) {
+fn made_from((file, root): (&ProjectFile, &Path), runs: &BTreeMap<String, Run>, model: &mut Model) {
     for (name, run) in runs {
         let Some(target) = model.targets.get_mut(name) else {
             continue;

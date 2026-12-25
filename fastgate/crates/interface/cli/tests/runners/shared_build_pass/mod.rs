@@ -274,4 +274,3 @@ pub(super) fn stale_cause(doc: &Value) -> &str {
     let warning = list.find(|d| d["code"] == WARNING_CODE).expect("a warning");
     warning["cause"].as_str().unwrap_or("")
 }
-

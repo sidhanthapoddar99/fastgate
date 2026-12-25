@@ -137,7 +137,9 @@ fn a_build_folder_may_be_left_out_only_when_nothing_reads_from_it() {
         },
         Row {
             why: "a check runs a program in it from the folder above",
-            files: with_builder(vec![reader("root: scratch, run: [rust/release/tool], reads: []")]),
+            files: with_builder(vec![reader(
+                "root: scratch, run: [rust/release/tool], reads: []",
+            )]),
             ..Row::default()
         },
         Row {
@@ -261,14 +263,23 @@ fn yaml_advice(files: &[(&str, &str)]) -> String {
     committed_checkout(&root);
     let loaded = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
     let repo = Repo::open(&root).unwrap();
-    cargo_advice::program(&loaded, &repo, &Redactor::default(), Path::new(PROGRAM), false)
-        .unwrap_or_default()
+    cargo_advice::program(
+        &loaded,
+        &repo,
+        &Redactor::default(),
+        Path::new(PROGRAM),
+        false,
+    )
+    .unwrap_or_default()
 }
 
 #[test]
 fn a_recipe_or_resource_reading_the_build_folder_keeps_it_counted() {
     let plain = yaml_advice(&[]);
-    assert!(plain.contains(LEAVE_OUT), "baseline should offer fastignore: {plain}");
+    assert!(
+        plain.contains(LEAVE_OUT),
+        "baseline should offer fastignore: {plain}"
+    );
     for (why, file) in [
         (
             "a recipe reads from the build folder",
@@ -286,7 +297,10 @@ fn a_recipe_or_resource_reading_the_build_folder_keeps_it_counted() {
         ),
     ] {
         let said = yaml_advice(&[file]);
-        assert!(said.contains("that `fixture.builder` names as `target-dir`"), "{why}: {said}");
+        assert!(
+            said.contains("that `fixture.builder` names as `target-dir`"),
+            "{why}: {said}"
+        );
         assert!(!said.contains(".fastignore"), "{why}: {said}");
     }
 }

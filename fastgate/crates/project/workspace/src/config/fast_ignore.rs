@@ -169,7 +169,6 @@ impl FastIgnore {
             .any(|p| p.fixed.starts_with(local) || local.starts_with(&p.fixed))
             && !self.skips(path, true)
     }
-
 }
 
 fn compile(

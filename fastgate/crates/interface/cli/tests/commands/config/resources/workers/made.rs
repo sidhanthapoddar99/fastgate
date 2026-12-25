@@ -23,7 +23,8 @@ services:
 ";
 /// The command that makes the file stands in a script, because a file that the service names counts
 /// by itself.
-const MAKES: &str = "mkdir -p data/dist\n[ -f data/dist/made ] || cp seed/input.txt data/dist/made\n";
+const MAKES: &str =
+    "mkdir -p data/dist\n[ -f data/dist/made ] || cp seed/input.txt data/dist/made\n";
 const NOTE: &str = "echo \"test ran\" >> \"$LOG/log\"\ngrep -q good data/dist/made\n";
 const RUN: &[&str] = &["run", "api.t", "--json"];
 

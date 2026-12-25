@@ -53,7 +53,11 @@ fn a_target_that_names_its_engine_keeps_its_pass_without_docker() {
     for engine in ["podman", "nerdctl"] {
         let bin = folder();
         for name in ["docker", "podman", "nerdctl"] {
-            let known = if name == engine { "echo good" } else { "exit 1" };
+            let known = if name == engine {
+                "echo good"
+            } else {
+                "exit 1"
+            };
             let script = format!(
                 "#!/bin/sh\nif [ \"$1 $2\" = 'image inspect' ]; then {known}; fi\nexit 0\n"
             );

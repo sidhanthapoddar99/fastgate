@@ -45,7 +45,9 @@ impl RunInputs {
         });
         let new = now.stamps.iter();
         let new = new.filter(move |stamp| of(&self.stamps, stamp).is_none());
-        let paths = moved.chain(new).map(move |stamp| self.whole.stamped_at(stamp));
+        let paths = moved
+            .chain(new)
+            .map(move |stamp| self.whole.stamped_at(stamp));
         paths.map(|path| path.unwrap_or_else(|outside| outside))
     }
 }

@@ -61,9 +61,7 @@ pub use stamps::Stamps;
 pub(crate) use stamps::from_project;
 pub use unowned::{of_every_target, unowned};
 pub use verdict_tools::{interpreter, interpreter_chain};
-pub use whole::{
-    Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Whole, maker, makes,
-};
+pub use whole::{Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Whole, maker, makes};
 pub use wrappers::may_be_wrapped;
 
 use crate::Unkeyable;

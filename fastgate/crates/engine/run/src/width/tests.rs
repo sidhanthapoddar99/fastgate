@@ -599,11 +599,16 @@ fn a_capped_suite_never_exceeds_its_ceiling_or_steals_the_rust_slot() {
     let asked = load.number(&ready.1, &[], load.free(7), |_| false);
     assert_eq!(asked, 1, "parallel: false ceiling is 1, never 2");
     assert!(
-        starts(8, (7, &[rust()]), [sized("b", &serial, 10)], |_, _, _| false).is_empty(),
+        starts(8, (7, &[rust()]), [sized("b", &serial, 10)], |_, _, _| {
+            false
+        })
+        .is_empty(),
         "must not steal the 8th slot kept for Rust"
     );
     assert_eq!(
-        starts(8, (6, &[rust()]), [sized("b", &serial, 10)], |_, _, _| false),
+        starts(8, (6, &[rust()]), [sized("b", &serial, 10)], |_, _, _| {
+            false
+        }),
         BTreeMap::from([("b", 1)]),
         "gets 1 slot once 6 are held, leaving 1 for Rust"
     );

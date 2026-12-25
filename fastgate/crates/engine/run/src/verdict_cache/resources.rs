@@ -76,7 +76,11 @@ impl Run<'_> {
         let mut reads = Vec::new();
         let mut folders = Vec::new();
         let mut moving_container = None;
-        let excluded = self.resources.private.as_deref().map(|p| loaded.root.join(p));
+        let excluded = self
+            .resources
+            .private
+            .as_deref()
+            .map(|p| loaded.root.join(p));
         for (other, ..) in &lives {
             let inputs = Inputs::new(&loaded.root, other);
             if inputs.moving {
@@ -238,9 +242,8 @@ impl Batch {
             files.extend(value.files.iter().cloned());
             for inputs in &value.folders {
                 let within = inputs.within(&loaded.root, seen).into_iter();
-                files.extend(
-                    within.filter(|f| excluded.as_ref().is_none_or(|p| !f.starts_with(p))),
-                );
+                files
+                    .extend(within.filter(|f| excluded.as_ref().is_none_or(|p| !f.starts_with(p))));
             }
             if self.private.is_none() {
                 beside.reads.extend(value.reads.iter().cloned());

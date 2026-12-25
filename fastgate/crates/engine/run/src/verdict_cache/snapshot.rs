@@ -357,9 +357,11 @@ impl Reader<'_> {
             .collect();
         let service_programs: Vec<&str> = behind.programs.iter().map(String::as_str).collect();
         let service_tools = match (&service_launch, &service_ask) {
-            (Some((_, _, search)), Some(ask)) => {
-                found_service_tools((&loaded.root, search, listing.paths()), &behind, &*ask.which)?
-            }
+            (Some((_, _, search)), Some(ask)) => found_service_tools(
+                (&loaded.root, search, listing.paths()),
+                &behind,
+                &*ask.which,
+            )?,
             _ => Vec::new(),
         };
         if let (Some((_, _, search)), Some(ask)) = (&service_launch, &service_ask) {
@@ -566,8 +568,12 @@ impl Reader<'_> {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
         })?;
-        let flags =
-            crate::session::go_flags::image_inputs(self.languages, &self.loaded.root, run, launched);
+        let flags = crate::session::go_flags::image_inputs(
+            self.languages,
+            &self.loaded.root,
+            run,
+            launched,
+        );
         facts.extend(flags.map_err(Unkeyable::new)?);
         Ok(facts)
     }
@@ -950,7 +956,11 @@ fn widened<'a>(
 }
 
 /// The environment and search path that service commands start with.
-fn service_launch() -> (BTreeMap<String, String>, Vec<(OsString, OsString)>, OsString) {
+fn service_launch() -> (
+    BTreeMap<String, String>,
+    Vec<(OsString, OsString)>,
+    OsString,
+) {
     let env = crate::resource_command::environment();
     let effective: Vec<(OsString, OsString)> =
         env.iter().map(|(k, v)| (k.into(), v.into())).collect();

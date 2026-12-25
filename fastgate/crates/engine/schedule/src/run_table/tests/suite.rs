@@ -80,7 +80,10 @@ fn split_suite_leaves_one_slot_free_while_rust_compiles_or_starts() {
     assert!(starts(&mut table, "pytest", split(1, 7)));
     granted(&mut table, "rust", Ask::Starts { place: 2 });
     assert_eq!(goes_on(&mut table, "pytest", 8), 7, "silent Rust keeps one");
-    assert!(!starts(&mut table, "serial", split(3, 1)), "serial suite cannot steal it");
+    assert!(
+        !starts(&mut table, "serial", split(3, 1)),
+        "serial suite cannot steal it"
+    );
     let compile = Long::Build {
         width: 8,
         slots: 0,
@@ -90,8 +93,15 @@ fn split_suite_leaves_one_slot_free_while_rust_compiles_or_starts() {
         grows: Grows::Perhaps,
     };
     assert!(starts(&mut table, "rust", long(2, compile)));
-    assert_eq!(goes_on(&mut table, "pytest", 8), 7, "compiling Rust keeps one");
+    assert_eq!(
+        goes_on(&mut table, "pytest", 8),
+        7,
+        "compiling Rust keeps one"
+    );
     assert!(!starts(&mut table, "serial", split(3, 1)));
     granted(&mut table, "rust", Ask::LongEnded);
-    assert!(starts(&mut table, "serial", split(3, 1)), "free once Rust ended");
+    assert!(
+        starts(&mut table, "serial", split(3, 1)),
+        "free once Rust ended"
+    );
 }

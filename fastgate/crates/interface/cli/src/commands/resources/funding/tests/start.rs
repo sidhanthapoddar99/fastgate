@@ -1,6 +1,6 @@
 //! The least memory a run with containers starts on.
-use super::files::{COMMAND, Kind, PYTEST, RUST, WATCHED, project};
 use super::super::require_room;
+use super::files::{COMMAND, Kind, PYTEST, RUST, WATCHED, project};
 use fastgate_base::RunId;
 use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::launch::Interrupt;

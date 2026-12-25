@@ -24,7 +24,10 @@ fn a_package_that_a_service_is_made_from_runs_every_package() {
             (".fastgate/boundaries/app.yaml", &group),
             ("tools/start.sh", ""),
             ("tools/stop.sh", ""),
-            ("Cargo.toml", "[workspace]\nresolver = '3'\nmembers = ['seed', 'shop']\n"),
+            (
+                "Cargo.toml",
+                "[workspace]\nresolver = '3'\nmembers = ['seed', 'shop']\n",
+            ),
             ("Cargo.lock", LOCK),
             ("seed/Cargo.toml", &member("seed")),
             ("seed/src/lib.rs", "#[test]\nfn one() {}\n"),

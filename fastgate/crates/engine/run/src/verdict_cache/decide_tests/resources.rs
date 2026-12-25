@@ -248,7 +248,8 @@ fn a_service_with_unpinned_fetch_stores_no_pass() {
         );
         assert_eq!(reused(&c, "again", || {}), PLAIN, "{line}");
     }
-    let pinned = checkout("    run: [docker, run, 'postgres@sha256:0123456789abcdef']\n    reads: []\n");
+    let pinned =
+        checkout("    run: [docker, run, 'postgres@sha256:0123456789abcdef']\n    reads: []\n");
     pinned.prime(&pinned.names);
     assert_eq!(reused(&pinned, "pinned", || {}), ALL);
 }
@@ -270,7 +271,8 @@ fn a_depended_service_without_reuse_prevents_pass_storage() {
 
 #[test]
 fn an_in_checkout_home_is_excluded_from_service_named_inputs() {
-    let mut c = checkout("    run: [cat, '.fg-home/resources/scratch.txt', implicit.txt]\n    reads: []\n");
+    let mut c =
+        checkout("    run: [cat, '.fg-home/resources/scratch.txt', implicit.txt]\n    reads: []\n");
     c.write(".gitignore", "generated/\n.fg-home/\n");
     committed_checkout(&c.loaded.root);
     c.home = Home::fixture(c.loaded.root.join(".fg-home"));
@@ -287,8 +289,14 @@ fn an_in_checkout_home_is_excluded_from_service_named_inputs() {
 #[test]
 fn a_service_with_custom_path_or_script_docker_stores_no_pass() {
     for (service, extra) in [
-        ("    run: ['true']\n    reads: []\n    env:\n      PATH: '/usr/bin:/bin'\n", None),
-        ("    run: [sh, run.sh]\n    reads: []\n", Some(("run.sh", "docker ps\n"))),
+        (
+            "    run: ['true']\n    reads: []\n    env:\n      PATH: '/usr/bin:/bin'\n",
+            None,
+        ),
+        (
+            "    run: [sh, run.sh]\n    reads: []\n",
+            Some(("run.sh", "docker ps\n")),
+        ),
     ] {
         let c = checkout(service);
         if let Some((path, body)) = extra {
@@ -300,7 +308,10 @@ fn a_service_with_custom_path_or_script_docker_stores_no_pass() {
         let mut run = c.run(&c.home, &dir, &languages);
         run.decide_all(&c.asked(&c.names));
         let report = run.finish(&passing_report(&c.names), Ok(()));
-        assert!(!report.notes["mail.t"].why.contains("was stored"), "{service}");
+        assert!(
+            !report.notes["mail.t"].why.contains("was stored"),
+            "{service}"
+        );
     }
 }
 

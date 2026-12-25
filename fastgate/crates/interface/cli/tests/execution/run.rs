@@ -1167,7 +1167,10 @@ custom:
         s.machine("cpu=8");
         let out = s
             .kept_command()
-            .envs([common::FIXED_QUEUE, (fastgate_queue::TEST_MACHINE_ENV, "cpu=8")])
+            .envs([
+                common::FIXED_QUEUE,
+                (fastgate_queue::TEST_MACHINE_ENV, "cpu=8"),
+            ])
             .args(["run", "--no-cache", "--json"])
             .output()
             .unwrap();

@@ -58,12 +58,7 @@ impl Run<'_> {
     /// The ignored files that `held` names were read and changed during the run, so the run stores no
     /// pass. The watch sees that a file was read, and not by which program. The files `put_back` would
     /// be the next reason, so the lines to commit name them too. Gives why no pass is stored.
-    fn refuse_changed(
-        &mut self,
-        target: &str,
-        held: Withheld,
-        put_back: &FoundFiles,
-    ) -> String {
+    fn refuse_changed(&mut self, target: &str, held: Withheld, put_back: &FoundFiles) -> String {
         let Withheld { mut why, changed } = held;
         let shown: Vec<_> = changed
             .iter()
@@ -104,12 +99,7 @@ impl Run<'_> {
 
     /// The lines that say the run writes `files` and `put_back`, and for one file alone the rule that
     /// leaves it out.
-    fn changed_remedy(
-        &self,
-        target: &str,
-        files: &[&PathBuf],
-        put_back: &FoundFiles,
-    ) -> String {
+    fn changed_remedy(&self, target: &str, files: &[&PathBuf], put_back: &FoundFiles) -> String {
         let mut text = String::new();
         let all = files.iter().copied().chain(&put_back.files);
         let all = all.map(PathBuf::as_path);

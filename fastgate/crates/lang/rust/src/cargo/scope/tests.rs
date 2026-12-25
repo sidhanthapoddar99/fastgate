@@ -25,7 +25,10 @@ fn service_path_detects_depended_reads_and_command_named_scripts() {
          packages: [api]\n",
     );
     write("Cargo.toml", "[workspace]\nmembers = ['api']\n");
-    write("api/Cargo.toml", "[package]\nname = 'api'\nversion = '0.1.0'\nedition = '2021'\n");
+    write(
+        "api/Cargo.toml",
+        "[package]\nname = 'api'\nversion = '0.1.0'\nedition = '2021'\n",
+    );
     write("api/src/lib.rs", "");
     write("db/init.sql", "select 1;\n");
     write("scripts/pg.sh", "exit 0\n");

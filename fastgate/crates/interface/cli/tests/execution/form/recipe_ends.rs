@@ -183,7 +183,8 @@ echo "$word" > gen/data
         /// The folders that recipes made and nobody cleaned up.
         fn places(&self) -> usize {
             let all = std::fs::read_dir(&self.notes).expect("the notes");
-            let folder = |entry: std::io::Result<std::fs::DirEntry>| entry.expect("an entry").path();
+            let folder =
+                |entry: std::io::Result<std::fs::DirEntry>| entry.expect("an entry").path();
             all.map(folder).filter(|path| path.is_dir()).count()
         }
     }

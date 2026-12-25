@@ -376,7 +376,10 @@ mod tests {
         assert!(!awaited.looks_at(&id("other")), "it was looked at before");
         awaited.inner.free.clear();
         assert!(!awaited.holds(&id("one")) && awaited.holds(&id("both")));
-        assert_eq!(awaited.take_waiting([&id("one")]), BTreeSet::from([id("one")]));
+        assert_eq!(
+            awaited.take_waiting([&id("one")]),
+            BTreeSet::from([id("one")])
+        );
         assert!(awaited.take_waiting([&id("one")]).is_empty());
         awaited.ended("b");
         assert!(!awaited.looks_later());

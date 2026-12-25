@@ -19,7 +19,12 @@ fn planned(root: &Path, uncovered: &[&str], outputs: &Arc<Outputs>) -> Watch {
         prefix: PathBuf::new(),
         scope: None,
     };
-    Watch::plan(root, &uncovered, (outputs, Arc::new(|_| false)), &everything)
+    Watch::plan(
+        root,
+        &uncovered,
+        (outputs, Arc::new(|_| false)),
+        &everything,
+    )
 }
 
 /// The real path of a new folder, as a checkout's top is.

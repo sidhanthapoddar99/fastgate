@@ -207,11 +207,7 @@ impl Run<'_> {
 
     /// Remembers a failure of each of `jobs` over the files as they are now, and gives those that
     /// began with the same files and whose older pass is ended.
-    fn remember_failed(
-        &mut self,
-        jobs: &[Asked],
-        since: Option<(i64, i64)>,
-    ) -> BTreeSet<String> {
+    fn remember_failed(&mut self, jobs: &[Asked], since: Option<(i64, i64)>) -> BTreeSet<String> {
         let Ok(listing) = self.moment(jobs, false) else {
             return BTreeSet::new();
         };
