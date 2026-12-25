@@ -155,11 +155,15 @@ fn check_passes(loaded: &fastgate_workspace::config::Loaded) -> Result<CheckPass
                 .map(|look| fastgate_run::verdict_cache::check_scripts_in(loaded, look))
                 .unwrap_or_default()
         });
+        let uncovered = scope.spawn(|| {
+            let found = fastgate_workspace::init::scan(&loaded.root, &tracked);
+            fastgate_workspace::init::uncovered(&found, loaded)
+        });
         let around = boundary_notes(loaded, &tracked, look_ref)?;
         let rest = recipes.join().unwrap_or_default();
         let script_notes = scripts.join().unwrap_or_default();
         let tree_notes = tree.join().unwrap_or_default();
-        let (rest_notes, hints) = findings_with_look(
+        let (rest_notes, mut hints) = findings_with_look(
             loaded,
             rest,
             tree_notes,
@@ -167,6 +171,7 @@ fn check_passes(loaded: &fastgate_workspace::config::Loaded) -> Result<CheckPass
             look_ref,
             Some(script_notes),
         );
+        hints.extend(uncovered.join().unwrap_or_default());
         let import_notes = imports.join().unwrap_or_default();
         Ok((around, import_notes, rest_notes, hints))
     })

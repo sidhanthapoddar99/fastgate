@@ -129,13 +129,16 @@ mod tests {
 
     #[test]
     fn a_check_that_nothing_vouches_for_always_runs() {
-        for lines in [
-            custom("run: ['true'], reuse: false"),
+        for (lines, expected) in [
+            (custom("run: ['true'], reuse: false"), "`reuse: false`"),
             // Nobody says what it opens.
-            "custom: { t: { type: test, run: ['true'] } }\n".to_owned(),
+            (
+                "custom: { t: { type: test, run: ['true'] } }\n".to_owned(),
+                "no `reads`",
+            ),
         ] {
             let why = why(&loaded(&lines)).unwrap_or_default();
-            assert!(why.contains("`reuse: false`"), "{lines}: {why:?}");
+            assert!(why.contains(expected), "{lines}: {why:?}");
         }
     }
 

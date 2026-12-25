@@ -240,7 +240,7 @@ fn when_clippy_is_missing_typecheck_does_not_claim_the_config_has_no_typecheck_c
     assert!(!diagnostics.contains("FG9014"), "{rung:#}");
     assert!(!diagnostics.contains("the config has no"), "{rung:#}");
     assert!(
-        diagnostics.contains("clippy") && diagnostics.contains("did not pass"),
+        diagnostics.contains("app.lint") && diagnostics.contains("did not pass"),
         "{rung:#}"
     );
 }
