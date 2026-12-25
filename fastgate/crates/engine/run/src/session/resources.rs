@@ -11,7 +11,9 @@ mod prepare;
 mod proof;
 mod service;
 mod shared;
-pub use cleanup::{end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource};
+pub use cleanup::{
+    check_programs, end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource,
+};
 pub use copies::copies_on;
 pub use fault::ResourceFault;
 pub(super) use fault::blocked;

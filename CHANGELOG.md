@@ -28,6 +28,7 @@ Added
 - **Recipes** (`.fastgate/recipes/<name>.yaml`) make files that a check needs, such as generated types or a WASM build. A recipe can have several blocks. Each one is kept by itself, and blocks that don't need each other run side by side.
 - **Resources** (`.fastgate/resources/<name>.yaml`) are services that stay on while tests run: a database, a Compose stack, a program in the background, an account elsewhere. You write the commands, `run`, `ready`, `refresh` and `cleanup`, and fastgate gives them free ports and names (`request`). Runs and worktrees that want the same share one service. A group of tests says what it needs: the service as it is, fresh for itself (`refresh: true`), or a copy for each test (`refresh: each-test`). Services need Linux with systemd; on macOS only a program in the background works.
 - **Fast copies for any service.** With `several: true` one call of your script makes many copies ahead of the tests.
+- **Each command of a service is a plain command,** also `cleanup`: `uv run`, `npx`, `env A=b` or a `wrap` before all of them need nothing special. `fastgate check` names a program that is not on this machine.
 - **PostgreSQL as a script of your own.** The skill has `pg.sh`: a server in memory, your migrations once, and copies of the result. The login of a copy owns the copy and may make no other database.
 - **Your own commands** (`custom`) stand in the gate beside the others, as lint, format, type check, test or check. `each` runs one for each file, and `report: junit` judges each test of it alone.
 - **A free port, name or folder for each test program:** `request` in a group of tests or in a `custom`, for tests that start a server of their own.
@@ -75,6 +76,7 @@ Fixed
 - **A TypeScript type check no longer stops at a folder that you may not open** (`FG9004`), such as the data folder of a database. It leaves the folder out, as the other checks do.
 - **No more question whether `README.md` and `LICENSE` belong in Git.** `fastgate check` and `fastgate plan` asked it (`FG2049`) in nearly every project.
 - **A very busy computer no longer ends a run with exit 3 when fastgate asks the system many short questions at once.** They wait for their turn.
+- **`fastgate resources gc` ends a service on a busy computer too.** It needs no thread for that, and still ended with exit 3 while other runs had them all.
 - **A good pass stays when a test's name shows a pointer of Rust's,** such as `Py(0x000000003905c2c0)`, which is another number in each run. Now and then a run starts although a pass matches, to check the pass. With such a name it called the good pass wrong and deleted it, and after the second time the check reused no pass for 30 days.
 
 ## 0.8.1

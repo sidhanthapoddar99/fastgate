@@ -268,11 +268,13 @@ impl Room {
                 reserve: self.budget.reserve_memory,
             });
         }
-        let (threads, memory) = (self.threads, self.memory);
+        // Less than none is free on a machine with more to do than it has cores. What needs no thread
+        // does not wait for one.
+        let (threads, memory) = (self.threads.max(0), self.memory);
         if threads < i64::from(t.ask.threads_min) {
             return Err(Reason::Threads {
                 need: t.ask.threads_min,
-                free: threads.max(0) as u32,
+                free: threads as u32,
                 outside: self.outside(t.ask.threads_min),
             });
         }
@@ -331,7 +333,8 @@ impl Room {
         let (threads, memory) = (
             project_threads
                 .saturating_add(i64::from(credit.project.0))
-                .min(local_threads.saturating_add(i64::from(credit.checkout.0))),
+                .min(local_threads.saturating_add(i64::from(credit.checkout.0)))
+                .max(0),
             project_memory
                 .saturating_add(as_i64(credit.project.1))
                 .min(local_memory.saturating_add(as_i64(credit.checkout.1))),
@@ -339,7 +342,7 @@ impl Room {
         if threads < i64::from(t.ask.threads_min) {
             return Err(Reason::ShareThreads {
                 need: t.ask.threads_min,
-                free: threads.max(0) as u32,
+                free: threads as u32,
             });
         }
         if memory < as_i64(t.ask.memory) {

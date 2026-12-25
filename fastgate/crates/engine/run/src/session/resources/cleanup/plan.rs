@@ -1,23 +1,23 @@
 //! Only the original command and its verified inputs can retire an instance.
+mod line;
+mod step;
 mod written;
 use super::super::proof;
-use crate::resource_command::{Lookup, command, environment};
-use fastgate_base::fs::{claimed::Claimed, dir::Dir, file::FileId, inspect};
+use fastgate_base::fs::{claimed::Claimed, dir::Dir, file::FileId};
 use fastgate_cache::declared;
 use fastgate_workspace::{
-    config::{
-        Loaded,
-        keys::resource::{Bindings, ResourceCommand},
-    },
+    config::{Loaded, keys::resource::Bindings},
     select::Pattern,
 };
+pub(super) use line::Place;
+pub use line::check_programs;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
 };
+use step::{Env, Step};
 use written::Written;
 
 const CHANGED: &str = "stop inputs or program changed. Restore the original files before cleanup";
@@ -39,214 +39,7 @@ pub(super) struct Plan {
     written: Option<Written>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Step {
-    tool: String,
-    args: Vec<String>,
-    env: BTreeMap<String, String>,
-    chain: proof::Tools,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    installed: BTreeSet<PathBuf>,
-}
-
-/// A stop runs in a copy of the project's files, where a version manager can choose another version
-/// than in the project. So it starts the programs that were chosen when the resource started.
-fn no_manager(_: &Path, _: &str) -> Result<Option<String>, String> {
-    Err("a stop does not ask it".into())
-}
-
-impl Step {
-    /// The path of the program `name`, and all that it starts with `args`.
-    fn programs(
-        root: &Path,
-        (name, args): (&str, &[String]),
-        env: &BTreeMap<String, String>,
-        which: &declared::Which<'_>,
-        untold: &dyn Fn(&str, &str) -> String,
-    ) -> Result<(String, proof::Look), String> {
-        let search = env.get("PATH").ok_or(CHANGED)?.as_ref();
-        let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        let mut look = proof::Look::default();
-        let mut add = |name: &str| {
-            look.add(root, name, search, which)
-                .map_err(|why| untold(name, &why))
-        };
-        let tool = add(name)?.into_os_string().into_string();
-        let tool = tool.map_err(|_| "resource command path is not UTF-8")?;
-        let mut words = vec![tool.clone()];
-        words.extend_from_slice(args);
-        for program in crate::verdict_cache::inner_tools(root, search, &words)? {
-            add(&program)?;
-        }
-        if look.tools.keys().any(|p| root.join(p).starts_with(dir)) {
-            return Err("a stop program cannot come from private state".into());
-        }
-        Ok((tool, look))
-    }
-
-    fn check_operands(
-        root: &Path,
-        tool: &str,
-        args: &[String],
-        dir: &Path,
-        prepared: Option<&Path>,
-        names: &[PathBuf],
-    ) -> Result<(), String> {
-        let mut words = vec![tool.to_owned()];
-        words.extend_from_slice(args);
-        let portable = |word: &str, inline: bool| {
-            let (_, value) = crate::resource_command::operand(word);
-            let path = Path::new(value);
-            !path
-                .components()
-                .any(|p| p == std::path::Component::ParentDir)
-                && (!path.is_absolute()
-                    || !inline
-                        && (path.starts_with(root)
-                            || path.starts_with(dir)
-                            || prepared.is_some_and(|base| path.starts_with(base))))
-        };
-        if !args.iter().all(|arg| portable(arg, false)) {
-            return Err("stop must use scripts and inputs inside the project".into());
-        }
-        let calls = crate::verdict_cache::resource_calls(&words);
-        if let Some(body) = crate::verdict_cache::shell_source(&words)
-            && (body.contains(root.to_str().ok_or(CHANGED)?)
-                || !calls.iter().flatten().all(|arg| portable(arg, true)))
-        {
-            return Err("use relative project paths in stop shell commands".into());
-        }
-        for call in &calls {
-            for script in crate::verdict_cache::resource_scripts(call)? {
-                let rel = fastgate_base::path::project_path(root, script)
-                    .ok_or("stop scripts must be verified project files")?;
-                let file = Path::new(&rel);
-                if !names.iter().any(|path| path == file)
-                    || !matches!(inspect::regular(root, file), Ok(true))
-                {
-                    return Err("stop scripts must be verified project files".into());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// `links` is a folder to make for links to programs, beside the resource's own data.
-    fn pin(
-        root: &Path,
-        step: &ResourceCommand,
-        env: &BTreeMap<String, String>,
-        vars: &Bindings<'_>,
-        (names, links): (&[PathBuf], &Path),
-    ) -> Result<Self, String> {
-        let name = &step.run.value[0];
-        let cmd = command(root, step, name, env, vars)?;
-        let args: Vec<String> = cmd
-            .get_args()
-            .map(|arg| arg.to_str().map(str::to_owned).ok_or(CHANGED))
-            .collect::<Result<_, _>>()?;
-        let mut env = BTreeMap::new();
-        for (name, value) in cmd.get_envs() {
-            if let Some(value) = value {
-                env.insert(
-                    name.to_str().ok_or(CHANGED)?.to_owned(),
-                    value.to_str().ok_or(CHANGED)?.to_owned(),
-                );
-            }
-        }
-        // `env` has this copy's folder too. Without it the question is the same for every copy.
-        let lookup = Lookup::new(step, &environment(), vars)?;
-        let ask = proof::remembered(root, &lookup.env);
-        let which = lookup.which(&ask);
-        let untold = |name: &str, why: &str| proof::untold(step, name, why);
-        let (tool, look) = Self::programs(root, (name, &args), &env, &which, &untold)?;
-        let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        Self::check_operands(
-            root,
-            &tool,
-            &args,
-            Path::new(dir),
-            env.get("FASTGATE_PREPARED").map(Path::new),
-            names,
-        )?;
-        let search = env.get_mut("PATH").ok_or(CHANGED)?;
-        if let Some(direct) = look.direct(root, (*search).as_ref(), links)? {
-            *search = direct;
-            let (_, again) = Self::programs(root, (&tool, &args), &env, &no_manager, &untold)?;
-            if again.tools != look.tools {
-                let why = "two versions of a program are in the folders that its command needs";
-                return Err(untold(name, why));
-            }
-        }
-        Ok(Self {
-            tool,
-            args,
-            env,
-            chain: look.tools,
-            installed: look.installed,
-        })
-    }
-
-    fn replay(
-        &self,
-        root: &Path,
-        snapshot: &Path,
-        written: &BTreeMap<String, String>,
-    ) -> Result<Command, String> {
-        let relocate = |path: &Path| match path.strip_prefix(root) {
-            Ok(relative) => snapshot.join(relative),
-            Err(_) => path.to_owned(),
-        };
-        let mut tool = PathBuf::from(&self.tool);
-        if tool
-            .strip_prefix(root)
-            .is_ok_and(|relative| self.chain.contains_key(relative))
-        {
-            tool = relocate(&tool);
-        }
-        let mut env = self.env.clone();
-        env.extend(written.clone());
-        let search = env.get_mut("PATH").ok_or(CHANGED)?;
-        let parts = std::env::split_paths(search).flat_map(|part| {
-            let place = root.join(&part);
-            let installed = self.installed.contains(&place).then_some(place);
-            std::iter::once(relocate(&part)).chain(installed)
-        });
-        *search = std::env::join_paths(parts)
-            .map_err(|_| CHANGED)?
-            .into_string()
-            .map_err(|_| CHANGED)?;
-        let dir = self.env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        let mut args = self.args.clone();
-        for arg in &mut args {
-            let (flag, value) = crate::resource_command::operand(arg);
-            let path = Path::new(value);
-            if !path.starts_with(dir)
-                && !self
-                    .env
-                    .get("FASTGATE_PREPARED")
-                    .is_some_and(|base| path.starts_with(base))
-                && let Ok(relative) = path.strip_prefix(root)
-            {
-                *arg = format!("{flag}{}", snapshot.join(relative).display());
-            }
-        }
-        let name = tool.to_str().ok_or(CHANGED)?;
-        let gone = |name: &str, why: &str| format!("{CHANGED}. `{name}`: {why}");
-        let (_, look) = Self::programs(snapshot, (name, &args), &env, &no_manager, &gone)?;
-        // An installed program can have been updated or linked since, and it stays the same program
-        // for this command. Else nobody could end the service any more.
-        if !look.tools.keys().eq(self.chain.keys()) {
-            return Err(CHANGED.into());
-        }
-        let mut cmd = Command::new(tool);
-        for (k, _) in std::env::vars_os() {
-            cmd.env_remove(k);
-        }
-        cmd.current_dir(snapshot).envs(env).args(args);
-        Ok(cmd)
-    }
-}
+type Commands<'a> = Box<dyn Iterator<Item = Result<Command, String>> + 'a>;
 
 fn checkout(root: &Path) -> Result<FileId, String> {
     Dir::open_unlinked(root)
@@ -265,12 +58,13 @@ impl Plan {
         home: &Path,
         name: &str,
         dir: &Claimed,
-        env: &BTreeMap<String, String>,
+        env: &Env,
         vars: &Bindings<'_>,
         (parent, kept): (&Claimed, bool),
     ) -> Result<Self, String> {
         let root = &loaded.root;
         let spec = &loaded.project.resource[name].value;
+        let is_service = spec.service.is_some();
         let mut env = env.clone();
         env.insert("TMPDIR".into(), vars.dir.ok_or(CHANGED)?.to_owned());
         let mut names = crate::verdict_cache::resource_names(root, spec, vars);
@@ -279,33 +73,13 @@ impl Plan {
         if let Some(area) = &private {
             names.retain(|name| !name.starts_with(area));
         }
-        let mut steps = Vec::new();
-        let (commands, copy_stops) = if kept {
-            (
-                &spec.release.as_ref().ok_or("missing release")?.value,
-                spec.stop.as_slice(),
-            )
-        } else {
-            (&spec.stop, &[][..])
-        };
-        // The retained tree also supplies each copy's stop. A checkout
-        // tool found through PATH may not be named by an input pattern.
-        for cmd in commands.iter().chain(copy_stops) {
-            let links = parent.path().join(format!("programs-{}", steps.len()));
-            steps.push(Step::pin(root, cmd, &env, vars, (&names, &links))?);
-        }
-        if steps.is_empty() && spec.release.is_none() {
-            return Err("missing resource stop command".into());
-        }
-        names.extend(
-            steps
-                .iter()
-                .flat_map(|step| step.chain.keys().filter(|p| p.is_relative()).cloned()),
-        );
-        // Only the copy's own receipt can run its bound stop commands.
-        steps.truncate(commands.len());
+        let steps = Self::steps((loaded, name), &env, vars, (parent, kept), &mut names)?;
+        let mut globs = spec.input_patterns(root);
         // The file of a service says more than what its commands need.
-        if spec.service.is_none() {
+        if is_service {
+            names.extend(line::readable(root, &mut globs, private.as_deref()));
+            names.retain(|name| line::can_keep(root, name));
+        } else {
             let file = loaded.resource_path(name);
             names.push(file.strip_prefix(root).unwrap_or(file).to_owned());
         }
@@ -317,19 +91,67 @@ impl Plan {
             checkout: checkout(root)?,
             private,
             data: dir.identity(),
-            globs: spec
-                .input_patterns(root)
-                .into_iter()
-                .map(|s| s.glob)
-                .collect(),
+            globs: globs.into_iter().map(|glob| glob.glob).collect(),
             names,
             inputs: String::new(),
             steps,
             retained: snapshot.as_ref().map(Claimed::identity),
             written: Written::of(spec, kept),
         };
-        plan.inputs = plan.digest(root, snapshot.as_ref().map(Claimed::path))?;
+        let sealed = plan.digest(root, snapshot.as_ref().map(Claimed::path));
+        plan.inputs = match sealed {
+            // More files than can be kept in time. The commands then have only the project.
+            Err(_) if is_service => {
+                plan.names.clear();
+                plan.digest(root, None)?
+            }
+            sealed => sealed?,
+        };
         Ok(plan)
+    }
+
+    /// The commands that end the resource. Adds the programs of the checkout to `names`.
+    fn steps(
+        (loaded, name): (&Loaded, &str),
+        env: &Env,
+        vars: &Bindings<'_>,
+        (parent, kept): (&Claimed, bool),
+        names: &mut Vec<PathBuf>,
+    ) -> Result<Vec<Step>, String> {
+        let root = &loaded.root;
+        let spec = &loaded.project.resource[name].value;
+        let (commands, copy_stops) = if kept {
+            (
+                &spec.release.as_ref().ok_or("missing release")?.value,
+                spec.stop.as_slice(),
+            )
+        } else {
+            (&spec.stop, &[][..])
+        };
+        let mut steps = Vec::new();
+        // The retained tree also supplies each copy's stop. A checkout
+        // tool found through PATH may not be named by an input pattern.
+        for cmd in commands.iter().chain(copy_stops) {
+            let links = parent.path().join(format!("programs-{}", steps.len()));
+            steps.push(match &spec.service {
+                Some(_) => Step::line(root, cmd, env, vars, &links)?,
+                None => Step::pin(root, cmd, env, vars, (names, &links))?,
+            });
+        }
+        if steps.is_empty() && spec.release.is_none() {
+            return Err("missing resource stop command".into());
+        }
+        let programs = steps.iter().flat_map(|step| step.chain.keys());
+        names.extend(programs.filter(|path| path.is_relative()).cloned());
+        // Only the copy's own receipt can run its bound stop commands.
+        steps.truncate(commands.len());
+        Ok(steps)
+    }
+
+    /// Whether the folder of its project was deleted, as a worktree is after its work.
+    pub(super) fn is_left_behind(&self) -> Option<&Path> {
+        let gone = self.written.is_some() && matches!(self.root.try_exists(), Ok(false));
+        gone.then_some(&self.root)
     }
 
     fn digest(&self, root: &Path, copy: Option<&Path>) -> Result<String, String> {
@@ -346,166 +168,88 @@ impl Plan {
         proof::fingerprint(root, names, until, copy.map(|path| (path, durable)))
     }
 
+    /// The files that stay with a running resource: beside its own plan, or for one of its copies in
+    /// `generation`.
+    fn kept(&self, dir: &Claimed, generation: Option<&Claimed>) -> Result<Option<Claimed>, String> {
+        match generation {
+            Some(parent) => Claimed::open_private(&parent.path().join("release")).map(Some),
+            None => self
+                .retained
+                .map(|id| Claimed::reopen_claim(&dir.path().join("release"), id))
+                .transpose(),
+        }
+    }
+
     /// A changed checkout or a damaged retained tree must fail while
     /// the copy is still a staging claim, before any external effect.
     pub(super) fn verify_generation(&self, generation: &Claimed) -> Result<(), String> {
+        // The lines of a service need no copy of its files, and `places` says when they get one.
+        if self.written.is_some() {
+            return Ok(());
+        }
         let source = Claimed::open_private(&generation.path().join("release"))?;
         if self.digest(source.path(), None)? != self.inputs {
             return Err(CHANGED.into());
         }
         for step in &self.steps {
-            step.replay(&self.root, source.path(), &BTreeMap::new())?;
+            step.replay(&self.root, source.path(), &Env::new())?;
         }
         Ok(())
     }
 
-    pub(super) fn commands(
-        &self,
-        dir: &Claimed,
-        snapshot: &Claimed,
-        generation: Option<&Claimed>,
-    ) -> Result<impl Iterator<Item = Result<Command, String>>, String> {
+    /// The commands as they run in `place`. `snapshot` is a new folder for a copy of the files.
+    pub(super) fn commands<'a>(
+        &'a self,
+        place: Place,
+        dir: &'a Claimed,
+        snapshot: &'a Claimed,
+        generation: Option<&'a Claimed>,
+    ) -> Result<Commands<'a>, String> {
         let written = match self.written {
             Some(written) => written.read(&dir.path().join("data"))?,
-            None => vec![BTreeMap::new()],
+            None => vec![Env::new()],
         };
         let all = written
             .into_iter()
             .flat_map(|env| self.steps.iter().map(move |step| (step, env.clone())));
-        Ok(all.enumerate().map(move |(index, (step, env))| {
-            if generation.is_none()
-                && self.retained.is_none()
-                && checkout(&self.root)? != self.checkout
-            {
-                return Err(CHANGED.into());
-            }
+        if place != Place::Sealed {
             Claimed::reopen_claim(&dir.path().join("data"), self.data)?;
-            Claimed::reopen_claim(snapshot.path(), snapshot.identity())?;
-            // Reconstruct exactly the checkout files being verified. After
-            // this point a changed checkout cannot supply the actual script.
-            let digest = if index == 0 {
-                // A warm copy keeps its generation pinned through stop.
-                // Use the files retained for release, but verify them against
-                // the copy's own digest and interpreter chain before launch.
-                let source = match generation {
-                    Some(parent) => Some(Claimed::open_private(&parent.path().join("release"))?),
-                    None => self
-                        .retained
-                        .map(|id| Claimed::reopen_claim(&dir.path().join("release"), id))
-                        .transpose()?,
-                };
-                self.digest(
-                    source.as_ref().map_or(&self.root, Claimed::path),
-                    Some(snapshot.path()),
-                )?
-            } else {
-                self.digest(snapshot.path(), None)?
-            };
-            if digest != self.inputs {
-                return Err(CHANGED.into());
-            }
-            step.replay(&self.root, snapshot.path(), &env)
-        }))
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt};
-
-    /// Why a stop that starts `words` is refused. `ROOT` stands for the checkout, `DATA` for the
-    /// private data of the instance and `AWAY` for a folder elsewhere.
-    fn refused(words: &[&str]) -> Option<String> {
-        let folder = tempfile::tempdir().unwrap();
-        let top = fastgate_base::path::canonical(folder.path()).unwrap();
-        let [root, data, away] = ["checkout", "data", "away"].map(|name| top.join(name));
-        for place in [&root, &data, &away] {
-            fs::create_dir(place).unwrap();
-            for file in ["stop.sh", "stop.py", "stop=blue.sh", "other.sh", "bound"] {
-                let of_checkout = format!("#!{}\n", root.join("other.sh").display());
-                let first = match file {
-                    "bound" => of_checkout.as_str(),
-                    _ => "#!/bin/sh\n",
-                };
-                let file = place.join(file);
-                fs::write(&file, first).unwrap();
-                fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
-            }
+            let kept = (place == Place::Kept).then(|| self.unpacked(dir, snapshot, generation));
+            let kept = kept.transpose()?;
+            return Ok(Box::new(all.map(move |(step, env)| match &kept {
+                Some(folder) => step.in_copy(&self.root, folder, &env),
+                None => Ok(step.in_project(&self.root, env)),
+            })));
         }
-        let text = |path: &Path| path.to_str().unwrap().to_owned();
-        let words = words.iter().map(|word| {
-            let word = word.replace("ROOT", &text(&root));
-            word.replace("DATA", &text(&data))
-                .replace("AWAY", &text(&away))
-        });
-        let words: Vec<_> = words.collect();
-        let env = BTreeMap::from([
-            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-            ("FASTGATE_DIR".to_owned(), text(&data)),
-        ]);
-        let untold = |name: &str, why: &str| format!("{name}: {why}");
-        let (name, args) = words.split_first().unwrap();
-        let names = ["stop.sh", "stop.py"].map(PathBuf::from);
-        Step::programs(&root, (name, args), &env, &no_manager, &untold)
-            .and_then(|(tool, _)| Step::check_operands(&root, &tool, args, &data, None, &names))
-            .err()
-    }
-
-    /// A stop runs in a copy of the project's verified files. So whatever else could change between
-    /// the start and the stop may not give it a program, a script, a folder or a search path.
-    #[test]
-    fn a_stop_starts_only_installed_programs_and_verified_files_of_the_project() {
-        let private = "cannot come from private state";
-        let outside = "inside the project";
-        let verified = "must be verified project files";
-        let relative = "use relative project paths";
-        let fixed = "keep the project directory and tool search path fixed";
-        let mut wrong = Vec::new();
-        for (words, why) in [
-            (&["sh", "stop.sh"][..], None),
-            (&["./stop.sh"], None),
-            (&["sh", "-c", "exec sh stop.sh"], None),
-            (&["sh", "stop.sh", "--state=DATA", "DATA/handle"], None),
-            (&["env", "python3", "-W", "error", "stop.py", "DATA"], None),
-            (&["env", "python3", "-X", "dev", "stop.py", "DATA"], None),
-            (&["env", "DATA/stop.sh"], Some(private)),
-            (&["env", "unresolved-cleanup-tool"], Some("no program")),
-            (&["sh", "other.sh"], Some(verified)),
-            (&["sh", "DATA/stop.sh"], Some(verified)),
-            (&["python3", "-W", "error", "DATA/stop.py"], Some(verified)),
-            (&["python3", "-X", "dev", "DATA/stop.py"], Some(verified)),
-            (&["python3", "-B", "DATA/stop.py"], Some(verified)),
-            (&["python3", "-O", "DATA/stop.py"], Some(verified)),
-            (
-                &["sh", "-c", "exec sh \"$FASTGATE_DIR/stop.sh\""],
-                Some(fixed),
-            ),
-            (&["sh", "-c", "exec \"$FASTGATE_DIR/stop.sh\""], Some(fixed)),
-            (&["sh", "AWAY/stop.sh"], Some(outside)),
-            (&["sh", "AWAY/stop=blue.sh"], Some(outside)),
-            (&["sh", "-c", "exec sh AWAY/stop.sh"], Some(relative)),
-            (&["sh", "-c", "exec sh ROOT/stop.sh"], Some(relative)),
-            (&["./bound"], Some("as its interpreter")),
-            (&["sh", "-c", "cd private && exec sh stop.sh"], Some(fixed)),
-            (
-                &["sh", "-c", "PATH=\"$FASTGATE_DIR:$PATH\" exec sh stop.sh"],
-                Some(fixed),
-            ),
-            (
-                &["sh", "-c", "exec sh -c 'cd private && sh stop.sh'"],
-                Some(fixed),
-            ),
-        ] {
-            let told = refused(words);
-            let right = match (&told, why) {
-                (Some(told), Some(why)) => told.contains(why),
-                (told, why) => told.is_none() && why.is_none(),
-            };
-            if !right {
-                wrong.push(format!("{words:?}: {told:?}"));
-            }
-        }
-        assert!(wrong.is_empty(), "{}", wrong.join("; "));
+        Ok(Box::new(all.enumerate().map(
+            move |(index, (step, env))| {
+                if generation.is_none()
+                    && self.retained.is_none()
+                    && checkout(&self.root)? != self.checkout
+                {
+                    return Err(CHANGED.into());
+                }
+                Claimed::reopen_claim(&dir.path().join("data"), self.data)?;
+                Claimed::reopen_claim(snapshot.path(), snapshot.identity())?;
+                // Reconstruct exactly the checkout files being verified. After
+                // this point a changed checkout cannot supply the actual script.
+                let digest = if index == 0 {
+                    // A warm copy keeps its generation pinned through stop.
+                    // Use the files retained for release, but verify them against
+                    // the copy's own digest and interpreter chain before launch.
+                    let source = self.kept(dir, generation)?;
+                    self.digest(
+                        source.as_ref().map_or(&self.root, Claimed::path),
+                        Some(snapshot.path()),
+                    )?
+                } else {
+                    self.digest(snapshot.path(), None)?
+                };
+                if digest != self.inputs {
+                    return Err(CHANGED.into());
+                }
+                step.replay(&self.root, snapshot.path(), &env)
+            },
+        )))
     }
 }
