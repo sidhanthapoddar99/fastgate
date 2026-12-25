@@ -34,14 +34,14 @@ fn files(uses: &str) -> Vec<(&'static str, String)> {
         ),
         (
             "web/a.test.ts",
-            "import '../lib/a';\nimport '../free/c';\n".into(),
+            "import '../lib/a';\nimport '../free/c';\nimport '../data/a.json';\n".into(),
         ),
         ("lib/a.py", String::new()),
         ("lib/b.py", String::new()),
         ("lib/a.ts", String::new()),
         ("free/c.py", String::new()),
         ("free/c.ts", String::new()),
-        ("data/a.csv", "1\n".into()),
+        ("data/a.json", "1\n".into()),
     ]
 }
 

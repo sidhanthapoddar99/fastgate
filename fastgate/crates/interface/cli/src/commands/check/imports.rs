@@ -101,7 +101,7 @@ fn of(
     };
     let mut told = Vec::new();
     for (boundary, names) in groups {
-        let counted = counted(loaded, names, bytes.keys());
+        let counted = counted(loaded, names, tracked);
         let skips = |path: &str| loaded.project.fastignore.skips(Path::new(path), false);
         let mut left = reach.outward(&tests[boundary], |path| counted.contains(path));
         left.retain(|step| !skips(&step.to));
@@ -124,15 +124,11 @@ fn tests(
     own.cloned().collect()
 }
 
-/// Those of `files` whose edit leads to one of the groups `names`.
-fn counted<'a>(
-    loaded: &Loaded,
-    names: &[&str],
-    files: impl Iterator<Item = &'a &'a str>,
-) -> BTreeSet<String> {
+/// Those of `files` whose edit leads to one of the groups `names`. Code imports data and styles too,
+/// so all files are asked for, not only code.
+fn counted(loaded: &Loaded, names: &[&str], files: &[String]) -> BTreeSet<String> {
     let names = names.iter().flat_map(|name| loaded.config.run_as(name));
-    let files = files.map(|path| (*path).to_owned()).collect();
-    led_to(&loaded.compiled, names, files).unwrap_or_default()
+    led_to(&loaded.compiled, names, files.to_vec()).unwrap_or_default()
 }
 
 /// One warning for each boundary that `left` leads to, and one for all files without a boundary.
