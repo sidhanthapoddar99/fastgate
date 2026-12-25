@@ -119,6 +119,7 @@ impl Worker<'_> {
             self.uncertain.clone(),
             true,
             (self.name, line.run.source.to_string()),
+            Some(self.grant),
         )?);
         Ok(())
     }

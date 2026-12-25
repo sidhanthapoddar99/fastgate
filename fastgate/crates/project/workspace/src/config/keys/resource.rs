@@ -246,11 +246,20 @@ impl crate::config::Loaded {
     }
 
     /// What the service `name` is charged: the machine's `container-memory`, or fastgate's own
-    /// number without one.
+    /// number without one, raised when an earlier start of this service was killed for memory.
     pub fn resource_memory(&self, name: &str) -> u64 {
         let spec = &self.project.resource[name].value;
         let set = self.set_container_memory();
-        spec.service_memory(set).or(set).unwrap_or(1 << 30)
+        let base = spec.service_memory(set).or(set).unwrap_or(1 << 30);
+        if spec.service.is_some() && spec.prepare.is_empty() {
+            return base;
+        }
+        let remembered = self
+            .service_memory
+            .get(self.shown(name))
+            .copied()
+            .unwrap_or(0);
+        base.max(remembered)
     }
 
     pub fn container_memory(&self) -> u64 {

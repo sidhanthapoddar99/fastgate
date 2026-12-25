@@ -270,7 +270,7 @@ pub fn recover_resource(
     {
         capture.cap_recovery(stop.recovery_memory(entry.kept.is_some()))?;
     }
-    close(home, entry, journal, capture, Some(automatic), |key| {
+    close(home, entry, journal, None, capture, Some(automatic), |key| {
         Ok(check(key))
     })
     .map(drop)
@@ -291,7 +291,7 @@ pub fn end_inside(
     journal: &dyn Journal,
     (capture, check): (&Session, &WorkCheck),
 ) -> Result<(), ResourceFault> {
-    let ended = close(home, entry, journal, capture, Some(false), |_| {
+    let ended = close(home, entry, journal, None, capture, Some(false), |_| {
         Ok(check.clone())
     });
     ended.map(drop)
@@ -303,7 +303,7 @@ pub(super) fn retire(
     entry: &Entry,
     capture: &Session,
 ) -> Result<Option<ResourceFault>, ResourceFault> {
-    close(grant.home(), entry, grant, capture, None, |_| {
+    close(grant.home(), entry, grant, Some(grant), capture, None, |_| {
         grant.stop_check()
     })
 }
@@ -312,6 +312,7 @@ pub(super) fn close(
     home: &Path,
     entry: &Entry,
     journal: &dyn Journal,
+    grant: Option<&dyn ResourceGrant>,
     capture: &Session,
     recovery: Option<bool>,
     check: impl FnOnce(String) -> Result<WorkCheck, String>,
@@ -363,6 +364,7 @@ pub(super) fn close(
             &parent,
             (&entry.name, digest),
             generation.as_ref(),
+            grant,
             capture,
             &*check(current.clone())?,
         );

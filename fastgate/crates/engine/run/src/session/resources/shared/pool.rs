@@ -71,7 +71,7 @@ impl SharedRequest {
             let live = result.as_ref().map_err(Clone::clone)?;
             if live.lost() {
                 return Err(live
-                    .lost_fault()
+                    .lost_fault(grant)
                     .within(|why| format!("shared resource {}: {why}", slot.name)));
             }
             tickets.insert(slot.name.clone(), live.ticket());

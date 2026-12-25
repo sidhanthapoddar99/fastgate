@@ -273,7 +273,10 @@ fn a_server_without_memory_is_named_and_leaves_no_pass() {
     fs::write(shop.log("hungry"), "").unwrap();
     let (doc, green) = shop.run(&[]);
     assert!(!green, "{doc:#}");
-    assert!(doc.to_string().contains("killed for memory"), "{doc:#}");
+    let told = doc.to_string();
+    assert!(told.contains("killed for memory"), "{doc:#}");
+    assert!(told.contains("The next start gets 1.0 GiB"), "{doc:#}");
+    let first = shop.servers();
     fs::remove_file(shop.log("hungry")).unwrap();
     // A program inside the container outlives the test that started it, and would eat the next run's
     // memory too.
@@ -284,5 +287,10 @@ fn a_server_without_memory_is_named_and_leaves_no_pass() {
     let before = shop.seen();
     shop.green(&[]);
     assert_eq!(shop.seen(), before + 2);
+    let after = shop.servers();
+    let next: Vec<_> = after.difference(&first).collect();
+    assert_eq!(next.len(), 1, "started a bigger server: {after:?}");
+    let limit = docker(&["inspect", "--format", "{{.HostConfig.Memory}}", next[0]]);
+    assert_eq!(limit, (1 << 30).to_string());
     shop.no_copy_is_left();
 }
