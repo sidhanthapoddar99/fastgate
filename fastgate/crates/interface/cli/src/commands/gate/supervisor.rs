@@ -497,7 +497,7 @@ impl Coordinator<'_, '_> {
                 held: None,
                 waited: in_vain.take(),
                 why: stopped.said().cause,
-                stopped: Some(stopped),
+                stopped: Some(*stopped),
                 service_retries,
             },
             worker::Retry::ServiceReservation => Earlier {

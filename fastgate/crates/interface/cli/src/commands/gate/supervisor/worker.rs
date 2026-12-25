@@ -17,7 +17,7 @@ use std::time::Duration;
 
 /// Why a gate worker asks the supervisor for another round.
 pub(super) enum Retry {
-    Memory(Before),
+    Memory(Box<Before>),
     ServiceReservation,
 }
 
@@ -105,7 +105,7 @@ impl Coordinator<'_, '_> {
             && !interrupt.requested()
         {
             report.add([stopped.said()]);
-            return Ok(Some(Retry::Memory(stopped)));
+            return Ok(Some(Retry::Memory(Box::new(stopped))));
         }
         let twice = learns.before.is_some();
         if let Some(sample) = green.filter(|_| settled.is_ok() && cleanup.is_ok()) {
