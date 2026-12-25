@@ -487,6 +487,7 @@ impl Repo {
         let args = [
             "ls-files",
             "-z",
+            "-t",
             "--cached",
             "--others",
             "--exclude-standard",
@@ -494,8 +495,13 @@ impl Repo {
         let all = nul_paths(&self.git(&args, &[])?.stdout)?;
         let mut paths: Vec<String> = all
             .iter()
-            .filter(|path| !own_output::is_at(&self.top, path))
-            .filter_map(|p| self.relative(p).map(String::from))
+            .filter_map(|entry| {
+                let (tag, path) = entry.split_once(' ')?;
+                let untracked = tag == "?";
+                (!untracked || !own_output::is_at(&self.top, path))
+                    .then(|| self.relative(path).map(String::from))
+                    .flatten()
+            })
             .collect();
         paths.sort();
         paths.dedup();

@@ -95,6 +95,19 @@ impl LsFiles {
         }
         Some(names)
     }
+
+    /// As [`Self::names`], leaving out any untracked file that is the run's own output. Tracked
+    /// files are never left out as the run's own output, so only untracked paths are inspected.
+    fn candidates(&self, top: &Path) -> Option<Vec<String>> {
+        let mut names = self.tracked_names()?;
+        for path in records(&self.untracked) {
+            let path = text(path)?;
+            if !own_output::is_at(top, &path) {
+                names.push(path);
+            }
+        }
+        Some(names)
+    }
 }
 
 /// The records of one part, without their NULs.
@@ -148,22 +161,15 @@ impl Repo {
     /// reader whose answer a later listing checks may take this. Without a kept listing, Git lists
     /// them now, and the readers after this one take that listing.
     pub fn first_candidates(&self) -> fastgate_diag::Result<Vec<String>> {
-        match self.listing()?.names() {
-            Some(names) => {
-                let own = |path: &&String| !own_output::is_at(&self.top, path);
-                Ok(self.below_root(names.iter().filter(own)))
-            }
+        match self.listing()?.candidates(&self.top) {
+            Some(names) => Ok(self.below_root(names)),
             None => self.file_candidates(),
         }
     }
 
     /// As [`Self::first_candidates`], for the whole checkout, with paths relative to `self.top`.
     pub fn first_checkout_candidates(&self) -> fastgate_diag::Result<Option<Vec<String>>> {
-        let Some(names) = self.listing()?.names() else {
-            return Ok(None);
-        };
-        let own = |path: &String| !own_output::is_at(&self.top, path);
-        Ok(Some(names.into_iter().filter(own).collect()))
+        Ok(self.listing()?.candidates(&self.top))
     }
 
     /// The files under the project root that Git tracks, relative to it and sorted, from the same
