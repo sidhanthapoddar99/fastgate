@@ -19,6 +19,15 @@ fn failed(report: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The first error of a report that judged nothing.
+fn said(report: &Value) -> String {
+    let rows = report["diagnostics"].as_array().into_iter().flatten();
+    let mut errors = rows.filter(|row| row["severity"] == "error");
+    errors.next().map_or_else(String::new, |row| {
+        format!("{}: {} {}", row["code"], row["cause"], row["notes"])
+    })
+}
+
 /// Makes each edit alone and says which of them the gate or a run answered with something else than
 /// the red checks.
 pub(super) fn each_edit_is_seen(project: &Project, edits: &[Edit<'_>]) {
@@ -33,9 +42,9 @@ pub(super) fn each_edit_is_seen(project: &Project, edits: &[Edit<'_>]) {
         for command in ["gate", "run"] {
             let (report, exit) = project.ask(&[command]);
             if (failed(&report), exit) != (red.iter().map(|at| (*at).to_owned()).collect(), 1) {
-                let got = failed(&report);
+                let (got, why) = (failed(&report), said(&report));
                 wrong.push(format!(
-                    "{what}: `{command}` has the exit {exit}, red {got:?}"
+                    "{what}: `{command}` has the exit {exit}, red {got:?} {why}"
                 ));
             }
         }

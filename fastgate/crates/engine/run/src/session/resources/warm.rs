@@ -14,7 +14,11 @@ use fastgate_workspace::config::{
         service::ServiceDef,
     },
 };
-use std::{collections::BTreeMap, sync::atomic::AtomicBool, time::Instant};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, atomic::AtomicBool},
+    time::Instant,
+};
 
 pub(super) struct Locked<'a> {
     pub(super) guard: Box<dyn GenerationGuard + 'a>,
@@ -151,6 +155,10 @@ fn data(grant: &dyn ResourceGrant, entry: &Entry) -> Result<Claimed, String> {
     let root = Claimed::reopen_claim(&cleanup::path(grant.home(), entry), stop.folder)?;
     Claimed::reopen_claim(&root.path().join("data"), stop.data)
 }
+
+const BESIDE: &str = "a run still uses an older version of it, which has the same port, name or \
+folder. Run again when that run has ended, or give the service a `request`, so each version gets \
+its own";
 
 type Ready = (Entry, Option<String>, Option<String>);
 
@@ -293,12 +301,32 @@ impl Setup<'_> {
             workers.generations.clear();
             workers.published.take();
         }
+        if self.make_room(&workers.capture)? {
+            return Err(BESIDE.into());
+        }
         let built = self.build(workers);
         if built.is_err() && self.crowded.take() {
             workers.published.take();
             return self.build(workers).map(Some);
         }
         built.map(Some)
+    }
+
+    /// Ends the older versions of a service that chooses its port, name or folder itself, because
+    /// the new one gets the same. Says whether a run still uses one of them.
+    fn make_room(&self, capture: &Arc<Session>) -> Result<bool, ResourceFault> {
+        let own_place = |service: &ServiceDef| service.request.is_empty();
+        if !self.spec.service.as_ref().is_some_and(own_place) {
+            return Ok(false);
+        }
+        self.grant.end_older(self.name, capture, &|| {
+            self.interrupted() || Instant::now() >= self.until
+        })
+    }
+
+    fn interrupted(&self) -> bool {
+        let told = |flag: &AtomicBool| flag.load(std::sync::atomic::Ordering::Acquire);
+        self.grant.cancelled() || self.cancelled.is_some_and(told)
     }
 
     /// Whether the running service still answers. A run asks a service once.
@@ -462,13 +490,7 @@ impl Setup<'_> {
         entry: &Entry,
         workers: &Workers,
     ) -> Result<Option<ResourceFault>, ResourceFault> {
-        let cancelled = || {
-            self.grant.cancelled()
-                || self
-                    .cancelled
-                    .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-        };
-        if cancelled() || Instant::now() >= self.until {
+        if self.interrupted() || Instant::now() >= self.until {
             return Err("prepared service release deferred until recovery".into());
         }
         cleanup::close(

@@ -190,14 +190,18 @@ fn named(words: &BTreeSet<String>, path: &Path) -> bool {
 pub(super) fn of_resource(loaded: &Loaded, name: &str) -> Vec<Command> {
     let spec = &loaded.project.resource[name].value;
     if let Some(service) = &spec.service {
-        let commands = of_service(&loaded.root, spec, service).into_iter();
-        return commands.map(|words| (loaded.root.clone(), words)).collect();
+        return placed(&loaded.root, of_service(&loaded.root, spec, service));
     }
     let vars = spec.bindings();
     let words = spec
         .commands()
         .map(|command| evidence_words(command, &vars));
     words.map(|words| (loaded.root.clone(), words)).collect()
+}
+
+fn placed(root: &Path, lines: Vec<Vec<String>>) -> Vec<Command> {
+    let lines = lines.into_iter();
+    lines.map(|words| (root.to_owned(), words)).collect()
 }
 
 /// Each line of a service, also the one that ends it. A script that another word names, such as one
@@ -296,6 +300,17 @@ pub(crate) fn service_files(loaded: &Loaded, name: &str) -> Result<Vec<PathBuf>,
     };
     let own = |path: PathBuf| Some(path.strip_prefix(&loaded.root).ok()?.to_owned());
     Ok(paths.into_iter().filter_map(own).collect())
+}
+
+/// The scripts behind the commands of `spec`, a part of a service, from the project's main folder.
+pub(super) fn scripts(loaded: &Loaded, spec: &ResourceDef) -> Result<Vec<PathBuf>, String> {
+    let root = &loaded.root;
+    let service = spec.service.as_ref().ok_or("no service")?;
+    let look = Look::new(loaded, Box::new(super::looked::files(loaded)?));
+    let lines = placed(root, of_service(root, spec, service));
+    let scripts = Behind::look(&look, lines, &environment(), true).scripts;
+    let own = |path: PathBuf| Some(path.strip_prefix(root).ok()?.to_owned());
+    Ok(scripts.into_iter().filter_map(own).collect())
 }
 
 /// A warning for each recipe and each service without `reads` whose scripts hide what they start.

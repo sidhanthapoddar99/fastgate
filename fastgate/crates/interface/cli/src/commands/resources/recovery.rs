@@ -8,6 +8,7 @@ use crate::frame::spec::{Failure, Outcome};
 use crate::frame::usage_error::quote;
 pub(in crate::commands) use admission::for_admission;
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
+use fastgate_exec::process::capture::Session;
 use fastgate_queue::{Lease, Store};
 use fastgate_resources::{Entry, Journal};
 use fastgate_run::session::ResourceFault;
@@ -17,6 +18,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 struct Retired<'a> {
     store: &'a Store,
@@ -96,9 +98,14 @@ impl Elsewhere {
     }
 }
 
+/// What a run pays with for a service that it ends itself.
+type Inside = (Arc<Session>, fastgate_run::machine::WorkCheck);
+
 #[derive(Default)]
 pub(super) struct Report {
     automatic: bool,
+    /// The run in which the services end. Without one each gets a grant of its own for it.
+    inside: Option<Inside>,
     awaiting: Option<String>,
     pressure: bool,
     returned: bool,
@@ -355,6 +362,14 @@ impl Report {
         entry: &Entry,
         retired: &Retired<'_>,
     ) -> Result<(), ResourceFault> {
+        if let Some((capture, check)) = self.inside.as_ref().filter(|_| entry.kept.is_some()) {
+            return fastgate_run::session::end_inside(
+                root.as_ref(),
+                entry,
+                retired,
+                (capture, check),
+            );
+        }
         helper::with_grant(root, entry, retired, self.automatic, |capture, funding| {
             fastgate_run::session::recover_resource(
                 std::path::Path::new(root),
@@ -425,6 +440,46 @@ impl Report {
             .field("elsewhere", &self.elsewhere)
             .diagnostics(self.errors)
     }
+}
+
+/// A registration and the receipts that it holds.
+pub(super) type Record = (Registration, BTreeSet<String>);
+pub(super) type Records = Vec<Record>;
+
+/// Ends the services in `records` from `inside` a run, else as `fastgate resources gc` does. Says whether a run still uses
+/// one, which then stays.
+pub(super) fn end_versions(
+    store: &Store,
+    root: &str,
+    records: Records,
+    inside: Inside,
+    stopped: &dyn Fn() -> bool,
+) -> Result<bool, ResourceFault> {
+    let kept = |(who, keys): &Record| {
+        let mut entries = keys
+            .iter()
+            .filter_map(|key| Entry::decode(key, root, who.run.as_str(), who.seq).ok()?);
+        entries.any(|entry| entry.kept.is_some())
+    };
+    let services = records.iter().filter(|record| kept(record));
+    let services: Vec<_> = services.map(|(who, _)| who.run.to_string()).collect();
+    let mut report = Report {
+        inside: Some(inside),
+        ..Default::default()
+    };
+    let check = || match stopped() {
+        true => Err(fault("the end of an older service was interrupted").boxed()),
+        false => Ok(()),
+    };
+    let done = report.process(store, root, records, true, &check);
+    done.map_err(|why| why.cause)?;
+    let ended = |id: &String| {
+        let mut rows = report.rows.iter();
+        rows.any(|row| row.run == *id && row.state == "retired")
+    };
+    let used = !services.iter().all(ended);
+    matching_stops(report.errors)?;
+    Ok(used)
 }
 
 /// A generation can start draining after the admission sweep, and its
