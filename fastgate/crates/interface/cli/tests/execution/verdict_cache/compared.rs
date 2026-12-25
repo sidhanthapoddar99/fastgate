@@ -63,7 +63,12 @@ fn a_run_counts_what_the_graph_would_have_done_and_why_tells_it_of_one_check() {
         stdout(&out.expect("the binary runs"))
     };
     let why = output(&["why", both[0]]);
-    let line = "run graph: it would have reused the result of run ";
+    let decided = target(&again, both[0])["cache"]["graph"]["decided"] == json!(true);
+    let line = if decided {
+        "run graph: reused the result of run "
+    } else {
+        "run graph: it would have reused the result of run "
+    };
     assert!(why.contains(line), "{why}");
     let normal = output(&["run", both[0], both[1]]);
     assert!(!normal.contains("graph"), "{normal}");

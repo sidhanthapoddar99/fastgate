@@ -270,3 +270,41 @@ fn a_narrowed_whole_build_green_does_not_answer_once_the_build_folder_is_empty()
     assert_eq!(exit, 1, "must not reuse whole green: {red}");
     assert_eq!(target(&red, "all.unit")["rust_build"], "alone", "{red}");
 }
+
+/// `fastgate why` says what the graph decided, not what it "would have" done.
+#[test]
+fn why_speaks_of_what_the_graph_decided() {
+    let project = decided(Project::custom(CUSTOM));
+    let why = || {
+        let out = project
+            .sample
+            .kept_command()
+            .args(["why", CHECK])
+            .output()
+            .expect("why runs");
+        crate::common::stdout(&out)
+    };
+    project.fresh("the first run");
+    let first = why();
+    assert!(first.contains("run graph: ran it, because "), "{first}");
+    assert!(!first.contains("would have"), "{first}");
+
+    project.reused("second run");
+    let reused = why();
+    assert!(
+        reused.contains("run graph: reused the result of run ")
+            && reused.contains("(the passes agreed)"),
+        "{reused}"
+    );
+    assert!(!reused.contains("would have"), "{reused}");
+
+    delete_passes(&home(&project).join("cache"));
+    project.reused("graph alone");
+    let alone = why();
+    assert!(
+        alone.contains("run graph: reused the result of run ")
+            && alone.contains("(the passes saw: "),
+        "{alone}"
+    );
+    assert!(!alone.contains("would have"), "{alone}");
+}
