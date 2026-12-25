@@ -5,7 +5,7 @@ use super::refused;
 use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE};
 use crate::config::migrate::project::remove as delete;
 use crate::git::{Ran, run_git};
-use fastgate_base::config_files::{OLD_MAIN, PROJECT};
+use fastgate_base::config_files::{OLD_ASIDE, OLD_MAIN, PROJECT};
 use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
 
@@ -125,7 +125,7 @@ pub(super) fn remove(root: &Path, form: &NewForm) -> Result<Vec<PathBuf>, Vec<Di
 
 /// The old settings of the computer get a name that no fastgate reads.
 pub(super) fn set_aside(home: &Path) -> Result<(), Vec<Diagnostic>> {
-    let (old, aside) = (home.join(OLD_MAIN), home.join("fastgate.toml.old"));
+    let (old, aside) = (home.join(OLD_MAIN), home.join(OLD_ASIDE));
     std::fs::rename(&old, aside).map_err(|e| {
         vec![Diagnostic::io(
             &codes::config::UNREADABLE,

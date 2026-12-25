@@ -568,8 +568,8 @@ pub const OLD_LAYOUT: Code = Code {
 takes its place. From 0.9.0, fastgate reads only the YAML files in `.fastgate/`, so nothing runs \
 before the config is moved. Run `fastgate config migrate`: it shows the new files and writes \
 nothing. Then run it with `--write`. The old files stay until `--remove-old`. As a warning, this \
-code names a `fastgate.toml` in `~/.fastgate`, whose settings hold no more; `fastgate config \
-migrate --global` moves them. fastgate 0.8.1 is the last version that reads the old form. A config \
+code names a `fastgate.toml` in `~/.fastgate` that stands beside the new `fastgate.yaml`, so \
+nothing reads it. fastgate 0.8.1 is the last version that reads the old form. A config \
 from before 0.4.2 needs its `fastgate config migrate` first, then the one of this version.",
     next: Some("fastgate config migrate"),
 };
@@ -602,7 +602,7 @@ pub const NOT_MIGRATED: Code = Code {
     id: "FG2067",
     exit: ExitClass::Usage,
     title: "fastgate config migrate changed nothing",
-    explain: "The new config files are not written, or the old ones are not deleted, for the reason that the message names. A file that a person made is never written over. An old file goes only when Git holds it as it is, so commit it first. The old files also stay while the new ones do not load.",
+    explain: "The new config files are not written, or the old ones are not deleted, for the reason that the message names. A file that a person made is never written over. An old file goes only when Git holds it as it is, so commit it first. The old files also stay while the new ones do not load. When the project has moved already and you changed the new files, go on with `fastgate config migrate --remove-old`.",
     next: Some("fastgate config migrate"),
 };
 

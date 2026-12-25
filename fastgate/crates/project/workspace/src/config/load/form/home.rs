@@ -6,7 +6,7 @@ use super::super::layers::{Found, MachineRole, global_layer};
 use super::super::{Layer, LayerKind, lenient};
 use crate::config::de::{Sink, check_fields};
 use crate::config::form::files::Shelf;
-use crate::config::form::home::wants_migration;
+use crate::config::form::home::{old_sets, wants_migration};
 use crate::config::form::keys::home::{Home, HomeRust};
 use crate::config::form::keys::words::Language;
 use crate::config::form::typed;
@@ -83,7 +83,7 @@ pub(in crate::config::load) fn read(
         home.layers = old_file(&old, role, found);
         return home;
     };
-    if old.is_file() {
+    if old_sets(&old) {
         found.warnings.push(leftover(&old));
     }
     let Some(mut tree) = file_tree(&file, found) else {
@@ -123,7 +123,7 @@ fn old_file(file: &Path, role: MachineRole, found: &mut Found) -> Vec<Layer> {
     if super::reads_old() {
         return global_layer(file, role, found).into_iter().collect();
     }
-    if file.is_file() {
+    if old_sets(file) {
         let mut fault = wants_migration(file);
         fault.severity = Severity::Error;
         found.faults.push(fault);
@@ -137,6 +137,7 @@ fn leftover(file: &Path) -> Diagnostic {
         file.display()
     );
     Diagnostic::warning(&codes::config::OLD_LAYOUT, why)
+        .next("fastgate help home-folder")
         .at(fastgate_diag::Location::file(file.to_owned()))
 }
 

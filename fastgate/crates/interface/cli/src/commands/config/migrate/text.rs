@@ -46,6 +46,14 @@ fn last(moved: &Moved, step: Step, global: bool) -> String {
     let flags = if global { " --global" } else { "" };
     let loads = moved.faults.is_empty();
     match (step, loads) {
+        (Step::Show, true) if count == 0 => format!(
+            "Nothing is written, and no old setting needs a new file. `fastgate config \
+             migrate{flags} --write` only gives the old one another name.\n"
+        ),
+        (_, true) if count == 0 => {
+            "No old setting needs a new file. The old one is called fastgate.toml.old now.\n"
+                .to_owned()
+        }
         (Step::Show, true) => format!(
             "Nothing is written. `fastgate config migrate{flags} --write` writes these {count} \
              file(s).\n"
@@ -175,7 +183,7 @@ fn notes(moved: &Moved, text: &mut String) {
             let old = match note.old.as_str() {
                 "" => String::new(),
                 _ if places.len() > 1 && kind != NoteKind::Comment => "\n    ".to_owned(),
-                old => format!("{old}\n    "),
+                old => format!("{}\n    ", old.replace('\n', "\n    ")),
             };
             let _ = writeln!(text, "  {}{old}{}", places.join(", "), note.text);
         }

@@ -3,14 +3,15 @@
 
 use super::draft::Draft;
 use super::note::NoteKind;
-use super::plan::Plan;
-use crate::config::form::yaml::Map;
-use std::collections::BTreeSet;
+use super::plan::cover::Globs;
+use crate::boundary::{Tracking, default_ignored_as, is_for_editors};
+use crate::config::form::yaml::{Map, Yaml};
 
 /// How many files a note names.
 const NAMED: usize = 8;
 
-pub(super) fn write(draft: &mut Draft<'_>, plan: &Plan<'_>, project: &mut Map) {
+/// `pages` are the new boundaries, whose `paths` can hold more than the old ones did.
+pub(super) fn write(draft: &mut Draft<'_>, pages: &[Map], project: &mut Map) {
     let old = draft.old;
     let owners = || {
         old.project
@@ -22,13 +23,16 @@ pub(super) fn write(draft: &mut Draft<'_>, plan: &Plan<'_>, project: &mut Map) {
         return;
     }
     project.put("strict", vec!["unowned-code".to_owned()]);
-    let missing = missing(draft, plan);
+    let missing = missing(draft, pages);
     let files = match missing.len() {
         0 => String::new(),
         count => {
-            let more = if count > NAMED { ", ..." } else { "" };
+            let more = match count.saturating_sub(NAMED) {
+                0 => String::new(),
+                more => format!(", and {more} more"),
+            };
             let named = missing[..count.min(NAMED)].join("`, `");
-            format!(". {count} files have no boundary yet: `{named}`{more}")
+            format!(". No boundary has these yet: `{named}`{more}")
         }
     };
     for rule in owners() {
@@ -43,7 +47,7 @@ pub(super) fn write(draft: &mut Draft<'_>, plan: &Plan<'_>, project: &mut Map) {
 }
 
 /// The files of the project that no boundary has and that `.fastignore` does not name.
-fn missing(draft: &Draft<'_>, plan: &Plan<'_>) -> Vec<String> {
+fn missing(draft: &Draft<'_>, pages: &[Map]) -> Vec<String> {
     let text = draft.plain.get(super::paths::IGNORE).cloned();
     let text = text.or_else(|| {
         draft
@@ -62,21 +66,27 @@ fn missing(draft: &Draft<'_>, plan: &Plan<'_>) -> Vec<String> {
     };
     let counts = |path: &&String| {
         let by_line = ignored.matched_path_or_any_parents(path.as_str(), false);
-        by_line.is_whitelist() || !(by_line.is_ignore() || crate::boundary::is_doc(path))
+        !by_line.is_ignore()
+            && !default_ignored_as(path, Tracking::Tracked)
+            && !is_for_editors(path)
     };
     let new = |path: &&String| !path.starts_with(".fastgate/") && path.as_str() != "fastgate.toml";
     let paths = &draft.old.paths;
-    let owned = plan
-        .boundaries
-        .iter()
-        .flat_map(|boundary| boundary.files.among(paths));
-    let owned: BTreeSet<&usize> = owned.collect();
-    let files = paths
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| !owned.contains(at));
-    let files = files.map(|(_, path)| path).filter(new).filter(counts);
+    let owners: Vec<Globs> = pages.iter().map(files_of).collect();
+    let alone = |path: &&String| !owners.iter().any(|owner| owner.holds(path));
+    let files = paths.iter().filter(new).filter(counts).filter(alone);
     let mut files: Vec<String> = files.cloned().collect();
     files.sort();
     files
+}
+
+/// The files of a new boundary.
+fn files_of(page: &Map) -> Globs {
+    let Some(Yaml::List(paths)) = page.get("paths") else {
+        return Globs::default();
+    };
+    Globs::new(paths.iter().filter_map(|path| match &path.value {
+        Yaml::Text(path) => Some(path.as_str()),
+        _ => None,
+    }))
 }

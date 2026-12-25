@@ -140,7 +140,7 @@ fn convert(draft: &mut Draft<'_>, version: &str) {
     project::languages(draft, &mut languages);
     let mut project = project::write(draft, checks, version);
     paths::ignore(draft);
-    strict::write(draft, &plan, &mut project);
+    strict::write(draft, &pages, &mut project);
     draft.page(".fastgate/fastgate.yaml", header, project);
     for (path, map) in languages.pages() {
         draft.page(path, Vec::new(), map);

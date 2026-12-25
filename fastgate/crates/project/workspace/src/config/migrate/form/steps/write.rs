@@ -6,7 +6,7 @@ use super::old_files::committed;
 use super::{NewFile, State, refused};
 use crate::config::migrate::project::{existing, folder_for};
 use crate::config::migrate::{atomic_write, not_durable};
-use fastgate_base::config_files::PROJECT;
+use fastgate_base::config_files::{MAIN, PROJECT};
 use fastgate_base::fs::atomic::Written;
 use fastgate_diag::Diagnostic;
 use std::path::Path;
@@ -29,11 +29,17 @@ pub(super) fn states(root: &Path, form: &NewForm) -> Result<Vec<NewFile>, Vec<Di
             }
             Some(_) => {
                 let why = format!(
-                    "nothing was written: {} is there already and holds something else. Move it \
+                    "nothing was written: {} is there already and holds something else. {}move it \
                      away, or delete it when an earlier `fastgate config migrate --write` made it",
-                    path.display()
+                    path.display(),
+                    go_on(root)
                 );
-                faults.push(refused(path, why));
+                let fault = refused(path, why);
+                // This command would only say the same again.
+                faults.push(match root.join(PROJECT).is_file() {
+                    true => fault.next("fastgate check"),
+                    false => fault,
+                });
                 State::There
             }
         };
@@ -54,6 +60,18 @@ pub(super) fn states(root: &Path, form: &NewForm) -> Result<Vec<NewFile>, Vec<Di
     match faults.is_empty() {
         true => Ok(files),
         false => Err(faults),
+    }
+}
+
+/// What a person does who has moved already and changed the new files since.
+fn go_on(root: &Path) -> &'static str {
+    if root.join(PROJECT).is_file() {
+        "If your new files are right, `fastgate config migrate --remove-old` deletes the old ones. \
+         If not, "
+    } else if root.join(MAIN).is_file() {
+        "If it is right, delete the old file. If not, "
+    } else {
+        "To go on, "
     }
 }
 
