@@ -261,3 +261,27 @@ fn service_names(state: &Path) -> Vec<String> {
         .map(|line| line.split(' ').next().unwrap().to_owned())
         .collect()
 }
+
+/// A group asking a `background: true` service for fresh copies is refused when config is read.
+#[test]
+fn a_group_asking_for_refresh_on_a_background_service_is_refused_at_check() {
+    let p = common::Sample::with_config(&[
+        (
+            "resources/web.yaml",
+            "services:\n  server:\n    run:\n      - { run: ['true'], background: true }\n    ready: ['true']\n    refresh:\n      run: ['true']\n",
+        ),
+        (
+            "boundaries/api.yaml",
+            "paths: ['**']\ncustom:\n  a: { type: test, run: ['true'], reads: [], resources: [web.server: { refresh: true }] }\n",
+        ),
+    ]);
+    for args in [&["check", "--json"][..], &["run", "--json", "api.a"][..]] {
+        let out = p.kept_command().args(args).output().expect("run fastgate");
+        let (doc, exit) = common::document(&out);
+        assert_eq!(exit, 2, "{args:?}: {doc:#}");
+        let text = doc.to_string();
+        assert!(text.contains("FG2013"), "{args:?}: {doc:#}");
+        assert!(text.contains("background: true"), "{args:?}: {doc:#}");
+        assert!(text.contains("`run` and `cleanup`"), "{args:?}: {doc:#}");
+    }
+}

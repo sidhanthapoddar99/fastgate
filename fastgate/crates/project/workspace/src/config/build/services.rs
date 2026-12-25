@@ -173,7 +173,15 @@ pub(super) fn group(
             }
         }
         // Without this the group would get what another one left there.
-        if service.refresh != Refresh::Run && def.start.value.is_empty() {
+        if service.refresh != Refresh::Run && def.prepare.iter().any(background) {
+            let why = format!(
+                "`{0}` has `background: true`, so it belongs to the whole run and gives no fresh \
+                 copies. Take `refresh` off this group, or start `{0}` with `run` and `cleanup` \
+                 instead of `background: true`",
+                service.name
+            );
+            faults.push(asked.diagnostic(&code::BAD_VALUE, why));
+        } else if service.refresh != Refresh::Run && def.start.value.is_empty() {
             let why = format!(
                 "`{}` has no `refresh`, so nothing makes its data fresh for these tests",
                 service.name
@@ -270,3 +278,6 @@ pub(super) fn surprises(
     }
     told
 }
+
+#[cfg(test)]
+mod tests;

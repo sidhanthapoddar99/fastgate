@@ -27,6 +27,7 @@ Fixed
 - `fastgate lint` and `fastgate typecheck` now run `custom` commands of that kind (`type: lint`, `format`, `typecheck`) alongside built-in checks instead of stopping with FG9014.
 - `fastgate check` now hints when a `custom` check omits `reads` (so it never reuses a pass, unless `reuse: false` is set) and when top-level `recipes` on a boundary do not reach a `custom` check.
 - `fastgate plan --explain` now accepts multiple paths and reports the checks triggered by `.fastgate/` config files and scripts instead of marking them ignored.
+- A group asking a `background: true` service for `refresh` is now refused when the config is read (`FG2013`) with what to write instead, rather than failing at run time with exit 3.
 
 ## 0.9.1
 
