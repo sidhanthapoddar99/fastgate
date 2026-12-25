@@ -4,7 +4,7 @@
 use super::*;
 use crate::Store;
 use crate::commands::tests as commands;
-use crate::insights::{Most, TargetSettings, TimeLimit, most_wins, to_do};
+use crate::insights::{Configured, Most, TargetSettings, TimeLimit, most_wins, to_do};
 use crate::timings::fixtures::{case, run, target};
 use crate::timings::{Setup, SetupPart, TargetRow, TestTimes, record};
 use std::time::Duration;

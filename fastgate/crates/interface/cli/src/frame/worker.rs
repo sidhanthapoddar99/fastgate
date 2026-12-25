@@ -63,14 +63,12 @@ fn one() -> std::num::NonZeroU32 {
     std::num::NonZeroU32::MIN
 }
 
-/// What the queue charged for database workers. The report and reuse keys retain the full
+/// What the queue charged for services and copies. The report and reuse keys retain the full
 /// selection, while the shared service budget covers only targets that still need to run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct DatabaseWork {
     pub resources: u64,
-    /// Measured runner requirement and the amount kept for processes
-    /// after sizing every controller and worker, respectively.
-    pub runner: u64,
+    /// The amount kept for processes after sizing every controller and worker.
     pub protected: u64,
     /// Byte charge includes every use of an opt-in part, even when its
     /// count is the same under multiple parents.
@@ -82,12 +80,7 @@ pub(crate) struct DatabaseWork {
     /// covers them.
     #[serde(default = "one")]
     pub case_copies: std::num::NonZeroU32,
-    /// The most workers that the memory funds in a pool whose databases the run serves.
-    #[serde(default)]
-    pub served: u32,
-    pub filter: Option<fastgate_run::contract::Filter>,
     pub targets: Vec<String>,
-    pub checkers: bool,
 }
 
 impl DatabaseWork {

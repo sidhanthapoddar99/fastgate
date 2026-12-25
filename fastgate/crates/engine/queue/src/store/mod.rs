@@ -43,7 +43,6 @@ pub(crate) mod staged;
 
 pub(crate) use open::{open_lock, read_small};
 mod reclaim;
-mod retention;
 mod services;
 pub use services::{Circles, KeptService};
 

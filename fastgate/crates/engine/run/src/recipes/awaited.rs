@@ -78,8 +78,8 @@ impl Written {
 
 /// What the key of a target counts.
 struct Reader {
-    /// The [`base`] of each glob that names its files: its own `reads`, and what its services and its
-    /// database are made from.
+    /// The [`base`] of each glob that names its files: its own `reads`, and what its services are made
+    /// from.
     named: Vec<String>,
     /// The folder that holds what each of those globs names.
     folders: BTreeSet<String>,
@@ -91,10 +91,7 @@ impl Reader {
     fn of(loaded: &Loaded, moment: &Moment, target: &str) -> Self {
         let model = loaded.compiled.model();
         let own = model.targets.get(target);
-        let database = own.and_then(|own| model.databases.get(own.database.as_ref()?));
-        let served = database.map(|paths| paths.globs.iter().chain(&paths.files));
         let named = own.into_iter().flat_map(|own| own.inputs());
-        let named = named.chain(served.into_iter().flatten());
         let services = with_depended(loaded, &loaded.config.runs[target].resources);
         let services = services.iter().filter_map(|name| {
             let service = loaded.project.resource.get(name)?;

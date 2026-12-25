@@ -75,14 +75,11 @@ pub(crate) fn of_project<T>(
     let cmake = Cmake::new(&cmake_builds);
     let jest_cache = || folder(CacheShare::Jest);
     let web = Web::new(&jest_cache, fresh);
-    let databases = crate::commands::db::Databases::new(loaded, home, lease);
     let notes = || folder(CacheShare::Builds);
-    let rust = Rust::with_funding(funding)
-        .with_databases(&databases)
-        .with_notes(&notes);
+    let rust = Rust::with_funding(funding).with_notes(&notes);
     let pytest = || folder(CacheShare::Pytest);
-    let python = Python::new(&pytest).with_databases(&databases);
-    let mut languages = run(&go, &python, &web, &cmake, &rust).with_databases(&databases);
+    let python = Python::new(&pytest);
+    let mut languages = run(&go, &python, &web, &cmake, &rust);
     let grant = crate::commands::resources::Grant::new(loaded, home, project, lease)
         .with_shared(shared)
         .telling(teller);

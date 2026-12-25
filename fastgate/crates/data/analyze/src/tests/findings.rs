@@ -475,14 +475,6 @@ fn a_target_whose_waits_can_explain_its_time_did_not_get_slower() {
         slower(&was.iter().cloned().chain(since).collect::<Vec<_>>())
     };
     assert!(since(&|run| run).is_some());
-    let broker = |time: u64| {
-        since(&move |mut run| {
-            run.targets[0].waits.broker = Some(secs(time));
-            run
-        })
-    };
-    assert_eq!(broker(20), None);
-    assert!(broker(10).is_some(), "the wait explains half of it");
     assert_eq!(since(&older), None, "nobody recorded a wait");
 }
 

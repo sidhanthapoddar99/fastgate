@@ -75,10 +75,6 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 each_entry::<TargetDef>(node, name, &sink);
                 target_values(node, name, &mut faults);
             }
-            "database" => {
-                each_entry::<crate::config::keys::database::DatabaseDef>(node, name, &sink);
-                faults.extend(super::database::layer_faults(node, name));
-            }
             "step" => each_entry::<StepDef>(node, name, &sink),
             "recipe" => each_entry::<crate::config::keys::recipe::BlockDef>(node, name, &sink),
             _ => tool_section(name, node, &sink, &mut faults),
@@ -200,10 +196,6 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
                 "use a positive size such as 1GiB for container-memory",
             ));
         }
-    }
-    if let Some(node) = tree.at(&["db"]) {
-        check_fields::<crate::config::keys::database::DbSection>(node, "db", &sink);
-        faults.extend(super::database::db_section_faults(node));
     }
     let mut all = sink.into_diagnostics();
     all.append(&mut faults);

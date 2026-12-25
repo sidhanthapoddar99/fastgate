@@ -43,7 +43,6 @@ pub(crate) struct Bench<'a> {
     pub ctx: &'a RunCtx<'a>,
     suite: &'a Suite,
     pub python: Python,
-    workers: Option<&'a fastgate_run::database::Workers>,
     /// The reporter, the jobs and the results.
     files: TempDir,
     /// The tests' temporary folders, on a short path.
@@ -58,7 +57,6 @@ impl<'a> Bench<'a> {
         ctx: &'a RunCtx<'a>,
         suite: &'a Suite,
         python: Python,
-        workers: Option<&'a fastgate_run::database::Workers>,
     ) -> fastgate_diag::Result<Self> {
         let folders = || -> std::io::Result<_> {
             let files = ctx.scratch.producer()?;
@@ -78,7 +76,6 @@ impl<'a> Bench<'a> {
             ctx,
             suite,
             python,
-            workers,
             files,
             temp,
             started: Cell::new(0),
@@ -121,10 +118,6 @@ impl<'a> Bench<'a> {
         live: &mut dyn FnMut(CaseResult),
         watch: &mut dyn Watch,
     ) -> fastgate_diag::Result<Vec<Ran>> {
-        // Use the native process path even for one controller. It removes
-        // inherited database credentials, masks the private binding and
-        // verifies retirement before the session can close.
-        let beside = beside || self.workers.is_some();
         if beside {
             self.ctx.launcher.authorize_native_cases()?;
         }
@@ -181,12 +174,8 @@ impl<'a> Bench<'a> {
             word(self.temp.path().join(index.to_string()))
         ));
         argv.push("--continue-on-collection-errors".to_owned());
-        if let Some(count) = self
-            .workers
-            .map(|w| w.count)
-            .or_else(|| ctx.pool_copies.map(|n| n - 1))
-        {
-            argv.push(format!("--numprocesses={count}"));
+        if let Some(copies) = ctx.pool_copies {
+            argv.push(format!("--numprocesses={}", copies - 1));
         }
         argv.extend(self.suite.args.iter().chain(&self.suite.paths).cloned());
         let mut env = self.active();

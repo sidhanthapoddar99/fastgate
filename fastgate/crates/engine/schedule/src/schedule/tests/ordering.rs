@@ -47,7 +47,6 @@ fn a_run_passing_a_starved_run_takes_none_of_its_slots_or_locks() {
     let pg = |count| Slot {
         count,
         capacity: 10,
-        per_thread: false,
     };
     let mut big = ticket("big", "p", Class::Suite, (16, 16), 1, 0);
     big.ask.slots.insert("db:pg".into(), pg(2));
@@ -70,11 +69,7 @@ fn a_run_passing_a_starved_run_takes_none_of_its_slots_or_locks() {
 
 #[test]
 fn a_starved_run_waiting_for_a_slot_keeps_what_frees_up() {
-    let pg = |count| Slot {
-        count,
-        capacity: 3,
-        per_thread: false,
-    };
+    let pg = |count| Slot { count, capacity: 3 };
     let mut holder = suite("x", "q", 0);
     holder.ask.slots.insert("db:pg".into(), pg(2));
     let busy = [live(holder, 4)];
@@ -115,11 +110,7 @@ fn conflicting_lock_claims_go_in_the_order_they_arrived() {
 #[test]
 fn a_starved_run_that_freed_room_could_not_start_holds_back_no_one() {
     let m = machine();
-    let pg = |count| Slot {
-        count,
-        capacity: 2,
-        per_thread: false,
-    };
+    let pg = |count| Slot { count, capacity: 2 };
     let mut holder = suite("x", "q", 0);
     holder.ask.slots.insert("db:pg".into(), pg(2));
     let busy = [live(holder, 4), live(suite("y", "q", 0), 12)];
@@ -258,7 +249,6 @@ fn a_starved_outside_waiter_cannot_hold_a_slot_the_sole_run_needs() {
     let slot = Slot {
         count: 1,
         capacity: 1,
-        per_thread: false,
     };
     let mut outside = ticket("outside", "q", Class::Suite, (1, 1), 1, 0);
     outside.ask.slots.insert("db".into(), slot);
@@ -282,7 +272,6 @@ fn a_cgroup_limited_waiter_cannot_keep_the_sole_runs_nested_slot() {
     let slot = Slot {
         count: 1,
         capacity: 1,
-        per_thread: false,
     };
     let mut outside = ticket("outside", "q", Class::Suite, (1, 1), 1, 0);
     outside.ask.slots.insert("db".into(), slot);

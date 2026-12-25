@@ -69,7 +69,6 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
     let tools = [
         SuiteTool::Pytest {
             split: true,
-            database: None,
             workers: super::PytestWorkers::Fixed(0),
             batch: None,
         },
@@ -122,7 +121,6 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
         tool("runner = 'pytest'\nsplit = false"),
         SuiteTool::Pytest {
             split: false,
-            database: None,
             workers: super::PytestWorkers::Fixed(0),
             batch: None,
         }

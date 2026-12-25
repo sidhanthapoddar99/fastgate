@@ -638,27 +638,27 @@ fn an_oxlint_lint_unit_refuses_type_check_only_mode() {
 /// Every key only some runners read, set on one target of each runner.
 #[test]
 fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
-    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\ncase-prefixes = ['api::']\nrun-ignored = 'all'\ndata-readers = { 'x' = ['x'] }\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\ndatabase = 'x'\nworker-urls-env = 'APP_URLS'\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nparallel = true\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
-    let tool = "command per-file junit manifest packages trimpath features filter case-prefixes run-ignored data-readers target-dir wrap case-wrap database worker-urls-env env budget needs parts parallel lib bins tests test doc profile";
+    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\ncase-prefixes = ['api::']\nrun-ignored = 'all'\ndata-readers = { 'x' = ['x'] }\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nparallel = true\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
+    let tool = "command per-file junit manifest packages trimpath features filter case-prefixes run-ignored data-readers target-dir wrap case-wrap env budget needs parts parallel lib bins tests test doc profile";
     let tools = [
         "ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt",
     ];
     let tests = [
         (
             "command",
-            "manifest packages features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap worker-urls-env profile",
+            "manifest packages features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap profile",
         ),
         (
             "rust",
-            "command junit root paths launcher executable version project-file parts per-file trimpath worker-urls-env",
+            "command junit root paths launcher executable version project-file parts per-file trimpath",
         ),
         (
             "go",
-            "command junit manifest features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts per-file lib bins tests test doc case-wrap database worker-urls-env profile",
+            "command junit manifest features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts per-file lib bins tests test doc case-wrap profile",
         ),
         (
             "parts",
-            "command junit manifest packages features filter case-prefixes run-ignored data-readers target-dir wrap cwd env budget timeout parallel root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap database worker-urls-env profile",
+            "command junit manifest packages features filter case-prefixes run-ignored data-readers target-dir wrap cwd env budget timeout parallel root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap profile",
         ),
     ];
     for (runner, refused) in tests.into_iter().chain(tools.map(|name| (name, tool))) {
@@ -716,103 +716,6 @@ fn a_data_reader_is_a_package_or_one_test_of_it() {
 }
 
 #[test]
-fn a_database_a_target_cannot_use_is_refused_at_its_line() {
-    let table = "[database.d]\nimage = 'postgres:18'\nschemas = ['s']\ninputs = ['m.sql']\nbuild-template = ['true']\n";
-    let faults = |name: &str, keys: &str| {
-        let target = format!(
-            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'rust'\npackages = ['a']\ndatabase = '{name}'\n"
-        );
-        let text = format!("{target}{keys}\n{table}");
-        let loaded = Setup::new(&[("fastgate.toml", &text)], &[]).load(&[], &[]);
-        loaded.err().unwrap_or_default()
-    };
-    for keys in [
-        "",
-        "wrap = ['nice', 'db', 'copy-tool']",
-        "run-ignored = 'only'",
-    ] {
-        assert_eq!(faults("d", keys).len(), 0, "{keys}");
-    }
-    for (name, keys, says) in [
-        ("e", "", "names no `[database.<name>]`"),
-        ("d", "case-wrap = ['nice']", "remove `case-wrap`"),
-        (
-            "d",
-            "wrap = ['fastgate', 'db', 'session', 'd', '--']",
-            "`wrap`",
-        ),
-        (
-            "d",
-            "wrap = ['sh', '-c', 'fastgate db session d -- \"$@\"', 'sh']",
-            "`wrap`",
-        ),
-        ("d", "wrap = ['fastgate', 'wrap-db']", "`wrap`"),
-        ("d", "doc = true", "`doc` runs none"),
-    ] {
-        let faults = faults(name, keys);
-        let [fault] = &faults[..] else {
-            panic!("{keys}: {faults:#?}")
-        };
-        assert!(fault.cause.contains(says), "{keys}: {}", fault.cause);
-        assert_eq!(fault.location.as_ref().unwrap().line, Some(6), "{keys}");
-    }
-}
-
-/// A command, whole or one launch per file, takes a fresh copy of its database for each launch,
-/// so a command that opens a session of its own would hand its tests a second database.
-#[test]
-fn a_command_target_takes_a_database_and_refuses_a_session_of_its_own() {
-    let table = "[database.d]\nimage = 'postgres:18'\nschemas = ['s']\ninputs = ['m.sql']\nbuild-template = ['true']\n";
-    let faults = |keys: &str| {
-        let target = format!(
-            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'\ndatabase = 'd'\n{keys}\n"
-        );
-        let loaded = Setup::new(&[("fastgate.toml", &format!("{target}{table}"))], &[]);
-        let loaded = loaded.load(&[], &[]);
-        if let Ok(loaded) = &loaded {
-            assert_eq!(
-                loaded.config.runs["t"].database.as_deref(),
-                Some("d"),
-                "{keys}"
-            );
-        }
-        loaded.err().unwrap_or_default()
-    };
-    for keys in [
-        "command = ['make', 'test']",
-        "command = ['run', '{junit}']\njunit = true",
-        "per-file = { files = ['t/*.sh'], command = ['sh', '{file}'] }",
-        // The same words as a suite's own filters start no session.
-        "command = ['suite', '--group', 'db', '--topic', 'session']",
-        "command = ['sh', '-c', 'run-tests wrap-db-report']",
-        // A literal argument that holds the words is one word, not a launch.
-        "command = ['suite', '--title', 'fastgate db session']",
-    ] {
-        assert_eq!(faults(keys).len(), 0, "{keys}");
-    }
-    for keys in [
-        "command = ['fastgate', 'db', 'session', 'd', '--', 'make']",
-        "command = ['sh', '-c', 'exec /usr/local/bin/fastgate wrap-db -- make']",
-        "per-file = { files = ['t/*.sh'], command = ['fastgate', 'wrap-db', 'sh', '{file}'] }",
-    ] {
-        let faults = faults(keys);
-        let [fault] = &faults[..] else {
-            panic!("{keys}: {faults:#?}")
-        };
-        assert_eq!(
-            fault.code.id,
-            fastgate_diag::codes::config::BAD_VALUE.id,
-            "{keys}"
-        );
-        assert!(
-            fault.cause.contains("opens the target's session"),
-            "{keys}: {}",
-            fault.cause
-        );
-    }
-}
-
-#[test]
 fn the_config_and_compiled_rules_share_the_loaded_model() {
     let loaded = Setup::new(&[("fastgate.toml", TARGET_ONLY)], &[])
         .load(&[], &[])
@@ -821,126 +724,4 @@ fn the_config_and_compiled_rules_share_the_loaded_model() {
         loaded.config.model.as_ref(),
         loaded.compiled.model()
     ));
-}
-
-#[test]
-fn native_database_pytest_controller_gets_one_exclusive_database_server_per_worker() {
-    let template = r#"
-[boundary.lane]
-paths = ["**"]
-[target.api]
-boundary = "lane"
-runner = "pytest"
-split = false
-parallel = true
-database = "local"
-worker-urls-env = "TEST_WORKER_URLS"
-cache-inputs = "never"
-[database.local]
-image = "postgres:18"
-schemas = ["seed"]
-inputs = ["m.sql"]
-build-template = ["true"]
-"#;
-    let load = |text: &str| Setup::new(&[("fastgate.toml", text)], &[]).load(&[], &[]);
-    load(&template.replace("cache-inputs = \"never\"", ""))
-        .expect("automatic inputs for isolated workers");
-    load(template).expect("single controller and private worker databases");
-    // The database's state keys the pass, so the target may name its own inputs.
-    load(&template.replace("cache-inputs = \"never\"", "cache-inputs = 'declared'"))
-        .expect("declared inputs for isolated workers");
-    load(&format!("{template}env.DATABASE_URL = '{{base-url}}'\n")).expect("base URL");
-    for (from, to) in [
-        ("split = false", "split = true"),
-        ("database = \"local\"", ""),
-        ("worker-urls-env = \"TEST_WORKER_URLS\"", ""),
-        ("TEST_WORKER_URLS", "PATH"),
-        ("TEST_WORKER_URLS", "PYTEST_ADDOPTS"),
-        ("TEST_WORKER_URLS", "LD_PRELOAD"),
-        ("TEST_WORKER_URLS", "PGPASSWORD"),
-        ("TEST_WORKER_URLS", "DATABASE_URL"),
-        ("TEST_WORKER_URLS", "FASTGATE_DB_URL"),
-        ("TEST_WORKER_URLS", "2BAD"),
-        ("parallel = true", "args = ['-n8']"),
-        ("parallel = true", "args = ['--numprocesses=4']"),
-        (
-            "parallel = true",
-            "parallel = true\nenv.TEST_WORKER_URLS='bad'",
-        ),
-        ("[database.local]", "[database.wrong]"),
-        ("[database.local]", "[database.local]\nshards = 2"),
-    ] {
-        assert!(
-            load(&template.replace(from, to)).is_err(),
-            "accepted {to} in place of {from}"
-        );
-    }
-    reject_worker_overrides(template);
-}
-
-fn reject_worker_overrides(template: &str) {
-    let load = |text: &str| Setup::new(&[("fastgate.toml", text)], &[]).load(&[], &[]);
-    for (from, to) in [
-        ("parallel = true", "args = ['-n', '4']"),
-        ("parallel = true", "args = ['--tx', 'popen']"),
-        ("parallel = true", "wrap = ['fastgate','wrap-db']"),
-        (
-            "[database.local]",
-            "[database.local]\nbefore-rename = {command=['true']}",
-        ),
-        (
-            "[database.local]",
-            "[database.local]\nafter-copy = {command=['true']}",
-        ),
-        (
-            "[database.local]",
-            "[database.local]\nbefore-drop = {command=['true']}",
-        ),
-        (
-            "[database.local]",
-            "[database.local]\nenv.test_worker_urls = 'bad'",
-        ),
-        ("[database.local]", "[database.local]\nenv.PgHost = 'bad'"),
-        (
-            "[database.local]",
-            "[database.local]\nenv.database_url = '{url}'",
-        ),
-        (
-            "[database.local]",
-            "[database.local]\nenv.DATABASE_URL = '{url}'",
-        ),
-    ] {
-        assert!(
-            load(&template.replace(from, to)).is_err(),
-            "accepted {to} in place of {from}"
-        );
-    }
-}
-
-/// Every new PostgreSQL database already has `public` and `information_schema`, and PostgreSQL
-/// reserves each name that starts with `pg_`, so a template that lists one could never be built.
-#[test]
-fn a_schema_postgresql_already_has_or_reserves_is_refused_at_load() {
-    let faults = |schemas: &str| {
-        let text = format!(
-            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'\ncommand = ['true']\ndatabase = 'd'\n\
-             [database.d]\nimage = 'postgres:18'\nschemas = {schemas}\ninputs = ['m.sql']\nbuild-template = ['true']\n"
-        );
-        let loaded = Setup::new(&[("fastgate.toml", &text)], &[]).load(&[], &[]);
-        loaded.err().unwrap_or_default()
-    };
-    let plain = faults("['app', 'public_api', 'apg_x']");
-    assert!(plain.is_empty(), "{plain:#?}");
-    for name in ["public", "information_schema", "pg_app"] {
-        let faults = faults(&format!("['app', '{name}']"));
-        let [fault] = &faults[..] else {
-            panic!("{name}: {faults:#?}")
-        };
-        assert_eq!(fault.code.id, "FG2013", "{name}");
-        let key = fault.location.as_ref().and_then(|l| l.key.as_deref());
-        assert_eq!(key, Some("database.d.schemas"), "{name}");
-        for says in [name, "already has or reserves", "such as `app`"] {
-            assert!(fault.cause.contains(says), "{name}: {}", fault.cause);
-        }
-    }
 }

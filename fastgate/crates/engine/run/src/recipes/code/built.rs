@@ -127,10 +127,8 @@ fn asked(kind: RunKind, folder: PathBuf) -> Run {
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
-        database: None,
         resources: Vec::new(),
         resource_env: BTreeMap::new(),
         requests: Default::default(),
-        connections_per_case: None,
     }
 }

@@ -7,6 +7,7 @@ use crate::config::keys::project::ProjectFile;
 use crate::config::keys::resource::SCRIPTS;
 use crate::config::load::{Find, LoadOptions, Loaded, load_old, load_old_global};
 use crate::config::migrate::form::comments::Comments;
+use crate::config::migrate::form::databases::{self, Databases};
 use crate::config::migrate::form::own::blank;
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, toml_doc};
@@ -23,6 +24,7 @@ pub(super) const READS: &str = ".fastgate/reads.toml";
 pub(super) struct Before {
     pub root: PathBuf,
     pub project: ProjectFile,
+    pub databases: Databases,
     pub config: Config,
     /// Every file of the project that Git does not ignore, with `/` between folders.
     pub paths: Vec<String>,
@@ -31,6 +33,7 @@ pub(super) struct Before {
 pub(super) struct Old {
     pub root: PathBuf,
     pub project: ProjectFile,
+    pub databases: Databases,
     /// Every value that a file set, merged.
     pub tree: Node,
     /// `.fastgate/reads.toml`.
@@ -101,10 +104,12 @@ impl Old {
             None => None,
         };
         let paths = paths(&root);
+        let databases = Databases::read(&loaded.tree)?;
         Ok(Self {
             before: Some(Before {
                 root: root.clone(),
                 project: loaded.project.clone(),
+                databases: databases.clone(),
                 config: loaded.config,
                 paths: paths.clone(),
             }),
@@ -112,6 +117,7 @@ impl Old {
             root,
             gone,
             project: loaded.project,
+            databases,
             tree: loaded.tree,
             reads,
             files,
@@ -128,14 +134,16 @@ impl Old {
     pub(crate) fn home(home: &Path) -> Result<Self, Vec<Diagnostic>> {
         let loaded = load_old_global(home)?;
         let mut files = BTreeMap::new();
+        let mut tree = loaded.tree;
         if let Ok(text) = std::fs::read_to_string(&loaded.file) {
+            databases::put_home(&mut tree, &text, &loaded.file)?;
             files.insert(PathBuf::from("fastgate.toml"), text);
         }
-        let mut tree = loaded.tree;
         inside(&mut tree, home);
         Ok(Self {
             root: home.to_owned(),
             project: ProjectFile::default(),
+            databases: Databases::default(),
             tree,
             reads: None,
             files,

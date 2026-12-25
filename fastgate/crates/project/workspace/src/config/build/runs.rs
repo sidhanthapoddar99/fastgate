@@ -16,7 +16,6 @@ use super::resolve::location;
 use super::settings::{BuildSettings, EffectiveSettings};
 use super::values::command_fault;
 use crate::config::de::Sourced;
-use crate::config::keys::project::ProjectFile;
 use crate::config::keys::target::{self, Runner, StepDef, TargetDef};
 use crate::config::tree::source::Source;
 use crate::select::Pattern;
@@ -32,7 +31,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 pub(super) use suite::not_built;
 pub(crate) use suite::suite_owns_flag;
-pub use suite::{PytestWorkers, Suite, SuiteTool, WorkerDatabase};
+pub use suite::{PytestWorkers, Suite, SuiteTool};
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,13 +71,6 @@ pub struct Run {
     /// The entries of the project's skip list for this target. Those that leave a case out today
     /// enter the pass key.
     pub skips: Vec<super::skips::Skip>,
-    /// The `[database.<name>]` whose fresh copy each launch of the target gets: each native Rust
-    /// case, the command, or each file of a per-file command. For pytest, the controller's
-    /// database, which its worker-database path serves on its own.
-    pub database: Option<String>,
-    /// The connections each case may hold on `database`: its `connections-per-case`, or the
-    /// default. `None` without a database.
-    pub connections_per_case: Option<u32>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -123,17 +115,12 @@ impl RunKind {
     }
 
     /// One resource batch can live through a single test invocation.
-    /// The existing database controller owns a separate worker pool.
     pub fn whole_resource_launch(&self) -> bool {
         matches!(
             self,
             Self::Command { .. }
                 | Self::Suite(Suite {
-                    tool: SuiteTool::Pytest {
-                        split: false,
-                        database: None,
-                        ..
-                    },
+                    tool: SuiteTool::Pytest { split: false, .. },
                     ..
                 })
         )
@@ -445,8 +432,6 @@ pub(super) fn run_of(
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
-        database: def.database.as_ref().map(|name| name.value.clone()),
-        connections_per_case: None,
     };
     (faults.len() == before).then_some(run)
 }
@@ -605,86 +590,6 @@ pub(super) fn names_an_image(image: &str) -> bool {
         && image
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._-/:@".contains(c))
-}
-
-fn database_error(file: &ProjectFile, def: &TargetDef, name: &str) -> Option<&'static str> {
-    let Some(db) = file.database.get(name).map(|db| &db.value) else {
-        return Some("names no `[database.<name>]` of the project");
-    };
-    if def.runner != Runner::Pytest {
-        return None;
-    }
-    db.worker_error(&def.worker_urls_env.as_ref()?.value)
-}
-
-/// Whether these words start fastgate's own database session: the program `fastgate`, by its
-/// name or a path, right before `wrap-db` or `db session`. The body of a shell's `-c` is read word
-/// by word, because the shell splits it; any other argument is one word, so a suite's filter or a
-/// literal argument that holds the same words starts nothing.
-fn opens_session(words: &[String]) -> bool {
-    let direct: Vec<&str> = words.iter().map(String::as_str).collect();
-    starts_session(&direct)
-        || shell_body(words).is_some_and(|body| {
-            let words: Vec<&str> = body.split_whitespace().collect();
-            starts_session(&words)
-        })
-}
-
-/// The program `fastgate` right before `wrap-db` or `db session` in `words`.
-fn starts_session(words: &[&str]) -> bool {
-    let program = |word: &str| {
-        let word = word.trim_matches(|c| c == '\'' || c == '"');
-        std::path::Path::new(word).file_name() == Some("fastgate".as_ref())
-    };
-    words.windows(2).any(|w| program(w[0]) && w[1] == "wrap-db")
-        || words
-            .windows(3)
-            .any(|w| program(w[0]) && w[1] == "db" && w[2] == "session")
-}
-
-/// The line a POSIX shell runs: the word after `-c` when the program is one.
-fn shell_body(words: &[String]) -> Option<&str> {
-    let (program, rest) = words.split_first()?;
-    let name = std::path::Path::new(program).file_name()?.to_str()?;
-    if !matches!(name, "sh" | "bash" | "dash" | "zsh" | "ksh") {
-        return None;
-    }
-    let at = rest.iter().position(|word| word == "-c")?;
-    rest.get(at + 1).map(String::as_str)
-}
-
-/// Every `database` names a table of the project, and nothing else in its target opens a session or
-/// hands out copies, because a case would then have two databases.
-pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
-    let targets = file.target.values().map(|target| &target.value);
-    let served =
-        |def: &&TargetDef| matches!(def.runner, Runner::Rust | Runner::Pytest | Runner::Command);
-    for def in targets.filter(served) {
-        let Some(name) = &def.database else {
-            continue;
-        };
-        let opens = |words: &Sourced<Vec<String>>| opens_session(&words.value);
-        let why = if let Some(reason) = database_error(file, def, &name.value) {
-            reason
-        } else if def.case_wrap.is_some() {
-            "already gives each case its copy; remove `case-wrap`"
-        } else if def.wrap.as_ref().is_some_and(opens) {
-            "already opens the target's session; remove it from `wrap`"
-        } else if def.command.as_ref().is_some_and(opens)
-            || def
-                .per_file
-                .as_ref()
-                .is_some_and(|each| opens(&each.value.command))
-        {
-            "already opens the target's session; remove it from `command`"
-        } else if def.doc.as_ref().is_some_and(|doc| doc.value) {
-            "serves native test cases, and `doc` runs none"
-        } else {
-            continue;
-        };
-        let why = format!("`database = \"{}\"` {why}", name.value);
-        faults.push(name.diagnostic(&codes::config::BAD_VALUE, why));
-    }
 }
 
 fn resolved<T>(
@@ -859,7 +764,7 @@ fn budget_of(
 
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
-    case-prefixes run-ignored data-readers target-dir wrap case-wrap resources database worker-urls-env env container-images budget needs parts parallel lib bins tests test doc \
+    case-prefixes run-ignored data-readers target-dir wrap case-wrap resources env container-images budget needs parts parallel lib bins tests test doc \
     profile split isolate runtime test-files bunfig source preset configure share-compiles mode";
 
 /// An error for each key set on a target whose runner does not read it.
@@ -916,8 +821,6 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
             def.resources.is_some(),
             runner.runs_tests() && def.rung == target::Rung::Test,
         ),
-        ("database", def.database.is_some(), rust || command),
-        ("worker-urls-env", def.worker_urls_env.is_some(), false),
         ("profile", def.profile.is_some(), rust),
         ("split", def.split.is_some(), false),
         ("isolate", def.isolate.is_some(), false),

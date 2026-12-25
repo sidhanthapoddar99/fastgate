@@ -79,9 +79,6 @@ pub enum Why {
     ToolConfig,
     /// The target's `reads` matched the path, whatever the path's owner.
     Reads { pattern: Pattern },
-    /// The path builds or serves the test database `database` that the target's cases run on,
-    /// whatever the path's owner. It reaches nothing else, so it narrows no other target.
-    Database { database: String, pattern: Pattern },
     /// The path's owner is the target, or reaches it. `via` is each `reaches` step after the owner,
     /// ending with the target, so it is empty when the owner is the target itself. `@default` is a
     /// step of its own.
@@ -204,30 +201,14 @@ pub struct PathTrace {
     /// Other boundaries that consume the same file.
     pub also_owned: Vec<(RuleRef, String)>,
     pub readers: Vec<(String, Pattern)>,
-    /// The targets whose test database the path builds or serves, each with the database's name
-    /// and the input or command word that matched.
-    pub databases: Vec<(String, String, Pattern)>,
     pub shadowed: Vec<RuleRef>,
 }
 
 impl PathTrace {
-    /// Leaves out the readers and databases of the targets on another rung.
+    /// Leaves out the readers on another rung.
     pub(in crate::select) fn keep_rung(&mut self, model: &Model, rung: Rung) {
         let kept = |name: &str| model.targets[name].rung == rung;
         self.readers.retain(|(name, _)| kept(name));
-        self.databases.retain(|(name, ..)| kept(name));
-    }
-
-    /// Each target whose test database the path builds or serves, with the reason that says so.
-    pub fn database_reasons(&self) -> impl Iterator<Item = (String, Reason)> + '_ {
-        self.databases.iter().map(|(target, database, pattern)| {
-            let why = Why::Database {
-                database: database.clone(),
-                pattern: pattern.clone(),
-            };
-            let path = Some(self.path.clone());
-            (target.clone(), Reason { path, why })
-        })
     }
 }
 

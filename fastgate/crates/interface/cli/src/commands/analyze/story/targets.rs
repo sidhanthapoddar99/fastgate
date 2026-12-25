@@ -71,15 +71,6 @@ fn that_ran(page: &mut Page, story: &Story) {
     };
     let rows: Vec<_> = story.targets.iter().map(row).collect();
     page.table("The targets that ran", &columns, &rows);
-    for target in &story.targets {
-        if let Some(waited) = target.broker_wait_ms.filter(|ms| *ms > 0) {
-            page.line(format!(
-                "  {} waited {} for connections to the test database that other runs held",
-                target.target,
-                duration(waited)
-            ));
-        }
-    }
 }
 
 fn units(page: &mut Page, story: &Story) {

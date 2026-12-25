@@ -45,7 +45,7 @@ impl Owned {
         targets: &BTreeSet<&str>,
     ) -> Result<Self, Unkeyable> {
         let (model, leads) = (compiled.model(), compiled.leads());
-        let (mut rules, mut listed) = (BTreeSet::new(), Vec::new());
+        let mut rules = BTreeSet::new();
         for target in targets {
             let Some(led) = leads.to(target) else {
                 continue;
@@ -56,7 +56,6 @@ impl Owned {
                 _ => false,
             };
             rules.extend(led.rules.iter().copied().filter(|rule| !held(*rule)));
-            listed.extend(led.listed.iter().cloned());
         }
         let suites = leads.suites().iter().enumerate();
         let suites = suites.filter(|(_, suite)| targets.iter().any(|name| suite.runs(name)));
@@ -64,7 +63,7 @@ impl Owned {
         Ok(Self {
             compiled: compiled.clone(),
             prefix: prefix.to_owned(),
-            own: Leading::new(model, rules, &listed)?,
+            own: Leading::new(model, rules, &[])?,
             suites: suites.collect::<Result<_, Unkeyable>>()?,
         })
     }
@@ -159,9 +158,8 @@ fn of_boundary(model: &Model, rule: usize) -> bool {
 
 impl Shared {
     fn new(model: &Model, suite: &Suite) -> Result<Self, Unkeyable> {
-        let globs = [&suite.reads[..], &suite.listed].concat();
         Ok(Self {
-            suite: Leading::new(model, suite.rules.clone(), &globs)?,
+            suite: Leading::new(model, suite.rules.clone(), &suite.reads)?,
             parts: Leading::new(model, suite.held_rules.clone(), &suite.held)?,
         })
     }

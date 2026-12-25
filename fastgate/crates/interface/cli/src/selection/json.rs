@@ -67,16 +67,6 @@ pub(crate) fn reason(r: &Reason) -> Value {
     let (kind, rule_ref, owner, via, read): (_, Option<&RuleRef>, Option<&str>, &[String], _) =
         match &r.why {
             Why::Reads { pattern: p } => ("reads", None, None, &[], Some(pattern(p))),
-            Why::Database {
-                database,
-                pattern: p,
-            } => (
-                "database",
-                None,
-                Some(database.as_str()),
-                &[],
-                Some(pattern(p)),
-            ),
             Why::Owner { rule, owner, via } => {
                 ("owner", Some(rule), Some(owner), via.as_slice(), None)
             }
@@ -153,7 +143,6 @@ fn path(t: &PathTrace) -> Value {
         "owner": owner,
         "also_owned": t.also_owned.iter().map(also).collect::<Vec<_>>(),
         "readers": t.readers.iter().map(|(name, p)| json!({ "target": name, "pattern": pattern(p) })).collect::<Vec<_>>(),
-        "databases": t.databases.iter().map(|(name, database, p)| json!({ "target": name, "database": database, "pattern": pattern(p) })).collect::<Vec<_>>(),
         "shadowed": t.shadowed.iter().map(rule).collect::<Vec<_>>(),
     })
 }

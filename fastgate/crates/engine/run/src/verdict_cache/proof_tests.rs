@@ -98,9 +98,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
         resource_env: Default::default(),
         requests: Default::default(),
         skips: Vec::new(),
-        database: None,
         resources: Vec::new(),
-        connections_per_case: None,
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
                 manifest: "Cargo.toml".into(),

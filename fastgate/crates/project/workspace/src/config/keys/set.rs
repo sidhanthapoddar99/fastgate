@@ -59,7 +59,7 @@ const ALLOWED_KEYS: &[&str] = &[
 ];
 
 /// Machine-only top-level sections refused in `--set` with a targeted message.
-const MACHINE_SECTIONS: &[&str] = &["ram", "reserve", "db", "builds", "stores"];
+const MACHINE_SECTIONS: &[&str] = &["ram", "reserve", "builds", "stores"];
 
 /// Target fields `--set` may override on an existing target.
 const ALLOWED_TARGET_FIELDS: &[&str] = &["budget", "parallel", "timeout"];

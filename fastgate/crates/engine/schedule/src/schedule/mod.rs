@@ -443,8 +443,8 @@ pub fn plan_with_child_rooms(
         {
             Some(previous) => {
                 adjusted = w.clone();
-                let ask =
-                    crate::claim::uncovered(&previous.iter().collect::<Vec<_>>(), &w.ticket.ask, 0);
+                let previous: Vec<_> = previous.iter().collect();
+                let ask = crate::claim::uncovered(&previous, &w.ticket.ask);
                 match ask {
                     Ok(ask) => adjusted.ticket.ask = ask,
                     Err(e) => {

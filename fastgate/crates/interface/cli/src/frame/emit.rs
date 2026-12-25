@@ -285,8 +285,6 @@ pub(crate) struct Printed {
     pub stdout: String,
     pub stderr: String,
     pub exit: u8,
-    /// The signal to die by after printing.
-    pub signal: Option<i32>,
 }
 
 impl Printed {
@@ -297,7 +295,6 @@ impl Printed {
             stdout,
             stderr,
             exit,
-            signal: None,
         }
     }
 }
@@ -455,7 +452,6 @@ fn render_outcome(
         stderr.write_all(render::text(d).as_bytes())?;
     }
     Ok(Printed {
-        signal: outcome.signal(json),
         run_document: (command == "run").then(|| envelope(command, exit, fields, &diags, next)),
         stdout: stdout.finish()?,
         stderr: stderr.finish()?,

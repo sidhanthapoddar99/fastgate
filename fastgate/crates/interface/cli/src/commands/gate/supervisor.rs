@@ -433,7 +433,7 @@ impl Coordinator<'_, '_> {
                 why: format!("{changed} while the gate waited, so it chose its work again"),
             }));
         }
-        let databases = crate::commands::db::workers::reserve(
+        let databases = crate::commands::resources::pools::reserve(
             loaded,
             &left.targets,
             None,

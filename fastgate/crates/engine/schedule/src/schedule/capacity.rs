@@ -34,12 +34,6 @@ pub fn never_fits(budget: &Budget, machine: &Machine, t: &Ticket) -> Option<Stri
             bytes(memory)
         ));
     }
-    let slot = ask
-        .slots
-        .iter()
-        .find(|(_, s)| s.taken(ask.threads_min) > s.capacity);
-    slot.map(|(name, s)| {
-        let need = s.taken(ask.threads_min);
-        format!("it needs {need} of `{name}`, which has {}", s.capacity)
-    })
+    let slot = ask.slots.iter().find(|(_, s)| s.count > s.capacity);
+    slot.map(|(name, s)| format!("it needs {} of `{name}`, which has {}", s.count, s.capacity))
 }

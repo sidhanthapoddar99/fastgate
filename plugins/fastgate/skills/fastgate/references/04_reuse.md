@@ -210,7 +210,7 @@ With `run-graph: decide` only a green in the graph answers a check. `cache.why` 
 
 ## Cleaning up
 
-fastgate cleans up by itself, once a day after an answer: old passes, logs and reports, build folders in its home that nobody used, and old incremental Rust builds.
+fastgate cleans up by itself, once a day after an answer: old passes, logs and reports, build folders in its home that nobody used, old incremental Rust builds, and the test databases that an older fastgate left running in Docker.
 
 - `fastgate cache status` lists what each project stores. `fastgate cache prune` shows what a cleanup by hand would remove, and `--apply` does it. `--project <id>` limits both.
 - `fastgate projects` lists the projects, with what goes at the next cleanup. `fastgate projects remove` takes a whole one out (`03_commands.md`).

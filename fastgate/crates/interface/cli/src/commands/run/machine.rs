@@ -1,7 +1,7 @@
 //! Start the runner inside the same owned tree as the lease. Only the starter can publish its
 //! final output, once the queue has confirmed the runner and all of its children have ended.
 
-use super::super::queue::project;
+use super::super::{queue::project, resources::recovery};
 use crate::frame::emit::{self, Printed};
 use crate::frame::events::worker::{Channel, Tells};
 use crate::frame::spec::{Ctx, Failure, Outcome};
@@ -899,11 +899,11 @@ fn supervised(
     // The worker's end is read before its servers retire, so an interrupt during a slow cleanup
     // cannot make its finished report read as interrupted.
     let interrupted = interrupt.requested();
-    let cleanup = match crate::commands::db::retire_workers(lease) {
+    let cleanup = match recovery::finish(lease) {
         Ok(()) => Vec::new(),
         // A run that started keeps its report, and the failure is added beside its verdicts.
         Err(failure) if started(&finished) => failure.0,
-        Err(failure) => return Err(crate::commands::db::with_launch_error(&finished, failure)),
+        Err(failure) => return Err(recovery::with_launch_error(&finished, failure)),
     };
     match finished {
         Ok(None)

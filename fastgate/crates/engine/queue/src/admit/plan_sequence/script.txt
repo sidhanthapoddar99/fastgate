@@ -1,6 +1,6 @@
 # The fixed admission script the plan-sequence test replays on a fixed 16-thread, 64 GiB machine
 # with a 4 GiB memory reserve. One step per line:
-#   admit <run> <edit|suite> <threads min> <threads max> <memory in MiB> [alone|connections <n>]
+#   admit <run> <edit|suite> <threads min> <threads max> <memory in MiB> [alone|copies <n>]
 #   release <run>
 admit e1 edit 2 4 1024
 admit s1 suite 4 8 4096
@@ -20,5 +20,5 @@ release big
 admit solo suite 1 2 1024 alone
 admit e4 edit 1 1 64
 release solo
-admit pg suite 2 2 512 connections 2
-admit pg2 suite 2 2 512 connections 2
+admit warm suite 2 2 512 copies 4
+admit warm2 suite 2 2 512 copies 4

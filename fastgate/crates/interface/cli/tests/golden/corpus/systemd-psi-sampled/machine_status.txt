@@ -519,30 +519,6 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "db.idle-stop-minutes",
-          "value": "30",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
-          "key": "db.max-connections",
-          "value": "400",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
-          "key": "db.memory",
-          "value": "3g",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
-          "key": "db.tmpfs",
-          "value": "2g",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
           "key": "general.check-updates",
           "value": "true",
           "source": "built-in default",

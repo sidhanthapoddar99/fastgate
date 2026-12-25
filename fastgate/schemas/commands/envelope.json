@@ -1483,7 +1483,7 @@
         },
         "can_be_waiting": {
           "type": "boolean",
-          "description": "A clear difference can be a wait for others: the slower side does not say what it waited, or its waits for the database broker are long enough to make it."
+          "description": "A clear difference can be a wait for others: the slower side does not say what it waited."
         }
       }
     },

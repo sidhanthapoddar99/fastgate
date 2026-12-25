@@ -525,9 +525,6 @@ pub(super) fn busy_text(measured: &Value, of: Option<u64>) -> String {
     if let Some(lock) = file_lock(&measured["file_lock"]) {
         text.push_str(&lock);
     }
-    if let Some(ms) = broker_wait(measured) {
-        text.push_str(&format!(" · database broker wait {}", millis(Some(ms))));
-    }
     if let Some((ms, why)) = delay(measured) {
         text.push_str(&format!(
             " · in-run queue {} ({})",
@@ -560,14 +557,6 @@ fn file_lock(lock: &Value) -> Option<String> {
     Some(format!(
         " · file lock {file} (waiter PID {waiter}, holder PID {holder}, target {target})"
     ))
-}
-
-/// The time the run's targets, or the one target `measured` is, waited for the test database
-/// broker's own connections while other runs held them; `None` when none waited.
-fn broker_wait(measured: &Value) -> Option<u64> {
-    let own = measured["broker_wait_ms"].as_u64();
-    let targets = rows(measured, "targets").filter_map(|t| t["broker_wait_ms"].as_u64());
-    Some(own.unwrap_or_else(|| targets.sum())).filter(|ms| *ms > 0)
 }
 
 fn delay(target: &Value) -> Option<(u64, &str)> {

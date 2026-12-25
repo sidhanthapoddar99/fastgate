@@ -57,7 +57,6 @@ fn external_memory_is_carved_once_before_worker_handoff() {
     let finished = started.wait().unwrap();
     assert!(matches!(finished.ended, super::Ended::Exited(status) if status.success()));
     assert!(root.path().join("verified").exists());
-    lease.prove_worker_ended().unwrap();
     assert_eq!(
         lease.services_to_retire().unwrap(),
         ["fixture".into()].into()
@@ -163,7 +162,6 @@ fn verify_worker_split(root: &Path) {
         .change_service("test/", 1, Some("test/id"), None)
         .unwrap();
     assert!(lease.services_to_retire().is_err());
-    assert!(lease.prove_worker_ended().is_err());
     std::fs::write(root.join("verified"), "ok").unwrap();
 }
 

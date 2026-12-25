@@ -184,9 +184,6 @@ pub struct Waits {
     /// test slot or memory that other targets of the run held, or until the machine had room to
     /// start its command. `None` when nobody measured it.
     pub others: Option<Duration>,
-    /// How long at least one of its cases waited for a place among the test database broker's own
-    /// connections, which other runs held, whatever ran beside it. `None` without a database.
-    pub broker: Option<Duration>,
 }
 
 impl Waits {
@@ -194,10 +191,6 @@ impl Waits {
     fn and(self, other: Self) -> Self {
         Self {
             others: self.others.zip(other.others).map(|(a, b)| a + b),
-            broker: match (self.broker, other.broker) {
-                (Some(a), Some(b)) => Some(a + b),
-                (a, b) => a.or(b),
-            },
         }
     }
 }

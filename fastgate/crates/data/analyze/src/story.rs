@@ -96,8 +96,6 @@ pub struct Ran {
     pub waited_ms: Option<u64>,
     /// For others of the run, while it ran nothing itself. Unknown in a run of an older fastgate.
     pub others_wait_ms: Option<u64>,
-    /// For a connection of the test database broker, whatever else of it ran meanwhile.
-    pub broker_wait_ms: Option<u64>,
     /// For the build of another command.
     pub lock_wait_ms: Option<u64>,
     /// For a build that served it too, in the time of another target of the run.
@@ -218,7 +216,6 @@ fn ran(run: &Command, t: &TargetCost) -> Ran {
         tested_ms: ms(numbers::phase(t, |p| p.test)),
         waited_ms: ms(numbers::known_waits(t)),
         others_wait_ms: ms(numbers::waited(t)),
-        broker_wait_ms: ms(t.waits.broker),
         lock_wait_ms: ms(numbers::phase(t, |p| p.lock_wait)),
         build_wait_ms: ms(numbers::build_wait(t)),
         core_ms: ms(core),

@@ -54,7 +54,7 @@ The `test-pool` feature adds `bounded_io::testing::queue_read`, which puts a job
 
 ## Used by
 
-`fastgate-exec`, `fastgate-workspace`, `fastgate-store`, `fastgate-schedule`, `fastgate-queue`, `fastgate-cache`, `fastgate-lint`, `fastgate-run`, `fastgate-status`, `fastgate-db` and `fastgate` (the CLI).
+`fastgate-exec`, `fastgate-workspace`, `fastgate-store`, `fastgate-schedule`, `fastgate-queue`, `fastgate-cache`, `fastgate-lint`, `fastgate-run`, `fastgate-status` and `fastgate` (the CLI).
 
 ## Tests
 

@@ -1,10 +1,9 @@
 //! pytest's own keys.
 
-use super::{Owned, Rules, SuiteTool, WorkerDatabase};
+use super::{Owned, Rules, SuiteTool};
 use crate::config::form::facts::pytest_words;
 use crate::config::keys::target::TargetDef;
 use fastgate_base::env::PYTEST_WORKERS_ENV;
-use fastgate_diag::{Diagnostic, codes};
 
 pub(super) const RULES: Rules = Rules {
     keys: &[
@@ -14,8 +13,6 @@ pub(super) const RULES: Rules = Rules {
         "settings-args",
         "executable",
         "split",
-        "database",
-        "worker-urls-env",
     ],
     owned: &[
         Owned {
@@ -29,50 +26,12 @@ pub(super) const RULES: Rules = Rules {
     ],
 };
 
-pub(super) fn tool(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
-    let split = def.split.as_ref().is_none_or(|split| split.value);
-    let database = match (&def.database, &def.worker_urls_env) {
-        (None, None) => None,
-        (Some(key), None) | (None, Some(key)) => {
-            faults.push(key.diagnostic(
-                &codes::config::BAD_VALUE,
-                "pytest needs both database and worker-urls-env",
-            ));
-            None
-        }
-        (Some(db), Some(urls)) => {
-            if let Some(why) = invalid(def, split, &urls.value) {
-                faults.push(urls.diagnostic(&codes::config::BAD_VALUE, why));
-            }
-            Some(WorkerDatabase {
-                name: db.value.clone(),
-                urls_env: urls.value.clone(),
-            })
-        }
-    };
+pub(super) fn tool(def: &TargetDef) -> SuiteTool {
     SuiteTool::Pytest {
-        split,
-        database,
+        split: def.split.as_ref().is_none_or(|split| split.value),
         workers: workers(def),
         batch: None,
     }
-}
-
-fn invalid(def: &TargetDef, split: bool, name: &str) -> Option<&'static str> {
-    if split {
-        return Some("use split = false for an isolated pytest controller");
-    }
-    if !fastgate_base::env::worker_urls_name(name)
-        || def.env.keys().any(|k| k.eq_ignore_ascii_case(name))
-    {
-        return Some(
-            "worker-urls-env must name a free, portable variable outside tool, libpq and fastgate settings",
-        );
-    }
-    if SuiteTool::sets_worker_count(def) {
-        return Some("fastgate sets the xdist worker count from the database grant");
-    }
-    None
 }
 
 /// The processes that pytest-xdist starts for one pytest, beside that one.

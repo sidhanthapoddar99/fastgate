@@ -25,7 +25,6 @@ const GLOBAL_ONLY_KEYS: &[&str] = &[
     "vulnerabilities.enabled",
     "vulnerabilities.refresh-days",
     "vulnerabilities.npm-malware",
-    "db",
     "resources",
 ];
 const MAIN_ONLY_GENERAL_KEYS: &[&str] = &["general.min-version", "general.id", "general.include"];

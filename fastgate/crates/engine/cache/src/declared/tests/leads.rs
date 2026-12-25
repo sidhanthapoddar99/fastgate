@@ -109,10 +109,10 @@ fn a_key_is_the_same_whichever_targets_share_its_look() {
     }
 }
 
-/// The pass of a target that does the work of another holds the files that build the other's
-/// database, because only the wider target runs.
+/// The pass of a target that does the work of another holds the files that the other reads, because
+/// only the wider target runs.
 #[test]
-fn a_target_counts_the_database_of_a_unit_it_covers() {
+fn a_target_counts_what_a_unit_that_it_covers_reads() {
     let config = "
 [boundary.own]
 paths = ['own/**']
@@ -126,13 +126,8 @@ paths = ['small/**']
 boundary = 'small-files'
 runner = 'command'
 command = ['true']
-database = 'main'
+reads = ['migrations/*.sql', 'scripts/build.sh']
 covered-by = ['t']
-[database.main]
-image = 'postgres:18'
-schemas = ['seed']
-inputs = ['migrations/*.sql']
-build-template = ['sh', 'scripts/build.sh']
 ";
     let files = [
         "own/a.txt",

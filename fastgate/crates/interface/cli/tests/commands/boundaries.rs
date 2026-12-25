@@ -112,7 +112,6 @@ fn machine_and_reference_commands_work_outside_a_project() {
         &["setup"],
         &["home", "status"],
         &["config", "migrate", "--global"],
-        &["db", "status"],
         &["doctor"],
         &["cache", "status"],
         &["uninstall", "--dry-run"],

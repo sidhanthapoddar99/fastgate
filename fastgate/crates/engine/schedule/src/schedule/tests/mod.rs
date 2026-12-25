@@ -267,7 +267,6 @@ fn slots_count_and_a_writer_is_not_passed_by_readers() {
     let pg = |count| Slot {
         count,
         capacity: 100,
-        per_thread: false,
     };
     let mut reader = edit("r", "p", 0);
     reader.ask.locks.insert("tpl".into(), LockMode::Shared);
@@ -420,7 +419,6 @@ fn an_ask_past_the_whole_budget_never_fits() {
         Slot {
             count: 5,
             capacity: 4,
-            per_thread: false,
         },
     );
     assert!(never_fits(&b, &m, &slot).is_some());
@@ -441,33 +439,23 @@ fn a_lease_with_no_cpu_measure_hides_no_load_outside() {
 }
 
 #[test]
-fn a_connection_pool_shrinks_a_thread_range_and_holds_back_the_next_run() {
-    let pooled = |run: &str, threads, at| {
-        let mut t = ticket(run, "p", Class::Suite, threads, 1, at);
-        t.ask = t.ask.connections("pg-1:5432", 3, 10).expect("a pool");
+fn a_run_granted_first_takes_its_slots_from_the_next_one_of_the_same_plan() {
+    let copies = |run: &str, count, at| {
+        let mut t = ticket(run, "p", Class::Suite, (1, 2), 1, at);
+        let capacity = 10;
+        t.ask
+            .slots
+            .insert("copies".into(), Slot { count, capacity });
         t
     };
-    let p = run(
-        &machine(),
-        &[],
-        vec![pooled("a", (1, 8), 0), pooled("b", (1, 2), 1)],
-    );
-    assert_eq!(
-        granted(&p),
-        vec![("a".into(), 3)],
-        "3 threads take 9 of 10 connections"
-    );
-    let pool = crate::model::connection_pool("pg-1:5432");
+    let p = run(&machine(), &[], vec![copies("a", 9, 0), copies("b", 3, 1)]);
+    assert_eq!(granted(&p), vec![("a".into(), 2)]);
     let waits = Reason::Slot {
-        name: pool,
+        name: "copies".into(),
         need: 3,
         free: 1,
     };
     assert_eq!(reason(&p, "b"), waits);
-    let bad = ticket("c", "p", Class::Suite, (1, 1), 1, 0)
-        .ask
-        .connections("a,b", 1, 10);
-    assert!(bad.is_err(), "a comma would break FASTGATE_LEASE_SLOTS");
 }
 
 #[test]

@@ -562,6 +562,7 @@ fn internal(why: &str) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_schedule::Slot;
 
     fn ask() -> Ask {
         Ask {
@@ -579,12 +580,17 @@ mod tests {
         upside.threads_max = 1;
         let mut nothing = ask();
         nothing.memory = 0;
-        let pool = ask().connections("pg", 3, 5).expect("a pool");
+        let copies = |count| {
+            let mut ask = ask();
+            let capacity = 5;
+            ask.slots.insert("copies".into(), Slot { count, capacity });
+            ask
+        };
+        let pool = copies(6);
         for bad in [none, upside, nothing, pool] {
             let d = check_ask(&bad).expect_err("refused");
             assert_eq!(d.code.id, code::BAD_ASK.id, "{bad:?}");
         }
-        let fits = ask().connections("pg", 2, 5).expect("a pool");
-        assert!(check_ask(&fits).is_ok(), "4 of 5 at the least threads");
+        assert!(check_ask(&copies(5)).is_ok(), "all five");
     }
 }

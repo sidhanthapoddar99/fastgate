@@ -92,14 +92,12 @@ pub fn check_ask(ask: &Ask) -> fastgate_diag::Result<()> {
     } else {
         ask.slots
             .iter()
-            .find(|(_, slot)| slot.taken(ask.threads_min) > slot.capacity)
+            .find(|(_, slot)| slot.count > slot.capacity)
             .map(|(name, slot)| {
                 format!(
                     "it asks for {} of the slot `{name}` at {} threads, which holds {}: it \
                      could never start",
-                    slot.taken(ask.threads_min),
-                    ask.threads_min,
-                    slot.capacity
+                    slot.count, ask.threads_min, slot.capacity
                 )
             })
     };

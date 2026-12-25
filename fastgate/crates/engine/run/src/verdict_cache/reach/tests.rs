@@ -58,41 +58,6 @@ fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Rea
 }
 
 #[test]
-fn native_database_before_rename_alone_reaches_the_script_scan() {
-    use fastgate_workspace::config::{Find, LoadOptions, load, migrate::write_test_project};
-    let root = checkout(&[
-        ("setup.sh", "sh helper.sh"),
-        ("helper.sh", "docker compose up"),
-    ]);
-    write_test_project(
-        root.path().join("fastgate.toml"),
-        r#"
-[boundary.suite]
-paths = ["**"]
-[target.db]
-boundary = "suite"
-runner = "rust"
-database = "d"
-[database.d]
-image = "postgres:18"
-schemas = ["seed"]
-inputs = ["m.sql"]
-build-template = ["true"]
-before-rename = { command = ["sh", "setup.sh"] }
-"#,
-    )
-    .unwrap();
-    let loaded = load(&LoadOptions::files_only(Find::Upward(root.path().into()))).unwrap();
-    let commands = super::super::snapshot::hooks(&loaded, &loaded.config.runs["db"]);
-    let [command] = commands.as_slice() else {
-        panic!("expected only the before-rename hook");
-    };
-    let words = command.iter().map(String::as_str).collect::<Vec<_>>();
-    let why = from(root.path(), "", &words).expect_err("undeclared container");
-    assert!(why.contains("`docker` in `helper.sh`"), "{why}");
-}
-
-#[test]
 fn a_choice_is_found_in_every_file_that_the_command_reaches() {
     let dir = checkout(&[
         (
@@ -254,48 +219,5 @@ fn a_mention_of_git_and_what_cannot_be_followed_ask_for_gits_state() {
     }
     for script in ["b.sh", "loop.sh", "data/hidden.sh", "absent.sh"] {
         assert!(!asks(script), "{script}");
-    }
-}
-
-#[test]
-fn a_command_that_reaches_a_database_session_always_runs() {
-    let dir = checkout(&[
-        ("run.sh", "#!/bin/sh\nexec sh tools/each.sh\n"),
-        ("tools/each.sh", "fastgate wrap-db ./unit\n"),
-        ("copy.sh", "fastgate db copy > url\n"),
-        ("socket.sh", "./ask \"$FASTGATE_DB_CONTROL_SOCKET\"\n"),
-        ("hook.sh", "psql \"$FASTGATE_DB_URL\" -f seed.sql\n"),
-        ("db.sh", "./tool db session\n./db copy a b\n"),
-    ]);
-    let says = |argv: &[&str]| from(dir.path(), "", argv).err().unwrap_or_default();
-    for (argv, word) in [
-        (
-            &["fastgate", "db", "session", "d", "--", "./unit"][..],
-            "`fastgate db`",
-        ),
-        (&["/opt/bin/fastgate", "db", "status"], "`fastgate db`"),
-        (&["sh", "run.sh"], "`wrap-db` in `tools/each.sh`"),
-        (&["sh", "copy.sh"], "`fastgate db` in `copy.sh`"),
-        (&["sh", "socket.sh"], "FASTGATE_DB_CONTROL_SOCKET"),
-        (
-            &["sh", "-c", "./ask $FASTGATE_DB_RUN_FILE"],
-            "FASTGATE_DB_RUN_FILE",
-        ),
-        (
-            &["./ask", "${FASTGATE_DB_WORKER_URLS}"],
-            "FASTGATE_DB_WORKER_URLS",
-        ),
-        (&["sh", "db.sh"], "`fastgate db` in `db.sh`"),
-    ] {
-        let why = says(argv);
-        assert!(why.contains(word), "{argv:?}: {why:?}");
-        assert!(why.contains("a database session"), "{argv:?}: {why:?}");
-    }
-    for argv in [
-        &["sh", "hook.sh"][..],
-        &["./db", "copy", "a"],
-        &["fastgate", "run", "db"],
-    ] {
-        assert_eq!(says(argv), "", "{argv:?}");
     }
 }

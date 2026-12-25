@@ -195,7 +195,6 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
                 !fastgate_workspace::check::paths::within_operands(check, path).unwrap_or(false)
             }),
             Why::Owner { .. }
-            | Why::Database { .. }
             | Why::Selects { .. }
             | Why::Follows { .. }
             | Why::CargoGraph { .. }

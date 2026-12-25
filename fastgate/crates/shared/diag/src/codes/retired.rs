@@ -3,6 +3,8 @@
 //! be misled. A retired code keeps its exit class and title; its long form says it is retired and what
 //! it meant before.
 
+mod databases;
+
 use crate::{Code, ExitClass};
 
 const BUILDS_SWEEP: Code = Code {
@@ -116,7 +118,7 @@ read as that limit. fastgate no longer reads `[share]`: a run may use the whole 
     next: Some("fastgate config migrate"),
 };
 
-pub(crate) const ALL: &[&Code] = &[
+const ALL: &[&Code] = &[
     &BUILDS_SWEEP,
     &OWNS_OVERLAP,
     &NO_QUEUE,
@@ -128,3 +130,8 @@ pub(crate) const ALL: &[&Code] = &[
     &SHARE_CLAMPED,
     &MEMORY_THROTTLED,
 ];
+
+/// Every retired code, in no order.
+pub(crate) fn all() -> impl Iterator<Item = &'static Code> {
+    ALL.iter().copied().chain(databases::ALL)
+}

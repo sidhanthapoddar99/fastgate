@@ -57,7 +57,6 @@ fn target((kind, name, (start, end), built, busy): Ran<'_>) -> TargetCost {
         }),
         waits: Waits {
             others: Some(Duration::ZERO),
-            broker: Some(Duration::ZERO),
         },
         held: Held::default(),
         why_ran: None,

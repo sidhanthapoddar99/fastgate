@@ -103,12 +103,8 @@ fn a_report_gives_each_target_its_costs_and_the_parts_fill_the_whole_time() {
     let ms = Duration::from_millis;
     let waits = Waits {
         others: Some(ms(7)),
-        broker: Some(ms(0)),
     };
-    assert_eq!(
-        api.waits, waits,
-        "without a database it waits for no broker"
-    );
+    assert_eq!(api.waits, waits);
     assert_eq!(api.span, Some((ms(50), ms(150))), "on the report's clock");
     assert_eq!(api.cases.expect("cases").not_run, 2);
     assert_eq!(command.reused[0].origin, "r0");

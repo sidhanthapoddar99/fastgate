@@ -233,9 +233,6 @@ pub struct Waits {
     /// test slot or memory that other targets of the run held, or until the machine had room to
     /// start its command.
     pub others: Option<Duration>,
-    /// How long at least one of its cases waited for a connection of the test database broker that
-    /// other runs held. Other cases of the target can have run meanwhile.
-    pub broker: Option<Duration>,
 }
 
 /// What kept a target from its start. `None`: nobody recorded it, as in every row that fastgate

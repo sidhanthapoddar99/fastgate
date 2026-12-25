@@ -181,5 +181,4 @@ pub(super) const EXEC: Doc = Doc {
         super::super::load_args::CASE_LIMIT_VAR,
         super::super::load_args::LIMIT_VAR,
     ]),
-    wrapper: false,
 };

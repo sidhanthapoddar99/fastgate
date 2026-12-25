@@ -36,7 +36,7 @@ manifest = "apps/agent-gateway/Cargo.toml"
 packages = ["agent-gateway"]
 features = ["portable"]
 filter = "measure"
-case-wrap = ["fastgate", "wrap-db"]
+case-wrap = ["nice", "-n", "5"]
 run-ignored = "default"
 data-readers = { "apps/agent-gateway/fixtures/**" = ["agent-gateway --test replay"] }
 target-dir = "apps/agent-gateway/target"
@@ -53,7 +53,6 @@ doc = false
 profile = "verification-native"
 parallel = true
 selection = "opt-in"
-database = "document"
 
 [target.go-tests]
 runner = "go"

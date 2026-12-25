@@ -16,7 +16,6 @@ pub(crate) struct Facts {
     in_run_queue: Option<(u64, Value)>,
     /// How long it waited for others while it ran and did nothing itself.
     pub others_wait_ms: Option<u64>,
-    pub broker_wait_ms: Option<u64>,
     /// The waits that say more than a time, by the names of [`TOLD_WAITS`].
     told: [Option<Value>; TOLD_WAITS.len()],
     /// The builds of other targets that it used, each with what is known of it and how long this one
@@ -42,7 +41,6 @@ impl Facts {
         Self {
             in_run_queue: t.in_run_queue_ms.map(|ms| (ms, json!(reason.word()))),
             others_wait_ms: t.waits.others.map(ms),
-            broker_wait_ms: t.waits.broker.map(ms),
             told: [
                 t.left_running.as_ref().map(|left| json!(left)),
                 t.start_wait.as_ref().map(|room| json!(room)),
@@ -62,7 +60,6 @@ impl Facts {
             in_run_queue: ms("in_run_queue_ms")
                 .map(|waited| (waited, target["in_run_queue_reason"].clone())),
             others_wait_ms: ms("others_wait_ms"),
-            broker_wait_ms: ms("broker_wait_ms"),
             told: TOLD_WAITS.map(|key| Some(&target[key]).filter(|w| w.is_object()).cloned()),
             shared_builds: super::rows(target, "shared_builds").cloned().collect(),
             cpu_ms: ms("cpu_ms"),
@@ -77,14 +74,8 @@ impl Facts {
             target["in_run_queue_ms"] = json!(ms);
             target["in_run_queue_reason"] = reason.clone();
         }
-        let times = [
-            ("others_wait_ms", self.others_wait_ms),
-            ("broker_wait_ms", self.broker_wait_ms),
-        ];
-        for (key, ms) in times {
-            if let Some(ms) = ms {
-                target[key] = json!(ms);
-            }
+        if let Some(ms) = self.others_wait_ms {
+            target["others_wait_ms"] = json!(ms);
         }
         for (key, wait) in TOLD_WAITS.iter().zip(&self.told) {
             if let Some(wait) = wait {
@@ -128,8 +119,6 @@ impl Facts {
                 .then(|| started.min_by_key(|(ms, _)| *ms).cloned())
                 .flatten(),
             others_wait_ms: None,
-            broker_wait_ms: (told.iter().filter_map(|part| part.broker_wait_ms))
-                .reduce(|a, b| a + b),
             told: std::array::from_fn(|at| {
                 let mut waits = told.iter().filter_map(|part| part.told[at].as_ref());
                 match TOLD_WAITS[at] {
@@ -185,7 +174,7 @@ mod tests {
     fn told() -> Value {
         json!({
             "in_run_queue_ms": 9, "in_run_queue_reason": "memory",
-            "others_wait_ms": 7, "broker_wait_ms": 5,
+            "others_wait_ms": 7,
             "left_running": {"waited_ms": 3}, "start_wait": {"waited_ms": 2},
             "file_lock": {"holder": 1},
             "shared_builds": [build("one", 14)],
@@ -227,7 +216,7 @@ mod tests {
         let parts = [one, Facts::read(&other), Facts::default()];
         let joined = written(&Facts::joined(&parts, &parts[..2], true));
         let whole = json!({
-            "in_run_queue_ms": 4, "in_run_queue_reason": "threads", "broker_wait_ms": 10,
+            "in_run_queue_ms": 4, "in_run_queue_reason": "threads",
             "left_running": {"waited_ms": 3}, "start_wait": {"waited_ms": 8},
             "file_lock": {"holder": 1},
             "shared_builds": [build("one", 20), build("two", 1)],

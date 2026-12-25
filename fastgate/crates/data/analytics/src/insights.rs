@@ -41,8 +41,6 @@ pub struct Observation<'a> {
 /// What the project's config says of its test targets now, also of one that did not run this time.
 #[derive(Clone, Debug, Default)]
 pub struct Configured {
-    /// Every target with a database whose server is known.
-    pub databases: Vec<Database>,
     /// The settings of each target, by its name.
     pub targets: BTreeMap<String, TargetSettings>,
 }
@@ -64,16 +62,6 @@ pub struct TimeLimit {
     pub ms: u64,
     /// The file and line that say it.
     pub place: String,
-}
-
-/// The server that gives a target's cases their databases.
-#[derive(Clone, Debug)]
-pub struct Database {
-    pub target: String,
-    /// The image, as the project's config names it.
-    pub image: String,
-    /// What a server of the image answers to `SELECT version()`.
-    pub version: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

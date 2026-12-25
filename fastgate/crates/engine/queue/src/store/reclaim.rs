@@ -36,7 +36,7 @@ pub fn is_handed(name: &str) -> bool {
 /// How often old files are pruned, once a sweep left none.
 const PRUNE_EVERY_MS: u64 = 3_600_000;
 /// How long a retired lease is kept. It proves that a run ended, which the clean-up after a crash
-/// asks for, and that comes with the next run that uses the same test database.
+/// asks for, and that comes with the next run that uses the same service.
 const RETIRED_KEEP_MS: u64 = 7 * 24 * 3_600_000;
 /// How many files of retired leases are kept at most. On a machine that ends more runs than this in
 /// a week, the next run that cleans up after a crash comes sooner too.
@@ -135,8 +135,6 @@ impl Store {
             if !self.read_lease(path).ok().flatten().is_some_and(uncounted) {
                 self.forget_cpu()?;
             }
-            // Unavailable broker evidence must keep its objects, without stranding queue room.
-            let _ = self.retain_retirement(path);
             let to = self.dir("retired").join(name);
             std::fs::rename(path, &to).map_err(|e| io(path, "retired", &e))?;
             // Nobody reads how far the command of an ended run got.

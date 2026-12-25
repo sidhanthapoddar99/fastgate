@@ -1,6 +1,5 @@
 //! Pure suggestions from measured project histories. These numbers never affect a verdict.
 
-mod database;
 mod last;
 mod limits;
 mod never_red;
@@ -9,7 +8,7 @@ mod shape;
 mod signals;
 mod split;
 
-use super::{Database, MemorySample, TargetSettings};
+use super::{MemorySample, TargetSettings};
 use crate::commands::Waits;
 use crate::timings::insights::Record;
 use crate::timings::{Setup, TestTimes};
@@ -30,6 +29,7 @@ const VARIANCE: &str = "FG6915";
 const LOGS: &str = "FG6916";
 const MEMORY: &str = "FG6917";
 const SPLIT: &str = "FG6918";
+/// No analysis finds it any more, and a kept snapshot can still name it.
 const SERVER: &str = "FG6919";
 const SETUP: &str = "FG6920";
 const LIMITS: &str = "FG6921";
@@ -126,8 +126,7 @@ pub fn most_wins(found: &Insight) -> Option<Most> {
             Some(alone) => alone,
             None => of(shape::MEDIAN)?.saturating_sub(of(shape::PEER_FLOOR)?),
         },
-        SERVER => of(database::MOST)?,
-        SETUP => of(setup::MOST)?,
+        SERVER | SETUP => of(setup::MOST)?,
         LIMITS => {
             let limit = of(limits::LIMIT)?;
             return Some(Most {
@@ -186,8 +185,6 @@ pub(crate) struct Target {
     pub case_runs: usize,
     pub log_bytes: Vec<u64>,
     pub memory: Option<MemorySample>,
-    /// What gives each of its cases a database.
-    pub database: Option<Database>,
     /// The runs whose times are in `wall_ms`, in the same order.
     pub runs: Vec<Ran>,
     /// One of its newest runs was red, a filtered one with them.
@@ -224,10 +221,7 @@ impl Own {
             own.most_ms.push(most);
             known &= waits.others.is_some();
             if known {
-                // Other cases can have run while one waited for the broker, so it takes off at most
-                // the whole wait.
-                let broker = waits.broker.map_or(0, ms);
-                own.least_ms.push(most.saturating_sub(broker));
+                own.least_ms.push(most);
             }
         }
         own
@@ -262,7 +256,6 @@ pub(crate) fn detect(input: &Input) -> Vec<Insight> {
         shape::detect(target, &mut found);
         signals::detect(target, &mut found);
         found.extend(split::detect(target));
-        found.extend(database::detect(target));
         found.extend(setup::detect(target));
         found.extend(limits::detect(target));
         found.extend(never_red::detect(target));
@@ -293,7 +286,6 @@ impl Insight {
                 vec!["fastgate", "config", "explain", "--", target, setting]
             }
             (NEVER_RED, _) => vec!["fastgate", "analyze", "--since", "30d", "--target", target],
-            (SERVER, _) => vec!["fastgate", "db", "status"],
             _ => vec!["fastgate", "status", "--machine", "--json"],
         };
         Self {

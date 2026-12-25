@@ -229,8 +229,6 @@ fn check_triggers(
     }
     for path in &mut plan.paths {
         path.readers.clear();
-        // A check unit names no test database.
-        path.databases.clear();
         if matches!(path.fate, crate::select::Fate::OutsideRoot) {
             continue;
         }

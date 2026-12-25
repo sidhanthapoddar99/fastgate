@@ -1,18 +1,17 @@
 use crate::model::{Ask, LockMode, Slot};
 
 /// The slots and locks `inner` asks for that the enclosing run's `held` asks, its own and the
-/// claims made for it, do not hold, as a claim of fixed counts for the enclosing run's `threads`:
-/// only what is missing, because what it holds is already counted against the pool. A lock held
-/// shared that is asked for exclusively is an error, named: the claim would wait on the enclosing
-/// run itself.
-pub fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask, ClaimError> {
+/// claims made for it, do not hold: only what is missing, because what it holds is already counted
+/// against the pool. A lock held shared that is asked for exclusively is an error, named: the claim
+/// would wait on the enclosing run itself.
+pub fn uncovered(held: &[&Ask], inner: &Ask) -> Result<Ask, ClaimError> {
     let mut claim = Ask::none();
     for (name, slot) in &inner.slots {
-        let need = slot.taken(threads);
+        let need = slot.count;
         let recorded = held.iter().filter_map(|a| a.slots.get(name));
         let have = recorded
             .clone()
-            .map(|s| s.taken(threads))
+            .map(|s| s.count)
             .fold(0, u32::saturating_add);
         let existing_cap = recorded.map(|s| s.capacity).min().unwrap_or(u32::MAX);
         let capacity = existing_cap.min(slot.capacity);
@@ -25,7 +24,6 @@ pub fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask, ClaimE
                 Slot {
                     count: need.saturating_sub(have),
                     capacity,
-                    per_thread: false,
                 },
             );
         }

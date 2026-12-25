@@ -15,10 +15,7 @@ impl RustRunner<'_> {
         filter: Option<&Filter>,
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
-        (member, database): (
-            &pool::slots::Member,
-            Option<&fastgate_run::database::TargetDatabase<'_>>,
-        ),
+        member: &pool::slots::Member,
         mut planned: Planned<'_>,
     ) -> fastgate_diag::Result<Executed> {
         let (metadata, deadline) = (planned.metadata, planned.deadline);
@@ -61,7 +58,6 @@ impl RustRunner<'_> {
             deadline,
             fail_fast: matches!(self.schedule, Schedule::FailFast),
             case_wrap: &self.settings.case_wrap,
-            database,
             member,
             width: planned.width,
             doctests: beside.as_ref(),

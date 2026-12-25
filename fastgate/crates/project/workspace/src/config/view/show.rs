@@ -90,9 +90,9 @@ fn mask(rows: &mut [Row]) {
     }
 }
 
-/// The values a view hides as secrets: each `env` or `build-env` entry whose name marks one, in
-/// every layer and every file, overridden or not. A text that holds the config files whole, such as
-/// an export, masks them.
+/// The values a view hides as secrets: each `env` entry whose name marks one, in every layer and
+/// every file, overridden or not. A text that holds the config files whole, such as an export,
+/// masks them.
 pub fn secret_values(loaded: &Loaded) -> Vec<String> {
     let mut values = Vec::new();
     let layers = loaded.layers.iter().map(|layer| &layer.tree);

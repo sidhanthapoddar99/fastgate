@@ -17,7 +17,6 @@ members = [
   "crates/data/graph",
   "crates/engine/exec",
   "crates/engine/link",
-  "crates/services/db",
   "crates/services/resources",
   "crates/services/update",
   "crates/checks/lint",
@@ -78,7 +77,6 @@ fastgate-analytics = { path = "crates/data/analytics", default-features = false 
 fastgate-base = { path = "crates/shared/base" }
 fastgate-cache = { path = "crates/engine/cache" }
 fastgate-resources = { path = "crates/services/resources" }
-fastgate-db = { path = "crates/services/db" }
 fastgate-diag = { path = "crates/shared/diag" }
 fastgate-fake-systemd = { path = "crates/shared/fake-systemd" }
 fastgate-exec = { path = "crates/engine/exec" }

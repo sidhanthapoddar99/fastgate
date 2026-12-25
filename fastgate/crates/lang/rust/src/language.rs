@@ -4,7 +4,6 @@
 use crate::{builds, jobs, runner};
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::database::Databases;
 use fastgate_run::language::{Ask, Builds, CaseMemory, Language, PassInputs, Setting, ToolStart};
 use fastgate_run::machine::Share;
 use fastgate_run::placement::Placement;
@@ -18,7 +17,6 @@ pub struct Rust<'a> {
     /// How widely the run funds the target's Cargo builds beyond its own share: with the threads
     /// of the targets that wait for them.
     funding: Option<jobs::Funding>,
-    databases: Option<&'a dyn Databases>,
     builds: crate::builds::notes::Builds<'a>,
 }
 
@@ -31,15 +29,8 @@ impl<'a> Rust<'a> {
     pub const fn with_funding(funding: Option<jobs::Funding>) -> Self {
         Self {
             funding,
-            databases: None,
             builds: crate::builds::notes::Builds::none(),
         }
-    }
-
-    /// The same language with the project's test databases, which `databases` serves.
-    pub const fn with_databases(mut self, databases: &'a dyn Databases) -> Self {
-        self.databases = Some(databases);
-        self
     }
 
     /// The same language with its notes of each build folder kept in the home folder that `share`
@@ -63,7 +54,6 @@ impl Language for Rust<'_> {
             runner::RustRunner::new(settings)
                 .scheduled(schedule)
                 .funded(self.funding.clone())
-                .served(self.databases)
                 .noted(&self.builds),
         ))
     }

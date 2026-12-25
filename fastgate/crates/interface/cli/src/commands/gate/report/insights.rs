@@ -51,7 +51,7 @@ impl Report {
                     .chain(native(types, UnitKind::Typecheck))
                     .collect(),
                 memory: std::mem::take(&mut self.insight_memory),
-                configured: crate::commands::insights::configured(home, loaded),
+                configured: crate::commands::insights::configured(loaded),
                 ..Observation::default()
             },
         );

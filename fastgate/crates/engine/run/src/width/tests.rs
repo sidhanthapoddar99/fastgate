@@ -472,7 +472,6 @@ fn pytest(split: bool) -> SuiteTool {
 fn with_workers(split: bool, workers: PytestWorkers) -> SuiteTool {
     SuiteTool::Pytest {
         split,
-        database: None,
         workers,
         batch: None,
     }

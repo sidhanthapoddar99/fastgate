@@ -12,7 +12,6 @@ use crate::runner::{clock, incomplete};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
-use fastgate_run::database::TargetDatabase;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
@@ -257,13 +256,8 @@ impl<'e> Desk<'e> {
         if let Err(why) = ctx.launcher.room_for_case() {
             return unstarted(launch, *why);
         }
-        let session = match pool.database.map(TargetDatabase::session).transpose() {
-            Ok(session) => session,
-            Err(why) => return unstarted(launch, why.clone()),
-        };
-        let database = session.zip(pool.database);
         let when = (deadline, launch.is_guest());
-        let run = || case.run(ctx, when, (case_wrap, database));
+        let run = || case.run(ctx, when, case_wrap);
         let (done, ended) = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
             owned::block_launches();
             let why = "a Rust case launcher stopped unexpectedly";

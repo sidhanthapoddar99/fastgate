@@ -260,16 +260,7 @@ pub fn resolve(
         check_lease_env(&target.value.env, &mut faults);
         super::resources::target(file, &target.value, &mut faults);
         let effective_tier = resolver.target_tier(name);
-        let mut t = target_of(target, effective_tier, &mut faults);
-        let database = target.value.database.as_ref();
-        if let Some((name, db)) = database.and_then(|name| file.database.get_key_value(&name.value))
-        {
-            t.database = Some(name.clone());
-            model
-                .databases
-                .entry(name.clone())
-                .or_insert_with(|| super::database::paths(&db.value, root));
-        }
+        let t = target_of(target, effective_tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
         if let Some(tool) = target.value.runner.tool() {
             checks.extend(
@@ -280,8 +271,6 @@ pub fn resolve(
             faults.extend(super::runs::not_built(target));
             let fast_budget = resolver.target_fast_budget(target.value.runner, &mut faults);
             if let Some(mut run) = run_of(target, heavy, fast_budget, &paths, &mut faults) {
-                let database = run.database.as_ref().and_then(|n| file.database.get(n));
-                run.connections_per_case = database.map(|db| db.value.connections_per_case());
                 apply_joined_run(
                     name,
                     &resolver,
@@ -300,11 +289,7 @@ pub fn resolve(
     }
     share_manifests(&mut runs);
     model.parts = parts_of(&runs);
-    for def in file.database.values() {
-        faults.extend(super::database::merged_faults(def));
-    }
     super::runs::check_parts(&file.target, &mut faults);
-    super::runs::check_databases(file, &mut faults);
     super::resources::check(file, &mut faults);
     let today = EndDate::at(std::time::SystemTime::now());
     super::skips::apply(file, today, &mut runs, &mut faults);
@@ -528,7 +513,6 @@ fn target_of(
         reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
         rewrites: patterns(&def.rewrites, faults),
-        database: None,
         covered_by: names(&def.covered_by, faults),
         follows: if def.rung != Rung::Test && def.follows.is_empty() {
             names(def.boundary.as_slice(), faults)

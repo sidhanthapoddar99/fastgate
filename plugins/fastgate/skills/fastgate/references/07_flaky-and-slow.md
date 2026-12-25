@@ -53,7 +53,6 @@ Do not wait for the time limit. Run that test alone with `--case`, and look for 
 |---|---|---|
 | FG6910 | one test decides when the group ends | split that test, or make it faster |
 | FG6918 | one group takes a minute or more, and its time spreads over several parts | cut it into several groups along the parts that it names, so a change runs only the one that it reaches |
-| FG6919 | a database runs on an image built for Alpine | take the Debian image, which needs less processor time. Look first for tests that expect text in Alpine's order |
 | FG6920 | the setup of the tests takes more time than the tests | give the fixture that it names a wider scope, or make it cheaper |
 | FG6921 | a `limit` or `case-limit` in the config is ten times what the tests need | write the value that it names |
 | FG6922 | a group was never red in 100 runs or more | no reason to delete it. Read what it guards, tell the user, and propose `when: asked` only when that seldom changes |

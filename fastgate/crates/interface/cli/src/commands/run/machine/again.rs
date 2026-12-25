@@ -76,7 +76,7 @@ pub(crate) fn keyed_leaf(
     let run = config.runs.get(&name)?;
     let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
     environment.extend(run.env.clone());
-    let mut env = session::keyed_environment(config, languages, root, (&name, run), environment)?;
+    let mut env = session::keyed_environment(config, languages, root, run, environment)?;
     env.retain(|name, _| !stands.hides(name));
     Some((name, env, above))
 }

@@ -203,21 +203,3 @@ fn one_change_in_a_hundred_says_that_every_package_runs() {
     let because = why["explanation"]["selection"]["because"].as_str().unwrap();
     assert!(because.contains("one change in a hundred"), "{because}");
 }
-
-#[test]
-fn a_file_of_the_targets_test_database_runs_every_package() {
-    // The migrations lie in one package, but every case of every package runs on the database.
-    let database = "database = 'd'\n\
-        [database.d]\nimage = 'postgres:19.0-alpine'\nschemas = ['test_d']\n\
-        inputs = ['independent/migrations/*.sql']\nbuild-template = ['true']\n";
-    let project = Project::new(&format!("{database}{READERS}"));
-    let root = project.sample.dir.path();
-    write(root, "independent/migrations/1.sql", "-- one\n");
-    project.commit();
-    project.edit("independent/migrations/1.sql");
-    let (why, _) = project.json(&["why", "workspace", "--changed", "HEAD"]);
-    let because = why["explanation"]["selection"]["because"].as_str().unwrap();
-    let every = "independent/migrations/1.sql: every package runs: it builds or serves the test \
-                 database that every case of the target runs on";
-    assert!(because.starts_with(every), "{because}");
-}

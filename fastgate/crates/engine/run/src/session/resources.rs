@@ -477,7 +477,6 @@ impl<'a> Batch<'a> {
         if !t.run.kind.case_resources() {
             service::fill(self.loaded, t.run, &mut workers.exports)?;
         }
-        self.check_bindings(t.name, t.run, workers)?;
         self.check_ready(workers)
     }
 

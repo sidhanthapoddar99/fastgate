@@ -1,7 +1,6 @@
 //! Whether a target may reuse a pass, and the reasons that say why not.
 
 use super::always::{Always, always_runs};
-use super::reach::SESSION_NAMES;
 use crate::contract::ToolReplay;
 use fastgate_diag::Code;
 use fastgate_workspace::config::{Config, Loaded, RunKind};
@@ -41,9 +40,6 @@ pub(super) fn refusal(loaded: &Loaded, target: &str, always: Always) -> Option<R
     if reads_external(&loaded.config, target) {
         reasons.push("the target reads an external tree outside the pass key");
     }
-    if in_database_session() {
-        reasons.push("the run is inside a database session, whose state is outside the pass key");
-    }
     let code = run.kind.suite().and_then(|s| s.selection_refusal());
     let message;
     if let Some(code) = code {
@@ -59,12 +55,6 @@ pub(super) fn refusal(loaded: &Loaded, target: &str, always: Always) -> Option<R
         why: reasons.join("\n"),
         code,
     })
-}
-
-fn in_database_session() -> bool {
-    SESSION_NAMES
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
 }
 
 /// Decide once for all runners. A whole pass can hold image IDs that a tool's
@@ -88,7 +78,6 @@ pub(crate) fn tool_replay(
         || run.kind.arguments().next().is_some()
         || parent.is_some_and(|name| !config.runs[name].needs.is_empty())
         || reads_external(config, target)
-        || in_database_session()
     {
         ToolReplay::Off
     } else {
@@ -207,16 +196,10 @@ mod tests {
     }
 
     #[test]
-    fn a_declared_database_keeps_no_target_from_its_pass() {
-        let database = "[database.main]\nimage = \"postgres:17\"\nschemas = [\"test_d\"]\ninputs = [\"m.sql\"]\nbuild-template = [\"true\"]\n";
+    fn a_rust_target_keeps_its_pass_also_behind_a_wrap() {
         let rust = "runner = \"rust\"\npackages = [\"a\"]\n";
-        for body in [
-            COMMAND.to_owned(),
-            rust.to_owned(),
-            format!("{rust}wrap = [\"env\"]\n"),
-            format!("{rust}database = \"main\"\n"),
-        ] {
-            assert_eq!(why(&body, database), None, "{body}");
+        for body in [rust.to_owned(), format!("{rust}wrap = [\"env\"]\n")] {
+            assert_eq!(why(&body, ""), None, "{body}");
         }
     }
 }

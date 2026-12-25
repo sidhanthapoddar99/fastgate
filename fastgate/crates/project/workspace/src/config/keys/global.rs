@@ -66,9 +66,6 @@ pub struct GlobalFile {
     /// How this machine keeps the lists of known vulnerabilities.
     #[serde(default)]
     pub vulnerabilities: super::vulnerabilities::GlobalVulnerabilitiesSection,
-    /// Resource budgets for the broker’s test PostgreSQL servers.
-    #[serde(default)]
-    pub db: super::database::DbSection,
     /// Hard limit per disposable container across all projects.
     #[serde(default)]
     pub resources: super::resource::Limits,
@@ -390,7 +387,6 @@ pub const GLOBAL_KEYS: &[&str] = &[
     "reserve",
     "retention",
     "vulnerabilities",
-    "db",
     "resources",
 ];
 
