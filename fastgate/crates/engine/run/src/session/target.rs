@@ -383,6 +383,7 @@ pub(super) fn run(
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
         unmatched: verdict.unmatched,
+        untested: verdict.untested,
         tool: pass.tool,
         filterable: pass.filterable,
         build_mode: pass.built.mode,

@@ -1061,7 +1061,10 @@ impl<'a> Run<'a> {
                 false => "a verified pass was stored",
             });
         }
-        Ok("the report did not prove a complete zero-retry pass")
+        Ok(match target.untested.is_empty() {
+            true => "the report did not prove a complete zero-retry pass",
+            false => "no test reaches the change, so there is no pass to store",
+        })
     }
 
     /// The `writes` line that declares `files`, relative to the checkout's top, with `more`

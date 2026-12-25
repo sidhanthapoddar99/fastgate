@@ -170,7 +170,7 @@ impl Runner for RustRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> Executed {
         match self.run(ctx, filter, phase, sink) {
-            Ok(executed) => executed,
+            Ok(found) => part::reached(&self.settings.build, ctx.target, found),
             Err(why) => Executed::stopped(*why),
         }
     }
@@ -219,28 +219,6 @@ impl RustRunner<'_> {
         let deadline = clock::now()
             .checked_add(ctx.run.timeout)
             .ok_or_else(|| incomplete(ctx, "the Rust target deadline overflowed"))?;
-        let found = self.run_until(ctx, filter, phase, sink, deadline)?;
-        let Some(whole) = part::whole_instead(ctx, self.settings, &found) else {
-            return Ok(found);
-        };
-        let runner = RustRunner {
-            settings: &whole,
-            schedule: self.schedule,
-            funding: self.funding.clone(),
-            databases: self.databases,
-            builds: self.builds,
-        };
-        runner.run_until(ctx, filter, phase, sink, deadline)
-    }
-
-    fn run_until(
-        &self,
-        ctx: &RunCtx<'_>,
-        filter: Option<&Filter>,
-        phase: &mut Phase,
-        sink: &mut dyn ResultSink,
-        deadline: Instant,
-    ) -> fastgate_diag::Result<Executed> {
         let funded = self.funding.as_ref().filter(|f| f.allowance.is_some());
         let (width, most) = case_widths(
             self.settings.parallel,
