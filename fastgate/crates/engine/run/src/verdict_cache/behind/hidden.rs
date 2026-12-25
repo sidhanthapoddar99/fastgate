@@ -64,32 +64,56 @@ pub fn trusted_reads(loaded: &Loaded) -> Vec<String> {
 /// services that it uses do. Each says only the first place on the way from its command, because a
 /// large script can lead to dozens.
 pub fn hidden_by(loaded: &Loaded, name: &str) -> Vec<Diagnostic> {
-    let target = loaded.project.target.get(name);
-    let says = target.and_then(|target| target.value.says_reads);
-    let run = loaded.config.runs.get(name);
-    let run = run.filter(|_| says == Some(false) || !always_runs(loaded, name));
-    let Some((run, look)) = run.zip(look(loaded).ok()) else {
+    let says = says(loaded, name);
+    if says != Some(false) && always_runs(loaded, name) {
+        return Vec::new();
+    }
+    let Ok(look) = look(loaded) else {
         return Vec::new();
     };
-    let env = environment();
-    let own = commands(loaded, run, &env).filter(|_| says != Some(true));
-    let own = own.and_then(|(commands, env)| first(&look, commands, &env));
-    let own = own.map(|site| match says {
-        Some(false) => unsaid(&site, name),
-        _ => hidden(&site),
+    let more = "It is the first such place on the way from the command, and there can be more.";
+    let told = sites(loaded, &look, name).map(|(of, site)| match of {
+        Some(of) => format!("{}. {more}", unread(&service(loaded, &of), &site)),
+        None if says == Some(false) => format!("{} {more}", unsaid(&site, name)),
+        None => format!("{} {more}", hidden(&site)),
     });
+    warnings(told)
+}
+
+/// Whether every file of the checkout counts for a check, also one that Git ignores.
+pub(crate) fn counts_every_file(loaded: &Loaded, look: &Look, name: &str) -> bool {
+    always_runs(loaded, name) || sites(loaded, look, name).next().is_some()
+}
+
+/// The first place that hides a name on the way from the check's own commands, and from those of
+/// each service without `reads` that it uses, with the service's name. What `reads` says holds.
+fn sites<'a>(
+    loaded: &'a Loaded,
+    look: &'a Look,
+    name: &str,
+) -> impl Iterator<Item = (Option<String>, String)> + 'a {
+    let env = environment();
+    let run = loaded.config.runs.get(name);
+    let own = run.filter(|_| says(loaded, name) != Some(true));
+    let own = own.and_then(|run| commands(loaded, run, &env));
+    let own = own.and_then(|(commands, env)| first(look, commands, &env));
     let silent = |name: &String| {
         let service = loaded.project.resource.get(name);
         service.is_some_and(|at| !at.value.says_reads())
     };
-    let services = with_depended(loaded, &run.resources).into_iter();
-    let services = services.filter(silent).filter_map(|name| {
-        let site = first(&look, of_resource(loaded, &name), &env)?;
-        Some(format!("{}.", unread(&service(loaded, &name), &site)))
+    let services = run.map(|run| with_depended(loaded, &run.resources));
+    let services = services.into_iter().flatten().filter(silent);
+    let services = services.filter_map(move |name| {
+        let site = first(look, of_resource(loaded, &name), &env)?;
+        Some((Some(name), site))
     });
-    let more = "It is the first such place on the way from the command, and there can be more.";
-    let told = own.into_iter().chain(services);
-    warnings(told.map(|why| format!("{why} {more}")))
+    own.map(|site| (None, site)).into_iter().chain(services)
+}
+
+/// What the project says of the files that a check opens.
+fn says(loaded: &Loaded, name: &str) -> Option<bool> {
+    let target = loaded.project.target.get(name);
+    target.and_then(|target| target.value.says_reads)
 }
 
 /// The first place on the way from `commands` with a name that nobody can follow.
