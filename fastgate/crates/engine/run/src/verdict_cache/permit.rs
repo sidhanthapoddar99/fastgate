@@ -1,6 +1,6 @@
 //! Whether a target may reuse a pass, and the reasons that say why not.
 
-use super::always::{Always, always_runs};
+use super::always::{Always, always_runs, missing_reads};
 use crate::contract::ToolReplay;
 use fastgate_diag::Code;
 use fastgate_workspace::config::{Config, Loaded, RunKind};
@@ -20,6 +20,7 @@ impl From<&str> for Reason {
 }
 
 const ALWAYS_RUNS: &str = "the target says `reuse: false`, so it always runs";
+const MISSING_READS: &str = "the check has no `reads`, so it always runs";
 
 /// Why `target` may reuse no pass in a run that reuses passes, or `None` when it may. Every runner asks here
 /// and nowhere else.
@@ -32,7 +33,11 @@ pub(super) fn refusal(loaded: &Loaded, target: &str, always: Always) -> Option<R
     }
     let mut reasons = Vec::new();
     if always == Always::Runs && always_runs(loaded, target) {
-        reasons.push(ALWAYS_RUNS);
+        reasons.push(if missing_reads(loaded, target) {
+            MISSING_READS
+        } else {
+            ALWAYS_RUNS
+        });
     }
     if matches!(&run.kind, RunKind::Rust(rust) if !rust.case_wrap.is_empty()) {
         reasons.push("the target sets `case-wrap`, whose external state is outside the pass key");

@@ -39,6 +39,8 @@ const UNWATCHED: usize = 20;
 /// Why a target that always runs ran although a pass matches it.
 const ONLY_KEPT: &str = "a pass matches, but the target says `reuse: false`, and only a gate with \
                          nothing else to run answers for such a target from one";
+const ONLY_KEPT_NO_READS: &str = "a pass matches, but the check has no `reads`, and only a gate \
+                                  with nothing else to run answers for such a target from one";
 
 /// A reused pass and the cases its runner reported as skipped.
 pub type Reused = (ReusedPass, usize);
@@ -643,7 +645,13 @@ impl<'a> Run<'a> {
         let kept = self.only_keeps(&target) && matches!(decision, Lookup::Hit(_));
         let refused = decision.refused();
         let mut note = fresh(&match refused {
-            _ if kept => before.draft.clone().unwrap_or_else(|| ONLY_KEPT.to_owned()),
+            _ if kept => before.draft.clone().unwrap_or_else(|| {
+                if super::always::missing_reads(self.loaded, &target) {
+                    ONLY_KEPT_NO_READS.to_owned()
+                } else {
+                    ONLY_KEPT.to_owned()
+                }
+            }),
             Some(why) => format!("the matching pass{of} was not used: {why}"),
             None => format!("{NO_MATCH}{of}"),
         });

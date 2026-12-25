@@ -45,6 +45,12 @@ pub fn always_runs(loaded: &Loaded, target: &str) -> bool {
     defined.is_some_and(|target| target.value.cache_inputs == CacheInputs::Never)
 }
 
+/// Whether `target` always runs because it has no `reads`, rather than `reuse: false`.
+pub(super) fn missing_reads(loaded: &Loaded, target: &str) -> bool {
+    let defined = loaded.project.target.get(target);
+    defined.is_some_and(|target| target.value.says_reads == Some(false))
+}
+
 /// What the key of a target holds beside its own inputs: for one that always runs, `everything` of
 /// the checkout.
 pub(super) fn facts(
