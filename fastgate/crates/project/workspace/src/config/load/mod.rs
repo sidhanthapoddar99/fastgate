@@ -5,6 +5,7 @@
 
 pub mod boundary_file;
 mod discover;
+mod folded;
 pub(in crate::config) mod folder;
 mod form;
 pub(in crate::config) mod include;
@@ -509,7 +510,10 @@ fn load_found(
         user_home.as_deref(),
         std::mem::take(&mut found.faults),
     )
-    .map_err(|faults| with_warnings(with_root(faults, &root), &found.warnings))?;
+    .map_err(|faults| {
+        let faults = folded::tell(faults, &root, &found.contents);
+        with_warnings(with_root(faults, &root), &found.warnings)
+    })?;
     enter(&root, &config)?;
     let rules::LoadedRules {
         fastignore,
@@ -517,10 +521,8 @@ fn load_found(
         missing_rule,
     } = rules::load(&root, &mut found).map_err(|d| vec![*d])?;
     if !found.faults.is_empty() {
-        return Err(with_warnings(
-            with_root(found.faults, &root),
-            &found.warnings,
-        ));
+        let faults = folded::tell(found.faults, &root, &found.contents);
+        return Err(with_warnings(with_root(faults, &root), &found.warnings));
     }
     project.fastignore = fastignore.clone();
     std::sync::Arc::make_mut(&mut config.model).fastignore = fastignore;
@@ -539,8 +541,11 @@ fn load_found(
     ));
     // The checks that need the whole model: every name, glob and cover. A model that fails them
     // cannot select, so no command gets it.
-    let compiled = crate::select::Compiled::new(std::sync::Arc::clone(&config.model))
-        .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
+    let compiled =
+        crate::select::Compiled::new(std::sync::Arc::clone(&config.model)).map_err(|faults| {
+            let faults = folded::tell(faults, &root, &found.contents);
+            with_warnings(with_root(faults, &root), &warnings)
+        })?;
     let reserve = crate::config::build::reserve::AdmissionReserve::from_layers(&layers)?;
     Ok(Loaded {
         rule_index,

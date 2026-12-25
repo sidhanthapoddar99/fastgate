@@ -1,7 +1,8 @@
 //! Each new check does the same work as the old one did.
 
-use super::super::steps;
+use super::super::{NoteKind, steps};
 use super::{of, project, text};
+use std::path::Path;
 
 /// A lint of the folder `web`.
 const OXLINT: &str = "\n[target.oxlint]\nrunner = \"oxlint\"\nrung = \"lint\"\nversion = \"1.95.0\"\n\
@@ -36,6 +37,16 @@ fn a_check_that_nobody_had_stays_off_beside_files_to_leave_out() {
     ]);
     let language = text(&form, ".fastgate/languages/typescript.yaml");
     assert!(language.contains("lint: false"), "{language}");
+    let off = form
+        .notes
+        .iter()
+        .filter(|note| note.kind == NoteKind::SwitchedOff);
+    let off: Vec<_> = off
+        .map(|note| (note.file.as_deref(), &*note.text))
+        .collect();
+    let file = Path::new(".fastgate/languages/typescript.yaml");
+    let says = "`lint: false`. Take the line out, and this check runs";
+    assert_eq!(off, [(Some(file), says)]);
     let site = text(&form, ".fastgate/boundaries/site.yaml");
     assert!(!site.contains("lint") && !site.contains("format"), "{site}");
 }

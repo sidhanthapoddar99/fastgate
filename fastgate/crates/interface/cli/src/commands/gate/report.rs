@@ -51,6 +51,9 @@ pub(super) struct Report {
     pub(super) exact: Option<String>,
     pub(super) rungs: Rungs,
     failure: Option<u8>,
+    /// The exit code of a config that did not load.
+    #[serde(skip)]
+    pub(super) unread_config: Option<u8>,
     diagnostics: Vec<Value>,
     #[serde(skip)]
     insights: Option<fastgate_analytics::insights::Snapshot>,
@@ -127,6 +130,7 @@ impl Report {
             exact: None,
             rungs: Rungs::none_ran(),
             failure: None,
+            unread_config: None,
             diagnostics: Vec::new(),
             insights: None,
             insight_memory: Vec::new(),
@@ -191,7 +195,7 @@ impl Report {
     }
 
     pub(super) fn refused(mut self, error: Failure) -> Self {
-        self.failure = Some(3);
+        self.failure = Some(self.unread_config.unwrap_or(3));
         // The packages of a tree that is not the one asked for answer nothing.
         self.judged = None;
         self.add(error.0);

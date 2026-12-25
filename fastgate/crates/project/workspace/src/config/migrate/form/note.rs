@@ -10,6 +10,8 @@ use std::path::PathBuf;
 pub enum NoteKind {
     /// The new files do not hold it. Somebody has to write it.
     ByHand,
+    /// The new files switch off a check that the old config did not have.
+    SwitchedOff,
     /// It is carried over, and works a little differently.
     Changed,
     /// It is gone, and nothing takes its place, because nothing needs it.
@@ -22,7 +24,7 @@ pub enum NoteKind {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Note {
     pub kind: NoteKind,
-    /// The old file, from the project's main folder.
+    /// The old file, or the new one that switches a check off, from the project's main folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]

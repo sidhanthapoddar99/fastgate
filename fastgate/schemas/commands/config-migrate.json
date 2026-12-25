@@ -89,14 +89,16 @@
               "kind": {
                 "enum": [
                   "by-hand",
+                  "switched-off",
                   "changed",
                   "dropped",
                   "comment"
                 ],
-                "description": "by-hand: the new files do not hold it, and somebody has to write it. changed: it came over and works a little differently. dropped: it is gone, and nothing needs it. comment: a comment whose setting went."
+                "description": "by-hand: the new files do not hold it, and somebody has to write it. switched-off: the old config had no built-in check of this kind there, so the new file named by `file` switches it off, and taking the line out turns it on. changed: it came over and works a little differently. dropped: it is gone, and nothing needs it. comment: a comment whose setting went."
               },
               "file": {
-                "type": "string"
+                "type": "string",
+                "description": "The old file, or with switched-off the new one."
               },
               "line": {
                 "type": "integer",

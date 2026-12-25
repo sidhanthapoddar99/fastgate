@@ -157,7 +157,7 @@ Every error code, its exit code and its title:
   FG2054  2  a .fastignore file cannot be read
   FG2055  3  the files a target reads could not be watched
   FG2056  3  the read audit is incomplete
-  FG2057  2  the project's config has the layout of fastgate 0.3.2 and older
+  FG2057  2  the config has the form of fastgate 0.8 or older
   FG2058  2  a local file changes what a commit's gate runs
   FG2059  2  Git ignores a project configuration file
   FG2060  2  this config was written for a fastgate older than the oldest this one reads

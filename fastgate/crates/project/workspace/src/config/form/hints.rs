@@ -20,11 +20,80 @@ pub(super) fn diagnostic(error: &DeError) -> Diagnostic {
 
 fn hint(error: &DeError, path: &[&str]) -> Option<String> {
     let (word, above) = path.split_last()?;
-    match error.kind {
-        Kind::UnknownKey { .. } => unknown(word, above),
+    match &error.kind {
+        Kind::UnknownKey { allowed } => before(word, allowed).or_else(|| unknown(word, above)),
         Kind::WrongType => wrong_type(word),
         _ => None,
     }
+}
+
+/// A word of the form before this one, the key of today that takes its part, and what to say when it
+/// is more than another name.
+type Before = (&'static str, &'static str, Option<&'static str>);
+
+/// The first line counts whose key the place knows, so nobody is sent to a key that is unknown
+/// there too.
+const BEFORE: &[Before] = &[
+    ("budget", "case-limit", None),
+    (
+        "cache-inputs",
+        "reuse",
+        Some("is called `reuse`: `never` is `false` now"),
+    ),
+    ("case-prefixes", "only", None),
+    ("command", "run", None),
+    ("command", "files", Some(A_COMMAND)),
+    ("command", "custom", Some(A_COMMAND)),
+    ("cwd", "root", None),
+    ("filter", "only", None),
+    ("inputs", "reads", None),
+    ("needs", "depends-on", Some("is gone: write `depends-on`")),
+    (
+        "needs",
+        "after",
+        Some("is gone: write `recipes`, `resources` or `after`"),
+    ),
+    ("needs", "recipes", Some("is gone: write `recipes`")),
+    ("outputs", "writes", None),
+    ("rewrites", "writes", None),
+    ("run-ignored", "ignored", None),
+    ("runner", "tool", None),
+    (
+        "runner",
+        "language",
+        Some("is gone: write `language`, which brings its tools"),
+    ),
+    ("runs", "run", None),
+    (
+        "selection",
+        "when",
+        Some("is called `when`: `opt-in` is `asked` now, and `affected` is `change`"),
+    ),
+    ("stop", "cleanup", None),
+    (
+        "target",
+        "test",
+        Some("is gone: write a group under `test`, or a command under `custom`"),
+    ),
+    (
+        "target",
+        "min-version",
+        Some("is gone: write its tests in a file of `.fastgate/boundaries/`"),
+    ),
+    ("threads", "parallel", Some("is gone: write `parallel`")),
+    ("timeout", "limit", None),
+];
+
+const A_COMMAND: &str = "is gone: write a command under `custom`, with `run`";
+
+fn before(word: &str, allowed: &[String]) -> Option<String> {
+    let known = |key: &str| allowed.iter().any(|allowed| allowed == key);
+    let mut lines = BEFORE.iter().filter(|(old, ..)| *old == word);
+    let (_, key, says) = lines.find(|(_, key, _)| known(key))?;
+    Some(match says {
+        None => format!("`{word}` is called `{key}`"),
+        Some(says) => format!("`{word}` {says}"),
+    })
 }
 
 /// The keys of the home's file that a project's file has not.
@@ -40,16 +109,8 @@ const OF_THE_COMPUTER: [&str; 7] = [
 
 fn unknown(word: &str, above: &[&str]) -> Option<String> {
     let parent = above.last().copied().unwrap_or_default();
-    let makes = matches!(above.first(), Some(&"recipes" | &"resources"));
     let check = matches!(parent, "lint" | "format" | "typecheck");
     let text = match (word, parent) {
-        ("needs", _) if makes => "`needs` is gone: write `depends-on`",
-        ("needs", _) => "`needs` is gone: write `recipes`, `resources` or `after`",
-        ("stop", _) => "`stop` is called `cleanup`",
-        ("runs", _) => "`runs` is called `run`",
-        ("threads", _) => "`threads` is gone: write `parallel`",
-        ("budget", _) => "`budget` is called `case-limit`",
-        ("timeout", _) => "`timeout` is called `limit`",
         ("tier" | "default-tier", _) => {
             "there are no tiers: give a group of tests `when: asked`, and it runs only by its name"
         }
