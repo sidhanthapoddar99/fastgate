@@ -307,7 +307,7 @@ The time is the core time divided by the threads used, so the two rows below it 
 
 ## Why checks ran again
 
-`fastgate analyze reuse` takes the same filters as `fastgate analyze`. When a recipe caused groups to run again without opening any of the changed files, it lists one entry per recipe with the affected groups, critical-path time cost, and a candidate `reads:` line (or recipe-trimming advice) replayed on the kept runs. A part of what `--top 4` prints:
+`fastgate analyze reuse` takes the same filters as `fastgate analyze`. When a recipe made groups run again although they opened none of the files that changed, it shows one entry for that recipe: the groups, the time lost, and a `reads:` line to try, or the advice to copy less. A part of what `--top 4` prints:
 
 ```text
 An earlier pass answered 473 times for a test target or a unit of a gate, which took 8h43m there. 13175 times one ran: 152h14m, core time 517h45m (415 unknown).

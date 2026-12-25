@@ -103,7 +103,7 @@ impl Lease {
 
     /// What the launch record says of a run that has `width` threads now.
     fn expansion(&self, width: u32) -> Option<u32> {
-        (width > self.threads()).then_some(width)
+        (width > self.granted_threads()).then_some(width)
     }
 
     fn subscribe(
@@ -200,6 +200,11 @@ impl CapacityEvents {
         self.ceiling
     }
 
+    /// The threads of the usual budget, which every growth but a loan stays within.
+    pub fn usual(&self) -> u32 {
+        self.usual
+    }
+
     /// The width of the run within the usual budget, at least the one it has now, with the memory for
     /// it. Existing waiters go first. Every check and the new width commit share one lock.
     fn within_usual(
@@ -226,26 +231,28 @@ impl CapacityEvents {
             return Ok(width);
         }
         self.settle(lease, &admission, &mut record, (width, &mut raises))?;
+        let ext = lease.external_memory();
         let held = lease.runner_memory();
         let known = raises.awaited.is_none() && !raises.refused;
         let grows = self.more_memory && record.raises() && known;
-        let offer = self.offer(store, &admission, (width, ceiling), (held, grows));
+        let offer = self.offer(store, &admission, (width, ceiling), (held, ext, grows));
         let Some(offer) = offer.filter(|offer| offer.width > width) else {
             return Ok(width);
         };
-        let (next, memory) = (offer.width, offer.memory);
-        let awaited = (memory > held).then_some(memory).or(raises.awaited);
+        let (next, total) = (offer.width, offer.memory);
+        let runner = total.saturating_sub(ext);
+        let awaited = (runner > held).then_some(runner).or(raises.awaited);
         let more = Raises { awaited, ..*raises };
-        let charge = (Some(next), record.remaining_threads);
-        record.set_width(charge, (lease.threads(), memory), Some(offer.saw));
-        record.borrowed |= self.lends() && next > lease.threads();
-        record.promised_memory = more.promise(held);
+        let charge = (lease.expansion(next), record.remaining_threads);
+        record.set_width(charge, (lease.granted_threads(), total), Some(offer.saw));
+        record.borrowed |= self.lends() && next > lease.granted_threads();
+        record.promised_memory = more.promise(held).map(|r| r.saturating_add(ext));
         store.write_launch(&admission, lease.run(), &record)?;
         *raises = more;
         admission
             .release()
             .map_err(|why| crate::store::unknown(lease.run(), &why.to_string()))?;
-        if memory > held && !self.raised(lease, &record, (width, next), &mut raises) {
+        if runner > held && !self.raised(lease, &record, (width, next), &mut raises) {
             return Ok(width);
         }
         Ok(next)
@@ -288,8 +295,8 @@ impl LaunchRecord {
             self.charged_memory(lease)?;
         }
         if memory.is_some() {
-            // The whole grant of a run that grew is its runner's.
-            lease.grant.memory = self.runner_memory(lease)?;
+            // Keep service memory split off while charging the full grown grant.
+            lease.grant.memory = self.total_memory(lease)?;
         }
         lease.grant.threads = threads;
         Ok(())

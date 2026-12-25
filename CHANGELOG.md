@@ -4,7 +4,7 @@
 
 Added
 
-- **Recipe rerun causes and candidate `reads:` lines:** when a recipe's output changes, `fastgate why`, reports, `fastgate analyze reuse`, and `fastgate improve` now name `recipe <name>` instead of `toolchain` on all platforms (carrying per-recipe hashes beside pass keys so existing 0.9.1 passes stay valid). On Linux, when a recipe modifies files in place and none of the changed files was opened or compiled from (and no service reads the recipe's files), fastgate records compact per-target facts (<= 64 KiB), groups them into one finding per recipe with critical-path cost, synthesizes a candidate `reads:` line covering opened, listed, and compiled (`BuiltFrom`) inputs (or advises copying less when the copy's top folder was listed), dry-run replays it on kept runs, and shows it at the end of runs losing over 10 s, in `fastgate improve`, and in `fastgate analyze reuse`.
+- **fastgate names the recipe that made checks run again, and the line that stops it.** `why`, the reports, `analyze reuse` and `improve` say `recipe <name>` instead of `toolchain`. On Linux they also say when no check opened any of the files that changed, how much time that cost, and which `reads:` line to try for each group. A run that lost more than 10 s this way says so at its end.
 - `alone: true` on `lint`, `format`, `typecheck` and `also` entries runs that check in a tool call of its own instead of sharing one with other boundaries (for example when another crate in the same call would switch on features this crate must not see). Normal value: `false`.
 
 Fixed
@@ -27,6 +27,8 @@ Fixed
 - `fastgate lint` and `fastgate typecheck` now run `custom` commands of that kind (`type: lint`, `format`, `typecheck`) alongside built-in checks instead of stopping with FG9014.
 - `fastgate check` now hints when a `custom` check omits `reads` (so it never reuses a pass, unless `reuse: false` is set) and when top-level `recipes` on a boundary do not reach a `custom` check.
 - `fastgate plan --explain` now accepts multiple paths and reports the checks triggered by `.fastgate/` config files and scripts instead of marking them ignored.
+- **A gate that started with few cores on a busy machine takes more as other work ends**, and more memory with them, by the same rule as `fastgate run`. Runs that wait still start first. `queue`, `status` and the report show the width it reached.
+- `fastgate queue exec` goes on with a warning when a boundary that it doesn't use has a config fault. `fastgate run` and `fastgate gate` still stop.
 - A group asking a `background: true` service for `refresh` is now refused when the config is read (`FG2013`) with what to write instead, rather than failing at run time with exit 3.
 - `FG6036` now names non-secret external changed files instead of labeling them protected, carries the changed file into last-round warnings, and names the recipe, target, or service that declared `writes` for it when known.
 

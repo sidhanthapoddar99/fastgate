@@ -70,7 +70,7 @@ impl Coordinator<'_, '_> {
         let capture = (capture, known.len() as u64);
         // The worker's verdicts settle from its report before its servers retire, so neither a slow
         // cleanup nor an interrupt during it changes them, and a failed cleanup adds to them.
-        let settled = settle::settle(report, capture, launched, interrupt, lease.runner_memory());
+        let settled = settle::settle(report, capture, launched, interrupt, lease.most_memory());
         let mut failed = Vec::new();
         if report.exit() != 0 || settled.is_err() {
             failed = self.failed(lease);

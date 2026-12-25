@@ -1209,3 +1209,77 @@ test "$(cat "$group/memory.oom.group")" = 0
     ]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
 }
+
+#[test]
+fn queue_exec_and_queue_commands_go_on_past_a_faulty_boundary_with_a_warning() {
+    let s = sample();
+    let root = s.dir.path();
+    let broken = "paths: ['**']\nreuse: never\n";
+    write_config(
+        root,
+        &[
+            ("fastgate.yaml", "id: broken-boundary-app\n"),
+            ("boundaries/bad.yaml", broken),
+        ],
+    );
+
+    // `queue exec` goes on with the project's identity and a warning.
+    let (doc, log) = exec(&s, "64MiB", &["sh", "-c", "echo ran"], 0);
+    assert_eq!(doc["exec"]["project"], "broken-boundary-app", "{doc:#}");
+    assert!(log.contains("ran"), "{log}");
+    assert!(
+        doc["diagnostics"].as_array().is_some_and(|diags| diags
+            .iter()
+            .any(|d| d["code"] == "FG2013" && d["severity"] == "warning")),
+        "expected FG2013 warning in queue exec JSON:\n{doc:#}"
+    );
+
+    let text_out = s.run(&["queue", "exec", "--edit", "--memory", "64MiB", "--", "true"]);
+    assert_eq!(code(&text_out), 0, "{}", stderr(&text_out));
+    assert!(
+        stderr(&text_out).contains("warning[FG2013]"),
+        "expected FG2013 warning on stderr:\n{}",
+        stderr(&text_out)
+    );
+
+    // Other queue commands also work inside the project.
+    for args in [
+        &["queue", "--json"][..],
+        &["queue", "why", "--json"][..],
+        &[
+            "queue",
+            "cancel",
+            "--project",
+            "broken-boundary-app",
+            "--json",
+        ][..],
+    ] {
+        let out = s.run(args);
+        assert_json_exit(&out, 0);
+    }
+
+    // `run` and `gate` still stop with FG2013.
+    for args in [&["run", "--json"][..], &["gate", "--json"][..]] {
+        let out = s.run(args);
+        let err = assert_json_exit(&out, 2);
+        assert!(
+            err["diagnostics"].as_array().is_some_and(|diags| diags
+                .iter()
+                .any(|d| d["code"] == "FG2013" && d["severity"] == "error")),
+            "expected FG2013 error for {args:?}:\n{err:#}"
+        );
+    }
+
+    // Without an explicit `id`, `queue exec` still falls back to the repository identity.
+    write_config(
+        root,
+        &[("fastgate.yaml", "{}\n"), ("boundaries/bad.yaml", broken)],
+    );
+    let (doc, _) = exec(&s, "64MiB", &["true"], 0);
+    assert!(
+        doc["diagnostics"].as_array().is_some_and(|diags| diags
+            .iter()
+            .any(|d| d["code"] == "FG2013" && d["severity"] == "warning")),
+        "expected FG2013 warning without explicit id:\n{doc:#}"
+    );
+}

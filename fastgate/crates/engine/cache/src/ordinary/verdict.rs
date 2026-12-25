@@ -392,8 +392,8 @@ fn input_parts(
         .collect()
 }
 
-/// Keyed digest matching how `fact_parts` hashes one recipe fact value.
 impl Results {
+    /// The hash of one recipe's `value`, as `fact_parts` keeps it beside the key.
     pub fn fact_part_hex(&self, value: &str) -> String {
         part_hex(&self.keys, Sha256::new_with_prefix(value))
     }

@@ -1,0 +1,3 @@
+# abseil-cpp 4ea0d22c: what `fastgate init` writes, and what one developer adds by hand. It is one group for the
+# whole project, with a pass of its own for each test program.
+min-version: 0.9.0

@@ -61,17 +61,19 @@ impl Progress {
     }
 }
 
-/// One block's run as it ended, with what it depended on before.
+/// One block's run as it starts, with what it depends on.
 struct Starting {
     before: Result<Arc<Evidence>, String>,
-    prior_made: Option<Files>,
+    /// The record of its last good end, which says what it made then.
+    prior: Option<Arc<Record>>,
     open: Open,
 }
 
+/// One block's run as it ended, with what it depended on before.
 struct Done {
     name: String,
     before: Result<Arc<Evidence>, String>,
-    prior_made: Option<Files>,
+    prior: Option<Arc<Record>>,
     ended: Ended,
 }
 
@@ -113,7 +115,7 @@ impl Blocks<'_> {
                     progress.waiting.remove(&name);
                     let Some(Starting {
                         before,
-                        prior_made,
+                        prior,
                         open,
                     }) = self.start(&name, (making, moment), &mut progress)
                     else {
@@ -129,7 +131,7 @@ impl Blocks<'_> {
                         let done = Done {
                             name,
                             before,
-                            prior_made,
+                            prior,
                             ended,
                         };
                         self.end(done, (making, moment), &mut progress);
@@ -144,7 +146,7 @@ impl Blocks<'_> {
                         let done = Done {
                             name,
                             before,
-                            prior_made,
+                            prior,
                             ended,
                         };
                         let _ = send.send(done);
@@ -179,15 +181,12 @@ impl Blocks<'_> {
             return None;
         }
         self.why_due(name, (making.fresh, moment))?;
-        let prior_made = record
-            .as_deref()
-            .filter(|rec| rec.failed.is_none() && !rec.made.each.is_empty())
-            .map(|rec| rec.made.clone());
         let before = self.before(name, record.as_deref(), moment);
+        let prior = record.filter(|rec| rec.failed.is_none() && !rec.made.each.is_empty());
         let open = self.begin(name, making.dir.path(), moment);
         Some(Starting {
             before,
-            prior_made,
+            prior,
             open,
         })
     }
@@ -225,7 +224,7 @@ impl Blocks<'_> {
         let Done {
             name,
             before,
-            prior_made,
+            prior,
             ended,
         } = done;
         let made = match ended.why {
@@ -243,7 +242,7 @@ impl Blocks<'_> {
             start_wait: None,
         };
         match made {
-            Ok(made) => report.unkept = self.good(&name, before, prior_made, (made, moment)),
+            Ok(made) => report.unkept = self.good(&name, before, prior, (made, moment)),
             Err(why) => {
                 let why = why.map(|why| making.redactor.apply(&why));
                 report.why = why.clone();
@@ -266,12 +265,10 @@ impl Blocks<'_> {
         &self,
         name: &str,
         before: Result<Arc<Evidence>, String>,
-        prior_made: Option<Files>,
+        prior: Option<Arc<Record>>,
         (made, moment): (Files, &Moment),
     ) -> Option<String> {
-        let last_diff = prior_made
-            .as_ref()
-            .and_then(|prior| MadeDiff::between(prior, &made));
+        let last_diff = prior.and_then(|prior| MadeDiff::between(&prior.made, &made));
         let mut record = Record {
             made,
             last_diff,

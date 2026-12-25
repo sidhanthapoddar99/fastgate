@@ -83,7 +83,7 @@ When something that a block reads changes while the block runs, the checks go on
 
 Every file that it made, by its content, for each check and block that names it, and for each check behind a recipe that waits for it. So nobody needs `reads` for these files, also when Git ignores them. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count. A link into `node_modules` or another tool's cache counts by where it leads.
 
-When a recipe changes and makes a check run again, `fastgate why`, reports, `fastgate analyze reuse`, and `fastgate improve` name `recipe <name>` (never `toolchain`). On Linux, when none of the in-place modified files was opened or compiled from (and no service reads the recipe's files), fastgate records one finding per recipe across all affected groups, replays a candidate `reads:` line over the kept runs (or advises trimming the recipe if the copy's top folder was listed), and surfaces it at the end of runs losing over 10 s, in `fastgate improve`, and in `fastgate analyze reuse`. After pasting a `reads:` line, edit a file the tests need and verify they run.
+When a recipe made a check run again, `fastgate why`, the reports, `fastgate analyze reuse` and `fastgate improve` name it: `recipe <name>`. On Linux fastgate also sees whether the check opened any of the files that changed. When it opened none, it says how much time was lost and which `reads:` line to try. It tried that line on the kept runs only, so it can miss a file: after you paste it, change a file that the tests need and see them run. When a check lists the top folder of the copy, no line can help, and the recipe should copy less.
 
 ## What you have to name in `reads`
 

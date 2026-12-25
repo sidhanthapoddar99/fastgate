@@ -11,10 +11,14 @@
 //!   runs alone.
 
 use fastgate_lint::tools::{LARGE_CRATE_BYTES, Takes};
-use fastgate_queue::Lease;
+use fastgate_queue::{
+    Lease,
+    lease::{CapacityEvents, LOOKS_AGAIN, Use},
+};
+use fastgate_schedule::Limits;
 use fastgate_schedule::run_table::{Allowance, Answer, Ask, Long, Table};
 use std::path::PathBuf;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 
 /// What one check needs of the run.
 pub(in super::super) struct Need {
@@ -38,8 +42,9 @@ pub(in super::super) struct Shared {
 
 impl Shared {
     pub(in super::super) fn of(lease: &Lease, apart: bool, low: bool) -> Self {
+        let threads = lease.sync_growth().unwrap_or_else(|_| lease.threads());
         Self {
-            threads: lease.threads(),
+            threads,
             memory: lease.runner_memory(),
             apart,
             low,
@@ -60,10 +65,21 @@ pub(super) fn run(
     order: Vec<usize>,
     needs: &[Need],
     shared: Shared,
+    grow: Option<(&Lease, Limits)>,
     work: impl Fn(usize, Share) + Sync,
 ) {
     let mut rows = Rows::new(order, needs, shared);
     let (tell, ended) = channel();
+    let mut watch = grow.and_then(|(lease, limits)| {
+        let wake = tell.clone();
+        let events = lease.capacity_events(&limits, true, move || {
+            let _ = wake.send(Event::Capacity);
+        })?;
+        (events.lends() || rows.shared.threads < events.ceiling()).then_some((lease, events))
+    });
+    if let Some((lease, events)) = &watch {
+        rows.grow(lease, events);
+    }
     let work = &work;
     std::thread::scope(|scope| {
         loop {
@@ -83,25 +99,64 @@ pub(super) fn run(
             if rows.running.is_empty() {
                 break;
             }
-            let Ok((unit, panicked)) = ended.recv() else {
-                break;
+            let watches = watch
+                .as_ref()
+                .is_some_and(|(_, events)| !rows.waiting.is_empty() || events.lends());
+            let event = if watches {
+                match ended.recv_timeout(LOOKS_AGAIN) {
+                    Ok(event) => event,
+                    Err(RecvTimeoutError::Timeout) => Event::Capacity,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                let Ok(event) = ended.recv() else {
+                    break;
+                };
+                event
             };
-            rows.ended(unit, panicked);
+            match event {
+                Event::Ended(unit, panicked) => {
+                    rows.ended(unit, panicked);
+                    if let Some((lease, events)) = &watch
+                        && events.lends()
+                    {
+                        rows.grow(lease, events);
+                    }
+                }
+                Event::Capacity => {
+                    if let Some((lease, events)) = &watch {
+                        rows.grow(lease, events);
+                        if !events.lends() && rows.shared.threads >= events.ceiling() {
+                            watch = None;
+                        }
+                    }
+                }
+            }
         }
     });
+    if let Some((lease, events)) = &watch {
+        rows.finish(lease, events);
+    }
     // A check that never ran must not look like one that found nothing to do.
     assert!(rows.waiting.is_empty(), "a check never got its share");
+}
+
+enum Event {
+    Ended(usize, bool),
+    Capacity,
 }
 
 /// Tells the end of a check when it is dropped, a panic included.
 struct End {
     unit: usize,
-    tell: Sender<(usize, bool)>,
+    tell: Sender<Event>,
 }
 
 impl Drop for End {
     fn drop(&mut self) {
-        let _ = self.tell.send((self.unit, std::thread::panicking()));
+        let _ = self
+            .tell
+            .send(Event::Ended(self.unit, std::thread::panicking()));
     }
 }
 
@@ -224,6 +279,78 @@ impl<'a> Rows<'a> {
         }
         self.running.retain(|other| *other != unit);
         if let Ok((table, _)) = self.table.next(&unit.to_string(), Ask::LongEnded) {
+            self.table = table;
+        }
+    }
+
+    /// Asks the queue for newly free threads and memory while units still wait, or returns
+    /// borrowed reserve threads when other runs arrive.
+    fn grow(&mut self, lease: &Lease, events: &CapacityEvents) {
+        if self.waiting.is_empty() && !events.lends() {
+            return;
+        }
+        let wanted = if self.waiting.is_empty() {
+            self.table.in_use()
+        } else {
+            self.wanted().max(self.shared.threads)
+        };
+        let before = lease.runner_memory();
+        let now = Use {
+            width: self.shared.threads,
+            wanted,
+        };
+        let next = events.adjust(lease, now, |width| {
+            self.set_width(width);
+            Ok::<_, Box<fastgate_diag::Diagnostic>>(self.table.in_use())
+        });
+        let Ok(next) = next else {
+            return;
+        };
+        let memory = lease.runner_memory();
+        self.shared.threads = next;
+        self.shared.memory = memory;
+        if memory > before {
+            let builds = self.needs.iter().any(|need| need.takes.job.is_some());
+            let kept = if builds { LARGE_CRATE_BYTES } else { 0 };
+            let allowance = Allowance {
+                memory: memory.saturating_sub(kept).max(1),
+                most: None,
+            };
+            self.table = self.table.raised(allowance);
+        }
+        self.set_width(next);
+    }
+
+    /// Returns any threads borrowed from the reserve once all units have finished, keeping
+    /// usual-budget growth for later gate steps.
+    fn finish(&mut self, lease: &Lease, events: &CapacityEvents) {
+        if !events.lends() || !events.borrows() {
+            return;
+        }
+        let usual = events.usual();
+        let kept = self.shared.threads.min(usual);
+        let now = Use {
+            width: kept,
+            wanted: kept.max(lease.granted_threads().min(usual)),
+        };
+        let _ = events.adjust(lease, now, |width| {
+            self.set_width(width);
+            Ok::<_, Box<fastgate_diag::Diagnostic>>(self.table.in_use())
+        });
+    }
+
+    fn wanted(&self) -> u32 {
+        let running = self.table.in_use();
+        let waiting = self
+            .waiting
+            .iter()
+            .map(|unit| self.needs[*unit].takes.threads)
+            .fold(0u32, u32::saturating_add);
+        running.saturating_add(waiting)
+    }
+
+    fn set_width(&mut self, slots: u32) {
+        if let Ok((table, _)) = self.table.next("", Ask::Width { slots: Some(slots) }) {
             self.table = table;
         }
     }

@@ -205,6 +205,7 @@ fn a_run_that_shares_its_grant_with_services_grows_within_its_own_part() {
         .unwrap();
     admission.release().unwrap();
     lease.runner_memory = (GIB * 3 / 4).into();
+    lease.external_memory = GIB / 4;
     let events = lease.subscribe(q, 8, || {}).unwrap();
     assert_eq!(grow(&events, &lease, 1, 6), 6);
     let record = store.registered_launch(&lease.registration()).unwrap();
@@ -542,4 +543,99 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         external_services: Default::default(),
     };
     assert_eq!(LaunchRecord::for_supplemental_claim(parent, 99), expected);
+}
+
+#[test]
+fn a_run_with_services_raises_runner_memory_while_keeping_service_memory_apart() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let limits = model::Limits::fixture(GIB / 4);
+    let mut q = Queue::new(store.clone(), limits);
+    q.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
+    let mut ticket = Ticket::fixture("run", 8, 6 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.shared_memory.insert("pg".into(), 2 * GIB);
+    ticket.ask.grow = Some(model::Growth {
+        base: 2 * GIB,
+        per_thread: 2 * GIB,
+        most: 16 * GIB,
+        ..Default::default()
+    });
+    ticket.ask = ticket.ask.granted(6 * GIB);
+    let record = model::Lease::fixture(ticket, 1);
+    let mut launch = LaunchRecord::for_ticket(&record.ticket);
+    launch.stage = Stage::Running;
+    launch.slice_dir = Some(store.root().join("run.slice"));
+    launch.external_memory = std::num::NonZeroU64::new(2 * GIB);
+    let admission = store.admission().unwrap();
+    let file = store
+        .write_lease_with_launch(&admission, &record, &launch)
+        .unwrap();
+    admission.release().unwrap();
+    let lease = Lease::held(&q, record.clone(), file, Duration::ZERO, GIB);
+    assert!(
+        lease.raises(),
+        "a run with services may still raise its runner memory"
+    );
+
+    launch.expanded_threads = Some(4);
+    launch.expanded_memory = Some(10 * GIB);
+    assert_eq!(launch.runner_memory(&record).unwrap(), 8 * GIB);
+    assert_eq!(launch.most_allowed(&record).unwrap(), 14 * GIB);
+    let mut applied = record.clone();
+    launch.apply_width(&mut applied).unwrap();
+    assert_eq!(applied.grant.threads, 4);
+    assert_eq!(applied.grant.memory, 10 * GIB);
+}
+
+#[test]
+fn a_gate_with_services_never_grows_past_the_machines_budget() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    // 16 GiB machine with 4 GiB reserve -> 12 GiB budget.
+    let limits = model::Limits::new(
+        fastgate_base::amount::Amount::Count(0),
+        Some(fastgate_base::amount::Amount::Count(4 * GIB)),
+        fastgate_base::amount::Amount::Count(GIB),
+        fastgate_base::amount::Amount::Count(0),
+        Duration::from_secs(30),
+    );
+    let mut q = Queue::new(store.clone(), limits);
+    q.probe = Probe::Fixed(Machine::fixed(16, 16 * GIB, 16 * GIB));
+    let mut ticket = Ticket::fixture("gate", 8, 6 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.shared_memory.insert("pg".into(), 2 * GIB);
+    ticket.ask.grow = Some(model::Growth {
+        base: 2 * GIB,
+        per_thread: 2 * GIB,
+        most: 12 * GIB,
+        ..Default::default()
+    });
+    ticket.ask = ticket.ask.granted(6 * GIB);
+    let record = model::Lease::fixture(ticket, 1);
+    let mut launch = LaunchRecord::for_ticket(&record.ticket);
+    launch.stage = Stage::Running;
+    launch.slice_dir = Some(store.root().join("gate.slice"));
+    launch.external_memory = std::num::NonZeroU64::new(2 * GIB);
+    let admission = store.admission().unwrap();
+    let file = store
+        .write_lease_with_launch(&admission, &record, &launch)
+        .unwrap();
+    admission.release().unwrap();
+    let mut lease = Lease::held(&q, record, file, Duration::ZERO, GIB);
+    lease.runner_memory = (4 * GIB).into();
+    lease.external_memory = 2 * GIB;
+    let events = lease.subscribe(q, 8, || {}).unwrap();
+    let admission = store.admission().unwrap();
+    let offer = events
+        .offer(&store, &admission, (1, 8), (4 * GIB, 2 * GIB, true))
+        .expect("offer");
+    assert!(
+        offer.memory > 6 * GIB && offer.memory <= 12 * GIB,
+        "total charge (runner + service) grows within 12 GiB budget: {offer:?}"
+    );
+    assert!(
+        offer.width > 2 && offer.width <= 5,
+        "runner memory <= 10 GiB funds 3..=5 threads at 2 GiB/thread: {offer:?}"
+    );
 }
