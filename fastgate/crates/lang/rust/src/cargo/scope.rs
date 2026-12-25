@@ -284,7 +284,7 @@ pub fn scoped_runs(runs: &BTreeMap<String, Run>, scopes: &Scopes) -> BTreeMap<St
 #[cfg(test)]
 mod tests {
     use super::automatic_scope;
-    use fastgate_workspace::config::load::load_at;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
     use std::fs;
 
     #[test]
@@ -307,7 +307,10 @@ mod tests {
             "paths: ['**']\nlanguage: rust\nlint: false\nformat: false\ntypecheck: false\n\
              test:\n  stepped: { recipes: [gen] }\n  plain: {}\n",
         );
-        let loaded = load_at(dir.path(), None).expect("config loads");
+        let loaded = load(&LoadOptions::files_only(Find::Upward(
+            dir.path().to_path_buf(),
+        )))
+        .expect("config loads");
         let stepped = &loaded.config.runs["rust.stepped"];
         let plain = &loaded.config.runs["rust.plain"];
         assert!(automatic_scope(&loaded.config, "rust.stepped", stepped).is_none());

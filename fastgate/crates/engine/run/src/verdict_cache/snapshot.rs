@@ -1180,7 +1180,7 @@ fn widened<'a>(
 #[cfg(test)]
 mod tests {
     use super::asked_from;
-    use fastgate_workspace::config::load::load_at;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
     use std::fs;
 
     #[test]
@@ -1200,7 +1200,10 @@ mod tests {
              plain: { type: test, root: dist/app, run: ['true'], reads: [] }\n",
         );
         write("app/code", "");
-        let loaded = load_at(dir.path(), None).expect("config loads");
+        let loaded = load(&LoadOptions::files_only(Find::Upward(
+            dir.path().to_path_buf(),
+        )))
+        .expect("config loads");
         let missing = dir.path().join("dist/app");
         let prepared = loaded.config.has_prerequisites_with_above("app.t", &[]);
         assert!(prepared);
