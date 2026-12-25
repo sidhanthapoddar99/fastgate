@@ -1,5 +1,5 @@
 //! Only the private Go settings file enables the integration test.
-use super::{Sample, Value, fixture, fs, old_project, project};
+use super::{Sample, Value, fixture, fs, project};
 use crate::common;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -21,11 +21,6 @@ impl Service {
             sample.config(&[("boundaries/app.yaml", &app)]);
             sample
         })
-    }
-
-    /// A project with this `fastgate.toml`, for the steps that only that form has.
-    fn old(config: impl FnOnce(&Path) -> String) -> Self {
-        Self::of(|dir| old_project(PLAIN, &config(dir)))
     }
 
     /// `project` gets the folder of the tools.
@@ -108,36 +103,23 @@ func TestSmoke(t *testing.T) {{
 }
 
 fn guarded(flags: &str) -> Service {
-    Service::old(|_| {
-        format!(
-            r#"
-[step.service]
-command = ["docker", "run", "fixture:1"]
-env = {{ GOENV = "off" }}
-
-[target.check]
-runner = "command"
-needs = ["service"]
-command = ["sh", "smoke.sh"]
-container-images = ["fixture:1"]
-{flags}
-"#
-        )
-    })
+    Service::new(&format!(
+        "  check:\n    type: test\n    run: [sh, setup.sh]\n    reads: []\n    \
+         container-images: ['fixture:1']\n{flags}"
+    ))
 }
-
 
 #[test]
 fn guard_defaults_key_the_go_settings_when_the_image_stays_the_same() {
     let guard = guarded("");
     guard.write("image", "bad");
     guard.write("settings", "GOFLAGS=-p=2\n");
-    let (first, code) = guard.check(&["check"]);
+    let (first, code) = guard.check(&["app.check"]);
     assert_eq!(code, 0, "{first}");
-    let (hit, _) = guard.check(&["check"]);
+    let (hit, _) = guard.check(&["app.check"]);
     assert!(!hit["targets"][0]["reused"].is_null(), "{hit}");
     guard.write("settings", "GOFLAGS=-p=2 -tags=integration\n");
-    let (last, code) = guard.check(&["check"]);
+    let (last, code) = guard.check(&["app.check"]);
     assert_eq!(code, 1, "{last}");
     assert_eq!(guard.probes(), 3);
 }
@@ -173,11 +155,11 @@ fn guard_defaults_unavailable_keep_the_tags_warn_and_store_no_pass() {
     fs::write(shim, body.replace("exec \"$real\"", refusing)).unwrap();
     guard.write("settings", "GOFLAGS=-tags=integration\n");
     guard.write("image", "bad");
-    let (doc, code) = guard.check(&["check"]);
+    let (doc, code) = guard.check(&["app.check"]);
     assert_eq!(code, 1, "the integration test ran: {doc}");
     guard.write("image", "good");
     for _ in 0..2 {
-        let (doc, code) = guard.check(&["check"]);
+        let (doc, code) = guard.check(&["app.check"]);
         assert_eq!(code, 0, "{doc}");
         assert!(
             doc.to_string().contains("without changing GOFLAGS"),
@@ -185,37 +167,6 @@ fn guard_defaults_unavailable_keep_the_tags_warn_and_store_no_pass() {
         );
         assert!(doc["targets"][0]["reused"].is_null(), "{doc}");
     }
-}
-
-#[test]
-fn guard_defaults_key_the_steps_own_settings_file() {
-    let guard = Service::old(|dir| {
-        format!(
-            r#"
-[step.service]
-command = ["sh", "setup.sh"]
-env = {{ GOENV = "{}/step-settings" }}
-[target.check]
-runner = "command"
-needs = ["service"]
-command = ["true"]
-env = {{ GOENV = "off" }}
-container-images = ["fixture:1"]
-"#,
-            dir.display()
-        )
-    });
-    guard.write("image", "bad");
-    guard.write("step-settings", "GOFLAGS=-p=2\n");
-    let (doc, code) = guard.check(&["check"]);
-    assert_eq!(code, 0, "{doc}");
-    let (again, _) = guard.check(&["check"]);
-    assert!(!again["targets"][0]["reused"].is_null(), "{again}");
-    guard.write("step-settings", "GOFLAGS=-p=2 -tags=integration\n");
-    let (doc, code) = guard.check(&["check"]);
-    assert_eq!(code, 3, "{doc}");
-    assert_eq!(doc["steps"][0]["passed"], false, "{doc}");
-    assert_eq!(guard.probes(), 3);
 }
 
 #[test]

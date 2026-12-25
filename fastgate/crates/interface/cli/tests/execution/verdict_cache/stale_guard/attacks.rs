@@ -346,9 +346,9 @@ fn failed_build_still_records_compiled_dependency_so_mv_swap_is_caught() {
     );
 }
 
-/// Targets that share external resources run one after another in one process. A target between
-/// two others copies an edit in with its old time, so Cargo still calls `mathlib` fresh for the
-/// third. The third must see the edit, as its key does, and never pass on the old build.
+/// Targets that run one after another in one serial run. A target between two others copies an
+/// edit in with its old time, so Cargo still calls `mathlib` fresh for the third. The third must
+/// see the edit, as its key does, and never pass on the old build.
 #[test]
 fn an_old_time_edit_between_two_serial_targets_reaches_the_later_one() {
     let project = Sample::new();
@@ -363,32 +363,38 @@ fn an_old_time_edit_between_two_serial_targets_reaches_the_later_one() {
     write_workspace(root, &crates);
     // Older than every build, so a copy that keeps its time leaves `mathlib` fresh to Cargo.
     write(root, "failing.rs", FAILING_LIB);
-    let rust = |name: &str, package: &str| {
-        format!("[target.{name}]\nrunner = 'rust'\npackages = ['{package}']\nlib = true\n")
-    };
     // A variable of its own keeps the later target out of the earlier one's build.
-    let config = format!(
-        "{}{}env = {{ APART = '1' }}\n[target.b-swap]\nrunner = 'command'\ncommand = ['cp', \
-         '-p', 'failing.rs', 'mathlib/src/lib.rs']\n\n[external.serial]\nroot = 'outside'\n\
-         targets = ['b-swap']\n",
-        rust("a-leaf", "leaf"),
-        rust("c-leaf2", "leaf2"),
-    );
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
-    write(root, ".gitignore", "/target\n/outside\n");
-    fs::create_dir(root.join("outside")).unwrap();
+    let api = "\
+language: rust
+paths: ['**']
+lint: false
+format: false
+typecheck: false
+test:
+  a-leaf: { packages: [leaf], programs: [lib] }
+  c-leaf2: { packages: [leaf2], programs: [lib], env: { APART: '1' }, after: [b-swap] }
+custom:
+  b-swap:
+    type: test
+    run: [cp, -p, failing.rs, mathlib/src/lib.rs]
+    reads: []
+    after: [a-leaf]
+";
+    project.config(&[("boundaries/api.yaml", api)]);
+    project.machine("cpu=1");
+    write(root, ".gitignore", "/target\n");
     commit_workspace(root);
     // Past the guard's quiet window, so a file it saw before the run counts as settled.
     std::thread::sleep(std::time::Duration::from_millis(2100));
-    let targets = ["a-leaf", "b-swap", "c-leaf2"];
+    let targets = ["api.a-leaf", "api.b-swap", "api.c-leaf2"];
     let (code, report) = run_targets(&project, &["--no-fail-fast"], &targets, &[]);
     // The first target passing shows that it ran before the copy.
-    assert_eq!(target(&report, "a-leaf")["status"], "passed", "{report:#}");
-    assert_eq!(target(&report, "b-swap")["status"], "passed", "{report:#}");
-    assert_eq!(target(&report, "c-leaf2")["status"], "failed", "{report:#}");
+    assert_eq!(target(&report, "api.a-leaf")["status"], "passed", "{report:#}");
+    assert_eq!(target(&report, "api.b-swap")["status"], "passed", "{report:#}");
+    assert_eq!(target(&report, "api.c-leaf2")["status"], "failed", "{report:#}");
     assert_eq!(code, 1, "{report:#}");
     let (_, again) = run_targets(&project, &["--no-fail-fast"], &targets, &[]);
-    let state = &target(&again, "c-leaf2")["cache"]["state"];
+    let state = &target(&again, "api.c-leaf2")["cache"]["state"];
     assert_ne!(state, "reused", "{again:#}");
 }
 

@@ -6,9 +6,6 @@ use std::path::Path;
 /// A service that ends with the run, so all checks of the run use one.
 pub(super) const WATCHED: &str =
     "run: [{ run: ['true'], background: true }], ready: ['true'], reads: []";
-/// A service that stays on for later runs.
-#[cfg(target_os = "linux")]
-pub(super) const KEPT: &str = "run: ['true'], ready: ['true'], cleanup: ['true'], reads: []";
 
 pub(super) const RUST: Kind = Kind {
     head: "language: rust\nlint: false\nformat: false\ntypecheck: false\ntest:\n",
@@ -76,22 +73,28 @@ pub(super) fn read(root: &Path) -> Loaded {
     load(&options).unwrap()
 }
 
-/// Whether this process has a fastgate home and a queue of its own, which the name of a kept
-/// service comes from. In any other process it runs the test `name` once more in one that has.
-#[cfg(target_os = "linux")]
-pub(super) fn in_its_own_home(name: &str) -> bool {
-    use fastgate_base::env::{HOME_ENV, PRIVATE_QUEUE_ENV};
-    if fastgate_queue::Store::uses_private_fixture() {
-        fastgate_store::Home::open(&fastgate_store::locate().unwrap()).unwrap();
-        return true;
+#[cfg(all(test, target_os = "linux"))]
+pub(super) mod linux {
+    /// A service that stays on for later runs.
+    pub(in super::super) const KEPT: &str =
+        "run: ['true'], ready: ['true'], cleanup: ['true'], reads: []";
+
+    /// Whether this process has a fastgate home and a queue of its own, which the name of a kept
+    /// service comes from. In any other process it runs the test `name` once more in one that has.
+    pub(in super::super) fn in_its_own_home(name: &str) -> bool {
+        use fastgate_base::env::{HOME_ENV, PRIVATE_QUEUE_ENV};
+        if fastgate_queue::Store::uses_private_fixture() {
+            fastgate_store::Home::open(&fastgate_store::locate().unwrap()).unwrap();
+            return true;
+        }
+        let own = tempfile::tempdir().unwrap();
+        let name = format!("commands::resources::funding::tests::{name}");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env(PRIVATE_QUEUE_ENV, own.path())
+            .env(HOME_ENV, own.path().join("home"))
+            .status();
+        assert!(status.unwrap().success());
+        false
     }
-    let own = tempfile::tempdir().unwrap();
-    let name = format!("commands::resources::funding::tests::{name}");
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &name, "--nocapture"])
-        .env(PRIVATE_QUEUE_ENV, own.path())
-        .env(HOME_ENV, own.path().join("home"))
-        .status();
-    assert!(status.unwrap().success());
-    false
 }

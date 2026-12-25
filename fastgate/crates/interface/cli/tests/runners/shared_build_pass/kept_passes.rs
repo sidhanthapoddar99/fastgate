@@ -3,8 +3,8 @@
 //! be older than its inputs, and names the files.
 
 use super::{
-    Checkout, DECLARED, LEAF2_ASSERT_3, PASS_3, USES_MATHLIB, assert_no_stale_warning,
-    assert_one_stale_warning, groups, stale_cause, targets,
+    Checkout, LEAF2_ASSERT_3, PASS_3, USES_MATHLIB, assert_no_stale_warning,
+    assert_one_stale_warning, groups, stale_cause,
 };
 use crate::common::cargo::write_crate;
 use crate::common::{assert_reused, target, write};
@@ -41,10 +41,13 @@ fn naming_the_compiler_for_another_check_leaves_running_cases_alone() {
 fn serial_run_stores_every_cacheable_pass_in_one_run() {
     let names: Vec<String> = (1..=6).map(|i| format!("t{i:02}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let config = format!(
-        "[step.prep]\ncommand = ['true']\noutputs = ['generated/**']\n{}{}",
-        targets(&names[..2], &format!("needs = ['prep']\n{DECLARED}")),
-        targets(&names[2..], DECLARED)
+    let checks: Vec<String> = names.iter().map(|name| format!("rust.{name}")).collect();
+    let checks: Vec<&str> = checks.iter().map(String::as_str).collect();
+    let prep = "run: ['true']\n";
+    let all_groups = format!(
+        "{}{}",
+        groups(&names[..2], ", recipes: [prep]"),
+        groups(&names[2..], "")
     );
     let mut crates = vec![("mathlib", "", PASS_3)];
     crates.extend(
@@ -52,8 +55,10 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
             .iter()
             .map(|name| (*name, USES_MATHLIB, LEAF2_ASSERT_3)),
     );
-    let checkout = Checkout::stepped(&config, &crates, |_| {}).one_thread();
-    let args = [&["--why"], &*names].concat();
+    let checkout =
+        Checkout::with_recipes(&[("recipes/prep.yaml", prep)], &all_groups, &crates, |_| {})
+            .one_thread();
+    let args = [&["--why"], &*checks].concat();
 
     let (first, exit1) = checkout.run(&args);
     assert_eq!(exit1, 0, "{first}");
@@ -64,11 +69,11 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
         "expected serial run diagnostic FG6015: {first}"
     );
     assert_no_stale_warning(&first);
-    // One build for the two targets that need the step, one for the rest.
+    // One build for the two targets that need the recipe, one for the rest.
     let builds = checkout.builds();
     assert_eq!(builds.len(), 2, "{builds:?}");
 
-    let stored = names[2..]
+    let stored = checks[2..]
         .iter()
         .filter(|name| {
             target(&first, name)["cache"]["why"]
@@ -85,7 +90,7 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
     let asked = checkout.metadata().len();
     let (second, exit2) = checkout.run(&args);
     assert_eq!(exit2, 0, "{second}");
-    assert_reused(&second, &names[2..]);
+    assert_reused(&second, &checks[2..]);
     // Only a command can change what the tools say, so the targets whose passes are reused take
     // the answers of the one before.
     let asked = checkout.metadata().len() - asked;

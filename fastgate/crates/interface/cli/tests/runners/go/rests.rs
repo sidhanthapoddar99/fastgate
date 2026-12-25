@@ -1,7 +1,7 @@
 //! A run over a change that holds only Go source lets a package that starts programs rest, when Go
 //! has its result. It proves less than a run of every package, so it stores no pass of the check.
 
-use super::{GO, OLD, old_project, project};
+use super::{GO, project};
 use crate::common::{Sample, commit, document, target, write};
 use serde_json::Value;
 use std::fs;
@@ -164,18 +164,6 @@ fn source_that_the_package_is_not_built_from_lets_it_rest_only_over_a_change() {
         &format!("{SERVER}func TestMore(t *testing.T) {{}}\n"),
     );
     assert!(!server.rested(CHANGED, 0));
-}
-
-#[test]
-fn a_change_that_is_not_known_in_full_runs_the_package() {
-    let config = format!("[selection]\nignore-untracked = ['scratch/**']\n{OLD}");
-    let mut server = Server::of(old_project(QUIET, &config), "go", SERVER);
-    server.edit_other();
-    server.write("scratch/x.txt", "left out of the change");
-    assert!(!server.rested(CHANGED, 0));
-    fs::remove_dir_all(server.sample.dir.path().join("scratch")).expect("removed");
-    server.edit_other();
-    assert!(server.rested(CHANGED, 0));
 }
 
 /// Git does not show the file, and the pass of another check does. So the change holds more than

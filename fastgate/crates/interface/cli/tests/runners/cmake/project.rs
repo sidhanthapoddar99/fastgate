@@ -21,14 +21,6 @@ pub(super) const ALONE: &str = "share-compiles: false\n";
 /// The one of a project that says nothing of it: worktrees share compiled files.
 pub(super) const SHARED: &str = "";
 
-/// [`C`] and [`ALONE`] in the form of `fastgate.toml`, for what only that form has.
-pub(super) const OLD: &str = "
-[target.c]
-runner = 'cmake'
-budget = '20s'
-share-compiles = false
-";
-
 pub(super) const CXX_LISTS: &str = "
 cmake_minimum_required(VERSION 3.15)
 project(fixture CXX)
@@ -114,11 +106,6 @@ impl Project {
 
     pub(super) fn cxx_in(parent: &Path) -> Option<Self> {
         Self::made(parent, ALONE, &CXX)
-    }
-
-    /// [`Project::cxx`] with the config [`OLD`].
-    pub(super) fn old_cxx() -> Option<Self> {
-        Self::new(&[&CXX[..], &[("fastgate.toml", OLD)]].concat())
     }
 
     /// Writes the boundary `c` and the language's file as the whole config.

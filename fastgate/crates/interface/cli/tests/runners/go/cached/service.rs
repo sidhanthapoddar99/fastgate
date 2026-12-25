@@ -1,6 +1,5 @@
 //! A setup client can change a service without a change in the checkout.
 
-use super::super::{OLD, old_project};
 use super::{Sample, Value, project};
 use crate::common::fixture;
 use std::fs;
@@ -36,7 +35,7 @@ fn service_guard_keeps_inherited_flags_when_an_image_script_runs_fresh() {
 fn check_service(mode: Mode) {
     let tools = tempfile::tempdir().unwrap();
     let folder = tools.path();
-    let step = fixture::container_step(folder);
+    fixture::container_step(folder);
     let calls = folder.join("calls");
     let path = fixture::shim(
         folder,
@@ -44,7 +43,7 @@ fn check_service(mode: Mode) {
         &format!("echo \"$* $GOFLAGS\" >> '{}'", calls.display()),
     );
     let path = format!("{}:{path}", folder.display());
-    let sample = service_project(folder, &step, mode);
+    let sample = service_project(folder, mode);
     let check = || service_run(&sample, &path, mode);
     prime_service(mode, check);
     fs::write(folder.join("image"), "bad").unwrap();
@@ -69,7 +68,7 @@ fn prime_service(mode: Mode, check: impl Fn() -> (Value, i32)) {
     }
 }
 
-fn service_project(folder: &std::path::Path, step: &str, mode: Mode) -> Sample {
+fn service_project(folder: &std::path::Path, mode: Mode) -> Sample {
     let test = format!(
         r#"package fixture
 import ("os"; "testing")
@@ -80,37 +79,48 @@ func TestService(t *testing.T) {{
 "#,
         folder.join("response").display()
     );
-    let target = service_target(mode);
-    let sample = old_project(&test, &format!("{step}{target}"));
+    let sample = project(&test);
+    sample.config(&[("boundaries/go.yaml", &service_boundary(mode))]);
     let dir = sample.dir.path();
+    let docker = folder.join("docker");
     if matches!(mode, Mode::Script | Mode::ImageScript) {
-        fs::write(dir.join("check.sh"), "exec go test ./...\n").unwrap();
-        crate::common::commit(dir, "require a service");
+        fs::write(
+            dir.join("check.sh"),
+            format!("set -e\n'{}' run fixture:1\nexec go test ./...\n", docker.display()),
+        )
+        .unwrap();
+    } else {
+        fs::write(
+            dir.join("wrap.sh"),
+            format!("set -e\n'{}' run fixture:1\nexec \"$@\"\n", docker.display()),
+        )
+        .unwrap();
     }
+    crate::common::commit(dir, "require a service");
     sample
 }
 
-fn service_target(mode: Mode) -> String {
-    let command = match mode {
-        Mode::Script | Mode::ImageScript => "command = ['sh', 'check.sh']",
-        _ => "",
-    };
+fn service_boundary(mode: Mode) -> String {
     let images = if matches!(mode, Mode::Image | Mode::ImageScript) {
-        "container-images = ['fixture:1']"
+        "    container-images: ['fixture:1']\n"
     } else {
         ""
     };
-    let common = format!("[target.go]\nneeds = ['service']\n{images}");
-    if command.is_empty() {
-        return OLD.replace("[target.go]", &common);
+    if matches!(mode, Mode::Native | Mode::Image) {
+        return format!(
+            "language: go\npaths: ['**']\nparallel: true\n\
+             env: {{ GOENV: 'off', GOFLAGS: '', GOTOOLCHAIN: local }}\n\
+             test:\n  unit:\n    wrap: [sh, wrap.sh]\n{images}"
+        );
     }
     let flags = if mode == Mode::ImageScript {
         ""
     } else {
-        "GOFLAGS = '-p=2 -short',"
+        "GOFLAGS: '-p=2 -short', "
     };
     format!(
-        "{common}\nrunner = 'command'\n{command}\nenv = {{ {flags} GOENV = 'off', GOTOOLCHAIN = 'local' }}\n"
+        "paths: ['**']\ncustom:\n  unit:\n    type: test\n    run: [sh, check.sh]\n    reads: []\n    \
+         env: {{ {flags}GOENV: 'off', GOTOOLCHAIN: local }}\n{images}"
     )
 }
 
@@ -119,7 +129,7 @@ fn service_run(sample: &Sample, path: &str, mode: Mode) -> (Value, i32) {
         crate::common::go_seed::cache_of(sample.home.path(), &crate::common::go_seed::Library::ALL);
     let out = sample
         .kept_command()
-        .args(["run", "go", "--json"])
+        .args(["run", "go.unit", "--json"])
         .env_remove("GOFLAGS")
         .envs((mode == Mode::ImageScript).then_some(("GOFLAGS", "-p=2 -short")))
         .env_remove("GOCACHE")

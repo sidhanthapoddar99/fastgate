@@ -13,10 +13,17 @@ fn checks(more: &str) -> String {
     )
 }
 
-/// `t` calls CTest through its step.
-const STEPPED: &str = "[boundary.lane]\npaths = ['ctest']\n\
-     [step.unit]\ncommand = ['./ctest']\ninputs = ['ctest']\n\
-     [target.t]\nboundary = 'lane'\nrunner = 'command'\ncommand = ['true']\nneeds = ['unit']\n";
+/// `lane.t` calls CTest through its recipe.
+const UNIT_RECIPE: &str = "run: ['./ctest']\nreads: ['ctest']\nwrites: ['out.txt']\n";
+const LANE: &str = "\
+paths: ['ctest']
+custom:
+  t:
+    type: test
+    run: ['true']
+    reads: []
+    recipes: [unit]
+";
 
 /// The FG2064 warnings of one command, and its report.
 fn said(project: &Project, args: &[&str]) -> (Vec<String>, Value) {
@@ -65,8 +72,11 @@ fn a_target_that_keeps_no_pass_gets_no_warning() {
 
 #[test]
 fn a_target_that_calls_ctest_through_its_step_is_warned_of_too() {
-    let project = lane(Project::command(STEPPED));
+    let project = lane(Project::custom_with(&[
+        ("recipes/unit.yaml", UNIT_RECIPE),
+        ("boundaries/lane.yaml", LANE),
+    ]));
     let (warnings, report) = said(&project, &["check"]);
     assert_eq!(warnings.len(), 1, "{report}");
-    assert!(warnings[0].contains("runs CTest in `t`,"), "{report}");
+    assert!(warnings[0].contains("runs CTest in `lane.t`,"), "{report}");
 }

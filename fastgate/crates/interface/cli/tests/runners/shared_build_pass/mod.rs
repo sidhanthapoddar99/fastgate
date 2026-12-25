@@ -27,25 +27,10 @@ pub(super) const LEAVES: [&str; 2] = ["rust.leaf", "rust.leaf2"];
 /// The end of the manifest of a crate that uses `mathlib`.
 pub(super) const USES_MATHLIB: &str = "[dependencies]\nmathlib = { path = '../mathlib' }\n";
 
-/// The usual setting of a target behind a step.
-pub(super) const DECLARED: &str = "cache-inputs = 'declared'\n";
-
 /// A group for the library of each of the crates `names`, with these `keys` behind a comma.
 pub(super) fn groups(names: &[&str], keys: &str) -> String {
     let group = |name| format!("{name}: {{ packages: [{name}], programs: [lib]{keys} }}\n");
     names.iter().map(group).collect()
-}
-
-/// A target for the library of each of the crates `names`, with `settings`, for the tests of a step.
-pub(super) fn targets(names: &[&str], settings: &str) -> String {
-    names
-        .iter()
-        .map(|name| {
-            format!(
-                "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n{settings}"
-            )
-        })
-        .collect()
 }
 
 /// A committed checkout, the folder fastgate runs in, and a `cargo` that records its calls.
@@ -69,14 +54,18 @@ impl Checkout {
         Self::of(sample, crates, prepare)
     }
 
-    /// The same with a `config` that has a `[step]`.
-    pub(super) fn stepped(
-        config: &str,
+    /// The same with recipe files in `.fastgate/recipes/`.
+    pub(super) fn with_recipes(
+        recipes: &[(&str, &str)],
+        groups: &str,
         crates: &[(&str, &str, &str)],
         prepare: impl FnOnce(&Path),
     ) -> Self {
         let sample = Sample::new();
-        sample.write("fastgate.toml", &crate::common::bounded(config));
+        let boundary = boundary(groups);
+        let mut files: Vec<(&str, &str)> = vec![("boundaries/rust.yaml", &boundary)];
+        files.extend(recipes.iter().copied());
+        sample.config(&files);
         Self::of(sample, crates, prepare)
     }
 

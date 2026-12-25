@@ -1,6 +1,7 @@
 //! What the runs of a repository are charged for a service that is kept between them, and when it is
 //! free for the next.
-use super::files::{COMMAND, KEPT, WATCHED, in_its_own_home, project, read};
+use super::files::linux::{KEPT, in_its_own_home};
+use super::files::{COMMAND, WATCHED, project, read};
 use super::*;
 use fastgate_base::RunId;
 use fastgate_queue::{Probe, Store};

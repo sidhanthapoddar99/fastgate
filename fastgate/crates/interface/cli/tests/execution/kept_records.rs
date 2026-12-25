@@ -8,25 +8,24 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-/// A target of two parts, one of which has three cases and is red while `red` is there, in the
-/// checkout or where no key sees it.
-const PARTS: &str = r#"
-[step.gen]
-command = ["true"]
-[target.cases]
-runner = "command"
-junit = true
-command = ["sh", "cases.sh"]
-selection = "opt-in"
-[target.plain]
-runner = "command"
-command = ["true"]
-selection = "opt-in"
-[target.all]
-runner = "parts"
-parts = ["cases", "plain"]
-needs = ["gen"]
-"#;
+/// Two checks sharing a recipe, one with three JUnit cases that turns red while `red` is there,
+/// in the checkout or where no key sees it.
+const GEN: &str = "run: [sh, -c, ': > gen.out']\nreads: []\nwrites: [gen.out]\n";
+const BOUNDARY: &str = "\
+paths: ['**']
+custom:
+  cases:
+    type: test
+    run: [sh, cases.sh]
+    report: junit
+    reads: []
+    recipes: [gen]
+  plain:
+    type: test
+    run: ['true']
+    reads: []
+    recipes: [gen]
+";
 
 const CASES: &str = r#"
 bad=; { test -e red || test -e .git/red; } && bad='<failure message="no"/>'
@@ -37,9 +36,9 @@ test -z "$bad"
 "#;
 
 fn sample() -> Sample {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&[("recipes/gen.yaml", GEN), ("boundaries/all.yaml", BOUNDARY)]);
     let root = sample.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), PARTS).expect("config");
+    fs::write(root.join(".gitignore"), "/gen.out\n").expect("gitignore");
     fs::write(root.join("cases.sh"), CASES).expect("script");
     fs::write(root.join("read.txt"), "one").expect("a file");
     commit(root, "all");
@@ -60,11 +59,12 @@ fn newest(sample: &Sample) -> Kept {
     records(&reader, &id).expect("read").expect("a record")
 }
 
-fn proof<'a>(kept: &'a Kept, part: &str) -> &'a Proof {
-    let of = |proof: &&Proof| proof.target == "all" && proof.part.as_deref() == Some(part);
+fn proof<'a>(kept: &'a Kept, name: &str) -> &'a Proof {
+    let target = format!("all.{name}");
+    let of = |proof: &&Proof| proof.target == target && proof.part.is_none();
     let mut all = kept.records.proofs.iter();
     all.find(of)
-        .unwrap_or_else(|| panic!("no {part}: {kept:?}"))
+        .unwrap_or_else(|| panic!("no {target}: {kept:?}"))
 }
 
 fn marks(names: &[&str]) -> BTreeSet<u64> {
@@ -81,17 +81,18 @@ fn run(sample: &Sample, exit: i32) -> Kept {
 /// Whether the list is whole, its cases and those that are not proved.
 type Seen = (bool, BTreeSet<u64>, BTreeSet<u64>);
 
-fn listed(kept: &Kept, part: &str) -> Option<Seen> {
+fn listed(kept: &Kept, name: &str) -> Option<Seen> {
+    let target = format!("all.{name}");
     let mut all = kept.cases.iter();
-    let found = all.find(|cases| cases.part.as_deref() == Some(part));
+    let found = all.find(|cases| cases.target == target && cases.part.is_none());
     found.map(|c| (c.whole, c.cases.clone(), c.unproved.clone()))
 }
 
 #[test]
 fn each_part_keeps_what_was_asked_of_it_its_script_and_its_cases() {
     let kept = run(&sample(), 0);
-    for part in ["cases", "plain"] {
-        let proof = proof(&kept, part);
+    for check in ["cases", "plain"] {
+        let proof = proof(&kept, check);
         assert_eq!(proof.kind, Proof::TEST);
         assert_eq!(proof.needs, Some(vec!["gen".to_owned()]));
         let filtered = proof.question.as_ref().map(|asked| asked.filtered);
@@ -121,15 +122,14 @@ fn a_pass_that_answers_says_so_and_leaves_the_cases_to_the_run_it_is_from() {
     assert_eq!((changed.count, changed.names), (0, Vec::new()));
 }
 
-/// The numbers by which a later look finds two runs of the same work. One part is red and then
-/// green. The other part and a target of its own are answered by then: the target before the run has
-/// a worker, and the part once it has one.
+/// The numbers by which a later look finds two runs of the same work. One check is red and then
+/// green. The other two are answered by then.
 #[test]
 fn two_runs_over_the_same_files_keep_the_same_numbers_whatever_became_of_them() {
     let sample = sample();
     let root = sample.dir.path();
-    let alone = format!("{PARTS}[target.alone]\nrunner = \"command\"\ncommand = [\"true\"]\n");
-    crate::common::write_project(root.join("fastgate.toml"), alone).expect("config");
+    let alone = format!("{BOUNDARY}  alone:\n    type: test\n    run: ['true']\n    reads: []\n");
+    sample.config(&[("recipes/gen.yaml", GEN), ("boundaries/all.yaml", &alone)]);
     commit(root, "one more");
     let red = root.join(".git/red");
     fs::write(&red, "").expect("the mark");
@@ -138,25 +138,25 @@ fn two_runs_over_the_same_files_keep_the_same_numbers_whatever_became_of_them() 
     let second = run(&sample, 0);
     let mut works = BTreeSet::new();
     for (name, before, after) in [
-        (("all", Some("cases")), Proof::RED, Proof::STORED),
-        (("all", Some("plain")), Proof::STORED, Proof::REUSED),
-        (("alone", None), Proof::STORED, Proof::REUSED),
+        ("all.cases", Proof::RED, Proof::STORED),
+        ("all.plain", Proof::STORED, Proof::REUSED),
+        ("all.alone", Proof::STORED, Proof::REUSED),
     ] {
         let of = |kept: &Kept| {
             let mut all = kept.records.proofs.iter();
-            let found = all.find(|proof| (&*proof.target, proof.part.as_deref()) == name);
+            let found = all.find(|proof| proof.target == name && proof.part.is_none());
             found
                 .cloned()
-                .unwrap_or_else(|| panic!("no {name:?}: {kept:?}"))
+                .unwrap_or_else(|| panic!("no {name}: {kept:?}"))
         };
         let (first, second) = (of(&first), of(&second));
         let checked = [&first, &second].map(|proof| proof.checked.as_deref());
-        assert_eq!(checked, [Some(before), Some(after)], "{name:?}");
+        assert_eq!(checked, [Some(before), Some(after)], "{name}");
         assert!(second.work.is_some() && second.evidence.is_some());
         assert_eq!(
             (first.work, first.evidence),
             (second.work, second.evidence),
-            "{name:?}"
+            "{name}"
         );
         works.insert(second.work);
     }

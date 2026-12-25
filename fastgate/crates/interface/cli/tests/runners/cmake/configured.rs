@@ -113,19 +113,19 @@ fn a_file_that_a_started_program_reads_counts() {
 fn a_promise_of_what_a_started_program_reads_spares_the_configure_after_other_edits() {
     let started =
         "execute_process(COMMAND sh \"${CMAKE_SOURCE_DIR}/value.sh\" OUTPUT_VARIABLE VALUE)";
-    let Some(project) = Project::old_cxx() else {
+    let Some(project) = Project::cxx() else {
         return;
     };
     reads(&project, started);
     project.write("value.sh", "cat \"$(dirname \"$0\")/value.local\"\n");
     project.write("value.local", "10");
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     let check = project.folders()[0].join("build/CMakeFiles/cmake.check_cache");
     let written = || fs::metadata(&check).and_then(|file| file.modified()).ok();
     let configures = |edit: &str| {
         project.write("notes.txt", edit);
         let before = written();
-        passes(&project.run(&["c", "--no-cache"]));
+        passes(&project.run(&["c.unit", "--no-cache"]));
         written() != before
     };
     assert!(configures("1"), "with no promise, any edit may matter");
@@ -139,8 +139,30 @@ fn a_promise_of_what_a_started_program_reads_spares_the_configure_after_other_ed
         "configured again for a file nothing promised reads"
     );
     project.write("value.local", "11");
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
+}
+
+/// `configure.looks: ['.git']` keeps the check cacheable without hitting `.git` unkeyable errors.
+#[test]
+fn configure_looks_git_caches_and_reuses_pass() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    project.write(
+        ".fastgate/languages/c.yaml",
+        "share-compiles: false\nconfigure: { looks: ['.git'] }\n",
+    );
+    commit(project.sample.dir.path(), "configure looks git");
+    let (first, exit) = project.run(&["--cache", "c.unit"]);
+    assert_eq!(exit, 0, "{first:#}");
+    let (second, exit) = project.run(&["--cache", "c.unit"]);
+    assert_eq!(exit, 0, "{second:#}");
+    assert_eq!(
+        crate::common::target(&second, "c.unit")["cache"]["state"],
+        "reused",
+        "{second:#}"
+    );
 }
 
 #[test]

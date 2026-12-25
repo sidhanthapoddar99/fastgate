@@ -3,8 +3,8 @@
 //! the tests or the build make there still does.
 
 use super::{
-    Checkout, DECLARED, LEAF2_ASSERT_3, LEAVES, assert_no_stale_warning, leaf_test_running_once,
-    stale_cause, targets, two_crates, two_groups,
+    Checkout, LEAF2_ASSERT_3, LEAVES, assert_no_stale_warning, leaf_test_running_once,
+    stale_cause, two_crates, two_groups,
 };
 use crate::common::{target, write};
 use serde_json::Value;
@@ -73,16 +73,17 @@ fn a_cold_build_of_one_check_beside_its_read_keeps_its_pass() {
     assert_first_run_counts(&checkout, &["rust.leaf"]);
 }
 
-/// The looks before and after a shared step both hold the folder, so the step is not blamed for it.
+/// The looks before and after a shared recipe both hold the folder, so the recipe is not blamed.
 #[test]
 fn a_cold_build_after_a_shared_step_keeps_every_pass() {
-    let step = "[step.prep]\ncommand = ['true']\ninputs = ['Cargo.toml']\n";
-    let settings = format!("needs = ['prep']\n{DECLARED}reads = ['data.txt']\n");
-    let names = ["leaf", "leaf2"];
-    let config = format!("{step}{}", targets(&names, &settings));
+    let prep = "run: [sh, -c, ': > prep.out']\nreads: ['Cargo.toml']\nwrites: ['prep.out']\n";
+    let groups = two_groups(", recipes: [prep], reads: ['data.txt']");
     let crates = two_crates(LEAF2_ASSERT_3, LEAF2_ASSERT_3);
-    let checkout = Checkout::stepped(&config, &crates, |root| write(root, "data.txt", "good\n"));
-    assert_first_run_counts(&checkout, &names);
+    let checkout = Checkout::with_recipes(&[("recipes/prep.yaml", prep)], &groups, &crates, |root| {
+        write(root, "data.txt", "good\n");
+        write(root, ".gitignore", "/target\n/prep.out\n");
+    });
+    assert_first_run_counts(&checkout, &LEAVES);
 }
 
 /// The folder is the one Cargo names, wherever it is and whatever its name.

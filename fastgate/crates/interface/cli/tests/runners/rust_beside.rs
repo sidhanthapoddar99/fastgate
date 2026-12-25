@@ -244,33 +244,6 @@ fn a_guest_beside_one_member_runs_each_time() {
     ran_in(again, "alone");
 }
 
-/// Where the config decides, the guest's pass answers too.
-#[test]
-fn a_guest_beside_one_member_keeps_its_pass_where_the_config_says_which_build() {
-    let told = ["group", "alone"].map(|one_target| {
-        let sample = Sample::new();
-        let config = crate::common::bounded(format!(
-            "[rust.test]\none-target = '{one_target}'\n\
-             [target.core]\nrunner = 'rust'\npackages = ['core']\n\
-             [target.app]\nrunner = 'rust'\npackages = ['app']\n\
-             [target.core-it]\nrunner = 'rust'\npackages = ['core']\nlib = true\ntest = ['it']\n"
-        ));
-        write(sample.dir.path(), "fastgate.toml", &config);
-        crates(&sample);
-        (sample, one_target)
-    });
-    settle();
-    let names = ["core", "core-it"];
-    for (sample, build) in told {
-        let doc = kept(&sample, &names);
-        let guest = target(&doc, "core-it");
-        assert!(guest["reused"].is_null(), "{doc}");
-        assert_eq!(guest["cases"]["passed"], 2, "{doc}");
-        assert_eq!(guest["rust_build"], build, "{doc}");
-        assert_reused(&kept(&sample, &names), &names);
-    }
-}
-
 /// Runs, one after the other, in a workspace where a test of `core-it` passes on one state of the
 /// feature that `app` turns on. The last run answers from the passes of those before it.
 struct Order {

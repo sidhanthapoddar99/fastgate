@@ -1,6 +1,6 @@
 //! Advice in the latest cache decision follows the current rules. A run by ID stays as recorded.
 
-use super::{CHECK, COMMAND, CUSTOM, NOTE, Project, commit, document, why};
+use super::{CHECK, CUSTOM, NOTE, Project, commit, document, why};
 
 #[track_caller]
 pub(in super::super) fn assert_hint(text: &str, path: &str) {
@@ -89,7 +89,7 @@ fn git_hidden_rules_cannot_narrow_coverage_but_force_added_rules_apply() {
 
 #[test]
 fn a_rule_file_below_a_nested_fastgate_folder_is_never_loaded() {
-    let p = Project::command(COMMAND);
+    let p = Project::custom(CUSTOM);
     p.write("sub/.fastgate/.fastignore", "*\n");
     commit(p.root(), "misplaced project rules");
     let out = p

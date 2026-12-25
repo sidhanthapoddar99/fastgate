@@ -39,12 +39,6 @@ pub(super) fn project_of(config: &[(&str, &str)], source: &str) -> Sample {
     package(source, |sample| sample.config(config))
 }
 
-pub(super) fn project_with(config: &str, source: &str) -> Sample {
-    package(source, |sample| {
-        crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
-    })
-}
-
 fn package(source: &str, configure: impl FnOnce(&Sample)) -> Sample {
     let sample = Sample::new();
     let dir = sample.dir.path();

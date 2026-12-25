@@ -1,122 +1,93 @@
-//! A part that two chosen targets run. It is one job for each of them, so it runs for both, and a
-//! pass of it answers for both when their steps are the same.
+//! A part named beside the check that runs it runs once, as that part.
 
-use super::whole::{NOTE, Project};
-use crate::common::{commit, document};
+use crate::common::{Sample, commit, document};
 use serde_json::Value;
+use std::fs;
+use std::path::Path;
 
-/// A step that every run takes, and one that also stops the targets from running side by side.
-const STEP: &str = "[step.make]\ncommand = ['true']\ninputs = ['data/input.txt']\n";
-const SERIAL: &str = "[step.make]\ncommand = ['cp', 'data/input.txt', 'made']\n\
-                      inputs = ['data/input.txt']\noutputs = ['made']\n";
+const BOUNDARY: &str = "\
+language: go
+paths: ['**']
+root: [one, two]
+lint: false
+format: false
+typecheck: false
+env: { GOENV: 'off', GOFLAGS: '', GOTOOLCHAIN: local }
+test:
+  unit:
+    reads: [data/input.txt]
+";
 
-/// Two targets that run the part `t`, after the steps that `one` and `two` name.
-fn project(step: &str, one: &str, two: &str) -> Project {
-    let parent = |name, steps| {
-        format!("[target.{name}]\nrunner = 'parts'\nparts = ['t']\nneeds = [{steps}]\n")
-    };
-    let config = format!(
-        "[boundary.code]\npaths = ['note', 'data/**']\n[target.t]\nboundary = 'code'\n\
-         selection = 'opt-in'\nrunner = 'command'\ncommand = ['sh', 'note']\n{}{}{step}",
-        parent("one", one),
-        parent("two", two)
-    );
-    let project = Project::command(&config);
-    project.write(".gitignore", "/made\n");
-    commit(project.root(), "the ignored output");
-    project
+const RECIPE: &str = "run: [cp, data/input.txt, made]\nreads: [data/input.txt]\nwrites: [made]\n";
+
+fn project(with_recipe: bool) -> Sample {
+    let mut boundary = BOUNDARY.to_owned();
+    let mut files: Vec<(&str, &str)> = Vec::new();
+    if with_recipe {
+        boundary.push_str("    recipes: [make]\n");
+        files.push(("recipes/make.yaml", RECIPE));
+    }
+    files.push(("boundaries/app.yaml", &boundary));
+    let sample = Sample::with_config(&files);
+    let root = sample.dir.path();
+    let git = root.join(".git");
+    for name in ["one", "two"] {
+        sample.write(
+            &format!("{name}/go.mod"),
+            &format!("module example.test/{name}\n\ngo 1.24\n"),
+        );
+        sample.write(
+            &format!("{name}/ok_test.go"),
+            &format!(
+                "package ok\nimport (\"os\"; \"testing\")\nfunc TestOk(t *testing.T) {{\n\
+                 if _, err := os.ReadFile(\"../data/input.txt\"); err != nil {{ t.Fatal(err) }}\n\
+                 f, err := os.OpenFile({:?}, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)\n\
+                 if err != nil {{ t.Fatal(err) }}\n\
+                 defer f.Close()\n\
+                 if _, err := f.WriteString(\"run\\n\"); err != nil {{ t.Fatal(err) }}\n\
+                 }}\n",
+                git.join(format!("ran-{name}"))
+            ),
+        );
+    }
+    sample.write("data/input.txt", "seed");
+    sample.write(".gitignore", "/made\n");
+    commit(root, "multi-root boundary");
+    sample
 }
 
-/// How often the part ran in `fastgate run` with `args`, which ends with `exit`, and the report.
+fn ran_count(root: &Path, part: &str) -> usize {
+    let text = fs::read_to_string(root.join(".git").join(format!("ran-{part}"))).unwrap_or_default();
+    text.lines().count()
+}
+
+/// How often part `one` ran in `fastgate run` with `args`, which ends with `exit`, and the report.
 #[track_caller]
-fn ran(project: &Project, args: &[&str], exit: i32) -> (usize, Value) {
-    let before = project.ran();
-    let mut command = project.sample.kept_command();
+fn ran(sample: &Sample, args: &[&str], exit: i32) -> (usize, Value) {
+    let root = sample.dir.path();
+    let before = ran_count(root, "one");
+    let mut command = sample.kept_command();
     let out = command.args(["run", "--json"]).args(args).output();
     let (report, ended) = document(&out.expect("the binary runs"));
     assert_eq!(ended, exit, "{args:?}: {report}");
-    (project.ran() - before, report)
-}
-
-#[test]
-fn a_pass_of_a_part_answers_both_targets_that_run_it() {
-    for (step, needs) in [("", ""), (STEP, "'make'"), (SERIAL, "'make'")] {
-        let project = project(step, needs, needs);
-        let (count, report) = ran(&project, &["one", "two"], 0);
-        assert_eq!(count, 2, "nothing is known yet, {step}: {report}");
-        for args in [&["one", "two"][..], &["two"], &["one"]] {
-            let (count, report) = ran(&project, args, 0);
-            assert_eq!(count, 0, "{args:?}, {step}: {report}");
-        }
-        project.write("data/input.txt", "edited");
-        let (count, report) = ran(&project, &["one", "two"], 0);
-        assert_eq!(count, 2, "an edit, {step}: {report}");
-        let (count, report) = ran(&project, &["--changed", "HEAD"], 0);
-        assert_eq!(count, 0, "the edit passed, {step}: {report}");
-    }
-}
-
-/// The step of one target may make what the part reads, so its pass says nothing of the other.
-#[test]
-fn a_part_after_other_steps_runs_for_each_target() {
-    let project = project(STEP, "'make'", "");
-    for round in ["first", "second"] {
-        let (count, report) = ran(&project, &["one", "two"], 0);
-        assert_eq!(count, 2, "{round}: {report}");
-    }
-}
-
-/// One of the two is green, and the other one red over the same files. Red once in a run is red,
-/// whichever came first and whether the two run one after another or side by side.
-#[test]
-fn a_part_that_is_red_for_one_of_its_targets_keeps_no_pass() {
-    let first = "if mkdir 'GIT/first' 2> /dev/null; then exit 1; fi\n";
-    let second = "mkdir 'GIT/first'\n";
-    let alone = "[machine]\ncpu = '1'\n";
-    let serial = (SERIAL, "'make'");
-    for (step, red) in [
-        (("", ""), first),
-        (("", ""), second),
-        // With one thread, the second target would find the pass of the first.
-        ((alone, ""), first),
-        (serial, first),
-        (serial, second),
-    ] {
-        for older in [false, true] {
-            red_once(step, red, older);
-        }
-    }
-}
-
-/// Runs both targets with a test that `red` makes red for one of them, over an `older` pass or none.
-fn red_once((step, needs): (&str, &str), red: &str, older: bool) {
-    let project = project(step, needs, needs);
-    project.write("note", &format!("{NOTE}[ -e 'GIT/calm' ] && exit 0\n{red}"));
-    commit(project.root(), "a test that is red once");
-    let mut args = vec!["--no-fail-fast", "one", "two"];
-    if older {
-        project.write(".git/calm", "");
-        assert_eq!(ran(&project, &["one"], 0).0, 1, "nothing is known yet");
-        assert_eq!(ran(&project, &["one"], 0).0, 0, "the older pass answers");
-        std::fs::remove_file(project.root().join(".git/calm")).expect("removed");
-        args.insert(0, "--no-cache");
-    }
-    let (count, report) = ran(&project, &args, 1);
-    assert_eq!(count, 2, "{step}{red}: {report}");
-    project.write(".git/calm", "");
-    let (count, report) = ran(&project, &["one"], 0);
-    assert_eq!(count, 1, "no pass, {older}, {step}{red}: {report}");
+    (ran_count(root, "one") - before, report)
 }
 
 /// A target that is named beside the one that runs it as a part runs once, as that part.
 #[test]
 fn a_target_named_beside_the_one_that_runs_it_runs_once() {
-    for step in ["", SERIAL] {
-        let project = project(step, if step.is_empty() { "" } else { "'make'" }, "");
-        for (round, names) in [["one", "t"], ["t", "one"]].into_iter().enumerate() {
-            project.write("data/input.txt", &format!("{round}"));
-            let (count, report) = ran(&project, &names, 0);
-            assert_eq!(count, 1, "{names:?}, {step}: {report}");
+    for with_recipe in [false, true] {
+        let sample = project(with_recipe);
+        for (round, names) in [
+            ["app.unit", "app.unit-one"],
+            ["app.unit-one", "app.unit"],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            sample.write("data/input.txt", &format!("{round}"));
+            let (count, report) = ran(&sample, &names, 0);
+            assert_eq!(count, 1, "{names:?}, recipe={with_recipe}: {report}");
         }
     }
 }

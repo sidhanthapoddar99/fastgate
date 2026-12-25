@@ -7,7 +7,7 @@ mod hints;
 
 pub(super) use hints::assert_hint;
 
-use super::rust::{project_of, project_with};
+use super::rust::project_of;
 use crate::common::busy::until_beside;
 use crate::common::{Sample, commit, document, git, target};
 use serde_json::Value;
@@ -15,9 +15,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-
-/// The fixture writer adds a project-wide boundary to this target.
-pub(super) const COMMAND: &str = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\n";
 
 /// A boundary whose only check is `unit`, a command. A line that is added at the end belongs to it.
 pub(super) const CUSTOM: &str = "\
@@ -119,13 +116,6 @@ impl Project {
     /// Commits this boundary `app` as the whole config.
     pub(super) fn boundary(&self, app: &str) {
         self.config(&[("boundaries/app.yaml", app)]);
-    }
-
-    pub(super) fn command(config: &str) -> Self {
-        let project = Self::of(project_with(config, ""));
-        project.write("note", NOTE);
-        commit(project.root(), "the command");
-        project
     }
 
     /// The project with its Rust package in the folder `app`, so nothing beside that folder is its
@@ -393,22 +383,6 @@ fn a_private_file_is_keyed_without_being_opened() {
     project.fresh_once("the file cannot be opened");
 }
 
-/// A step that a target needs does not start when the target's pass is reused, and it needs no
-/// `inputs`, because the key holds the whole checkout.
-#[test]
-fn a_step_starts_only_for_a_miss_and_need_not_say_what_it_reads() {
-    let step = "needs = ['s']\n[step.s]\ncommand = ['sh', 'step']\n";
-    let project = Project::command(&format!("{COMMAND}{step}"));
-    project.write("step", "echo run >> 'GIT/steps'\n");
-    let steps =
-        || fs::read_to_string(project.git.join("steps")).map_or(0, |text| text.lines().count());
-    project.fresh_once("the first run");
-    assert_eq!(steps(), 1);
-    project.write("step", "echo run >> 'GIT/steps'\n# edited\n");
-    project.fresh_once("the step's script changed");
-    assert_eq!(steps(), 2);
-}
-
 /// A narrower boundary keeps its pass across an edit outside it. The old boundary still sees it.
 #[test]
 fn a_pass_of_a_smaller_boundary_does_not_answer_for_a_larger_one() {
@@ -475,19 +449,32 @@ fn a_new_file_outside_the_projects_folder_keeps_the_pass() {
     runs(0, "nothing changed since");
 }
 
-/// A step writes its outputs on each run, so an output that Git lists counts by its content.
+/// A recipe writes its outputs on each run, so an output that Git lists counts by its content.
 #[test]
 fn a_listed_file_that_a_step_writes_again_stops_no_reuse() {
-    let step = "needs = ['s']\n[step.s]\ncommand = ['sh', 'step']\noutputs = ['made.txt']\n";
-    let project = Project::command(&format!("{COMMAND}{step}"));
+    let recipe = "run: [sh, step]\nreads: [made.in, trigger.txt]\nwrites: [made.txt]\n";
+    let app = "\
+paths: [note, made.txt]
+custom:
+  unit:
+    type: test
+    run: [sh, note]
+    reads: []
+    recipes: [s]
+";
+    let project = Project::custom_with(&[("recipes/s.yaml", recipe), ("boundaries/app.yaml", app)]);
     project.write("step", "cat made.in > made.txt\n");
     project.write("made.in", "one");
-    project.fresh("the step makes the file");
-    project.fresh_once("the step writes the same content");
+    project.write("trigger.txt", "a");
+    let first = project.fresh("the recipe makes the file");
+    assert!(why(&first).contains("was stored"), "{first}");
+    project.write("trigger.txt", "b");
+    project.reused("the recipe runs again and writes the same content");
     project.write("made.in", "two");
-    let report = project.fresh("the step writes other content");
-    assert!(why(&report).contains("`made.txt`"), "{report}");
-    project.fresh_once("and then the same again");
+    let report = project.fresh("the recipe writes other content");
+    assert!(why(&report).contains("was stored"), "{report}");
+    project.write("trigger.txt", "c");
+    project.reused("and then the same again");
 }
 
 /// What this is all for: a large tree that did not change is answered without reading its files.

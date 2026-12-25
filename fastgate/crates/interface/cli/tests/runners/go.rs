@@ -28,17 +28,6 @@ env: { GOENV: 'off', GOFLAGS: '', GOTOOLCHAIN: local }
 test: { unit: {} }
 ";
 
-/// [`GO`] in the form of `fastgate.toml`, for what only that form has.
-const OLD: &str = "
-[target.go]
-runner = 'go'
-parallel = true
-[target.go.env]
-GOENV = 'off'
-GOFLAGS = ''
-GOTOOLCHAIN = 'local'
-";
-
 /// What `fastgate check` says of a check that builds with trimmed paths.
 const TRIMMED: &str = "Go builds `go.unit` with -trimpath";
 
@@ -50,14 +39,6 @@ fn config(sample: &Sample, boundary: &str) {
 fn project(test: &str) -> Sample {
     let sample = go_seed::sample();
     config(&sample, GO);
-    committed(sample, test)
-}
-
-/// [`project`] with this `fastgate.toml`.
-fn old_project(test: &str, text: &str) -> Sample {
-    let sample = go_seed::sample();
-    let file = sample.dir.path().join("fastgate.toml");
-    crate::common::write_project(file, text).expect("config");
     committed(sample, test)
 }
 

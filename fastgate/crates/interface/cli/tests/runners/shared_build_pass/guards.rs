@@ -5,8 +5,8 @@
 //! - a fresh run with no edit still stores every pass, not only the first and the last
 
 use super::{
-    Checkout, DECLARED, LEAF2_ASSERT_3, LEAVES, PASS_3, USES_MATHLIB, assert_no_stale_warning,
-    groups, stale_cause, targets, two_crates, two_groups,
+    Checkout, LEAF2_ASSERT_3, LEAVES, PASS_3, USES_MATHLIB, assert_no_stale_warning, groups,
+    stale_cause, two_crates, two_groups,
 };
 use crate::common::{assert_reused, target, write_script};
 
@@ -189,19 +189,18 @@ const MAKES_A_FOLDER: &str = "fn main() {\n    let made = std::path::Path::new(e
 /// file. The step ends before the build begins, so what it made beside a read moved nothing since.
 #[test]
 fn a_folder_that_a_shared_step_moved_is_not_named_with_the_one_that_moved_later() {
-    let step = "[step.prep]\ncommand = ['mkdir', '-p', 'app/target']\ninputs = ['Cargo.toml']\n";
-    let reads = "reads = ['mathlib/data.txt', 'app/data.txt']\n";
-    let settings = format!("needs = ['prep']\n{DECLARED}{reads}");
-    let config = format!("{step}{}", targets(&["leaf", "leaf2"], &settings));
+    let prep = "run: [sh, -c, 'mkdir -p app/target && : > app/target/prep.out']\n\
+                reads: ['Cargo.toml']\nwrites: ['app/target/prep.out']\n";
+    let groups = two_groups(", recipes: [prep], reads: ['mathlib/data.txt', 'app/data.txt']");
     let crates = two_crates(LEAF2_ASSERT_3, LEAF2_ASSERT_3);
-    let checkout = Checkout::stepped(&config, &crates, |root| {
+    let checkout = Checkout::with_recipes(&[("recipes/prep.yaml", prep)], &groups, &crates, |root| {
         crate::common::write(root, "mathlib/data.txt", "good\n");
         crate::common::write(root, "app/data.txt", "good\n");
         crate::common::write(root, "mathlib/build.rs", MAKES_A_FOLDER);
         crate::common::write(root, ".gitignore", "target/\n");
     })
     .one_thread();
-    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
+    let (doc, exit) = checkout.run(&LEAVES);
     assert_eq!(exit, 0, "{doc}");
     let cause = stale_cause(&doc);
     assert!(cause.contains("a name was made or removed"), "{cause}");

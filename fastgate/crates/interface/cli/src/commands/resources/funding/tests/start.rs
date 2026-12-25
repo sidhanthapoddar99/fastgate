@@ -183,30 +183,34 @@ fn a_run_does_not_wait_for_a_runner_the_machine_can_never_fund() {
     assert!(run.offered(total, 9 * GIB).1.is_some());
 }
 
-/// What a run used, and the cap that stopped one, are the runner's alone, so the container comes on
-/// top. Only the container's own part outlasts the wait for them.
-#[cfg(target_os = "linux")]
-#[test]
-fn what_earlier_runs_show_is_kept_beside_the_container() {
-    use super::files::{KEPT, in_its_own_home};
-    if !in_its_own_home("start::what_earlier_runs_show_is_kept_beside_the_container") {
-        return;
-    }
-    for (service, stops) in [(WATCHED, true), (KEPT, true), (WATCHED, false)] {
-        let mut run = Fixture::new(COMMAND, service, 4);
-        let (_, history) = run.sized();
-        if stops {
-            history.record_stop(8 * GIB).unwrap();
-        } else {
-            history.record_whole(used(8 * GIB), None).unwrap();
+#[cfg(all(test, target_os = "linux"))]
+mod linux {
+    use super::super::files::linux::{KEPT, in_its_own_home};
+    use super::*;
+
+    /// What a run used, and the cap that stopped one, are the runner's alone, so the container
+    /// comes on top. Only the container's own part outlasts the wait for them.
+    #[test]
+    fn what_earlier_runs_show_is_kept_beside_the_container() {
+        if !in_its_own_home("start::linux::what_earlier_runs_show_is_kept_beside_the_container") {
+            return;
         }
-        for free in [11 * GIB, 12 * GIB - 1, 12 * GIB] {
-            let waits = (free < 12 * GIB).then_some(12 * GIB);
-            // An ask with a kept service gets no less than it asks for.
-            let starts = service != KEPT || waits.is_none();
-            let offered = run.offered(64 * GIB, free);
-            let answer = (waits, starts.then_some(free));
-            assert_eq!(offered, answer, "{service} {stops} {free}");
+        for (service, stops) in [(WATCHED, true), (KEPT, true), (WATCHED, false)] {
+            let mut run = Fixture::new(COMMAND, service, 4);
+            let (_, history) = run.sized();
+            if stops {
+                history.record_stop(8 * GIB).unwrap();
+            } else {
+                history.record_whole(used(8 * GIB), None).unwrap();
+            }
+            for free in [11 * GIB, 12 * GIB - 1, 12 * GIB] {
+                let waits = (free < 12 * GIB).then_some(12 * GIB);
+                // An ask with a kept service gets no less than it asks for.
+                let starts = service != KEPT || waits.is_none();
+                let offered = run.offered(64 * GIB, free);
+                let answer = (waits, starts.then_some(free));
+                assert_eq!(offered, answer, "{service} {stops} {free}");
+            }
         }
     }
 }
