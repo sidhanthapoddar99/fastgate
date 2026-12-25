@@ -539,6 +539,9 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
+        if let Some(why) = super::behind::forgotten(loaded, target, &reach.words) {
+            return Err(Unkeyable::keyless(why));
+        }
         facts.extend(ignore_rules(loaded));
         let data_note = reach.data_note();
         // What the commands that start in the target's own context reached: its own, its hooks'
