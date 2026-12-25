@@ -1,0 +1,69 @@
+# To look things up, not to copy: every option of a recipe, once. A real recipe needs few of them.
+
+# ── WHAT IT IS ───────────────────────────────────────────────
+description: Makes the engine for the web app   # normal: none
+language: python                    # of the code that it builds or runs; normal: none
+                                    # rust, python, typescript, javascript, go, c, csharp
+
+# ── FOR ALL BLOCKS (a block's own value wins) ────────────────
+platform: wasm32-unknown-unknown    # the system that it builds for; normal: this computer
+args: { mode: dev }                 # values for "{mode}"; a boundary can't change them
+env: { DATA_DIR: "{project}/data" } # variables; {project} is the full path of this checkout
+limit: 10m                          # for one block; normal: 60m
+root: tools                         # where `run` starts; normal: the main folder
+
+# ── WHAT IT WAITS FOR ────────────────────────────────────────
+recipes: [types]                    # other recipes; `types.api` would be one block
+
+# ── WHAT IT RUNS ─────────────────────────────────────────────
+blocks:                             # side by side, unless one depends on another
+  data:                             # just a name: comprehensive.data
+    description: The word list      # normal: none
+    run:                            # in order; when one fails, the block fails
+      - [python, clean.py]
+      - [python, words.py]
+    reads: [tools/words.csv]        # when one of these changes, only this block runs again
+    writes: [data/**]               # what it makes; when one is missing, it runs again
+
+  wasm:                             # the options of the top once more, only for this block
+    language: rust
+    platform: wasm32-wasip1
+    args: { mode: release }
+    env: { RUST_LOG: warn, ENGINE_DIR: "{project}/web/src/engine" }
+    export: [ENGINE_DIR]            # names of `env` that each check gets which names this block
+    limit: 20m
+    root: crates/engine
+    depends-on: [data]              # blocks of this file; it may read what they wrote
+    packages: [engine]              # Rust, Go: the code, with everything that it uses
+    reads: [crates/engine/words.txt]   # data that it opens, besides the code
+    run: [wasm-pack, build, "--{mode}", --out-dir, ../../web/src/engine]
+    writes: [web/src/engine/**]     # from the main folder, also with `root`
+    reuse: false                    # run it every time; normal: true
+    sandbox: false                  # for a command that the sandbox stops; normal: true
+
+  schema:                           # needs a server for a moment, so it starts one
+    request:                        # fastgate gives a free one of each: port, name, folder
+      DB_PORT: port
+      DB_NAME: name
+    env: { DATABASE_URL: "postgres://postgres:test@127.0.0.1:{DB_PORT}/app" }
+    root: .
+    run:
+      - [sh, .fastgate/scripts/pg.sh, start]
+      - [sh, .fastgate/scripts/pg.sh, migrate, migrations]
+      - [python, tools/schema.py]
+    cleanup:                        # at the end, also when a command failed
+      - [sh, .fastgate/scripts/pg.sh, remove]
+    reads: [migrations/**]
+    writes: [docs/schema.sql]
+
+# ── GOOD TO KNOW ─────────────────────────────────────────────
+# Only one block? Leave out `blocks` and write its options at the top.
+# Two ways that write to two places, such as dev and release, are two blocks.
+# "{name}" is a value of `args`, `request` or `env`. Keep the quotes. {{ and }} are braces.
+# `reads` and `writes` start at the project's main folder.
+# A script that a command names counts by itself. What the script opens goes in `reads`.
+# Without `reads`, `packages` and a language it runs every time, and without `writes` too.
+# On Linux a block runs in a sandbox: opening a project file that is not in its `reads` fails.
+# Folders that Git ignores are open, but for what another block writes.
+# $FASTGATE_RUN_DIR is a folder for its own files.
+# A block with `request` has no sandbox.

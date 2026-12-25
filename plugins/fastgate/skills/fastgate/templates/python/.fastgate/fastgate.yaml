@@ -1,0 +1,12 @@
+# A Python project managed with uv: tests with pytest, lint and format with Ruff, types with mypy.
+# The tree:
+#   pyproject.toml       the project; pytest, ruff and mypy in [dependency-groups];
+#                        [tool.pytest.ini_options], [tool.ruff] and [tool.mypy]
+#   uv.lock, .python-version
+#   src/shop/            the package
+#   tests/unit/          fast tests
+#   tests/integration/   tests that start PostgreSQL with Testcontainers
+#   tests/data/          files the tests read
+#   docs/, README.md     read by no test
+# Run `uv sync` first: fastgate installs nothing, and finds the tools in .venv.
+min-version: 0.9.0

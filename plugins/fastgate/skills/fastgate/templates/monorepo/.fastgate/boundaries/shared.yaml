@@ -1,0 +1,2 @@
+# What both apps read. An edit here reaches each boundary that names this one in `uses`.
+paths: [schema/**, .mise.toml]

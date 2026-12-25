@@ -1,0 +1,4 @@
+# A Cargo workspace of its own, so it is a boundary of its own.
+paths: [tools/bench/**]
+uses: [toolchain]
+language: rust

@@ -1,0 +1,24 @@
+# One PostgreSQL server with the migrated schema. The migrations run as the server's owner, so the
+# first one may hold `create extension if not exists vector`.
+services:
+  postgres:
+    request: { DB_PORT: port, DB_NAME: name }
+    env:
+      DATABASE_URL: "postgres://postgres:test@127.0.0.1:{DB_PORT}/app"
+      ADMIN_URL: "{DATABASE_URL}"   # the login that may make databases
+      PG_IMAGE: pgvector/pgvector:1.0.0-pg18     # the image that production runs
+    export: [DATABASE_URL, ADMIN_URL]
+    reads: [apps/database/postgres/migrations/**]
+    run:
+      - [sh, .fastgate/scripts/pg.sh, start, max_connections=200]
+      - [sqlx, migrate, run, --source, apps/database/postgres/migrations]   # reads DATABASE_URL
+      - [sh, .fastgate/scripts/pg.sh, seed]      # keeps the data as the database `start_data`
+    ready: [sh, .fastgate/scripts/pg.sh, ready]
+    refresh:
+      run:
+        - [sh, .fastgate/scripts/pg.sh, copy]
+      several: true
+      cleanup:
+        - [sh, .fastgate/scripts/pg.sh, drop]
+    cleanup:
+      - [sh, .fastgate/scripts/pg.sh, remove]

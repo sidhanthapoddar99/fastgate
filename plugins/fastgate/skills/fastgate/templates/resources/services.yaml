@@ -1,0 +1,30 @@
+# Three kinds of service beside a database. Take the ones you need into .fastgate/resources/.
+services:
+  cache:                            # YOUR OWN COMPOSE FILE: here compose.test.yaml
+    request: { STACK: name, CACHE_PORT: port }   # the file publishes ${CACHE_PORT}
+    env:
+      COMPOSE_DISABLE_ENV_FILE: "1" # else Compose reads .env, with a person's own settings
+      REDIS_URL: "redis://127.0.0.1:{CACHE_PORT}/0"
+    export: [REDIS_URL]
+    reads: [compose.test.yaml]      # and each file that it names
+    run:                            # -p: two worktrees never share a stack
+      - [docker, compose, -p, "{STACK}", -f, compose.test.yaml, up, --detach, --wait]
+    ready: [docker, compose, -p, "{STACK}", -f, compose.test.yaml, exec, -T, cache, redis-cli, ping]
+    cleanup:
+      - [docker, compose, -p, "{STACK}", -f, compose.test.yaml, down, --volumes, --timeout, "0"]
+
+  mail:                             # YOUR OWN PROGRAM, for as long as the run lasts
+    request: { MAIL_PORT: port }
+    env: { MAIL_URL: "http://127.0.0.1:{MAIL_PORT}" }
+    export: [MAIL_URL]
+    reads: [tools/mail/**, go.mod, go.sum]
+    writes: [bin/mail]
+    run:
+      - [go, build, -o, bin/mail, ./tools/mail]
+      - { run: [bin/mail], background: true }    # fastgate watches it and ends it
+    ready: [sh, -c, 'until curl -fs "$MAIL_URL/health"; do sleep 0.1; done']
+
+  payments:                         # AN API THAT RUNS ELSEWHERE: nothing to start
+    refresh:                        # once for each run, before the first use
+      - [sh, .fastgate/scripts/token.sh]
+    export: [PAYMENTS_URL, PAYMENTS_TOKEN]

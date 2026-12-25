@@ -1,5 +1,0 @@
-paths = [
-    "rust-toolchain.toml",
-    "fastgate.toml",
-    ".fastgate/**",
-]

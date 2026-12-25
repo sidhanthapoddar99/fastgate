@@ -1,0 +1,24 @@
+# One PostgreSQL server for every run and worktree with the same migrations, and a fresh copy of
+# the migrated database for each test that asks for one.
+services:
+  postgres:
+    request: { DB_PORT: port, DB_NAME: name }
+    env:
+      DATABASE_URL: "postgres://postgres:test@127.0.0.1:{DB_PORT}/app"   # for `run`, may do all
+      PG_COPY_CONNECTIONS: "10"     # a test that opens more fails by itself
+    export: [DATABASE_URL]
+    reads: [backend/migrations/**]
+    run:
+      - [sh, .fastgate/scripts/pg.sh, start, max_connections=420]
+      - [sh, .fastgate/scripts/pg.sh, migrate, backend/migrations]
+      - [sh, .fastgate/scripts/pg.sh, seed]
+    ready: [sh, .fastgate/scripts/pg.sh, ready]
+    refresh:
+      run:
+        - [sh, .fastgate/scripts/pg.sh, copy]
+      several: true
+      cleanup:
+        - [sh, .fastgate/scripts/pg.sh, drop]
+    at-once: 40                     # 40 tests with 10 connections each: and 20 spare
+    cleanup:
+      - [sh, .fastgate/scripts/pg.sh, remove]

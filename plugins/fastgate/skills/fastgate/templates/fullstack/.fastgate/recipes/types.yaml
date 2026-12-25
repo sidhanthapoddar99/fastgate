@@ -1,0 +1,5 @@
+# The frontend's types, made from the API schema.
+language: typescript                # of the script: its imports count by themselves
+run: [bun, scripts/make-types.ts]
+reads: [schema/openapi.yaml]
+writes: [frontend/src/api-types.ts]

@@ -1,4 +1,0 @@
-# The migrations. No target: each boundary that lists this one in `uses` runs when a migration
-# changes.
-
-paths = ["apps/database/**"]

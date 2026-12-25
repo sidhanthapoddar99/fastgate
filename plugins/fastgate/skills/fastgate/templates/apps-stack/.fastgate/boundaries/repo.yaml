@@ -1,0 +1,34 @@
+# The whole repository: its own check script, and checks that read every app at once.
+paths: [scripts/**, .mise.toml, knip.json]
+
+custom:
+  layout:
+    description: The repository's layout and settings
+    type: check                     # runs after the tests
+    run: [scripts/check.sh]
+    reads: ["**"]                   # every change starts it
+    reuse: false                    # it also looks at files that Git ignores
+  knip:
+    description: Dead TypeScript code and unused packages
+    type: check
+    run: [apps/web/node_modules/.bin/knip, --no-progress, --config, knip.json]
+    reads: [apps/web/**, apps/packages/**]
+    when: asked
+  gitleaks:
+    description: Secrets in Git
+    type: check
+    run: [gitleaks, detect, --no-banner, --redact, --source, .]
+    when: asked
+    reuse: false                    # it reads Git's history, which is no file
+  clones:                           # at least 10 lines and 70 words the same
+    description: Copied code in the apps
+    type: check
+    run:
+      - apps/web/node_modules/.bin/jscpd
+      - apps
+      - --min-lines=10
+      - --min-tokens=70
+      - --reporters=console
+      - --ignore=**/node_modules/**,**/target/**,**/.venv/**,**/dist/**,**/tests/**,**/*.test.*
+    reads: [apps/**]
+    when: asked

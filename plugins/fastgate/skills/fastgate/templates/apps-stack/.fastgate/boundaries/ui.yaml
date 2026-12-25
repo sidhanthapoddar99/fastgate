@@ -1,0 +1,4 @@
+# Components that every frontend imports.
+paths: [apps/packages/**]
+language: typescript
+root: apps/packages/ui

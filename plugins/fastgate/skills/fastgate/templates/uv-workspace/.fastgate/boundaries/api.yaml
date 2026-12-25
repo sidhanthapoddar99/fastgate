@@ -1,0 +1,3 @@
+paths: [services/api/**]
+uses: [core]                        # it imports `core`, so an edit there runs its tests too
+language: python

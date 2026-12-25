@@ -1,86 +1,75 @@
 # The commands that check a change
 
-Project commands read `fastgate.toml` from the current folder upward. `--config <path>` reads another file beside a required `fastgate.toml`, and `--json` prints one document on stdout. `fastgate <command> --help` lists every flag and exit code. `fastgate help <command> --json` prints the same for a script, and `fastgate help --json` prints every command, flag, default, example, exit code and variable of the installed version. Look a flag up there before you use one this skill does not name, because the program describes its own version.
+Project commands look for `.fastgate/fastgate.yaml` from the current folder upward. `fastgate <command> --help` lists every flag and exit code. `fastgate help --json` prints every command, flag, default, example, exit code and variable of the installed version, and `fastgate help <command> --json` those of one. Look a flag up there before you use one that this skill does not name, because the program describes its own version.
 
-Variables set in the shell change every command without a flag: `FASTGATE_CONFIG` names another config file, `FASTGATE_TIER` and `FASTGATE_BUDGET` set the tier and the time budget, and `FASTGATE_CONFIG_DIR` reads machine settings from another folder. Check for them with `env | grep FASTGATE_` when a command does not behave as this skill says.
-
-Use `fastgate config schema --resource` to print the JSON schema for one YAML resource file. Associate it with `.fastgate/resources/**/*.yaml` in your editor. Choose only one schema flag. Check inherited lists with `fastgate config show --effective` or `fastgate config explain api resources`. These inspect configuration without starting a service.
-
-## Inspect external resources
-
-Use `fastgate resources status --json` to list this home’s registrations. This reads the queue. It never runs a probe. A registration says who holds the reservation. Use the recipe’s readiness check to establish that a service works.
-
-The homes of one account share one queue, and each keeps the services of its own runs. `resources status` and `resources gc` name what another home left, under `elsewhere` in `--json`, with its project, its memory and its home. End it from any folder with `FASTGATE_HOME=<that home> fastgate resources gc`. A run with its own `FASTGATE_HOME`, such as a trial, leaves its services this way, so run `gc` with that home before you delete it. Once the home is gone, no command can end the service, and you stop it yourself.
-
-`fastgate resources gc` tries recorded stop commands for abandoned registrations and releases prepared services that no run uses. It covers every project and checkout that uses this home, so another project's next run prepares its service again. Each release takes one free thread and does not wait for it: with none free it exits 3, so run it again later. Live workers keep their resources. Fastgate verifies the original directory, commands, tools and inputs first. If a step fails or verification fails, the resource stays charged. Restore the exact files and endpoint, check ownership and retry. Fastgate permits one automatic retry after the original worker has retired, at shutdown or after a later run gains admission. If it fails, the reservation remains visible. Use explicit recovery if an old reservation leaves too little room to admit the next run. Run `fastgate resources gc --json` for each result. Broker databases still use `fastgate db gc`.
+- **Names.** A check is called `<boundary>.<check>`: `api.unit`, `api.lint`, `web.typecheck`. A boundary's name alone means all its tests. Boundaries of one language that share a root share one lint, called `lint.<root>`, such as `lint.crates`; `api.lint` finds it too. In messages and in `--json`, a *target* is a group of tests or a `custom`, and a *unit* a lint, format or type check.
+- **`--set key=value`** changes one setting for one run, in the words of the files: `--set checks.case-limit=5s`, `--set api.unit.limit=20m`. `--case-limit 5s` and `--limit 20m` are short for the whole run.
+- **`--config <path>`** names another `.fastgate/fastgate.yaml`.
+- **Variables of the shell** change commands without a flag: `FASTGATE_CASE_LIMIT`, `FASTGATE_LIMIT`, `FASTGATE_CONFIG`, and `FASTGATE_HOME`, the folder in place of `~/.fastgate`. Look with `env | grep FASTGATE_` when a command does not do what this skill says.
 
 ## Run in another folder or worktree
 
 These two options work on every command. The result is the one after `cd`: the same config, and passes are reused both ways.
 
 - `--dir <folder>`, short `-C`, acts as if fastgate had been started in that folder. A folder that is not there exits 2 (FG1001).
-- `--worktree <name>` takes the worktree that has the branch `<name>` checked out, or whose folder has that name. It looks in this repository, or in the one `--dir` names. A name that fits no worktree (FG3010) or two (FG3009) exits 2 and lists them.
-- A relative path in another option, such as `--config` or `--log`, counts from the new folder, as with `git -C`.
-- Every command fastgate prints, such as `rerun:` and `next:`, carries `--dir` with the full path, so it works from where you stand.
-- The verdict line names the checkout, such as `in slot-3 (my-branch)`. `checkout` in `--json` holds the same, also for `lint` and `typecheck`.
+- `--worktree <name>` takes the worktree that has the branch `<name>` checked out, or whose folder has that name. A name that fits no worktree (FG3010) or two (FG3009) exits 2 and lists them.
+- A relative path in another option counts from the new folder, as with `git -C`.
+- Every command that fastgate prints, such as `rerun:` and `next:`, carries `--dir` with the full path, so it works from where you stand.
+- The verdict line names the checkout, such as `in slot-3 (my-branch)`.
 
 ## Which changes each command sees
 
 The commands do not share one default:
 
-| Command | With no selection flag | Branch work since `main` |
+| Command | With no flag | Branch work since `main` |
 |---|---|---|
-| `fastgate plan` | the full run: every default target | `--changed main` |
-| `fastgate run` | the full run: every default target | `--changed main` |
+| `fastgate plan`, `fastgate run` | everything but `when: change` and `when: asked` | `--changed main` |
 | `fastgate gate` | the uncommitted changes | `--delta main` |
 | `fastgate lint`, `fastgate typecheck` | the uncommitted changes | `--changed main` |
 
 - `--changed <ref>` and `--delta <ref>` mean the changes since the merge base of `<ref>` and `HEAD`, committed or not.
-- On `gate`, `--changed` is a switch that takes no ref and is the default: the uncommitted changes. `fastgate gate --changed main` is a usage error (FG1001, exit 2). Name branch work on `gate` with `--delta main`. `run` takes both `--changed <ref>` and `--delta <ref>`.
-- When nothing changed, `run --changed` exits 3 (FG6026), because it checked nothing. `gate` passes and says that nothing changed, and `lint` and `typecheck` exit 0. A ref that does not exist makes `gate --delta` exit 3 and the other commands exit 2.
-- `fastgate gate --all` checks every default and affected target.
-- A new untracked file counts as changed, so you need no `git add` for it.
-- The file that this command's own output goes to is no change, as in `fastgate run --changed HEAD > out.txt`. That holds only when Git does not track it and it is empty when the run starts. Put the file of `| tee out.txt` outside the project or in `.gitignore`, because fastgate cannot tell who writes it.
+- On `gate`, `--changed` takes no ref: `fastgate gate --changed main` is a usage error (FG1001, exit 2). Use `--delta main`. `run` takes both.
+- When nothing changed, `run --changed` exits 3 (FG6026), because it checked nothing. `gate`, `lint` and `typecheck` exit 0 and say so. A ref that does not exist makes `gate --delta` exit 3 and the other commands exit 2.
+- `fastgate gate --all` checks everything, with `when: change`.
+- A new file counts as changed, so you need no `git add` for it.
+- The file that this command's own output goes to is no change, as in `fastgate run --changed HEAD > out.txt`, when Git does not track it and it was empty. Put the file of `| tee out.txt` outside the project, because fastgate can't tell who writes it.
 
 ## `fastgate plan`
 
-Shows the targets a run would check, and why, and runs nothing. Each target has its reasons (the changed path, its boundaries or rule and the dependency steps), its tier and its last time.
+Shows what a run would check, and why, and runs nothing. Each group has its reasons (the changed path, its boundary, its recipes) and its last time.
 
-- `--rung lint`, `--rung format`, `--rung typecheck` or `--rung check` plans the units on that rung instead of the test targets.
-- `--explain <path>` shows what one path selects.
-- Exit 0 means only that the plan was made. The `run_exit` field of `--json` is 3 when nothing changed, 0 when paths changed but none selects a test, and null when targets would run.
+- `--rung lint`, `--rung format`, `--rung typecheck` or `--rung check` shows those checks in place of the tests.
+- `--explain <path>` shows what one path runs.
+- Exit 0 means only that the plan was made. `run_exit` in `--json` is 3 when nothing changed, 0 when no test is reached, and null when something would run.
 
 ## `fastgate run`
 
-Runs targets and judges each case against its time limit. A case with no result is never a pass. `fastgate run core cli` runs the named targets, opt-in ones too. `fastgate run --help` lists the other flags, and `04_reuse.md` says what `--no-cache` turns off.
+Runs tests, and judges each one against its time limit. A test with no result is never a pass.
 
 | To | Use |
 |---|---|
-| run two named targets, including opt-in targets | `fastgate run core cli` |
-| run every test in a boundary plus a separate target | `fastgate run frontend api` |
-| limit the changed run to one boundary | `fastgate run frontend --changed main` |
-| run every test target in every boundary, including affected and opt-in suites | `fastgate run --all` or `fastgate --all` |
+| run one group, also one with `when: asked` | `fastgate run web.browser` |
+| run all tests of a boundary, and one more group | `fastgate run web api.unit` |
 | run what a change reaches | `--changed main` |
-| run the cases whose name holds a text | `--filter <text>`. When nothing that the target reads changed since they passed, the answer is the earlier pass and nothing runs |
-| run the cases of several texts in one run | `--filter <a> --filter <b>` |
-| run one case by its whole ID | `--case <id>` |
-| run everything, also after a failure | `--no-fail-fast` |
-| run unchanged targets and cases too, such as to look for a flaky test | `--no-cache` (`04_reuse.md` says what is reused) |
+| keep that to one boundary | `fastgate run web --changed main` |
+| run every test of the project, also `change` and `asked` | `fastgate run --all`, or `fastgate --all` |
+| run the tests whose name holds a text | `--filter <text>` |
+| run those of several texts in one run | `--filter <a> --filter <b>` |
+| run one test by its whole name | `--case <name>` |
+| go on after a failure | `--no-fail-fast` |
+| run again what did not change, such as to look for a flaky test | `--no-cache` |
 | see Go's build-cache settings | `--why` |
 
-- A boundary name and `--all` leave out a target that another one in the run covers: a part of a `parts` target, and a target whose `covered-by` names one that runs. A target typed by its name runs, unless it is a part of one that runs. `--case` also looks in the parts themselves.
-- `9 cases, 6 overlap` says that six of the nine had already been judged by an earlier target of the same run. `fastgate check` names two targets that run the same tests (FG4023).
-- A boundary name expands to its direct test targets. A shared boundary with no test target cannot run by name. Use `--changed` to follow a change through its users.
-- A filter that matches nothing exits 2.
-- `--filter` repeats: `fastgate run cli-tests --filter fmt --filter runners::go::` runs the cases whose name holds either text, in one run, and each case keeps its own time. Batch the texts you are checking into one run rather than one run per text, because each run pays its own start, build check and queue wait. Repeat the flag, never a comma list, because a comma can be part of a test's name, such as pytest's `test_add[1,2]`.
-- A text that takes no case of any target in the run stops it with FG6030 and exit 2, naming that text, after the other texts' cases ran. A text another target of the run takes is not an error. `--case` still takes one whole ID.
-- After a failure fastgate starts no new work, apart from the other cases in the failing case's module.
-- Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing and leaves the verdict to the exit code.
-- Every run writes a log, and `--agent` and `--json` name it. `--log <path>` picks the file, which must lie below `logs/` in fastgate's home.
-- From 0.8.1, a run and a gate say what set their end, once that took 5 seconds: `gen-types 3.0s, then the build of api and web 16s, then api-tests 9.0s set the end of the run`. When a run is too slow, look at these first. A target that took its turn in one build folder stands after the one that built there before.
-- `--max-output <lines>` sets the most lines of failures shown, 30 by default; the log holds the rest. On Linux, `--write-cap <bytes>` stops the run once its measured disk writes pass that amount.
+- Put several texts into one run and not into one run each, because each run pays its own start, build check and wait. Repeat the flag. A comma list does not work, because a comma can be part of a test's name.
+- A text that fits no test stops the run with FG6030 and exit 2, after the tests of the other texts ran.
+- `9 cases, 6 overlap` says that an earlier group of the run had already judged six of the nine. `fastgate check` names two groups that run the same tests (FG4023). Keep them apart with `only` and `except`.
+- After a failure fastgate starts nothing new, apart from the other tests in the failing one's module.
+- Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing.
+- Every run writes a log, and `--agent` and `--json` name it. `--max-output <lines>` sets the most lines of failures shown, 30 by default; the log holds the rest.
+- A run and a gate that took over 5 seconds say what set their end: `types 3.0s, then the build of api and web 16s, then api.live 9.0s set the end of the run`. When a run is too slow, look at these first.
+- On Linux, `--write-cap <bytes>` stops the run once it wrote more than that to the disk.
 
-Exit 1 means that a case failed, crashed or ran over its limit, or that a build failed. A case whose process something else killed, such as the kernel when memory is short, has no result. Exit 3 means that something has no result, or that `--changed` found no change (FG6026). When a Rust target's tests do not build, its doctests do not run either, also with `--no-fail-fast`, and the target's log and the `notes` of the error in `--json` say so.
+Exit 1 means that a test failed, crashed or ran over its limit, or that a build failed. Exit 3 means that something has no result, such as a test whose process the kernel ended for memory, or that `--changed` found no change. When the tests of a Rust group do not build, its doctests do not run either, and the log says so.
 
 ## `fastgate gate`
 
@@ -88,75 +77,62 @@ Runs four rungs in order, under one share of the machine:
 
 | Rung | What it runs |
 |---|---|
-| lint | the selected native lint and format units (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`), and the selected command units with `rung = "lint"` or `"format"` |
-| typecheck | the selected native typecheck units (`mypy`, `ty`, `tsc`, `bun-check`, `clippy`), over their full scope, and the selected command units with `rung = "typecheck"` |
-| test | the selected test targets, as `fastgate run` would |
-| check | the full `fastgate check`, then the selected command units with `rung = "check"`, on the tree as the tests left it, compared with the commit the gate began from |
-
-From 0.8.0, a gate shows its progress as a run does: a line when it starts, one each minute with what runs now, one for a test that hangs, and one that says why when it begins again, such as after a stop at its memory limit. A gate that stored passes answer prints only its result.
-
-A command unit is a `runner = "command"` target with a `rung` (`02_config.md` § Lint, format and typecheck units, and `12_worked-examples.md` § Command units on the gate's rungs). It reuses its pass when nothing it reads changed, as a test target does, and its rung's row in `--json` lists it under `details.commands`. A `tsc`, `mypy`, `ty` or Clippy unit reuses its pass, and so does a rustfmt, `ruff`, `oxlint` or `oxfmt` unit that checks its full scope (`04_reuse.md` § Lint, format and typecheck units).
+| `lint` | lint and format of what changed, and each `custom` with `type: lint` or `format` |
+| `typecheck` | the type checks, over their whole code, and each `custom` with `type: typecheck` |
+| `test` | the tests, as `fastgate run` would, and each `custom` with `type: test` |
+| `check` | `fastgate check`, then each `custom` with `type: check`, on the tree as the tests left it |
 
 | A rung ends as | Meaning | The gate |
 |---|---|---|
-| `passed` | everything selected passed | goes on |
-| `no-work` | the changes reached nothing in this rung, or `[gate] without` leaves it out | goes on |
+| `passed` | everything passed | goes on |
+| `no-work` | the changes reached nothing here, or `gate.without` leaves it out | goes on |
 | `failed` | a check failed | stops with exit 1 |
 | `could-not-run` | a check has no result | runs the later rungs, then exits 3 |
 | `interrupted` | you stopped it | stops with exit 130 |
 | `not-run` | an earlier rung stopped the gate | |
 
-- Read the verdict line. When the config has no unit for lint or typecheck, that rung is `could-not-run` and the gate exits 3 (FG9014), because a rung that checked nothing must not read as green. A project with no such unit on purpose writes `without = ["lint"]` or `["typecheck"]` under `[gate]`: the rung is then `no-work`, and the verdict line names it as left out. `rungs_without_unit` in `--json` lists both kinds.
-- When the config has units for a rung but none can be selected, the rung is `could-not-run` and the gate exits 3 (FG9014).
-- A typecheck rung with no unit of its own runs when a default Clippy unit is on the lint rung: it takes that unit's pass for the Rust files and still needs a unit for every other kind below.
-- Every changed source file that a boundary owns, or that a target reads, needs a native unit that checks it and passes, on each of the lint and typecheck rungs the gate runs. These are the kinds it covers:
-  - on both rungs: `.rs`, `.py`, `.pyi`, `.pyw`, `.ts`, `.tsx`, `.mts` and `.cts`, except a declaration file such as `.d.ts` on the typecheck rung;
-  - on the lint rung: `.js`, `.jsx`, `.mjs` and `.cjs`;
-  - on the typecheck rung: those JavaScript files when a `tsc` unit's `tsconfig.json` checks JavaScript.
+- **A rung that checked nothing must not read as green.** When the project has no lint or no type check at all, the rung is `could-not-run` and the gate exits 3 (FG9014). When that is on purpose, write `gate: { without: [lint] }`, and the verdict line names it.
+- **Every changed source file needs a built-in tool that looked at it** (FG9016): Rust, Python and TypeScript files in lint and type check, JavaScript in lint, and in type check when the `tsconfig.json` checks JavaScript. That holds for a tool that the project has. A `custom` does not count for it. A passing Clippy counts for both rungs. A Rust file that no `mod` line reaches is never covered: delete it or wire it in. For a gap that the project accepts, use `lint.except` or `typecheck.except` in the boundary. The rung then says `intentionally unchecked` with each file.
+- **All parts must read the same files.** When a file that a part read changes before the end, the gate exits 3 with FG9013, and names the file, the part and the time. Stop the edits and run it again: what still holds is reused. A file that no part reads may change. What to do when a test writes the file: `04_reuse.md` § Files that a run writes.
+- `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than the queue would. Use them on a shared machine in place of `reserve`, which needs the user's yes.
+- `--no-cache` runs everything fresh and saves no pass, so the gate after it runs it all again.
+- `--exact <commit>` gates only while HEAD is that full commit ID and nothing is uncommitted. A script that lands what the gate passed uses it.
+- `--test-target <name>` runs only that group, under the gate's lock. Repeat it for more. `--test-all` runs all tests without the other rungs.
+- A gate prints one line each minute with what runs now. One that stored passes answer prints only its result.
 
-  `fastgate check` names a unit whose language no unit on the other rung checks, with the unit to add (FG9017), so run it after you add or change a unit. Other files, such as `.go`, `.c` or `.cs`, need no native unit. When a file of these kinds has none, that rung is `could-not-run` and the gate exits 3 (FG9016), because no tool looked at the file. A command unit never counts for this, so ESLint alone does not cover a `.ts` file. A passing default Clippy unit on the lint rung also covers the typecheck rung for every module it checked, so a Rust crate needs no Clippy unit on the typecheck rung (`02_config.md` § Clippy and rustfmt). The typecheck rung's `lint_credit` in `--json` names each lint unit it took and the changed files it took it for, and a `--all` gate lists the unit with no files. When a file that this unit rests on moves before the typecheck rung ends, the gate is not green (FG9013). A Rust file that no `mod` line reaches is never covered, so delete it or wire it in. A changed source that no unit checked and that `[gate.without-paths]` names for the rung needs no pass there: the rung's row says `intentionally unchecked` with each file and its glob, and `--json` lists them under `waived` (`02_config.md` § Lint, format and typecheck units).
-- A gate is green only when all its parts read the same files. It looks at the checkout before it starts, before the tests and at the end. When a file that a part read changed since, it exits 3 with FG9013 and names the file, the part and the time, such as "`src/a.ts`, which `types` reads, changed while the tests ran". Stop the edits and run it again: what still holds is reused. An edit while the gate still waits in the queue does not stop it: it chooses its work again from the files and the stored passes as they are when its turn comes. A file that no part of the gate reads may change, except while a lint or type tool runs. So may a file that the target which reads it names in its own `rewrites`, or that a step of that target names in its `outputs`. Neither line helps when a built-in lint, format or typecheck tool reads the file too, because it checked the older bytes (`04_reuse.md` § Files a run writes). A gate that is red stays red, exit 1.
-- `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than what the queue would give it. Use them on a shared machine instead of changing the reserve, which needs the user's yes.
-- The check rung compares the tree with the commit the gate began from. A commit made while the tests ran is still checked, and a base that is no longer an ancestor of `HEAD` is a fault.
-- When the run's private database servers cannot be retired after the rungs, the rungs keep their verdicts and the cleanup error is added beside them: a gate that was green exits 3, a red one stays 1. `fastgate db gc --stop` retires the servers once nothing of the run is alive.
-- The gate reuses passes as `run` does. `--no-cache` runs every target and unit fresh and saves no pass, so the gate after it runs them again. Leave it out of a gate whose passes you want to reuse.
-- `--exact <commit>` gates the checkout only while HEAD is that full commit ID and nothing is uncommitted or untracked, else exits 3. A script that lands what the gate passed uses it, as `fastgate merge` does.
-- `--test-target <name>` runs only that test target under the gate's lock. Repeat it for more. `--test-all` runs every default and affected test target without the other rungs.
+**One gate for one checkout.** While another gate or a `fastgate run` holds the checkout, a gate exits 3 at once with FG8011. Wait for the other one, or gate another worktree.
 
-**One gate per checkout.** A gate locks its checkout. While another gate or a `fastgate run` holds it, a gate does not wait: it exits 3 at once with FG8011, "the gate could not lock the checkout". Wait for the other one to end, or gate another worktree.
-
-**Another worktree.** `fastgate gate --git <name>` gates one of this repository's worktrees, as if fastgate ran inside it. Name it by its path, or by the last parts of its path, such as `slot-3`. A branch or a commit is refused (FG3013), because it has no checked-out files. When a name fits two things, write `worktree:<name>` (FG3009).
+**Another worktree.** `fastgate gate --git <name>` gates one of this repository's worktrees. Name it by its path, or by the end of its path, such as `slot-3`. A branch or a commit is refused (FG3013), because it has no checked-out files.
 
 ## `fastgate merge`
 
-`fastgate merge <branch>` lands a branch on the receiving branch: `--into <branch>`, else `into` under `[merge]`, else `origin/HEAD`. A worktree must have the branch checked out.
+`fastgate merge <branch>` lands a branch on the receiving branch: `--into <branch>`, else `merge.into` in `fastgate.yaml`, else `origin/HEAD`. A worktree must have the branch checked out. `--dry-run` says whether it merges cleanly, and changes nothing.
 
-1. It finds the merged tree with `git merge-tree`, which touches no checkout. A conflict stops it here (FG3020) and changes nothing. Merge the receiving branch into yours, settle the conflict, and run it again.
-2. It waits for any run in the branch's checkout, checks again that the checkout still holds the branch, clean and where the merge found it, moves the branch to the merge commit, then moves the checkout's files after it, so the gate builds where the branch's builds are warm.
-3. It runs `version` under `[merge]` there, with `{base}` as the receiving branch's commit and the words after `--` added. It commits what the command changed on top of the merge commit, and stops when the command moved the branch or its checkout. The command must leave its edits unstaged: fastgate stages them itself, and refuses when the index holds a staged change, because staging would overwrite it. An unstaged edit someone else makes in that checkout while the command runs is committed with the versions, so keep the checkout still during a merge.
-4. It runs `fastgate gate --all --exact <commit>` there, on the project it was started on. A red gate stops it (FG3026). So does a gate that could not run in full, or whose report does not say it checked exactly that commit in that project (FG3028). The branch keeps the merge: fix it there, commit, and run the merge again, which reuses every pass.
-5. It waits for any run in a checkout that holds the receiving branch, and checks that it is clean at the receiving branch's commit. Then it moves the receiving branch in one ref update that also checks the branch still holds the gated commit, and only while the receiving branch is still where the merge found it (FG3023 when another commit landed first). That update is the landing, and it is never undone. The checkout that holds the receiving branch then moves its files after it, and `after` under `[merge]` runs there with `{commit}`. With no such checkout, `after` does not run, and the merge says so. What a successful `after` command prints on standard output ends the merge's text output, under `The after-merge command printed:`, and is `merge.after_output` in `--json`, so `after` can name the next step, such as the release pull request to open. Write that step to standard output: standard error is shown only when the command fails, as the tail of its FG3027 warning, which leaves the landing in place.
+1. It makes the merged tree without touching a checkout. A conflict stops it here (FG3020). Merge the receiving branch into yours, settle the conflict, and run it again.
+2. It waits for any run in the branch's checkout, and moves the branch to the merge commit there.
+3. It runs `merge.version` there, with `{base}` as the receiving branch's commit and the words after `--` added, and commits what the command changed. The command must not stage or commit anything itself. Keep the checkout still during a merge, because an edit that someone makes meanwhile is committed too.
+4. It runs `fastgate gate --all --exact <commit>` there. A red gate stops it (FG3026), and so does one that could not run in full (FG3028). The branch keeps the merge: fix it, commit, and run the merge again, which reuses every pass.
+5. It moves the receiving branch, only when it still is where the merge found it (FG3023 when another commit landed first). That is the landing, and it is never undone. The checkout that holds the receiving branch follows, and `merge.after` runs there with `{commit}`. What `after` prints ends the merge's output, so it can name the next step.
 
-- One merge lands on a repository at a time, from any of its worktrees. A second one waits for the first, then merges onto what the first landed.
-- It refuses a checkout of the branch with uncommitted or untracked files, and a checkout of the receiving branch with uncommitted changes (FG3021). An index entry marked `assume-unchanged` or `skip-worktree` counts as a change. So does an untracked or ignored file, or a link, where the merge puts a tracked path or a folder above one, and a submodule checked out where its commit changes. It needs git 2.38 or later (FG3024).
-- It refuses a repository with replacement refs or a graft file (FG3031), because git then shows other commits than the branches hold. It checks again after each wait.
-- Its own report counts as an untracked file: send `--json` output outside the branch's checkout, or the merge refuses before it writes. It refuses `GIT_INDEX_FILE` (FG3006), so run it outside a git hook, and a worktree whose HEAD git cannot read (FG3022), because that worktree may hold the receiving branch.
-- When the receiving branch landed but its checkout's files could not follow, the merge says so (FG3029) and does not move the branch back. Commit nothing in that checkout until its files are right. The message's next command is a `git read-tree -m -u` that finishes the move only when, as the message is written, the checkout still holds the branch at the new commit, its index and tracked files are exactly the old commit, and no untracked or ignored file stands in the way. Otherwise it is `git status` there, which shows what to put right.
-- The merge's gate refuses a commit that does not track its own config: the project file, each link to it, and its included files. A local file (`fastgate.local.toml`, `.fastgate/local/`) is the machine's own and still counts, but when it defines or changes a target, a boundary or `[gate]`, the gate and the merge's report warn and name each one (FG2058).
-- When git gives no answer and the branch it moved then holds neither commit, or cannot be read, the merge cannot tell whether it moved it (FG3030). Read the branch's reflog before you run it again, so no version is raised twice.
-- `--dry-run` says whether the branch merges cleanly, and changes nothing.
-- Until the receiving branch moved, an interrupt leaves it where it was. An interrupt while the merge waits for another run takes effect when that wait ends, and the merge then moves nothing.
-- Every git write and the `version` command keep the merge's locks until they end, also when fastgate dies first, so no second merge writes beside them. On Windows a lock cannot pass to them, so a merge refuses there before it reads or writes anything (FG3032); `--dry-run` works.
-- `version` and `after` are the project's own commands, run as the user, with the user's git access, like any script in the repository. Write them as the project's maintainers would. fastgate itself never pushes, but an `after` command that pushes does.
+- One merge at a time lands on a repository. A second one waits, then merges onto what the first landed.
+- It refuses a checkout with uncommitted or untracked files (FG3021), so send its `--json` output to a place outside. It needs Git 2.38 (FG3024), and it refuses to run inside a Git hook that sets `GIT_INDEX_FILE` (FG3006), and a repository with replaced commits (FG3031).
+- When the branch landed but the files of its checkout could not follow (FG3029), commit nothing there until they are right. The message names the command.
+- When Git gives no answer, the merge can't tell whether it moved the branch (FG3030). Read the branch's reflog before you run it again.
+- The gate refuses a commit that does not track its own config. What stands in `.fastgate/local/` still counts, and the report names it (FG2058).
+- On Windows only `--dry-run` works (FG3032).
+- fastgate itself never pushes. An `after` command that pushes does.
 
 ## `fastgate lint` and `fastgate typecheck`
 
-Each runs one rung of the gate on its own, with the native units only. Neither edits a file.
+Each runs one rung of the gate alone, with the built-in tools only. Neither edits a file. `fastgate lint` checks lint and format of the changed files, and `fastgate typecheck` the whole code of each part that a change reaches. `fastgate lint api` keeps to one boundary. A change to a tool's settings makes it check everything.
 
-- `fastgate lint [unit]` runs the lint and format units over the changed files. A change to `fastgate.toml` or to a tool's config makes a unit check its whole scope. rustfmt then checks only the files that use the config. Clippy always checks the selected packages in full.
-- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy. A `tsc` unit defaults to `bun check` when compatible Bun 1.5 or newer is available. Read `checkers` in the JSON or use `fastgate why <unit>` to verify the choice. See `02_config.md` § TypeScript: bun check or tsc.
+Both exit 0 when no change needed a check. When a change reaches a `custom` lint or type check, they exit 3 (FG9014) and name `fastgate gate`, which runs it. So prove a change with `fastgate gate`.
 
-Both exit 0 when no change needed a check. When a change selects a command unit, both stop with exit 3 (FG9014) and name `fastgate gate`, which runs it, and `fastgate run <name>`, which runs it alone. So prove a change with `fastgate gate`, not with `lint` and `typecheck`.
+## Services
+
+- `fastgate resources status` lists the services that fastgate started and still keeps, with their memory and who uses them. It asks no service whether it works.
+- `fastgate resources gc` ends those that no run uses, of every project in this home. With no free thread it exits 3: run it again later. When a command fails, the service stays listed; put right what the message names and run it again.
+- Each home keeps its own. A trial with its own `FASTGATE_HOME` leaves its services there, so run `FASTGATE_HOME=<that home> fastgate resources gc` before you delete the folder. Once it is gone, no command can end them.
 
 ## Reading results afterwards
 
@@ -164,31 +140,30 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 |---|---|
 | `fastgate last` | the latest `run` or `gate` in this worktree, its failures and its log path |
 | `fastgate last --failed` | the latest failed one |
-| `fastgate status` | each target's last result in this worktree |
-| `fastgate why <target>` | why a target was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run, by its run ID (below the table). For a lint, format or typecheck unit it gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all targets and units that share it: `web-oxlint ran: …` |
-| `fastgate analyze run <ID>` | from 0.7.1, everything about one kept run: where its time went, behind which runs it waited, what set its end, its failures and since when, and what came next (`19_analyze.md`) |
-| `fastgate analyze` | from 0.7.1, the kept runs added up: core time, time to the verdict, threads used, the targets and runs that took the most, and at most five findings, the most hours first (`19_analyze.md`) |
-| `fastgate analyze compare` | from 0.7.1, whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |
-| `fastgate analyze trend <target>` | from 0.7.1, one target per day and per version, and the days on which it changed |
-| `fastgate analyze reuse` | from 0.7.1, how often an earlier pass answered for a test target or a unit of a gate, and why the others ran (`19_analyze.md` § Why targets ran again) |
-| `fastgate analyze graph` | from 0.8.1, how often the project's run graph would have answered as the kept passes did, and every green of the graph that was red (`19_analyze.md` § What the run graph would have done) |
-| `fastgate analyze time` | from 0.7.1, where the time went by day, or with `--by` by project, target, command, worktree, starter, session or hour (`19_analyze.md` § The time by one thing) |
-| `fastgate analyze machine` | from 0.7.1, what the runs waited for, how many were at work at once, and how much of their memory their targets held |
-| `fastgate analyze failures` | from 0.7.1, what went red, each cause once, and the targets that were red and green in one state |
+| `fastgate status` | each check's last result in this worktree |
+| `fastgate why <check>` | why a check was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run, by its run ID (below the table). For a lint, format or type check it gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all checks that share it: `web.lint ran: …` |
+| `fastgate analyze run <ID>` | everything about one kept run: where its time went, behind which runs it waited, what set its end, its failures and since when, and what came next (`19_analyze.md`) |
+| `fastgate analyze` | the kept runs added up: core time, time to the verdict, threads used, the checks and runs that took the most, and at most five findings, the most hours first (`19_analyze.md`) |
+| `fastgate analyze compare` | whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |
+| `fastgate analyze trend <check>` | one check per day and per version, and the days on which it changed |
+| `fastgate analyze reuse` | how often an earlier pass answered for a group of tests or a check of a gate, and why the others ran (`19_analyze.md` § Why checks ran again) |
+| `fastgate analyze graph` | how often the project's run graph would have answered as the kept passes did, and every green of the graph that was red (`19_analyze.md` § What the run graph would have done) |
+| `fastgate analyze time` | where the time went by day, or with `--by` by project, check, command, worktree, starter, session or hour (`19_analyze.md` § The time by one thing) |
+| `fastgate analyze machine` | what the runs waited for, how many were at work at once, and how much of their memory their checks held |
+| `fastgate analyze failures` | what went red, each cause once, and the checks that were red and green in one state |
 | `fastgate times` | the slowest cases and how their time changed |
-| `fastgate improve` | each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it, from 0.7.1 the time it can win at most, the most first, the version and the run ID that first and last showed it, and what to change. From 0.8.0 one entry for each target and cause, with the findings of `fastgate analyze`; `--all` also lists what the last gate no longer found and what has no measured gain |
-| `fastgate improve set <id> <status>` | saves where one suggestion stands, `not-started`, `in-progress`, `fixed` or `dropped`, in the home's store, so it survives a crash |
+| `fastgate improve` | each suggestion of the project's gates, followed over time: its id, its status, the time it can win at most, and what to change. `--all` also lists what the last gate no longer found |
+| `fastgate improve set <id> <status>` | saves where one suggestion stands: `not-started`, `in-progress`, `fixed` or `dropped` |
 
-- From 0.7.1 every kept run has a run ID of 12 hexadecimal digits, such as `4f2a9c01d7be`. A person copies it in the live view, in the details of a run (`Run ID`, a click on it or `i`), and gives it to you: `fastgate analyze run 4f2a9c01d7be` tells about the run, and `fastgate why <target> --run 4f2a9c01d7be` about one target's reuse in it. The first 6 characters or more are enough when only one run fits; when more fit, the command lists them and exits 2 (FG1033), so ask for more of it. `analyze run` finds a run of any project; `why --run` exits 2 for another project's run and names that project. The run's internal ID (`run_id`) works too. The first line of `fastgate last` shows both, and `--json` has the ID as `short_id`.
-- Set a suggestion `in-progress` when you start on it, and `fixed` once your change is in, so the next agent and the live view's Improve page see where it stands. fastgate calls one fixed by itself after 10 gate refreshes in a row miss it, but never changes a status a person set to `dropped` or `fixed`. One a person called fixed that a gate still finds reads `not-addressed`: the change did not end it. An unknown id exits 2 (FG1001).
-- From 0.7.1 `fastgate improve` says which fastgate found a suggestion and in which run. Open that run with `fastgate analyze run <ID>` to see what it saw. A suggestion that an older version gave and the installed one no longer finds reads `gone`, so do nothing about it; from 0.8.0 only `--all` lists it, before it stood under `closed:`. `unknown` or `not kept` means that nobody can tell the run any more, never that there was none.
-- `fastgate last` exits 0 also when the run it shows had failed, so read its verdict line.
-- It exits 3 when a newer run still runs or was killed. The first line says so, and the report below it is the older one.
-- Bare `fastgate`, or `fastgate tui`, opens the live view in a terminal. Never open it yourself, because it waits for keys; read `fastgate status --machine --json` instead. Without a terminal, bare `fastgate` prints the help and exits 2 (FG1006), and `fastgate tui` exits 3 (FG1015). Bare `fastgate` stays out of the view when `FASTGATE_NO_TUI=1` or `TERM=dumb` is set. The live view shows runs as they happen, a Details section for the selected run (each target with its state or time, and the threads, memory and disk writes the run used; from 0.8.0 `v` turns its time line into a graph of which script led to which check or test, what ended last and what a failure blocked), who runs what and how often, the machine, and the Settings section (`02_config.md` § Where the config lives). From 0.7.1 its side menu holds Now, Runs and Errors, then Resources (Speed, Disk, Activity, Remote CI), Analytics (Analytics, Improve, Vulnerabilities, AI slop guard, Code quality) and Settings. Activity is the page that older versions call Analytics. Remote CI, AI slop guard and Code quality are coming soon and show no numbers. From 0.8.0 Analytics shows a person what `fastgate analyze` says, and Improve what to change first (`19_analyze.md` § The same in the live view); before, Analytics was coming soon too. It takes the mouse: a click selects a page or a row, the wheel scrolls, also Details, and resting on a bar or a target says what it shows. Hold Shift to select text in it. Every page shows the selected row in one Details panel, under the list when the terminal is too narrow for both; a command in it has a `[copy]` button, and `c` copies it, as `i` copies the ID of the run from 0.7.1. The Errors page names each cause by its kind and its test, and `o` in its Details opens the cause's newest run on the Runs page. A failed run's row on the Runs page marks how much failed and where, and every page reads a failure the same way: its kind, a short gist with long values folded, and the two sides of a comparison. From 0.7.1 `fastgate tui --last-page` opens the view where it was left, also after its terminal was closed: the page, its tab, the time range, the project, the search and the open run. Without the flag, and with no place kept, it opens on Now. `fastgate tui theme` prints the view's colour theme, and `fastgate tui theme <name>` saves one in `tui.toml` in fastgate's home. When a newer fastgate is installed in its place, `R` restarts the view into it. It hides narrowed runs, those given `--filter` or `--case`, at first: their rows and their part of every page's sums. The chip after the project chip says how many it hides, and `n` or a click on it shows them. From 0.7.1 it hides the projects in temporary folders in the same way, with `P` (§ `fastgate projects`). A failure a narrowed run met stays on Errors either way, and a usual time counts full runs only either way.
+- Every kept run has a run ID, such as `4f2a9c01d7be`. A person copies it in the live view and gives it to you: `fastgate analyze run 4f2a9c01d7be` tells about the run, and `fastgate why <check> --run 4f2a9c01d7be` about one check in it. The first 6 characters are enough when only one run fits (FG1033). `why --run` takes only a run of this project.
+- Set a suggestion `in-progress` when you start on it, and `fixed` once your change is in, so the next agent sees where it stands. fastgate calls one fixed by itself after 10 gates in a row miss it. `not-addressed` means that a gate still finds one that a person called fixed. `gone` means that the installed version no longer finds what an older one said, so do nothing.
+- `fastgate last` exits 0 also when the run that it shows had failed, so read its verdict line. It exits 3 when a newer run still runs or was killed.
+- Bare `fastgate`, or `fastgate tui`, opens the live view. Never open it yourself, because it waits for keys. Read `fastgate status --machine --json` instead. Without a terminal, bare `fastgate` prints the help and exits 2 (FG1006), and `fastgate tui` exits 3 (FG1015). `FASTGATE_NO_TUI=1` keeps bare `fastgate` out of it.
+- What a person finds there: runs as they happen, with a Details panel for the selected one (`v` draws which script led to which check); Errors, each cause once; Resources; Analytics and Improve, the same as `fastgate analyze` and `improve`; Vulnerabilities; Settings. It hides runs with `--filter` or `--case` (`n` shows them) and temporary projects (`P`). `c` copies a command and `i` the run ID. `R` restarts it into a newly installed version, and `fastgate tui --last-page` opens it where it was left. `fastgate tui theme` lists and saves its colours.
 
 ## `fastgate projects`
 
-From 0.7.1, `fastgate projects` lists what fastgate keeps of every project on this machine: its kept runs, its last run, the bytes of its logs, passes, builds and run graph in fastgate's home, what the next clean-up takes of that, and a mark. `active` has a run or a kept service that is alive, `temporary` has every checkout in the system's folders for temporary files, such as `/tmp` and `/var/tmp`, whatever `TMPDIR` says, and `gone` has no folder any more.
+`fastgate projects` lists what fastgate keeps of every project on this machine: its kept runs, its last run, the bytes of its logs, passes, builds and run graph in fastgate's home, what the next clean-up takes of that, and a mark. `active` has a run or a kept service that is alive, `temporary` has every checkout in the system's folders for temporary files, such as `/tmp` and `/var/tmp`, whatever `TMPDIR` says, and `gone` has no folder any more.
 
 Use `fastgate projects remove` after you made a project to try something, and when the user asks to clean up:
 

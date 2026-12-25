@@ -1,0 +1,20 @@
+paths: [Cargo.toml, Cargo.lock, crates/**]
+uses: [toolchain]
+language: rust                      # clippy, rustfmt and all tests
+
+lint:
+  also:
+    simd: { features: [simd] }      # the code behind this feature: crates.lint-simd
+
+test:
+  unit:                             # every crate; a change runs only the crates that it reaches
+    reads: [crates/parser/fixtures/**]   # formatter's tests open these, outside their own crate
+  simd:
+    packages: [model]
+    features: [simd]
+  e2e:                              # fastgate run crates.e2e
+    packages: [cli]
+    programs: [e2e]                 # tests/e2e.rs
+    ignored: only                   # its tests carry #[ignore]
+    case-limit: 5m
+    when: asked

@@ -1,0 +1,16 @@
+# A full-stack app: a Rust backend with PostgreSQL and Redis, a TypeScript frontend, and an API
+# schema that both read. The tree:
+#   rust-toolchain.toml        one exact release, such as channel = "1.100.1"
+#   backend/                   a Cargo workspace: Cargo.toml, Cargo.lock, crates/*
+#   backend/crates/store/      the database layer; its database tests read DATABASE_URL
+#   backend/crates/api/        the HTTP server; tests/http.rs reads REDIS_URL
+#                              the tests that need a server carry #[ignore], so that a plain
+#                              `cargo test` still passes
+#   backend/migrations/*.sql   the schema of the database
+#   frontend/                  Vite app tested with Vitest; e2e/ holds the browser tests
+#   schema/openapi.yaml        the API; scripts/make-types.ts makes the frontend's types from it
+#   compose.test.yaml          Redis, only for tests
+#   docs/, README.md           read by no test
+# From the templates of this skill come .fastgate/scripts/pg.sh and compose.test.yaml. PostgreSQL
+# and Redis need Docker.
+min-version: 0.9.0

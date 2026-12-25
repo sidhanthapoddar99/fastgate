@@ -1,0 +1,14 @@
+# A Go workspace of three modules, with a top testdata folder that one package's tests read. The
+# tree:
+#   go.work            use ./api ./shared ./worker
+#   .mise.toml         pins Go, so every worktree tests with one version
+#   api/               its store tests read ../../testdata
+#   worker/
+#   shared/            api and worker import it
+#   testdata/          files that api's store tests read
+#   README.md          read by no test
+# fastgate has no lint for Go of its own yet, so `go vet` is a `custom` check.
+min-version: 0.9.0
+
+gate:
+  without: [typecheck]              # `go vet` and `go test` compile every package

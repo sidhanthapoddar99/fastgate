@@ -1,0 +1,154 @@
+# To look things up, not to copy: every option of a boundary, once. It mixes languages to show them
+# all, so it does not work as a whole. A real boundary mostly has `paths` and `language`.
+
+# ── WHAT IT IS ───────────────────────────────────────────────
+description: The API server         # normal: none
+paths:                              # the files that belong to it; the last match wins
+  - services/api/**
+  - "!services/api/tmp/**"          # not these
+uses: [shared]                      # it needs the files of that boundary too; normal: none
+language: rust                      # one for each boundary; without one, only `custom`
+                                    # rust, python, typescript, javascript, go, c, csharp
+platform: wasm32-unknown-unknown    # Rust, for lint and type check; normal: this computer
+root: [services/api]                # where the code lies: the folder of its Cargo.toml,
+                                    # pyproject.toml or package.json, or a list; normal: found
+
+# ── FOR ALL ITS TESTS (a group adds to these) ────────────────
+recipes: [types]                    # only what every group needs
+resources: [database.postgres]      # `database` alone means all services of the file
+reads: [schema/**]                  # files that fastgate can't see itself; also for `custom`
+env: { MODE: test }                 # also for `custom`
+variables:
+  keep: [CI_TOKEN_FILE]             # names of your shell, for its tests and `custom` only
+
+# ── FOR ALL ITS TESTS AND `custom` (a group's own value wins) ─
+when: always                        # always, change, asked; normal: always
+limit: 60m                          # one whole group; this and the next five: normally the
+case-limit: 30s                     # one test           value of fastgate.yaml or of the
+parallel: true                      # side by side       language's file
+reuse: true                         # true, whole, false
+wrap: [nice]                        # goes before every program
+target-dir: target                  # Rust: Cargo's build folder
+
+# ── LINT, FORMAT, TYPE CHECK (they come by themselves) ───────
+lint:                               # `lint: false` switches it off
+  except: [services/api/generated/**]   # not linted, and still counts for tests
+  flags: [--no-default-features]    # more words for the tool; a warning of clippy is red anyway
+  platform: x86_64-unknown-linux-gnu   # Rust; wins over the one at the top
+  features: [metrics]               # Rust: Cargo features
+  all-targets: true                 # Rust; normal: from languages/rust.yaml
+  no-deps: true                     # Rust; normal: from languages/rust.yaml
+  also:                             # the same check once more, in another way
+    windows:                        # comprehensive.lint-windows
+      platform: x86_64-pc-windows-msvc
+      features: [metrics]
+      flags: [--no-default-features]
+format:                             # `format: false`
+  except: [services/api/generated/**]
+  flags: [--edition=2024]           # the only option for rustfmt; the rest is in rustfmt.toml
+typecheck:                          # `typecheck: false`
+  except: [services/api/generated/**]
+  flags: [--no-default-features]    # clippy only; mypy, ty and tsc have a config file for it
+  platform: x86_64-unknown-linux-gnu
+  features: [metrics]
+  all-targets: true
+  no-deps: true
+  project: tsconfig.check.json      # the tool's own project file; normal: what it finds
+  recipes: [types]                  # its own, because the ones at the top are for tests
+  also:
+    mac: { platform: aarch64-apple-darwin }
+
+# ── TESTS (without `test`, all tests are one group, `unit`) ──
+test:                               # `test: {}` says that there are none
+  unit:                             # just a name: comprehensive.unit
+    description: Fast tests of the API
+    when: change                    # always
+                                    # change: only when a file that it reads changed
+                                    # asked: only when someone names it
+
+    # ── WHICH TESTS ──────────────────────────────────────────
+    packages: [api]                 # Rust, Go; normal: all of the boundary
+    features: [metrics]             # Rust: Cargo features
+    programs: [lib, http]           # Rust: lib, bins, tests, doc or a test file; normal: all
+    only: ["login::", refund]       # modules, or parts of names; normal: all
+    except: ["login::slow"]         # modules, or parts of names, that it leaves out
+    ignored: skip                   # Rust, tests marked #[ignore]: skip, only, all
+
+    # ── WHAT IT WAITS FOR ────────────────────────────────────
+    recipes: [engine.data]          # besides the ones at the top
+    resources:
+      - services.mail               # nothing more: the tests share it as it is
+      - database.payments: { refresh: true }   # fresh once, and only for this group
+      - database.postgres:
+          refresh: each-test        # a copy for every test: Rust, and `custom` with `each`
+          args: { seed: shop }      # a service of its own, with this data
+          at-once: 10               # only so many of these tests use it at the same time
+    after: [smoke]                  # only the order: that group first
+
+    # ── WHAT IT USES ─────────────────────────────────────────
+    reads: [docs/api/**]            # besides the ones at the top. Docs count here, but not in `paths`
+    looks: [.insta.yaml]            # only whether it is there counts
+    writes: [services/api/out.txt]  # files of the project that it writes again
+    request: { API_PORT: port }     # port, name, folder: each program gets its own
+    args: { level: info }           # values for "{level}"
+    env:                            # {NAME} may be a name that a service exports
+      TEST_DATABASE_URL: "{DATABASE_URL}"
+    flags: [--nocapture, "--log={level}"]   # more words for the test program
+    container-images: ["redis:8"]   # images that the tests' own code starts
+
+    # ── ONLY FOR AN EXCEPTION ────────────────────────────────
+    root: services/api/tools        # where the tests start; normal: the package's folder
+    wrap: [nice, -n, "5"]
+    limit: 90m
+    case-limit: 60s
+    parallel: false
+    reuse: false
+    build-type: release             # Rust, C, C#; normal: from the language's file
+    target-dir: target/slow         # Rust
+
+  smoke:                            # what only other languages have
+    files: ["web/src/**/*.test.ts"] # Python, TypeScript, JavaScript: in place of `packages`
+    tool: bun                       # vitest, jest, bun; normal: from the language's file
+    runtime: node                   # what runs Vitest: node, bun
+    bunfig: web/bunfig.toml         # settings of `bun test`
+    isolate: false                  # `bun test`: each file has globals of its own
+    split: false                    # pytest: the test files in several groups at once
+    project: tests/Shop.csproj      # C#: the solution or project to test
+
+# ── YOUR OWN COMMANDS (for what fastgate does not know) ──────
+custom:
+  shell-check:
+    type: lint                      # its place in the gate: lint, format, typecheck, test, check
+    run: [shellcheck, "{file}"]
+    each: ["scripts/*.sh"]          # one run for each file; normal: one run
+    reads: []                       # besides the boundary's files. `[]`: nothing else.
+                                    # Without `reads` it runs every time
+  browser:
+    type: test
+    description: The shop in a real browser
+    when: asked
+    root: web                       # where the command starts; normal: the main folder
+    run: [bun, run, e2e, "--grep={part}", "--out={junit}"]
+    report: junit                   # it writes a list of its tests to {junit}, which is
+                                    # $FASTGATE_JUNIT; normal: none
+    args: { part: cart }
+    env: { CI: "1" }
+    request: { WEB_PORT: port }
+    recipes: [engine]
+    resources: [services]
+    after: [unit]
+    reads: [web/**]
+    looks: [web/.auth]
+    writes: [web/report/**]
+    container-images: ["selenium/standalone-chrome:131.0"]
+    wrap: [nice]
+    limit: 30m
+    case-limit: 2m                  # one test of its `report`, or one file of `each`
+    parallel: false                 # may it use $FASTGATE_LEASE_THREADS threads? normal: false
+    reuse: false
+
+# ── GOOD TO KNOW ─────────────────────────────────────────────
+# Boundaries of one language with the same root, flags and platform share one lint, one format and
+# one type check, such as `lint.services`. `api.lint` finds it too.
+# Without the tool in the project there is no such check. Rust always has it.
+# Two groups may name the same package: `only` picks tests, and `except` leaves some out.

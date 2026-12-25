@@ -1,0 +1,6 @@
+paths: [apps/server/**]
+uses: [shared]
+language: typescript
+
+test:
+  unit: { tool: bun }

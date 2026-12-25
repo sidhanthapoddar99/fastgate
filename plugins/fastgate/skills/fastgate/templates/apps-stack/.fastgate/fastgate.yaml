@@ -1,0 +1,28 @@
+# A product of several apps under apps/, with one PostgreSQL schema, a shared frontend package and
+# the repository's own check script. It also holds checks that a person starts by name when a stage
+# closes: dead code, security, property tests, benchmarks and copied code. The tree:
+#   scripts/check.sh                 the repository's own check of its layout and settings
+#   .mise.toml                       pins every tool, sqlx-cli included
+#   knip.json                        settings for the search for dead TypeScript code
+#   apps/database/postgres/migrations/*.sql   SQLx migrations: the one schema that every app reads
+#   apps/api/                        Python with uv: pyproject.toml, uv.lock, app/, tests/suite/,
+#                                    tests/fuzz/ (Hypothesis) and tests/perf/ (pytest-benchmark)
+#   apps/engine/                     a Rust workspace: Cargo.toml, Cargo.lock, rust-toolchain.toml,
+#                                    crates/*, fuzz/ (cargo-fuzz) and benches/
+#   apps/web/                        Vite app tested with Vitest; tests/fuzz/ holds fast-check tests;
+#                                    knip and jscpd pinned in its devDependencies
+#   apps/packages/ui/                components that every frontend imports, tested with Vitest
+#   docs/, README.md                 read by no test
+# .fastgate/scripts/pg.sh comes from the templates of this skill. PostgreSQL needs Docker.
+# Install each app's packages first, because fastgate installs nothing.
+# By name:
+#   fastgate run api.fuzz web.fuzz engine.fuzz    property tests and fuzzing
+#   fastgate run api.perf engine.bench            benchmarks: read the numbers
+#   fastgate run repo.knip api.deptry             dead code
+#   fastgate run repo.gitleaks api.bandit         secrets, risky patterns
+#   fastgate run repo.clones                      copied code
+min-version: 0.9.0
+
+# Known holes in the packages need no check of their own. This makes one of them stop the gate:
+# vulnerabilities:
+#   fail-on: high

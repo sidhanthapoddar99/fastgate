@@ -1,0 +1,16 @@
+paths: [backend/**, rust-toolchain.toml]
+uses: [contract]
+language: rust                      # clippy, rustfmt and the tests
+
+test:
+  unit: {}                          # every test without #[ignore]
+  database:                         # these need a server, so they carry #[ignore]
+    packages: [store]
+    ignored: only
+    resources:
+      - database.postgres: { refresh: each-test }   # a copy of its own for every test
+  http:
+    packages: [api]
+    programs: [http]                # backend/crates/api/tests/http.rs
+    ignored: only
+    resources: [cache.redis]        # as it is: the tests share it
