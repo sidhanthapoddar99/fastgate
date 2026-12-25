@@ -596,6 +596,7 @@ impl<'a> Run<'a> {
                 return Err((target, why.0));
             }
         };
+        self.read.insert(target.clone());
         self.warn_computed(&target, &before.computed);
         self.warn_wrapped(&target, before.wrapped.as_ref());
         if let Some(why) = before.unsaid.as_ref().and_then(Unsaid::refusal) {

@@ -177,6 +177,9 @@ pub struct Run<'a> {
     place: Arc<Place<'a>>,
     /// The last look at the checkout's files. The next decision asks only what moved since.
     files: Option<Arc<Files>>,
+    /// The targets with a key, so that every word of their scripts was read and names no recipe that
+    /// they forget.
+    read: BTreeSet<String>,
     common_git_dir: PathBuf,
     /// The repository's other worktrees, asked of Git once and only for a target that has no run on
     /// record here.
@@ -450,6 +453,7 @@ impl<'a> Run<'a> {
             checkout_id,
             place: Arc::new(place),
             files: None,
+            read: BTreeSet::new(),
             above: BTreeMap::new(),
             looked: BTreeSet::new(),
             leaves: Vec::new(),
