@@ -180,6 +180,47 @@ fn cargo_is_asked_in_the_folder_where_the_tests_start() {
     project.ran(&CHANGED, &["high", "high/tests/it", "low"]);
 }
 
+/// Cargo watches all files of a package whose build script names none, its manifest among them. That
+/// says nothing of the other packages. A file that a script names and that no package has needs no
+/// reason beside that of its boundary.
+#[test]
+fn what_a_build_script_reads_leaves_each_other_run_narrow() {
+    let project = Project::new(MEMBERS, &[("rust", RUST)]);
+    let write = |path: &str, text: &str| project.sample.write(path, text);
+    write("rust/apart/build.rs", "fn main() {}\n");
+    let names = "fn main() {\n    println!(\"cargo::rerun-if-changed=../notes\");\n}\n";
+    write("rust/high/build.rs", names);
+    write("rust/notes", "first");
+    commit(project.root(), "build scripts");
+    project.ran(&["run"], &["apart", "high", "high/tests/it", "low"]);
+    for (path, fresh) in [
+        ("high/tests/it.rs", &["high/tests/it"][..]),
+        ("low/src/lib.rs", &["high", "high/tests/it", "low"]),
+    ] {
+        project.edit(path, "edited");
+        project.ran(&CHANGED, fresh);
+        commit(project.root(), path);
+    }
+    write("rust/notes", "edited");
+    let plan = project.ran(&["plan", "--changed", "HEAD"], &[]);
+    let reasons = target(&plan, "rust.unit")["reasons"].as_array();
+    let kinds = reasons.into_iter().flatten().map(|reason| &reason["kind"]);
+    assert_eq!(kinds.collect::<Vec<_>>(), ["owner"], "{plan:#}");
+}
+
+/// No dependency says that `apart` reads a source of `high`, but its build does.
+#[test]
+fn a_package_that_reads_a_source_of_another_runs_with_it() {
+    let project = Project::new(MEMBERS, &[("rust", RUST)]);
+    let names = "fn main() {\n    println!(\"cargo::rerun-if-changed=../high/tests/it.rs\");\n}\n";
+    project.sample.write("rust/apart/build.rs", names);
+    commit(project.root(), "a build script");
+    let all = ["apart", "high", "high/tests/it", "low"];
+    project.ran(&["run"], &all);
+    project.edit("high/tests/it.rs", "edited");
+    project.ran(&CHANGED, &all);
+}
+
 /// `front` tests `apart` and `high`, and `back` tests `low`. Both build with one call.
 #[test]
 fn boundaries_with_one_build_each_run_their_own_part_of_it() {

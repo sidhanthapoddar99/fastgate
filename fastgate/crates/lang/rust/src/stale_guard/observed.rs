@@ -27,15 +27,30 @@ impl ObservedInputs {
             output_dirs: self.output_dirs,
             ..CompiledInputs::default()
         };
+        let roots: BTreeSet<PathBuf> = self.by_package.keys().cloned().collect();
         for (package, inputs) in self.by_package {
             if others.contains(&package) {
                 all.peer_files.extend(inputs.files.into_keys());
             } else {
+                all.borrowed.extend(borrowed(&package, &inputs, &roots));
                 all.merge(inputs);
+                all.packages.insert(package);
             }
         }
         all
     }
+}
+
+/// The files that `package` named and that lie in another of the packages in `roots`.
+fn borrowed(package: &Path, inputs: &CompiledInputs, roots: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
+    let elsewhere = |path: &&PathBuf| {
+        let path = fastgate_base::path::lexical(path);
+        let holder = path.ancestors().skip(1).find(|dir| roots.contains(*dir));
+        holder.is_some_and(|holder| holder != package)
+    };
+    let named = inputs.files.keys();
+    let named = named.filter(|path| !inputs.by_default.contains(*path));
+    named.filter(elsewhere).cloned().collect()
 }
 
 /// What one recorded unit read. An input the guard could not read leaves nothing to compare.
@@ -173,6 +188,36 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_a_package_names_in_another_one_is_borrowed() {
+        let ours = [
+            "/ws/a/src/lib.rs",
+            "/ws/notes",
+            "/ws/a/src/../../b/shared.rs",
+        ];
+        let theirs = ["/ws/b/shared.rs", "/ws/a/inner/lib.rs", "/ws/a/watched"];
+        let read = |paths: [&str; 3]| CompiledInputs {
+            files: paths.map(|path| (path.into(), CompiledDigest::Dir)).into(),
+            by_default: BTreeSet::from(["/ws/a/watched".into()]),
+            ..CompiledInputs::default()
+        };
+        let build = ObservedInputs {
+            by_package: BTreeMap::from([
+                ("/ws/a".into(), read(ours)),
+                ("/ws/a/inner".into(), CompiledInputs::default()),
+                ("/ws/b".into(), read(theirs)),
+            ]),
+            ..ObservedInputs::default()
+        };
+        let borrowed = |others| build.clone().into_compiled_inputs(&others).borrowed;
+        let both = [ours[2].into(), theirs[1].into()];
+        assert_eq!(borrowed(BTreeSet::new()), both.into());
+        assert_eq!(
+            borrowed([PathBuf::from("/ws/b")].into()),
+            [ours[2].into()].into()
+        );
+    }
+
+    #[test]
     fn a_unit_with_no_record_or_two_states_of_one_file_refuses_a_pass() {
         let file = |digest| CompiledInputs {
             files: BTreeMap::from([(PathBuf::from("/ws/v.in"), CompiledDigest::File(digest))]),
@@ -187,10 +232,10 @@ mod tests {
         };
         let none = BTreeSet::new();
         let b = BTreeSet::from([PathBuf::from("/ws/b")]);
-        assert_eq!(
-            build(file([1; 32])).into_compiled_inputs(&none).refusal,
-            None
-        );
+        let both = build(file([1; 32]));
+        let own = both.clone().into_compiled_inputs(&b).packages;
+        assert_eq!(own, [PathBuf::from("/ws/a")].into());
+        assert_eq!(both.into_compiled_inputs(&none).refusal, None);
         for other in [
             file([2; 32]),
             CompiledInputs {

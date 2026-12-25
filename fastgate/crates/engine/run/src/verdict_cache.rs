@@ -981,8 +981,7 @@ impl<'a> Run<'a> {
             None => None,
         };
         let some_cases = self.filters.on(&target.name).is_some();
-        let named = extras.as_ref().map(|extras| &extras.named);
-        self.list_read((&target.name, some_cases), &pending.before, named);
+        self.list_read((&target.name, some_cases), &pending.before, extras.as_ref());
         self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
         self.graph_row(target, &pending, (extras.as_ref(), pass.as_ref()));
         let key = match (&pending.choice.grouped, target.build_mode) {

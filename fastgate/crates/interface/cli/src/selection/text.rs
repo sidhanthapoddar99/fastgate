@@ -108,7 +108,7 @@ fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
             "a file changed that the check's build reads".into()
         }
         (Unseen::Compiled, _) => {
-            format!("{path}: the check's build reads it, and its boundary leaves it out")
+            format!("{path}: the check's build reads it, so the whole check runs")
         }
         (Unseen::Reach, _) => {
             format!("{path}: in the reach of a pass that counts every listed file")
