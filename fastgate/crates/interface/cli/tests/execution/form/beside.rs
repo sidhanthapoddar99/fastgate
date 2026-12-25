@@ -231,3 +231,92 @@ fn a_recipe_costs_no_check_beside_it_its_pass() {
         assert_eq!(states(&report), kept, "{seed}: {report:#}");
     }
 }
+
+/// `wants` opens what its recipe made while `early` runs, which does not wait for that recipe. The watch
+/// on `early` sees that the file was opened, and not by whom. Alone, what it sees is its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_check_beside_it_opens_is_not_its_own() {
+    let project = project(
+        &[
+            // With it, one check can start at once, so the recipes run beside the checks.
+            ("alone", "]"),
+            ("early", "], recipes: [own]"),
+            ("wants", "], recipes: [given]"),
+        ],
+        &[],
+    );
+    let wait = |mark: &str| {
+        format!(
+            "count=0\nuntil [ -e NOTES/{mark} ]; do\ncount=$((count + 1))\n\
+             [ $count -lt 300 ] || exit 1\nsleep 0.1\ndone\n"
+        )
+    };
+    // Recipes run in the order of their names, so the file is there before `early` starts.
+    // A script that names the file would have to name its recipe.
+    let hidden = "cat \"$(echo zen/ziven | tr z g)\"";
+    let note = format!(
+        "[ $1 != early ] || {{ : > NOTES/began\n{}[ ! -e NOTES/opens ] || {hidden}\n}}\n",
+        wait("opened")
+    );
+    let recipe = |name: &str, from: &str| {
+        format!("run: [sh, tools/{name}]\nreads: [{from}]\nwrites: [gen/{name}]\n")
+    };
+    let make = |name: &str, from: &str| format!("mkdir -p gen\ncat {from} > gen/{name}\n");
+    for (path, text) in [
+        ("tools/note", note),
+        (
+            "tools/open",
+            format!("{}cat gen/given\n: > NOTES/opened\n", wait("began")),
+        ),
+        ("tools/own", make("own", "top")),
+        ("tools/given", make("given", "tools/seed")),
+        (".fastgate/recipes/own.yaml", recipe("own", "top")),
+        (
+            ".fastgate/recipes/given.yaml",
+            recipe("given", "tools/seed"),
+        ),
+        (
+            ".fastgate/boundaries/wants.yaml",
+            check("wants", "], recipes: [given]").replace("tools/note", "tools/open"),
+        ),
+        // A pattern that could match in any folder holds no file that it doesn't name.
+        (
+            ".fastgate/boundaries/early.yaml",
+            check("early", "], recipes: [own]")
+                .replace("[data/early]", "[data/early, \"**/*.mark\"]"),
+        ),
+    ] {
+        project.write(path, &text);
+    }
+    project.commit("a check beside one that opens a made file");
+    let ask = |words: &[&str]| {
+        let (report, exit) = project.ask(words);
+        assert_eq!(exit, 0, "{words:?}: {report:#}");
+        report
+    };
+    let report = ask(&["run"]);
+    assert!(!report.to_string().contains("FG2048"), "{report:#}");
+    project.write("tools/seed", "two\n");
+    let report = ask(&["run"]);
+    let want = [
+        "alone.run passed reused",
+        "early.run passed reused",
+        "wants.run passed fresh",
+    ];
+    assert_eq!(states(&report), want, "{report:#}");
+    // Now it opens the file itself, and runs with nothing beside it.
+    std::fs::write(project.notes.join("opens"), "").expect("a file");
+    project.write("data/early", "new\n");
+    let report = ask(&["run", "early.run"]);
+    assert!(report.to_string().contains("gen/given"), "{report:#}");
+    assert_eq!(
+        states(&ask(&["run", "early.run"])),
+        ["early.run passed reused"]
+    );
+    project.write("gen/given", "three\n");
+    assert_eq!(
+        states(&ask(&["run", "early.run"])),
+        ["early.run passed fresh"]
+    );
+}

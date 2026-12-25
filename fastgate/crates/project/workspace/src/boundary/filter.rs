@@ -348,6 +348,11 @@ impl Scope {
             .any(|(paths, filter)| paths.matches(path) && !filter.ignored(path, tracking))
     }
 
+    /// Whether a boundary in scope owns the file `path`, whatever its filters leave out.
+    pub fn owns(&self, path: &str) -> bool {
+        self.0.iter().any(|(paths, _)| paths.matches(path))
+    }
+
     /// Whether a boundary in scope owns `path`, or could own a path below it, whatever its
     /// filters leave out: the target's reach, its own lane and the lanes it uses.
     pub fn reaches(&self, path: &str) -> bool {

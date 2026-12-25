@@ -386,19 +386,30 @@ impl Run<'_> {
         beside.map(PathBuf::as_path)
     }
 
-    /// Takes out each file that a recipe wrote meanwhile for which `target` does not wait. The recipe
-    /// runs beside it and opens its files itself, and the watch does not see who opened one.
-    fn leave_to_others(&self, target: &str, observed: &mut Observed) {
-        let others = self.loaded.config.recipes.made_by_others(target);
+    /// Takes out what others open beside `target`, because the watch does not see who opened a file:
+    /// each one that a recipe wrote meanwhile for which `target` does not wait, and, where no boundary
+    /// of `target` holds it, each one of a recipe that a target beside it waits for.
+    fn leave_to_others(&self, target: &str, pending: &Pending, observed: &mut Observed) {
+        let recipes = &self.loaded.config.recipes;
+        let others = recipes.made_by_others(target);
         let theirs = |path: &Path| self.own(path).is_some_and(|own| others.holds(&own));
         observed.changed.retain(|path| !theirs(path));
+        if self.beside.is_empty() || !pending.before.computed.is_empty() {
+            return;
+        }
+        let beside = recipes.made_beside(target, &self.beside);
+        let repo = &self.place.repo;
+        let reach = watch::Reach::named(self.loaded, &repo.prefix, target);
+        let theirs = |path: &Path| self.own(path).is_some_and(|own| beside.holds(&own));
+        let named = |path: &Path| path.strip_prefix(&repo.top).is_ok_and(|at| reach.owns(at));
+        observed.stable.retain(|path| !theirs(path) || named(path));
     }
 
     /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
     /// passing target can store a pass, so only its watch costs a stamp or a warning.
     fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
         let mut observed = std::mem::take(&mut pending.watch).observed()?;
-        self.leave_to_others(&target.name, &mut observed);
+        self.leave_to_others(&target.name, pending, &mut observed);
         if target.status != TargetStatus::Passed {
             let opened = observed.stable.iter().chain(&observed.changed);
             pending.unread |= self.beside(target, pending, opened).is_some();

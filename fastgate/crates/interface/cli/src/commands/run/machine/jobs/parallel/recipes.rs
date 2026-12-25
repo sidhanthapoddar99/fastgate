@@ -12,9 +12,21 @@ use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::recipes::Told;
 use fastgate_run::session::{StepReport, run_redactor};
-use fastgate_workspace::config::{JobId, Loaded, RunKind};
+use fastgate_workspace::config::{JobId, Loaded, Recipes, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// The recipes that the leaves without a result wait for. Two of these leaves may run at one time, and
+/// one then opens what its recipes made beside the other.
+pub(super) fn beside(recipes: &Recipes, batch: &Batch) -> BTreeSet<String> {
+    if recipes.blocks.is_empty() {
+        return BTreeSet::new();
+    }
+    let left = batch.places.keys();
+    let left = left.filter(|id| !batch.results.contains_key(*id));
+    let needed = recipes.needed(left.map(JobId::run_name));
+    needed.into_iter().map(str::to_owned).collect()
+}
 
 /// The leaves that wait for recipes which run beside the others.
 #[derive(Default)]

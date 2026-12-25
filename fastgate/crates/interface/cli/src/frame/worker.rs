@@ -228,6 +228,10 @@ pub(crate) struct LeafWork {
     /// What the run waited for in vain, so that no worker waits for it again.
     #[serde(default, skip_serializing_if = "Waited::is_empty")]
     pub waited: Waited,
+    /// The recipes that the leaves without a result waited for when this one started. One that opens
+    /// what they make may run beside it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub beside: BTreeSet<String>,
     /// What the coordinator knew of this leaf before the work that its worker may use, when it
     /// looked at it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -575,7 +579,7 @@ mod tests {
         // A job carries no key at all of what its coordinator did not draw or look at.
         let plain = serde_json::to_value(plan("second", LeafWork::default())).unwrap();
         let leaf = &plain["plan"]["task"]["leaf"];
-        for key in ["sample", "start", "gate_run_began_ms"] {
+        for key in ["sample", "start", "beside", "gate_run_began_ms"] {
             let left_out = leaf.is_object() && leaf.get(key).is_none();
             assert!(left_out, "{key}: {plain}");
         }

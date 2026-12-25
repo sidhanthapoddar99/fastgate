@@ -72,6 +72,15 @@ impl Reach {
     /// The reach of `target`. A boundary that does not compile already kept the target from
     /// having a key, so it never gets here; the whole project stands in for it.
     pub(in crate::verdict_cache) fn of(loaded: &Loaded, prefix: &str, target: &str) -> Self {
+        let mut reach = Self::named(loaded, prefix, target);
+        if !loaded.config.recipes.of(target).is_empty() {
+            reach.scope = None;
+        }
+        reach
+    }
+
+    /// The part of the reach that the boundaries name, whatever a recipe writes elsewhere.
+    pub(in crate::verdict_cache) fn named(loaded: &Loaded, prefix: &str, target: &str) -> Self {
         let config = (&loaded.project, &loaded.compiled);
         let bounded = loaded
             .project
@@ -80,20 +89,29 @@ impl Reach {
             .is_some_and(|t| t.value.boundary.is_some());
         Self {
             prefix: PathBuf::from(prefix),
-            scope: (bounded && loaded.config.recipes.of(target).is_empty())
+            scope: bounded
                 .then(|| Scope::counted(config, target, &[]).ok())
                 .flatten(),
         }
     }
 
-    /// Whether `entry`, relative to the checkout's top, is in reach.
+    /// Whether `entry`, relative to the checkout's top, is in reach, or a path below it could be.
     pub(in crate::verdict_cache) fn holds(&self, entry: &Path) -> bool {
-        let Ok(own) = entry.strip_prefix(&self.prefix) else {
+        self.asks(entry, Scope::reaches)
+    }
+
+    /// Whether the file `path`, relative to the checkout's top, is itself in reach.
+    pub(in crate::verdict_cache) fn owns(&self, path: &Path) -> bool {
+        self.asks(path, Scope::owns)
+    }
+
+    fn asks(&self, path: &Path, scope: impl Fn(&Scope, &str) -> bool) -> bool {
+        let Ok(own) = path.strip_prefix(&self.prefix) else {
             return false;
         };
-        let reaches =
-            |scope: &Scope| fastgate_base::path::slashes(own).is_none_or(|own| scope.reaches(&own));
-        self.scope.as_ref().is_none_or(reaches)
+        let own = fastgate_base::path::slashes(own);
+        let mut asked = self.scope.iter();
+        asked.all(|of| own.as_deref().is_none_or(|own| scope(of, own)))
     }
 }
 
