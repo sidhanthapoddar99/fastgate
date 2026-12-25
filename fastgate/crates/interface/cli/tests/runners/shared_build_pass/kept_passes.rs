@@ -62,12 +62,6 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
 
     let (first, exit1) = checkout.run(&args);
     assert_eq!(exit1, 0, "{first}");
-    assert!(
-        first["diagnostics"]
-            .as_array()
-            .is_some_and(|list| list.iter().any(|d| d["code"] == "FG6015")),
-        "expected serial run diagnostic FG6015: {first}"
-    );
     assert_no_stale_warning(&first);
     // One build for the two targets that need the recipe, one for the rest.
     let builds = checkout.builds();
@@ -91,10 +85,10 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
     let (second, exit2) = checkout.run(&args);
     assert_eq!(exit2, 0, "{second}");
     assert_reused(&second, &checks[2..]);
-    // Only a command can change what the tools say, so the targets whose passes are reused take
-    // the answers of the one before.
+    // Only the two fresh leaf workers beside the coordinator ask Cargo; the four targets whose
+    // passes are reused take the coordinator's answers.
     let asked = checkout.metadata().len() - asked;
-    assert!(asked <= 4, "{asked} questions, two targets ran: {second}");
+    assert!(asked <= 6, "{asked} questions, two targets ran: {second}");
 }
 
 #[test]

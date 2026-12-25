@@ -12,7 +12,6 @@ mod hidden;
 mod languages;
 mod left_out;
 mod made;
-mod moved;
 mod names;
 mod not_green;
 mod not_green_packages;

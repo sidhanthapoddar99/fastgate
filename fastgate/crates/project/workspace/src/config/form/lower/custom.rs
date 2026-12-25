@@ -101,15 +101,17 @@ fn inputs(out: &mut Out, lane: &Lane<'_>, at: &Sourced<Custom>) {
             out.word(&["says-reads"], &place(at), false);
         }
         out.word(&["cache-inputs"], &place(at), "never");
-        let reads: Vec<_> = wide.cloned().collect();
+        let reads: Vec<_> = wide.chain(&at.value.looks).cloned().collect();
         if !reads.is_empty() {
             out.list(&["reads"], &reads);
         }
         return;
     };
     out.word(&["says-reads"], &place(at), true);
-    let reads = wide.chain(own);
-    out.list(&["reads"], &reads.cloned().collect::<Vec<_>>());
+    let reads: Vec<_> = wide.chain(own).chain(&at.value.looks).cloned().collect();
+    if !reads.is_empty() {
+        out.list(&["reads"], &reads);
+    }
 }
 
 /// The fault of a word with a name that a service gives.
