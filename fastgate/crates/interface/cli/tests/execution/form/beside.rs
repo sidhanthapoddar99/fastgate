@@ -158,3 +158,76 @@ fn a_red_check_stops_the_recipe_that_another_check_waits_for() {
     assert_eq!(exit, 1, "{report:#}");
     assert_eq!(project.noted(), ["make never"], "{report:#}");
 }
+
+/// `late` rewrites and opens its files while `early` runs, which does not need them. `inside` does not
+/// name `late` either, but its key counts one of the files, so it waits.
+#[test]
+fn a_recipe_costs_no_check_beside_it_its_pass() {
+    let project = project(
+        &[
+            // With it, one check can start at once, so the recipes run beside the checks.
+            ("alone", "]"),
+            ("early", "], recipes: [first]"),
+            ("wants", "], recipes: [late]"),
+        ],
+        &[("first", "")],
+    );
+    // Each side waits for the other's mark. The log is no mark: a script that reads it has it as input.
+    let turn = |mark: &str| {
+        format!(
+            "count=0\nuntil [ ! -e NOTES/waits ] || [ -e NOTES/{mark} ]; do\n\
+             count=$((count + 1))\n[ $count -lt 300 ] || exit 1\nsleep 0.1\ndone\n"
+        )
+    };
+    let early = format!(
+        "[ $1 != early ] || {{ : > NOTES/began\n{}}}\n",
+        turn("made")
+    );
+    let start = "echo \"start $1\" >> NOTES/log\n";
+    let late = "for word in one two; do echo $word > gen/late; cat gen/late > lane/late; done\n";
+    for (path, text) in [
+        ("tools/note", format!("{start}{early}")),
+        (
+            "tools/late",
+            format!(
+                "{}{late}echo 'made late' >> NOTES/log\n: > NOTES/made\n",
+                turn("began")
+            ),
+        ),
+        (
+            ".fastgate/recipes/late.yaml",
+            "run: [sh, tools/late]\nreads: [tools/seed]\nwrites: [gen/late, lane/late]\n".into(),
+        ),
+        (
+            ".fastgate/boundaries/inside.yaml",
+            check("inside", "]").replace("data/inside", "lane/**"),
+        ),
+        (".gitignore", "gen\n/lane/late\n".into()),
+        ("lane/code", String::new()),
+    ] {
+        project.write(path, &text);
+    }
+    project.commit("a recipe beside a check");
+    // The watch on a check sees only files that were there when it began.
+    for path in ["gen/late", "lane/late"] {
+        project.write(path, "old\n");
+    }
+    let waits = project.notes.join("waits");
+    std::fs::write(&waits, "").expect("a file");
+    let (report, exit) = project.ask(&["run"]);
+    let noted = project.noted();
+    assert_eq!(exit, 0, "{noted:?} {report:#}");
+    let at = |line: &str| noted.iter().position(|noted| noted == line);
+    assert!(at("start early") < at("made late"), "{noted:?}");
+    assert!(at("made late") < at("start inside"), "{noted:?}");
+    std::fs::remove_file(waits).expect("removed");
+    // Once with nothing changed, and once while the recipe makes the same again.
+    for seed in ["one\n", "one more\n"] {
+        project.write("tools/seed", seed);
+        let (report, exit) = project.ask(&["run"]);
+        assert_eq!(exit, 0, "{report:#}");
+        let kept =
+            ["alone", "early", "inside", "wants"].map(|name| format!("{name}.run passed reused"));
+        assert_eq!(states(&report), kept, "{seed}: {report:#}");
+    }
+}

@@ -24,6 +24,7 @@ use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Whole;
 use fastgate_diag::{Diagnostic, codes::config::CTEST_READS};
+use fastgate_reuse::observe::Observed;
 use fastgate_workspace::config::{Loaded, Reuse, RunKind};
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
@@ -383,10 +384,19 @@ impl Run<'_> {
         beside.map(PathBuf::as_path)
     }
 
+    /// Takes out each file that a recipe wrote meanwhile for which `target` does not wait. The recipe
+    /// runs beside it and opens its files itself, and the watch does not see who opened one.
+    fn leave_to_others(&self, target: &str, observed: &mut Observed) {
+        let others = self.loaded.config.recipes.made_by_others(target);
+        let theirs = |path: &Path| self.own(path).is_some_and(|own| others.holds(&own));
+        observed.changed.retain(|path| !theirs(path));
+    }
+
     /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
     /// passing target can store a pass, so only its watch costs a stamp or a warning.
     fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
-        let observed = std::mem::take(&mut pending.watch).observed()?;
+        let mut observed = std::mem::take(&mut pending.watch).observed()?;
+        self.leave_to_others(&target.name, &mut observed);
         if target.status != TargetStatus::Passed {
             let opened = observed.stable.iter().chain(&observed.changed);
             pending.unread |= self.beside(target, pending, opened).is_some();

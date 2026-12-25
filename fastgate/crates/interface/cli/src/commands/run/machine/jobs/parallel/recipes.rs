@@ -103,8 +103,8 @@ impl Driver<'_, '_> {
         let beside = self.parallel
             && self.width > 1
             && !left.iter().any(|id| prepare::needs_steps(config, id));
-        if beside && let Ok(repo) = work.checkout.repo() {
-            let mut waits = due.awaited((work.loaded, repo), names());
+        if beside {
+            let mut waits = due.awaited(work.loaded, names());
             if waits.len() < left.len() {
                 let open = left.iter().filter_map(|id| {
                     let recipes = waits.remove(id.run_name())?;

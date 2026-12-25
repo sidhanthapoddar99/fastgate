@@ -74,7 +74,7 @@ impl Run<'_> {
     }
 
     /// The path from the project's main folder.
-    fn own(&self, path: &Path) -> Option<String> {
+    pub(super) fn own(&self, path: &Path) -> Option<String> {
         slashes(path.strip_prefix(&self.loaded.root).ok()?)
     }
 }
