@@ -78,8 +78,12 @@ const OF_EITHER: &str = "the build folder decides whether this run takes the tes
 
 impl Keys {
     /// How a pass of the group's build, when `grouped`, or else of the target's own stands to the
-    /// run.
-    fn stands(&self, grouped: bool) -> Stands {
+    /// run. A `builds` that has only one build (such as the whole target of a narrowed single
+    /// target without a shared group) always stands as `Same`.
+    fn stands(&self, builds: &Builds, grouped: bool) -> Stands {
+        if builds.grouped.is_none() && !builds.only_grouped {
+            return Stands::Same;
+        }
         match (self.tests_from, grouped) {
             (Some(TestsFrom::OwnBuild), true) => Stands::Other(OF_GROUP),
             (Some(TestsFrom::GroupBuild), false) => Stands::Other(OF_OWN),
@@ -98,7 +102,7 @@ impl Keys {
         };
         for builds in self.whole.iter().chain([&self.own]) {
             for (key, grouped) in builds.each().zip([false, true]) {
-                let of = match self.stands(grouped) {
+                let of = match self.stands(builds, grouped) {
                     Stands::Same => &mut all.sure,
                     Stands::Held => &mut all.if_held,
                     Stands::Other(_) => continue,
@@ -176,7 +180,7 @@ impl Run<'_> {
                 return Err("`reuse` is `whole`, so no part keeps a pass".into());
             }
             for (key, grouped) in builds.each().zip([false, true]) {
-                let stands = keys.stands(grouped);
+                let stands = keys.stands(builds, grouped);
                 let checkable = stands == Stands::Same && (!whole || filtered);
                 // The run needs one look of its own, also where no pass can answer it.
                 let own_look = !whole && !grouped;

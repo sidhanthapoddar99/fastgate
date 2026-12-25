@@ -176,6 +176,20 @@ fn claim(
     lease.ram_builds(budget, spare(lease.runner_memory(), super::is_gate(lease))?)
 }
 
+/// Disk placement before admission when this run takes neither a build lane nor RAM.
+pub(super) fn disk_only(
+    home: &Home,
+    work: &Work<'_>,
+) -> Option<fastgate_run::placement::Placement> {
+    let checkout = Checkout::new(&work.loaded.root);
+    if shares(&work.loaded.config, &work.picked.targets, &checkout)
+        || ram_budget(home.root()).is_ok()
+    {
+        return None;
+    }
+    Some(fastgate_run::placement::Placement::Disk(String::new()))
+}
+
 /// The RAM the machine's owner gave to build folders, or why there is none.
 fn ram_budget(home: &Path) -> Result<u64, String> {
     let global = fastgate_workspace::config::load_global(home).map_err(|faults| {

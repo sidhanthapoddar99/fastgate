@@ -175,6 +175,7 @@ impl Run<'_> {
                 continue;
             }
             let mut compared = side.beside(replies.remove(&target));
+            compared.decided = decides;
             if note.state != VerdictState::Reused && compared.origin.is_some() {
                 let ends = &self.graph.ends;
                 afterwards(&mut compared, &target, (ends, others.get(&target)));

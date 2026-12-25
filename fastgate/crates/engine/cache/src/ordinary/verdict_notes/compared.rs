@@ -36,6 +36,9 @@ pub enum Afterwards {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Compared {
     pub result: Together,
+    /// Whether the run graph decided this target, rather than only looking on beside the passes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decided: bool,
     /// Why the graph would have run the target, or why nobody can say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
@@ -68,6 +71,7 @@ impl Compared {
     pub fn new(result: Together) -> Self {
         Self {
             result,
+            decided: false,
             why: None,
             origin: None,
             saw: Vec::new(),

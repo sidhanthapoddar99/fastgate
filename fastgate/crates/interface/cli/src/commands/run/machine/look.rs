@@ -42,33 +42,41 @@ impl Work<'_> {
             return Answered::default();
         };
         let _span = fastgate_base::trace::span("coordinator_reuse");
-        self.deciding(home, &dir, args, None, |verdicts, planned, languages| {
-            let Some(mut verdicts) = verdicts else {
-                return Answered::default();
-            };
-            if let Some(earlier) = self.answered {
-                verdicts.waited_before(&earlier.waited);
-                // A look that no draw went before draws its own.
-                if !earlier.sampled.is_empty() {
-                    verdicts.sample(&earlier.sampled);
+        let placement = super::builds::disk_only(home, self);
+        self.deciding_placed(
+            home,
+            &dir,
+            args,
+            None,
+            placement,
+            |verdicts, planned, languages| {
+                let Some(mut verdicts) = verdicts else {
+                    return Answered::default();
+                };
+                if let Some(earlier) = self.answered {
+                    verdicts.waited_before(&earlier.waited);
+                    // A look that no draw went before draws its own.
+                    if !earlier.sampled.is_empty() {
+                        verdicts.sample(&earlier.sampled);
+                    }
                 }
-            }
-            let leaves = self.picked.targets.iter().map(String::as_str);
-            // There is no lease yet, and no key holds what one grants.
-            let lease = (&[][..], Stands::Outside);
-            let mut asked = self.asked(leaves, lease, (planned, languages), &verdicts);
-            asked.retain(|(name, _)| !verdicts.only_keeps(name));
-            // A partial answer cannot hand off stepped targets. When a
-            // part or a mandatory fresh run already guarantees a partial
-            // answer, let the coordinator decide those consumers together.
-            if asked.len() < self.picked.targets.len() {
-                asked.retain(|(name, _)| !planned.has_prerequisites(name));
-            }
-            if asked.is_empty() {
-                return Answered::default();
-            }
-            verdicts.answer(&asked, inspected)
-        })
+                let leaves = self.picked.targets.iter().map(String::as_str);
+                // There is no lease yet, and no key holds what one grants.
+                let lease = (&[][..], Stands::Outside);
+                let mut asked = self.asked(leaves, lease, (planned, languages), &verdicts);
+                asked.retain(|(name, _)| !verdicts.only_keeps(name));
+                // A partial answer cannot hand off stepped targets. When a
+                // part or a mandatory fresh run already guarantees a partial
+                // answer, let the coordinator decide those consumers together.
+                if asked.len() < self.picked.targets.len() {
+                    asked.retain(|(name, _)| !planned.has_prerequisites(name));
+                }
+                if asked.is_empty() {
+                    return Answered::default();
+                }
+                verdicts.answer(&asked, inspected)
+            },
+        )
     }
 
     /// Leaves in `answered` what the worker of the other targets is told. It decides the rest again.

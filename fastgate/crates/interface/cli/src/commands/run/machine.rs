@@ -211,11 +211,7 @@ impl Reserved {
     }
 
     pub(super) fn build_cache(&self) -> Placement {
-        match self.builds.clone() {
-            BuildFolder::Ram { path, .. } => Placement::Ram(path),
-            BuildFolder::Lane(lane) => Placement::Lane(lane),
-            BuildFolder::Disk(why) => Placement::Disk(why),
-        }
+        placement(&self.builds)
     }
 
     /// The RAM folder, when this process claimed it.
@@ -225,6 +221,15 @@ impl Reserved {
 
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
         Ok(self.lease.register_scratch(path)?)
+    }
+}
+
+/// The worker's build folder as a language [`Placement`].
+pub(super) fn placement(folder: &BuildFolder) -> Placement {
+    match folder.clone() {
+        BuildFolder::Ram { path, .. } => Placement::Ram(path),
+        BuildFolder::Lane(lane) => Placement::Lane(lane),
+        BuildFolder::Disk(why) => Placement::Disk(why),
     }
 }
 

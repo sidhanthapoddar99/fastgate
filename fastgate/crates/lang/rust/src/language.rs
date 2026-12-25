@@ -19,6 +19,7 @@ pub struct Rust<'a> {
     /// of the targets that wait for them.
     funding: Option<jobs::Funding>,
     builds: crate::builds::notes::Builds<'a>,
+    placement: Option<Placement>,
 }
 
 impl<'a> Rust<'a> {
@@ -31,6 +32,7 @@ impl<'a> Rust<'a> {
         Self {
             funding,
             builds: crate::builds::notes::Builds::none(),
+            placement: None,
         }
     }
 
@@ -38,6 +40,12 @@ impl<'a> Rust<'a> {
     /// gives.
     pub fn with_notes(mut self, share: fastgate_run::language::Folder<'a>) -> Self {
         self.builds = crate::builds::notes::Builds::new(share);
+        self
+    }
+
+    /// The build folder placement for this run, when already settled.
+    pub fn with_placement(mut self, placement: Option<Placement>) -> Self {
+        self.placement = placement;
         self
     }
 }
@@ -110,7 +118,13 @@ impl Language for Rust<'_> {
         let RunKind::Rust(_) = &run.kind else {
             return None;
         };
-        Some(crate::pass::inputs(root, run, env, ask))
+        Some(crate::pass::inputs_with(
+            root,
+            run,
+            env,
+            ask,
+            (&self.builds, self.placement.as_ref()),
+        ))
     }
 }
 

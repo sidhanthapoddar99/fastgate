@@ -227,21 +227,19 @@ fn a_guests_pass_answers_only_the_runs_that_make_its_build() {
     }
 }
 
-/// With one member of several, the build folder decides, and the run has no build folder yet when it
-/// looks for passes. So no pass answers the guest, whichever build made it, and the member keeps its
-/// own.
+/// With one member of several, the build folder decides whether the guest takes the group's build
+/// or builds alone. Asking the build folder once lets the guest reuse the matching build's pass.
 #[test]
-fn a_guest_beside_one_member_runs_each_time() {
+fn a_guest_beside_one_member_reuses_the_build_that_the_folder_holds() {
     let sample = workspace();
     settle();
     let names = ["rust.core", "rust.core-it"];
     ran_in(kept(&sample, &names), "alone");
     let again = kept(&sample, &names);
-    assert_reused(&again, &["rust.core"]);
-    let why = target(&again, "rust.core-it")["cache"]["why"].as_str();
-    let why = why.expect("a reason").to_owned();
-    assert!(why.contains("the build folder decides"), "{why}");
-    ran_in(again, "alone");
+    assert_reused(&again, &names);
+    ran_in(kept(&sample, &EVERY), "group");
+    let held = kept(&sample, &names);
+    assert_reused(&held, &names);
 }
 
 /// Runs, one after the other, in a workspace where a test of `core-it` passes on one state of the

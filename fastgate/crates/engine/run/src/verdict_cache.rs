@@ -907,7 +907,7 @@ impl<'a> Run<'a> {
         self.list_read((&target.name, some_cases), &pending.before, extras.as_ref());
         self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
         let key = match (&pending.choice.grouped, target.build_mode) {
-            (Some(grouped), Some("group")) => grouped,
+            (Some(grouped), Some("group" | "whole")) => grouped,
             _ => &pending.choice.key,
         };
         let failed = &pending.choice.failed;

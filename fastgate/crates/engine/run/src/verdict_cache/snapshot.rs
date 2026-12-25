@@ -272,6 +272,7 @@ pub(super) struct Reader<'a> {
     recipes: &'a super::recipes::Contents,
     sources: &'a super::reach::Sources,
     checked: &'a BTreeMap<String, Check>,
+    scoped: &'a BTreeMap<String, fastgate_workspace::config::Run>,
     contracts: &'a super::boundary::Contracts,
     repo: &'a fastgate_workspace::git::Repo,
 }
@@ -288,6 +289,7 @@ impl<'a> Run<'a> {
             recipes: &self.recipes.contents,
             sources: &self.sources,
             checked: &self.checked,
+            scoped: self.scoped,
             contracts: &self.contracts,
             repo: &self.place.repo,
         }
@@ -733,7 +735,8 @@ impl Reader<'_> {
         own: &Own,
         listing: &Listing<'_>,
     ) -> Result<Option<PassInputs>, Unkeyable> {
-        let run = &self.loaded.config.runs[target];
+        let run = self.run_for_inputs(target);
+        let run = run.as_ref();
         if matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_)) {
             return Ok(None);
         }
@@ -804,6 +807,25 @@ impl Reader<'_> {
             .ok_or_else(|| Unkeyable::new("this runner does not name its toolchain yet".into()))?
             .map(Some)
             .map_err(Unkeyable::new)
+    }
+
+    /// The whole target's run config, carrying a narrowed Rust target's whole-build group when
+    /// the whole target has no shared group of its own so `pass_inputs` checks the build folder.
+    fn run_for_inputs(&self, target: &str) -> Cow<'_, fastgate_workspace::config::Run> {
+        let whole = &self.loaded.config.runs[target];
+        let (RunKind::Rust(whole_rust), Some(RunKind::Rust(part_rust))) =
+            (&whole.kind, self.scoped.get(target).map(|part| &part.kind))
+        else {
+            return Cow::Borrowed(whole);
+        };
+        if whole_rust.build.group.is_some() || part_rust.build.group.is_none() {
+            return Cow::Borrowed(whole);
+        }
+        let mut with_group = whole.clone();
+        if let RunKind::Rust(rust) = &mut with_group.kind {
+            rust.build.group = part_rust.build.group.clone();
+        }
+        Cow::Owned(with_group)
     }
 }
 
