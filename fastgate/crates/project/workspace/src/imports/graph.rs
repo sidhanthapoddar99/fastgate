@@ -1,5 +1,9 @@
 //! The graph of one scan and what each test reaches in it.
 
+mod outward;
+
+pub(super) use outward::module;
+
 use super::Paths;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fmt;

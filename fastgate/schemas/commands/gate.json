@@ -46,6 +46,16 @@
           "required": ["targets", "line"],
           "additionalProperties": false
         },
+        "only_when_asked": {
+          "description": "The checks with `when: asked` that the change reaches, or all of them with `--all`. The gate left them out, because they run only by name. Absent when there are none.",
+          "type": "object",
+          "properties": {
+            "targets": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "line": { "type": "string", "description": "The same in words, as the gate and a merge print it." }
+          },
+          "required": ["targets", "line"],
+          "additionalProperties": false
+        },
         "always_run_again": {
           "description": "The targets with `reuse: false` that ran although they have a green result of the last 24 hours, because another unit had to run. Absent when there are none.",
           "type": "object",

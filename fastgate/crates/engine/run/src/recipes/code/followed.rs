@@ -3,13 +3,10 @@
 use super::{Code, Names};
 use crate::recipes::Blocks;
 use fastgate_workspace::config::{Block, CodeLanguage, Filled};
-use fastgate_workspace::imports::{Sources, js, python};
+use fastgate_workspace::imports::{Sources, contents, js, python};
 use fastgate_workspace::select::chosen::Chosen;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
-
-/// The most bytes that one look for imports reads.
-const MOST: usize = 64 << 20;
 
 /// The files that say which released packages a script gets, by their names.
 const PYTHON: [&str; 6] = [
@@ -87,7 +84,7 @@ impl Blocks<'_> {
         if scripts.is_empty() {
             return Ok(None);
         }
-        let Some(bytes) = self.contents(names, reads) else {
+        let Some(bytes) = contents(self.root, &names.all, reads) else {
             return Ok(None);
         };
         let files = names.all.iter();
@@ -115,25 +112,6 @@ impl Blocks<'_> {
             bytes.is_some_and(|bytes| python::computes(&String::from_utf8_lossy(bytes)))
         };
         Ok((!is_python || !found.iter().any(computes)).then_some(found))
-    }
-
-    /// The bytes of each file that the scan reads, or `None` when there are too many.
-    fn contents<'n>(
-        &self,
-        names: &'n Names,
-        reads: fn(&str) -> bool,
-    ) -> Option<BTreeMap<&'n str, Vec<u8>>> {
-        let mut left = MOST;
-        let mut bytes = BTreeMap::new();
-        for path in names.all.iter().filter(|path| reads(path)) {
-            // A link or a file that is no text is left out, and then its readers count as unknown.
-            let read = fastgate_base::fs::regular::read(&self.root.join(path), left.min(4 << 20));
-            if let Ok(Some(content)) = read {
-                left = left.checked_sub(content.len())?;
-                bytes.insert(path.as_str(), content);
-            }
-        }
-        Some(bytes)
     }
 
     /// The files behind each `python -m <module>` of the commands.

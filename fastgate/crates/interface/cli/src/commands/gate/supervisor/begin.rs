@@ -2,7 +2,12 @@
 
 use super::{Coordinator, Earlier};
 use crate::commands::cache::daily::AfterAnswer;
-use crate::commands::gate::{ground::Ground, limits, plan::Selection, report::Report};
+use crate::commands::gate::{
+    ground::Ground,
+    limits,
+    plan::Selection,
+    report::{NotAsked, Report},
+};
 use crate::frame::spec::Failure;
 use crate::runview;
 use fastgate_diag::Diagnostic;
@@ -28,6 +33,7 @@ impl Coordinator<'_, '_> {
             Some(inputs.tracked()),
         )?);
         warnings.extend(inputs.passed_over(mode)?);
+        report.not_asked = NotAsked::of(inputs.not_asked(mode, tests));
         AfterAnswer::leave(self.ctx, &inputs.loaded, targets, (self.home, self.project));
         let picked = (tests.unwrap_or(&empty), tests.is_some());
         self.run(picked, (binding, ground), held, report, warnings)

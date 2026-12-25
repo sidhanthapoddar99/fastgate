@@ -13,8 +13,11 @@ use super::{Paths, Sources, file_name, folder, lines, quoted, starts_word};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use text::wide;
 
+mod found;
 mod names;
 mod text;
+
+pub use found::is_found;
 
 /// The files that pytest takes its settings from in a folder, the first found first.
 pub const CONFIGS: [&str; 7] = [

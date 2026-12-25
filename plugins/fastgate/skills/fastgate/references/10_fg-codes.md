@@ -102,6 +102,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2061 | no group uses this service | Check the spelling |
 | FG2062 | a service runs a script and has no `reads`, or its command names a file that is not in `reads` | Name in `reads` what the script opens, or write `reads: []` when it opens nothing else |
 | FG2063 | the build reads a file that the boundary does not have, such as one that `include_str!` names | Add it to `reads`, or its boundary to `uses`. Until then a new machine tests nothing for an edit to it |
+| FG2068 | a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or of none | Write the line that the message names, `uses` or `reads`. Until then an edit to that file leaves the old pass standing. Only `fastgate check` looks for it, not the gate |
 | FG2064 | a `custom` calls `ctest`, so its pass counts no header | Give the boundary `language: c` |
 | FG2066 | files of the old form are still there, which `config migrate --check` looks for | `22_from-0.8.md` |
 | FG2067 | `config migrate` wrote or deleted nothing | Do what the message says: commit the old file, or move your own file away |

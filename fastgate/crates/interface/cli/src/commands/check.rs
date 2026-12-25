@@ -3,6 +3,7 @@
 
 mod compiled;
 mod declared;
+mod imports;
 mod reads;
 mod rungs;
 mod same;
@@ -77,8 +78,10 @@ fn command() -> Command {
         .about("Check the config: every key, type, value, name and glob, and the paths against the tracked files")
         .long_about(
             "Check the config: every key, type, value, name and glob, and the paths against the \
-             tracked files. Name each project with tests that no target covers, and suggest a \
-             single integration harness for Rust crates with multiple tracked test binaries. With \
+             tracked files. Name each import by which Python, TypeScript and JavaScript tests reach \
+             a file that does not count for them, with the line to write. Name each project with \
+             tests that no target covers, and suggest a single integration harness for Rust crates \
+             with multiple tracked test binaries. With \
              --reads TARGET, run that target once, fresh, under a watch of the whole checkout \
              instead, and list each file it opened that its pass does not count, with the lines to \
              add to the `reads` of the target. It stores no pass. Only Linux can watch, and a file \
@@ -107,7 +110,9 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     };
     let (tree, tracked) = selection::tree(&loaded, &loaded.compiled);
     let mut around = selection::boundaries::warnings(&loaded, &[], Some(&tracked))?;
-    let every = tracked.iter().map(|path| (path.as_str(), Tracking::Tracked));
+    let every = tracked
+        .iter()
+        .map(|path| (path.as_str(), Tracking::Tracked));
     if let Some(fault) = unowned::fault(&loaded, every) {
         around.retain(|note| note.code != fault.code);
         around.push(fault);
@@ -116,6 +121,8 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     diagnostics.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
     let every = loaded.config.runs.keys();
     diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
+    // It reads all code of a language. The gate asks for its check each time, so it goes without.
+    diagnostics.extend(imports::warnings(&loaded, &tracked));
     Ok(check_loaded(&loaded, diagnostics, tree, &tracked))
 }
 

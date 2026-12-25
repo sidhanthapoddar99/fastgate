@@ -287,6 +287,12 @@ impl Plan {
         self.run.iter().map(|p| p.name.as_str())
     }
 
+    /// The names that have a reason to run and that this plan does not take. Those of another rung
+    /// are among them.
+    pub fn left_to_a_name(&self) -> impl Iterator<Item = &str> {
+        self.by_name.keys().map(String::as_str)
+    }
+
     /// Takes the picked targets out again: those that run and those covered.
     pub(in crate::select) fn take_picked(&mut self) -> Reasons {
         let covered = self.covered.drain(..).map(|c| c.target);
