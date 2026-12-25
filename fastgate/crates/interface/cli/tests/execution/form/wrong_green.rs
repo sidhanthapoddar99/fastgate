@@ -85,6 +85,50 @@ fn an_edit_of_what_a_recipe_uses_brings_its_checks_back() {
     );
 }
 
+/// `docs` in a path says nothing of the code there, such as a page of a web app.
+#[test]
+fn an_edit_of_code_below_a_docs_folder_brings_its_check_back() {
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", ALL),
+        (
+            ".fastgate/boundaries/web.yaml",
+            "paths: [web/**]\ncustom:\n  \
+             pages: { type: test, run: [sh, tools/run.sh], reads: [] }\n",
+        ),
+        ("web/docs/page.tsx", "ok"),
+        ("web/docs/package.json", "ok"),
+        ("web/docs/guide.md", "ok"),
+        (
+            "tools/run.sh",
+            "for page in */docs/*.tsx */docs/*.json; do grep -q ok \"$page\" || exit 1; done\n",
+        ),
+    ]);
+    let red: &[&str] = &["web.pages"];
+    each_edit_is_seen(
+        &project,
+        &[
+            ("a page", "web/docs/page.tsx", "bad", red),
+            ("a new page", "web/docs/more.tsx", "bad", red),
+            ("the package", "web/docs/package.json", "bad", red),
+        ],
+    );
+    for document in [
+        "web/docs/guide.md",
+        "web/docs/shot.png",
+        "web/docs/more.txt",
+    ] {
+        project.write(document, "new");
+        let (report, exit) = project.ask(&["gate"]);
+        let test = &report["rungs"][2];
+        assert_eq!((exit, &test["name"]), (0, &"test".into()), "{report:#}");
+        assert_eq!(test["status"], "no-work", "{document}: {report:#}");
+        let (report, exit) = project.ask(&["run"]);
+        let pages = &report["targets"][0];
+        assert_eq!(exit, 0, "{document}: {report:#}");
+        assert!(!pages["reused"].is_null(), "{document}: {report:#}");
+    }
+}
+
 #[test]
 fn an_edit_of_what_a_command_names_brings_its_check_back() {
     let project = Project::new(&[

@@ -9,7 +9,7 @@ mod roots;
 mod tools;
 
 pub(crate) use globs::{Base, Globs};
-pub(crate) use roots::own_folder;
+pub(crate) use roots::{marks_project, own_folder};
 pub(crate) use tools::{Brings, is_test, shows_test};
 
 use fastgate_base::parallel::ordered;

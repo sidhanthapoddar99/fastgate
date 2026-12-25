@@ -32,12 +32,23 @@ pub(crate) const RESOLUTION_NAMES: &[&str] =
 /// names, whatever its arguments say.
 pub(crate) const REMOVED_ENV: &[&str] = &["RUFF_OUTPUT_FILE", "MYPY_CACHE_DIR"];
 
+/// Asks Ruff to report a file that it could not read as a finding, also where the project picks other
+/// rules. Without it such a file is a warning beside a clean exit, and nothing else tells it from a file
+/// without a finding.
+const RUFF_UNREAD: &str = "--extend-select=E902";
+
 /// The words before and after the project's arguments.
 pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [&'static str])> {
     Some(match tool {
         Tool::Ruff => (
             &["check", "--output-format", "json", "--verbose"],
-            &["--no-fix", "--no-fix-only", "--no-cache", "--force-exclude"],
+            &[
+                "--no-fix",
+                "--no-fix-only",
+                "--no-cache",
+                "--force-exclude",
+                RUFF_UNREAD,
+            ],
         ),
         Tool::Ty => (
             &[

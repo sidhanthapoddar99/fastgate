@@ -36,7 +36,7 @@ pub(super) fn checked_sources(
     words.push("--showConfig".into());
     let out = invoke::call(unit, ctx, &words, &argv.env)?;
     let error = |why: &str| invoke::unreadable(unit, why);
-    if out.code != Some(0) || !out.stderr.is_empty() {
+    if out.code != Some(0) {
         return Err(error("could not verify the effective TypeScript options"));
     }
     let effective: Effective = serde_json::from_str(&out.stdout)

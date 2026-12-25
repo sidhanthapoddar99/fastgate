@@ -176,7 +176,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 
 fastgate sees by itself the files of the boundary and of `uses`, what a Rust or C build read, and on Linux many files that a test opens. Name the rest, because an edit to a file that nobody counts leaves an old pass standing:
 
-- `reads: [docs/**, testdata/orders.json]`: the content of these files counts, docs too, also with a glob. **`paths` never counts a doc** (Markdown, `docs/`, README, LICENSE, CHANGELOG), so a test that opens one needs this line, also when the doc lies in its own boundary. Else an edit to the doc leaves the old pass standing. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing (`02_config.md`).
+- `reads: [docs/**, testdata/orders.json]`: the content of these files counts, docs too, also with a glob. **`paths` never counts a doc** (Markdown, README, LICENSE, CHANGELOG, and what is no code in a folder `docs`), so a test that opens one needs this line, also when the doc lies in its own boundary. Else an edit to the doc leaves the old pass standing. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing (`02_config.md`).
 - `looks: [.insta.yaml]`: only whether something is there counts.
 - `writes: [api/snapshots/**]`: files of the project that the tests write again. Without it a test that changes a counted file loses its pass (FG6038).
 

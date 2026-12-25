@@ -2,6 +2,7 @@
 
 use super::{Base, Facts, Globs};
 use crate::config::form::keys::words::Language;
+use crate::init::dotnet;
 use crate::init::tree::{join, upward};
 use std::collections::BTreeSet;
 
@@ -15,6 +16,12 @@ fn marks(language: Language) -> &'static [&'static str] {
         Language::C => &["CMakeLists.txt"],
         Language::CSharp => &[],
     }
+}
+
+/// Whether a file with this name makes its folder a project of a language.
+pub(crate) fn marks_project(name: &str) -> bool {
+    let mut languages = Language::ALL.into_iter();
+    languages.any(|language| marks(language).contains(&name)) || dotnet::is_project(name)
 }
 
 /// Folders of other people's code and of build results.

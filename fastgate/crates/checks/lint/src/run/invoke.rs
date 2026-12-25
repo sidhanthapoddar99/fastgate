@@ -62,8 +62,7 @@ fn found_version(
     }
     let out = start(unit, ctx, command)?;
     let found = match out.code {
-        Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
-        Some(0) => Err("unexpected version output on stderr".to_owned()),
+        Some(0) => version_in(unit.tool, &out.stdout),
         c => Err(format!("it exited {c:?}")),
     };
     if let (Ok(seen), Some(receipts)) = (&found, receipts) {
@@ -83,6 +82,10 @@ pub(super) fn version_words(unit: &Unit) -> Vec<String> {
 }
 
 /// The tool run over `paths` with `words` before them, and its output, unread.
+///
+/// The answer is the exit code and the records that the tool's reader knows. What else a tool, or the
+/// program that starts it, writes to stderr is its own remark, such as a warning about a setting. It
+/// ends no check, and it proves none.
 pub fn call(
     unit: &Unit,
     ctx: &Ctx<'_>,
