@@ -170,7 +170,8 @@ impl Scope {
             || self.leads_below(path) && (!ignored_tree(path) || self.may_take_back_below(path))
     }
 
-    fn owns(&self, path: &str) -> bool {
+    /// Whether a boundary in scope owns the file `path`, whatever its filters leave out.
+    pub fn owns(&self, path: &str) -> bool {
         self.lanes.iter().any(|lane| lane.globs.names(path))
     }
 

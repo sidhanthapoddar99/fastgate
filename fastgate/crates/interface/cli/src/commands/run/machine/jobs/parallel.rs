@@ -581,6 +581,10 @@ impl Driver<'_, '_> {
             };
             reason(begins, waited.get(id).copied(), self.parallel)
         };
+        let beside = match self.parallel {
+            true => recipes::beside(&config.recipes, batch),
+            false => BTreeSet::new(),
+        };
         let early: BTreeSet<_> = ready
             .keys()
             .filter(|id| batch.graph.waits(id))
@@ -597,6 +601,7 @@ impl Driver<'_, '_> {
                 let leaf = LeafWork {
                     shared,
                     waited: batch.waited.clone(),
+                    beside: beside.clone(),
                     build: super::super::is_rust(&config.runs[id.run_name()].kind).then_some(
                         crate::frame::worker::BuildShare {
                             threads: batch.most,

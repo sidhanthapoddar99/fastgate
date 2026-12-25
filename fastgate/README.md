@@ -387,7 +387,7 @@ Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
 
 ## Stack additions
 
-The workspace reads YAML 1.2 resources with saphyr-parser and saphyr 0.4.1. Parser events keep each key’s location and expose anchors before expansion. Saphyr resolves plain and quoted values.
+The workspace reads its config, YAML 1.2, with saphyr-parser and saphyr 0.4.1. Parser events keep each key’s location and expose anchors before expansion. Saphyr resolves plain and quoted values.
 
 The pass lookup uses brush-parser 0.5.0 for shell commands and Oxc 0.163.0 for JavaScript and TypeScript. The parser, syntax tree, visitor, allocator and source type crates let it find program arguments in scripts without running the scripts or treating log messages as commands. Their default features are off. Oxc uses textwrap and ICU to display diagnostics. brush-parser requires peg for shell grammar, cached for repeated words and tracing for instrumentation. Its UUID and futures dependencies are specific to WebAssembly.
 

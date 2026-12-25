@@ -13,7 +13,7 @@ Holds the queue's scheduling rules as pure functions over data: the ticket and l
 | `run_table` | `Table`, what the work of one run holds of its threads and its memory, and its one build turn: `next` takes what a member asks (`Ask`, `Long`, `Next`) and gives the next table and the `Answer`. `Allowance`: the memory that this work shares, and what one process of it is charged |
 | `reason` | `reason_text`: why a run waits, in the one line every command and view shows |
 
-`Ask`, `Budget`, `Cap`, `Class`, `Limits`, `Machine`, `Priority`, `Slot`, `connection_pool`, `POOL_PREFIX`, `Request` and `Wait` are also at the crate root. The `test-defaults` feature adds `Limits::test_defaults`, the limits an empty `[reserve]` gives, for the tests of crates that build a queue without a config.
+`Ask`, `Budget`, `Cap`, `Class`, `Limits`, `Machine`, `Priority`, `Slot`, `connection_pool`, `POOL_PREFIX`, `Request` and `Wait` are also at the crate root. The `test-defaults` feature adds `Limits::test_defaults`, the limits an empty `reserve` gives, for the tests of crates that build a queue without a config.
 
 ## Depends on
 

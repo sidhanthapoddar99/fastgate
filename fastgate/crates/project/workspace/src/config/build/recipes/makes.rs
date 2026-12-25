@@ -5,6 +5,7 @@ use super::Recipes;
 use crate::config::load::path::is_glob;
 use crate::select::Pattern;
 use crate::select::chosen::{Chosen, taken};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// What some blocks write.
@@ -30,6 +31,13 @@ impl Recipes {
         let behind = self.needed([target]);
         let all = self.blocks.keys().map(String::as_str);
         self.by(all.filter(|name| !behind.contains(name)))
+    }
+
+    /// What those of `blocks` make for which `target` does not wait.
+    pub fn made_beside(&self, target: &str, blocks: &BTreeSet<String>) -> Made<'_> {
+        let behind = self.needed([target]);
+        let all = self.blocks.keys().map(String::as_str);
+        self.by(all.filter(|name| blocks.contains(*name) && !behind.contains(name)))
     }
 
     fn by<'a>(&'a self, blocks: impl Iterator<Item = &'a str>) -> Made<'a> {

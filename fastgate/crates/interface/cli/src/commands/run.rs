@@ -724,6 +724,7 @@ fn run_targets(
         }
         Start::tell(leaf.start.as_ref(), job.leaf(), verdicts);
         verdicts.waited_before(&leaf.waited);
+        verdicts.beside_recipes(&leaf.beside);
         if let Some(metadata) = leaf.shared_metadata.as_ref().and_then(load_shared_metadata) {
             verdicts.with_shared_metadata(metadata);
         }

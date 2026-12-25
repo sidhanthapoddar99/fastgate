@@ -1,6 +1,6 @@
-//! This repository's own config, which `fixtures/own/` holds, against Cargo's graph. A boundary that
-//! leaves out one its crates are built from would let an edit there keep an old pass, and a package
-//! no target names would never be tested.
+//! This repository's own config against Cargo's graph. A boundary that leaves out one its crates are
+//! built from would let an edit there keep an old pass, and a package that no group names would never
+//! be tested.
 
 use fastgate_workspace::config::de::Sourced;
 use fastgate_workspace::config::load::load_given;
@@ -67,25 +67,26 @@ fn crates(root: &Path) -> BTreeMap<String, Krate> {
     all
 }
 
-/// The project over the real tree: what a check does depends on the files that are there.
+/// The project's own files as fastgate reads them, over the real tree, with no global config and
+/// without one person's own files.
 fn config(root: &Path) -> Loaded {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/config/fixtures/own");
     let mut files = Vec::new();
-    texts(&fixture, &root.join(".fastgate"), &mut files);
+    texts(&root.join(".fastgate"), &mut files);
     let main = root.join(".fastgate/fastgate.yaml");
     load_given(&LoadOptions::files_only(Find::File(main)), files).expect("this repository's config")
 }
 
-fn texts(from: &Path, to: &Path, files: &mut Vec<(PathBuf, String)>) {
-    for entry in std::fs::read_dir(from).expect("the fixture") {
-        let from = entry.expect("an entry").path();
-        let to = to.join(from.file_name().expect("a name"));
-        if from.is_dir() {
-            texts(&from, &to, files);
-        } else {
-            let text = std::fs::read_to_string(&from).expect("a config file");
-            // The version of this build may still be the one before.
-            files.push((to, text.replace("min-version: 0.9.0", "min-version: 0.8.0")));
+fn texts(from: &Path, files: &mut Vec<(PathBuf, String)>) {
+    for entry in std::fs::read_dir(from).expect("the config folder") {
+        let entry = entry.expect("an entry");
+        let path = entry.path();
+        if path.is_dir() {
+            if entry.file_name() != "local" {
+                texts(&path, files);
+            }
+        } else if path.extension().is_some_and(|kind| kind == "yaml") {
+            let text = std::fs::read_to_string(&path).expect("a config file");
+            files.push((path, text));
         }
     }
 }
@@ -106,12 +107,9 @@ fn reach(boundaries: &BTreeMap<String, Sourced<BoundaryDef>>, from: &str) -> BTr
 #[test]
 fn our_own_boundaries_follow_the_crates_they_hold() {
     let root = root();
-    follow_the_crates(&root, &config(&root));
-}
-
-fn follow_the_crates(root: &Path, config: &Loaded) {
+    let config = config(&root);
     let boundaries = &config.project.boundary;
-    let all = crates(root);
+    let all = crates(&root);
     let mut home: BTreeMap<String, String> = BTreeMap::new();
     for (target, keys) in &config.project.target {
         // A lint or typecheck unit is no run, and only a Rust run tests crates.

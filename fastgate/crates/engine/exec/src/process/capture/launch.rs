@@ -82,7 +82,10 @@ mod tests {
         let mut command = Command::new("true");
         command.env_remove("BASH_FUNC_which%%").env_remove("PLAIN");
         let started = launcher(&command, None, folder.path()).unwrap_or_else(|_| panic!("starts"));
-        let removed: Vec<_> = started.get_envs().filter(|(_, value)| value.is_none()).collect();
+        let removed: Vec<_> = started
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .collect();
         assert_eq!(removed, [(OsStr::new("BASH_FUNC_which%%"), None)]);
         command.env("my-mode", "1");
         assert!(launcher(&command, None, folder.path()).is_err());

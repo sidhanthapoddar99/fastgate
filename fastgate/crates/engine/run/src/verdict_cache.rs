@@ -154,6 +154,8 @@ pub struct Run<'a> {
     /// The run that the marks of a start and of a red end name: that of a worker's coordinator, or
     /// this one.
     invocation: &'a str,
+    /// The recipes that the targets wait for which may run beside this worker's own.
+    beside: BTreeSet<String>,
     dir: &'a fastgate_base::fs::claimed::Claimed,
     store: Results,
     /// The checkout, opened once, and where its index and its hints are. Every snapshot looks
@@ -396,6 +398,7 @@ impl<'a> Run<'a> {
             reload,
             run_id: run.run_id,
             invocation: run.run_id,
+            beside: BTreeSet::new(),
             dir: run.dir,
             store,
             common_git_dir,
@@ -476,6 +479,10 @@ impl<'a> Run<'a> {
         self.invocation = invocation;
     }
 
+    /// Names the recipes that the targets wait for which may run beside this worker's own.
+    pub fn beside_recipes(&mut self, recipes: &BTreeSet<String>) {
+        self.beside.clone_from(recipes);
+    }
     /// `tell` gets what the run waits for, when it starts a tool that may install itself for longer
     /// than a second.
     pub fn tells_tools(&mut self, tell: TellsTools<'a>) {
