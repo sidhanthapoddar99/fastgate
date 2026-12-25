@@ -27,42 +27,38 @@ fi
 files
 "#;
 
-const TARGETS: &str = r#"
-[project]
-id = "native-inputs"
-[machine]
-memory = "512MiB"
-[boundary.lane-app-tests]
-paths = ["app/**", "whole-tree"]
-[target.app-tests]
-runner = "command"
-command = ["true"]
-boundary = 'lane-app-tests'
-[boundary.lane-peer-tests]
-paths = ["peer/**", "whole-tree"]
-[target.peer-tests]
-runner = "command"
-command = ["true"]
-boundary = 'lane-peer-tests'
-"#;
+const TOOL: &str = "tools: { typecheck: { name: tsc, version: 7.0.2, run: [sh, ./tsc] } }\n";
+const APP: &str = ".fastgate/boundaries/app.yaml";
 
-fn fixture(extra: &str) -> Sample {
-    configure(Sample::new(), extra)
+/// A boundary with the options `extra`, whose type check is `<name>.typecheck`.
+fn checked(name: &str, extra: &str) -> String {
+    format!(
+        "language: typescript\npaths: [{name}/**, whole-tree]\nroot: {name}\nlint: false\n\
+         format: false\ncustom:\n  tests: {{ type: test, run: ['true'], reads: [] }}\n{extra}"
+    )
 }
 
-fn configure(sample: Sample, extra: &str) -> Sample {
-    let dir = sample.dir.path();
-    let mut config = TARGETS.to_owned();
+/// The boundaries `app`, with the options `extra`, and `peer`.
+fn fixture(extra: &str) -> Sample {
+    let sample = Sample::with_config(&[
+        ("fastgate.yaml", "id: native-inputs\n"),
+        ("languages/typescript.yaml", TOOL),
+        ("boundaries/app.yaml", &checked("app", extra)),
+        ("boundaries/peer.yaml", &checked("peer", "")),
+    ]);
+    sample.machine("cpu=4 memory=512MiB");
+    let root = sample.dir.path();
     for name in ["app", "peer"] {
-        write_unit(
-            dir,
-            name,
-            &mut config,
-            if name == "app" { extra } else { "" },
-        );
+        for (file, text) in [
+            ("tsc", TSC),
+            ("a.ts", "export const value = 1;\n"),
+            ("tsconfig.json", "{}"),
+            (".gitignore", "b.ts\n"),
+        ] {
+            write(root, &format!("{name}/{file}"), text);
+        }
     }
-    crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
-    commit(dir);
+    commit(root);
     sample
 }
 
@@ -72,38 +68,6 @@ fn commit(root: &Path) {
     fs::write(root.join("whole-tree"), "a shared input").unwrap();
     git(root, &["add", "whole-tree"]);
     git(root, &["commit", "-qm", "select the full native units"]);
-}
-
-fn write_unit(root: &Path, name: &str, config: &mut String, extra: &str) {
-    use std::fmt::Write;
-    let dir = root.join(name);
-    fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("tsc"), TSC).unwrap();
-    for (file, data) in [
-        ("a.ts", "export const value = 1;\n"),
-        ("tsconfig.json", "{}"),
-        (".gitignore", "b.ts\n"),
-    ] {
-        fs::write(dir.join(file), data).unwrap();
-    }
-    writeln!(
-        config,
-        r#"
-[target.{name}-types]
-boundary = "lane-{name}-tests"
-rung = "typecheck"
-runner = "tsc"
-root = "{name}"
-version = "7.0.2"
-executable = "./tsc"
-launcher = ["sh"]
-follows = ["{name}-tests"]
-cache-inputs = "declared"
-project-file = "tsconfig.json"
-{extra}
-"#
-    )
-    .unwrap();
 }
 
 fn run(sample: &Sample, expected: i32, args: &[&str]) -> Value {
@@ -119,30 +83,16 @@ fn run(sample: &Sample, expected: i32, args: &[&str]) -> Value {
 }
 
 #[test]
-fn owned_shared_files_in_reads_and_follows_reach_a_named_opt_in_unit() {
-    for (reads, reaches) in [
-        ("reads = [\"shared/**\"]", ""),
-        ("", "reaches = [\"app-tests\"]"),
-    ] {
-        let sample = fixture(&format!("selection = \"opt-in\"\n{reads}"));
+fn owned_shared_files_in_reads_and_uses_reach_a_named_unit() {
+    let shared = "paths: [shared/**]\ncustom:\n  \
+                  tests: { type: test, run: ['true'], reads: [] }\n";
+    for extra in ["reads: [shared/**]\n", "uses: [shared]\n"] {
+        let sample = fixture(extra);
         let root = sample.dir.path();
-        let config = root.join("fastgate.toml");
-        let mut text = crate::common::project_text(&config).unwrap();
-        text.push_str(&format!(
-            r#"
-[boundary.lane-shared-tests]
-paths = ["shared/**"]
-[target.shared-tests]
-runner = "command"
-command = ["true"]
-boundary = 'lane-shared-tests'
-{reaches}
-"#
-        ));
-        crate::common::write_project(&config, text).unwrap();
+        sample.write(".fastgate/boundaries/shared.yaml", shared);
         write(root, "shared/value.ts", "export const value = 1;");
         git(root, &["add", "shared"]);
-        let named = &["app-types"];
+        let named = &["app.typecheck"];
         run(&sample, 0, named);
         fs::write(root.join("shared/value.ts"), "export const broken = '';").unwrap();
         let edited = run(&sample, 1, named);
@@ -178,7 +128,7 @@ fn while_tsc_reads_a_generated_file(step: &str) -> (Value, i32) {
     ] {
         write(&root.join("target"), name, text);
     }
-    let args = ["typecheck", "--changed", "HEAD~2", "app-types"];
+    let args = ["typecheck", "--changed", "HEAD~2", "app.typecheck"];
     let (report, output) = sample.json(&args);
     (report, code(&output))
 }
@@ -197,53 +147,28 @@ fn a_file_that_tsc_names_in_cargos_build_folder_still_stops_the_check_when_it_ch
     );
 }
 
-const ROOT_VARIANTS: [(&str, &str); 3] = [
-    ("leading-dot-types", "./app"),
-    ("trailing-slash-types", "app/"),
-    ("workspace-types", "."),
-];
-
-fn configure_root_variants(root: &Path) {
-    use std::fmt::Write;
-
-    let path = root.join("fastgate.toml");
-    let original = crate::common::project_text(&path).unwrap();
-    let (base, units) = original.split_once("[target.app-types]").unwrap();
-    let (app, _) = units.split_once("[target.peer-types]").unwrap();
-    let mut config = base.to_owned();
-    for (target, name) in ROOT_VARIANTS {
-        let mut unit = app.replace(r#"root = "app""#, &format!("root = {name:?}"));
-        if name == "." {
-            unit = unit
-                .replace(r#"executable = "./tsc""#, r#"executable = "./app/tsc""#)
-                .replace(
-                    r#"project-file = "tsconfig.json""#,
-                    r#"project-file = "app/tsconfig.json""#,
-                );
-        }
-        writeln!(config, "[target.{target}]{unit}").unwrap();
-    }
-    crate::common::write_project(path, config).unwrap();
-}
-
+/// The boundary's folder in other words, and the main folder with the project file below it.
 #[test]
 fn normalized_typecheck_roots_cover_git_ignored_program_sources() {
-    let sample = fixture("");
-    let root = sample.dir.path();
-    configure_root_variants(root);
-    let ignored = root.join("app/b.ts");
-    fs::write(&ignored, "export const value = 1;").unwrap();
-    run(&sample, 0, &[]);
-    fs::write(ignored, "export const broken = '';").unwrap();
-    let edited = run(&sample, 1, &[]);
-    for (target, _) in ROOT_VARIANTS {
-        let unit = edited["units"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|unit| unit["name"] == target)
-            .expect("the named typechecker reported a fresh verdict");
-        assert_eq!(unit["status"], "failed", "{unit}");
-        assert_eq!(unit["findings"][0]["rule"], "TS2322", "{unit}");
+    let project = "typecheck: { project: app/tsconfig.json }\n";
+    for (folder, tool, extra) in [
+        ("./app", "./tsc", ""),
+        ("app/", "./tsc", ""),
+        (".", "./app/tsc", project),
+    ] {
+        let sample = fixture("");
+        let app = checked("app", extra).replace("root: app\n", &format!("root: {folder}\n"));
+        sample.write(APP, &app);
+        let tool = TOOL.replace("./tsc", tool);
+        sample.write(".fastgate/languages/typescript.yaml", &tool);
+        let ignored = sample.dir.path().join("app/b.ts");
+        fs::write(&ignored, "export const value = 1;").unwrap();
+        run(&sample, 0, &["app.typecheck"]);
+        fs::write(ignored, "export const broken = '';").unwrap();
+        let edited = run(&sample, 1, &["app.typecheck"]);
+        let unit = &edited["units"][0];
+        assert_eq!(unit["name"], "app.typecheck", "{folder}: {edited}");
+        assert_eq!(unit["status"], "failed", "{folder}: {unit}");
+        assert_eq!(unit["findings"][0]["rule"], "TS2322", "{folder}: {unit}");
     }
 }

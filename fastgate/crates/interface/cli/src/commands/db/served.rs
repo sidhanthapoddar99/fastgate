@@ -57,6 +57,3 @@ pub(crate) fn known_databases(home: &Home, loaded: &Loaded) -> Vec<insights::Dat
     })
     .collect()
 }
-
-#[cfg(test)]
-mod tests;

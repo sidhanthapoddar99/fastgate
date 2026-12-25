@@ -3,8 +3,8 @@
 use super::{Inputs, Mode, Scope};
 use crate::runview::Picked;
 use crate::selection::opt_in;
-use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::{Rung, led_to};
+use fastgate_workspace::config::{Loaded, is_config_file};
+use fastgate_workspace::select::{Routes, Rung};
 use std::path::Path;
 
 impl Inputs {
@@ -40,9 +40,10 @@ fn is_led_to(loaded: &Loaded, name: &str, paths: &[String]) -> bool {
     let is_its_config = |path: &String| {
         let path = Path::new(path);
         let users = || loaded.users_of(path);
-        loaded.folder_declares(path).unwrap_or(true)
-            && users().is_none_or(|users| users.contains(name))
+        is_config_file(path) && users().is_none_or(|users| users.contains(name))
     };
-    let led = || led_to(&loaded.compiled, loaded.config.run_as(name), paths.to_vec());
-    paths.iter().any(is_its_config) || led().is_ok_and(|led| !led.is_empty())
+    let (routes, names) = (Routes::new(&loaded.compiled), loaded.config.run_as(name));
+    let names = names.collect();
+    let leads = |path: &String| routes.lead(path, &names).is_ok_and(|leads| leads);
+    paths.iter().any(is_its_config) || paths.iter().any(leads)
 }

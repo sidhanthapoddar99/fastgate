@@ -12,7 +12,6 @@ impl Loaded {
     /// The checks that use the boundary, the recipe or the services of the file at `path`, from the
     /// main folder. One that is gone has none. `None` for a file that can change every check.
     pub fn users_of(&self, path: &Path) -> Option<BTreeSet<&str>> {
-        self.sources.as_ref()?;
         let file = files::of(Path::new(PROJECT_FOLDER), path)?;
         let Kind::Named(shelf, _) = file.kind else {
             return None;
@@ -42,14 +41,12 @@ impl Loaded {
     }
 
     /// The files for this checkout alone, merged, in their own words.
-    pub fn local(&self) -> Option<&Node> {
-        self.sources.as_ref().map(|sources| &sources.levels[2])
+    pub fn local(&self) -> &Node {
+        &self.sources.levels[2]
     }
 
     /// Whether a variable or a flag of this run sets something in the project's config.
     pub fn is_overridden(&self) -> bool {
-        let variables = self.sources.as_ref().map(|sources| &sources.levels[3]);
-        let table = variables.and_then(Node::table);
-        !self.options.flags.is_empty() || table.is_some_and(|table| !table.entries.is_empty())
+        !self.options.flags.is_empty() || !self.sources.levels[3].is_empty_table()
     }
 }

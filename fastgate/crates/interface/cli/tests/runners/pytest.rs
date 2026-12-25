@@ -21,8 +21,12 @@ mod width;
 
 const NEEDS: &str = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist";
 
-/// A committed project whose target may use three processes.
-struct Suite(Sample);
+/// A group that may use three processes.
+const THREE: &str = "cpu=3";
+
+/// A committed project with the check `py.unit`, and the Python environment that is active in its
+/// runs, if there is one.
+struct Suite(Sample, Option<PathBuf>);
 
 /// One run: its report, its exit and the target's log.
 struct Ran {
@@ -31,28 +35,48 @@ struct Ran {
     log: String,
 }
 
+/// How long a case may take in a suite that names no other limit.
+const LIMIT: &str = "case-limit: 5s";
+
+/// The boundary `py` over the whole project, with these keys on a line of it, and its one group
+/// with those `of_the_group`.
+fn boundary(keys: &str, of_the_group: &str) -> String {
+    format!(
+        "language: python\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n{keys}\n\
+         test: {{ unit: {{ {of_the_group} }} }}\n"
+    )
+}
+
+/// The environment that holds the Python of `FG_PYTEST_PYTHON`.
+fn environment() -> PathBuf {
+    let python = PathBuf::from(std::env::var("FG_PYTEST_PYTHON").expect(NEEDS));
+    let environment = python.ancestors().nth(2);
+    environment.expect("an environment").to_owned()
+}
+
 impl Suite {
     fn new(files: &[(&str, &str)]) -> Self {
         Self::with("", files)
     }
 
-    /// `keys` are more lines of the target.
+    /// `keys` are more keys of the group, such as `split: false`.
     fn with(keys: &str, files: &[(&str, &str)]) -> Self {
-        let python = std::env::var("FG_PYTEST_PYTHON").expect(NEEDS);
-        let own = format!("budget = '5s'\nexecutable = '{python}'\n{keys}\n");
-        Self::of(&format!("{own}[machine]\ncpu = '3'\n"), files)
+        let mut suite = Self::of(("", &boundary(LIMIT, keys)), files);
+        suite.0.machine(THREE);
+        suite.1 = Some(environment());
+        suite
     }
 
-    /// A target with no key of its own, so fastgate looks for the Python.
+    /// A group with no key of its own and no active environment, so fastgate looks for the Python.
     fn plain(files: &[(&str, &str)]) -> Self {
-        Self::of("", files)
+        Self::of(("", &boundary("", "")), files)
     }
 
-    fn of(keys: &str, files: &[(&str, &str)]) -> Self {
+    /// `config` is the text of the project's file and of the boundary `py`.
+    fn of(config: (&str, &str), files: &[(&str, &str)]) -> Self {
         let home = tempfile::tempdir().expect("a home on disk");
-        let suite = Self(Sample::with_home(home));
-        let config = format!("[target.py]\nrunner = 'pytest'\n{keys}");
-        suite.write("fastgate.toml", &crate::common::bounded(config));
+        let suite = Self(Sample::with_home(home), None);
+        suite.config(config);
         suite.write(".gitignore", "__pycache__/\n");
         for (name, text) in files {
             suite.write(name, text);
@@ -60,6 +84,12 @@ impl Suite {
         git(suite.0.dir.path(), &["add", "."]);
         git(suite.0.dir.path(), &["commit", "-qm", "a suite"]);
         suite
+    }
+
+    /// Writes the project's file and the boundary `py` again.
+    fn config(&self, (project, boundary): (&str, &str)) {
+        self.0
+            .config(&[("fastgate.yaml", project), ("boundaries/py.yaml", boundary)]);
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -80,14 +110,14 @@ impl Suite {
         self.start(self.0.dir.path(), args)
     }
 
-    /// A run of the targets that the changes since `base` reach.
+    /// A run of the checks that the changes since `base` reach.
     fn changed(&self, base: &str) -> Ran {
         let words = ["run", "--json", "--no-fail-fast", "--changed", base];
         self.launch(self.0.dir.path(), &words)
     }
 
     fn start(&self, root: &Path, args: &[&str]) -> Ran {
-        self.launch(root, &[&["run", "py", "--json"], args].concat())
+        self.launch(root, &[&["run", "py.unit", "--json"], args].concat())
     }
 
     fn launch(&self, root: &Path, words: &[&str]) -> Ran {
@@ -98,6 +128,7 @@ impl Suite {
     fn launch_with(&self, root: &Path, words: &[&str], env: &[(&str, &Path)]) -> Ran {
         let mut fastgate = self.0.kept_command();
         let fastgate = fastgate.current_dir(root).args(words);
+        fastgate.envs(self.1.as_deref().map(|env| ("VIRTUAL_ENV", env)));
         fastgate.envs(env.iter().copied());
         let out = fastgate.output().expect("fastgate");
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|why| {
@@ -140,7 +171,8 @@ impl Suite {
         let (folder, _) = home
             .cache_dir(CacheShare::Pytest, &project)
             .expect("records");
-        serde_json::from_slice(&fs::read(folder.join("py.json")).expect("a record")).expect("JSON")
+        serde_json::from_slice(&fs::read(folder.join("py.unit.json")).expect("a record"))
+            .expect("JSON")
     }
 }
 

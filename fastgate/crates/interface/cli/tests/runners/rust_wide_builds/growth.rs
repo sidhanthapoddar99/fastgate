@@ -1,4 +1,4 @@
-//! A run of one Rust target takes the threads, and their memory, that a peer gives back.
+//! A run of one Rust check takes the threads, and their memory, that a peer gives back.
 
 use super::*;
 use crate::common::busy::until_beside;
@@ -8,7 +8,7 @@ use fastgate_fake_systemd::{FakeSystemd, Rule};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// A run of one Rust target of `cases` cases beside [`a_peer_that_ends`] once the first case is
+/// A run of one Rust check of `cases` cases beside [`a_peer_that_ends`] once the first case is
 /// done. From then on each case goes on until four have run at once. Gives the cases that ran and
 /// when the peer was let go.
 fn beside_a_peer_that_ends(cases: usize, settings: &[(&str, &str)]) -> (Vec<Span>, f64) {
@@ -17,7 +17,7 @@ fn beside_a_peer_that_ends(cases: usize, settings: &[(&str, &str)]) -> (Vec<Span
     (spans(sample.dir.path(), "case-times"), ended)
 }
 
-/// A run of `big` in `sample` that starts while `peer` holds eleven of the twelve threads, with the
+/// A run of `rust.big` in `sample` that starts while `peer` holds eleven of the twelve threads, with the
 /// memory `settings` give it. `peer` ends once `begun` tells of the first work that is done. Gives
 /// the run's report and when `peer` was let go.
 ///
@@ -58,7 +58,7 @@ fn a_peer_that_ends_beside(
     let mut run = run
         .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
         .envs(settings.iter().copied())
-        .args(["run", "big", "--json"])
+        .args(["run", "rust.big", "--json"])
         .args(more)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -83,6 +83,11 @@ const JOB_MEMORY: [(&str, &str); 2] = [
     ("FG_TEST_THREAD_MEMORY_MIB", "2048"),
 ];
 
+/// The tests of `big` with the bash words `script` before each of their commands.
+fn wrapped(script: &str) -> String {
+    rust_with("big", &format!(", wrap: [bash, -c, '{script}', bash]"))
+}
+
 /// The build scripts of `sample` that ran, with how many ran at once before and after `peer` ended.
 fn a_build_beside_a_peer(sample: &Sample, wide: usize) -> (Value, usize, usize, Vec<Span>) {
     let (doc, ended) = a_peer_that_ends(sample, ("build-times", wide), &JOB_MEMORY);
@@ -97,8 +102,8 @@ fn a_build_grows_no_further_than_the_job_count_of_the_project() {
     if guard_off() {
         return;
     }
-    let config = format!("{}[target.big.env]\nCARGO_BUILD_JOBS = '3'\n", rust("big"));
-    let sample = workspace(&config, &[("big", 12, 1)]);
+    let big = rust_with("big", ", env: { CARGO_BUILD_JOBS: '3' }");
+    let sample = workspace(&big, &[("big", 12, 1)]);
     let (_, before, after, jobs) = a_build_beside_a_peer(&sample, 3);
     assert_eq!((jobs.len(), before, after), (12, 1, 3), "{jobs:?}");
 }
@@ -112,25 +117,22 @@ fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
     if guard_off() {
         return;
     }
-    let config = format!(
-        "{}wrap = ['bash', '-c', 'for n in {{3..20}}; do exec {{n}}>&-; done; exec \"$@\"', 'bash']\n",
-        rust("big")
-    );
-    let sample = workspace(&config, &[("big", 20, 1)]);
+    let closes = "for n in {3..20}; do exec {n}>&-; done; exec \"$@\"";
+    let sample = workspace(&wrapped(closes), &[("big", 20, 1)]);
     let (doc, before, after, jobs) = a_build_beside_a_peer(&sample, 4);
     assert_eq!((jobs.len(), before), (20, 1), "{jobs:?}");
     assert!((4..=12).contains(&after), "{after} at once: {jobs:?}");
-    let told = &target(&doc, "big")["compiler_jobs"];
+    let told = &target(&doc, "rust.big")["compiler_jobs"];
     assert_eq!(told["start"], 1, "{doc}");
     let widest = told["most"].as_u64();
     assert!(widest >= Some(after as u64), "{after}: {doc}");
-    let log = target(&doc, "big")["log"].as_str().expect("a log");
-    let log = std::fs::read_to_string(log).expect("the target's log");
+    let log = target(&doc, "rust.big")["log"].as_str().expect("a log");
+    let log = std::fs::read_to_string(log).expect("the check's log");
     assert!(!log.contains("jobserver"), "{log}");
 }
 
 /// A run that uses no stored pass looks up none, so nobody asked where the `wrap` leads. The build asks once, and only when it could still get wider. The `wrap` then finds the
-/// variables that it finds for the build, also those that a target inherits.
+/// variables that it finds for the build, also those that a check inherits.
 #[test]
 fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
     if guard_off() {
@@ -140,16 +142,23 @@ fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
         let asked = fs::read_to_string(sample.dir.path().join("asked"));
         asked.unwrap_or_default().lines().count()
     };
-    let config = format!(
-        "{}wrap = ['bash', '-c', 'case \"$*\" in *__fastgate-inside*) echo >> asked;; esac; \
-        [ \"$LEADS\" = here ] || exit 1; exec \"$@\"', 'bash']\n",
-        rust("big")
+    let big = wrapped(
+        "case \"$*\" in *__fastgate-inside*) echo >> asked;; esac; \
+         [ \"$LEADS\" = here ] || exit 1; exec \"$@\"",
     );
-    let strict = "[cache]\nenv-mode = 'strict'\npass-env = ['LEADS']\n";
-    let inherits = "[cache]\nenv-mode = 'inherit'\n";
+    let project = |mode: &str, slow: usize| {
+        let checks = format!("checks: {{ variables: {{ {mode} }} }}\n");
+        let config = [
+            ("fastgate.yaml", &*checks),
+            ("boundaries/rust.yaml", &*boundary(&big)),
+        ];
+        workspace_of(&config, &[("big", slow, 1)])
+    };
+    let strict = "mode: strict, keep: [LEADS]";
+    let inherits = "mode: inherit";
     let leads = ("LEADS", "here");
     for (more, mode) in [(&["--no-cache"][..], strict), (&["--no-cache"], inherits)] {
-        let sample = workspace(&format!("{mode}{config}"), &[("big", 14, 1)]);
+        let sample = project(mode, 14);
         let settings = [&JOB_MEMORY[..], &[leads]].concat();
         let (doc, ended) = a_peer_that_ends_beside(&sample, ("build-times", 4), more, &settings);
         let jobs = spans(sample.dir.path(), "build-times");
@@ -161,15 +170,15 @@ fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
         );
         assert_eq!(asked(&sample), 1, "{more:?}");
     }
-    let sample = workspace(&format!("{inherits}{config}"), &[("big", 12, 1)]);
+    let sample = project(inherits, 12);
     let mut run = sample.kept_command();
     let run = run
         .envs([FIXED_QUEUE, leads])
         .env("FG_TEST_COLD_MEMORY_MIB", "24576")
-        .args(["run", "big", "--json", "--no-cache"]);
+        .args(["run", "rust.big", "--json", "--no-cache"]);
     let (doc, exit) = crate::common::document(&run.output().expect("the run ends"));
     assert_eq!(exit, 0, "{doc}");
-    let told = &target(&doc, "big")["compiler_jobs"];
+    let told = &target(&doc, "rust.big")["compiler_jobs"];
     let all = (&12.into(), &12.into());
     assert_eq!((&told["start"], &told["most"]), all, "{doc}");
     assert_eq!(asked(&sample), 0, "it had all its jobs from the start");
@@ -182,8 +191,8 @@ fn a_build_keeps_the_job_count_that_its_wrap_sets() {
     if guard_off() {
         return;
     }
-    let config = format!("{}wrap = ['env', 'CARGO_BUILD_JOBS=1']\n", rust("big"));
-    let sample = workspace(&config, &[("big", 4, 1)]);
+    let big = rust_with("big", ", wrap: [env, CARGO_BUILD_JOBS=1]");
+    let sample = workspace(&big, &[("big", 4, 1)]);
     let (.., jobs) = a_build_beside_a_peer(&sample, 0);
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (4, 1), "{jobs:?}");
 }
@@ -195,16 +204,13 @@ fn a_build_starts_behind_a_wrap_that_does_not_find_fastgate() {
     if guard_off() {
         return;
     }
-    let config = format!(
-        "{}wrap = ['bash', '-c', 'case \"$*\" in *__fastgate*) exit 1;; esac; exec \"$@\"', 'bash']\n",
-        rust("big")
-    );
+    let big = wrapped("case \"$*\" in *__fastgate*) exit 1;; esac; exec \"$@\"");
     for more in [&[][..], &["--no-cache"]] {
-        let sample = workspace(&config, &[("big", 4, 1)]);
+        let sample = workspace(&big, &[("big", 4, 1)]);
         let (doc, _) = a_peer_that_ends_beside(&sample, ("build-times", 0), more, &JOB_MEMORY);
         let jobs = spans(sample.dir.path(), "build-times");
         assert_eq!((jobs.len(), most(&jobs, 0.0)), (4, 1), "{jobs:?}");
-        let told = &target(&doc, "big")["compiler_jobs"];
+        let told = &target(&doc, "rust.big")["compiler_jobs"];
         assert_eq!((&told["start"], &told["most"]), (&1.into(), &1.into()));
     }
 }
@@ -299,10 +305,10 @@ fn cargo_gets_the_pipe_and_else_what_its_wrap_gives_it() {
     }
 }
 
-/// A focused run has one target and so no coordinator. It starts on the one thread its peer leaves
+/// A focused run has one check and so no coordinator. It starts on the one thread its peer leaves
 /// free, and its cases take the others within seconds once the peer is gone.
 #[test]
-fn a_run_of_one_target_takes_the_threads_a_peer_gives_back() {
+fn a_run_of_one_check_takes_the_threads_a_peer_gives_back() {
     if guard_off() {
         return;
     }

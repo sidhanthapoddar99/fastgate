@@ -2,9 +2,11 @@
 //! be written. The older pass over the same files must not answer then, and must answer again once
 //! nothing speaks against it.
 
+mod shut;
 mod steps;
 
-use super::whole::Project;
+use self::shut::{Shut, store};
+use super::whole::{CHECK, Project};
 use crate::common::busy::until_beside;
 use crate::common::interrupt::{kill_every_fastgate, kills_fastgate};
 use crate::common::{commit, document, target};
@@ -12,19 +14,23 @@ use fastgate_base::test_wait::until;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 use std::fs;
-use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
-use std::path::PathBuf;
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Output, Stdio};
 
-/// A target of three files with one thread. While the folder `GIT/other` is there, the first case that
+/// A check of three files with one thread. While the folder `GIT/other` is there, the first case that
 /// starts waits for the file `go` in it and ends with the exit code that this file says. The case
 /// after it, which starts once that end is known, makes `going` and waits for `enough`. Then it kills
 /// the worker of its run while `dies` is there. Every other one is green.
-const TARGET: &str = "[machine]\ncpu = '4'\nmemory = '2GiB'\n\
-                      [boundary.lane]\npaths = ['case', 'cases/**', 'data/**']\n\
-                      [boundary.other]\npaths = ['other/**']\n\
-                      [target.t]\nboundary = 'lane'\nrunner = 'command'\nthreads = 1\n\
-                      per-file = { files = ['cases/*.txt'], command = ['sh', 'case', '{file}'] }\n";
+const APP: &str = "\
+paths: [case, 'cases/**', 'data/**']
+custom:
+  unit:
+    type: test
+    each: ['cases/*.txt']
+    run: [sh, case, '{file}']
+    reads: []
+    parallel: false
+";
 const CASE: &str = "case $1 in *1.txt) echo run >> 'GIT/ran';; esac\n\
                     cat data/dist/built.txt > /dev/null\n\
                     cd 'GIT/other' 2> /dev/null || exit 0\n\
@@ -33,11 +39,15 @@ const CASE: &str = "case $1 in *1.txt) echo run >> 'GIT/ran';; esac\n\
                     [ -e go ] && mkdir second 2> /dev/null || exit 0\n\
                     touch going\nwhile [ ! -e enough ]; do sleep 0.05; done\n\
                     [ ! -e dies ] || sh 'GIT/kills'\n";
-/// Two of the three cases, so the run says nothing at its start of a pass of the whole target.
-const SOME: &str = "run --json --no-fail-fast t --filter 1.txt --filter 2.txt";
+/// Two of the three cases, so the run says nothing at its start of a pass of the whole check.
+const SOME: &str = "run --json --no-fail-fast app.unit --filter 1.txt --filter 2.txt";
 
 fn project() -> Project {
-    let mut project = Project::command(TARGET);
+    let mut project = Project::custom_with(&[
+        ("boundaries/app.yaml", APP),
+        ("boundaries/other.yaml", "paths: ['other/**']\n"),
+    ]);
+    project.sample.machine("cpu=4 memory=2GiB");
     project.capacity = Some(crate::common::FIXED_QUEUE);
     project.write("case", CASE);
     project.write(".git/kills", &kills_fastgate("1"));
@@ -51,7 +61,7 @@ fn project() -> Project {
     project
 }
 
-/// A run of some cases that began before a green run of the whole target over the same files, so it
+/// A run of some cases that began before a green run of the whole check over the same files, so it
 /// found no pass and the store has one now. `exit` is the end of its first case, and `meanwhile`, which
 /// gets the process of the run, comes after that end is known and before the run comes to its own.
 fn beside_a_pass(project: &Project, exit: u8, meanwhile: impl FnOnce(&Child)) -> Output {
@@ -86,40 +96,6 @@ fn run_beside_a_pass(
     out
 }
 
-/// The folder of the project's passes.
-fn store(project: &Project) -> PathBuf {
-    let cache = project.sample.home.path().join("fastgate/cache");
-    let first = fs::read_dir(cache).expect("a cache").next();
-    let passes = first.expect("a project").expect("an entry").path();
-    let store = passes.join("results/ordinary-v2");
-    assert!(store.is_dir(), "{store:?}");
-    store
-}
-
-/// The folder of the passes, and what is in it, that takes no new file until this is dropped.
-struct Shut(Vec<PathBuf>);
-
-impl Shut {
-    fn new(project: &Project, names: &[&str]) -> Self {
-        let store = store(project);
-        let shut = Self(names.iter().map(|name| store.join(name)).collect());
-        shut.set(0o500);
-        shut
-    }
-
-    fn set(&self, mode: u32) {
-        for folder in &self.0 {
-            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).expect("set");
-        }
-    }
-}
-
-impl Drop for Shut {
-    fn drop(&mut self) {
-        self.set(0o700);
-    }
-}
-
 fn warned(report: &Value) -> usize {
     let said = report["diagnostics"].as_array().expect("a list").iter();
     said.filter(|said| said["code"] == "FG6047").count()
@@ -152,8 +128,8 @@ fn a_failure_that_a_run_told_ends_the_pass_while_the_run_goes_on() {
 #[test]
 fn a_failure_that_a_fresh_run_told_ends_the_pass_while_the_run_goes_on_and_when_it_is_killed() {
     let project = project();
-    let some = SOME.replacen("t --filter", "--no-cache t --filter", 1);
-    for words in ["run --json --no-fail-fast --no-cache t", &some] {
+    let some = SOME.replacen("app.unit", "--no-cache app.unit", 1);
+    for words in ["run --json --no-fail-fast --no-cache app.unit", &some] {
         for killed in [false, true] {
             project.write("data/input.txt", &format!("{words} {killed}"));
             let out = run_beside_a_pass(&project, words, 1, |_| match killed {
@@ -166,7 +142,7 @@ fn a_failure_that_a_fresh_run_told_ends_the_pass_while_the_run_goes_on_and_when_
     }
 }
 
-/// The process that outlives the worker knows of no target that was looked up. The run found no pass
+/// The process that outlives the worker knows of no check that was looked up. The run found no pass
 /// for all cases, so its start ended none: there is one of some cases alone, or one that rests on an
 /// ignored file which was another one at that moment.
 #[test]
@@ -187,11 +163,11 @@ fn a_worker_that_is_lost_after_a_failure_leaves_no_pass_that_its_run_did_not_fin
         for (name, text) in [("go", "1"), ("enough", ""), ("dies", "")] {
             fs::write(other.join(name), text).expect("written");
         }
-        run("run --json --no-fail-fast t", 3);
+        run("run --json --no-fail-fast app.unit", 3);
         assert!(other.join("going").is_file(), "a case was red before");
         fs::remove_dir_all(&other).expect("removed");
     };
-    let some = "run --json t --filter 1.txt";
+    let some = "run --json app.unit --filter 1.txt";
     assert_eq!([run(some, 0), run(some, 0)], [1, 0]);
     lost();
     assert_eq!(run(some, 0), 1, "the pass of one case answered");
@@ -277,7 +253,9 @@ fn a_fresh_run_whose_failure_ended_no_pass_leaves_its_note() {
         let shut = Shut::new(&project, shut);
         let mut command = project.sample.kept_command();
         command.envs(project.capacity);
-        let out = command.args("run --json --no-cache t".split(' ')).output();
+        let out = command
+            .args("run --json --no-cache app.unit".split(' '))
+            .output();
         let (report, exit) = document(&out.expect("the binary runs"));
         assert_eq!(exit, 1, "{report}");
         let kept = usize::from(!shut.0.is_empty());
@@ -293,7 +271,7 @@ fn a_store_that_takes_no_new_file_answers_nothing_and_a_run_says_so_once() {
     {
         let _shut = Shut::new(&project, &["marks", "blocks", ""]);
         let report = project.fresh("the store takes no block");
-        assert!(target(&report, "t")["reused"].is_null());
+        assert!(target(&report, CHECK)["reused"].is_null());
         assert_eq!(warned(&report), 1, "{report}");
     }
     project.reused("no failure came between");

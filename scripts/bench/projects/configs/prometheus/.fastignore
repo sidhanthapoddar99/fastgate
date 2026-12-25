@@ -4,3 +4,8 @@
 data
 data-agent
 chunks_head
+
+# Docs count for no test by themselves. The CLI suite compares its generated help with the command-line docs, and other
+# tests read the Markdown of their testdata.
+!/docs/**
+!/**/testdata/**/*.md

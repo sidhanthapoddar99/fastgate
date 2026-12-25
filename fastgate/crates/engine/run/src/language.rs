@@ -299,15 +299,12 @@ pub enum Setting {
     Found,
 }
 
-/// The settings files that count for one target, to ask where they lead.
-pub struct Settings<'a> {
-    pub files: &'a BTreeSet<PathBuf>,
-    /// The folder where the tool starts.
-    pub cwd: &'a Path,
+/// Which files that the settings of one target lead to count beside its boundary.
+pub struct Outside<'a> {
     /// Whether the target's boundary holds a file.
     pub held: &'a dyn Fn(&Path) -> bool,
-    /// Which files exist.
-    pub there: &'a dyn Fn(&Path) -> bool,
+    /// The files that count where they stood, although they are gone.
+    pub gone: &'a BTreeSet<PathBuf>,
 }
 
 /// One language's runner and the session hooks for the targets it runs.
@@ -337,9 +334,15 @@ pub trait Language: Sync {
         None
     }
 
-    /// The files that `settings` name and that the target's boundary does not hold, such as a
+    /// Every place that the texts of `settings` name for a tool that starts in `cwd`, whether or not
+    /// a file is there. The texts alone decide it, so nobody asks twice for the same ones.
+    fn named_in(&self, _settings: &BTreeSet<PathBuf>, _cwd: &Path) -> BTreeSet<PathBuf> {
+        BTreeSet::new()
+    }
+
+    /// The files that `places` lead to and that the target's boundary does not hold, such as a
     /// set-up file.
-    fn led_to(&self, _settings: &Settings<'_>) -> BTreeSet<PathBuf> {
+    fn led_to(&self, _places: &BTreeSet<PathBuf>, _asked: &Outside<'_>) -> BTreeSet<PathBuf> {
         BTreeSet::new()
     }
 

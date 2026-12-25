@@ -1,6 +1,7 @@
 //! Keep syntax results for the lifetime of a run. Expansion, working
 //! directories and the choice of package scripts belong to each caller.
 use super::{Checkout, Commands, javascript, shell};
+use crate::verdict_cache::settings::Texts;
 use fastgate_base::fs::regular;
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,6 +19,7 @@ pub(in crate::verdict_cache) struct Sources {
     declarations: BTreeMap<PathBuf, Vec<String>>,
     files: Mutex<BTreeMap<Key, Cell>>,
     inline: Mutex<BTreeMap<String, Arc<OnceLock<Arc<Commands>>>>>,
+    pub(in crate::verdict_cache) texts: Texts,
 }
 
 pub(super) enum Source {

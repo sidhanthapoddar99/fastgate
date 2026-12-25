@@ -4,15 +4,16 @@ use super::*;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Writes the config, whose one check `app.web` runs all tests with `tool` and has these other keys.
+pub(super) fn configure(sample: &Sample, tool: &str, keys: &str) {
+    let app = boundary(ALL, &format!("  web: {{ tool: {tool}, {keys} }}\n"));
+    sample.config(&[("boundaries/app.yaml", &app)]);
+}
+
 /// A project with the packages of `modules`, a `node_modules` folder that is copied by links.
 pub(super) fn project(runner: &str, modules: &str, files: &[(&str, &str)]) -> Sample {
     let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            "[target.web]\nrunner = '{runner}'\nparallel = true\n"
-        )),
-    );
+    configure(&sample, runner, "parallel: true");
     sample.write(".gitignore", "node_modules\n.git-fixture-home/\n/logs/\n");
     sample.write("package.json", "{\"private\":true}");
     if !modules.is_empty() {
@@ -47,7 +48,7 @@ pub(super) fn run(
     sample: &Sample,
     args: &[&str],
 ) -> (i32, u64, u64, BTreeMap<String, String>, Value) {
-    let args = [&["run", "web", "--no-fail-fast"], args].concat();
+    let args = [&["run", "app.web", "--no-fail-fast"], args].concat();
     let (doc, out) = sample.json_env(&args, &[LIGHT_JOBS]);
     let failures = doc["failures"].as_array().into_iter().flatten();
     let failures = failures
@@ -123,8 +124,10 @@ fn jest_passes_and_writes_nothing_into_the_checkout() {
 /// Without `--passWithNoTests` Jest ends before it opens a reporter, so nothing would say why.
 #[test]
 #[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
-fn jest_without_a_test_file_is_no_pass_and_says_so() {
-    let sample = project("jest", "FG_WEB_JEST", &[]);
+fn jest_that_finds_no_test_file_is_no_pass_and_says_so() {
+    let config = "module.exports = { testPathIgnorePatterns: ['a.test.js'] };\n";
+    let files = [("a.test.js", ""), ("jest.config.js", config)];
+    let sample = project("jest", "FG_WEB_JEST", &files);
     let (exit, .., doc) = run(&sample, &[]);
     assert_eq!(exit, 1, "{doc:#}");
     says(&doc, "FG6013", "no test case");
@@ -288,17 +291,21 @@ fn jest_names_a_broken_file_and_a_broken_config() {
 fn bun_names_a_broken_file_and_says_why_it_found_no_test() {
     let import = "import { test } from 'bun:test';\nimport { x } from './src/price.js';";
     names_the_file_that_does_not_parse("bun", "", import);
-    let sample = project("bun", "", &[("a.js", "")]);
+    // Bun looks below `src` alone, where no file is a test.
+    let files = [
+        ("a.test.js", ""),
+        ("src/a.js", ""),
+        ("bunfig.toml", "[test]\nroot = 'src'\n"),
+    ];
+    let sample = project("bun", "", &files);
     let (exit, .., doc) = run(&sample, &[]);
     assert_eq!(exit, 3, "{doc:#}");
     says(&doc, "FG6021", ".test");
 }
 
-mod reads_table;
-
 /// The tool reads a filter against the names of suites and cases alone. A case's ID holds more:
 /// its file, its project and the number that tells two cases of one name apart. So a text that is
-/// only in those answers the same with a pass of the whole target as without one.
+/// only in those answers the same with a pass of the whole check as without one.
 fn a_filter_ends_as_it_does_without_a_pass(runner: &str, modules: &str, more: &[(&str, &str)]) {
     let import = |text: &str| match runner {
         "jest" => text.to_owned(),

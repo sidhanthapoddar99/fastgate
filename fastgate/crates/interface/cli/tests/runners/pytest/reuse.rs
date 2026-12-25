@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::common::manager::Manager;
+use crate::common::python_env::copy_environment;
 
 const PASSES: &str = "def test_one():\n    assert open('data.txt').read() == 'one'\n";
 
@@ -52,36 +53,6 @@ fn an_unchanged_suite_is_answered_from_its_pass_in_every_worktree() {
     ran.reused(true, "another worktree");
 }
 
-/// Copies a folder, with each link as what it leads to.
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("a folder");
-    for entry in fs::read_dir(from).expect("a folder") {
-        let entry = entry.expect("an entry");
-        let (from, to) = (entry.path(), to.join(entry.file_name()));
-        if from.is_dir() {
-            copy(&from, &to);
-        } else {
-            fs::copy(&from, &to).expect("a copy");
-        }
-    }
-}
-
-/// A copy of the runner fixture where a test can change installed packages.
-fn copy_environment(home: &Path) -> PathBuf {
-    let python = PathBuf::from(std::env::var("FG_PYTEST_PYTHON").expect(NEEDS));
-    let given = python.ancestors().nth(2).expect("an environment");
-    copy(&given.join("lib"), &home.join("lib"));
-    fs::copy(given.join("pyvenv.cfg"), home.join("pyvenv.cfg")).expect("a copy");
-    fs::create_dir(home.join("bin")).expect("a folder");
-    let real = python.canonicalize().expect("a Python");
-    std::os::unix::fs::symlink(real, home.join("bin/python")).expect("a link");
-    let lib = fs::read_dir(home.join("lib")).expect("a folder").next();
-    lib.expect("a version")
-        .expect("an entry")
-        .path()
-        .join("site-packages")
-}
-
 #[cfg(unix)]
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
@@ -90,8 +61,8 @@ fn another_package_in_the_environment_runs_the_suite_again() {
     let beside = tempfile::tempdir().expect("a folder");
     let home = beside.path().join("venv");
     let site = copy_environment(&home);
-    let keys = format!("executable = '{}'\n", home.join("bin/python").display());
-    let suite = Suite::of(&keys, &[("test_a.py", "def test_one():\n    pass\n")]);
+    let mut suite = Suite::plain(&[("test_a.py", "def test_one():\n    pass\n")]);
+    suite.1 = Some(home);
 
     suite.run(&[]).reused(false, "the first run");
     suite.run(&[]).reused(true, "nothing changed");
@@ -115,21 +86,22 @@ fn another_package_in_the_environment_runs_the_suite_again() {
 #[cfg(unix)]
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
-fn a_strict_target_is_keyed_by_the_python_its_tests_run() {
+fn a_strict_check_is_keyed_by_the_python_its_tests_run() {
     let beside = tempfile::tempdir().expect("a folder");
     let (active, found) = (beside.path().join("active"), beside.path().join("found"));
     copy_environment(&active);
     let site = copy_environment(&found);
     std::os::unix::fs::symlink("python", found.join("bin/python3")).expect("a link");
-    let keys = "budget = '5s'\n[cache]\nenv-mode = 'strict'\n";
-    let suite = Suite::of(keys, &[("test_a.py", "def test_one():\n    pass\n")]);
+    let strict = "checks: { case-limit: 5s, variables: { mode: strict } }\n";
+    let test = "def test_one():\n    pass\n";
+    let suite = Suite::of((strict, &boundary("", "")), &[("test_a.py", test)]);
     let search = format!("{}:/usr/bin:/bin", found.join("bin").display());
     let env = [
         ("VIRTUAL_ENV", active.as_path()),
         ("PATH", Path::new(&search)),
     ];
     let run = |args: &[&str]| {
-        let words = [&["run", "py", "--json", "--no-fail-fast"], args].concat();
+        let words = [&["run", "py.unit", "--json", "--no-fail-fast"], args].concat();
         suite.launch_with(suite.0.dir.path(), &words, &env)
     };
     run(&[]).reused(false, "the first run");
@@ -219,9 +191,9 @@ fn poetry_is_asked_once_before_pytest_and_again_before_storing_the_pass() {
         let tools = tempfile::tempdir().unwrap();
         let root = tools.path();
         poetry_fixture(root);
-        let keys = format!("parallel = false\n[cache]\nenv-mode = '{mode}'\n");
+        let project = format!("checks: {{ variables: {{ mode: {mode} }} }}\n");
         let suite = Suite::of(
-            &keys,
+            (&project, &boundary("parallel: false", "")),
             &[("poetry.lock", ""), ("test_a.py", "def test_a(): pass\n")],
         );
         let path = format!("{}:/usr/bin:/bin", root.display());
@@ -229,7 +201,7 @@ fn poetry_is_asked_once_before_pytest_and_again_before_storing_the_pass() {
             ("PATH", Path::new(&path)),
             ("UV_PROJECT_ENVIRONMENT", Path::new("")),
         ];
-        let args = ["run", "py", "--json", "--no-fail-fast"];
+        let args = ["run", "py.unit", "--json", "--no-fail-fast"];
         let ran = suite.launch_with(suite.0.dir.path(), &args, &env);
         ran.reused(false, mode);
         ran.cases(1, &[]).says("a verified pass was stored");
@@ -241,15 +213,14 @@ fn poetry_is_asked_once_before_pytest_and_again_before_storing_the_pass() {
     }
 }
 
-mod reads_table;
-
 /// The Python and its packages stay the same, and only the settings of the `wrap` say another value.
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn another_value_that_the_wrap_sets_runs_the_suite_again() {
     let manager = Manager::new("FLAVOUR=one");
     let test = "import os\n\ndef test_one():\n    assert os.environ['FLAVOUR'] == 'one'\n";
-    let suite = Suite::with(&manager.wrap(), &[("test_a.py", test)]);
+    let wrap = format!("wrap: ['{}']", manager.dir().join("manager").display());
+    let suite = Suite::with(&wrap, &[("test_a.py", test)]);
     suite.run(&[]).reused(false, "the first run");
     suite.run(&[]).reused(true, "nothing changed");
     manager.sets("FLAVOUR=two");

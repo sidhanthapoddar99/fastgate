@@ -28,18 +28,13 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
         work.fail_fast,
     )
     .map_err(|target| format!("the selected target `{target}` has no graph"))?;
-    if work
-        .picked
-        .targets
-        .iter()
-        .map(String::as_str)
-        .chain(graph.nodes().map(JobId::run_name))
-        .any(|name| {
-            (config.external.iter())
-                .any(|external| external.targets.iter().any(|target| target == name))
-        })
+    if work.audit
+        && !config
+            .recipes
+            .needed(graph.nodes().map(JobId::run_name))
+            .is_empty()
     {
-        return Err("serial execution preserves the shared external resources".into());
+        return Err("serial execution watches what recipes open for --reads".into());
     }
     Ok(graph)
 }

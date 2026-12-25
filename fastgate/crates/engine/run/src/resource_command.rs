@@ -1,4 +1,5 @@
 //! How the commands of a service start: with which program, variables and folder.
+use fastgate_cache::declared::{Which, manager_reads};
 use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand};
 use std::{collections::BTreeMap, path::Path};
 
@@ -92,6 +93,51 @@ pub(crate) fn program(
         .map_err(|_| "resource command path is not UTF-8".into())
 }
 
+/// What the programs of a step are looked up with.
+pub(crate) struct Lookup {
+    /// The variables that are the same for every copy of the resource.
+    pub(crate) env: BTreeMap<String, String>,
+    /// A variable with a value of its own for each copy that a version manager can choose by.
+    open: Option<String>,
+}
+
+impl Lookup {
+    /// `env` and the step's own values. A folder, a port or an ID of one copy says nothing of a
+    /// program's version, so a value that holds one is left out.
+    pub(crate) fn new(
+        cmd: &ResourceCommand,
+        env: &BTreeMap<String, String>,
+        vars: &Bindings<'_>,
+    ) -> Result<Self, String> {
+        let alike = Bindings {
+            memory: vars.memory,
+            values: vars.values,
+            ..Bindings::default()
+        };
+        let (mut env, mut open) = (env.clone(), None);
+        for (name, value) in &cmd.env {
+            if let Ok(value) = alike.expand(&value.value) {
+                env.insert(name.clone(), value);
+            } else if name == "PATH" {
+                return Err("resource PATH depends on instance values".into());
+            } else if manager_reads(name) {
+                open = Some(name.clone());
+            }
+        }
+        Ok(Self { env, open })
+    }
+
+    /// Asks a version manager through `ask`, unless each copy could get another answer.
+    pub(crate) fn which<'a>(
+        &'a self,
+        ask: &'a Which<'a>,
+    ) -> impl Fn(&Path, &str) -> Result<Option<String>, String> + Sync + 'a {
+        |manager, name| match &self.open {
+            Some(variable) => Err(format!("`{variable}` is different for each copy")),
+            None => ask(manager, name),
+        }
+    }
+}
 /// Only an option assignment splits at equals. A positional filename
 /// such as stop=blue.sh is one path, including the equals sign.
 pub(crate) fn operand(arg: &str) -> (&str, &str) {
@@ -122,4 +168,47 @@ pub(crate) fn evidence_words(cmd: &ResourceCommand, vars: &Bindings<'_>) -> Vec<
         .iter()
         .map(|word| vars.expand(word).unwrap_or_else(|_| word.clone()))
         .collect()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_workspace::config::de::Sourced;
+
+    /// The choice of a version manager is open only when a variable that a manager reads has another
+    /// value for each copy.
+    #[test]
+    fn only_a_variable_that_a_manager_reads_leaves_its_choice_open_for_each_copy() {
+        let mut wrong = Vec::new();
+        for (name, value, open) in [
+            ("HOME", "{dir}/own", true),
+            ("MISE_DATA_DIR", "{dir}/own", true),
+            ("PYENV_VERSION", "{port}", true),
+            ("STATE", "{dir}/own", false),
+            ("HOME", "/the/same", false),
+        ] {
+            let own = value.contains("{dir}") || value.contains("{port}");
+            let env = [(name.to_owned(), Sourced::default_value(value.to_owned()))];
+            let step = ResourceCommand {
+                run: Sourced::default_value(vec!["keep".into()]),
+                env: env.into(),
+                background: None,
+            };
+            let vars = Bindings {
+                dir: Some("/private"),
+                ..Bindings::default()
+            };
+            let lookup = Lookup::new(&step, &BTreeMap::new(), &vars).unwrap();
+            let ask = |_: &Path, _: &str| Ok(Some("chosen".to_owned()));
+            let told = lookup.which(&ask)(Path::new("mise"), "keep");
+            let right = match &told {
+                Ok(told) => !open && told.as_deref() == Some("chosen"),
+                Err(why) => open && why.contains(&format!("`{name}`")),
+            };
+            // A value that all copies share is one that the manager is asked with.
+            if !right || lookup.env.contains_key(name) == own {
+                wrong.push(format!("{name}={value}: {told:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("; "));
+    }
 }

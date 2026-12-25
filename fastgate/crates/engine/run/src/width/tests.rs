@@ -30,12 +30,10 @@ fn rust(parallel: bool) -> RunKind {
             group: None,
         },
         doc_only: false,
-        filter: None,
         case_prefixes: Vec::new(),
         names: Default::default(),
         flags: Vec::new(),
         run_ignored: RunIgnored::Default,
-        data_readers: None,
         parallel,
     })
 }
@@ -445,7 +443,6 @@ fn with_workers(split: bool, workers: PytestWorkers) -> SuiteTool {
     SuiteTool::Pytest {
         split,
         workers,
-        batch: None,
     }
 }
 

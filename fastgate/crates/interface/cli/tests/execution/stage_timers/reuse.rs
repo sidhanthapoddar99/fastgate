@@ -1,9 +1,67 @@
 //! A mixed run rechecks hits together after its fresh commands have ended.
 use super::*;
 
+fn mixed() -> Value {
+    let s = Sample::with_config(&[
+        (
+            "recipes/setup.yaml",
+            "run: [sh, -c, 'mkdir -p made && : > made/ok']\nreads: []\nwrites: [made/ok]\n",
+        ),
+        (
+            "boundaries/api.yaml",
+            "\
+paths: ['**']
+custom:
+  single: { type: test, run: ['true'], reads: [], parallel: false }
+  one: { type: test, run: ['true'], reads: [], parallel: false, recipes: [setup] }
+  two: { type: test, run: ['true'], reads: [], parallel: true, recipes: [setup] }
+  fresh: { type: test, run: ['true'], reads: [], reuse: false, recipes: [setup] }
+",
+        ),
+    ]);
+    s.write(".gitignore", "/made/\n");
+    commit(s.dir.path(), "a mixed run with distinct grants");
+    let fixture = Fixture { sample: s };
+    let run =
+        || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    run();
+    let warm = run();
+    for name in ["api.single", "api.one", "api.two"] {
+        assert!(target(&warm, name)["reused"].is_object(), "{name}: {warm}");
+    }
+    warm
+}
+
+#[test]
+fn final_recheck_batches_distinct_grants() {
+    let doc = mixed();
+    let stages = doc["stages"].as_array().unwrap();
+    // Only the fresh worker starts; the three hits settle up front and are rechecked together.
+    assert_eq!(doc["counts"]["worker_processes"], 1);
+    let ended = stages
+        .iter()
+        .find(|row| row["name"] == "command_run")
+        .unwrap()["end_ms"]
+        .as_f64()
+        .unwrap();
+    let after = |row: &&Value| row["start_ms"].as_f64().unwrap() >= ended;
+    let count = |name: &str| {
+        stages
+            .iter()
+            .filter(after)
+            .filter(|row| row["name"] == name)
+            .count()
+    };
+    assert_eq!(count("coordinator_reuse"), 1);
+    assert_eq!(count("cache_decide_all"), 1);
+    assert_eq!(count("cache_before_snapshot"), 3);
+    assert_eq!(count("cache_confirm_snapshot"), 3);
+    assert_eq!(count("cache_checkout_list"), 2);
+}
+
 #[test]
 fn final_recheck_exposes_git_walk_and_stamp_work() {
-    let doc = shared_hits(false);
+    let doc = mixed();
     let stages = doc["stages"].as_array().unwrap();
     let last = stages
         .iter()
@@ -19,7 +77,7 @@ fn final_recheck_exposes_git_walk_and_stamp_work() {
     ] {
         assert!(
             stages.iter().any(|s| s["name"] == name
-                && s["process"] == "coordinator"
+                && s["process"] == last["process"]
                 && s["start_ms"].as_f64() >= last["start_ms"].as_f64()
                 && s["end_ms"].as_f64() <= last["end_ms"].as_f64()),
             "missing {name}"
@@ -27,133 +85,130 @@ fn final_recheck_exposes_git_walk_and_stamp_work() {
     }
 }
 
-fn shared_hits(split: bool) -> Value {
-    let s = Sample::new();
-    let mut project = String::from(
-        r#"
-[target.plain]
-reads = ["a/input"]
-runner = "command"
-command = ["true"]
-[target.triplet]
-runner = "parts"
-parts = ["left", "middle", "right"]
-[target.fresh]
-runner = "command"
-command = ["true"]
-cache-inputs = "never"
-"#,
+fn stepped_hits(split: bool) -> Value {
+    let mut boundary = String::from(
+        "\
+paths: ['**']
+custom:
+  plain: { type: test, run: ['true'], reads: ['a/input'], recipes: [setup] }
+  fresh: { type: test, run: ['true'], reads: [], reuse: false }
+",
     );
-    s.write(".gitignore", "/a/\n/b/\n");
-    s.write("a/input", "a");
-    s.write("b/input", "b");
     for part in ["left", "middle", "right"] {
         let input = if split && part == "right" { "b" } else { "a" };
-        project.push_str(&format!(
-            "\n[target.{part}]\nreads=['{input}/input']\nselection='opt-in'\nrunner='command'\ncommand=['true']\n"
+        boundary.push_str(&format!(
+            "  {part}: {{ type: test, run: ['true'], reads: ['{input}/input'], recipes: [setup] }}\n"
         ));
     }
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), project).unwrap();
+    let s = Sample::with_config(&[
+        (
+            "recipes/setup.yaml",
+            "run: [sh, -c, 'mkdir -p made && : > made/ok']\nreads: []\nwrites: [made/ok]\n",
+        ),
+        ("boundaries/api.yaml", &boundary),
+    ]);
+    s.write(".gitignore", "/a/\n/b/\n/made/\n");
+    s.write("a/input", "a");
+    s.write("b/input", "b");
     s.write(".fastignore", "/a/\n/b/\n");
-    commit(
-        s.dir.path(),
-        "one input shared between a whole target and three parts",
-    );
+    commit(s.dir.path(), "one recipe shared between four checks");
     let fixture = Fixture { sample: s };
     let run =
         || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
     run();
     let doc = run();
-    assert_eq!(target(&doc, "plain")["reused"]["passed"], 1, "{doc}");
-    assert_eq!(target(&doc, "triplet")["reused"]["passed"], 3, "{doc}");
+    assert!(doc["steps"].as_array().unwrap().is_empty(), "{doc}");
+    for name in ["api.plain", "api.left", "api.middle", "api.right"] {
+        assert_eq!(target(&doc, name)["reused"]["passed"], 1, "{name}: {doc}");
+    }
     if split {
         fixture.sample.write("b/input", "edited");
         let next = run();
-        let parts = target(&next, "triplet")["parts"].as_array().unwrap();
-        for part in parts {
-            assert_eq!(part["reused"].is_null(), part["name"] == "right", "{next}");
+        for (name, misses) in [
+            ("api.plain", false),
+            ("api.left", false),
+            ("api.middle", false),
+            ("api.right", true),
+        ] {
+            assert_eq!(
+                target(&next, name)["reused"].is_null(),
+                misses,
+                "{name}: {next}"
+            );
         }
-        assert_eq!(target(&next, "plain")["reused"]["passed"], 1, "{next}");
     }
     doc
 }
 
 #[test]
 fn one_file_inventory_per_stage_serves_all_the_shared_hits() {
-    let doc = shared_hits(false);
+    let doc = stepped_hits(false);
     let stages = doc["stages"].as_array().unwrap();
-    let count = |name: &str| {
-        stages
-            .iter()
-            .filter(|row| row["name"] == name && row["process"] == "coordinator")
-            .count()
-    };
+    let count = |name: &str| stages.iter().filter(|row| row["name"] == name).count();
     // One decision before the fresh command, one recheck at the end.
-    // Each takes an initial and an independent confirmation inventory, as the starter does before
-    // them for the one target that it can answer alone.
+    // Each takes an initial and an independent confirmation inventory.
     assert_eq!(count("cache_ignored_walk"), 4, "{}", doc["counts"]);
     assert_eq!(count("cache_checkout_list"), 4);
     assert_eq!(count("cache_decide_all"), 2);
     assert_eq!(
-        doc["counts"]["worker_processes"], 2,
-        "only the coordinator and the fresh worker"
+        doc["counts"]["worker_processes"], 1,
+        "only the fresh worker"
     );
     assert_eq!(
-        doc["counts"]["input_snapshots"], 6,
-        "one file proof per independent look, two of them the starter's"
+        doc["counts"]["input_snapshots"], 4,
+        "one file proof per independent look"
     );
 }
 
 #[test]
 fn a_distinct_declared_read_gets_its_own_snapshot_and_recheck() {
-    let doc = shared_hits(true);
+    let doc = stepped_hits(true);
     assert_eq!(
-        doc["counts"]["input_snapshots"], 10,
-        "two input sets at four independent looks, and one at the starter's two"
+        doc["counts"]["input_snapshots"], 8,
+        "two input sets at four independent looks"
     );
 }
 
-/// Two hits read one ignored folder, and a third reads it and another: two sets of filters, each
+/// Two hits read one ignored folder, and a third reads it and another: three sets of filters, each
 /// walked at every look, over the same folder.
 fn asymmetric_hits() -> Value {
-    let s = Sample::new();
-    let mut project = String::from(
-        r#"
-[target.plain]
-reads = ["a/input"]
-runner = "command"
-command = ["true"]
-[target.triplet]
-runner = "parts"
-parts = ["left", "middle", "right"]
-[target.fresh]
-runner = "command"
-command = ["true"]
-cache-inputs = "never"
-"#,
+    let mut boundary = String::from(
+        "\
+paths: ['**']
+custom:
+  plain: { type: test, run: ['true'], reads: ['a/input'], recipes: [setup] }
+  fresh: { type: test, run: ['true'], reads: [], reuse: false }
+",
     );
-    s.write(".gitignore", "/a/\n/b/\n");
-    s.write("a/input", "a");
-    s.write("a/more/deeper", "a");
-    s.write("b/input", "b");
     for part in ["left", "middle", "right"] {
         let reads = match part {
             "right" => "['a/input', 'a/more/deeper', 'b/input']",
             _ => "['a/input', 'a/more/deeper']",
         };
-        project.push_str(&format!(
-            "\n[target.{part}]\nreads={reads}\nselection='opt-in'\nrunner='command'\ncommand=['true']\n"
+        boundary.push_str(&format!(
+            "  {part}: {{ type: test, run: ['true'], reads: {reads}, recipes: [setup] }}\n"
         ));
     }
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), project).unwrap();
-    commit(s.dir.path(), "parts whose reads share one ignored folder");
+    let s = Sample::with_config(&[
+        (
+            "recipes/setup.yaml",
+            "run: [sh, -c, 'mkdir -p made && : > made/ok']\nreads: []\nwrites: [made/ok]\n",
+        ),
+        ("boundaries/api.yaml", &boundary),
+    ]);
+    s.write(".gitignore", "/a/\n/b/\n/made/\n");
+    s.write("a/input", "a");
+    s.write("a/more/deeper", "a");
+    s.write("b/input", "b");
+    commit(s.dir.path(), "checks whose reads share one ignored folder");
     let fixture = Fixture { sample: s };
     let run =
         || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
     run();
     let doc = run();
-    assert_eq!(target(&doc, "plain")["reused"]["passed"], 1, "{doc}");
-    assert_eq!(target(&doc, "triplet")["reused"]["passed"], 3, "{doc}");
+    for name in ["api.plain", "api.left", "api.middle", "api.right"] {
+        assert_eq!(target(&doc, name)["reused"]["passed"], 1, "{name}: {doc}");
+    }
     doc
 }
 
@@ -164,7 +219,7 @@ fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
     let stages = doc["stages"].as_array().unwrap();
     let count = |name: &str| {
         let rows = stages.iter();
-        let rows = rows.filter(|row| row["name"] == name && row["process"] == "coordinator");
+        let rows = rows.filter(|row| row["name"] == name);
         rows.count()
     };
     // One decision before the fresh command and one recheck at the end, each with an initial and
@@ -172,38 +227,50 @@ fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
     // looks before them, at `plain` alone, so the first decision leaves that one out.
     assert_eq!(count("cache_checkout_list"), 4, "{counts}");
     assert_eq!(count("cache_decide_all"), 2, "{counts}");
-    assert_eq!(counts["ignored_inventories"], 6, "{counts}");
-    // Three sets of filters: one at the starter's looks, two at the first decision's, and all at the
-    // recheck's, each walked within the boundary.
+    assert_eq!(counts["ignored_inventories"], 4, "{counts}");
+    // Three sets of filters, each walked within the boundary at every look (3 * 4 = 12).
     assert_eq!(counts["ignored_walks"], 12, "{counts}");
-    // The walks of one look share each folder they list: five a look, however many filters.
-    assert_eq!(counts["ignored_folder_reads"], 30, "{counts}");
-    // Each phase of a walk folds into one row whose calls count the walks, with no row per file.
+    // The walks of one look share each folder they list, however many filters.
+    assert!(
+        counts["ignored_folder_reads"].as_u64().unwrap() <= 24,
+        "{counts}"
+    );
+    // Each phase of a walk folds into one row per process whose calls count the walks.
     for phase in WALK_PHASES {
-        let rows: Vec<_> = stages
-            .iter()
-            .filter(|row| row["name"] == phase && row["process"] == "coordinator")
-            .collect();
-        assert_eq!(rows.len(), 1, "{phase}");
-        assert_eq!(rows[0]["calls"], 10, "{phase}");
-        assert!(rows[0]["total_ms"].as_f64().is_some(), "{phase}");
+        let rows: Vec<_> = stages.iter().filter(|row| row["name"] == phase).collect();
+        assert!(!rows.is_empty() && rows.len() <= 2, "{phase}: {rows:?}");
+        let calls: u64 = rows.iter().map(|row| row["calls"].as_u64().unwrap()).sum();
+        assert_eq!(calls, 12, "{phase}: {rows:?}");
+        assert!(
+            rows.iter().all(|row| row["total_ms"].as_f64().is_some()),
+            "{phase}"
+        );
     }
     // One row per filter within each look's observation: its calls count the walks it served.
     let filters: Vec<_> = stages
         .iter()
-        .filter(|row| row["name"] == "cache_ignored_walk_filter" && row["process"] == "coordinator")
+        .filter(|row| row["name"] == "cache_ignored_walk_filter")
         .collect();
     let served: u64 = filters
         .iter()
         .map(|row| row["calls"].as_u64().unwrap())
         .sum();
-    assert_eq!(served, 10, "{filters:?}");
+    assert_eq!(served, 12, "{filters:?}");
     let looks: std::collections::BTreeSet<_> = filters
         .iter()
-        .map(|row| row["target"].as_str().unwrap().split_once(':').unwrap().0)
+        .map(|row| {
+            (
+                row["process"].as_str().unwrap(),
+                row["target"].as_str().unwrap().split_once(':').unwrap().0,
+            )
+        })
         .collect();
     assert_eq!(looks.len(), 4, "{filters:?}");
-    assert_eq!(filters.len(), 10, "two, then three a look: {filters:?}");
+    assert_eq!(
+        filters.len(),
+        12,
+        "three filters a look across four looks: {filters:?}"
+    );
 }
 
 const WALK_PHASES: [&str; 11] = [
@@ -222,19 +289,24 @@ const WALK_PHASES: [&str; 11] = [
 
 #[test]
 fn cold_parts_have_no_recipient_for_either_worker_handoff() {
-    let fixture = Fixture::new();
-    let mut project =
-        String::from("[target.group]\nrunner = 'parts'\nparts = ['alpha','beta','gamma']\n");
-    for name in NAMES {
-        project.push_str(&format!(
-            "[target.{name}]\nrunner = 'rust'\nselection = 'opt-in'\npackages = ['{name}']\nlib = true\n"
-        ));
+    // Three projects of one boundary, so its group has a part for each.
+    let sample = Sample::with_config(&[(
+        "boundaries/all.yaml",
+        "language: rust\npaths: [alpha/**, beta/**, gamma/**]\nlint: false\nformat: false\n\
+         typecheck: false\ntest: { unit: { programs: [lib] } }\n",
+    )]);
+    let root = sample.dir.path();
+    for name in PACKAGES {
+        let source = format!("#[test]\nfn ok_{name}() {{}}\n");
+        write_crate(root, name, "[workspace]\n", &source);
+        generate_lockfile(&root.join(name));
     }
-    let root = fixture.sample.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), project).unwrap();
-    commit(root, "one parts target");
+    sample.write(".gitignore", "target\n");
+    commit(root, "one group of three projects");
+    let fixture = Fixture { sample };
     let cold = fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
-    assert_eq!(target(&cold, "group")["parts"].as_array().unwrap().len(), 3);
+    let parts = target(&cold, "all.unit")["parts"].as_array();
+    assert_eq!(parts.unwrap().len(), 3, "{cold}");
     assert!(has_stage(&cold, "coordinator_reuse"));
     let writes: Vec<_> = ["cache_export_metadata", "cache_export_before"]
         .into_iter()

@@ -1,9 +1,0 @@
-paths = [
-    "discovery/triton/*",
-    "discovery/triton/testdata/**",
-]
-uses = ["pkg-discovery-refresh"]
-
-[target.go-discovery-triton]
-runner = "go"
-packages = ["./discovery/triton"]

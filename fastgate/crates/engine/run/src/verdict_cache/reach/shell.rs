@@ -6,6 +6,10 @@ use brush_parser::{
     ast::*,
     word::{self, WordPiece, WordPieceWithSource},
 };
+use std::ops::Range;
+
+/// Stands in a word for the output of a command that makes part of a name.
+const HOLE: char = '\u{fffc}';
 
 pub(super) fn parse(text: &str) -> Commands {
     let mut commands = parse_with_settings(text);
@@ -206,14 +210,20 @@ impl Shell<'_> {
         use super::argv::{self, Action};
         let command = argv::program(argv);
         let dynamic = |word: &str| word.is_empty() || word.contains('$');
+        let name = |word: &str| dynamic(word) || word.contains(HOLE);
         let operand = match argv::action(command) {
-            Action::Shell(body) | Action::Script(body) => dynamic(body),
+            // The output is mostly an argument of a command in it.
+            Action::Shell(body) => {
+                dynamic(body) || body.contains(HOLE) && !parse(body).computed.is_empty()
+            }
+            Action::Script(path) => name(path),
             Action::None => false,
         };
-        if dynamic(&command[0]) || operand {
+        if name(&command[0]) || operand {
             self.commands.computed.insert(at);
         }
         for word in argv {
+            word.retain(|part| part != HOLE);
             if let Some(name) = word.strip_prefix('$')
                 && let Some(value) = self.assigned.get(name)
             {
@@ -266,7 +276,8 @@ impl Shell<'_> {
     fn item(&mut self, item: &CommandPrefixOrSuffixItem) -> Option<String> {
         use CommandPrefixOrSuffixItem::*;
         match item {
-            Word(word) | AssignmentWord(_, word) => return Some(self.word(word)),
+            Word(word) => return Some(self.word(word)),
+            AssignmentWord(_, word) => return Some(self.word(word).replace(HOLE, "")),
             ProcessSubstitution(_, sub) => self.list(&sub.list),
             IoRedirect(redirect) => self.redirect(redirect),
         }
@@ -294,10 +305,13 @@ impl Shell<'_> {
             match &piece.piece {
                 CommandSubstitution(body) | BackquotedCommandSubstitution(body) => {
                     self.parse(body);
-                    // The result may supply the directory of a sourced file.
-                    // Keep the literal suffix for resolution beside this script.
-                    if value.get(piece.start_index..piece.end_index).is_some() {
-                        value.replace_range(piece.start_index..piece.end_index, "");
+                    let range = piece.start_index..piece.end_index;
+                    if value.get(range.clone()).is_some() {
+                        let hole = match names_folder(value, &range) {
+                            true => String::new(),
+                            false => HOLE.to_string(),
+                        };
+                        value.replace_range(range, &hole);
                     }
                 }
                 DoubleQuotedSequence(parts) | GettextDoubleQuotedSequence(parts) => {
@@ -322,4 +336,13 @@ impl Shell<'_> {
             self.commands.unknown = true;
         }
     }
+}
+
+/// Whether the output of the command at `range` may supply the directory of a sourced file. Then the
+/// literal suffix is kept for resolution beside this script. A word of nothing else is empty.
+fn names_folder(word: &str, range: &Range<usize>) -> bool {
+    let quote = |part: char| part == '"';
+    let before = word[..range.start].trim_matches(quote);
+    let after = word[range.end..].trim_matches(quote);
+    before.is_empty() && (after.is_empty() || after.starts_with('/'))
 }

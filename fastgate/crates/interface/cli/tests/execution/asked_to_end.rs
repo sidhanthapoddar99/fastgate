@@ -49,14 +49,14 @@ impl Running {
         args: &[&str],
         env: &[(&str, &str)],
     ) -> Self {
-        let sample = Sample::new();
-        let mut config = String::from("[machine]\ncpu = '4'\nmemory = '512MiB'\n");
+        let mut api = String::from("paths: ['**']\nlimit: 60s\ncustom:\n");
         for name in suites {
-            config.push_str(&format!(
-                "[target.{name}]\nrunner = 'command'\ntimeout = '60s'\ncommand = ['sh', 'suite.sh', '{name}', '{cleanup}']\n"
+            api.push_str(&format!(
+                "  {name}: {{ type: test, run: [sh, suite.sh, {name}, '{cleanup}'], reads: [] }}\n"
             ));
         }
-        sample.write("fastgate.toml", &crate::common::bounded(config));
+        let sample = Sample::with_config(&[("boundaries/api.yaml", &api)]);
+        sample.machine("cpu=4 memory=512MiB");
         sample.write("suite.sh", SUITE);
         sample.write("helper.sh", HELPER);
         commit(sample.dir.path(), "suites that clean up");

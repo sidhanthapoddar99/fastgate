@@ -21,7 +21,12 @@ fn install(tool: Tool, folder: &Path, shelf: &Path) {
 #[test]
 fn a_tool_of_a_folder_above_starts_and_one_outside_the_project_does_not() {
     for (tool, file, folder, shelf) in [
-        (Tool::Oxlint, "app/a.ts", "node_modules/oxlint", "node_modules/.bin"),
+        (
+            Tool::Oxlint,
+            "app/a.ts",
+            "node_modules/oxlint",
+            "node_modules/.bin",
+        ),
         (Tool::Ruff, "app/a.py", ".venv/ruff", ".venv/bin"),
     ] {
         let p = Project::new(tool, &[(file, "")]);
@@ -35,7 +40,11 @@ fn a_tool_of_a_folder_above_starts_and_one_outside_the_project_does_not() {
 
         let outside = tempfile::tempdir_in(p.root().parent().expect("a folder")).expect("temp");
         install(tool, &outside.path().join("own"), outside.path());
-        let name = outside.path().file_name().expect("a name").to_string_lossy();
+        let name = outside
+            .path()
+            .file_name()
+            .expect("a name")
+            .to_string_lossy();
         unit.executable = Some(format!("../../{name}/{}", tool.executable()));
         let result = p.run(&unit);
         assert_eq!(result.status(), Status::NotRun, "{tool:?}: {result:?}");

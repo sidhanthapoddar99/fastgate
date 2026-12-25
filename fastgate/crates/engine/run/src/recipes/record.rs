@@ -68,9 +68,21 @@ impl Blocks<'_> {
     }
 
     /// A record that cannot be written has the block run again.
-    pub(super) fn keep(&self, name: &str, record: Record, moment: &Moment) {
-        let _ = self.store.keep(&selector(name), &record);
+    pub(super) fn keep(&self, name: &str, record: Record, moment: &Moment) -> std::io::Result<()> {
+        let kept = self.store.keep(&selector(name), &record);
         moment.wrote(name, record);
+        kept
+    }
+
+    /// Writes down `why` the record of a good end could not be kept, for whoever asks why the block
+    /// runs again.
+    pub(super) fn leave_word(&self, name: &str, why: &std::io::Error) {
+        let record = Record {
+            unknown: Some(format!("its record could not be kept: {why}")),
+            grant: self.grant.clone(),
+            ..Record::default()
+        };
+        let _ = self.store.keep(&selector(name), &record);
     }
 
     /// Writes down that the block runs now, so that a run that is gone is cleaned up by the next
@@ -82,7 +94,7 @@ impl Blocks<'_> {
         self.forget(name);
         let given = crate::requested::values(&block.request, folder);
         let open = given.clone().ok().filter(|_| !block.cleanup.is_empty());
-        self.keep(
+        let _ = self.keep(
             name,
             Record {
                 open,

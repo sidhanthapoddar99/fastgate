@@ -328,7 +328,7 @@
       "properties": {
         "container-memory": {
           "type": "string",
-          "description": "A positive binary size such as 512MiB. Defaults to 1GiB.",
+          "description": "A positive binary size such as 512MiB. Defaults to 3GiB.",
           "pattern": "^([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$"
         }
       },

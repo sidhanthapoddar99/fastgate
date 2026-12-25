@@ -99,9 +99,6 @@ fn measured<'a>(row: &'a Row, group: &str, duration: &str) -> impl Iterator<Item
         rows(details, group).filter(move |item| {
             item[duration].as_f64().is_some_and(|ms| ms > 0.0)
                 && item["status"].as_str().is_some_and(finished)
-                && item["name"]
-                    .as_str()
-                    .is_none_or(|name| details["shared_clippy"].get(name).is_none())
         })
     })
 }

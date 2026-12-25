@@ -153,7 +153,7 @@ fn rule(kind: Kind, sources: &[String], claims: &[Claim<'_>]) -> Option<Diagnost
 
 /// What a rung's coverage came to: the diagnostic for what nothing proved, each borrowed unit
 /// with the changed sources that only it proved, and the changed sources no unit checked that
-/// `gate.without-paths` leaves unchecked on purpose.
+/// the config leaves unchecked on purpose.
 pub(super) struct Decision {
     pub(super) uncovered: Option<Diagnostic>,
     pub(super) credited: BTreeMap<String, Vec<String>>,

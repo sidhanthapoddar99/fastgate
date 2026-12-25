@@ -12,11 +12,7 @@ const LINE: &str = "no tool in the project: ";
 
 /// A Python boundary that has ruff and mypy, and beside it a TypeScript one that has no tool.
 fn project(files: &[(&str, &str)]) -> Sample {
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    std::fs::remove_file(root.join("fastgate.toml")).expect("the old config");
-    std::fs::remove_dir_all(root.join(".fastgate")).expect("the old folder");
-    std::fs::create_dir_all(root.join(".fastgate/boundaries")).expect("a folder");
+    let sample = Sample::with_config(&[]);
     let usual = [
         (MAIN, ""),
         (API, "paths: [api/**]\nlanguage: python\ntest: false\n"),
@@ -30,7 +26,7 @@ fn project(files: &[(&str, &str)]) -> Sample {
     for (file, text) in usual.iter().chain(files) {
         sample.write(file, text);
     }
-    commit(root, "the config");
+    commit(sample.dir.path(), "the config");
     sample
 }
 

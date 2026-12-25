@@ -10,7 +10,7 @@ fn inputs(request: &Request<'_>, listing: &Listing<'_>) -> RunInputs {
 
 #[test]
 fn one_listing_serves_its_moment_and_a_new_one_sees_later_changes() {
-    let fixture = Fixture::new("", "default", Some("test.sh"));
+    let fixture = Fixture::new("", "always", Some("test.sh"));
     let root = fixture.project.root.clone();
     let tools = [shell()];
     let request = fixture.request(&root, &tools);
@@ -36,7 +36,7 @@ fn one_listing_serves_its_moment_and_a_new_one_sees_later_changes() {
 /// not read again, even with no index on disk.
 #[test]
 fn a_moved_listing_reads_only_the_files_that_moved() {
-    let fixture = Fixture::new("", "default", Some("test.sh"));
+    let fixture = Fixture::new("", "always", Some("test.sh"));
     let root = fixture.project.root.clone();
     let tools = [shell()];
     let request = fixture.request(&root, &tools);
@@ -60,17 +60,20 @@ fn a_moved_listing_reads_only_the_files_that_moved() {
 fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let mut config = String::new();
-    for i in 0..6 {
-        config.push_str(&format!(
-            "[boundary.lane{i}]\npaths=['own_{i}.txt']\n[target.t{i}]\nboundary='lane{i}'\nrunner = \"command\"\ncache-inputs = \"declared\"\n\
-             command = [\"/bin/sh\", \"shared.sh\"]\n\
-             reads = [\"shared.sh\", \"common.txt\"]\n\n"
-        ));
+    let lanes = (0..6).map(|i| {
+        let lane = format!(
+            "paths: [own_{i}.txt]\ncustom:\n  t: {{ type: test, run: [/bin/sh, shared.sh], \
+             reads: [shared.sh, common.txt] }}\n"
+        );
         fs::write(root.join(format!("own_{i}.txt")), format!("own {i}\n")).unwrap();
-    }
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+        (format!("boundaries/lane{i}.yaml"), lane)
+    });
+    let lanes: Vec<_> = lanes.collect();
+    let lanes: Vec<(&str, &str)> = lanes
+        .iter()
+        .map(|(name, lane)| (&**name, &**lane))
+        .collect();
+    test_project::write(root, &lanes);
     fs::write(root.join("shared.sh"), "exit 0\n").unwrap();
     fs::write(root.join("common.txt"), "common\n").unwrap();
     fs::write(root.join("Cargo.lock"), "# lock\n").unwrap();
@@ -79,7 +82,7 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
 
     let loaded = load(&LoadOptions::files_only(Find::Upward(root.to_owned()))).unwrap();
     let tools = [shell()];
-    let target_names: Vec<String> = (0..6).map(|i| format!("t{i}")).collect();
+    let target_names: Vec<String> = (0..6).map(|i| format!("lane{i}.t")).collect();
     fn make_req<'a>(
         loaded: &'a fastgate_workspace::config::Loaded,
         tools: &'a [String],
@@ -106,7 +109,7 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
             inputs(&request, &look(&request).unwrap()).into_stamps()
         })
         .collect();
-    let first = look(&make_req(&loaded, &tools, "t0")).unwrap();
+    let first = look(&make_req(&loaded, &tools, "lane0.t")).unwrap();
     let unique_inputs: BTreeSet<_> = expected
         .iter()
         .flatten()
@@ -156,7 +159,7 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
 
 #[test]
 fn a_timed_out_target_does_not_fail_another_sharing_the_listing() {
-    let fixture = Fixture::new("", "default", Some("test.sh"));
+    let fixture = Fixture::new("", "always", Some("test.sh"));
     let root = fastgate_base::path::canonical(&fixture.project.root).unwrap();
     // Files that the index does not hold, as an absent optional config.
     let inputs: Vec<(PathBuf, InputKind)> = ["one", "two", "three"]

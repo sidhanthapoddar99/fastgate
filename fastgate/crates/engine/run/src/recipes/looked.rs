@@ -169,7 +169,7 @@ impl Blocks<'_> {
                 grant: self.grant.clone(),
                 ..Record::default()
             };
-            self.keep(name, record, moment);
+            let _ = self.keep(name, record, moment);
         }
         self.remember(name, Some((evidence, moment)));
         Ok(())

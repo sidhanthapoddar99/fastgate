@@ -10,6 +10,7 @@ pub const SINCE: &str = "0.9.0";
 
 pub(crate) mod facts;
 pub(crate) mod files;
+mod folders;
 mod hints;
 pub mod home;
 pub mod keys;

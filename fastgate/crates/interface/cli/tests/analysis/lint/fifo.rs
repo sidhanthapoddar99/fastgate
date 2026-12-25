@@ -11,7 +11,7 @@ fn an_unopened_fifo_and_its_alias_keep_fresh_lint_verdicts() {
     symlink("unrelated-control", root.join("control-alias")).unwrap();
     for (input, exit, status) in [("clean\n", 0, "passed"), ("bad\n# changed\n", 1, "failed")] {
         fs::write(root.join("app/b.py"), input).unwrap();
-        let (doc, output) = sample.json(&["lint", "python"]);
+        let (doc, output) = sample.json(&["lint", "python.lint"]);
         assert_eq!(code(&output), exit, "{doc}");
         assert_eq!(doc["units"][0]["status"], status, "{doc}");
     }

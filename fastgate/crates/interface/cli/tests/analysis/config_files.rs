@@ -9,28 +9,20 @@ const FRONT: &str = "paths: [web/**]\nuses: [base]\ncustom:\n  \
                      ui: { type: test, run: ['true'], reads: [], recipes: [site] }\n";
 const SIDE: &str = "paths: [side/**]\ncustom:\n  ui: { type: test, run: ['true'], reads: [] }\n";
 const FILES: [(&str, &str); 5] = [
+    ("fastgate.yaml", "gate: { without: [lint, typecheck] }\n"),
+    ("boundaries/front.yaml", FRONT),
+    ("boundaries/side.yaml", SIDE),
+    ("boundaries/base.yaml", "paths: [base/**]\n"),
     (
-        ".fastgate/fastgate.yaml",
-        "gate: { without: [lint, typecheck] }\n",
-    ),
-    (".fastgate/boundaries/front.yaml", FRONT),
-    (".fastgate/boundaries/side.yaml", SIDE),
-    (".fastgate/boundaries/base.yaml", "paths: [base/**]\n"),
-    (
-        ".fastgate/recipes/site.yaml",
+        "recipes/site.yaml",
         "run: [sh, -c, 'mkdir -p out; echo > out/made']\nreads: [web/input]\nwrites: [out/**]\n",
     ),
 ];
 
 /// Two boundaries with a check each. The first also uses the files of a third, and a recipe.
 fn project() -> Sample {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&FILES);
     let root = sample.dir.path();
-    fs::remove_file(root.join("fastgate.toml")).expect("the old config");
-    fs::remove_dir_all(root.join(".fastgate")).expect("the old folder");
-    for (file, text) in FILES {
-        write(root, file, text);
-    }
     write(root, ".fastgate/.gitignore", "local/\n");
     write(root, ".gitignore", "out/\n");
     for code in ["web/input", "side/input", "base/input"] {
@@ -60,10 +52,11 @@ fn an_edit_of_a_config_file_selects_the_checks_that_use_it_and_no_other() {
     );
     assert!(planned(&sample, &[]).is_empty());
     for (at, expected) in [(0, both), (1, front), (2, side), (3, front), (4, front)] {
-        let (file, text) = FILES[at];
-        write(root, file, &format!("{text}# edited\n"));
+        let (name, text) = FILES[at];
+        let file = format!(".fastgate/{name}");
+        write(root, &file, &format!("{text}# edited\n"));
         assert_eq!(planned(&sample, &[]), expected, "{file}");
-        write(root, file, text);
+        write(root, &file, text);
     }
     write(
         root,
@@ -72,12 +65,13 @@ fn an_edit_of_a_config_file_selects_the_checks_that_use_it_and_no_other() {
     );
     assert_eq!(planned(&sample, &[]), ["new.ui"], "a new boundary");
     fs::remove_file(root.join(".fastgate/boundaries/new.yaml")).expect("the new file");
-    fs::remove_file(root.join(FILES[2].0)).expect("a boundary");
+    let side = ".fastgate/boundaries/side.yaml";
+    fs::remove_file(root.join(side)).expect("a boundary");
     assert!(
         planned(&sample, &[]).is_empty(),
         "its check is gone with it"
     );
-    write(root, FILES[2].0, SIDE);
+    write(root, side, SIDE);
     let given = planned(&sample, &["--set", "checks.fail-fast=false"]);
     assert_eq!(given, both, "a value of this run alone");
     write(

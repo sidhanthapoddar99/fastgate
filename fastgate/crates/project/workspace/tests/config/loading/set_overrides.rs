@@ -1,67 +1,55 @@
-//! Tests for `--set <key>=<value>` overrides in the flags layer (`FG2038`).
+//! Tests for `--set <key>=<value>`: it takes the words of the project's files, wins over them, and
+//! refuses what it cannot place (`FG2038`).
 
-use crate::config::common::*;
-use fastgate_workspace::config::project::OneTarget;
-use fastgate_workspace::config::view::explain_target::explain_target;
-use fastgate_workspace::config::{DebugInfo, FlagValue, OptLevel, RunKind, load};
+use crate::config::form::{MAIN, Project, texts};
+use fastgate_workspace::config::show::set_values;
+use fastgate_workspace::config::{
+    DebugInfo, FlagValue, LoadOptions, Loaded, OptLevel, RunKind, load,
+};
 use std::time::Duration;
 
-const CFG: &str = "\
-[rust.test.profile]
-opt-level = 1
-debug = 2
+const RUST: (&str, &str) = (
+    ".fastgate/languages/rust.yaml",
+    "profile: { opt-level: 1, debug: 2 }\n",
+);
+const API: (&str, &str) = (
+    ".fastgate/boundaries/api.yaml",
+    "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+     test:\n  unit: { case-limit: 20s }\n\
+     custom:\n  cmd: { type: test, run: [make], report: junit }\n",
+);
 
-[boundary.lane]
-paths=['**']
-[target.api]
-boundary = 'lane'
-runner = \"rust\"
-packages = [\"api\"]
-budget = \"20s\"
-
-[target.cmd]
-boundary = 'lane'
-runner = \"command\"
-command = [\"true\"]
-junit = true
-";
-
-fn load_with_flags(
-    project_toml: &str,
-    global_toml: &str,
-    flags: Vec<FlagValue>,
-) -> Result<fastgate_workspace::config::Loaded, Vec<fastgate_diag::Diagnostic>> {
-    let global_files = [("fastgate.toml", global_toml)];
-    let s = Setup::new(
-        &[("fastgate.toml", project_toml)],
-        if global_toml.is_empty() {
-            &[]
-        } else {
-            &global_files
-        },
-    );
-    let mut opts = s.options(&[], &[]);
-    opts.flags = flags;
-    load(&opts)
+fn project() -> Project {
+    Project::new(&[
+        RUST,
+        API,
+        (
+            "Cargo.toml",
+            "[package]\nname = \"api\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", "#[test]\nfn works() {}\n"),
+    ])
 }
 
-fn with_overrides() -> fastgate_workspace::config::Loaded {
-    let flags = [
-        "test.budget=12s",
-        "test.budget=7s",
-        "test.fail-fast=false",
-        "rust.test.parallel=false",
-        "rust.test.build-once=false",
-        "rust.test.one-target=group",
-        "rust.test.profile.debug=project",
-        "rust.test.profile.opt-level=0",
-        "rust.test.profile.incremental=true",
-        "cache.env-mode=strict",
-        "target.api.budget=9s",
-        "target.cmd.parallel=true",
-        "target.cmd.timeout=5m",
-    ];
-    load_with_flags(CFG, "", flags.map(FlagValue::set).to_vec()).expect("valid --set flags load")
+fn set(values: &[&str]) -> Loaded {
+    let loaded = project().set(values);
+    loaded.unwrap_or_else(|faults| panic!("{}", texts(&faults).join("\n")))
+}
+
+fn with_overrides() -> Loaded {
+    set(&[
+        "checks.case-limit=12s",
+        "checks.case-limit=7s",
+        "checks.fail-fast=false",
+        "checks.variables.mode=strict",
+        "languages.rust.profile.debug=project",
+        "languages.rust.profile.opt-level=0",
+        "languages.rust.profile.incremental=true",
+        "api.unit.case-limit=9s",
+        "api.unit.parallel=false",
+        "api.cmd.parallel=true",
+        "api.cmd.limit=5m",
+    ])
 }
 
 #[test]
@@ -69,11 +57,9 @@ fn set_overrides_typed_keys_bare_words_and_later_wins() {
     let loaded = with_overrides();
     assert_eq!(loaded.config.budget, Duration::from_secs(7));
     assert!(!loaded.config.fail_fast);
-    assert!(!loaded.config.rust.build_once);
-    assert_eq!(loaded.config.rust.one_target, OneTarget::Group);
     assert!(loaded.config.strict_env);
 
-    let cmd = &loaded.config.runs["cmd"];
+    let cmd = &loaded.config.runs["api.cmd"];
     assert_eq!(cmd.budget, Some(Duration::from_secs(7)));
     assert_eq!(cmd.timeout, Duration::from_secs(300));
     assert_eq!(cmd.settings.run.parallel, Some(true));
@@ -81,130 +67,104 @@ fn set_overrides_typed_keys_bare_words_and_later_wins() {
 }
 
 #[test]
-fn set_reaches_a_rust_targets_profile_and_explain_names_the_flag() {
+fn set_reaches_the_profile_of_the_rust_tests_and_names_the_flag() {
     let loaded = with_overrides();
-    let api = &loaded.config.runs["api"];
-    assert_eq!(api.budget, Some(Duration::from_secs(9)));
-    assert_eq!(api.settings.run.budget_ms, Some(9_000));
-    assert_eq!(api.settings.run.parallel, Some(false));
-    let profile = &api.settings.build.profile;
+    let unit = &loaded.config.runs["api.unit"];
+    assert_eq!(unit.budget, Some(Duration::from_secs(9)));
+    assert_eq!(unit.settings.run.budget_ms, Some(9_000));
+    assert_eq!(unit.settings.run.parallel, Some(false));
+    let profile = &unit.settings.build.profile;
     assert_eq!(profile.debug, None);
     assert_eq!(profile.opt_level, Some(OptLevel::Level(0)));
     assert_eq!(profile.incremental, Some(true));
-    let RunKind::Rust(rust) = &api.kind else {
-        panic!("expected rust run");
+    let RunKind::Rust(rust) = &unit.kind else {
+        panic!("expected the Rust tests");
     };
-    assert_eq!(rust.build.settings, api.settings.build);
+    assert_eq!(rust.build.settings, unit.settings.build);
 
-    let exp = explain_target(&loaded, "api", "rust.test.profile.debug").expect("explains");
-    assert_eq!(exp.value, Some(serde_json::json!("project")));
-    assert_eq!(
-        exp.winner.as_ref().and_then(|w| w.source.as_deref()),
-        Some("flag --set rust.test.profile.debug=project")
-    );
-    assert_eq!(exp.losers.len(), 1);
+    let rows = set_values(&loaded);
+    let key = "languages.rust.profile.debug";
+    let row = rows.iter().find(|row| row.key == key).expect("a row");
+    assert_eq!(row.value, "project");
+    let flag = format!("flag --set {key}=project");
+    assert_eq!(row.source.to_string(), flag);
+    assert_eq!(row.overrides.len(), 1);
 }
 
 #[test]
-fn budget_flag_and_set_share_flags_layer_order() {
-    let first = load_with_flags(
-        CFG,
-        "",
-        vec![
-            FlagValue::option("test.budget", "5s"),
-            FlagValue::set("test.budget=11s"),
+fn a_set_wins_over_the_flag_before_it_and_a_number_is_as_good_as_its_word() {
+    let project = project();
+    let loaded = load(&LoadOptions {
+        flags: vec![
+            FlagValue::option("checks.case-limit", "5s"),
+            FlagValue::set("checks.case-limit=11s"),
         ],
-    )
-    .expect("loads");
-    assert_eq!(first.config.budget, Duration::from_secs(11));
+        ..project.options()
+    });
+    let budget = loaded.expect("loads").config.budget;
+    assert_eq!(budget, Duration::from_secs(11));
 
-    let second = load_with_flags(
-        CFG,
-        "",
-        vec![
-            FlagValue::set("test.budget=11s"),
-            FlagValue::option("test.budget", "5s"),
-        ],
-    )
-    .expect("loads");
-    assert_eq!(second.config.budget, Duration::from_secs(5));
-
-    // Explicit debug spelling via TOML literal vs bare word.
-    let debug_lit =
-        load_with_flags(CFG, "", vec![FlagValue::set("rust.test.profile.debug=0")]).expect("loads");
-    let debug_word = load_with_flags(
-        CFG,
-        "",
-        vec![FlagValue::set("rust.test.profile.debug=none")],
-    )
-    .expect("loads");
+    let number = set(&["languages.rust.profile.debug=0"]);
+    let word = set(&["languages.rust.profile.debug=none"]);
+    let settings = |loaded: &Loaded| loaded.config.runs["api.unit"].settings.clone();
     assert_eq!(
-        debug_lit.config.runs["api"].settings.build.profile.debug,
+        settings(&number).build.profile.debug,
         Some(DebugInfo::Level(0))
     );
-    assert_eq!(
-        debug_lit.config.runs["api"].settings,
-        debug_word.config.runs["api"].settings
-    );
+    assert_eq!(settings(&number), settings(&word));
 }
 
 #[test]
-fn set_refuses_disallowed_legacy_machine_nonexistent_target_and_malformed_values() {
-    for (arg, want_fragment) in [
-        ("ram.budget=0", "[ram] belongs to the machine"),
-        (
-            "reserve.disk-floor=1GiB",
-            "[reserve] belongs to the machine",
-        ),
-        ("defaults.budget=5s", "test.budget"),
-        ("rust.build-once=false", "rust.test.build-once"),
-        ("rust.test-profile.debug=0", "rust.test.profile.debug"),
-        ("general.id=other", "cannot be set with `--set`"),
-        ("project.id=other", "cannot be set with `--set`"),
-        (
-            "retention.clean-old-builds=false",
-            "cannot be set with `--set`",
-        ),
-        ("target.api.runner=go", "budget`, `parallel` or `timeout`"),
-        ("target.missing.budget=5s", "no target is called `missing`"),
+fn set_refuses_what_is_no_key_of_the_project_and_what_belongs_to_the_computer() {
+    let no_key = "is no key of `fastgate.yaml` and no boundary";
+    for (arg, says) in [
+        ("ram.budget=0", no_key),
+        ("retention.cache-days=1", no_key),
+        ("target.api.budget=5s", no_key),
+        ("missing.unit.case-limit=5s", no_key),
+        ("reserve.disk-floor=1GiB", "belongs to the computer"),
         ("no_equals_here", "expected `<key>=<value>`"),
         ("=value", "key before `=` is empty"),
-        ("test.budget=", "missing value after `=`"),
-        ("test.budget=\"unterminated", "could not parse"),
     ] {
-        let err = load_with_flags(CFG, "", vec![FlagValue::set(arg)]).expect_err(arg);
-        assert_eq!(err[0].code.id, "FG2038", "{arg}: {err:#?}");
-        assert!(
-            err[0].cause.contains(want_fragment),
-            "{arg}: expected `{want_fragment}` in `{}`",
-            err[0].cause
+        let err = project().set(&[arg]).map(|_| ()).expect_err(arg);
+        assert_eq!(
+            (err.len(), err[0].code.id),
+            (1, "FG2038"),
+            "{arg}: {err:#?}"
         );
+        assert!(err[0].cause.contains(says), "{arg}: {}", err[0].cause);
     }
+}
 
-    // Schema-typed rejections (wrong type / invalid value) even when overridden later.
-    let bad_earlier = load_with_flags(
-        CFG,
-        "",
-        vec![
-            FlagValue::set("rust.test.parallel=2"),
-            FlagValue::set("rust.test.parallel=true"),
-        ],
-    )
-    .expect_err("earlier invalid --set must not be hidden by later valid --set");
-    assert!(!bad_earlier.is_empty());
+#[test]
+fn a_value_that_a_file_could_not_hold_is_refused_and_a_later_set_does_not_hide_it() {
+    let last = "api.unit.parallel=true";
+    for arg in [
+        "checks.case-limit=",
+        "checks.case-limit=\"5s",
+        "api.unit.parallel=2",
+        "api.unit.warp=2",
+        "api.unit.language=go",
+    ] {
+        for values in [&[arg][..], &[arg, last]] {
+            assert!(project().set(values).is_err(), "{values:?}");
+        }
+    }
+    let (early, late) = ("checks.case-limit=soon", "checks.case-limit=5s");
+    assert!(project().set(&[early, late]).is_err());
 }
 
 #[test]
 fn run_reserve_stays_out_of_project_files_even_with_a_flag() {
-    let text = format!("{CFG}\n[reserve]\ncpu='1'\n");
-    let error = load_with_flags(&text, "", vec![]).unwrap_err();
-    assert_eq!(error[0].code.id, "FG2038");
-    assert!(load_with_flags(&text, "", vec![FlagValue::set("reserve.cpu=0")]).is_err());
+    let project = Project::new(&[API, (MAIN, "reserve: { cpu: 1 }\n")]);
+    assert!(project.load().is_err());
+    assert!(project.set(&["reserve.cpu=0"]).is_err());
 }
 
 #[test]
 fn run_reserve_validates_each_value_and_allows_only_three_keys() {
-    let home = "[reserve]\ncpu='20%'\nmemory='3GiB'\n";
+    let home = [("fastgate.yaml", "reserve: { cpu: 20%, memory: 3GiB }\n")];
+    let project = project().home(&home);
     for invalid in [
         "reserve.cpu=101%",
         "reserve.cpu=-1",
@@ -213,26 +173,19 @@ fn run_reserve_validates_each_value_and_allows_only_three_keys() {
         "reserve.disk-floor=1GiB",
         "reserve.starve-after=1s",
     ] {
-        assert!(
-            load_with_flags(
-                CFG,
-                home,
-                vec![FlagValue::set(invalid), FlagValue::set("reserve.cpu=0")]
-            )
-            .is_err(),
-            "{invalid}"
-        );
+        assert!(project.set(&[invalid]).is_err(), "{invalid}");
     }
-    let flags = [
+    let loaded = project.set(&[
         "reserve.cpu=10%",
         "reserve.cpu=0",
         "reserve.memory-floor=512MiB",
-        "test.budget=1s",
-    ];
-    let loaded = load_with_flags(CFG, home, flags.map(FlagValue::set).to_vec()).unwrap();
+        "checks.case-limit=1s",
+    ]);
+    let loaded = loaded.expect("loads");
     assert_eq!(loaded.config.budget, Duration::from_secs(1));
-    let rows = fastgate_workspace::config::view::show::set_values(&loaded);
-    let cpu = rows.iter().find(|r| r.key == "reserve.cpu").unwrap();
+    let rows = set_values(&loaded);
+    let cpu = rows.iter().find(|row| row.key == "reserve.cpu");
+    let cpu = cpu.expect("the reserve");
     assert_eq!(cpu.value, "0");
     assert_eq!(cpu.overrides[0].value, "20%");
 }

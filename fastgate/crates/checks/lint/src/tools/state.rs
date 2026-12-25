@@ -19,7 +19,9 @@ pub(crate) enum State {
     Mypy(mypy_cache::Held),
     Bun(bun_state::State),
     /// tsc's, which goes away with the run.
-    Tsc { _folder: bun_state::Throwaway },
+    Tsc {
+        _folder: bun_state::Throwaway,
+    },
 }
 
 /// Puts the state words in `argv` and holds the state for this run. mypy's is taken only for a
@@ -117,12 +119,4 @@ pub(crate) fn settled(read: &BTreeSet<String>) -> bool {
         time.is_ok_and(|time| second(time) < now)
     };
     read.iter().all(settled)
-}
-
-/// Deletes the state `unit` keeps, as a failed check with none does, so its next check with state
-/// starts empty. It waits for a run that holds that state.
-pub fn forget(unit: &Unit, ctx: &Ctx<'_>) {
-    if unit.tool == Tool::BunCheck {
-        bun_state::forget(unit, ctx);
-    }
 }

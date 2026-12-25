@@ -326,7 +326,6 @@ mod tests {
             skipped: 1,
             note: VerdictNote {
                 state: VerdictState::Reused,
-                code: None,
                 why: "it matches".into(),
                 changed: Vec::new(),
                 changed_ignored: None,
@@ -336,7 +335,6 @@ mod tests {
                 compared_with: None,
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
-                programs: Vec::new(),
                 protected_unwatched: 0,
                 graph: None,
                 told: Told::default(),

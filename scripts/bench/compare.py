@@ -1,7 +1,7 @@
 """fastgate against each project's own command, one table per language, and the checks that make it fair.
 
 It works on the rows that summarise.py's judge() makes. A tool is fastgate, or a labelled variant of it such
-as fastgate-long; the own command is the first of the adapter's TOOLS. Only samples that passed count.
+as fastgate-nocache; the own command is the first of the adapter's TOOLS. Only samples that passed count.
 """
 
 from functools import partial
@@ -111,7 +111,7 @@ def language_tables(rows):
                 slower += more
     if languages:
         lines += ["Times are medians, with the fastest and slowest sample in brackets. fastgate had all the machine's "
-                  "threads (`[reserve] cpu = \"0\"`), `LC_ALL=C` and scratch space in RAM, as `_common.sh` sets. "
+                  "threads (`cpu: 0` below `reserve:`), `LC_ALL=C` and scratch space in RAM, as `_common.sh` sets. "
                   "A phase is summed over targets, so targets that ran side by side can exceed the wall time. "
                   "Cores kept busy is CPU-seconds over wall time, measured the same way for both sides.", ""]
     return lines, slower

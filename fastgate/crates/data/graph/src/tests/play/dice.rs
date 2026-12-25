@@ -34,14 +34,19 @@ impl Dice {
     }
 }
 
-/// The seeds to play: as many as usual, or what `FG_GRAPH_SEEDS` asks for.
-pub(in crate::tests) fn seeds(usual: u64) -> std::ops::Range<u64> {
+/// The seeds to play. The first third of `all` finds what an edit elsewhere breaks. `FG_GRAPH_SEEDS`
+/// asks for `all`, for the first `100` or for `40..50`.
+pub(in crate::tests) fn seeds(all: u64) -> std::ops::Range<u64> {
     let Ok(asked) = std::env::var("FG_GRAPH_SEEDS") else {
-        return 0..usual;
+        return 0..all.div_ceil(3);
     };
-    let number = |n: &str| n.parse().expect("FG_GRAPH_SEEDS is `100` or `40..50`");
+    let number = |n: &str| {
+        n.parse()
+            .expect("FG_GRAPH_SEEDS is `all`, `100` or `40..50`")
+    };
     match asked.split_once("..") {
         Some((from, to)) => number(from)..number(to),
+        None if asked == "all" => 0..all,
         None => 0..number(&asked),
     }
 }

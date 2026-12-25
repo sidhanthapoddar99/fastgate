@@ -230,11 +230,3 @@ pub fn is_test_file(path: &str) -> bool {
     let marked = [".test", ".spec"].iter().any(|mark| name.ends_with(mark));
     marked || path.split('/').any(|part| part == "__tests__")
 }
-
-/// Bun also discovers dash-separated names. Jest can discover a file named test or spec.
-pub(super) fn test_variant(path: &str) -> bool {
-    let name = file_name(path);
-    CODE.iter()
-        .filter_map(|end| name.strip_suffix(end))
-        .any(|stem| stem.ends_with("test") || stem.ends_with("spec") || path.contains("__tests__/"))
-}

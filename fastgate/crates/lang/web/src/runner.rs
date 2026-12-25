@@ -86,16 +86,7 @@ impl WebRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<Executed> {
         let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
-        let files;
-        let paths = match &self.suite.tool {
-            SuiteTool::Bun {
-                files: Some(spec), ..
-            } => {
-                files = bun::files::selected(ctx, cwd, spec).map_err(|why| stopped(ctx, &why))?;
-                files.as_ref()
-            }
-            _ => &self.suite.paths[..],
-        };
+        let paths = &self.suite.paths[..];
         let Some(chosen) = Chosen::of(ctx.root, cwd, paths, filter) else {
             let missed = filter.map(|filter| filter.missed(ctx.target));
             let missed = missed.expect("only a filter chooses nothing");
@@ -143,11 +134,7 @@ impl Start<'_> {
                 .collect(),
         };
         let pattern = (self.chosen.pattern.iter()).map(|one| format!("--testNamePattern={one}"));
-        let (launcher, program) = match self.suite.driver() {
-            Some(driver) => (driver, &[][..]),
-            None => (self.suite.launcher.as_slice(), program),
-        };
-        let launcher = launcher.iter().chain(program).cloned();
+        let launcher = self.suite.launcher.iter().chain(program).cloned();
         launcher
             .chain(files)
             .chain(ours)

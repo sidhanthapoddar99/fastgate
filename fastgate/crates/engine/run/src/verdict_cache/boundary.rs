@@ -11,10 +11,10 @@ mod notice;
 mod observed;
 mod watch;
 
+pub(super) use audit::Steps;
 pub use audit::{Audit, Unclaimed};
 pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
-pub(super) use notice::gap_text;
 pub(super) use watch::Watch;
 
 use super::{Pending, Run, always_runs, reach::starts};
@@ -110,26 +110,8 @@ impl Contracts {
     }
 
     fn check(&self, loaded: &Loaded, repo: &Repo, target: &str) -> Result<(), Unkeyable> {
-        if let Some(files) = loaded.declaring(target) {
-            let mut files = files.into_iter();
-            return files.try_for_each(|file| self.is_committed((loaded, repo), file));
-        }
-        for layer in &loaded.layers {
-            let scopes = ["boundaries", "boundary", "include", "ignore"]
-                .iter()
-                .any(|key| layer.tree.at(&[key]).is_some());
-            let assigns = ["boundary", "reads", "rewrites"]
-                .iter()
-                .any(|key| layer.tree.at(&["target", target, key]).is_some());
-            let excludes = ["data-names"]
-                .iter()
-                .any(|key| layer.tree.at(&["cache", key]).is_some());
-            if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
-                continue;
-            }
-            self.is_committed((loaded, repo), layer.file.as_deref())?;
-        }
-        Ok(())
+        let mut files = loaded.declaring(target).into_iter();
+        files.try_for_each(|file| self.is_committed((loaded, repo), file))
     }
 
     /// Whether a file that says what a key counts is the one at `HEAD`. `None` is no file at all.
@@ -211,14 +193,11 @@ pub fn ctest_warning<'t>(
         let RunKind::Command { argv, .. } = &run.kind else {
             return false;
         };
-        let recipes = loaded
-            .config
-            .recipes
-            .needed([name.as_str()])
+        let prereqs = loaded.config.prerequisites(name);
+        let mut calls = prereqs
             .into_iter()
-            .flat_map(|r| loaded.project.recipe.get(r))
-            .flat_map(|s| s.value.run.iter().map(|c| &c.value));
-        let mut calls = recipes.chain([argv]);
+            .flat_map(|(_, prereq)| prereq.run_commands())
+            .chain([argv.as_slice()]);
         let keeps = loaded.config.reuse != Reuse::Nothing && !always_runs(loaded, name);
         keeps && calls.any(|words| starts(words, "ctest"))
     };
@@ -354,7 +333,7 @@ impl Run<'_> {
 
     /// The first of `paths`, which the watch on `target` saw, that neither its key nor what its
     /// build read holds.
-    pub(super) fn beside<'o>(
+    fn beside<'o>(
         &self,
         target: &TargetReport,
         pending: &Pending,
@@ -403,23 +382,30 @@ impl Run<'_> {
             Err(why) => return Some(Withheld::new(format!("{why}, so no pass is stored"))),
         };
         let root = pending.before.files.root();
-        let view = observed::View {
-            redactor: self.redactor(),
-            root,
-            claims: &|path| {
-                let listed = |own| pending.before.files.lists(own);
-                claims.holds(path)
-                    || self.excluded_read(path)
-                    || fastgate_base::ignored::build_state(path)
-                    || path.strip_prefix(root).is_ok_and(listed)
-            },
+        let mut done = {
+            let made = self.counts_made(&target.name);
+            let view = observed::View {
+                redactor: self.redactor(),
+                root,
+                claims: &|path| {
+                    let listed = |own| pending.before.files.lists(own);
+                    claims.holds(path)
+                        || made(path)
+                        || self.excluded_read(path)
+                        || fastgate_base::ignored::build_state(path)
+                        || path.strip_prefix(root).is_ok_and(listed)
+                },
+            };
+            observed::conclude(observed, &view, observed::BOUND)
         };
-        let mut done = observed::conclude(observed, &view, observed::BOUND);
         if let Some(stamped) = &mut done.stamped {
             let (count, first) = self.unnamed(&target.name, (root, &done.learned));
             stamped.count = count;
             if let Some(first) = first {
                 stamped.first = first;
+            }
+            if let Some((first, recipe)) = self.forgets(&target.name, (root, &done.learned)) {
+                (stamped.first, stamped.recipe) = (first, Some(recipe));
             }
             if stamped.count + stamped.private.len() + stamped.left_out > 0 {
                 self.warn_stamped(&target.name, stamped);

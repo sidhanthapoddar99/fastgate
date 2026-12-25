@@ -170,10 +170,11 @@ fn backtrack_after_a_required_first_consumer() {
 }
 
 mod bound;
+mod files;
 mod room;
 mod start;
 mod threads;
-// A server kept between runs needs `release`, which only Linux takes.
+// Only Linux keeps a service between runs.
 #[cfg(all(test, target_os = "linux"))]
 mod warm;
 

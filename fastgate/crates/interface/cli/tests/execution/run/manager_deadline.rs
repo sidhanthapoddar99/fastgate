@@ -1,3 +1,4 @@
+use super::checks;
 use crate::common::interrupt::{RefusedStop, active_store, interrupt_at_barrier, scope_reads};
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
 use fastgate_base::test_wait::until;
@@ -22,7 +23,7 @@ fn a_target_slice_gets_the_time_of_systemd_and_not_of_the_target() {
     let late = late.before(|_| std::thread::sleep(Duration::from_secs(4)));
     let bus = FakeSystemd::start(vec![late]).expect("fake systemd bus");
     let began = Instant::now();
-    let out = s.run_env(&["run", "t", "--json"], &bus.env());
+    let out = s.run_env(&["run", "api.unit", "--json"], &bus.env());
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert!(
         began.elapsed() > Duration::from_secs(4),
@@ -53,7 +54,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     let real_path = std::env::var("PATH").expect("PATH");
     let path = format!("{}:{real_path}", dir.display());
     let env = [("PATH", path.as_str()), ("FG_REAL_PATH", &real_path)];
-    let out = s.run_env(&["run", "t", "--json"], &env);
+    let out = s.run_env(&["run", "api.unit", "--json"], &env);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let asked = std::fs::read_to_string(s.dir.path().join("asked")).expect("the lease's slice");
     for call in asked.lines() {
@@ -65,13 +66,11 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     }
 }
 
-/// A project with the target `t`, which may take `timeout`.
-fn sleeps_a_moment(timeout: &str) -> Sample {
+/// A project with the check `api.unit`, which may take `limit`.
+fn sleeps_a_moment(limit: &str) -> Sample {
     let s = Sample::new();
-    let config = format!(
-        "[target.t]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.3\"]\ntimeout = \"{timeout}\"\n"
-    );
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
+    let unit = format!("type: test, run: [sleep, '0.3'], reads: [], limit: {limit}");
+    checks(&s, &format!("  unit: {{ {unit} }}\n"));
     s
 }
 
@@ -81,15 +80,14 @@ fn a_junit_target_waits_for_the_launcher_invocation_and_pins_its_command_locally
         return;
     }
     let s = Sample::new();
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        r#"[target.t]
-runner = "command"
-command = ["sh", "-c", "test -f scope-verified && echo '<testsuite><testcase name=\"verified\" time=\"0.01\"/></testsuite>' > \"$FASTGATE_JUNIT\""]
-junit = true
-timeout = "30s"
-"#,
-    ).expect("config");
+    s.write(
+        "verified.sh",
+        "test -f scope-verified && echo '<testsuite><testcase name=\"verified\" time=\"0.01\"/></testsuite>' > \"$FASTGATE_JUNIT\"\n",
+    );
+    checks(
+        &s,
+        "  unit: { type: test, run: [sh, verified.sh], reads: [], report: junit, limit: 30s }\n",
+    );
     let first = s.dir.path().join("first-scope-probe");
     let verified = s.dir.path().join("scope-verified");
     let command = s.dir.path().join("command-probe");
@@ -111,7 +109,7 @@ timeout = "30s"
         }
     })])
     .expect("fake systemd bus");
-    let out = s.run_env(&["run", "t", "--json"], &bus.env());
+    let out = s.run_env(&["run", "api.unit", "--json"], &bus.env());
     assert!(
         first.exists(),
         "the fixture suppressed the first invocation"
@@ -127,14 +125,13 @@ fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
         return;
     }
     let s = Sample::new();
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\ntimeout = \"8s\"\n",
-    )
-    .expect("config");
+    checks(
+        &s,
+        "  unit: { type: test, run: [touch, ran], reads: [], limit: 8s }\n",
+    );
     let bus = FakeSystemd::start(vec![scope_reads().answer(Answer::Hang)]).expect("fake bus");
     let began = Instant::now();
-    let out = s.run_env(&["run", "t", "--json"], &bus.env());
+    let out = s.run_env(&["run", "api.unit", "--json"], &bus.env());
     let wall = began.elapsed();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(
@@ -252,13 +249,14 @@ fn a_user_interrupt_reports_unproved_retirement_with_exit_130() {
     }
     let fx = RefusedStop::new(Sample::new());
     let s = &fx.sample;
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ready; exec sleep 600\"]\ntimeout = \"600s\"\n",
-    ).expect("config");
+    let sleeps = "run: [sh, -c, touch ready; exec sleep 600]";
+    let unit = format!("type: test, {sleeps}, reads: [], limit: 600s");
+    checks(s, &format!("  unit: {{ {unit} }}\n"));
     let mut asked = None;
     let out = interrupt_at_barrier(
-        s.command().args(["run", "t", "--json"]).envs(fx.env()),
+        s.command()
+            .args(["run", "api.unit", "--json"])
+            .envs(fx.env()),
         &s.dir.path().join("ready"),
         || asked = Some(Instant::now()),
     );

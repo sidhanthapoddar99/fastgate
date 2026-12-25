@@ -8,21 +8,18 @@ use super::before_wrap::Before;
 use super::behind::Behind;
 use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, followed, reach};
-use super::settings::Place;
+use super::settings::{LeftOut, Place, Seen};
 use super::words::Named;
 use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
+use fastgate_base::parallel::along;
 use fastgate_cache::{
     Unkeyable,
     declared::{self, Around, Derived, Elsewhere, Listing, RunInputs, Sees},
     files::Files,
     outputs::Outputs,
 };
-use fastgate_diag::Location;
-use fastgate_reuse::table::{Language, Table};
-use fastgate_reuse::whole::{Reads, looked};
-use fastgate_workspace::config::{Loaded, Run as TargetRun, RunKind, keys::target::CacheInputs};
-use fastgate_workspace::select::Pattern;
+use fastgate_workspace::config::{Loaded, Run as TargetRun, RunKind};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
@@ -58,7 +55,6 @@ pub(super) struct Snapshot {
     pub(super) data_note: String,
     /// Why no stored pass may answer for these inputs yet, though a run may store one.
     pub(super) draft: Option<String>,
-    pub(super) test_files: Option<Vec<String>>,
     /// The build folders in the checkout that the target's tools will make.
     pub(super) unbuilt: Vec<super::build_folders::Unbuilt>,
     /// Whether fastgate's own program starts under the target's `wrap`, on the files of this run and
@@ -95,7 +91,6 @@ impl Snapshot {
             wrapped: None,
             data_note: String::new(),
             draft: None,
-            test_files: None,
             unbuilt: Vec::new(),
             leads_back: false,
             tests_from: None,
@@ -119,12 +114,6 @@ impl Snapshot {
 
     pub(super) fn facts(&self) -> &[(String, String)] {
         &self.facts
-    }
-
-    /// The facts that no edit of a source file moves, such as the variables that a `wrap` sets.
-    pub(super) fn beside_files(&self) -> Facts {
-        let beside = self.facts.iter().filter(|(name, _)| name != GIT);
-        beside.cloned().collect()
     }
 
     #[cfg(test)]
@@ -282,12 +271,9 @@ pub(super) struct Reader<'a> {
     /// What the look saw of the files that recipes make.
     recipes: &'a super::recipes::Contents,
     sources: &'a super::reach::Sources,
-    configs: &'a [PathBuf],
     checked: &'a BTreeMap<String, Check>,
     contracts: &'a super::boundary::Contracts,
     repo: &'a fastgate_workspace::git::Repo,
-    /// The project's reads table, when it has one that could be read.
-    reads: Option<&'a Table>,
 }
 
 impl<'a> Run<'a> {
@@ -301,11 +287,9 @@ impl<'a> Run<'a> {
             resources: &self.resources,
             recipes: &self.recipes.contents,
             sources: &self.sources,
-            configs: &self.configs,
             checked: &self.checked,
             contracts: &self.contracts,
             repo: &self.place.repo,
-            reads: self.reads.as_ref().ok().and_then(Option::as_ref),
         }
     }
 }
@@ -324,7 +308,9 @@ impl Reader<'_> {
         let loaded = self.loaded;
         let run = &loaded.config.runs[target];
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-        is_there(cwd, &loaded.root)?;
+        let prepared = loaded.config.has_prerequisites_with_above(target, &[]);
+        let asked = asked_from(cwd, &loaded.root, prepared)?;
+        let from = (cwd, asked);
         let check = self.checked.get(target);
         let draft = (self.contracts).draft(loaded, self.repo, (target, check.is_some()));
         let definition = loaded.project.target.get(target);
@@ -386,6 +372,10 @@ impl Reader<'_> {
                 unasked: &*ask.unasked,
             });
         }
+        let (inputs, settings) = match check {
+            Some(check) => (check.inputs.clone(), Default::default()),
+            None => self.with_settings(target, from, &own, listing)?,
+        };
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
             folders,
@@ -398,12 +388,7 @@ impl Reader<'_> {
             warning,
             whole_reach,
             tests_from,
-        } = match check {
-            Some(check) => check.inputs.clone(),
-            None => self
-                .derived(target, cwd, &own, listing)?
-                .unwrap_or_default(),
-        };
+        } = inputs;
         let mut facts: Facts = facts.into_iter().map(Into::into).collect();
         let leads_back = own.leads_back;
         facts.extend(own.fact.map(|digest| (inside::FACT.to_owned(), digest)));
@@ -413,6 +398,7 @@ impl Reader<'_> {
         let moment = Arc::clone(listing.files());
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
+        facts.extend(looks_fact(&loaded.root, definition)?);
         self.resources.append(
             &run.resources,
             (loaded, listing.files()),
@@ -429,7 +415,8 @@ impl Reader<'_> {
                  `container-images` can name what its containers start from"
             )));
         }
-        self.count_settings(target, listing.files(), (&mut files, &mut facts));
+        files.extend(settings.0);
+        facts.extend(settings.1.into_iter().map(Into::into));
         if let Some(branch) = behind.git() {
             let state = fastgate_base::hex::encode(listing.git_state(branch)?);
             facts.push(("git behind its services".to_owned(), state));
@@ -450,6 +437,9 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
+        if let Some(why) = super::behind::forgotten(loaded, target, &reach.words) {
+            return Err(Unkeyable::new(why));
+        }
         facts.extend(ignore_rules(loaded));
         let data_note = reach.data_note();
         facts.extend(
@@ -460,7 +450,6 @@ impl Reader<'_> {
         );
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty() || !behind.computed.is_empty();
-        beside.include_routes(loaded, target, computed);
         let roots = (listing.files().root(), &*loaded.root);
         beside.count_scripts(roots, &reach.unlisted)?;
         let checkout = computed || everything;
@@ -468,25 +457,6 @@ impl Reader<'_> {
         let wide = widened(listing, loaded, target, (all, whole_reach))?;
         let listing = wide.as_deref().unwrap_or(listing);
         facts.extend(super::always::facts(everything, listing)?);
-        let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
-        let table = self.reads.filter(|_| check.is_none() && auto);
-        // A table can add reads, never remove lane inputs.
-        let spoken = table.and_then(|table| table_reads(table, target, run));
-        if let Some(read) = spoken {
-            counted(read, loaded, (&mut beside, &mut facts))?;
-        }
-        let alone = || {
-            let ask = || listing.alone(&loaded.project, ([target], whole_reach), until());
-            (!checkout).then(ask).transpose()
-        };
-        if check.is_none()
-            && run.kind.suite().is_some()
-            && let Some(extra) =
-                super::suites::inputs(run, (listing, alone), environment, python.as_deref())
-        {
-            files.extend(extra);
-        }
-        let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
         let asks = places.own.asks(self.answers);
         let request = declared::Request {
             root: &loaded.root,
@@ -494,7 +464,7 @@ impl Reader<'_> {
             compiled: &loaded.compiled,
             targets: [target].into(),
             tools: &beside.required,
-            configs: self.configs,
+            configs: &[],
             search: &declared::search(environment),
             project: &loaded.project,
             around: Around {
@@ -569,7 +539,6 @@ impl Reader<'_> {
         snapshot.computed = reach.computed.iter().map(super::behind::hidden).collect();
         snapshot.computed.extend(hidden);
         snapshot.wrapped = by_mise.wrapped;
-        snapshot.test_files = test_files;
         snapshot.leads_back = leads_back;
         snapshot.tests_from = tests_from;
         snapshot.unbuilt = super::build_folders::absent(
@@ -603,21 +572,30 @@ impl Reader<'_> {
         Ok(facts)
     }
 
-    /// Counts the settings of a test tool that its boundary leaves out. A lint or a type check has
-    /// none here, because it says itself which settings it reads.
-    fn count_settings(
+    /// What the language says of the target, with the settings of its test tool that its boundary
+    /// leaves out: the files that count, and the facts. The language waits for the tool, and the
+    /// settings can be hundreds of files, so both go on at once. A lint or a type check does not come
+    /// here, because it says itself which settings it reads.
+    fn with_settings(
         &self,
         target: &str,
-        listed: &Files,
-        (files, facts): (&mut Vec<PathBuf>, &mut Vec<(String, String)>),
-    ) {
-        let project = (self.loaded, &*self.repo.prefix);
-        let check = self.checked.contains_key(target);
-        let place = Place::of(self.languages, project, target);
-        if let Some(place) = place.filter(|_| !check) {
-            files.extend(place.counted(listed, &Path::is_file));
-            facts.extend(place.unopened(listed).into_iter().map(Into::into));
-        }
+        from: (&Path, &Path),
+        own: &Own,
+        listing: &Listing<'_>,
+    ) -> Result<(PassInputs, LeftOut), Unkeyable> {
+        let place = Place::of(self.languages, (self.loaded, &self.repo.prefix), target);
+        let place = place.filter(Place::has_tool);
+        let settings = || {
+            let (files, texts) = (&**listing.files(), &self.sources.texts);
+            let left_out = |place: &Place<'_>| place.left_out(&Seen { files, texts });
+            place.as_ref().map(left_out).unwrap_or_default()
+        };
+        let derived = || self.derived(target, from, own, listing);
+        let (derived, settings) = match place.is_some() {
+            true => along(derived, settings),
+            false => (derived(), settings()),
+        };
+        Ok((derived?.unwrap_or_default(), settings))
     }
 
     /// The scripts behind the commands of `services` and of those that they depend on, and what a
@@ -745,7 +723,7 @@ impl Reader<'_> {
     fn derived(
         &self,
         target: &str,
-        cwd: &Path,
+        from: (&Path, &Path),
         own: &Own,
         listing: &Listing<'_>,
     ) -> Result<Option<PassInputs>, Unkeyable> {
@@ -770,7 +748,7 @@ impl Reader<'_> {
             let under = Under {
                 wrap: &run.wrap,
                 says: inside::Says::Itself,
-                cwd,
+                cwd: from.1,
                 launch: &own.outer,
                 steady: &steady,
             };
@@ -788,12 +766,14 @@ impl Reader<'_> {
         };
         let launch = (&launch.effective[..], &launch.env);
         let ask = |query: &ToolQuery| {
+            let query = &*moved(query, from);
             let settled_by = self.languages.settled_by(run, query);
             let place = (listing, &settled_by[..]);
             let answer = self
                 .answers
                 .ask_settled_at(query, launch, place, |answer, settlers| {
                     let sub_ask = |sub: &ToolQuery| {
+                        let sub = &*moved(sub, from);
                         let sub_by = self.languages.settled_by(run, sub);
                         self.answers.ask_settled_at(
                             sub,
@@ -867,47 +847,6 @@ fn found_in(
     Ok(facts)
 }
 
-/// Adds what the reads table says the programs of a target read to its key: their globs join its
-/// reads, and what they look for joins its facts. A path looked for that is a link, or has one on
-/// the way, is an error, because what a program finds there can change while the kind stays.
-fn counted(
-    read: Reads<'_>,
-    loaded: &Loaded,
-    (beside, facts): (&mut Beside, &mut Vec<(String, String)>),
-) -> Result<(), Unkeyable> {
-    let Some(looked) = looked(&loaded.root, &read.looks) else {
-        let why = "a path that the reads table looks for is a link, or cannot be read";
-        return Err(Unkeyable::new(why.to_owned()));
-    };
-    let pattern = |(glob, source): &(String, Option<&Location>)| Pattern {
-        glob: glob.clone(),
-        source: source
-            .cloned()
-            .unwrap_or_else(|| Location::file(&loaded.root)),
-    };
-    beside.reads.extend(read.globs.iter().map(pattern));
-    facts.push(("looks".into(), looked));
-    Ok(())
-}
-
-/// What the reads table says the programs of `target` read, when it speaks of them.
-fn table_reads<'t>(
-    table: &'t Table,
-    target: &str,
-    run: &fastgate_workspace::config::Run,
-) -> Option<Reads<'t>> {
-    let language = match &run.kind {
-        RunKind::Rust(_) => Language::Rust,
-        RunKind::Go(_) => Language::Go,
-        RunKind::Suite(suite) => {
-            let language = super::suites::language(suite)?;
-            return fastgate_reuse::whole::suite(table, language, target);
-        }
-        _ => return None,
-    };
-    fastgate_reuse::whole::reads(table, language)
-}
-
 /// One scope determines both pass content and the revisions checked during a run. `sources` are the
 /// scripts behind the target's commands, or `None` where any file of the checkout may be one.
 fn scope(
@@ -932,16 +871,65 @@ fn scope(
     Ok(inputs)
 }
 
-/// Refuses a target whose folder `cwd` is gone. It cannot start without it, so its pass holds only
-/// while the folder is there.
-fn is_there(cwd: &Path, root: &Path) -> Result<(), Unkeyable> {
-    if matches!(cwd.try_exists(), Ok(false)) {
+/// Moves a tool query that would start in `from.0` (the target's own `cwd`) to the nearest existing
+/// folder chosen for the look, `from.1`, while a recipe has yet to make `cwd`. Every process a look
+/// starts for a target, a language's version question included, goes through here.
+fn moved<'q>(query: &'q ToolQuery, (cwd, asked): (&Path, &Path)) -> Cow<'q, ToolQuery> {
+    if asked == cwd || !query.cwd.starts_with(cwd) {
+        return Cow::Borrowed(query);
+    }
+    Cow::Owned(ToolQuery {
+        cwd: asked.to_owned(),
+        ..query.clone()
+    })
+}
+
+/// The folder that the tools of a target starting in `cwd` are asked from. No recipe makes the
+/// `cwd` of a target that needs none, so its pass holds only while the folder is there: the
+/// target cannot start without it.
+fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path, Unkeyable> {
+    let absent = |dir: &Path| matches!(dir.try_exists(), Ok(false));
+    if !prepared && absent(cwd) {
         let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
         return Err(Unkeyable::new(format!(
             "its `root`, `{shown}`, does not exist"
         )));
     }
-    Ok(())
+    if !prepared || !absent(cwd) {
+        return Ok(cwd);
+    }
+    Ok(cwd
+        .ancestors()
+        .skip(1)
+        .find(|dir| !absent(dir))
+        .unwrap_or(cwd))
+}
+
+/// Existence and kind of each path in `looks` and `configure-looks`, matching CMake's promise.
+fn looks_fact(
+    root: &Path,
+    definition: Option<
+        &fastgate_workspace::config::de::Sourced<
+            fastgate_workspace::config::keys::target::TargetDef,
+        >,
+    >,
+) -> Result<Option<(String, String)>, Unkeyable> {
+    let Some(def) = definition.map(|at| &at.value) else {
+        return Ok(None);
+    };
+    let mut paths = Vec::new();
+    for entry in def.looks.iter().chain(&def.configure_looks) {
+        if !paths.contains(&entry.value.as_str()) {
+            paths.push(entry.value.as_str());
+        }
+    }
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let lines = fastgate_reuse::reads::looked(root, &paths).ok_or_else(|| {
+        Unkeyable::new("a path in `looks` cannot be inspected or crosses a symbolic link".into())
+    })?;
+    Ok(Some(("looks".to_owned(), lines)))
 }
 
 /// The listing with every file of the checkout for a target that may read `all` of them, or with
@@ -984,4 +972,42 @@ fn found_service_tools(
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asked_from;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use std::fs;
+
+    #[test]
+    fn a_target_with_a_recipe_is_prepared_for_missing_root() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write");
+        };
+        write(".fastgate/fastgate.yaml", "");
+        write(".fastgate/recipes/gen.yaml", "run: ['true']\nreads: []\n");
+        write(
+            ".fastgate/boundaries/app.yaml",
+            "paths: ['app/**']\ncustom:\n  \
+             t: { type: test, root: dist/app, recipes: [gen], run: ['true'], reads: [] }\n  \
+             plain: { type: test, root: dist/app, run: ['true'], reads: [] }\n",
+        );
+        write("app/code", "");
+        let options = LoadOptions::files_only(Find::Upward(dir.path().to_path_buf()));
+        let loaded = load(&options).expect("config loads");
+        let missing = dir.path().join("dist/app");
+        let prepared = loaded.config.has_prerequisites_with_above("app.t", &[]);
+        assert!(prepared);
+        assert_eq!(
+            asked_from(&missing, dir.path(), prepared).unwrap(),
+            dir.path()
+        );
+        let plain = loaded.config.has_prerequisites_with_above("app.plain", &[]);
+        assert!(!plain);
+        assert!(asked_from(&missing, dir.path(), plain).is_err());
+    }
 }

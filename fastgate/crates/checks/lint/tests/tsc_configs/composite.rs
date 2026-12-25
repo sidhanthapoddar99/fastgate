@@ -33,14 +33,23 @@ fn a_composite_project_gets_a_state_file_that_goes_away() {
         p.set("tsconfig.checked.json", own);
         p.put("shared.json", base);
         let result = p.run(&unit);
-        let wanted = if passes { Status::Passed } else { Status::Failed };
+        let wanted = if passes {
+            Status::Passed
+        } else {
+            Status::Failed
+        };
         assert_eq!(result.status(), wanted, "{own}: {:?}", result.problems());
         let calls = p.calls();
         let words = calls.split_whitespace().collect::<Vec<_>>();
-        let states = words.windows(2).filter(|pair| pair[0] == "--tsBuildInfoFile");
+        let states = words
+            .windows(2)
+            .filter(|pair| pair[0] == "--tsBuildInfoFile");
         let states: Vec<&str> = states.map(|pair| pair[1]).collect();
         assert_eq!(states.is_empty(), !passes, "{calls}");
-        assert!(states.iter().all(|file| !Path::new(file).exists()), "{calls}");
+        assert!(
+            states.iter().all(|file| !Path::new(file).exists()),
+            "{calls}"
+        );
         assert!(!p.root().join("app/tsconfig.checked.tsbuildinfo").exists());
     }
 }

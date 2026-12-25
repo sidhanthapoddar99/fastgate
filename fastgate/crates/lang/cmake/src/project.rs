@@ -1,6 +1,7 @@
 //! What the target says of its project, and what its configure call reads beside the project's own
 //! files: the tools, the settings files and the environment.
 
+use crate::asked::Promise;
 use fastgate_base::executable::which;
 use fastgate_run::process::Launcher;
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
@@ -53,6 +54,8 @@ pub(crate) struct Project<'a> {
     pub build_type: Option<&'a str>,
     /// Words of the configure call.
     pub words: &'a [String],
+    /// What the programs that the configure call starts read, when the config says it.
+    pub promise: Option<Promise>,
     /// Worktrees may share what the compilers made.
     pub share: bool,
 }
@@ -64,6 +67,8 @@ impl<'a> Project<'a> {
             preset,
             build_type,
             configure,
+            configure_reads,
+            configure_looks,
             share_compiles,
         } = &suite.tool
         else {
@@ -74,6 +79,7 @@ impl<'a> Project<'a> {
             preset: preset.as_deref(),
             build_type: build_type.as_deref(),
             words: configure,
+            promise: Promise::of(configure_reads, configure_looks),
             share: *share_compiles,
         })
     }

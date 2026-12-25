@@ -58,6 +58,12 @@ impl Work<'_> {
             let lease = (&[][..], Stands::Outside);
             let mut asked = self.asked(leaves, lease, (planned, languages), &verdicts);
             asked.retain(|(name, _)| !verdicts.only_keeps(name));
+            // A partial answer cannot hand off stepped targets. When a
+            // part or a mandatory fresh run already guarantees a partial
+            // answer, let the coordinator decide those consumers together.
+            if asked.len() < self.picked.targets.len() {
+                asked.retain(|(name, _)| !planned.has_prerequisites(name));
+            }
             if asked.is_empty() {
                 return Answered::default();
             }

@@ -206,18 +206,10 @@ pub(super) fn run(
     req: &Request<'_>,
     t: &In<'_>,
     workers: Option<&mut super::resources::Workers>,
-    (watch, programs, replay): (
-        &LoadWatch,
-        Option<&crate::contract::Programs>,
-        crate::contract::ToolReplay,
-    ),
+    (watch, replay): (&LoadWatch, ToolReplay),
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-    (probes, test_files, leads_back): (
-        Option<crate::verdict_cache::Probes<'_>>,
-        Option<&[String]>,
-        Option<bool>,
-    ),
+    (probes, leads_back): (Option<crate::verdict_cache::Probes<'_>>, Option<bool>),
 ) -> Leaf {
     let scoped_target = In {
         run: req.scoped.get(t.name).unwrap_or(t.run),
@@ -288,9 +280,7 @@ pub(super) fn run(
         placement: Some(&placement),
         builder_compiler: t.compiler,
         probes,
-        test_files,
         leads_back,
-        programs,
         replay,
         part_of: t.part.map(|part| part.parent),
         hears: req.hears,
@@ -364,6 +354,7 @@ pub(super) fn run(
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
         unmatched: verdict.unmatched,
+        untested: verdict.untested,
         tool: pass.tool,
         filterable: pass.filterable,
         build_mode: pass.built.mode,
@@ -596,17 +587,6 @@ fn launcher(
     .with_lease_slice(t.share.unit())
     .asking(t.run, req.root);
     let launcher = if let Some(workers) = workers {
-        if workers
-            .exports
-            .keys()
-            .any(|key| env.keys().any(|k| k.eq_ignore_ascii_case(key)))
-        {
-            return Err(Diagnostic::error(
-                &code::CANNOT_START,
-                "resource output collides with the test environment",
-            )
-            .boxed());
-        }
         launcher.borrowing(
             std::mem::take(&mut workers.exports),
             workers.until,

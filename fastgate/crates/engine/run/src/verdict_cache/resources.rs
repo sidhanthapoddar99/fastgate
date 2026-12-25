@@ -142,7 +142,6 @@ impl Run<'_> {
         Ok(lives)
     }
 }
-
 pub(crate) fn resource_names(
     root: &std::path::Path,
     spec: &ResourceDef,
@@ -185,8 +184,7 @@ pub(crate) fn ending_files(
     if spec.release.is_none() && spec.stop.is_empty() {
         return Ok(Vec::new());
     }
-    (spec.identity, spec.start) = (None, Default::default());
-    (spec.prepare, spec.ready) = Default::default();
+    (spec.start, spec.prepare, spec.ready) = Default::default();
     let mut files = service_folders(loaded, &spec)?;
     files.extend(super::behind::scripts(loaded, &spec)?);
     Ok(files)

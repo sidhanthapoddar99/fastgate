@@ -1,7 +1,8 @@
 //! The printed modes and the run's log: an agent through a pipe gets a few dense lines that end
-//! with the log's path, a headless run prints nothing and its log takes every line, and `[log]`
+//! with the log's path, a headless run prints nothing and its log takes every line, and `log`
 //! sets where the log goes or turns it off.
 
+use super::{OK_AND_BAD, UNIT, checks, without_repo};
 use crate::common::{Sample, code, stderr, stdout};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -23,8 +24,8 @@ fn report_beside(log: &Path) -> Value {
 
 #[test]
 fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
-    let s = Sample::command_without_repo();
-    let out = s.run(&["run", "t"]);
+    let s = without_repo(UNIT);
+    let out = s.run(&["run", "api.unit"]);
     assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
     let text = stdout(&out);
     // A folder outside git also gets the package check's line, which says it could not look.
@@ -44,9 +45,9 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
     let log = named_log(&out);
     let written = std::fs::read_to_string(&log).expect("run.log");
     for want in [
-        "start t",
-        "pass t t",
-        "end t: passed",
+        "start api.unit",
+        "pass api.unit api.unit",
+        "end api.unit: passed",
         "--- report ---",
         "report: ",
     ] {
@@ -62,7 +63,7 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
         stderr(&out)
     );
 
-    let out = s.run(&["run", "t", "--headless", "--agent"]);
+    let out = s.run(&["run", "api.unit", "--headless", "--agent"]);
     assert_eq!(code(&out), 0);
     assert!(
         stdout(&out).starts_with("fastgate run: "),
@@ -74,19 +75,8 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
 #[test]
 fn a_red_run_names_its_failure_and_the_next_step_within_its_lines() {
     let s = Sample::new();
-    let config = s.dir.path().join("two.toml");
-    crate::common::write_project(
-        &config,
-        "[target.ok]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
-         [target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n",
-    )
-    .expect("write");
-    let out = s.run(&[
-        "run",
-        "--agent",
-        "--config",
-        config.to_str().expect("UTF-8"),
-    ]);
+    checks(&s, OK_AND_BAD);
+    let out = s.run(&["run", "--agent"]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
     let text = stdout(&out);
     let lines: Vec<&str> = text.lines().collect();
@@ -97,22 +87,25 @@ fn a_red_run_names_its_failure_and_the_next_step_within_its_lines() {
             .any(|l| l.starts_with("fastgate run: red · 1 of 2 checks failed")),
         "{text}"
     );
-    assert!(lines.iter().any(|l| l.starts_with("✗ bad bad")), "{text}");
+    assert!(
+        lines.iter().any(|l| l.starts_with("✗ api.bad api.bad")),
+        "{text}"
+    );
     assert!(
         lines.iter().any(|l| l.starts_with("  rerun: fastgate run")),
         "{text}"
     );
     assert!(lines.iter().any(|l| l.starts_with("next: ")), "{text}");
     let written = std::fs::read_to_string(named_log(&out)).expect("run.log");
-    assert!(written.contains("FAIL bad bad"), "{written}");
+    assert!(written.contains("FAIL api.bad api.bad"), "{written}");
 }
 
 #[test]
 fn command_failure_output_keeps_an_error_written_only_to_stderr() {
-    let s = Sample::without_repo(
-        "[target.t]\nrunner = 'command'\ncommand = ['sh', '-c', 'echo stderr-only >&2; exit 4']\n",
+    let s = without_repo(
+        "  unit: { type: test, run: [sh, -c, echo stderr-only >&2; exit 4], reads: [] }\n",
     );
-    let out = s.run(&["run", "t", "--agent"]);
+    let out = s.run(&["run", "api.unit", "--agent"]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
     let log = named_log(&out);
     let written = std::fs::read_to_string(&log).expect("run.log");
@@ -125,11 +118,9 @@ fn command_failure_output_keeps_an_error_written_only_to_stderr() {
 }
 
 fn command_failure(script: &str) -> (Sample, Value) {
-    let argv = serde_json::json!(["sh", "-c", script]);
-    let sample = Sample::without_repo(&format!(
-        "[target.t]\nrunner = 'command'\ncommand = {argv}\n"
-    ));
-    let (doc, out) = sample.json(&["run", "t"]);
+    let sample = without_repo("  unit: { type: test, run: [sh, fails.sh], reads: [] }\n");
+    sample.write("fails.sh", script);
+    let (doc, out) = sample.json(&["run", "api.unit"]);
     assert_eq!(code(&out), 1, "{doc}");
     (sample, doc)
 }
@@ -171,13 +162,15 @@ fn failure_output_does_not_charge_a_missing_final_newline() {
 
 #[test]
 fn headless_prints_nothing_and_its_named_log_fills_as_the_run_goes() {
-    let s = Sample::without_repo(
-        "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\n[log]\nenabled = false\n",
+    let s = without_repo(UNIT);
+    crate::queue::set_home(
+        &s,
+        "reserve: { disk-floor: 0KiB }\nlog: { enabled: false }\n",
     );
     let log = s.home.path().join("fastgate/logs/now/run.log");
     let out = s.run(&[
         "run",
-        "t",
+        "api.unit",
         "--headless",
         "--log",
         log.to_str().expect("UTF-8"),
@@ -189,27 +182,27 @@ fn headless_prints_nothing_and_its_named_log_fills_as_the_run_goes() {
         stdout(&out),
         stderr(&out)
     );
-    let written = std::fs::read_to_string(&log).expect("headless writes its log with [log] off");
+    let written = std::fs::read_to_string(&log).expect("headless writes its log with the log off");
     let first = written.lines().next().unwrap_or_default();
     assert!(
         first.starts_with("+0.") && first.contains("fastgate run "),
         "{written}"
     );
-    assert!(written.contains("pass t t"), "{written}");
+    assert!(written.contains("pass api.unit api.unit"), "{written}");
     let report = std::fs::read(log.with_file_name("run.report.json")).expect("the report");
     let report: Value = serde_json::from_slice(&report).expect("JSON");
     assert_eq!(report["log"]["path"], log.to_str().expect("UTF-8"));
 
-    let (doc, out) = s.json(&["run", "t"]);
+    let (doc, out) = s.json(&["run", "api.unit"]);
     assert_eq!(code(&out), 0);
-    assert_eq!(doc["log"], Value::Null, "[log] off writes no log: {doc}");
-    let out = s.run(&["run", "t", "--headless"]);
+    assert_eq!(doc["log"], Value::Null, "the log off writes no log: {doc}");
+    let out = s.run(&["run", "api.unit", "--headless"]);
     assert_eq!(code(&out), 0);
     assert!(out.stdout.is_empty(), "{}", stdout(&out));
     assert_eq!(
         logs_in(&s.home.path().join("fastgate/logs")),
         2,
-        "both headless runs log under the home with [log] off"
+        "both headless runs log under the home with the log off"
     );
 }
 
@@ -233,16 +226,13 @@ fn logs_in(dir: &Path) -> usize {
 
 #[test]
 fn the_log_folder_comes_from_config_and_config_show_says_where() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let folder = s.home.path().join("fastgate/logs/configured");
-    // The first run makes the home; the global config sits in it.
-    assert_eq!(code(&s.run(&["run", "t"])), 0);
-    std::fs::write(
-        s.home.path().join("fastgate/fastgate.toml"),
-        format!("[log]\ndir = \"{}\"\n", folder.display()),
-    )
-    .expect("write");
-    let (doc, out) = s.json(&["run", "t"]);
+    crate::queue::set_home(
+        &s,
+        &format!("reserve: {{ disk-floor: 0KiB }}\nlog: {{ dir: {folder:?} }}\n"),
+    );
+    let (doc, out) = s.json(&["run", "api.unit"]);
     assert_eq!(code(&out), 0, "{doc}");
     let run_id = doc["run_id"].as_str().expect("run ID");
     let log = folder.join(run_id).join("run.log");
@@ -287,21 +277,24 @@ fn a_target_says_the_memory_it_held_on_average_where_a_cgroup_measures_it() {
         wait_for_memory_read();
         return;
     }
-    let exe = serde_json::to_string(&std::env::current_exe().unwrap()).unwrap();
+    let exe = std::env::current_exe().unwrap();
     let name = std::thread::current();
     let case = name.name().expect("test case");
-    let target = format!(
-        r#"[target.t]
-runner = "command"
-command = [{exe}, "--exact", "{case}"]
-timeout = "20s"
-[target.t.env]
-FG_SAMPLE_PAYLOAD = "1"
-"#
-    );
     let s = Sample::new();
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), target).expect("write");
-    let (doc, out) = s.json(&["run", "t"]);
+    checks(
+        &s,
+        &format!(
+            "  \
+  unit:
+    type: test
+    run: [{exe:?}, --exact, {case:?}]
+    reads: []
+    env: {{ FG_SAMPLE_PAYLOAD: '1' }}
+    limit: 20s
+"
+        ),
+    );
+    let (doc, out) = s.json(&["run", "api.unit"]);
     assert_eq!(code(&out), 0, "{doc}");
     let target = &doc["targets"][0];
     if target["peak_scope"] != "cgroup slice" {
@@ -341,12 +334,10 @@ fn wait_for_memory_read() {
 
 #[test]
 fn out_of_area_log_settings_are_refused_before_work_starts() {
-    let target = "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ran\"]\n";
     let s = Sample::new();
-    let config = s.dir.path().join("fastgate.toml");
-    crate::common::write_project(&config, target).unwrap();
+    checks(&s, "  unit: { type: test, run: [touch, ran], reads: [] }\n");
     let outside = s.dir.path().join("outside.log");
-    let result = s.run(&["run", "t", "--log", outside.to_str().unwrap()]);
+    let result = s.run(&["run", "api.unit", "--log", outside.to_str().unwrap()]);
     assert_eq!(code(&result), 3, "{}", stderr(&result));
     let allowed = s.home.path().join("fastgate/logs");
     assert!(stderr(&result).contains(allowed.to_str().unwrap()));
@@ -354,12 +345,14 @@ fn out_of_area_log_settings_are_refused_before_work_starts() {
     assert!(stderr(&result).contains("hint: run fastgate run --help"));
     assert!(!outside.exists() && !s.dir.path().join("ran").exists());
 
-    crate::common::write_project(
-        &config,
-        format!("{target}\n[log]\ndir = \"{}\"\n", s.dir.path().display()),
-    )
-    .unwrap();
-    let result = s.run(&["run", "t"]);
+    crate::queue::set_home(
+        &s,
+        &format!(
+            "reserve: {{ disk-floor: 0KiB }}\nlog: {{ dir: {:?} }}\n",
+            s.dir.path()
+        ),
+    );
+    let result = s.run(&["run", "api.unit"]);
     assert_eq!(code(&result), 3, "{}", stderr(&result));
     assert!(stderr(&result).contains(allowed.to_str().unwrap()));
     assert!(stderr(&result).contains("must be a plain path beneath"));

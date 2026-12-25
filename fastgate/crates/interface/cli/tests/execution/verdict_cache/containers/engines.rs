@@ -1,7 +1,7 @@
 //! A target's tools are asked where the target itself finds them: the container engine that its
 //! command names, and a program that lies on its own search path alone.
 
-use super::super::whole::{COMMAND, Project};
+use super::super::whole::{CHECK, CUSTOM, Project};
 use crate::common::{document, write_script};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -22,7 +22,7 @@ fn kept(project: &Project, path: &str) {
         let before = project.ran();
         let mut command = project.sample.kept_command();
         command
-            .args(["run", "--json", "t"])
+            .args(["run", "--json", CHECK])
             .envs([("PATH", path), ("DOCKER_HOST", "")]);
         let (report, exit) = document(&command.output().expect("the binary runs"));
         assert_eq!(exit, 0, "{report}");
@@ -41,9 +41,9 @@ fn a_tool_on_the_targets_own_search_path_alone_keeps_its_pass() {
         venv.path().display()
     );
     write_script(&bin.path().join("poetry"), &poetry);
-    let command = COMMAND.replace("'sh', 'note'", "'poetry', 'run', 'sh', 'note'");
-    let own = format!("env = {{ PATH = '{}:{SYSTEM}' }}\n", bin.path().display());
-    kept(&Project::command(&format!("{command}{own}")), SYSTEM);
+    let command = CUSTOM.replace("['sh', 'note']", "['poetry', 'run', 'sh', 'note']");
+    let own = format!("    env: {{ PATH: '{}:{SYSTEM}' }}\n", bin.path().display());
+    kept(&Project::custom(&format!("{command}{own}")), SYSTEM);
 }
 
 /// A target whose own command names Podman or nerdctl asks that engine alone for its images, so
@@ -59,9 +59,9 @@ fn a_target_that_names_its_engine_keeps_its_pass_without_docker() {
             );
             write_script(&bin.path().join(name), &script);
         }
-        let shell = format!("'sh', '-c', '{engine} run db:1 && sh note'");
-        let command = COMMAND.replace("'sh', 'note'", &shell);
-        let project = Project::command(&format!("{command}container-images = ['db:1']\n"));
+        let shell = format!("['sh', '-c', '{engine} run db:1 && sh note']");
+        let command = CUSTOM.replace("['sh', 'note']", &shell);
+        let project = Project::custom(&format!("{command}    container-images: ['db:1']\n"));
         kept(&project, &format!("{}:{SYSTEM}", bin.path().display()));
     }
 }

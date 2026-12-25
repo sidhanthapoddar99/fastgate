@@ -36,11 +36,6 @@ impl Awaited {
         self.open.contains_key(id) || self.free.contains(id)
     }
 
-    /// Whether the leaf had to wait for a recipe, so nothing that was found before counts for it.
-    pub(in super::super) fn waited(&self, id: &JobId) -> bool {
-        self.all.contains(id)
-    }
-
     /// Whether recipes ran beside the leaves.
     pub(in super::super) fn any(&self) -> bool {
         !self.all.is_empty()

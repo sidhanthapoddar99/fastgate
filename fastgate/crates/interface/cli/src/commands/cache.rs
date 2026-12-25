@@ -134,21 +134,6 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     }
 }
 
-pub(crate) fn record_limit(
-    home: &Home,
-    project: &ProjectId,
-    loaded: &fastgate_workspace::config::Loaded,
-) -> Option<Diagnostic> {
-    fastgate_cache::maintenance::record_pass_limit(home, project, loaded.pass_limit_override())
-        .err()
-        .map(|e| {
-            Diagnostic::warning(
-                &codes::home::HOME_IO,
-                format!("could not save the pass limit for {project}: {e}"),
-            )
-        })
-}
-
 fn policy(global: &fastgate_workspace::config::load::LoadedGlobal) -> Policy {
     let retention = &global.global.retention;
     Policy {

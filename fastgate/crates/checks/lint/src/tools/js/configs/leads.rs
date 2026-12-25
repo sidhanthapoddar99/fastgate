@@ -4,11 +4,13 @@
 
 use super::{beside, is_json, named_places, shown};
 use crate::tools::chains::{Chain, extended, read};
+use disk::Disk;
 use fastgate_workspace::check::Tool;
 use jsonc_parser::JsonValue;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+mod disk;
 pub mod suite;
 
 /// The endings of a module that a config can be or import.
@@ -27,8 +29,9 @@ pub(crate) fn places(root: &Path, configs: &BTreeSet<String>) -> Vec<String> {
     let (projects, mut left): (Vec<_>, Vec<_>) = files.partition(|file| is_project(file));
     let mut places = projects_lead_to(root, &projects);
     let mut seen: BTreeSet<PathBuf> = left.iter().cloned().collect();
+    let disk = Disk::default();
     while let Some(config) = left.pop() {
-        for place in names(&config, &Path::is_file) {
+        for place in names(&config, &disk) {
             let inside = place.strip_prefix(root).unwrap_or(Path::new(""));
             if !is_package(inside) && seen.insert(place.clone()) {
                 places.push(place.display().to_string());
@@ -63,8 +66,8 @@ fn is_code(path: &Path) -> bool {
     ending.is_some_and(|ending| CODE.contains(&ending))
 }
 
-/// The files that `config` imports, or its plugins when it is JSON. `there` says which files exist.
-fn names(config: &Path, there: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+/// The files that `config` imports, or its plugins when it is JSON.
+fn names(config: &Path, disk: &Disk<'_>) -> Vec<PathBuf> {
     let code = is_code(config);
     if !code && !is_json(config) {
         return Vec::new();
@@ -73,7 +76,7 @@ fn names(config: &Path, there: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     if code {
         // A name of no file is another string, such as the pattern of a rule.
         let names = quoted(&text).map(|name| beside(config, name));
-        return names.flat_map(|name| modules(&name, there)).collect();
+        return names.flat_map(|name| modules(&name, disk)).collect();
     }
     let mut plugins = Vec::new();
     if let Ok(Some(JsonValue::Object(doc))) =
@@ -95,7 +98,7 @@ fn names(config: &Path, there: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     }
     let paths = plugins.iter().filter(|name| is_path(name));
     let paths = paths.map(|name| beside(config, name));
-    let found = paths.flat_map(|name| match modules(&name, there) {
+    let found = paths.flat_map(|name| match modules(&name, disk) {
         none if none.is_empty() => vec![name],
         found => found,
     });
@@ -104,19 +107,30 @@ fn names(config: &Path, there: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
 
 /// The files that `name` can mean as a module: itself, itself with an ending, the TypeScript file
 /// behind a `.js` name, and what a folder says it holds. Which one wins depends on the loader, so
-/// each that is `there` counts.
-fn modules(name: &Path, there: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
-    let text = name.display().to_string();
-    let endings = CODE.iter().copied().chain(["json"]);
-    let mut files = vec![name.to_path_buf(), name.join("package.json")];
-    for ending in endings {
-        files.push(format!("{text}.{ending}").into());
-        files.push(name.join("index").with_extension(ending));
+/// each that is there counts.
+fn modules(path: &Path, disk: &Disk<'_>) -> Vec<PathBuf> {
+    let Some((folder, name)) = path.parent().zip(path.file_name()) else {
+        return Vec::new();
+    };
+    let name = name.to_string_lossy();
+    let typed = path.extension().and(name.strip_suffix("js"));
+    // Most texts name no file at all.
+    if !disk.may_hold(folder, typed.unwrap_or(&name), true) {
+        return Vec::new();
     }
-    let ending = name.extension().and_then(|ending| ending.to_str());
-    let typed = ending.and_then(|ending| ending.strip_suffix("js"));
-    files.extend(typed.map(|kind| name.with_extension(format!("{kind}ts"))));
-    files.retain(|file| there(file));
+    let ending = |name: &str| {
+        let endings = CODE.iter().chain(&["json"]);
+        let names = endings.map(|ending| format!("{name}.{ending}"));
+        names.collect::<Vec<_>>()
+    };
+    let typed = typed.map(|kind| format!("{kind}ts"));
+    let names = ending(&name).into_iter().chain(typed);
+    let names = names.chain([name.to_string()]);
+    let mut files: Vec<_> = disk.files(folder, names).collect();
+    if disk.may_hold(folder, &name, false) {
+        let names = ending("index").into_iter();
+        files.extend(disk.files(path, names.chain(["package.json".to_owned()])));
+    }
     files
 }
 

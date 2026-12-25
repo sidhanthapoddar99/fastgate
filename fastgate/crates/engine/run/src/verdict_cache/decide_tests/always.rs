@@ -9,7 +9,7 @@ use fastgate_workspace::config::keys::target::CacheInputs;
 #[test]
 fn a_rust_target_that_always_runs_counts_the_files_behind_an_ignored_link() {
     let mut c = Checkout::new(vec!["t".into()], |_| "read.txt");
-    let target = c.loaded.project.target.get_mut("t").unwrap();
+    let target = c.loaded.project.target.get_mut("t.unit").unwrap();
     target.value.cache_inputs = CacheInputs::Never;
     let beside = c.dir.path().join("beside");
     fs::create_dir(&beside).unwrap();
@@ -25,7 +25,7 @@ fn a_rust_target_that_always_runs_counts_the_files_behind_an_ignored_link() {
         let mut run = run.with_always(Always::Answers);
         let decided = run.decide_all(&c.asked(&c.names));
         run.finish(&passing_report(&c.names), Ok(()));
-        decided.reused.contains_key("t")
+        decided.reused.contains_key("t.unit")
     };
     assert!(!answers("first"), "no pass is there");
     assert!(answers("again"), "nothing changed");

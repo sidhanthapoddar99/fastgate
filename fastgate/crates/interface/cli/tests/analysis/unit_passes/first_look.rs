@@ -38,7 +38,7 @@ fn an_unchanged_check_ends_while_another_run_holds_the_machine() {
     for field in ["lease", "threads", "memory_bytes"] {
         assert!(doc[field].is_null(), "{field}: {doc}");
     }
-    assert_eq!(ALL.map(|unit| project.checks(unit)), [1; 3], "{doc}");
+    assert_eq!(ALL.map(|unit| project.checks(unit)), [1; 2], "{doc}");
 
     project.write("web/a.ts", "export const a = 2\n");
     let (run, ticket) = busy.waiting(&EVERY, &[]);
@@ -48,7 +48,7 @@ fn an_unchanged_check_ends_while_another_run_holds_the_machine() {
     assert!(doc["lease"].is_string(), "{doc}");
     assert_eq!(
         ALL.map(|unit| project.checks(unit)),
-        [2, 1, 1],
+        [2, 1],
         "one unit was edited: {doc}"
     );
 }
@@ -95,7 +95,7 @@ fn a_unit_drawn_for_a_sample_by_the_first_look_runs_fresh_after_the_wait() {
     for row in doc["units"].as_array().unwrap() {
         assert_eq!(row["cache"]["state"], "sampled", "{doc}");
     }
-    assert_eq!(ALL.map(|unit| project.checks(unit)), [3; 3], "{doc}");
+    assert_eq!(ALL.map(|unit| project.checks(unit)), [3; 2], "{doc}");
 }
 
 /// Every pass still matches the files, but the selection was made before the new one was there.

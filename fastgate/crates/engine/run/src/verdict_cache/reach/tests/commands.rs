@@ -126,6 +126,31 @@ fn shell_expansions_and_indirect_shell_commands_are_not_inert() {
     assert!(r.git && r.computed.is_empty());
 }
 
+/// A command that makes the folder of a file hides nothing when the rest names it. One that makes a
+/// part of its name does, and so does no command that only makes an argument.
+#[test]
+fn a_command_inside_the_name_of_a_script_hides_it() {
+    for (code, hides) in [
+        ("sh \"tools/$(cat word).sh\"", true),
+        ("sh tools/`cat word`.sh", true),
+        ("./tools/$(cat word) --all", true),
+        (". \"$(dirname \"$0\")/lib-$(uname).sh\"", true),
+        ("$(cat word).sh", true),
+        ("sh -c \"echo; tools/$(cat word).sh\"", true),
+        ("sh \"$(dirname \"$0\")/lib.sh\"", false),
+        (". \"$(dirname \"$0\")\"/lib.sh", false),
+        ("sh lib.sh --at=$(date) \"a $(cat word) b\"", false),
+        ("sh -c \"echo at $(date)\"", false),
+        ("at=tools/$(date).txt; echo", false),
+    ] {
+        let dir = checkout(&[("main.sh", code), ("lib.sh", "echo"), ("word", "a")]);
+        let r = from(dir.path(), "", &["bash", "main.sh"]).unwrap();
+        assert_eq!(!r.computed.is_empty(), hides, "{code}: {r:?}");
+        let found = r.sources.contains(std::path::Path::new("lib.sh"));
+        assert_eq!(found, code.contains("lib.sh"), "{code}: {r:?}");
+    }
+}
+
 #[test]
 fn workspace_scripts_and_multi_task_commands_follow_their_actual_tasks() {
     let dir = checkout(&[

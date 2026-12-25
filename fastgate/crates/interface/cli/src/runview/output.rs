@@ -317,6 +317,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     if let Some(skipped) = super::skip_list::document(t, shown.runs) {
         doc["skip_list"] = skipped;
     }
+    if !t.untested.is_empty() {
+        doc["untested"] = json!(t.untested);
+    }
     if let Some(cached) = super::cached::document(&t.cases) {
         doc["cached_by_go"] = cached;
     }

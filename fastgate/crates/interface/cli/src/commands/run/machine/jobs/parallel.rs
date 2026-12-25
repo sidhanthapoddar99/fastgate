@@ -573,8 +573,7 @@ impl Driver<'_, '_> {
         let first = batch.spans.is_empty();
         let left = self.waits(batch, &ready);
         let waited = std::mem::replace(&mut batch.waits, left);
-        let late = ready.keys().filter(|id| batch.recipes.waited(id));
-        let late: BTreeSet<_> = late.cloned().collect();
+        let late = batch.recipes.take_waiting(ready.keys());
         let why = |id: &JobId| {
             let begins = match late.contains(id) {
                 true => Some(WaitFor::Step),
@@ -592,7 +591,7 @@ impl Driver<'_, '_> {
             |id| {
                 let (run, threads) = ready[id].clone();
                 let handoff = batch.handoff.as_ref();
-                let handoff = handoff.filter(|_| reused::accepts_handoff(id));
+                let handoff = handoff.filter(|_| reused::accepts_handoff(config, id));
                 let (shared, demand) = self.demand(&mut batch.services, id)?;
                 let job = self.job(id, (run.clone(), threads), (&batch.builds, allowance, logs))?;
                 let leaf = LeafWork {

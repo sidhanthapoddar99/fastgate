@@ -1,6 +1,6 @@
 //! Packages that Go does not key by all they are built from.
 
-use super::{project, run_with_cache};
+use super::{GO, config, project, run_with_cache};
 use crate::common::{fixture, go_seed};
 use std::fs;
 
@@ -77,14 +77,13 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
         "{asked:?}"
     );
     // A project can say the same for every run.
-    let config = crate::common::project_text(dir.join("fastgate.toml")).unwrap();
-    let off = format!("[cache]\nreuse = false\n{config}");
-    crate::common::write_project(dir.join("fastgate.toml"), off).unwrap();
+    let off = ("fastgate.yaml", "checks: { reuse: false }\n");
+    sample.config(&[off, ("boundaries/go.yaml", GO)]);
     fs::write(&idle, "").unwrap();
     let (exit, asked, doc) = go(&[]);
     assert_eq!(exit, 3, "the tests did not start: {doc}");
     assert!(alone(&asked), "{asked:?}");
-    crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
+    config(&sample, GO);
     // Without such a package the build cache is right, so nothing is compiled again.
     fs::remove_dir_all(dir.join("limit")).unwrap();
     let (exit, asked, doc) = go(&["--no-cache"]);

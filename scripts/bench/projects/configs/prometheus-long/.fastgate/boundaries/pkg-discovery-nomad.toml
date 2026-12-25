@@ -1,9 +1,0 @@
-paths = [
-    "discovery/nomad/*",
-    "discovery/nomad/testdata/**",
-]
-uses = ["pkg-discovery-refresh"]
-
-[target.go-discovery-nomad]
-runner = "go"
-packages = ["./discovery/nomad"]

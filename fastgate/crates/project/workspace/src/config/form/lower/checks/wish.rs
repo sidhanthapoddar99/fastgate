@@ -12,6 +12,7 @@ use crate::config::form::lower::lane::{Lane, Usual};
 use crate::config::form::lower::out::{Place, place, placed};
 use crate::config::form::lower::{Model, recipe};
 use crate::config::keys::target::Runner;
+use std::collections::BTreeSet;
 
 /// The three checks that come by themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,22 +61,31 @@ pub(crate) struct Wish {
 }
 
 impl Wish {
-    /// Whether one run of the tool answers both.
+    /// Whether one run of the tool answers both, also for the code of two boundaries.
     pub(crate) fn same_run(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.asks_as(other) && !paths::clash(&self.paths, &other.paths)
+        self.kind == other.kind
+            && self.also == other.also
+            && self.asks_as(other)
+            && !paths::clash(&self.paths, &other.paths)
+    }
+
+    /// Whether both make the same call over the same code, whatever their names.
+    pub(crate) fn same_call(&self, other: &Self) -> bool {
+        let sorted = |list: &[Text]| BTreeSet::from_iter(words(list));
+        self.kind == other.kind
+            && self.asks_as(other)
+            && sorted(&self.packages) == sorted(&other.packages)
+            && words(&paths::shortest(&self.paths)) == words(&paths::shortest(&other.paths))
     }
 
     fn asks_as(&self, other: &Self) -> bool {
-        let words = |list: &[Text]| list.iter().map(|at| at.value.clone()).collect::<Vec<_>>();
         let word = |at: &Option<Text>| at.as_ref().map(|at| at.value.clone());
-        let flag = |at: &Option<Sourced<bool>>| at.as_ref().map(|at| at.value);
+        // Both switches of clippy are on where nobody sets them.
+        let flag = |at: &Option<Sourced<bool>>| at.as_ref().is_none_or(|at| at.value);
         self.runner == other.runner
             && self.tool.same(&other.tool)
             && self.root.value == other.root.value
-            && self.also == other.also
-            && words(&self.flags) == words(&other.flags)
-            && word(&self.platform) == word(&other.platform)
-            && words(&self.features) == words(&other.features)
+            && words(&self.options()) == words(&other.options())
             && flag(&self.all_targets) == flag(&other.all_targets)
             && flag(&self.no_deps) == flag(&other.no_deps)
             && word(&self.project) == word(&other.project)
@@ -89,6 +99,14 @@ impl Wish {
 
     /// The words for the tool.
     pub(crate) fn args(&self) -> Texts {
+        let mut args = self.options();
+        let named = self.packages.iter();
+        args.extend(named.map(|at| placed(at, format!("--package={}", at.value))));
+        args
+    }
+
+    /// The words that say how to check, not what.
+    fn options(&self) -> Texts {
         let mut args = Vec::new();
         if let Some(platform) = &self.platform {
             args.push(placed(platform, format!("--target={}", platform.value)));
@@ -98,10 +116,12 @@ impl Wish {
             args.push(placed(first, format!("--features={}", names.join(","))));
         }
         args.extend(self.flags.iter().cloned());
-        let named = self.packages.iter();
-        args.extend(named.map(|at| placed(at, format!("--package={}", at.value))));
         args
     }
+}
+
+fn words(list: &[Text]) -> Vec<String> {
+    list.iter().map(|at| at.value.clone()).collect()
 }
 
 /// A check needs a language. `false` says nothing new and is allowed.
@@ -191,7 +211,9 @@ pub(crate) fn of(
         let further = settings.also.iter();
         runs.extend(further.map(|(name, more)| (Some(name), &more.value, Some(place(more)))));
         let calls = calls(model, (root, runner, tool), &settings.projects);
-        let each = runs.iter().flat_map(|run| calls.iter().map(move |call| (run, call)));
+        let each = runs
+            .iter()
+            .flat_map(|run| calls.iter().map(move |call| (run, call)));
         for ((also, more, at), call) in each {
             let wish = Wish {
                 kind,

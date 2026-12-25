@@ -21,6 +21,8 @@ use std::{
 };
 
 const CHANGED: &str = "cannot verify resource inputs or tools";
+/// The largest file that is read as an input.
+pub(super) const LARGEST: usize = 64 * 1024 * 1024;
 
 /// A relative path is a file of the checkout, which is copied with the resource's inputs. Any other
 /// program stays where it is, and its identity is known.
@@ -188,7 +190,7 @@ pub(super) fn fingerprint(
         if meta.is_dir() {
             continue;
         }
-        let bytes = regular::read(&root.join(&name), 64 * 1024 * 1024)
+        let bytes = regular::read(&root.join(&name), LARGEST)
             .map_err(|_| CHANGED)?
             .ok_or(CHANGED)?;
         if let Some((dir, durable)) = copy {

@@ -1,6 +1,7 @@
 //! Dispatch from keyed history through the built-in Rust runner's real scheduler.
 
 use super::rust::project;
+use super::rust_pool::boundary;
 use crate::common::{self, Sample, fixture};
 use fastgate_analytics::Store;
 use fastgate_analytics::timings::{CaseRow, Completion, RunRow, TargetRow, insights, record};
@@ -31,24 +32,34 @@ mod seeded {
 }
 "#;
 
-fn sample(part: bool) -> (Sample, Home, &'static str) {
+/// The one check of the project. With a second Cargo project beside the first, it runs one part for
+/// each of them.
+const CHECK: &str = "rust.unit";
+
+fn sample(part: bool) -> (Sample, Home) {
     let sample = project(SOURCE);
-    let root = sample.dir.path();
-    let config = "[project]\nid = 'rust-order-fixture'\n\
-                  [target.rust]\nrunner = 'rust'\nselection = 'opt-in'\nlib = true\nparallel = false\n";
-    let parts = "[target.suite]\nrunner = 'parts'\nparts = ['rust']\n";
-    crate::common::write_project(root.join("fastgate.toml"), format!("{config}{parts}")).unwrap();
+    let both = "[src/**, 'Cargo.*', other/**]";
+    let rust = boundary("unit: { programs: [lib], parallel: false }").replace("['**']", both);
+    sample.config(&[
+        ("fastgate.yaml", "id: rust-order-fixture\n"),
+        ("boundaries/rust.yaml", &rust),
+    ]);
+    if part {
+        let root = sample.dir.path();
+        sample.write(".gitignore", "target\n");
+        common::cargo::write_crate(root, "other", "", "#[test] fn beside() {}\n");
+        fixture::lock(&root.join("other"), "other");
+    }
     let home = Home::open(&Located {
         path: sample.home.path().join("fastgate"),
         source: Source::Variable,
     })
     .unwrap();
-    let target = if part { "suite" } else { "rust" };
-    seed(&home, target, part);
-    (sample, home, target)
+    seed(&home, part);
+    (sample, home)
 }
 
-fn seed(home: &Home, target: &str, part: bool) {
+fn seed(home: &Home, part: bool) {
     use std::time::{SystemTime, UNIX_EPOCH};
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let mut store = Store::open(home).unwrap();
@@ -68,12 +79,12 @@ fn seed(home: &Home, target: &str, part: bool) {
         let rows = attempt
             .iter()
             .map(|(case, status, millis)| {
-                let prefix = if part { "rust::" } else { "" };
+                let prefix = if part { "rust.unit-main::" } else { "" };
                 let id = format!("{prefix}fork-fixture {case}");
                 CaseRow {
                     case_key: keys.for_case(&id),
                     case_id: id,
-                    target: target.to_owned(),
+                    target: CHECK.to_owned(),
                     whole: false,
                     attempt: 1,
                     status: (*status).to_owned(),
@@ -83,11 +94,11 @@ fn seed(home: &Home, target: &str, part: bool) {
                 }
             })
             .collect::<Vec<_>>();
-        seed_run(&mut store, target, now, index, &rows);
+        seed_run(&mut store, now, index, &rows);
     }
 }
 
-fn seed_run(store: &mut Store, target: &str, now: Duration, index: usize, rows: &[CaseRow]) {
+fn seed_run(store: &mut Store, now: Duration, index: usize, rows: &[CaseRow]) {
     let run = RunRow {
         id: format!("seed-{index}"),
         project: "rust-order-fixture".into(),
@@ -101,7 +112,7 @@ fn seed_run(store: &mut Store, target: &str, now: Duration, index: usize, rows: 
         filter: None,
     };
     let target = TargetRow {
-        target: target.into(),
+        target: CHECK.into(),
         status: "passed".into(),
         completion: Completion::Complete,
         wall: Duration::from_secs(1),
@@ -143,8 +154,8 @@ fn run(sample: &Sample, home: &Home, args: &[&str], planted: bool) -> (Value, St
 #[test]
 fn history_orders_direct_cases_and_cases_inside_parts() {
     for part in [false, true] {
-        let (sample, home, target) = sample(part);
-        let args = ["run", "--no-fail-fast", target, "--json"];
+        let (sample, home) = sample(part);
+        let args = ["run", "--no-fail-fast", CHECK, "--json"];
         let (report, trace) = run(&sample, &home, &args, false);
         assert_eq!(
             trace.lines().collect::<Vec<_>>(),
@@ -159,22 +170,21 @@ fn history_orders_direct_cases_and_cases_inside_parts() {
                 "recovered"
             ]
         );
-        assert_eq!(report["targets"][0]["cases"]["passed"], 8);
+        let passed = 8 + usize::from(part);
+        assert_eq!(report["targets"][0]["cases"]["passed"], passed);
         assert_eq!(report["targets"][0]["cases"]["skipped"], 1);
-        // One after another, no case is left alone. A target of parts keeps nothing of it.
+        // One after another, no case is left alone. A check with parts keeps nothing of it.
         let last = Some(("fork-fixture c_recovered".to_owned(), Duration::ZERO));
-        assert_eq!(ended_last(&home, target), last.filter(|_| !part));
+        assert_eq!(ended_last(&home), last.filter(|_| !part));
     }
 }
 
 /// The case that ended last in the newest run, and how long it ran after every other one.
-fn ended_last(home: &Home, target: &str) -> Option<(String, Duration)> {
+fn ended_last(home: &Home) -> Option<(String, Duration)> {
     let until = Instant::now() + Duration::from_secs(10);
     let kept = insights::read(home.root(), "rust-order-fixture", until, false, &[]);
     let mut targets = kept.expect("history").targets.into_iter();
-    let mut found = targets
-        .find(|kept| kept.name == target)
-        .expect("the target");
+    let mut found = targets.find(|kept| kept.name == CHECK).expect("the check");
     found.log_runs.swap_remove(0).tests.last
 }
 
@@ -182,8 +192,8 @@ fn ended_last(home: &Home, target: &str) -> Option<(String, Duration)> {
 /// would start it last.
 #[test]
 fn a_case_that_failed_starts_first_until_it_passes() {
-    let (sample, home, target) = sample(false);
-    let args = ["run", "--no-fail-fast", "--no-cache", target, "--json"];
+    let (sample, home) = sample(false);
+    let args = ["run", "--no-fail-fast", "--no-cache", CHECK, "--json"];
     let first = |planted: bool| {
         let _ = fs::remove_file(sample.dir.path().join("trace"));
         let (_, trace) = run(&sample, &home, &args, planted);
@@ -211,7 +221,7 @@ fn newer_outcome(home: &Home, status: &str) {
     let row = CaseRow {
         case_key: home.case_keys().unwrap().for_case(id),
         case_id: id.into(),
-        target: "rust".into(),
+        target: CHECK.into(),
         whole: false,
         attempt: 1,
         status: status.into(),
@@ -221,14 +231,14 @@ fn newer_outcome(home: &Home, status: &str) {
     };
     let mut store = Store::open(home).unwrap();
     let index = if status == "passed" { 100 } else { 101 };
-    seed_run(&mut store, "rust", now, index, &[row]);
+    seed_run(&mut store, now, index, &[row]);
 }
 
 #[test]
 fn the_prior_failure_stops_dispatch_and_keeps_the_neighbourhood() {
-    let (sample, home, target) = sample(false);
+    let (sample, home) = sample(false);
     // With the cache, the case that fails would run twice, once to see what it opens.
-    let args = ["run", "--no-cache", target, "--json"];
+    let args = ["run", "--no-cache", CHECK, "--json"];
     let (report, trace) = run(&sample, &home, &args, true);
     assert_eq!(
         trace.lines().collect::<Vec<_>>(),

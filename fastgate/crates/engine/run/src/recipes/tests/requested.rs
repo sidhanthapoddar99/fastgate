@@ -1,25 +1,20 @@
 //! What a block asks for, and that its cleanup sees the same values at every end.
 
-use super::{NONE, Project, target};
+use super::{NONE, Project};
 use crate::recipes::Moment;
 use std::path::Path;
 
 /// A block that notes what it was given, and whose cleanup notes it too.
 fn project(end: &str) -> Project {
     let recipe = format!(
-        "[recipe.a]\nreads = ['in']\nwrites = ['a.out']\n\
-         request = {{ AT = 'port', TO = 'port', NAME = 'name', DIR = 'folder' }}\n\
-         run = [['sh', '-c', 'echo x > $DIR/x; echo a > a.out; \
+        "reads: [in]\nwrites: [a.out]\n\
+         request: {{ AT: port, TO: port, NAME: name, DIR: folder }}\n\
+         run: [[sh, -c, 'echo x > $DIR/x; echo a > a.out; \
          echo run $AT $TO $NAME $DIR >> RAN.given; {end}']]\n\
-         cleanup = [['sh', '-c', 'echo end $AT $TO {{NAME}} $DIR >> RAN.given; ls $DIR >> RAN'], \
-         ['sh', '-c', 'echo second >> RAN']]\n"
+         cleanup: [[sh, -c, 'echo end $AT $TO {{NAME}} $DIR >> RAN.given; ls $DIR >> RAN'], \
+         [sh, -c, 'echo second >> RAN']]\n"
     );
-    let boundary = format!("paths = ['**']\n{}", target("['a']"));
-    let files = [
-        ("in", "one\n"),
-        (".fastgate/boundaries/all.toml", boundary.as_str()),
-    ];
-    Project::new(&recipe, &files)
+    Project::new(&[("a", recipe)], "a", &[("in", "one\n")])
 }
 
 fn given(project: &Project) -> Vec<Vec<String>> {
@@ -58,15 +53,11 @@ fn the_commands_of_one_run_share_a_folder_that_is_gone_afterwards() {
     if crate::test_process::reran() {
         return;
     }
-    let recipe = "[recipe.a]\nreads = ['in']\nwrites = ['a.out']\n\
-                  run = [['sh', '-c', 'echo kept > $FASTGATE_RUN_DIR/x'], \
-                  ['sh', '-c', 'cp $FASTGATE_RUN_DIR/x a.out; echo $FASTGATE_RUN_DIR > RAN']]\n";
-    let boundary = format!("paths = ['**']\n{}", target("['a']"));
-    let files = [
-        ("in", ""),
-        (".fastgate/boundaries/all.toml", boundary.as_str()),
-    ];
-    let project = Project::new(recipe, &files);
+    let recipe = "reads: [in]\nwrites: [a.out]\n\
+                  run: [[sh, -c, 'echo kept > $FASTGATE_RUN_DIR/x'], \
+                  [sh, -c, 'cp $FASTGATE_RUN_DIR/x a.out; echo $FASTGATE_RUN_DIR > RAN']]\n";
+    let recipes = [("a", recipe.to_owned())];
+    let project = Project::new(&recipes, "a", &[("in", "")]);
     let folder = project.make();
     let made = std::fs::read_to_string(project.path("a.out")).unwrap();
     assert_eq!(made, "kept\n");

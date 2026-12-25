@@ -1,10 +1,9 @@
-//! Resolve path keys against the project and any explicitly declared external roots.
+//! Resolve path keys against the project.
 
 use crate::config::de::Sourced;
-use crate::config::keys::project::ProjectFile;
 use crate::config::load::path::{expand, is_glob};
 use fastgate_diag::{Diagnostic, codes, findings::finding::lexical};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod glob;
@@ -12,37 +11,15 @@ mod glob;
 /// The one word that `env` values replace.
 pub const ROOT_WORD: &str = "{root}";
 
-/// One external tree and the checks that read it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExternalInput {
-    pub root: PathBuf,
-    pub targets: BTreeSet<String>,
-}
-
 pub(super) struct Paths<'a> {
     root: PathBuf,
     home: Option<&'a Path>,
-    pub external: Vec<ExternalInput>,
 }
 
 impl<'a> Paths<'a> {
-    pub(super) fn new(
-        root: &Path,
-        home: Option<&'a Path>,
-        project: &ProjectFile,
-        faults: &mut Vec<Diagnostic>,
-    ) -> Self {
+    pub(super) fn new(root: &Path, home: Option<&'a Path>) -> Self {
         let root = fastgate_base::path::canonical(root).unwrap_or_else(|_| root.to_path_buf());
-        let external = project
-            .external
-            .iter()
-            .filter_map(|(name, item)| external(name, item, &root, home, project, faults))
-            .collect();
-        Self {
-            root,
-            home,
-            external,
-        }
+        Self { root, home }
     }
 
     /// What stands for `{root}`. A checkout whose path is not valid text keeps the word, because no
@@ -144,25 +121,17 @@ impl<'a> Paths<'a> {
         if known.starts_with(&self.root)
             // The path names its outside location itself; no link silently led there.
             || known == lexical(path)
-            || self
-                .external
-                .iter()
-                .any(|outside| known.starts_with(&outside.root))
         {
             Ok(known)
         } else {
-            Err("a link leads outside the project and its declared external roots".into())
+            Err("a link leads outside the project".into())
         }
     }
 }
 
 /// Re-resolve a step path at the moment of use. A generated directory can appear, but
 /// another canonical destination means the checked declaration no longer owns that path.
-pub(super) fn verify_step(
-    root: &Path,
-    external: &[ExternalInput],
-    step: &super::runs::Step,
-) -> fastgate_diag::Result<()> {
+pub(super) fn verify_step(root: &Path, step: &super::runs::Step) -> fastgate_diag::Result<()> {
     let home = std::env::home_dir();
     let paths = Paths {
         root: fastgate_base::path::canonical(root).map_err(|error| {
@@ -172,7 +141,6 @@ pub(super) fn verify_step(
             )
         })?,
         home: home.as_deref(),
-        external: external.to_vec(),
     };
     for configured in step.inputs.iter().chain(&step.outputs) {
         let fault = |why: String| {
@@ -194,64 +162,6 @@ pub(super) fn verify_step(
         }
     }
     Ok(())
-}
-
-fn external(
-    name: &str,
-    item: &Sourced<crate::config::keys::project::ExternalDef>,
-    root: &Path,
-    home: Option<&Path>,
-    project: &ProjectFile,
-    faults: &mut Vec<Diagnostic>,
-) -> Option<ExternalInput> {
-    super::names::check_name(name, item, "external", faults);
-    let path = &item.value.root;
-    let folder = match expand(root, home, &path.value)
-        .map_err(str::to_owned)
-        .and_then(|p| fastgate_base::path::canonical(p).map_err(|e| e.to_string()))
-    {
-        Ok(folder) if folder.is_dir() => folder,
-        result => {
-            let why = result
-                .err()
-                .unwrap_or_else(|| "the root is not a directory".into());
-            faults.push(path.diagnostic(&codes::config::BAD_VALUE, why));
-            return None;
-        }
-    };
-    if folder.parent().is_none() {
-        faults.push(path.diagnostic(
-            &codes::config::BAD_VALUE,
-            "an external root must be below /",
-        ));
-        return None;
-    }
-    let targets = item
-        .value
-        .targets
-        .iter()
-        .filter_map(|target| {
-            if project.target.contains_key(&target.value) {
-                Some(target.value.clone())
-            } else {
-                faults.push(target.diagnostic(
-                    &codes::config::BAD_VALUE,
-                    "this external tree names an undeclared target",
-                ));
-                None
-            }
-        })
-        .collect::<BTreeSet<_>>();
-    if targets.is_empty() {
-        faults.push(item.diagnostic(
-            &codes::config::BAD_VALUE,
-            "an external tree needs at least one target",
-        ));
-    }
-    Some(ExternalInput {
-        root: folder,
-        targets,
-    })
 }
 
 /// A file or build directory need not exist yet. Resolve its existing prefix and keep the suffix,

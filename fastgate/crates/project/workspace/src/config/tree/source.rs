@@ -62,7 +62,7 @@ impl Source {
     }
 }
 
-/// `fastgate.toml:3:7`, `env FASTGATE_TIER`, `flag --tier`, `built-in default`.
+/// `.fastgate/fastgate.yaml:3:7`, `env FASTGATE_LIMIT`, `flag --limit`, `built-in default`.
 impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -74,82 +74,29 @@ impl fmt::Display for Source {
     }
 }
 
-/// Turns byte offsets in one text into 1-based lines and character columns.
-pub(in crate::config) struct LineIndex<'a> {
-    text: &'a str,
-    /// The byte offset where each line starts.
-    starts: Vec<usize>,
-}
-
-impl<'a> LineIndex<'a> {
-    pub(in crate::config) fn new(text: &'a str) -> Self {
-        let starts = std::iter::once(0)
-            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-            .collect();
-        Self { text, starts }
-    }
-
-    /// The line and column of a byte offset. An offset past the end lands on the last position.
-    pub(in crate::config) fn line_col(&self, offset: usize) -> (u32, u32) {
-        let offset = offset.min(self.text.len());
-        let line = self.starts.partition_point(|&s| s <= offset) - 1;
-        let start = self.starts[line];
-        let column = self
-            .text
-            .get(start..offset)
-            .map_or(offset - start, |s| s.chars().count());
-        (to_u32(line + 1), to_u32(column + 1))
-    }
-
-    /// A file source at a byte offset.
-    pub(in crate::config) fn source(&self, file: &std::path::Path, offset: usize) -> Source {
-        let (line, column) = self.line_col(offset);
-        Source::File {
-            file: file.to_path_buf(),
-            line,
-            column,
-        }
-    }
-}
-
-fn to_u32(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn line_and_column_count_from_one_in_characters() {
-        let idx = LineIndex::new("ab\nçd\n");
-        assert_eq!(idx.line_col(0), (1, 1));
-        assert_eq!(idx.line_col(1), (1, 2));
-        assert_eq!(idx.line_col(3), (2, 1));
-        // `ç` is two bytes; `d` is the second character.
-        assert_eq!(idx.line_col(5), (2, 2));
-        assert_eq!(idx.line_col(99), (3, 1));
-    }
-
-    #[test]
     fn display_names_each_kind() {
         let file = Source::File {
-            file: "fastgate.toml".into(),
+            file: ".fastgate/fastgate.yaml".into(),
             line: 3,
             column: 7,
         };
-        assert_eq!(file.to_string(), "fastgate.toml:3:7");
+        assert_eq!(file.to_string(), ".fastgate/fastgate.yaml:3:7");
         assert_eq!(
             Source::Env {
-                var: "FASTGATE_TIER".into()
+                var: "FASTGATE_LIMIT".into()
             }
             .to_string(),
-            "env FASTGATE_TIER"
+            "env FASTGATE_LIMIT"
         );
         assert_eq!(Source::Default.to_string(), "built-in default");
         assert_eq!(
-            file.location("defaults.tier").and_then(|l| l.key),
-            Some("defaults.tier".into())
+            file.location("checks.limit").and_then(|l| l.key),
+            Some("checks.limit".into())
         );
     }
 }

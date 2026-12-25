@@ -1,4 +1,4 @@
-//! The key of a Rust target: each input in the reach of its boundary changes it, an input of
+//! The key of a group of Rust tests: each input in the reach of its boundary changes it, an input of
 //! another boundary does not, and an unchanged tree keys alike in two runs and two checkouts of
 //! one commit.
 
@@ -7,28 +7,29 @@ use crate::declared::{Derived, Hints, Sees};
 use crate::ordinary::{KeyedRun, Results, VerdictScope};
 use fastgate_base::test_wait::once;
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, load, test_project};
 use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
-const CONFIG: &str = r#"
-[boundary.suite]
-paths = ["a/**"]
-uses = ["shared"]
-[boundary.shared]
-paths = ["shared/**"]
-[boundary.other]
-paths = ["b/**"]
-[target.t]
-boundary = "suite"
-runner = "rust"
-packages = ["a"]
-reads = ["fixtures/**"]
-"#;
+const SUITE: &str = "\
+language: rust
+paths: ['a/**']
+uses: [shared]
+lint: false
+format: false
+typecheck: false
+test:
+  t: { reads: ['fixtures/**'] }
+";
 
-const FILES: [(&str, &str); 9] = [
-    ("fastgate.toml", CONFIG),
+const CONFIG: [(&str, &str); 3] = [
+    ("boundaries/suite.yaml", SUITE),
+    ("boundaries/shared.yaml", "paths: ['shared/**']\n"),
+    ("boundaries/other.yaml", "paths: ['b/**']\n"),
+];
+
+const FILES: [(&str, &str); 8] = [
     (
         "Cargo.toml",
         "[workspace]\nmembers = [\"a\", \"b\", \"shared\"]\n",
@@ -63,7 +64,7 @@ impl Checkout {
         fs::write(path, text).unwrap();
     }
 
-    /// The target's key, with the toolchain report and environment value given.
+    /// The group's key, with the toolchain report and environment value given.
     fn key(&self, store: &Results, rustc: &str, value: &str) -> String {
         let folders = [self.root.join("a"), self.root.join("shared")];
         let files = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"].map(|f| self.root.join(f));
@@ -93,7 +94,7 @@ impl Checkout {
             whole: Some(inputs.whole()),
             facts: &facts,
         };
-        store.verdict_key(scope, "t", run).selector
+        store.verdict_key(scope, "suite.t", run).selector
     }
 
     fn common_git_dir(&self) -> PathBuf {
@@ -118,14 +119,9 @@ impl Fixture {
         for (name, text) in FILES {
             let path = root.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            match name {
-                "fastgate.toml" => {
-                    fastgate_workspace::config::migrate::write_test_project(path, text)
-                }
-                _ => fs::write(path, text),
-            }
-            .unwrap();
+            fs::write(path, text).unwrap();
         }
+        test_project::write(&root, &CONFIG);
         git(&root, &["init", "-q"]);
         git(&root, &["add", "--", "."]);
         git(
@@ -158,7 +154,7 @@ impl Fixture {
         self.main.key(&self.store(), RUSTC, "1")
     }
 
-    /// Whether the change moves the target's key.
+    /// Whether the change moves the group's key.
     fn moves(&self, change: impl FnOnce(&Checkout)) -> bool {
         let before = self.key();
         change(&self.main);

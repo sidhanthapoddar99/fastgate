@@ -323,4 +323,17 @@ mod tests {
         assert!(refused(Tool::Tsc, &s(&["-p", "tsconfig.app.json"])).is_some());
         assert!(refused(Tool::Oxlint, &s(&["--max-warnings=0"])).is_none());
     }
+
+    /// That mode skips the lint rules, so its count of checked files proves no lint ran.
+    #[test]
+    fn a_lint_may_not_check_only_the_types() {
+        for word in ["--type-check-only", "--Type-Check-Only"] {
+            let why = refused_unit_args(Tool::Oxlint, &s(&[word]));
+            assert!(why.is_some_and(|why| why.contains("--type-check-only")));
+        }
+        assert_eq!(
+            refused_unit_args(Tool::Oxlint, &s(&["--max-warnings=0"])),
+            None
+        );
+    }
 }

@@ -41,9 +41,6 @@ pub(crate) struct Built {
     pub version: String,
     /// Every file the compilers read for this build.
     pub compiled: CompiledInputs,
-    /// The files among them that the build itself made, by their paths from `dir`.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
-    pub made: BTreeSet<String>,
     /// Where the build takes the checkout from, when it shares its compiles.
     pub place: Option<Place>,
     _folder: Folder,
@@ -129,7 +126,6 @@ impl Builder<'_> {
             ctest: self.program(&entries, "CMAKE_CTEST_COMMAND", "ctest"),
             version: record.cmake.1,
             compiled,
-            made: record.made.unwrap_or_default(),
             place: self.place(&folder),
             _folder: folder,
         })
@@ -193,7 +189,7 @@ impl Builder<'_> {
         record.files = seen;
         let asked = match &record.asked {
             Some(asked) if configure != Configure::FreshCache => {
-                asked.configure(self.ctx.root, asked::promise(self.ctx.root).as_ref())
+                asked.configure(self.ctx.root, self.project.promise.as_ref())
             }
             _ => Ok(Configure::Again),
         };
@@ -238,8 +234,7 @@ impl Builder<'_> {
         let trace = folder.trace();
         argv.extend(asked::trace_to(&trace));
         let walk = self.span("cmake_configure_walk");
-        let promise = asked::promise(self.ctx.root);
-        let before = asked::tree(self.ctx.root, promise.as_ref());
+        let before = asked::tree(self.ctx.root, self.project.promise.as_ref());
         let before = before.map_err(|why| self.fault(why))?;
         drop(walk);
         let place = self.place(folder);
@@ -307,7 +302,7 @@ impl Builder<'_> {
 
     /// Runs the build tool, and records what it read. A build that failed is recorded too, because
     /// the objects it made stay. One that was stopped counts as cut off. `whole` says that the
-    /// folder's last build recorded what it read.
+    /// folder's last build recorded what it read; without that, what every object read counts.
     fn compile(
         &self,
         folder: &Folder,
@@ -346,12 +341,10 @@ impl Builder<'_> {
             return Err(Stop::Fault(why));
         }
         let _deps = self.span("cmake_deps_read");
-        let since = record.made.as_ref().map_or((0, 0), |_| started);
-        let read = deps::read(entries, &dir, since, whole, &|argv, line| {
+        let read = deps::read(entries, &dir, whole.then_some(started), &|argv, line| {
             self.lines(argv, line).map_err(|why| why.cause)
         });
-        let (read, made) = read.map_err(|why| self.fault(why))?;
-        record.made.get_or_insert_default().extend(made);
+        let read = read.map_err(|why| self.fault(why))?;
         let configured = self.configured(folder, record, entries);
         record.files.read(&configured, started, false);
         record.files.read(&read, started, true);

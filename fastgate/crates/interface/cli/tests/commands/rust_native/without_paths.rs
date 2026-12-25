@@ -1,22 +1,26 @@
-//! `[gate.without-paths]` leaves a rung's proof unrequired for the changed sources it names, and
-//! nothing else: the units still run, their findings still fail the rung, and a changed source the
-//! waiver does not name still needs a unit's pass.
+//! `except` below `lint` or `typecheck` leaves a rung's proof unrequired for the changed sources it
+//! names, and nothing else: Clippy still runs, its findings still fail the rung, and a changed source
+//! that no `except` names still needs a check's pass.
 
-use super::{CONFIG, fs, git, project, report_with_env};
-use crate::common::Sample;
+use super::{UNIT, app, fs, project, report_with_env, set_app};
+use crate::common::{Sample, commit};
 use serde_json::{Value, json};
 
-/// The fixture with `waivers` as its `[gate.without-paths]` table.
-fn waiving(waivers: &str) -> Sample {
+/// The fixture whose lint and typecheck are each without one glob, or without none.
+fn waiving(lint: Option<&str>, typecheck: Option<&str>) -> Sample {
     let sample = project();
-    let root = sample.dir.path();
-    let config = format!("[gate.without-paths]\n{waivers}\n{CONFIG}");
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
-    git(root, &["commit", "-qam", "waive the scratch folder"]);
+    let except = |glob: Option<&str>| glob.map_or_else(String::new, |glob| format!("'{glob}'"));
+    let lint = format!("lint: {{ except: [{}] }}\n", except(lint));
+    let typecheck = format!(
+        "typecheck: {{ all-targets: true, except: [{}] }}\n",
+        except(typecheck)
+    );
+    set_app(&sample, &app(&[&lint, &typecheck, UNIT]));
+    commit(sample.dir.path(), "waive the scratch folder");
     sample
 }
 
-const SCRATCH: &str = "lint = [\"src/scratch/**\"]\ntypecheck = [\"src/scratch/**\"]";
+const SCRATCH: Option<&str> = Some("src/scratch/**");
 
 fn gate(sample: &Sample, expected: i32) -> Value {
     report_with_env(sample, &["gate", "--changed"], expected, &[])
@@ -30,12 +34,13 @@ fn rungs(doc: &Value) -> &[Value] {
 /// when a waiver names it, and the report says which rule left it unchecked.
 #[test]
 fn a_waived_source_that_no_unit_checked_needs_no_pass() {
-    let sample = waiving(SCRATCH);
+    let sample = waiving(SCRATCH, SCRATCH);
     sample.write("src/scratch/tool.rs", "pub fn tool() {}\n");
     let doc = gate(&sample, 0);
     let waived = json!([{"path": "src/scratch/tool.rs", "rule": "src/scratch/**"}]);
-    for rung in rungs(&doc) {
-        assert_eq!(rung["status"], "passed", "{doc:#}");
+    // The lint checks the types on its way, so the typecheck rung has no check of its own to start.
+    for (rung, status) in rungs(&doc).iter().zip(["passed", "no-work"]) {
+        assert_eq!(rung["status"], status, "{doc:#}");
         assert_eq!(rung["details"]["waived"], waived, "{rung:#}");
         assert!(!rung.to_string().contains("FG9016"), "{rung:#}");
     }
@@ -52,7 +57,7 @@ fn a_waived_source_that_no_unit_checked_needs_no_pass() {
 /// one FG9016 names.
 #[test]
 fn an_unwaived_source_beside_a_waived_one_still_needs_a_pass() {
-    let sample = waiving(SCRATCH);
+    let sample = waiving(SCRATCH, SCRATCH);
     sample.write("src/scratch/tool.rs", "pub fn tool() {}\n");
     sample.write("src/orphan.rs", "pub fn orphan() {}\n");
     let doc = gate(&sample, 3);
@@ -69,7 +74,7 @@ fn an_unwaived_source_beside_a_waived_one_still_needs_a_pass() {
 /// A file a unit checked is proved, not waived, even when a waiver also names it.
 #[test]
 fn a_checked_source_is_never_reported_as_waived() {
-    let sample = waiving("lint = [\"src/child.rs\"]");
+    let sample = waiving(Some("src/child.rs"), None);
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
     let doc = gate(&sample, 0);
     for rung in rungs(&doc) {
@@ -81,7 +86,7 @@ fn a_checked_source_is_never_reported_as_waived() {
 /// A waiver never hides a finding: the units still run over a waived file and fail the rung.
 #[test]
 fn a_finding_in_a_waived_file_still_fails_the_rung() {
-    let sample = waiving("lint = [\"src/*.rs\"]\ntypecheck = [\"src/*.rs\"]");
+    let sample = waiving(Some("src/*.rs"), Some("src/*.rs"));
     let root = sample.dir.path();
     fs::write(root.join("src/lib.rs"), "mod child;\n// bad-type\n").unwrap();
     let doc = gate(&sample, 1);

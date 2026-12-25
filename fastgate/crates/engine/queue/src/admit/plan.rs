@@ -793,8 +793,8 @@ mod tests {
             .admit(request("all", 8, dir.path()), Wait::No, &mut |_| {})
             .expect("all threads");
         let before = fastgate_base::started::Mark::now();
-        let soon = Wait::Until(Instant::now() + Duration::from_millis(50));
         let next = request("next", 8, &dir.path().join("next"));
+        let soon = Wait::Until(Instant::now() + Duration::from_millis(500));
         assert!(q.admit(next, soon, &mut |_| {}).is_err());
         assert!(!before.quiet());
         drop(held);

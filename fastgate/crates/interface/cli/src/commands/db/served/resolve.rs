@@ -1,4 +1,4 @@
-//! A `[database.<name>]` table and the global `[db]` section, resolved into what the broker runs.
+//! A `[database.<name>]` table, resolved into what the broker runs.
 
 use crate::frame::spec::Failure;
 use fastgate_db::server::Spec;
@@ -6,7 +6,7 @@ use fastgate_db::{Database, Hook, template};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_run::verdict_cache::ask_managers;
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::config::database::{DatabaseDef, HookDef};
+use fastgate_workspace::config::database::{DatabaseDef, DbSection, HookDef};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure>
     };
     // The loader checked every value of the table: names, ranges, globs and commands.
     let def: &DatabaseDef = &def.value;
-    let global = loaded.global_db();
+    let limits = DbSection::default();
     let mut db = Database {
         project_id: crate::runview::project_id(loaded)?.as_str().to_owned(),
         name: name.to_owned(),
@@ -39,9 +39,9 @@ pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure>
             settings: def.settings.clone(),
             container_named: names_container(def),
             shards: def.shards.value,
-            max_connections: global.max_connections,
-            memory: global.memory,
-            tmpfs: global.tmpfs,
+            max_connections: limits.max_connections,
+            memory: limits.memory,
+            tmpfs: limits.tmpfs,
         },
         schemas: def.schemas.value.clone(),
         inputs: def.inputs.value.clone(),
@@ -53,7 +53,7 @@ pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure>
         before_rename: def.before_rename.as_ref().map(hook),
         after_copy: def.after_copy.as_ref().map(hook),
         before_drop: def.before_drop.as_ref().map(hook),
-        idle_stop: std::time::Duration::from_secs(u64::from(global.idle_stop_minutes) * 60),
+        idle_stop: std::time::Duration::from_secs(u64::from(limits.idle_stop_minutes) * 60),
     };
     db.build_program = build_program(&db);
     Ok(db)

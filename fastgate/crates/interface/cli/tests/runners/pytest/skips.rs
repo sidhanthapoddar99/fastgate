@@ -9,7 +9,7 @@ const TESTS: &str = "import pytest\n\
     def test_refund():\n    pass\n";
 
 fn skip(case: &str) -> String {
-    format!("[[skip]]\ncase = '{case}'\nreason = 'r'\nuntil = 2999-01-01\n")
+    format!("- {{ case: '{case}', reason: r, until: 2999-01-01 }}\n")
 }
 
 #[test]
@@ -35,7 +35,7 @@ fn the_list_leaves_out_exact_cases_in_one_process_and_in_groups() {
             list += &skip("test_b.py test_other");
             skipped += 1;
         }
-        suite.write(".fastgate/skip.toml", &list);
+        suite.write(".fastgate/skip.yaml", &list);
         let ran = suite.run(&["--cache"]);
         assert_eq!(ran.exit, 0, "{:#}", ran.doc);
         assert_eq!(ran.doc["cases"]["skipped"], skipped, "{:#}", ran.doc);
@@ -60,13 +60,13 @@ fn the_list_leaves_out_exact_cases_in_one_process_and_in_groups() {
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_suite_with_every_case_left_out_is_no_pass_and_xdist_refuses() {
     let suite = Suite::new(&[("test_a.py", "def test_one():\n    pass\n")]);
-    suite.write(".fastgate/skip.toml", &skip("test_a.py test_one"));
+    suite.write(".fastgate/skip.yaml", &skip("test_a.py test_one"));
     let ran = suite.run(&[]);
     assert_ne!(ran.exit, 0, "{:#}", ran.doc);
     assert_eq!(ran.doc["cases"]["skipped"], 1, "{:#}", ran.doc);
 
-    let suite = Suite::with("args = ['-n', '2']", &[("test_a.py", TESTS)]);
-    suite.write(".fastgate/skip.toml", &skip("test_a.py test_refund"));
+    let suite = Suite::with("flags: ['-n', '2']", &[("test_a.py", TESTS)]);
+    suite.write(".fastgate/skip.yaml", &skip("test_a.py test_refund"));
     let ran = suite.run(&[]);
     assert_eq!(ran.exit, 3, "{:#}", ran.doc);
     let said = ran.doc.to_string();

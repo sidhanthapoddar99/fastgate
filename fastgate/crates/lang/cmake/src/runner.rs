@@ -26,9 +26,6 @@ mod apart;
 mod call;
 pub(crate) mod lanes;
 mod leftovers;
-#[cfg(target_os = "linux")]
-mod programs;
-mod reds;
 
 pub(crate) struct CmakeRunner<'a> {
     pub suite: &'a Suite,
@@ -220,36 +217,15 @@ impl CmakeRunner<'_> {
             ctx,
             built,
             tests: &tests,
-            reds: reds::Reds::new(ctx.target, built),
             width,
         };
-        #[cfg(target_os = "linux")]
-        let (decided, kept) = {
-            let _decide = fastgate_base::trace::target_span("cmake_programs_decide", ctx.target);
-            programs::decide(&place, &mut chosen)
-        };
-        #[cfg(not(target_os = "linux"))]
-        let kept: Vec<CaseResult> = Vec::new();
         // CTest reads a choice of no test as a choice of every test.
-        let ran = match chosen.is_empty() {
-            true => Ok((Ended::of_nothing().end, Vec::new(), apart::Again(false))),
-            false => self.run(&place, &chosen, sink),
+        let (mut end, warnings) = match chosen.is_empty() {
+            true => (Ended::of_nothing().end, Vec::new()),
+            false => self.run(&place, &chosen, sink)?,
         };
-        place.reds.all_ended();
-        let (mut end, warnings, again) = ran?;
-        let rows = end.report.rows().unwrap_or_default();
-        place.reds.hear_last(rows, ctx.run.budget);
-        #[cfg(target_os = "linux")]
-        if let (Some(decided), Some(rows)) = (decided, end.report.rows()) {
-            let _settle = fastgate_base::trace::target_span("cmake_programs_settle", ctx.target);
-            programs::settle(&place, decided, rows, again);
-        }
-        #[cfg(not(target_os = "linux"))]
-        let apart::Again(_) = again;
-        end.no_cases &= kept.is_empty();
         if let Report::Read(rows) = &mut end.report {
             rows.extend(left_out);
-            rows.extend(kept);
         }
         let rows = end.report.rows().unwrap_or_default();
         let cases = Listing::Cases(selected(ids, rows, filter));
@@ -311,11 +287,11 @@ fn no_tests(ctx: &RunCtx<'_>, dir: &std::path::Path) -> Diagnostic {
         .max_by_key(|name| name.contains("BUILD"));
     let why = match option {
         Some(name) => format!(
-            "the option `{name}` is off. If it holds the tests back, set `configure = \
-             [\"-D{name}=ON\"]` in the target"
+            "the option `{name}` is off. If it holds the tests back, set `configure: {{ flags: \
+             [-D{name}=ON] }}` in the language's file"
         ),
-        None => "if an option holds the tests back, turn it on with `configure = \
-                 [\"-D<option>=ON\"]` in the target"
+        None => "if an option holds the tests back, turn it on with `configure: { flags: \
+                 [-D<option>=ON] }` in the language's file"
             .to_owned(),
     };
     Diagnostic::error(

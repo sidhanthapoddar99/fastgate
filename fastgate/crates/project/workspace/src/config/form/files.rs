@@ -217,8 +217,8 @@ fn level(folder: &Path, local: bool, listed: &mut Listed) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the file or folder belonged to the config of fastgate 0.8. It stays until its project has
-/// moved, and only `fastgate check` names it.
+/// Whether the file or folder belonged to the config of fastgate 0.8. It may stay beside the new
+/// files, and nothing reads it.
 fn of_the_old_form(path: &Path) -> bool {
     let ending = path.extension();
     ending.is_some_and(|ending| ending == "toml" || ending == "old")

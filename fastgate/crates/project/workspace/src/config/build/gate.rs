@@ -1,9 +1,8 @@
-//! `gate.without` and `gate.without-paths`: the rungs and the paths a project leaves
-//! unchecked on purpose, checked against its units.
+//! `gate.without` and `except`: the rungs and the paths that a project leaves unchecked on purpose,
+//! checked against its units.
 
 use crate::config::de::Sourced;
-use crate::config::keys::gate::{GateRung, GateSection};
-use crate::select::braces::{MAX_ALTERNATIVES, alternatives};
+use crate::config::keys::gate::{GateRung, WithoutPathsSection};
 use crate::select::matcher::PatternSet;
 use crate::select::{Model, Pattern, Rung};
 use fastgate_diag::{Diagnostic, codes};
@@ -44,7 +43,7 @@ pub(super) fn without(
     rungs
 }
 
-/// `gate.without-paths` compiled: per rung, the globs whose changed sources need no pass there.
+/// Per rung, the globs whose changed sources need no pass there.
 #[derive(Debug, Clone, Default)]
 pub struct WithoutPaths {
     lint: Option<PatternSet>,
@@ -100,111 +99,19 @@ impl WithoutPaths {
     }
 }
 
-/// Compiles each rung's globs with the selection glob rules, after [`waiver_fault`] has checked
-/// that each one names folders or files under one literal folder. A rung that `gate.without`
-/// already leaves out takes no paths, because the two would say the same thing twice.
-pub(super) fn without_paths(
-    section: &GateSection,
+/// Compiles the globs of each rung that no check looks at. A rung that `without` already leaves out
+/// needs none.
+pub(super) fn unchecked(
+    section: &WithoutPathsSection,
     without: &[GateRung],
     faults: &mut Vec<Diagnostic>,
 ) -> WithoutPaths {
     let mut compiled = WithoutPaths::default();
     for rung in GateRung::ALL {
-        let globs = section.unchecked.of(rung);
-        if !(globs.is_empty() || without.contains(&rung)) {
+        let globs = section.of(rung);
+        if !globs.is_empty() && !without.contains(&rung) {
             compiled.compile(rung, globs, faults);
-            continue;
-        }
-        let globs = section.without_paths.of(rung);
-        let Some(first) = globs.first() else {
-            continue;
-        };
-        if without.contains(&rung) {
-            faults.push(first.diagnostic(
-                &codes::config::BAD_VALUE,
-                format!(
-                    "`gate.without-paths.{0}` waives paths on the {0} rung, which `gate.without` \
-                     already leaves out; remove one of the two",
-                    rung.name()
-                ),
-            ));
-            continue;
-        }
-        let refused: Vec<Diagnostic> = globs
-            .iter()
-            .filter_map(|glob| {
-                let why = waiver_fault(&glob.value, rung)?;
-                Some(glob.diagnostic(&codes::config::BAD_VALUE, why))
-            })
-            .collect();
-        match refused.is_empty() {
-            true => compiled.compile(rung, globs, faults),
-            false => faults.extend(refused),
         }
     }
     compiled
 }
-
-/// Why a waiver glob cannot stand, if it cannot. A waiver leaves named folders or files
-/// unchecked, so every brace alternative starts with a literal folder or file name, a component
-/// with no glob character, and `/` is its only separator. A glob that can match in every folder,
-/// such as `**/*.rs`, waives a whole language, and a whole rung is what `gate.without` says.
-fn waiver_fault(glob: &str, rung: GateRung) -> Option<String> {
-    if glob.is_empty() {
-        return Some("the glob is empty; name the folders or files to leave unchecked".into());
-    }
-    if glob.starts_with('!') {
-        return Some(format!(
-            "`{glob}` reads as a negation, which `gate.without-paths` does not take; list only \
-             the paths to leave unchecked"
-        ));
-    }
-    if glob.contains('\\') {
-        return Some(format!(
-            "`{glob}` separates folders with `\\`; write `/`, the only separator a waiver takes"
-        ));
-    }
-    // A class can hide a brace or a separator, as `{api/[}],*}` hides `*`, so the brace reading
-    // below could see a different glob from the compiler's. A waiver names paths and needs none.
-    if glob.contains(['[', ']']) {
-        return Some(format!(
-            "`{glob}` holds a character class `[...]`; a waiver names folders and files, so \
-             write each name out, or list them as `{{a,b}}`"
-        ));
-    }
-    let Some(alternatives) = alternatives(glob) else {
-        return Some(format!(
-            "`{glob}` has more than {MAX_ALTERNATIVES} brace alternatives"
-        ));
-    };
-    alternatives.iter().find_map(|one| {
-        let first = one.split('/').next().unwrap_or_default();
-        Some(if one.split('/').any(|part| part == "..") {
-            format!("`{glob}` holds a `..` component; a waiver names paths inside the project")
-        } else if one.starts_with('/') {
-            format!("`{glob}` is absolute; a waiver is relative to the project root")
-        } else if is_drive(first) {
-            format!("`{glob}` names a drive; a waiver is relative to the project root")
-        } else if first.is_empty() || first == "." || first.contains(GLOB_CHARACTERS) {
-            format!(
-                "`{glob}` does not start with a folder name, so it can waive files in every \
-                 folder; start it with the folder it leaves unchecked, such as `apps/x/tests/**`. \
-                 To leave the whole {} rung out, name it in `gate.without`",
-                rung.name()
-            )
-        } else {
-            return None;
-        })
-    })
-}
-
-/// Whether a first component starts with a Windows drive, as `C:` and the drive-relative `C:foo`
-/// do.
-fn is_drive(first: &str) -> bool {
-    let mut chars = first.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':')
-}
-
-/// The characters that make a path component a pattern rather than a name. A class is refused
-/// before this is read.
-const GLOB_CHARACTERS: &[char] = &['*', '?', '{', '}'];

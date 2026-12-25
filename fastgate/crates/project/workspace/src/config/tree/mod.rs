@@ -1,15 +1,12 @@
-//! A config document as a tree of values, each with its source. Every layer (a TOML or YAML file, the extra
-//! JSON, the environment, the flags) becomes one tree, the layers merge into one, and only then are
-//! the typed structs read from it, so every leaf of the result still knows where it came from.
+//! A config document as a tree of values, each with its source. Every layer (a YAML file, the
+//! environment, the flags) becomes one tree, the layers merge into one, and only then are the typed
+//! structs read from it, so every leaf of the result still knows where it came from.
 
 use source::Source;
 use std::collections::BTreeMap;
 
-pub mod json_doc;
-mod json_strict;
 pub mod merge;
 pub mod source;
-pub mod toml_doc;
 pub(in crate::config) mod yaml_doc;
 
 /// One value and where it was written.
@@ -17,11 +14,11 @@ pub(in crate::config) mod yaml_doc;
 pub struct Node {
     pub value: Value,
     pub source: Source,
-    /// For an element of an array, its index in the file that wrote it. Merging joins `rule`
-    /// lists, so an error about a rule names its place in its own file, not in the joined list.
+    /// For an element of an array, its index in the file that wrote it. Merging joins `skip`
+    /// lists, so an error about an entry names its place in its own file, not in the joined list.
     pub local_index: Option<usize>,
-    /// When a renamed key or alias was normalized to its new path, the original table and key
-    /// spelling (such as `defaults.budget` or `testing.threads`) for diagnostics and `explain`.
+    /// Where the model's key is not the one that a person wrote, such as `checks.limit`, the
+    /// written one, for a diagnostic and `explain`.
     pub original_key: Option<String>,
     /// A bare number or true/false as it stands in a YAML file, such as `1.10`. Where the config
     /// wants a text, this is the text.
@@ -55,6 +52,15 @@ impl Node {
             written: None,
         }
     }
+
+    /// The value where the config wants a text. A YAML file has a bare number for it as it is
+    /// written.
+    pub fn text(&self) -> Option<&str> {
+        match (&self.written, &self.value) {
+            (Some(text), _) | (None, Value::String(text)) => Some(text),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -63,8 +69,6 @@ pub enum Value {
     Integer(i64),
     Float(f64),
     Bool(bool),
-    /// A TOML date or time, kept as its text. No key takes one, so it only ever fails a type check.
-    Datetime(String),
     Array(Vec<Node>),
     Table(Table),
 }
@@ -77,7 +81,6 @@ impl Value {
             Self::Integer(_) => "an integer",
             Self::Float(_) => "a float",
             Self::Bool(_) => "a boolean",
-            Self::Datetime(_) => "a date",
             Self::Array(_) => "an array",
             Self::Table(_) => "a table",
         }
@@ -180,7 +183,7 @@ impl Node {
     pub fn to_json(&self) -> serde_json::Value {
         use serde_json::Value as Json;
         match &self.value {
-            Value::String(s) | Value::Datetime(s) => Json::from(s.as_str()),
+            Value::String(s) => Json::from(s.as_str()),
             Value::Integer(i) => Json::from(*i),
             Value::Float(x) => Json::from(*x),
             Value::Bool(b) => Json::from(*b),
@@ -194,7 +197,7 @@ impl Node {
     }
 }
 
-/// The dotted form of a key path, quoting a segment that is not a bare TOML key.
+/// The dotted form of a key path, quoting a segment that is no plain word.
 pub fn join_key(parent: &str, key: &str) -> String {
     let bare = !key.is_empty()
         && key
@@ -212,7 +215,7 @@ pub fn join_key(parent: &str, key: &str) -> String {
     }
 }
 
-/// The key path of an array element, such as `rule[3]`.
+/// The key path of an array element, such as `skip[3]`.
 pub fn join_index(parent: &str, index: usize) -> String {
     format!("{parent}[{index}]")
 }
@@ -226,6 +229,6 @@ mod tests {
         assert_eq!(join_key("", "target"), "target");
         assert_eq!(join_key("target", "platform-api"), "target.platform-api");
         assert_eq!(join_key("target", "a.b"), "target.\"a.b\"");
-        assert_eq!(join_index("rule", 2), "rule[2]");
+        assert_eq!(join_index("skip", 2), "skip[2]");
     }
 }

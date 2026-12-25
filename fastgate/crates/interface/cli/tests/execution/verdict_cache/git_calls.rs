@@ -190,10 +190,7 @@ exit $code
 "#;
     for (question, edit, script) in edits {
         let mut f = Fixture::new();
-        f.configure(&CONFIG.replace(
-            r#""migrations/**""#,
-            r#""migrations/**", "gen/**", "logs/**""#,
-        ));
+        f.configure(&CONFIG.replace("'migrations/**'", "'migrations/**', 'gen/**', 'logs/**'"));
         f.write(".gitignore", "/gen/\n/logs/\n/node_modules/\n");
         f.write("gen/old.txt", "");
         f.commit_inputs();
@@ -208,7 +205,7 @@ exit $code
         f.prime();
         fs::write(&after, script).unwrap();
         let before = f.count();
-        let out = f.invoke(&["run", "--cache", "--json", "t"], "one");
+        let out = f.invoke(&["run", "--cache", "--json", CHECK], "one");
         assert!(
             !after.exists(),
             "{edit}: Git was not asked for the {question}"

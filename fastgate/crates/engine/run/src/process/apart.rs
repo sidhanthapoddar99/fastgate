@@ -71,6 +71,7 @@ impl Launcher {
             env: self.env.clone(),
             unexported_env: self.unexported_env.clone(),
             removed_env: self.removed_env.clone(),
+            own_env: self.own_env.clone(),
             isolated_environment: self.isolated_environment,
             log: Arc::clone(&self.log),
             log_path: self.log_path.clone(),

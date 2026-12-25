@@ -1,5 +1,5 @@
-//! What a person hears of a program that a check left in Cargo's build folder and that a test reads.
-
+//! A profile directory can change without leaving a file behind. Mention
+//! dep-info only for a visible file, never on the strength of a folder stamp.
 use crate::process::redact::Redactor;
 use fastgate_cache::declared::may_read_ignored;
 use fastgate_workspace::{
@@ -27,8 +27,8 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
         .flat_map(|t| t.inputs())
         .cloned()
         .collect();
-    for block in loaded.config.recipes.blocks.values() {
-        reads.extend(block.reads.iter().cloned());
+    for (_, prereq) in loaded.config.all_prerequisites() {
+        reads.extend(prereq.read_patterns());
     }
     for resource in loaded.project.resource.values() {
         reads.extend(resource.value.input_patterns(&loaded.root));
@@ -52,7 +52,7 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
                 .any(mentions)
             || Scope::new(&loaded.project, name)
                 .ok()
-                .is_none_or(|scope| scope.may_include(root))
+                .is_none_or(|scope| scope.may_take_back_below(root))
             || tool_reads(&run.kind, cwd, &absolute)
         {
             return true;
@@ -62,18 +62,19 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
 }
 
 fn recipe_or_resource_reads(loaded: &Loaded, root: &str, absolute: &Path) -> bool {
-    let in_recipes = loaded.config.recipes.blocks.values().any(|block| {
-        let cwd = loaded.root.join(&block.root);
-        cwd.starts_with(absolute)
-            || block
-                .run
-                .iter()
-                .flatten()
-                .chain(block.cleanup.iter().flatten())
-                .chain(&block.wrap)
-                .chain(block.env.values())
-                .any(|word| mentions_tree(&cwd, word, absolute, root))
-    });
+    let in_recipes = loaded
+        .config
+        .all_prerequisites()
+        .into_iter()
+        .any(|(_, prereq)| {
+            let cwd = prereq.cwd(&loaded.root);
+            cwd.starts_with(absolute)
+                || prereq
+                    .arg_words()
+                    .into_iter()
+                    .chain(prereq.env_values())
+                    .any(|word| mentions_tree(&cwd, word, absolute, root))
+        });
     if in_recipes {
         return true;
     }

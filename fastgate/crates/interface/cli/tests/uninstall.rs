@@ -2,9 +2,21 @@
 //! account home, as the installer puts it, with the queue, scratch and RAM folders inside the
 //! test's own folder, so nothing of the real account is read or removed.
 
+use fastgate_workspace::config::test_project;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+/// Copies a program in a process of its own. A child that another test thread forks holds every file
+/// that this process has open for writing, and the kernel starts no such file ("Text file busy").
+fn copy_program(from: &Path, to: &Path) {
+    if cfg!(unix) {
+        let done = Command::new("cp").arg(from).arg(to).status();
+        assert!(done.expect("cp starts").success(), "{}", to.display());
+    } else {
+        std::fs::copy(from, to).expect("a copy of the program");
+    }
+}
 
 struct Installed {
     _dir: tempfile::TempDir,
@@ -22,7 +34,7 @@ impl Installed {
             std::fs::create_dir(base.join(folder)).expect("runtime folders");
         }
         let program = bin.join(format!("fastgate{}", std::env::consts::EXE_SUFFIX));
-        std::fs::copy(env!("CARGO_BIN_EXE_fastgate"), &program).expect("install the program");
+        copy_program(env!("CARGO_BIN_EXE_fastgate").as_ref(), &program);
         Self {
             _dir: dir,
             base,
@@ -105,12 +117,8 @@ fn lay_out(t: &Installed) -> Layout {
     let home = t.at("home/.fastgate");
     assert!(home.join("VERSION").is_file());
     let project = t.at("home/project");
-    std::fs::create_dir_all(project.join(".fastgate/boundaries")).expect("project");
-    fastgate_workspace::config::migrate::write_test_project(
-        project.join("fastgate.toml"),
-        "[project]\nid = \"p\"\n",
-    )
-    .expect("config");
+    test_project::write(&project, &[("fastgate.yaml", "id: p\n")]);
+    std::fs::create_dir(project.join(".fastgate/boundaries")).expect("project");
     std::fs::create_dir_all(t.at("runtime/fastgate/queue")).expect("queue folder");
     let scratch = [
         t.at("scratch/fastgate/scratch"),
@@ -122,7 +130,7 @@ fn lay_out(t: &Installed) -> Layout {
     let ram = ram_folder(t);
     std::fs::create_dir_all(ram.join("run-left")).expect("RAM folder");
     std::fs::create_dir(t.at("other")).expect("other");
-    std::fs::copy(&t.program, t.at("other/fastgate")).expect("another copy");
+    copy_program(&t.program, &t.at("other/fastgate"));
     Layout {
         home,
         project,
@@ -182,7 +190,7 @@ fn yes_removes_all_it_listed(t: &Installed, l: &Layout) {
 
 fn what_is_not_fastgates_stays(t: &Installed, l: &Layout) {
     assert!(
-        l.project.join("fastgate.toml").is_file(),
+        l.project.join(".fastgate/fastgate.yaml").is_file(),
         "a project's files stay"
     );
     assert!(l.project.join(".fastgate/boundaries").is_dir());

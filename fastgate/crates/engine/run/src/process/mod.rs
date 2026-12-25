@@ -38,7 +38,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_store::logs::TextLog;
 use redact::Redactor;
 use scope::Slice;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -66,6 +66,8 @@ pub struct Launcher {
     /// guard.
     unexported_env: Vec<&'static str>,
     removed_env: Vec<&'static str>,
+    /// The names that the config sets for this target.
+    own_env: BTreeSet<String>,
     isolated_environment: bool,
     log: Arc<Mutex<TextLog>>,
     log_path: PathBuf,
@@ -251,6 +253,7 @@ impl Launcher {
             env: env.clone(),
             unexported_env: Vec::new(),
             removed_env: Vec::new(),
+            own_env: BTreeSet::new(),
             isolated_environment: false,
             log,
             log_path,
@@ -301,7 +304,8 @@ impl Launcher {
     }
 
     /// Split a binding once. Database outputs also fence inherited
-    /// settings, including settings supplied by a native runner.
+    /// settings, including settings supplied by a native runner. What the
+    /// config sets itself stays, because nobody's shell leads there.
     pub(crate) fn resource_env(
         &self,
         exports: BTreeMap<String, String>,
@@ -312,6 +316,7 @@ impl Launcher {
             .any(|(name, value)| fastgate_base::env::leads_to_database(name, value))
         {
             let mut binding = Copy::none(&self.launch_env());
+            binding.removed.retain(|name| !self.own_env.contains(name));
             binding.set = exports;
             (BTreeMap::new(), Some(binding))
         } else {
@@ -338,6 +343,11 @@ impl Launcher {
 
     pub(crate) fn with_removed_env(mut self, names: Vec<&'static str>) -> Self {
         self.removed_env = names;
+        self
+    }
+
+    pub(crate) fn with_own_env(mut self, env: &BTreeMap<String, String>) -> Self {
+        self.own_env = env.keys().cloned().collect();
         self
     }
 

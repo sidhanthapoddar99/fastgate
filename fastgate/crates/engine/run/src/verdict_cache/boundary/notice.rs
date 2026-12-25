@@ -201,7 +201,12 @@ fn stamped_text(
         let mut text = format!(
             "The pass for `{target}` now checks ignored file `{first}`{more}, which a test opened."
         );
-        if let Some(hint) = rules.hint(&stamped.first) {
+        if let Some(recipe) = &stamped.recipe {
+            text.push_str(&format!(
+                " The recipe `{recipe}` makes it, and `{target}` does not wait for that. If a test reads \
+                 it, add `recipes: [{recipe}]` to `{target}`, so that no test gets an old one."
+            ));
+        } else if let Some(hint) = rules.hint(&stamped.first) {
             text.push(' ');
             text.push_str(&hint);
         }
@@ -215,7 +220,7 @@ fn stamped_text(
     text
 }
 
-pub(in crate::verdict_cache) fn gap_text(gap: &Gap, root: &Path, redactor: &Redactor) -> String {
+pub(super) fn gap_text(gap: &Gap, root: &Path, redactor: &Redactor) -> String {
     if let Gap::Folder { folder, why } = gap {
         let local = folder.strip_prefix(root).unwrap_or(folder);
         if local.as_os_str().is_empty() {
@@ -243,37 +248,4 @@ pub(super) fn gaps_text(gaps: &[Gap], root: &Path, redactor: &Redactor) -> Optio
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_winning_keep_rule_silences_only_the_hint_for_the_opened_file() {
-        let stamped = Stamped {
-            first: "dist/build/output.json".into(),
-            count: 1,
-            ..Default::default()
-        };
-        let files = [(
-            ".fastignore".to_owned(),
-            "!/dist/build/output.json\n".to_owned(),
-        )];
-        let rules = FastIgnore::parse(files.into()).unwrap();
-        let text = stamped_text("t", &stamped, &rules, &Redactor::default());
-        assert!(text.contains("`dist/build/output.json`"), "{text}");
-        assert!(!text.contains(".fastignore"), "{text}");
-    }
-
-    #[test]
-    fn a_private_file_seen_after_a_public_one_is_only_counted() {
-        let stamped = Stamped {
-            first: "dist/public".into(),
-            count: 1,
-            private: vec!["dist/.env.private-later".into()],
-            ..Default::default()
-        };
-        let rules = FastIgnore::parse(Default::default()).unwrap();
-        let text = stamped_text("t", &stamped, &rules, &Redactor::default());
-        assert!(text.contains("dist/public") && text.contains("protected"));
-        assert!(!text.contains("private-later"));
-    }
-}
+mod tests;

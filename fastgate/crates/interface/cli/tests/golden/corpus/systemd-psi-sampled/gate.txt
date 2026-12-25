@@ -6,14 +6,6 @@ lint: passed (<secs> s)
 typecheck: passed (<secs> s)
 test: passed (<secs> s)
 check: passed (<secs> s)
-warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder
-  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)
-  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`
-  hint: run fastgate check
-warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder
-  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)
-  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`
-  hint: run fastgate check
 fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
 
@@ -86,7 +78,7 @@ exit: Some(0)
         },
         "units": [
           {
-            "name": "app-lint",
+            "name": "scripts.lint",
             "tool": "ruff",
             "status": "passed",
             "version": "0.17.6",
@@ -141,7 +133,7 @@ exit: Some(0)
         },
         "units": [
           {
-            "name": "app-types",
+            "name": "app.typecheck",
             "tool": "tsc",
             "status": "passed",
             "version": "7.0.2",
@@ -164,7 +156,7 @@ exit: Some(0)
         "threads": 2,
         "memory_bytes": 805306368,
         "checkers": {
-          "app-types": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+          "app.typecheck": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
         },
         "diagnostics": [],
         "next": []
@@ -207,7 +199,7 @@ exit: Some(0)
         },
         "targets": [
           {
-            "name": "app-tests",
+            "name": "app.tests",
             "status": "passed",
             "tool": null,
             "wall_ms": <live>,
@@ -218,7 +210,7 @@ exit: Some(0)
             "write_reason": null,
             "build_placement": "disk",
             "build_placement_reason": "this runner has no managed native Cargo entry",
-            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log",
+            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log",
             "cases": {
               "selected": 1,
               "passed": 1,
@@ -304,54 +296,17 @@ exit: Some(0)
         "ok": true,
         "exit_code": 0,
         "summary": {
-          "file": "<project>/fastgate.toml",
+          "file": "<project>/.fastgate/fastgate.yaml",
           "targets": 3,
-          "groups": 1,
-          "rules": 1
+          "groups": 2,
+          "rules": 2
         },
         "versions": {
           "written_for": null,
           "running": "<version>",
-          "reads_from": "0.4.2"
+          "reads_from": "0.9.0"
         },
-        "diagnostics": [
-          {
-            "code": "FG9017",
-            "severity": "warning",
-            "exit_class": "could-not-run",
-            "title": "a language is checked on one gate rung only",
-            "cause": "`app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder",
-            "location": {
-              "file": ".fastgate/boundaries/lane-app-tests.toml",
-              "line": 11,
-              "column": 1,
-              "key": "target.app-lint"
-            },
-            "next": "fastgate check",
-            "notes": [
-              "write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`"
-            ],
-            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`\n  hint: run fastgate check\n"
-          },
-          {
-            "code": "FG9017",
-            "severity": "warning",
-            "exit_class": "could-not-run",
-            "title": "a language is checked on one gate rung only",
-            "cause": "`app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder",
-            "location": {
-              "file": ".fastgate/boundaries/lane-app-tests.toml",
-              "line": 21,
-              "column": 1,
-              "key": "target.app-types"
-            },
-            "next": "fastgate check",
-            "notes": [
-              "write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`"
-            ],
-            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`\n  hint: run fastgate check\n"
-          }
-        ],
+        "diagnostics": [],
         "next": [
           "fastgate config show"
         ]
@@ -372,20 +327,12 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all
 exit: Some(0)
 --- stdout
 lint: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
-  app-lint reused from <gate-run>
+  scripts.lint reused from <gate-run>
 typecheck: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
-  app-types reused from <gate-run>
+  app.typecheck reused from <gate-run>
 test: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
-  app-tests reused from <gate-run>
+  app.tests reused from <gate-run>
 check: passed (<secs> s)
-warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder
-  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)
-  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`
-  hint: run fastgate check
-warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder
-  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)
-  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`
-  hint: run fastgate check
 fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
 
@@ -442,7 +389,7 @@ exit: Some(0)
         },
         "units": [
           {
-            "name": "app-lint",
+            "name": "scripts.lint",
             "tool": "ruff",
             "status": "passed",
             "version": "0.17.6",
@@ -517,7 +464,7 @@ exit: Some(0)
         },
         "units": [
           {
-            "name": "app-types",
+            "name": "app.typecheck",
             "tool": "tsc",
             "status": "passed",
             "version": "7.0.2",
@@ -560,7 +507,7 @@ exit: Some(0)
         "threads": null,
         "memory_bytes": null,
         "checkers": {
-          "app-types": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+          "app.typecheck": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
         },
         "diagnostics": [],
         "next": []
@@ -596,7 +543,7 @@ exit: Some(0)
         },
         "targets": [
           {
-            "name": "app-tests",
+            "name": "app.tests",
             "status": "passed",
             "tool": null,
             "wall_ms": <live>,
@@ -607,7 +554,7 @@ exit: Some(0)
             "write_reason": "reused verdict",
             "build_placement": "disk",
             "build_placement_reason": "reused verdict",
-            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log",
+            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log",
             "cases": {
               "selected": 1,
               "passed": 1,
@@ -706,54 +653,17 @@ exit: Some(0)
         "ok": true,
         "exit_code": 0,
         "summary": {
-          "file": "<project>/fastgate.toml",
+          "file": "<project>/.fastgate/fastgate.yaml",
           "targets": 3,
-          "groups": 1,
-          "rules": 1
+          "groups": 2,
+          "rules": 2
         },
         "versions": {
           "written_for": null,
           "running": "<version>",
-          "reads_from": "0.4.2"
+          "reads_from": "0.9.0"
         },
-        "diagnostics": [
-          {
-            "code": "FG9017",
-            "severity": "warning",
-            "exit_class": "could-not-run",
-            "title": "a language is checked on one gate rung only",
-            "cause": "`app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder",
-            "location": {
-              "file": ".fastgate/boundaries/lane-app-tests.toml",
-              "line": 11,
-              "column": 1,
-              "key": "target.app-lint"
-            },
-            "next": "fastgate check",
-            "notes": [
-              "write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`"
-            ],
-            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`\n  hint: run fastgate check\n"
-          },
-          {
-            "code": "FG9017",
-            "severity": "warning",
-            "exit_class": "could-not-run",
-            "title": "a language is checked on one gate rung only",
-            "cause": "`app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder",
-            "location": {
-              "file": ".fastgate/boundaries/lane-app-tests.toml",
-              "line": 21,
-              "column": 1,
-              "key": "target.app-types"
-            },
-            "next": "fastgate check",
-            "notes": [
-              "write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`"
-            ],
-            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`\n  hint: run fastgate check\n"
-          }
-        ],
+        "diagnostics": [],
         "next": [
           "fastgate config show"
         ]
@@ -778,9 +688,9 @@ lint: passed (<secs> s)
 typecheck: passed (<secs> s)
 test: failed (<secs> s)
 fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · width unknown
-✗ app-tests app-tests the command exited 1
-  rerun: fastgate run app-tests
-next: rerun fastgate run app-tests
+✗ app.tests app.tests the command exited 1
+  rerun: fastgate run app.tests
+next: rerun fastgate run app.tests
 check: not-run
 fastgate gate failed (exit 1) · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log
@@ -855,7 +765,7 @@ exit: Some(1)
         },
         "units": [
           {
-            "name": "app-lint",
+            "name": "scripts.lint",
             "tool": "ruff",
             "status": "passed",
             "version": "0.17.6",
@@ -910,7 +820,7 @@ exit: Some(1)
         },
         "units": [
           {
-            "name": "app-types",
+            "name": "app.typecheck",
             "tool": "tsc",
             "status": "passed",
             "version": "7.0.2",
@@ -933,7 +843,7 @@ exit: Some(1)
         "threads": 2,
         "memory_bytes": 805306368,
         "checkers": {
-          "app-types": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+          "app.typecheck": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
         },
         "diagnostics": [],
         "next": []
@@ -955,8 +865,8 @@ exit: Some(1)
         "base": null,
         "no_work": null,
         "stopped": {
-          "target": "app-tests",
-          "first_case": "app-tests",
+          "target": "app.tests",
+          "first_case": "app.tests",
           "neighbourhood": [],
           "not_run": [],
           "untouched_targets": [],
@@ -983,7 +893,7 @@ exit: Some(1)
         },
         "targets": [
           {
-            "name": "app-tests",
+            "name": "app.tests",
             "status": "failed",
             "tool": null,
             "wall_ms": <live>,
@@ -994,7 +904,7 @@ exit: Some(1)
             "write_reason": null,
             "build_placement": "disk",
             "build_placement_reason": "this runner has no managed native Cargo entry",
-            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log",
+            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log",
             "cases": {
               "selected": 1,
               "passed": 0,
@@ -1055,8 +965,8 @@ exit: Some(1)
         },
         "failures": [
           {
-            "target": "app-tests",
-            "case": "app-tests",
+            "target": "app.tests",
+            "case": "app.tests",
             "status": "failed",
             "why": "failed",
             "duration_ms": <live>,
@@ -1067,16 +977,16 @@ exit: Some(1)
             "cause_cut": false,
             "same_cause": [],
             "same_cause_count": 0,
-            "rerun": "fastgate run app-tests",
-            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log"
+            "rerun": "fastgate run app.tests",
+            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log"
           }
         ],
         "truncated": false,
         "failure_output": {
           "cases": [
             {
-              "target": "app-tests",
-              "case": "app-tests",
+              "target": "app.tests",
+              "case": "app.tests",
               "text": "the command exited 1"
             }
           ],
@@ -1089,19 +999,19 @@ exit: Some(1)
             "severity": "error",
             "exit_class": "failed",
             "title": "a test case failed",
-            "cause": "target `app-tests`: 1 case(s) failed",
+            "cause": "target `app.tests`: 1 case(s) failed",
             "location": null,
             "next": "fastgate last",
             "notes": [],
-            "rendered": "error[FG6010]: target `app-tests`: 1 case(s) failed\n  hint: run fastgate last\n"
+            "rendered": "error[FG6010]: target `app.tests`: 1 case(s) failed\n  hint: run fastgate last\n"
           }
         ],
         "next": [
-          "fastgate run app-tests"
+          "fastgate run app.tests"
         ],
         "verdict": {
           "state": "red",
-          "reason": "app-tests / app-tests — the command exited 1",
+          "reason": "app.tests / app.tests — the command exited 1",
           "targets": {
             "selected": 1,
             "passed": 0,
@@ -1112,8 +1022,8 @@ exit: Some(1)
           },
           "elapsed_ms": <live>,
           "first_failure": {
-            "target": "app-tests",
-            "case": "app-tests",
+            "target": "app.tests",
+            "case": "app.tests",
             "status": "failed",
             "why": "failed",
             "duration_ms": <live>,
@@ -1124,13 +1034,13 @@ exit: Some(1)
             "cause_cut": false,
             "same_cause": [],
             "same_cause_count": 0,
-            "rerun": "fastgate run app-tests",
-            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log"
+            "rerun": "fastgate run app.tests",
+            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log"
           }
         },
         "next_action": {
           "kind": "rerun",
-          "command": "fastgate run app-tests"
+          "command": "fastgate run app.tests"
         },
         "tmpfs": {
           "tmpdir_peak_bytes": <live>,

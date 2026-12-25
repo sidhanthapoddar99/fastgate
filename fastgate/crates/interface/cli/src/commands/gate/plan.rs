@@ -13,7 +13,6 @@ use crate::runview::{self, Picked};
 use crate::selection::unseen::{Seen, Sight};
 use clap::ArgMatches;
 use fastgate_base::started::Mark;
-use fastgate_diag::Diagnostic;
 use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::config::Loaded;
@@ -22,14 +21,10 @@ use fastgate_workspace::select::Rung;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 mod not_asked;
 #[cfg(test)]
 mod tests;
-
-/// How long the check that the config files are as they were may list folders for includes.
-const CONFIG_LIMIT: Duration = Duration::from_secs(4);
 
 pub(super) enum Mode<'a> {
     Changed,
@@ -142,7 +137,7 @@ impl Selection {
 impl Inputs {
     /// Fails when the config is not the one that the gate began with.
     pub(super) fn same_config(&self, args: &ArgMatches) -> Result<(), Failure> {
-        if self.loaded.unchanged(Instant::now() + CONFIG_LIMIT) {
+        if self.loaded.unchanged() {
             return Ok(());
         }
         // A file that cannot be shown to be as it was may still say the same.
@@ -329,7 +324,7 @@ impl Inputs {
             && !names.is_empty()
         {
             let mut picked = runview::named(loaded, names)?;
-            runview::covered::leave_out(loaded, &mut picked, names);
+            runview::covered::leave_out(loaded, &mut picked);
             return Ok(picked);
         }
         let names: Vec<_> = runview::automatic_tests(loaded).cloned().collect();
@@ -352,17 +347,15 @@ impl Inputs {
         } else {
             let mut picked = runview::named(loaded, &names)?;
             picked.header = "the whole project".into();
-            runview::covered::leave_out(loaded, &mut picked, &[]);
+            runview::covered::leave_out(loaded, &mut picked);
             Ok(picked)
         }
     }
 
     /// The command units on `rungs` that this gate's scope selects, or `None` when it selects none.
     /// They come from the plan, which also counts the files Git does not show, as the test rung's
-    /// targets do, and the native units whose own config files changed, on any rung, so a command
-    /// that follows one runs. `configs` holds those units when a native pick already found them.
-    /// A command unit gives way only to another command unit that covers it and runs, as a test
-    /// target does: a native unit's cover speaks for that unit, not for the command.
+    /// targets do, and the native units whose own config files changed. `configs` holds those units
+    /// when a native pick already found them.
     pub(super) fn commands(
         &self,
         mode: &Mode<'_>,
@@ -408,27 +401,7 @@ impl Inputs {
         picked
             .left_out
             .retain(|(name, _)| !seen.contains(name) && listed.insert(name.clone()));
-        runview::covered::leave_out(&self.loaded, &mut picked, &[]);
         Ok(Some(picked).filter(|picked| !picked.targets.is_empty()))
-    }
-
-    /// The check units that this gate's changes pass over in their own boundary.
-    pub(super) fn passed_over(&self, mode: &Mode<'_>) -> Result<Vec<Diagnostic>, Failure> {
-        let (Scope::Changed(changed, inventory), Some(reference), false) =
-            (&self.scope, mode.reference(), mode.test_only())
-        else {
-            return Ok(Vec::new());
-        };
-        plan::passed_over(
-            (&self.loaded, &self.repo),
-            (
-                &[Rung::Format, Rung::Lint, Rung::Typecheck, Rung::Check],
-                &[],
-            ),
-            reference,
-            (changed, inventory),
-            self.sight(),
-        )
     }
 
     /// The code of this gate that no tool looks at, although nobody wrote so.
@@ -461,14 +434,7 @@ impl Inputs {
                 Some(&inventory.tracked),
                 (None, configs, self.sight()),
             )?;
-            let covered: Vec<_> = made
-                .plan
-                .covered
-                .iter()
-                .map(|c| c.target.name.clone())
-                .collect();
             let mut picked = runview::from_changed(loaded, made);
-            picked.targets.extend(covered);
             picked.targets.retain(|name| names.contains(name));
             picked
                 .left_out

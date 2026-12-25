@@ -4,6 +4,7 @@
 
 use super::At;
 use crate::config::form::facts::{Base, Globs};
+use crate::config::form::folders;
 use crate::config::form::keys::boundary::Group;
 use crate::config::form::lower::Model;
 use crate::config::form::lower::lane::Lane;
@@ -29,7 +30,9 @@ impl<'a> Scope<'a> {
             }
             if let Some(boundary) = model.form.boundaries.get(name) {
                 let boundary = &boundary.value;
-                used.push(Globs::new(boundary.paths.iter().map(|glob| glob.value.as_str())));
+                used.push(Globs::new(
+                    boundary.paths.iter().map(|glob| glob.value.as_str()),
+                ));
                 open.extend(boundary.uses.iter().map(|name| name.value.as_str()));
             }
         }
@@ -48,7 +51,10 @@ impl<'a> Scope<'a> {
         if model.facts.is_file(glob) {
             return self.holds(glob);
         }
-        let mut bases = [self.own].into_iter().chain(&self.used).flat_map(|globs| &globs.bases);
+        let mut bases = [self.own]
+            .into_iter()
+            .chain(&self.used)
+            .flat_map(|globs| &globs.bases);
         bases.any(|own| reaches(own, &base.path) || reaches(base, &own.path))
     }
 }
@@ -61,12 +67,12 @@ fn reaches(base: &Base, folder: &str) -> bool {
 
 /// A fault for each entry of `files` that can only name files out of the group's reach.
 pub(super) fn strays(model: &mut Model<'_>, at: &At<'_>) {
-    for entry in &at.group.value.files {
+    for (entry, whole) in folders::written(&at.group.value.files) {
         let glob = entry.value.as_str();
-        let globs = Globs::new(std::iter::once(glob));
+        let globs = Globs::new(whole.iter().map(|part| part.value.as_str()));
         let made = |base: &Base| at.is_made(&base.path) || at.is_made(glob);
-        let mut bases = globs.bases.iter();
-        if bases.any(|base| !made(base) && !at.scope.meets(model, glob, base)) {
+        let far = |base: &Base| !made(base) && !at.scope.meets(model, glob, base);
+        if !globs.bases.is_empty() && globs.bases.iter().all(far) {
             let why = format!(
                 "`{glob}` is not in this boundary, nor in one that it `uses`. Add it to `paths`, \
                  or its boundary to `uses`"

@@ -456,7 +456,7 @@ impl<'a> Run<'a> {
         let environment = written_environment(self.loaded, target, environment);
         let shared = SharedParts {
             environment: &environment,
-            configs: &self.configs,
+            configs: &[],
             inputs: before.inputs().stamps(),
             whole: Some(before.inputs().whole()),
             facts: before.facts(),
@@ -521,6 +521,7 @@ impl<'a> Run<'a> {
                 return Err((target, why.0));
             }
         };
+        self.read.insert(target.clone());
         self.warn_computed(&target, &before.computed);
         self.warn_wrapped(&target, before.wrapped.as_ref());
         let Some(keys) = self.keys(&target, &environment, &before) else {

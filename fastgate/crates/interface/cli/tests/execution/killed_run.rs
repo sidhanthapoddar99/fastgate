@@ -14,18 +14,15 @@ use std::time::Instant;
 
 mod left;
 
-/// The child sleeps far longer than a test waits for its end.
-const SLEEP_CONFIG: &str = r#"
-[target.sleeper]
-runner = "command"
-command = ["sh", "-c", "trap '' TERM; printf '%s\\n' \"$$\" > child.pid.tmp && mv child.pid.tmp child.pid && exec sleep 600"]
-budget = "30s"
-timeout = "600s"
-
-[target.quick]
-runner = "command"
-command = ["true"]
-"#;
+/// The checks of a sample: one that sleeps, and `quick`, the next run after a killed one.
+const API: &str = "\
+paths: ['**']
+custom:
+  sleeper: { type: test, run: [sh, sleeper.sh], reads: [], case-limit: 30s, limit: 600s }
+  quick: { type: test, run: ['true'], reads: [], case-limit: 30s }
+";
+/// Tells its process ID and sleeps far longer than a test waits for its end.
+const SLEEPS: &str = "echo $$ > child.pid.tmp && mv child.pid.tmp child.pid && exec sleep 600\n";
 
 /// Cleans up any leftover sleeper process and private-queue slice if a test fails red or panics.
 struct Cleanup {
@@ -73,9 +70,15 @@ impl Drop for Cleanup {
     }
 }
 
+/// A sample whose sleeper ignores SIGTERM.
 fn sleeper_sample() -> Sample {
-    let sample = Sample::new();
-    sample.write("fastgate.toml", &crate::common::bounded(SLEEP_CONFIG));
+    sample_with(&format!("trap '' TERM; {SLEEPS}"))
+}
+
+/// A sample whose check `api.sleeper` runs this script.
+fn sample_with(sleeper: &str) -> Sample {
+    let sample = Sample::with_config(&[("boundaries/api.yaml", API)]);
+    sample.write("sleeper.sh", sleeper);
     commit(sample.dir.path(), "sleeper fixture");
     sample
 }
@@ -124,7 +127,7 @@ fn sigkilling_starter_stops_sleeping_test_child() {
     let sample = sleeper_sample();
     let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
     let mut cmd = sample.command();
-    cmd.args(["run", "sleeper", "--json"])
+    cmd.args(["run", "api.sleeper", "--json"])
         .stdin(Stdio::null())
         .stdout(answer_file(&sample))
         .stderr(Stdio::null());
@@ -164,7 +167,7 @@ fn sigkilling_starter_stops_sleeping_test_child() {
         names.any(|name| name.extension().is_some_and(|ext| ext == "plan"))
     };
     assert!(handed(), "a killed starter leaves the file");
-    let next = sample.command().args(["run", "quick"]).output();
+    let next = sample.command().args(["run", "api.quick"]).output();
     let next = next.expect("run the next one");
     assert!(next.status.success(), "{next:?}");
     assert!(!handed() && ack.exists(), "the next run takes it away");
@@ -176,7 +179,7 @@ fn sigkilling_starter_process_group_stops_sleeping_test_child_within_a_second() 
     let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
     guard.child_group = true;
     let mut cmd = sample.command();
-    cmd.args(["run", "sleeper", "--json"])
+    cmd.args(["run", "api.sleeper", "--json"])
         .stdin(Stdio::null())
         .stdout(answer_file(&sample))
         .stderr(Stdio::null())
@@ -200,7 +203,7 @@ fn dropping_sample_stops_leftover_private_queue_run_and_scopes() {
     let mut guard = Cleanup::new(queue_root.clone());
     guard.child_group = true;
     let mut cmd = sample.command();
-    cmd.args(["run", "sleeper", "--json"])
+    cmd.args(["run", "api.sleeper", "--json"])
         .stdin(Stdio::null())
         .stdout(answer_file(&sample))
         .stderr(Stdio::null())
@@ -257,7 +260,7 @@ fn sigkilling_private_queue_test_owner_stops_fastgate_and_its_child_within_a_sec
     // hit fastgate's PGID directly — fastgate must detect test_owner death on its own.
     let mut cmd = sample.command();
     cmd.env("FG_TEST_OWNER", &encoded_owner)
-        .args(["run", "sleeper", "--json"])
+        .args(["run", "api.sleeper", "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -310,7 +313,7 @@ fn sigkilling_starter_without_systemd_stops_sleeping_test_child_within_a_second(
         .env("PATH", bin.path())
         .env("XDG_RUNTIME_DIR", no_bus.path())
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/no-bus")
-        .args(["run", "sleeper", "--json"])
+        .args(["run", "api.sleeper", "--json"])
         .stdin(Stdio::null())
         .stdout(answer_file(&sample))
         .stderr(Stdio::null());
@@ -341,26 +344,13 @@ fn sigkilling_starter_without_systemd_stops_sleeping_test_child_within_a_second(
 
 #[test]
 fn sigkilling_launcher_scope_stops_bound_runner_slice_via_binds_to() {
-    let sample = Sample::new();
     // Normal sleeper (without ignoring SIGTERM) so systemd's BindsTo stop terminates it right
     // away without waiting for the scope's TimeoutStopSec=10s escalation.
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            r#"
-[target.sleeper]
-runner = "command"
-command = ["sh", "-c", "printf '%s\\n' \"$$\" > child.pid.tmp && mv child.pid.tmp child.pid && exec sleep 600"]
-budget = "30s"
-timeout = "600s"
-"#,
-        ),
-    );
-    commit(sample.dir.path(), "binds-to sleeper");
+    let sample = sample_with(SLEEPS);
     let queue_root = sample.runtime().join("fastgate/queue");
     let mut guard = Cleanup::new(queue_root.clone());
     let mut cmd = sample.command();
-    cmd.args(["run", "sleeper", "--json"])
+    cmd.args(["run", "api.sleeper", "--json"])
         .stdin(Stdio::null())
         .stdout(answer_file(&sample))
         .stderr(Stdio::null());

@@ -93,7 +93,10 @@ pub(super) fn first_build(home: &Home, work: &Work<'_>, lane: &BuildLane) -> Opt
     let mut runs = names.flat_map(|name| config.execution_names(name));
     let only_builds = runs.all(|name| {
         let run = config.runs.get(name);
-        run.is_some_and(|run| native(run) || matches!(run.kind, RunKind::Parts(_)))
+        run.is_some_and(|run| {
+            let builds = native(run) || matches!(run.kind, RunKind::Parts(_));
+            builds && !config.has_prerequisites(name)
+        })
     });
     // A run that may build in RAM claims a folder there, or learns why it gets none.
     if !only_builds || matches!(lane, Some(Ok(_))) || ram_budget(home.root()).is_ok() {

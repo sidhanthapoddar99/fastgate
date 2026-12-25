@@ -1,4 +1,4 @@
-use super::{CONFIG, Sample, code, fifo, fixture, gate, guard_off};
+use super::{APP, PASSES, Sample, app_with, code, fifo, fixture, gate, guard_off, word};
 use crate::common::busy::until_beside;
 use crate::common::{LIGHT_JOBS, conforms, stdout};
 use serde_json::Value;
@@ -30,8 +30,8 @@ fn a_failed_gate_shows_its_failure_as_run_does_and_last_knows_it() {
     assert!(text.ends_with(result), "{text}");
     assert!(last(&["--failed"]).0["last"].is_null());
 
-    let command = CONFIG.replace("= pass", "= pass || { echo wrong verdict; exit 1; }");
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), command).unwrap();
+    let command = format!("{PASSES} || {{ echo wrong verdict; exit 1; }}");
+    sample.write(APP, &app_with(&command));
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").unwrap();
     let out = sample.run_env(&["gate", "--all"], &[LIGHT_JOBS]);
     let text = stdout(&out);
@@ -115,37 +115,29 @@ fn gate_followup_admission_names_shared_external_build_and_target_directories() 
     let target = outputs.path().join("target");
     fs::create_dir(&build).unwrap();
     fs::create_dir(&target).unwrap();
-    fs::write(
-        sample.home.path().join("fastgate/fastgate.toml"),
-        "[reserve]\ndisk-floor = '1KiB'\n",
-    )
-    .unwrap();
-    let config = format!(
-        r#"
-[machine]
-memory = "1GiB"
-cpu = "1"
-
-[target.first]
-runner = "command"
-parallel = false
-command = ["/bin/sh", "-ec", 'exec 3< .git/release; touch .git/first-ready; cat <&3']
-
-[target.first.env]
-CARGO_BUILD_BUILD_DIR = {build:?}
-CARGO_TARGET_DIR = {target:?}
-
-[target.second]
-runner = "command"
-parallel = false
-command = ["/bin/sh", "-ec", 'mkdir -p "$CARGO_BUILD_BUILD_DIR/second" "$CARGO_TARGET_DIR/second"']
-
-[target.second.env]
-CARGO_BUILD_BUILD_DIR = {build:?}
-CARGO_TARGET_DIR = {target:?}
-"#
+    let folders =
+        format!("env: {{ CARGO_BUILD_BUILD_DIR: {build:?}, CARGO_TARGET_DIR: {target:?} }}");
+    let first = word("exec 3< .git/release; touch .git/first-ready; cat <&3");
+    let second = word(r#"mkdir -p "$CARGO_BUILD_BUILD_DIR/second" "$CARGO_TARGET_DIR/second""#);
+    let two = format!(
+        "paths: ['**']
+custom:
+  first:
+    type: test
+    run: [/bin/sh, -ec, {first}]
+    parallel: false
+    {folders}
+  second:
+    type: test
+    run: [/bin/sh, -ec, {second}]
+    parallel: false
+    {folders}
+"
     );
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    sample.config(&[("boundaries/two.yaml", &two)]);
+    let home = "reserve:\n  disk-floor: 1KiB\n";
+    crate::common::write(sample.home.path(), "fastgate/fastgate.yaml", home);
+    sample.machine("cpu=1 memory=1GiB");
     let report = observe_second_output_refusal(&sample, &build);
     let test = &report["rungs"][2]["details"];
     assert_eq!(report["rungs"][2]["status"], "could-not-run", "{report}");
@@ -197,19 +189,9 @@ fn fresh_gate_insights_are_structured_and_schema_checked() {
         return;
     }
     let sample = fixture();
-    let mut config = CONFIG.to_owned();
-    config.push_str(
-        r#"
-[boundary.lane-noisy]
-paths = ["noise.txt"]
-[target.noisy]
-runner = "command"
-cache-inputs = "declared"
-command = ["/bin/cat", "noise.txt"]
-boundary = 'lane-noisy'
-"#,
-    );
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    let noisy = "paths: [noise.txt]\ncustom:\n  \
+                 cat: { type: test, run: [/bin/cat, noise.txt], reads: [] }\n";
+    sample.write(".fastgate/boundaries/noisy.yaml", noisy);
     sample.write("noise.txt", &"output from the test\n".repeat(60_000));
     let doc = gate(&sample, &["--all"], 0);
     assert!(
@@ -217,7 +199,7 @@ boundary = 'lane-noisy'
             .as_array()
             .unwrap()
             .iter()
-            .any(|item| { item["code"] == "FG6916" && item["target"] == "noisy" }),
+            .any(|item| { item["code"] == "FG6916" && item["target"] == "noisy.cat" }),
         "{doc}"
     );
     conforms(&sample, &["gate"], &doc);

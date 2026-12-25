@@ -108,23 +108,11 @@ pub const CONFIG_ENV: &str = "FASTGATE_CONFIG";
 /// The machine settings folder, as `--config-dir` names it.
 pub const CONFIG_DIR_ENV: &str = "FASTGATE_CONFIG_DIR";
 
-/// The default tier, as `--tier` sets it.
-pub const TIER_ENV: &str = "FASTGATE_TIER";
-
-/// The older name of [`CASE_LIMIT_ENV`].
-pub const BUDGET_ENV: &str = "FASTGATE_BUDGET";
-
 /// The limit of one test, as `--case-limit` sets it.
 pub const CASE_LIMIT_ENV: &str = "FASTGATE_CASE_LIMIT";
 
 /// The limit of one check, as `--limit` sets it.
 pub const LIMIT_ENV: &str = "FASTGATE_LIMIT";
-
-/// The older name of [`LIMIT_ENV`].
-pub const TIMEOUT_ENV: &str = "FASTGATE_TIMEOUT";
-
-/// A removed setting, still named so a config diagnostic can say it no longer works.
-pub const RETIRED_SEED_ENV: &str = "FASTGATE_SEED_BUILDS";
 
 /// Set to `1` to give a process a queue of its own instead of the account's.
 pub const PRIVATE_QUEUE_ENV: &str = "FASTGATE_PRIVATE_QUEUE";
@@ -221,7 +209,7 @@ pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 pub const CLIPPY_DRIVER_ENV: &str = "FASTGATE_CLIPPY_DRIVER";
 
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 43] = [
+pub const ALL: [&str; 39] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -230,12 +218,8 @@ pub const ALL: [&str; 43] = [
     HOME_ENV,
     CONFIG_ENV,
     CONFIG_DIR_ENV,
-    TIER_ENV,
-    BUDGET_ENV,
     CASE_LIMIT_ENV,
     LIMIT_ENV,
-    TIMEOUT_ENV,
-    RETIRED_SEED_ENV,
     PRIVATE_QUEUE_ENV,
     TMPFS_DIR_ENV,
     NO_TUI_ENV,

@@ -172,7 +172,7 @@ fn a_check_that_is_drawn_still_counts_its_service_and_uses_no_inner_result() {
     let parts = &run.pending["mail.t"].choice.key.parts;
     assert!(parts.contains_key(&format!("resource {SERVICE}")));
     assert!(
-        super::super::tool_replay(&c.loaded.config, "mail.t", Some(&run))
+        super::super::tool_replay(&c.loaded.config, "mail.t", None, Some(&run))
             == crate::contract::ToolReplay::Off
     );
 }

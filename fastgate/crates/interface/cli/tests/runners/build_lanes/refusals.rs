@@ -1,14 +1,14 @@
 //! Every reason to build in the checkout's own folder while the project shares its builds.
 
-use super::{Lab, RUN, Report, unpack, write};
+use super::{Lab, RUN, Report, SHARES, TESTS, unpack, write};
 use crate::common::fixture;
 use std::fs;
 
 #[test]
 fn a_project_that_does_not_ask_shares_nothing() {
     let Some(lab) = Lab::new() else { return };
-    let off = "rust.test.share-builds=false";
-    let report = lab.report(lab.first(), &["run", "app", "--no-cache", "--set", off]);
+    let off = ["--set", "languages.rust.share-builds=false"];
+    let report = lab.report(lab.first(), &[&RUN[..], &off].concat());
     report.built_outside(
         "builds in memory need `ram.budget` in `~/.fastgate/fastgate.yaml`, above zero",
     );
@@ -98,7 +98,6 @@ fn a_variable_with_the_checkouts_path_stays_out_unless_it_is_path() {
 fn a_workspace_that_cargo_cannot_tell_apart_stays_out() {
     let Some(lab) = Lab::new() else { return };
     let root = lab.first();
-    let config = crate::common::project_text(root.join("fastgate.toml")).expect("config");
     let extra = r#"
 === extra/Cargo.toml
 package = { name = "extra", version = "0.1.0", edition = "2024" }
@@ -112,16 +111,12 @@ name = "extra"
 version = "0.1.0"
 "#;
     unpack(root, extra);
-    let target =
-        "target.extra = { boundary = 'fixture', runner = 'rust', manifest = 'extra/Cargo.toml' }\n";
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(config.clone() + target),
-    );
-    let two = lab.report(root, &["run", "app", "extra", "--no-cache"]);
+    let both =
+        "root: ['.', extra]\ntest: { unit: { packages: [app] }, extra: { packages: [extra] } }\n";
+    lab.config(both, &[SHARES]);
+    let two = lab.report(root, &["run", "app.unit", "app.extra", "--no-cache"]);
     two.built_outside("the run builds two Cargo workspaces");
-    write(root, "fastgate.toml", &crate::common::bounded(config));
+    lab.config(TESTS, &[SHARES]);
 
     let target = root.join("target");
     fs::rename(&target, root.join("elsewhere")).expect("move the target folder");
@@ -142,12 +137,11 @@ version = "0.1.0"
 fn a_gate_takes_no_lane_and_a_run_takes_one_before_ram() {
     let Some(lab) = Lab::new() else { return };
     let root = lab.first();
-    let words = ["gate", "--test-all", "--no-cache"];
+    let words = ["gate", "--test-target", "app.unit", "--no-cache"];
     let large = ("FG_TEST_COLD_MEMORY_MIB", "2048");
     let mut gate = Report::of(lab.command(root, &words).envs([large]));
     gate.doc = gate.doc["rungs"][2]["details"].take();
     gate.built_outside("a gate waits for no build lane");
-    let budget = format!("{}[ram]\nbudget = '1GiB'\n", fixture::DISK_RESERVE);
-    fs::write(lab.home().join("fastgate.toml"), budget).expect("RAM budget");
+    lab.settings("reserve:\n  disk-floor: 0KiB\nram:\n  budget: 1GiB\n");
     Report::of(lab.command(root, &RUN).envs([large])).built_in(1, 0);
 }

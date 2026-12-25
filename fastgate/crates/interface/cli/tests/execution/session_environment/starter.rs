@@ -1,6 +1,6 @@
 //! Who started a run: every view says it, and a pass goes from one agent to another.
 
-use super::reuse::{PROBE, Project, RUST_TARGET};
+use super::reuse::{PROBE, Project, UNIT, app};
 use crate::common::{
     EXEC_FIXTURE_MEMORY, assert_json_exit, assert_reused, code, conforms, stderr, write_script,
 };
@@ -36,8 +36,8 @@ fn is_by(starter: &Value, name: &str) {
 
 #[test]
 fn a_run_names_the_nearest_agent_and_another_agent_reuses_its_pass() {
-    let project = Project::new(RUST_TARGET, PROBE);
-    let run = ["run", "--json", "rust"];
+    let project = Project::new("", &app(""), PROBE);
+    let run = ["run", "--json", UNIT];
     // What an agent around it set does not hide the nearer one.
     let first = project.under("codex", &run, &[("CLAUDECODE", "1")]);
     let first = assert_json_exit(&first, 0);
@@ -49,7 +49,7 @@ fn a_run_names_the_nearest_agent_and_another_agent_reuses_its_pass() {
     let marks = [("AI_AGENT", "new-one"), ("AGENT", "amp"), ("CRUSH", "1")];
     let second = assert_json_exit(&project.under("agy", &run, &marks), 0);
     is_by(&second["started_by"], "Antigravity");
-    assert_reused(&second, &["rust"]);
+    assert_reused(&second, &[UNIT]);
     assert_eq!(project.count(), 1);
 
     let status = project.invoke(&["status", "--machine", "--json"], &[]);
@@ -66,7 +66,7 @@ fn a_run_names_the_nearest_agent_and_another_agent_reuses_its_pass() {
 
 #[test]
 fn the_queue_names_who_started_what_runs() {
-    let project = Project::new(RUST_TARGET, PROBE);
+    let project = Project::new("", &app(""), PROBE);
     let fastgate = env!("CARGO_BIN_EXE_fastgate");
     let look = format!("'{fastgate}' queue --json > queue.json && '{fastgate}' queue > queue.txt");
     let args = [

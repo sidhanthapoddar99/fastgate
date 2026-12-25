@@ -2,7 +2,7 @@
 //! one in which a graph that forgot something would call a red target green.
 
 use super::rust::run_targets;
-use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::cargo::{generate_lockfile, write_crate, write_workspace};
 use crate::common::{Sample, code, commit, stdout, target};
 use serde_json::{Value, json};
 use std::fs;
@@ -22,42 +22,50 @@ fn graph<'r>(report: &'r Value, name: &str) -> (&'r str, &'r str) {
     (text("result"), text("why"))
 }
 
-const COMMANDS: &str = "
-[target.a]
-runner = 'command'
-command = ['true']
-selection = 'opt-in'
-[target.b]
-runner = 'command'
-command = ['true']
-selection = 'opt-in'
-[target.all]
-runner = 'parts'
-parts = ['a', 'b']
-";
+/// A Rust boundary `name` over `paths`, with one group of tests, `unit`.
+fn boundary(name: &str, paths: &str) -> (String, String) {
+    let text = format!(
+        "language: rust\npaths: [{paths}]\nlint: false\nformat: false\ntypecheck: false\n\
+         case-limit: 30s\ntest: {{ unit: {{}} }}\n"
+    );
+    (format!("boundaries/{name}.yaml"), text)
+}
+
+fn sample_of(boundaries: &[(String, String)]) -> Sample {
+    let files = boundaries.iter();
+    let files = files.map(|(file, text)| (file.as_str(), text.as_str()));
+    let sample = Sample::with_config(&files.collect::<Vec<_>>());
+    sample.write(".gitignore", "target\n");
+    sample
+}
 
 /// The normal output says nothing of the graph, because it decides nothing.
 #[test]
-fn a_run_counts_what_the_graph_would_have_done_and_why_tells_it_of_one_target() {
-    let project = Sample::new();
+fn a_run_counts_what_the_graph_would_have_done_and_why_tells_it_of_one_check() {
+    // Two projects of one boundary, so its group has a part for each.
+    let project = sample_of(&[boundary("all", "a/**, b/**")]);
     let root = project.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), COMMANDS).unwrap();
-    commit(root, "two commands");
-    let (_, first) = run_targets(&project, &[], &["a", "b"], &[]);
+    for name in ["a", "b"] {
+        write_crate(root, name, "[workspace]\n", "#[test]\nfn green() {}\n");
+        generate_lockfile(&root.join(name));
+    }
+    commit(root, "two projects");
+    let both = ["all.unit-a", "all.unit-b"];
+    let (_, first) = run_targets(&project, &[], &both, &[]);
     assert_eq!(counts(&first), json!({"both_run": 2}), "{first}");
-    let (_, again) = run_targets(&project, &[], &["a", "b"], &[]);
+    let (_, again) = run_targets(&project, &[], &both, &[]);
     assert_eq!(counts(&again), json!({"both_reuse": 2}), "{again}");
-    let (_, parts) = run_targets(&project, &[], &["all"], &[]);
+    let (_, parts) = run_targets(&project, &[], &["all.unit"], &[]);
     assert_eq!(counts(&parts), json!({"both_reuse": 2}), "{parts}");
 
     let output = |words: &[&str]| {
         let out = project.kept_command().args(words).output();
         stdout(&out.expect("the binary runs"))
     };
-    let why = output(&["why", "a"]);
+    let why = output(&["why", both[0]]);
     let line = "run graph: it would have reused the result of run ";
     assert!(why.contains(line), "{why}");
-    let normal = output(&["run", "a", "b"]);
+    let normal = output(&["run", both[0], both[1]]);
     assert!(!normal.contains("graph"), "{normal}");
 
     let (kept, out) = project.json(&["analyze", "graph"]);
@@ -69,7 +77,7 @@ fn a_run_counts_what_the_graph_would_have_done_and_why_tells_it_of_one_target() 
         (&ran["times"], &ran["time"]["recorded"]),
         (&json!(2), &json!(2))
     );
-    // What each target took is known, and not what each part of one took.
+    // What each check took is known, and not what each part of one took.
     let reused = &kept["results"]["both_reuse"];
     let time = &reused["time"];
     assert_eq!(
@@ -81,45 +89,37 @@ fn a_run_counts_what_the_graph_would_have_done_and_why_tells_it_of_one_target() 
     assert_eq!((compared, &kept["red"]), (&json!(2), &json!([])), "{kept}");
 }
 
-/// `alpha` is green only beside `beta`, which turns a feature on for both.
-#[test]
-fn a_green_of_a_group_build_would_not_answer_the_target_that_is_built_alone() {
-    let (_project, report) = group_and_alone("alone");
-    assert_eq!(report["exit_code"], 1, "{report}");
-    // Its key names no group, so the group's result is none of its work.
-    let none = "it holds no result of this work";
-    assert_eq!(graph(&report, "alpha"), ("both_run", none), "{report}");
-}
-
-/// Only the build folder says which of the two builds a run of `alpha` takes, and it is empty.
+/// `alpha` is green only beside `beta`, which turns a feature on for both. Only the build folder
+/// says which of the two builds a run of `alpha` takes, and it is empty.
 #[test]
 fn a_green_of_a_group_build_would_not_answer_where_only_the_build_folder_could_tell() {
-    let (project, report) = group_and_alone("auto");
-    let (result, why) = graph(&report, "alpha");
+    let (project, report) = group_and_alone();
+    let (result, why) = graph(&report, BOTH[0]);
     assert!(
         ["both_run", "only_passes_reuse"].contains(&result),
         "{report}"
     );
     let held = "nobody looked whether the build folder still holds the build of its result";
     assert_eq!(why, held, "{report}");
-    let (exit, fresh) = run_targets(&project, &["--no-cache"], &["alpha"], &[]);
+    let (exit, fresh) = run_targets(&project, &["--no-cache"], &BOTH[..1], &[]);
     assert_eq!(exit, 1, "{fresh}");
-    assert_eq!(target(&fresh, "alpha")["rust_build"], "alone", "{fresh}");
+    assert_eq!(target(&fresh, BOTH[0])["rust_build"], "alone", "{fresh}");
 }
 
+/// The checks of `alpha` and `beta`.
+const BOTH: [&str; 2] = ["alpha.unit", "beta.unit"];
+
 /// Runs `alpha` with its group, empties the build folder and gives the report of a run of `alpha`
-/// without the others. `one_target` is the project's setting.
+/// without the others.
 #[track_caller]
-fn group_and_alone(one_target: &str) -> (Sample, Value) {
-    let project = Sample::new();
+fn group_and_alone() -> (Sample, Value) {
+    let dep = ("boundaries/dep.yaml".into(), "paths: [dep/**]\n".into());
+    let uses = |name: &str| {
+        let (file, text) = boundary(name, &format!("{name}/**"));
+        (file, format!("{text}uses: [dep]\n"))
+    };
+    let project = sample_of(&[uses("alpha"), uses("beta"), dep]);
     let root = project.dir.path();
-    let config = format!(
-        "[rust.test]\none-target = '{one_target}'\n\
-         [target.alpha]\nrunner = 'rust'\npackages = ['alpha']\nbudget = '30s'\n\
-         [target.beta]\nrunner = 'rust'\npackages = ['beta']\nbudget = '30s'\n"
-    );
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
-    fs::write(root.join(".gitignore"), "/target\n").unwrap();
     let extra = "pub fn extra() -> bool { cfg!(feature = \"extra\") }\n";
     let test = |name: &str| format!("#[test]\nfn {name}() {{ assert!(dep::extra()); }}\n");
     let crates = [
@@ -139,14 +139,14 @@ fn group_and_alone(one_target: &str) -> (Sample, Value) {
     generate_lockfile(root);
     commit(root, "a feature that only the group has");
 
-    let (exit, group) = run_targets(&project, &[], &["alpha", "beta"], &[]);
+    let (exit, group) = run_targets(&project, &[], &BOTH, &[]);
     assert_eq!(exit, 0, "{group}");
-    assert_eq!(target(&group, "alpha")["rust_build"], "group", "{group}");
-    let (_, both) = run_targets(&project, &[], &["alpha", "beta"], &[]);
+    assert_eq!(target(&group, BOTH[0])["rust_build"], "group", "{group}");
+    let (_, both) = run_targets(&project, &[], &BOTH, &[]);
     assert_eq!(counts(&both), json!({"both_reuse": 2}), "{both}");
 
     fs::remove_dir_all(root.join("target")).expect("the build's products");
-    let (_, asked) = run_targets(&project, &[], &["alpha"], &[]);
+    let (_, asked) = run_targets(&project, &[], &BOTH[..1], &[]);
     (project, asked)
 }
 
@@ -154,11 +154,8 @@ fn group_and_alone(one_target: &str) -> (Sample, Value) {
 /// list of what it read, and neither is the test that comes with it.
 #[test]
 fn a_header_that_comes_earlier_in_the_search_and_its_new_test_are_seen() {
-    let project = Sample::new();
+    let project = sample_of(&[boundary("app", "'**'")]);
     let root = project.dir.path();
-    let config = "[target.t]\nrunner = 'rust'\nbudget = '30s'\n";
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
-    project.write(".gitignore", "/target\n");
     project.write(
         "Cargo.toml",
         "[package]\nname = 'app'\nversion = '0.1.0'\nedition = '2024'\nbuild = 'build.rs'\n",
@@ -183,16 +180,17 @@ fn a_header_that_comes_earlier_in_the_search_and_its_new_test_are_seen() {
     project.write("second/flags.h", "// none\n");
     generate_lockfile(root);
     commit(root, "a build that searches for its header");
-    let (exit, first) = run_targets(&project, &[], &["t"], &[]);
+    let app = "app.unit";
+    let (exit, first) = run_targets(&project, &[], &[app], &[]);
     assert_eq!(exit, 0, "{first}");
-    let (_, again) = run_targets(&project, &[], &["t"], &[]);
-    assert_eq!(graph(&again, "t"), ("both_reuse", ""), "{again}");
+    let (_, again) = run_targets(&project, &[], &[app], &[]);
+    assert_eq!(graph(&again, app), ("both_reuse", ""), "{again}");
 
     project.write("first/flags.h", "#define EXTRA\n");
-    let (exit, new) = run_targets(&project, &[], &["t"], &[]);
+    let (exit, new) = run_targets(&project, &[], &[app], &[]);
     assert_eq!(exit, 1, "{new}");
     let failed = new["failures"][0].to_string();
     assert!(failed.contains("new"), "{new}");
     let none = "it holds no result of this work";
-    assert_eq!(graph(&new, "t"), ("both_run", none), "{new}");
+    assert_eq!(graph(&new, app), ("both_run", none), "{new}");
 }

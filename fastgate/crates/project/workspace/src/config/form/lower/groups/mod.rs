@@ -10,19 +10,19 @@ mod scope;
 mod suites;
 mod usual;
 
+pub(super) use left_out::tell;
 pub(super) use levels::{first, reuse, wrap};
 pub(super) use suites::test_tool;
-pub(super) use left_out::tell;
-pub(super) use usual::{Silent, settle, untested};
+pub(super) use usual::{Silent, settle};
 
+use super::env;
 use super::lane::{Lane, Usual, trimmed};
 use super::out::{Out, Place, place, placed};
 use super::values::Values;
-use super::env;
-use super::{Model, recipe};
+use super::{Model, recipe, resource};
 use crate::config::de::Sourced;
 use crate::config::form::keys::boundary::{Group, Switch};
-use crate::config::form::keys::words::{Language, ResourceUse, Text, When};
+use crate::config::form::keys::words::{Language, Text, When};
 use crate::config::keys::target::Runner;
 use crate::init::tree::within;
 use made::Made;
@@ -33,7 +33,10 @@ pub(crate) fn lower<'a>(model: &mut Model<'_>, lane: &'a Lane<'a>) -> Option<Sil
     let boundary = lane.boundary();
     let Some(language) = lane.language else {
         if let Some((_, group)) = boundary.groups().next() {
-            model.fault(group, "a group of tests needs the `language` of the boundary");
+            model.fault(
+                group,
+                "a group of tests needs the `language` of the boundary",
+            );
         }
         return None;
     };
@@ -69,7 +72,11 @@ fn one(
     model: &mut Model<'_>,
     lane: &Lane<'_>,
     language: Language,
-    &Asked { name, group, written }: &Asked<'_>,
+    &Asked {
+        name,
+        group,
+        written,
+    }: &Asked<'_>,
     roots: &[&Text],
 ) {
     let before = model.faults.len();
@@ -83,7 +90,9 @@ fn one(
     let named = language == Language::Rust && !group.value.packages.is_empty();
     let home = own_root.as_ref().filter(|_| !named);
     let home = home.and_then(|own| project_of(&lane.roots, &own.value));
-    let roots = roots.iter().filter(|root| home.is_none_or(|home| home.value == root.value));
+    let roots = roots
+        .iter()
+        .filter(|root| home.is_none_or(|home| home.value == root.value));
     for &root in roots {
         let mut out = common(model, lane, group);
         let at = At {
@@ -166,19 +175,20 @@ fn put(
         out.word(&["runner"], &at, Runner::Parts.name());
         out.list(&["parts"], &parts);
         out.word(&["selection"], &at, selection(when(lane, group)));
+        out.set(&["description"], group.value.description.as_ref());
         out.list(&["after"], &earlier(lane, &group.value.after));
         model.target(full, out);
     }
 }
 
-/// The services of the boundary and of the group. Where both name one, the group's options win.
+/// The services of the boundary and of the group. Where both name one, by itself or with its whole
+/// file, the group's options win.
 fn services(model: &mut Model<'_>, lane: &Lane<'_>, group: &Sourced<Group>, target: &str) {
     let own = &group.value.resources;
-    let name = |at: &Sourced<ResourceUse>| at.value.parts().ok().map(|(name, _)| name.to_owned());
+    let files = &model.form.resources;
     let wide = lane.boundary().resources.iter();
-    let wide =
-        wide.filter(|at| name(at).is_none_or(|n| own.iter().all(|o| name(o) != Some(n.clone()))));
-    let all: Vec<_> = wide.chain(own).cloned().collect();
+    let wide = wide.flat_map(|at| resource::without(files, at, own));
+    let all: Vec<_> = wide.chain(own.iter().cloned()).collect();
     if !all.is_empty() {
         model.uses.insert(target.to_owned(), all);
     }
@@ -232,12 +242,9 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
     out.list(&["rewrites"], &group.writes);
     out.list(&["container-images"], &group.container_images);
     let reads = boundary.reads.iter().flatten();
-    let reads: Vec<Text> = reads
-        .chain(&group.reads)
-        .chain(&group.looks)
-        .cloned()
-        .collect();
+    let reads: Vec<Text> = reads.chain(&group.reads).cloned().collect();
     out.list(&["reads"], &reads);
+    out.list(&["looks"], &group.looks);
     let recipes = boundary.recipes.iter().chain(&group.recipes);
     let recipes: Vec<Text> = recipes
         .flat_map(|name| recipe::named(&model.form.recipes, name))

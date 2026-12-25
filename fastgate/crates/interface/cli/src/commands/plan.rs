@@ -2,7 +2,7 @@
 //! `--explain <path>` shows what one path selects.
 
 use super::load_args::{CONFIG_VARS, load_args, set_arg};
-use super::native_check::pick::ChangedConfigs;
+use super::native_check::pick::{ChangedConfigs, changed_configs_of};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
 use crate::runview;
@@ -148,10 +148,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let compiled = &loaded.compiled;
     let mut warnings = loaded.warnings.clone();
     let word = m.get_one::<String>("rung").map_or("test", String::as_str);
-    let mut declared = loaded.config.external.iter().flat_map(|root| &root.targets);
-    let targets = &compiled.model().targets;
-    let empty = !plannable(compiled, rung(m))
-        && !declared.any(|name| targets.get(name).is_some_and(|t| by_itself(t, rung(m))));
+    let empty = !plannable(compiled, rung(m));
     if let Some(path) = m.get_one::<String>("explain") {
         let place = place(&loaded.root, path)?;
         return Ok(explained(&loaded, path, &place, (rung(m), empty))?
@@ -173,11 +170,6 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         made.tracked.as_deref(),
         || fastgate_workspace::git::Repo::open_kept(&loaded.root),
     )?);
-    warnings.extend(selection::follows::passed_over(
-        &loaded,
-        &made.plan,
-        rung(m),
-    ));
     if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
         made.header = format!("{}, {word} only", made.header);
     }
@@ -285,10 +277,10 @@ pub(crate) fn changed(
     repo: &fastgate_workspace::git::Repo,
     (limit, sight): (Option<&[String]>, Sight<'_>),
 ) -> Result<Made, Failure> {
-    let (changed, tracked) = {
+    let (changed, tracked, configs) = {
         let _span = fastgate_base::trace::span("change_detection");
         crate::runview::keep_indexes(loaded, repo);
-        repo.changed_tracked(reference, |p| loaded.compiled.ignores_untracked(p))?
+        changes_on(loaded, reference, rung, repo)?
     };
     let mut made = changed_from(
         loaded,
@@ -297,46 +289,36 @@ pub(crate) fn changed(
         repo,
         changed,
         tracked.as_deref(),
-        (limit, &ChangedConfigs::new(), sight),
+        (limit, &configs, sight),
     )?;
     made.tracked = tracked;
     Ok(made)
 }
 
-/// The units on `rungs` that the changes since `reference` pass over in their own boundary. A plan is
-/// made only for a rung where the config allows that and a unit is not among those `picked` to run.
-pub(super) fn passed_over(
-    (loaded, repo): (&Loaded, &fastgate_workspace::git::Repo),
-    (rungs, picked): (&[Rung], &[String]),
+/// The changes since `reference`, the tracked names, and the checks whose tool reads a changed
+/// settings file. As in the gate, those come back on every rung but the tests', which count such a
+/// file by themselves.
+fn changes_on(
+    loaded: &Loaded,
     reference: &str,
-    (changed, inventory): (
-        &fastgate_workspace::git::Changed,
-        &fastgate_workspace::git::Inventory,
+    rung: Rung,
+    repo: &fastgate_workspace::git::Repo,
+) -> Result<
+    (
+        fastgate_workspace::git::Changed,
+        Option<Vec<String>>,
+        ChangedConfigs,
     ),
-    sight: Sight<'_>,
-) -> Result<Vec<Diagnostic>, Failure> {
-    let mut found = Vec::new();
-    let may = |rung: &&Rung| {
-        let paths = changed.paths.iter().map(String::as_str);
-        selection::follows::may_pass_over(loaded, **rung, paths, picked)
-    };
-    for &rung in rungs.iter().filter(may) {
-        let configs =
-            super::native_check::pick::changed_configs_of(loaded, repo, changed, inventory)?;
-        let tracked = Some(&inventory.tracked[..]);
-        let from = (None, &configs, sight);
-        let made = changed_from(
-            loaded,
-            reference,
-            rung,
-            repo,
-            changed.clone(),
-            tracked,
-            from,
-        )?;
-        found.extend(selection::follows::passed_over(loaded, &made.plan, rung));
+    Failure,
+> {
+    let skip = |path: &str| loaded.compiled.ignores_untracked(path);
+    if rung == Rung::Test {
+        let (changed, tracked) = repo.changed_tracked(reference, skip)?;
+        return Ok((changed, tracked, ChangedConfigs::new()));
     }
-    Ok(found)
+    let (changed, inventory) = repo.changed_inventory(reference, skip)?;
+    let configs = changed_configs_of(loaded, repo, &changed, &inventory)?;
+    Ok((changed, Some(inventory.tracked), configs))
 }
 
 pub(super) fn changed_from(
@@ -365,13 +347,8 @@ pub(super) fn changed_from(
             None,
         )
     } else {
-        let inputs = selection::inputs::unverified_with_tracked(
-            loaded,
-            tracked,
-            &changes,
-            &candidates,
-            (rung == Rung::Test).then_some(changed.base.as_str()),
-        );
+        let inputs =
+            selection::inputs::unverified_with_tracked(loaded, tracked, &changes, &candidates);
         let mut plan = select(compiled, &changes)?;
         if rung != Rung::Test {
             plan = fastgate_lang_rust::cargo::widen(loaded, &changes, Some(&repo.top), plan, false);
@@ -391,12 +368,10 @@ pub(super) fn changed_from(
     let unverified = unverified.filter(|_| !plan.run.is_empty());
     let only_go_source = unverified.as_ref().is_some_and(Vec::is_empty)
         && changed.skipped_untracked == 0
-        && fastgate_lang_go::changes_only_source(&loaded.config, &changes);
+        && fastgate_lang_go::changes_are_only_source(&changes);
     let (plan, mut rust_scopes) = match unverified {
         Some(unverified) => {
-            let files = (tracked, &unverified[..]);
-            fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, files, plan)
-                .map_err(Failure)?
+            fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, &unverified, plan)
         }
         None => (plan, Default::default()),
     };
@@ -520,11 +495,7 @@ fn planned(times: &Times, plan: &Plan, header: &str, (rung, empty): (Rung, bool)
 
 /// The run times of every target the plan names, from the history.
 fn times_of(loaded: &Loaded, plan: &Plan) -> (Times, Vec<Diagnostic>) {
-    let names = plan
-        .run
-        .iter()
-        .chain(plan.covered.iter().map(|c| &c.target));
-    runview::last_times(loaded, names.map(|p| p.name.as_str()))
+    runview::last_times(loaded, plan.run_names())
 }
 
 /// The full run of a rung that has nothing to check.
@@ -575,7 +546,6 @@ mod tests {
             fate: Fate::Unowned,
             also_owned: Vec::new(),
             readers: Vec::new(),
-            shadowed: Vec::new(),
         };
         assert_eq!(
             follow_up(&trace, 0, "lint"),
@@ -591,18 +561,15 @@ mod tests {
         use fastgate_diag::Location;
         use fastgate_workspace::select::{Model, Pattern};
 
-        let source = Location::file("fastgate.toml");
+        let source = Location::file(".fastgate/boundaries/web.yaml");
         let unit = Target {
             rung: Rung::Lint,
             selection: SelectionKind::OptIn,
-            tier: Default::default(),
-            reaches: Vec::new(),
             reads: vec![Pattern {
                 glob: "web/**".into(),
                 source: source.clone(),
             }],
             rewrites: Vec::new(),
-            covered_by: Vec::new(),
             made_from: Vec::new(),
             follows: Vec::new(),
             description: None,

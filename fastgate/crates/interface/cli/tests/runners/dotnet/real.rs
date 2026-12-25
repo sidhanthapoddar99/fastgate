@@ -61,15 +61,18 @@ fn solution(packages: &str, properties: &str) -> Sample {
         sample.write(&format!("{name}/Cart.cs"), TESTS);
     }
     sample.write(".gitignore", "bin\nobj\n.git-fixture-home/\n/logs/\n");
-    let config = "[cache]\nreuse = true\n[target.net]\nrunner = 'dotnet'\nparallel = true\n";
-    sample.write("fastgate.toml", &crate::common::bounded(config));
+    let net = "language: csharp\npaths: ['**']\nparallel: true\ntest: { unit: {} }\n";
+    sample.config(&[
+        ("fastgate.yaml", "checks: { reuse: true }\n"),
+        ("boundaries/net.yaml", net),
+    ]);
     commit(sample.dir.path(), "the solution");
     sample
 }
 
 fn run(sample: &Sample) -> (Value, i32, [u64; 3]) {
     let mut command = sample.kept_command();
-    let out = command.args(["run", "net", "--no-fail-fast", "--json"]);
+    let out = command.args(["run", "net.unit", "--no-fail-fast", "--json"]);
     let (doc, exit) = document(&out.output().expect("run fastgate"));
     let counts = ["passed", "failed", "skipped"];
     let counts = counts.map(|key| doc["cases"][key].as_u64().unwrap_or_default());
@@ -87,7 +90,7 @@ fn passes_and_fails(sample: &Sample) {
     run(sample);
     let (doc, exit, _) = run(sample);
     assert_eq!(exit, 0, "{doc:#}");
-    assert!(!target(&doc, "net")["reused"].is_null(), "{doc:#}");
+    assert!(!target(&doc, "net.unit")["reused"].is_null(), "{doc:#}");
 
     let sum = "public static class Sum { public static int Of(int a, int b) => a - b; }";
     sample.write("Sum/Sum.cs", sum);

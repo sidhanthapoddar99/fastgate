@@ -99,12 +99,7 @@ impl<'a> Cases<'a> {
 
     /// Starts the copies of one case, which may be used until `until`. The runner gives the time,
     /// because a target's clock can stand still while the target waits for the builds of others.
-    pub(crate) fn open(
-        &self,
-        label: &str,
-        launcher: &Launcher,
-        until: Instant,
-    ) -> fastgate_diag::Result<Instance<'_>> {
+    pub(crate) fn open(&self, label: &str, until: Instant) -> fastgate_diag::Result<Instance<'_>> {
         let failed = |why: String| {
             Diagnostic::error(&CANNOT_START, format!("resource for {label}: {why}")).boxed()
         };
@@ -122,7 +117,7 @@ impl<'a> Cases<'a> {
             taken: Vec::new(),
         };
         let started = self.copies(&mut instance).and_then(|()| {
-            let started = self.start(launcher, &mut instance);
+            let started = self.start(&mut instance);
             started.map_err(|why| Some(why.within(|why| format!("resource for {label}: {why}"))))
         });
         if let Err(why) = started {
@@ -146,18 +141,10 @@ impl<'a> Cases<'a> {
     }
 
     /// Puts what the services gave together for the test, unless something ended meanwhile.
-    fn start(&self, launcher: &Launcher, instance: &mut Instance<'a>) -> Result<(), ResourceFault> {
+    fn start(&self, instance: &mut Instance<'a>) -> Result<(), ResourceFault> {
         let workers = instance.active();
         service::fill(self.batch.loaded, self.run, &mut workers.exports)?;
         self.batch.check_ready(workers)?;
-        let env = launcher.launch_env();
-        if workers
-            .exports
-            .keys()
-            .any(|name| env.set.keys().any(|k| name.eq_ignore_ascii_case(k)))
-        {
-            return Err("resource output collides with the test environment".into());
-        }
         Ok(())
     }
 }

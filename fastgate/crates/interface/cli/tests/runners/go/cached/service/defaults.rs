@@ -4,6 +4,8 @@ use crate::common;
 use std::ffi::OsStr;
 use std::path::Path;
 
+const PLAIN: &str = "package fixture\nimport \"testing\"\nfunc TestPlain(t *testing.T) {}\n";
+
 struct Service {
     dir: tempfile::TempDir,
     sample: Sample,
@@ -11,7 +13,18 @@ struct Service {
 }
 
 impl Service {
-    fn new(config: impl FnOnce(&Path) -> String) -> Self {
+    /// A project whose one boundary, `app`, has this `custom`.
+    fn new(custom: &str) -> Self {
+        Self::of(|_| {
+            let sample = project(PLAIN);
+            let app = format!("paths: ['**']\ncustom:\n{custom}");
+            sample.config(&[("boundaries/app.yaml", &app)]);
+            sample
+        })
+    }
+
+    /// `project` gets the folder of the tools.
+    fn of(project: impl FnOnce(&Path) -> Sample) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = fixture::shim(
             dir.path(),
@@ -19,8 +32,7 @@ impl Service {
             &format!("echo \"$* $GOFLAGS\" >> '{}/calls'", dir.path().display()),
         );
         fixture::container_step(dir.path());
-        let sample =
-            project("package fixture\nimport \"testing\"\nfunc TestPlain(t *testing.T) {}\n");
+        let sample = project(dir.path());
         let root = sample.dir.path();
         fs::write(
             root.join("integration_test.go"),
@@ -39,8 +51,11 @@ func TestSmoke(t *testing.T) {{
         )
         .unwrap();
         fs::write(root.join("smoke.sh"), "exec go test ./...\n").unwrap();
-        fs::write(root.join("extra.sh"), "exit 0\n").unwrap();
-        common::write_project(root.join("fastgate.toml"), config(dir.path())).unwrap();
+        fs::write(
+            root.join("setup.sh"),
+            "set -e\ndocker run fixture:1\nexec sh smoke.sh\n",
+        )
+        .unwrap();
         common::commit(root, "check service");
         let path = format!("{}:{path}", dir.path().display());
         Self { dir, sample, path }
@@ -88,28 +103,10 @@ func TestSmoke(t *testing.T) {{
 }
 
 fn guarded(flags: &str) -> Service {
-    let guard = Service::new(|_| String::new());
-    let root = guard.sample.dir.path();
-    let _ = fs::remove_file(root.join("fastgate.toml"));
-    let _ = fs::remove_dir_all(root.join(".fastgate"));
-    common::write(root, ".fastgate/fastgate.yaml", "");
-    common::write(
-        root,
-        ".fastgate/resources/service.yaml",
-        "services:\n  main:\n    run: [docker, run, 'fixture:1']\n    \
-         refresh: [docker, run, 'fixture:1']\n    reads: []\n    env:\n      GOENV: 'off'\n    \
-         cleanup: ['true']\n",
-    );
-    common::write(
-        root,
-        ".fastgate/boundaries/fixture.yaml",
-        &format!(
-            "paths: ['**']\ncustom:\n  check:\n    type: test\n    resources: [service.main]\n    \
-             run: [sh, smoke.sh]\n    reads: ['**']\n    container-images: ['fixture:1']\n{flags}"
-        ),
-    );
-    common::commit(root, "check yaml service");
-    guard
+    Service::new(&format!(
+        "  check:\n    type: test\n    run: [sh, setup.sh]\n    reads: []\n    \
+         container-images: ['fixture:1']\n{flags}"
+    ))
 }
 
 #[test]
@@ -117,36 +114,32 @@ fn guard_defaults_key_the_go_settings_when_the_image_stays_the_same() {
     let guard = guarded("");
     guard.write("image", "bad");
     guard.write("settings", "GOFLAGS=-p=2\n");
-    let (first, code) = guard.check(&["fixture.check"]);
+    let (first, code) = guard.check(&["app.check"]);
     assert_eq!(code, 0, "{first}");
-    let (hit, _) = guard.check(&["fixture.check"]);
+    let (hit, _) = guard.check(&["app.check"]);
     assert!(!hit["targets"][0]["reused"].is_null(), "{hit}");
     guard.write("settings", "GOFLAGS=-p=2 -tags=integration\n");
-    let (last, code) = guard.check(&["fixture.check"]);
+    let (last, code) = guard.check(&["app.check"]);
     assert_eq!(code, 1, "{last}");
     assert_eq!(guard.probes(), 3);
 }
 
 #[test]
 fn guard_defaults_are_shared_across_independent_workers() {
-    let guard = Service::new(|_| {
-        ["one", "two"].map(|name| format!(
-        "[target.{name}]\nrunner = 'command'\ncache-inputs = 'never'\ncommand = ['go', 'test', './...']\n"
-    )).join("")
-    });
+    let tests = |name| format!("  {name}: {{ type: test, run: [go, test, ./...] }}\n");
+    let guard = Service::new(&["one", "two"].map(tests).concat());
     guard.write("settings", "GOFLAGS=-p=2\n");
-    let (doc, code) = guard.check(&["one", "two"]);
+    let (doc, code) = guard.check(&["app.one", "app.two"]);
     assert_eq!(code, 0, "{doc}");
     assert_eq!(guard.probes(), 1);
 }
 
 #[test]
 fn guard_defaults_are_skipped_on_ordinary_commands() {
-    let guard = Service::new(|_| {
-        "[target.plain]\nrunner = 'command'\ncommand = ['go', 'test', './...']\n".into()
-    });
+    let plain = "  plain: { type: test, run: [go, test, ./...], reads: [] }\n";
+    let guard = Service::new(plain);
     guard.write("settings", "GOFLAGS=-p=2\n");
-    let (doc, code) = guard.check(&["plain"]);
+    let (doc, code) = guard.check(&["app.plain"]);
     assert_eq!(code, 0, "{doc}");
     assert_eq!(guard.probes(), 0);
 }
@@ -162,11 +155,11 @@ fn guard_defaults_unavailable_keep_the_tags_warn_and_store_no_pass() {
     fs::write(shim, body.replace("exec \"$real\"", refusing)).unwrap();
     guard.write("settings", "GOFLAGS=-tags=integration\n");
     guard.write("image", "bad");
-    let (doc, code) = guard.check(&["fixture.check"]);
+    let (doc, code) = guard.check(&["app.check"]);
     assert_eq!(code, 1, "the integration test ran: {doc}");
     guard.write("image", "good");
     for _ in 0..2 {
-        let (doc, code) = guard.check(&["fixture.check"]);
+        let (doc, code) = guard.check(&["app.check"]);
         assert_eq!(code, 0, "{doc}");
         assert!(
             doc.to_string().contains("without changing GOFLAGS"),
@@ -178,16 +171,14 @@ fn guard_defaults_unavailable_keep_the_tags_warn_and_store_no_pass() {
 
 #[test]
 fn guard_defaults_only_ask_once_for_all_files() {
-    let guard = Service::new(|_| {
-        r#"
-[target.files]
-runner = "command"
-cache-inputs = "never"
-per-file = { files = ["*.sh"], command = ["sh", "-c", 'test "$GOFLAGS" = "-count=1 -p=2"', "{file}"] }
-"#.into()
-    });
+    let files = r#"  files:
+    type: test
+    each: ['*.sh']
+    run: [sh, -c, 'test "$GOFLAGS" = "-count=1 -p=2"', '{file}']
+"#;
+    let guard = Service::new(files);
     guard.write("settings", "GOFLAGS=-p=2\n");
-    let (doc, code) = guard.check(&["files"]);
+    let (doc, code) = guard.check(&["app.files"]);
     assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(guard.probes(), 1);

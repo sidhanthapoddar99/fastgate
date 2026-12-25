@@ -49,42 +49,36 @@ if held != PARTS:
 time.sleep(0.5)
 "#;
 
-fn project(memory: &str, asked: &str) -> Sample {
-    project_with("", memory, asked)
+fn project(machine: &str, asked: &str) -> Sample {
+    project_with("", machine, asked)
 }
 
-/// A project whose test takes `asked` MiB, after a lint that counts its runs.
-fn project_with(target: &str, memory: &str, asked: &str) -> Sample {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            r#"
-[machine]
-memory = "{memory}"
-
-[target.checked]
-runner = "command"
-rung = "lint"
-command = ["sh", "-c", "echo ran >> linted"]
-
-[target.typed]
-runner = "command"
-rung = "typecheck"
-command = ["true"]
-
-[target.work]
-runner = "command"
-command = ["python3", "takes.py"]
-timeout = "60s"
-{target}"#
-        )),
+/// A project whose test takes `asked` MiB, after a lint that counts its runs. `more` is what stands
+/// below that test in its boundary: another option of it, or another check.
+fn project_with(more: &str, machine: &str, asked: &str) -> Sample {
+    let api = format!(
+        "\
+paths: ['**']
+custom:
+  checked: {{ type: lint, run: [sh, -c, echo ran >> linted], reads: [] }}
+  typed: {{ type: typecheck, run: ['true'], reads: [] }}
+  work:
+    type: test
+    run: [python3, takes.py]
+    reads: []
+    limit: 60s
+{more}"
     );
+    let ignored = "/linted\n/tried\n/held*\n/early\n";
+    let config = [
+        ("boundaries/api.yaml", api.as_str()),
+        (".fastignore", ignored),
+    ];
+    let sample = Sample::with_config(&config);
+    sample.machine(machine);
     sample.write("takes.py", TAKES);
     sample.write("asked", asked);
-    for ignored in [".gitignore", ".fastignore"] {
-        sample.write(ignored, "/linted\n/tried\n/held*\n/early\n");
-    }
+    sample.write(".gitignore", ignored);
     crate::common::commit(sample.dir.path(), "a test that takes memory");
     sample
 }
@@ -127,7 +121,7 @@ fn ran(sample: &Sample) -> (usize, Vec<u64>) {
 
 /// How often the run graph and the passes said the same of the test, in a run of it alone.
 fn compared(sample: &Sample) -> Vec<(String, u64)> {
-    let args = ["run", "work", "--json"];
+    let args = ["run", "api.work", "--json"];
     let out = sample.kept_command().args(args).envs([COLD]).output();
     let (doc, exit) = crate::common::document(&out.expect("the binary runs"));
     assert_eq!(exit, 0, "{doc}");
@@ -154,7 +148,7 @@ fn a_gate_stopped_at_its_limit_asks_once_more_and_ends_green() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let sample = project("4096MiB", "600");
+    let sample = project("memory=4096MiB", "600");
     let (doc, exit) = gate(&sample, &[]);
     assert_eq!(exit, 0, "{doc}");
     let told = said(&doc, "FG8038");
@@ -180,9 +174,12 @@ fn a_gate_that_asks_once_more_says_why_and_counts_what_had_passed() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let early = "[target.early]\nrunner = 'command'\ncommand = ['sh', '-c', \
-                 'while [ -e held-early ]; do sleep 0.02; done; echo ran >> early']\n";
-    let sample = project_with(early, "4096MiB", "900");
+    let early = "  early: { type: test, run: [sh, early.sh], reads: [] }\n";
+    let sample = project_with(early, "memory=4096MiB", "900");
+    sample.write(
+        "early.sh",
+        "while [ -e held-early ]; do sleep 0.02; done; echo ran >> early\n",
+    );
     for held in ["held", "held-early", "held-again"] {
         sample.write(held, "");
     }
@@ -208,14 +205,14 @@ fn a_gate_that_asks_once_more_says_why_and_counts_what_had_passed() {
     });
     let before = stored();
     free("held-early");
-    until("the pass of `early` is stored", || stored() > before);
+    until("the pass of `api.early` is stored", || stored() > before);
     free("held");
     let tried = || fs::read_to_string(sample.dir.path().join("tried")).unwrap_or_default();
     until("the test runs again", || tried().lines().count() == 2);
-    let passed = (json!(["early", "passed"]), false);
+    let passed = (json!(["api.early", "passed"]), false);
     until("the queue shows it", || {
         let rows = tests();
-        rows.contains(&passed) && rows.iter().any(|(row, on)| row[0] == "work" && *on)
+        rows.contains(&passed) && rows.iter().any(|(row, on)| row[0] == "api.work" && *on)
     });
     free("held-again");
     let out = gate.wait_with_output().expect("the gate ends");
@@ -238,7 +235,7 @@ fn a_gate_stopped_twice_ends_there_and_the_next_one_asks_for_more() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let sample = project("4096MiB", "1200");
+    let sample = project("memory=4096MiB", "1200");
     let (doc, exit) = gate(&sample, &[]);
     assert_eq!(exit, 3, "{doc}");
     assert_eq!(said(&doc, "FG8038").len(), 1, "{doc}");
@@ -265,8 +262,13 @@ fn a_gate_stopped_with_all_it_may_have_names_the_ways_out() {
     }
     let (own, reserve) = ("larger `--max-memory`", "smaller `reserve.memory`");
     for (machine, args, named, other) in [
-        ("512MiB", &[][..], reserve, own),
-        ("4096MiB", &["--max-memory", "512MiB"][..], own, reserve),
+        ("memory=512MiB", &[][..], reserve, own),
+        (
+            "memory=4096MiB",
+            &["--max-memory", "512MiB"][..],
+            own,
+            reserve,
+        ),
     ] {
         let sample = project(machine, "600");
         let (doc, exit) = gate(&sample, args);
@@ -292,8 +294,8 @@ fn a_gate_stopped_with_all_it_may_have_runs_once_more_on_half_its_threads() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let machine = "512MiB\"\ncpu = \"4";
-    let sample = project_with("parallel = true", machine, "200 each");
+    let machine = "cpu=4 memory=512MiB";
+    let sample = project_with("    parallel: true\n", machine, "200 each");
     let (doc, exit) = gate(&sample, &[]);
     assert_eq!(exit, 0, "{doc}");
     let [(cause, _)] = said(&doc, "FG8038").try_into().expect("one line");
@@ -317,11 +319,11 @@ fn a_gate_that_is_stopped_after_a_test_failed_is_red_and_asks_for_no_more() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let wrong = "[target.wrong]\nrunner = 'command'\ncommand = ['false']\n";
-    let sample = project_with(wrong, "4096MiB", "900");
+    let wrong = "  wrong: { type: test, run: ['false'], reads: [] }\n";
+    let sample = project_with(wrong, "memory=4096MiB", "900");
     // The test that takes the memory waits until fastgate knows that the other one failed.
     sample.write("held", "");
-    let args = ["gate", "--all", "--json", "--set", "test.fail-fast=false"];
+    let args = ["gate", "--all", "--json", "--set", "checks.fail-fast=false"];
     let run = piped(sample.kept_command().args(args).envs([COLD]));
     until("the failure is noted", || !notes(&sample).is_empty());
     fs::remove_file(sample.dir.path().join("held")).expect("the test goes on");
@@ -329,7 +331,7 @@ fn a_gate_that_is_stopped_after_a_test_failed_is_red_and_asks_for_no_more() {
     assert_eq!(exit, 1, "{doc}");
     let tests = &doc["rungs"][2];
     assert_eq!(tests["status"], "failed", "{doc}");
-    let failed = serde_json::json!([{"target": "wrong", "case": "wrong"}]);
+    let failed = serde_json::json!([{"target": "api.wrong", "case": "api.wrong"}]);
     assert_eq!(tests["details"]["failed_before_stop"], failed, "{doc}");
     // The stop stands beside it, and another try could only hide the failure.
     let [(cause, _)] = said(&doc, "FG8011").try_into().expect("one stop");

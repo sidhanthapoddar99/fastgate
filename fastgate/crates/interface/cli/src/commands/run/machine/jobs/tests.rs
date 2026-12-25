@@ -1,25 +1,34 @@
-//! Which selections run side by side, and why the others share one serial lease.
+//! Which selections run side by side.
 
 use super::select;
 use crate::commands::queue::project::Checkout;
 use crate::commands::run::gate::work;
 use fastgate_base::RunId;
 use fastgate_store::ProjectId;
-use fastgate_workspace::config::{Find, LoadOptions, load};
+use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
 
-/// The jobs of a run of `one` and `two` in a project with `more` in its config, or why it runs in
+/// The jobs of a run of the checks `one` and `two`, which need the recipes named, or why it runs in
 /// series.
-fn jobs(more: &str) -> Result<usize, String> {
+fn jobs(one: &str, two: &str) -> Result<usize, String> {
     let root = tempfile::tempdir().unwrap();
-    let file = root.path().join("fastgate.toml");
-    let target = |name| {
-        format!("[target.{name}]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n")
+    let check = |name, recipes| {
+        format!("  {name}: {{ type: test, run: ['true'], reads: [], recipes: [{recipes}] }}\n")
     };
-    let text =
-        "[boundary.fixture]\npaths = ['**']\n".to_owned() + &target("one") + &target("two") + more;
-    fastgate_workspace::config::migrate::write_test_project(&file, text).unwrap();
-    let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("a valid config");
-    let picked = crate::runview::named(&loaded, &["one".into(), "two".into()]).unwrap();
+    let app = format!(
+        "paths: ['**']\ncustom:\n{}{}",
+        check("one", one),
+        check("two", two)
+    );
+    let files = [
+        ("boundaries/app.yaml", &*app),
+        ("recipes/a.yaml", "run: ['true']\nwrites: [made/a]\n"),
+        ("recipes/b.yaml", "run: ['true']\nwrites: [made/b]\n"),
+    ];
+    test_project::write(root.path(), &files);
+    let options = LoadOptions::files_only(Find::Upward(root.path().into()));
+    let loaded = load(&options).expect("a valid config");
+    let names = ["app.one", "app.two"].map(str::to_owned);
+    let picked = crate::runview::named(&loaded, &names).unwrap();
     let project = ProjectId::explicit("fixture").unwrap();
     let (run, checkout) = (RunId::generate(), Checkout::new(&loaded.root));
     let work = work(&loaded, &project, &picked, &run, &checkout);
@@ -29,13 +38,8 @@ fn jobs(more: &str) -> Result<usize, String> {
 }
 
 #[test]
-fn two_targets_run_side_by_side() {
-    assert_eq!(jobs(""), Ok(2));
-}
-
-#[test]
-fn a_target_with_an_external_resource_runs_in_series() {
-    let external = "[external.shared]\nroot = '/usr'\ntargets = ['two']\n";
-    let why = "serial execution preserves the shared external resources";
-    assert_eq!(jobs(external), Err(why.into()));
+fn checks_run_side_by_side_whatever_recipes_they_need() {
+    assert_eq!(jobs("", ""), Ok(2), "no recipe at all");
+    assert_eq!(jobs("a", "b, a"), Ok(2), "different recipes");
+    assert_eq!(jobs("b, a", "b, a"), Ok(2), "the same recipes");
 }

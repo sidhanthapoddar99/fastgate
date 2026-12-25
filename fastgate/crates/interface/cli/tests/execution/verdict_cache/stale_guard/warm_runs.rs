@@ -5,7 +5,10 @@
 //! - Compiler and wrapper resolution from `.cargo/config.toml` (`build.rustc`, `build.rustc-wrapper`).
 //! - Concurrent builds in one folder under the exclusive retry lock never hitting exit 3.
 
-use super::{FAILING_LIB, PASSING_LIB, commit_workspace, write_with_restored_mtime};
+use super::{
+    FAILING_LIB, LEAF, LEAF_TESTS, PASSING_LIB, commit_workspace, configure, rust_tests,
+    write_with_restored_mtime,
+};
 use crate::common::cargo::{write_crate, write_workspace};
 use crate::common::{Sample, target, write, write_script};
 use crate::execution::verdict_cache::rust::run_targets;
@@ -37,18 +40,14 @@ fn always_rerun_build_script_with_test_named_like_crate_never_exits_3() {
         "[dependencies]\napi = { path = '../api' }\n",
         "#[test] fn w() { assert_eq!(api::value(), 3); }\n",
     );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.all]\nrunner = 'rust'\nbudget = '60s'\n",
-    )
-    .unwrap();
+    configure(&project, "all", "case-limit: 60s");
     commit_workspace(root);
 
     for run_num in 1..=3 {
-        let (rc, report) = run_targets(&project, &["--no-cache"], &["all"], &[]);
+        let (rc, report) = run_targets(&project, &["--no-cache"], &["all.unit"], &[]);
         assert_eq!(rc, 0, "run {run_num} must exit 0, not exit 3: {report}");
         assert!(
-            target(&report, "all")["stale_build_guard"].is_null(),
+            target(&report, "all.unit")["stale_build_guard"].is_null(),
             "run {run_num} must not falsely flag web: {report}"
         );
     }
@@ -79,16 +78,12 @@ fn editing_test_only_module_does_not_flag_dependents_or_trigger_guard_retry() {
             "#[test] fn ok() { assert_eq!(mathlib::value(), 3); }\n",
         );
     }
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.all]\nrunner = 'rust'\nlib = true\nbudget = '60s'\n",
-    )
-    .unwrap();
+    configure(&project, "all", "programs: [lib], case-limit: 60s");
     commit_workspace(root);
 
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["all"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["all.unit"], &[]);
     assert_eq!(rc1, 0, "{r1}");
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["all"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["all.unit"], &[]);
     assert_eq!(rc2, 0, "{r2}");
 
     // Ordinary edit of test-only module recompiles only `mathlib (test lib)` and never flags l1/l2.
@@ -96,10 +91,10 @@ fn editing_test_only_module_does_not_flag_dependents_or_trigger_guard_retry() {
         "mathlib/src/tests.rs",
         "#[test] fn t() { assert_eq!(1, 1); }\n",
     );
-    let (rc3, r3) = run_targets(&project, &["--no-cache"], &["all"], &[]);
+    let (rc3, r3) = run_targets(&project, &["--no-cache"], &["all.unit"], &[]);
     assert_eq!(rc3, 0, "{r3}");
     assert!(
-        target(&r3, "all")["stale_build_guard"].is_null(),
+        target(&r3, "all.unit")["stale_build_guard"].is_null(),
         "editing src/tests.rs must not trigger stale_build_guard: {r3}"
     );
 }
@@ -128,27 +123,23 @@ fn gitignored_generated_folder_and_file_settle_with_zero_compiles() {
         ),
     ];
     write_workspace(root, &crates);
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '60s'\n",
-    )
-    .unwrap();
+    configure(&project, "leaf", LEAF_TESTS);
     commit_workspace(root);
 
     // Run 1 discovers gitignored inputs; by Run 3 (even with no 2s sleep) compiles drop to 0.
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc2, 0, "{r2}");
-    let (rc3, r3) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc3, r3) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc3, 0, "{r3}");
     assert_eq!(
-        count_compiles(target(&r3, "leaf")),
+        count_compiles(target(&r3, LEAF)),
         0,
         "unchanged rerun must compile 0 units: {r3}"
     );
     assert!(
-        target(&r3, "leaf")["stale_build_guard"].is_null(),
+        target(&r3, LEAF)["stale_build_guard"].is_null(),
         "settled run must have no guard report: {r3}"
     );
 }
@@ -181,21 +172,17 @@ fn build_script_generated_gitignored_folder_records_on_first_call() {
         "[dependencies]\nmathlib = { path = '../mathlib' }\n",
         "#[test] fn ok() { assert_eq!(mathlib::value(), 3); }\n",
     );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '60s'\n",
-    )
-    .unwrap();
+    configure(&project, "leaf", LEAF_TESTS);
     commit_workspace(root);
 
     // Run 1 runs build.rs to generate src/gen/v.rs and records mathlib right away.
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
     // Run 2 must compile nothing at all.
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc2, 0, "{r2}");
     assert_eq!(
-        count_compiles(target(&r2, "leaf")),
+        count_compiles(target(&r2, LEAF)),
         0,
         "second run must compile 0 units when build script generated the folder: {r2}"
     );
@@ -245,45 +232,41 @@ fn cargo_config_rustc_and_rustc_wrapper_changes_are_caught() {
         ),
     ];
     write_workspace(root, &crates);
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '60s'\n",
-    )
-    .unwrap();
+    configure(&project, "leaf", LEAF_TESTS);
     commit_workspace(root);
 
     // Run 1 records using `.cargo/config.toml`'s rustc & wrapper; Run 2 compiles nothing.
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc2, 0, "{r2}");
-    assert_eq!(count_compiles(target(&r2, "leaf")), 0, "{r2}");
+    assert_eq!(count_compiles(target(&r2, LEAF)), 0, "{r2}");
 
     // Flip the compiler behind `.cargo/config.toml`'s rustc script: must catch and fail!
     fs::write(&which_file, "mode=two\n").unwrap();
-    let (rc3, r3) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc3, r3) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(
         rc3, 1,
         "compiler swap behind .cargo/config.toml rustc must fail: {r3}"
     );
     assert!(
-        target(&r3, "leaf")["stale_build_guard"].is_object(),
+        target(&r3, LEAF)["stale_build_guard"].is_object(),
         "expected stale_build_guard to fire: {r3}"
     );
 
     // Restore compiler mode to passing, warm up, then modify the wrapper script's identity.
     fs::write(&which_file, "mode=one\n").unwrap();
-    let (rc4, r4) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc4, r4) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc4, 0, "{r4}");
     fs::write(
         &wrapper_script,
         "#!/bin/sh\n# changed wrapper\nexec \"$@\"\n",
     )
     .unwrap();
-    let (rc5, r5) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc5, r5) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc5, 0, "{r5}");
     assert!(
-        target(&r5, "leaf")["stale_build_guard"].is_object(),
+        target(&r5, LEAF)["stale_build_guard"].is_object(),
         "wrapper identity change must trigger stale_build_guard: {r5}"
     );
 }
@@ -300,7 +283,7 @@ fn separate_builds_in_one_folder_under_retry_lock_never_hit_exit_3() {
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
     write_crate(root, "m1", "", PASSING_LIB);
     write_crate(root, "m2", "", PASSING_LIB);
-    let mut cfg = String::from("[rust]\ntest.build-once = false\n");
+    let mut groups = Vec::new();
     for leaf in ["l1", "l2", "l3", "l4"] {
         write_crate(
             root,
@@ -308,13 +291,14 @@ fn separate_builds_in_one_folder_under_retry_lock_never_hit_exit_3() {
             "[dependencies]\nm1 = { path = '../m1' }\nm2 = { path = '../m2' }\n",
             "#[test] fn ok() { assert_eq!(m1::value() + m2::value(), 6); }\n",
         );
-        cfg.push_str(&format!(
-            "[target.{leaf}]\nrunner = 'rust'\npackages = ['{leaf}']\nlib = true\nbudget = '60s'\n"
+        // A variable of its own keeps each group out of the build of the others.
+        groups.push(format!(
+            "{leaf}: {{ packages: [{leaf}], programs: [lib], case-limit: 60s, env: {{ APART: {leaf} }} }}"
         ));
     }
-    crate::common::write_project(root.join("fastgate.toml"), cfg).unwrap();
+    project.config(&[("boundaries/leaves.yaml", &rust_tests(&groups.join(", ")))]);
     commit_workspace(root);
-    let targets = ["l1", "l2", "l3", "l4"];
+    let targets = ["leaves.l1", "leaves.l2", "leaves.l3", "leaves.l4"];
 
     let (rc0, r0) = run_targets(&project, &["--no-cache", "--no-fail-fast"], &targets, &[]);
     assert_eq!(rc0, 0, "{r0}");
@@ -361,18 +345,17 @@ fn profile_config_flips_and_incremental_env_agree_with_guard_and_single_rustc_vv
         ),
     ];
     write_workspace(root, &crates);
-    let write_cfg = |dir: &Path, profile_block: &str| {
-        crate::common::write_project(
-            dir.join("fastgate.toml"),
-            format!(
-                "{profile_block}\n[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '60s'\n"
-            ),
-        )
-        .unwrap();
+    let leaf = rust_tests(&format!("unit: {{ {LEAF_TESTS} }}"));
+    let build_with_debug = |debug: &str| {
+        let profile = format!(
+            "profile: {{ debug: {debug}, incremental: false, dependencies: {{ opt-level: 1 }} }}\n"
+        );
+        project.config(&[
+            ("boundaries/leaf.yaml", &leaf),
+            ("languages/rust.yaml", &profile),
+        ]);
     };
-    let cfg_debug0 = "[rust.test.profile]\ndebug = 0\nincremental = false\n[rust.test.profile.dependencies]\nopt-level = 1\n";
-    let cfg_debug_proj = "[rust.test.profile]\ndebug = \"project\"\nincremental = false\n[rust.test.profile.dependencies]\nopt-level = 1\n";
-    write_cfg(root, cfg_debug0);
+    build_with_debug("0");
     commit_workspace(root);
     let rustc_env = rustc_shim.to_string_lossy().into_owned();
     let env = [("RUSTC", rustc_env.as_str())];
@@ -387,33 +370,33 @@ fn profile_config_flips_and_incremental_env_agree_with_guard_and_single_rustc_vv
 
     // Run 1 (debug = 0, dependencies opt-level = 1): host_triple + guard share one rustc -vV.
     let _ = fs::remove_file(&vv_log);
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &env);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &env);
     assert_eq!(rc1, 0, "{r1}");
     assert_eq!(fg_vv(&vv_log), 1, "expected 1 fastgate rustc -vV on Run 1");
-    assert!(target(&r1, "leaf")["stale_build_guard"].is_null(), "{r1}");
+    assert!(target(&r1, LEAF)["stale_build_guard"].is_null(), "{r1}");
 
-    // Run 2 (flip to debug = "project"): Cargo rebuilds for the new profile; guard records cleanly.
-    write_cfg(project.dir.path(), cfg_debug_proj);
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &env);
+    // Run 2 (flip to `debug: project`): Cargo rebuilds for the new profile; guard records cleanly.
+    build_with_debug("project");
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &[LEAF], &env);
     assert_eq!(rc2, 0, "{r2}");
-    assert!(count_compiles(target(&r2, "leaf")) > 0, "{r2}");
-    assert!(target(&r2, "leaf")["stale_build_guard"].is_null(), "{r2}");
+    assert!(count_compiles(target(&r2, LEAF)) > 0, "{r2}");
+    assert!(target(&r2, LEAF)["stale_build_guard"].is_null(), "{r2}");
 
     // Run 3 (flip back to debug = 0): Cargo reuses debug=0 units; guard must NOT rebuild them.
-    write_cfg(project.dir.path(), cfg_debug0);
+    build_with_debug("0");
     let _ = fs::remove_file(&vv_log);
-    let (rc3, r3) = run_targets(&project, &["--no-cache"], &["leaf"], &env);
+    let (rc3, r3) = run_targets(&project, &["--no-cache"], &[LEAF], &env);
     assert_eq!(rc3, 0, "{r3}");
-    assert_eq!(count_compiles(target(&r3, "leaf")), 0, "{r3}");
-    assert!(target(&r3, "leaf")["stale_build_guard"].is_null(), "{r3}");
+    assert_eq!(count_compiles(target(&r3, LEAF)), 0, "{r3}");
+    assert!(target(&r3, LEAF)["stale_build_guard"].is_null(), "{r3}");
     assert_eq!(fg_vv(&vv_log), 1, "expected 1 fastgate rustc -vV on Run 3");
 
     // Restored-mtime edit under debug=0 + incremental=false is still caught by the guard.
     write_with_restored_mtime(&project.dir.path().join("mathlib/src/lib.rs"), FAILING_LIB);
-    let (rc4, r4) = run_targets(&project, &["--no-cache"], &["leaf"], &env);
+    let (rc4, r4) = run_targets(&project, &["--no-cache"], &[LEAF], &env);
     assert_eq!(rc4, 1, "stale edit under test profile must fail: {r4}");
     assert_eq!(
-        target(&r4, "leaf")["stale_build_guard"]["retried"],
+        target(&r4, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r4}"
     );

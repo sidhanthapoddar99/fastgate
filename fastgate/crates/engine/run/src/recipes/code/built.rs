@@ -100,13 +100,11 @@ impl Blocks<'_> {
         Ok(RunKind::Rust(RustTest {
             build,
             doc_only: false,
-            filter: None,
             case_prefixes: Vec::new(),
             names: Default::default(),
             flags: Vec::new(),
             run_ignored: Default::default(),
             parallel: true,
-            data_readers: None,
         }))
     }
 }

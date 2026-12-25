@@ -40,6 +40,8 @@ pub(super) struct Concluded {
 pub(super) struct Stamped {
     /// The first opened file relative to the checkout's top.
     pub(super) first: PathBuf,
+    /// The recipe that makes it, when the target does not name that one.
+    pub(super) recipe: Option<String>,
     /// How many carry a stamp.
     pub(super) count: usize,
     /// Files fastgate never reads, which the pass cannot check.

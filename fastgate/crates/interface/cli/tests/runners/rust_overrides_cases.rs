@@ -2,9 +2,18 @@
 //! `Cargo.lock` offline behavior, proc-macro workspace members under `build-override`, versioned
 //! package table merging & bare-selector conflict refusal, and URL project selectors.
 
+use super::rust_pool::boundary;
 use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::recorder::{Recorder, crate_lines, opt_level};
 use crate::common::{Sample, code, fixture, stderr, stdout, write};
+
+/// The boundary `rust` with these groups, and a `profile` for its tests.
+pub(super) fn configure(sample: &Sample, groups: &str, profile: &str) {
+    sample.config(&[
+        ("boundaries/rust.yaml", &boundary(groups)),
+        ("languages/rust.yaml", &format!("profile: {profile}\n")),
+    ]);
+}
 
 #[test]
 fn two_workspaces_allow_package_override_for_crate_in_other_workspace() {
@@ -17,31 +26,15 @@ fn two_workspaces_allow_package_override_for_crate_in_other_workspace() {
     generate_lockfile(&root.join("x"));
     generate_lockfile(&root.join("y"));
 
-    let targets = "\
-[target.one]
-runner = 'rust'
-manifest = 'x/Cargo.toml'
-packages = ['one']
-lib = true
-[target.two]
-runner = 'rust'
-manifest = 'y/Cargo.toml'
-packages = ['two']
-lib = true
-";
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            "[rust.test.profile.package.one]\nopt-level = 1\n{targets}"
-        )),
-    );
+    let groups = "one: { packages: [one], programs: [lib] }\n\
+                  two: { packages: [two], programs: [lib] }";
+    configure(&sample, groups, "{ package: { one: { opt-level: 1 } } }");
     let home = sample.home.path().join("home");
     let cargo = Recorder::new();
 
-    // Running both targets passes: `one` gets opt-level 1, `two` does not fail with FG2039.
-    let (doc, exit) =
-        fixture::run_json(root, &home, &["run", "--json", "one", "two"], &cargo.env());
+    // Running both checks passes: `one` gets opt-level 1, `two` does not fail with FG2039.
+    let both = ["run", "--json", "rust.one", "rust.two"];
+    let (doc, exit) = fixture::run_json(root, &home, &both, &cargo.env());
     assert_eq!(exit, 0, "{doc}");
     let lines = cargo.rustc_lines();
     let one_line = crate_lines(&lines, "one")[0];
@@ -50,25 +43,21 @@ lib = true
     assert_eq!(opt_level(two_line), "0", "{two_line}");
 
     // Running only `two` also passes because `one` exists in workspace `x`.
-    let (doc2, exit2) = fixture::run_json(root, &home, &["run", "--json", "two"], &cargo.env());
+    let (doc2, exit2) =
+        fixture::run_json(root, &home, &["run", "--json", "rust.two"], &cargo.env());
     assert_eq!(exit2, 0, "{doc2}");
 
     // A crate in NEITHER workspace still fails with FG2039.
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            "[rust.test.profile.package.neither]\nopt-level = 1\n{targets}"
-        )),
-    );
-    let out3 = fixture::run(root, &home, &["run", "--json", "two"], &cargo.env());
+    let neither = "{ package: { neither: { opt-level: 1 } } }";
+    configure(&sample, groups, neither);
+    let out3 = fixture::run(root, &home, &["run", "--json", "rust.two"], &cargo.env());
     assert_ne!(code(&out3), 0);
     let text = format!("{}{}", stdout(&out3), stderr(&out3));
     assert!(text.contains("FG2039"), "{text}");
 }
 
 #[test]
-fn platform_filtered_metadata_and_zero_cost_global_unknown_crate() {
+fn resolved_metadata_is_asked_for_a_package_of_another_platform_and_not_without_one() {
     let sample = Sample::new();
     let root = sample.dir.path();
     write(
@@ -87,41 +76,28 @@ fn platform_filtered_metadata_and_zero_cost_global_unknown_crate() {
     write_crate(root, "wdep", "", "pub fn w() -> u32 { 2 }\n");
     generate_lockfile(root);
 
-    let base = "[target.app]\nrunner = 'rust'\npackages = ['app']\nlib = true\n";
+    let app = "app: { packages: [app], programs: [lib] }";
     let home = sample.home.path().join("home");
 
-    // 1) Global crate absent from Cargo.lock costs ZERO resolved metadata calls.
-    write(root, "fastgate.toml", &crate::common::bounded(base));
-    write(
-        &home,
-        "fastgate.toml",
-        &format!(
-            "{}\n[rust.test.profile.package.serde]\nopt-level = 1\n",
-            fixture::DISK_RESERVE
-        ),
-    );
+    // 1) A profile that names no package costs ZERO resolved metadata calls.
+    configure(&sample, app, "{}");
     let cargo1 = Recorder::new();
-    let (doc1, exit1) = fixture::run_json(root, &home, &["run", "--json", "app"], &cargo1.env());
+    let (doc1, exit1) =
+        fixture::run_json(root, &home, &["run", "--json", "rust.app"], &cargo1.env());
     assert_eq!(exit1, 0, "{doc1}");
     let meta1 = cargo1.read("metadata", "args");
     assert!(
         meta1.iter().all(|a| !a.contains("--all-features")),
-        "missing global crate must not trigger resolved metadata: {meta1:?}"
+        "nothing asks for the resolved metadata: {meta1:?}"
     );
 
     // 2) Cross-platform crate in Cargo.lock stays known (no FG2039), and `.dependencies` passes
     //    `--filter-platform` to resolved `cargo metadata`.
-    write(&home, "fastgate.toml", fixture::DISK_RESERVE);
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            "[rust.test.profile.dependencies]\nopt-level = 1\n\
-             [rust.test.profile.package.wdep]\nopt-level = 2\n{base}"
-        )),
-    );
+    let profile = "{ dependencies: { opt-level: 1 }, package: { wdep: { opt-level: 2 } } }";
+    configure(&sample, app, profile);
     let cargo2 = Recorder::new();
-    let (doc2, exit2) = fixture::run_json(root, &home, &["run", "--json", "app"], &cargo2.env());
+    let (doc2, exit2) =
+        fixture::run_json(root, &home, &["run", "--json", "rust.app"], &cargo2.env());
     assert_eq!(exit2, 0, "{doc2}");
     let meta2 = cargo2.read("metadata", "args");
     assert!(
@@ -164,19 +140,15 @@ fn proc_macro_workspace_member_and_its_normal_deps_keep_build_override() {
     );
     generate_lockfile(root);
 
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[rust.test.profile]\nopt-level = 0\n\
-         [rust.test.profile.dependencies]\nopt-level = 0\n\
-         [target.app]\nrunner = 'rust'\npackages = ['app']\nlib = true\n",
-        ),
+    configure(
+        &sample,
+        "app: { packages: [app], programs: [lib] }",
+        "{ opt-level: 0, dependencies: { opt-level: 0 } }",
     );
     let home = sample.home.path().join("home");
     let cargo = Recorder::new();
 
-    let (doc, exit) = fixture::run_json(root, &home, &["run", "--json", "app"], &cargo.env());
+    let (doc, exit) = fixture::run_json(root, &home, &["run", "--json", "rust.app"], &cargo.env());
     assert_eq!(exit, 0, "{doc}");
     let lines = cargo.rustc_lines();
     for (crate_name, expected) in [("app", "0"), ("dep", "0"), ("own_m", "3"), ("pmsub", "3")] {
@@ -205,19 +177,14 @@ fn url_project_selector_without_crate_name_preserves_project_override() {
     write_crate(root, "own-b", "", "#[test] fn ok() {}\n");
     generate_lockfile(root);
 
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[rust.test.profile]\nopt-level = 1\n\
-         [target.a]\nrunner = 'rust'\npackages = ['own-a']\nlib = true\n\
-         [target.b]\nrunner = 'rust'\npackages = ['own-b']\nlib = true\n",
-        ),
-    );
+    let groups = "a: { packages: [own-a], programs: [lib] }\n\
+                  b: { packages: [own-b], programs: [lib] }";
+    configure(&sample, groups, "{ opt-level: 1 }");
     let home = sample.home.path().join("home");
     let cargo = Recorder::new();
 
-    let (doc, exit) = fixture::run_json(root, &home, &["run", "--json", "a", "b"], &cargo.env());
+    let both = ["run", "--json", "rust.a", "rust.b"];
+    let (doc, exit) = fixture::run_json(root, &home, &both, &cargo.env());
     assert_eq!(exit, 0, "{doc}");
     let lines = cargo.rustc_lines();
     for line in crate_lines(&lines, "own_a") {

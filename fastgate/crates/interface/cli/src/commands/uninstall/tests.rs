@@ -103,7 +103,7 @@ fn fastgate_home_elsewhere_adds_the_default_home_and_skips_a_folder_without_vers
     let a = Account::new();
     let elsewhere = open_home(&a.root.join("elsewhere"));
     std::fs::create_dir(a.user.join(".fastgate")).expect("not a home yet");
-    std::fs::write(a.user.join(".fastgate/fastgate.toml"), "").expect("settings");
+    std::fs::write(a.user.join(".fastgate/fastgate.yaml"), "").expect("settings");
 
     let plan = Plan::find(&a.sources(Some(&a.root.join("elsewhere"))), false).expect("plan");
 
@@ -150,7 +150,7 @@ fn a_default_folder_that_holds_only_the_queue_goes_as_the_queue() {
 fn keep_cache_keeps_the_cache_and_version_and_lists_every_other_entry() {
     let a = Account::new();
     let home = open_home(&a.user.join(".fastgate"));
-    std::fs::write(home.root().join("fastgate.toml"), "").expect("settings");
+    std::fs::write(home.root().join("fastgate.yaml"), "").expect("settings");
 
     let plan = Plan::find(&a.sources(None), true).expect("plan");
 
@@ -166,7 +166,7 @@ fn keep_cache_keeps_the_cache_and_version_and_lists_every_other_entry() {
                 .into_owned()
         })
         .collect();
-    assert!(entries.contains(&"fastgate.toml".to_owned()), "{entries:?}");
+    assert!(entries.contains(&"fastgate.yaml".to_owned()), "{entries:?}");
     assert!(entries.contains(&"runs".to_owned()), "{entries:?}");
     assert!(!entries.contains(&"cache".to_owned()), "{entries:?}");
     assert!(!entries.contains(&"VERSION".to_owned()), "{entries:?}");
@@ -289,17 +289,16 @@ fn a_removal_takes_every_item_and_leaves_the_project_files() {
     let a = Account::new();
     open_home(&a.user.join(".fastgate"));
     let project = a.user.join("project");
-    std::fs::create_dir_all(project.join(".fastgate/boundaries")).expect("project");
-    fastgate_workspace::config::migrate::write_test_project(project.join("fastgate.toml"), "")
-        .expect("config");
+    let boundary = ("boundaries/api.yaml", "paths: ['**']\n");
+    fastgate_workspace::config::test_project::write(&project, &[boundary]);
     let mut plan = Plan::find(&a.sources(None), false).expect("plan");
 
     assert!(remove(&mut plan).is_empty());
 
     assert!(plan.items.iter().all(|i| i.removed && !i.path.exists()));
     assert!(!a.program.exists());
-    assert!(project.join("fastgate.toml").exists());
-    assert!(project.join(".fastgate/boundaries").exists());
+    assert!(project.join(".fastgate/fastgate.yaml").exists());
+    assert!(project.join(".fastgate/boundaries/api.yaml").exists());
     let shown = text(&plan, Done::Removed, Entries::default());
     assert!(shown.contains("fastgate is uninstalled."), "{shown}");
     assert!(shown.contains("its own .fastgate/ folder"), "{shown}");

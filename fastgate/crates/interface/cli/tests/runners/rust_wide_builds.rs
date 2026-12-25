@@ -6,7 +6,7 @@
 #[cfg(target_os = "linux")]
 mod growth;
 
-use super::rust_pool::own_harness;
+use super::rust_pool::{boundary, own_harness};
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{
     FIXED_QUEUE, LIGHT_JOBS, RUN_MEMORY, Sample, fixture, guard_off, target, write,
@@ -90,18 +90,20 @@ fn most(spans: &[Span], after: f64) -> usize {
         .unwrap_or(0)
 }
 
-/// Those of `spans` that a target or its slow crates made.
-fn of(spans: &[Span], target: &str) -> Vec<Span> {
-    let own = spans.iter().filter(|span| span.package.starts_with(target));
+/// Those of `spans` that a package or its slow crates made.
+fn of(spans: &[Span], package: &str) -> Vec<Span> {
+    let own = spans
+        .iter()
+        .filter(|span| span.package.starts_with(package));
     own.cloned().collect()
 }
 
-/// How many `cases` of `target` ran between the start of the first of `jobs` and the end of the last.
-fn cases_within(cases: &[Span], target: &str, jobs: &[Span]) -> usize {
+/// How many `cases` of `package` ran between the start of the first of `jobs` and the end of the last.
+fn cases_within(cases: &[Span], package: &str, jobs: &[Span]) -> usize {
     let first = jobs.iter().map(|job| job.from).fold(f64::MAX, f64::min);
     let last = jobs.iter().map(|job| job.to).fold(0.0, f64::max);
     let within = |case: &&Span| first < case.from && case.to < last;
-    of(cases, target).iter().filter(within).count()
+    of(cases, package).iter().filter(within).count()
 }
 
 /// The most GiB that `jobs`, at 2 each, and `cases`, at 1.5 each, were charged at once.
@@ -115,14 +117,18 @@ fn most_held(jobs: &[Span], cases: &[Span]) -> f64 {
     starts.map(held).fold(0.0, f64::max)
 }
 
-/// A workspace whose `targets`, each a package with `cases` cases of 300 ms, also depend on `slow`
-/// crates of their own, `<target>-s1` and on, whose build scripts hold a job for a second each.
-fn workspace(config: &str, targets: &[(&str, usize, usize)]) -> Sample {
-    let sample = Sample::new();
+/// [`workspace_of`] with nothing but these groups of tests.
+fn workspace(groups: &str, packages: &[(&str, usize, usize)]) -> Sample {
+    workspace_of(&[("boundaries/rust.yaml", &boundary(groups))], packages)
+}
+
+/// A workspace whose `packages`, each with `cases` cases of 300 ms, also depend on `slow` crates of
+/// their own, `<package>-s1` and on, whose build scripts hold a job for a second each.
+fn workspace_of(config: &[(&str, &str)], packages: &[(&str, usize, usize)]) -> Sample {
+    let sample = Sample::with_config(config);
     let root = sample.dir.path();
-    write(root, "fastgate.toml", &crate::common::bounded(config));
     let mut crates: Vec<(String, String, String)> = Vec::new();
-    for (name, slow, cases) in targets {
+    for (name, slow, cases) in packages {
         let slow: Vec<String> = (1..=*slow).map(|n| format!("{name}-s{n}")).collect();
         let needs = slow
             .iter()
@@ -159,15 +165,15 @@ fn after(file: &str) {
 }
 "#;
 
-/// Lets each case of `target` begin only once a build script of the crates of `other` runs, so how
+/// Lets each case of `package` begin only once a build script of the crates of `other` runs, so how
 /// soon that build starts on a busy machine decides nothing.
-fn cases_wait_for_builds(root: &Path, target: &str, (other, slow): (&str, usize)) {
+fn cases_wait_for_builds(root: &Path, package: &str, (other, slow): (&str, usize)) {
     let edit = |path: String, from: &str, to: &str| {
         let text = fs::read_to_string(root.join(&path)).expect("a source");
         assert!(text.contains(from), "{path}: {text}");
         write(root, &path, &text.replace(from, to));
     };
-    let lib = format!("{target}/src/lib.rs");
+    let lib = format!("{package}/src/lib.rs");
     edit(lib.clone(), "{ timed(", "{ after(\"builds\"); timed(");
     edit(lib, TIMED, &format!("{TIMED}{AFTER}"));
     let begins = "fn main() { std::fs::write(\"../builds\", \"\").unwrap();";
@@ -176,21 +182,28 @@ fn cases_wait_for_builds(root: &Path, target: &str, (other, slow): (&str, usize)
     }
 }
 
-/// A Rust target of the package `name`, with its output in a folder of its own.
+/// The tests of the package `name`, with their output in a folder of its own.
 fn rust(name: &str) -> String {
-    format!(
-        "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nbudget = '600s'\n\
-         target-dir = 'target-{name}'\n"
-    )
+    rust_with(name, "")
 }
 
-fn run(sample: &Sample, targets: &[&str]) -> Value {
-    run_with(sample, targets, &[])
+/// [`rust`] with `more` keys, each with a comma before it.
+fn rust_with(name: &str, more: &str) -> String {
+    format!("{name}: {{ packages: [{name}], case-limit: 600s, target-dir: target-{name}{more} }}\n")
+}
+
+/// A recipe that ends once the workspace has the file `name`.
+fn until(name: &str) -> String {
+    format!("run: [sh, -c, 'until [ -e {name} ]; do sleep 0.05; done']\nreuse: false\n")
+}
+
+fn run(sample: &Sample, checks: &[&str]) -> Value {
+    run_with(sample, checks, &[])
 }
 
 /// [`run`], with `extra` set in the run's environment as well.
-fn run_with(sample: &Sample, targets: &[&str], extra: &[(&str, &str)]) -> Value {
-    let args = [&["run"], targets, &["--json", "--no-fail-fast"]].concat();
+fn run_with(sample: &Sample, checks: &[&str], extra: &[(&str, &str)]) -> Value {
+    let args = [&["run"], checks, &["--json", "--no-fail-fast"]].concat();
     let home = sample.home.path().join("fastgate");
     let vars = [&[FIXED_QUEUE, RUN_MEMORY], extra].concat();
     let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &args, &vars);
@@ -203,7 +216,7 @@ fn run_with(sample: &Sample, targets: &[&str], extra: &[(&str, &str)]) -> Value 
     doc
 }
 
-/// A gate over every target with eight threads and `memory`.
+/// A gate over every check with eight threads and `memory`.
 fn gate(sample: &Sample, memory: &str) {
     let limits = ["--max-threads", "8", "--max-memory", memory];
     let args = [&["gate", "--test-all", "--json"], &limits[..]].concat();
@@ -213,20 +226,26 @@ fn gate(sample: &Sample, memory: &str) {
     assert_eq!(exit, 0, "{doc}");
 }
 
+/// The boundary `rust` with these groups and the command `peer`, which runs `script` and could use
+/// every thread.
+fn beside_a_peer(groups: &str, script: &str) -> String {
+    let rust = boundary(groups);
+    format!("{rust}custom:\n  peer: {{ type: test, parallel: true, run: [sh, -c, '{script}'] }}\n")
+}
+
 /// `peer` has half the threads until six build jobs ended. Once it is done nothing else can use
 /// the cores, so the build that started beside it runs on all of them.
 #[test]
 fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
-    let config = format!(
-        "[machine]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nparallel = true\n\
-        command = ['sh', '-c', 'i=0; \
-        while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 6000 ]; do \
-        sleep 0.1; i=$((i + 1)); done; date +%s.%N > peer-ended']\n",
-        rust("big")
+    let rust = beside_a_peer(
+        &rust("big"),
+        "i=0; while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 6000 ]; do \
+         sleep 0.1; i=$((i + 1)); done; date +%s.%N > peer-ended",
     );
-    let sample = workspace(&config, &[("big", 30, 1)]);
+    let sample = workspace_of(&[("boundaries/rust.yaml", &rust)], &[("big", 30, 1)]);
+    sample.machine("cpu=4");
     let root = sample.dir.path();
-    run(&sample, &["big", "peer"]);
+    run(&sample, &["rust.big", "rust.peer"]);
     let jobs = spans(root, "build-times");
     let ended = fs::read_to_string(root.join("peer-ended")).expect("peer ran");
     let ended: f64 = ended.trim().parse().expect("a time");
@@ -256,16 +275,13 @@ const FANS_OUT: &str = r#"fn main() {
 /// what one build was given. Only the compile call is wide: `beta` runs its cases one by one.
 #[test]
 fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
-    let config = format!(
-        "[machine]\ncpu = '4'\n{}{}parallel = false\n",
-        rust("alpha"),
-        rust("beta")
-    );
-    let sample = workspace(&config, &[("alpha", 8, 2), ("beta", 8, 12)]);
+    let groups = rust("alpha") + &rust_with("beta", ", parallel: false");
+    let sample = workspace(&groups, &[("alpha", 8, 2), ("beta", 8, 12)]);
+    sample.machine("cpu=4");
     let root = sample.dir.path();
     #[cfg(target_os = "linux")]
     write(root, "beta/build.rs", FANS_OUT);
-    run(&sample, &["alpha", "beta"]);
+    run(&sample, &["rust.alpha", "rust.beta"]);
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
     let (alpha, beta) = (of(&jobs, "alpha"), of(&jobs, "beta"));
     assert_eq!((alpha.len(), beta.len()), (8, 8), "{jobs:?}");
@@ -304,7 +320,7 @@ fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
         return;
     }
     let sample = workspace(
-        &format!("{}{}", rust("early"), rust("late")),
+        &(rust("early") + &rust("late")),
         &[("early", 8, 24), ("late", 16, 1)],
     );
     let root = sample.dir.path();
@@ -326,10 +342,14 @@ fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
     if guard_off() {
         return;
     }
-    let config = format!("[machine]\ncpu = '4'\nmemory = '4GiB'\n{}", rust("big"));
-    let sample = workspace(&config, &[("big", 8, 8)]);
+    let sample = workspace(&rust("big"), &[("big", 8, 8)]);
+    sample.machine("cpu=4 memory=4GiB");
     let root = sample.dir.path();
-    let doc = run_with(&sample, &["big"], &[("FG_TEST_COLD_MEMORY_MIB", "4096")]);
+    let doc = run_with(
+        &sample,
+        &["rust.big"],
+        &[("FG_TEST_COLD_MEMORY_MIB", "4096")],
+    );
     let memory = doc["admission"]["memory_bytes"].as_u64();
     assert_eq!(memory, Some(4 << 30), "{doc}");
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
@@ -354,7 +374,7 @@ fn builds_and_cases_that_fill_their_memory_fit_a_small_limit() {
 }
 ";
     let sample = workspace(
-        &format!("{}{}", rust("early"), rust("late")),
+        &(rust("early") + &rust("late")),
         &[("early", 2, 0), ("late", 4, 0)],
     );
     let root = sample.dir.path();
@@ -374,12 +394,12 @@ fn builds_and_cases_that_fill_their_memory_fit_a_small_limit() {
 /// memory. The doctest call takes its slot and its memory together, so it never holds one while it
 /// waits for the other.
 #[test]
-fn a_doctest_call_and_the_cases_of_another_target_never_wait_for_each_other() {
+fn a_doctest_call_and_the_cases_of_another_check_never_wait_for_each_other() {
     if guard_off() {
         return;
     }
-    let config = format!("{}{}timeout = '30s'\n", rust("busy"), rust("docs"));
-    let sample = workspace(&config, &[("busy", 0, 0), ("docs", 0, 0)]);
+    let groups = rust("busy") + &rust_with("docs", ", limit: 30s");
+    let sample = workspace(&groups, &[("busy", 0, 0), ("docs", 0, 0)]);
     let case = |n| {
         format!(
             "#[test] fn case{n}() {{ std::thread::sleep(std::time::Duration::from_millis(300)); }}\n"
@@ -398,26 +418,42 @@ fn a_doctest_call_and_the_cases_of_another_target_never_wait_for_each_other() {
 }
 
 /// `early` has nothing slow to build, and its cases run while `late` still builds. `late` starts
-/// second, because it waits for a step, so its long build does not go first. `short` starts once the
+/// second, because it waits for a recipe, so its long build does not go first. `short` starts once the
 /// first job of `late` is done. The rest of that build takes longer than `short` may take in all,
 /// and waiting for its turn is not a part of `short`'s own time.
 #[test]
 fn cases_that_are_built_run_while_another_build_goes_on() {
-    let config = format!(
-        "[machine]\ncpu = '4'\n[step.wait]\ncommand = ['sleep', '2']\n\
-        [step.building]\ncommand = ['sh', '-c', 'until [ -e build-times ]; do sleep 0.05; done']\n\
-        {}{}needs = ['wait']\n{}needs = ['building']\ntimeout = '8s'\n",
+    let groups = [
         rust("early"),
-        rust("late"),
-        rust("short")
-    );
-    let targets = [("early", 0, 120), ("late", 48, 1), ("short", 1, 1)];
-    let sample = workspace(&config, &targets);
+        rust_with("late", ", recipes: [wait]"),
+        rust_with("short", ", recipes: [building], limit: 8s"),
+    ];
+    let config = [
+        ("boundaries/rust.yaml", &*boundary(&groups.concat())),
+        ("recipes/wait.yaml", "run: [sleep, '2']\n"),
+        ("recipes/building.yaml", &*until("build-times")),
+    ];
+    let packages = [("early", 0, 120), ("late", 48, 1), ("short", 1, 1)];
+    let sample = workspace_of(&config, &packages);
+    sample.machine("cpu=4");
     let root = sample.dir.path();
-    run(&sample, &["early", "late", "short"]);
+    run(&sample, &["rust.early", "rust.late", "rust.short"]);
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
     let beside = cases_within(&cases, "early", &of(&jobs, "late"));
     assert!(beside >= 4, "{beside} beside {jobs:?}, cases: {cases:?}");
+}
+
+/// `first`, and `second`, whose slow build starts only once the workspace has the file `name`.
+#[cfg(target_os = "linux")]
+fn second_after(name: &str) -> Sample {
+    let groups = rust("first") + &rust_with("second", ", recipes: [wait]");
+    let config = [
+        ("boundaries/rust.yaml", &*boundary(&groups)),
+        ("recipes/wait.yaml", &*until(name)),
+    ];
+    let sample = workspace_of(&config, &[("first", 0, 1), ("second", 2, 1)]);
+    sample.machine("cpu=4");
+    sample
 }
 
 /// The worker of `first` dies while its build script still runs. Nothing else of the run builds
@@ -429,13 +465,7 @@ fn a_build_that_outlives_its_worker_keeps_the_next_one_waiting() {
     if guard_off() {
         return;
     }
-    let config = format!(
-        "[machine]\ncpu = '4'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e alive ]; do sleep 0.05; done']\n\
-         {}{}needs = ['wait']\n",
-        rust("first"),
-        rust("second")
-    );
-    let sample = workspace(&config, &[("first", 0, 1), ("second", 2, 1)]);
+    let sample = second_after("alive");
     let root = sample.dir.path();
     let script = r#"fn main() {
     let read = |pid: u32, what: &str| std::fs::read_to_string(format!("/proc/{pid}/{what}")).unwrap();
@@ -456,11 +486,17 @@ fn a_build_that_outlives_its_worker_keeps_the_next_one_waiting() {
     }
 }"#;
     write(root, "first/build.rs", script);
-    let args = ["run", "first", "second", "--json", "--no-fail-fast"];
+    let args = [
+        "run",
+        "rust.first",
+        "rust.second",
+        "--json",
+        "--no-fail-fast",
+    ];
     let home = sample.home.path().join("fastgate");
     let (doc, exit) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE, RUN_MEMORY]);
     assert_eq!(exit, 3, "{doc}");
-    assert_eq!(target(&doc, "second")["status"], "passed", "{doc}");
+    assert_eq!(target(&doc, "rust.second")["status"], "passed", "{doc}");
     let alive = fs::read_to_string(root.join("alive")).expect("the script outlived its worker");
     let alive: f64 = alive.parse().expect("a time");
     let jobs = spans(root, "build-times");
@@ -492,7 +528,7 @@ fn main() {
 "##;
 
 /// Asking a test program for its cases starts that program, so it takes a case's memory, also once
-/// its target's own build is over and another one could use all the memory. In 8 GiB a build of
+/// its check's own build is over and another one could use all the memory. In 8 GiB a build of
 /// three jobs leaves room for one listing, so the two listings of `lists` beside it would not fit.
 #[test]
 fn a_program_that_lists_its_cases_shares_the_memory_with_the_build_beside_it() {
@@ -500,7 +536,7 @@ fn a_program_that_lists_its_cases_shares_the_memory_with_the_build_beside_it() {
         return;
     }
     let sample = workspace(
-        &format!("{}{}", rust("lists"), rust("late")),
+        &(rust("lists") + &rust("late")),
         &[("lists", 0, 0), ("late", 24, 1)],
     );
     let root = sample.dir.path();
@@ -520,19 +556,15 @@ fn a_program_that_lists_its_cases_shares_the_memory_with_the_build_beside_it() {
     assert!(most <= 8.0, "{most} GiB of 8: {jobs:?}, {cases:?}");
 }
 
-/// The build script of `stuck` never ends, so its target runs out of time while the cases of `many`
+/// The build script of `stuck` never ends, so its check runs out of time while the cases of `many`
 /// wait for the memory that build holds. They go on once it is gone.
 #[test]
 fn a_build_that_is_stopped_gives_its_memory_to_the_cases_that_wait() {
     if guard_off() {
         return;
     }
-    let config = format!(
-        "{}timeout = '6s'\nparallel = true\n{}",
-        rust("stuck"),
-        rust("many")
-    );
-    let sample = workspace(&config, &[("stuck", 0, 1), ("many", 0, 40)]);
+    let groups = rust_with("stuck", ", limit: 6s, parallel: true") + &rust("many");
+    let sample = workspace(&groups, &[("stuck", 0, 1), ("many", 0, 40)]);
     let root = sample.dir.path();
     let sleeps = "fn main() { std::thread::sleep(std::time::Duration::from_secs(600)); }";
     write(root, "stuck/build.rs", sleeps);
@@ -541,7 +573,7 @@ fn a_build_that_is_stopped_gives_its_memory_to_the_cases_that_wait() {
         "--test-all",
         "--json",
         "--set",
-        "test.fail-fast=false",
+        "checks.fail-fast=false",
     ];
     let limits = ["--max-threads", "8", "--max-memory", "6GiB"];
     let args = [&words[..], &limits[..]].concat();
@@ -549,7 +581,7 @@ fn a_build_that_is_stopped_gives_its_memory_to_the_cases_that_wait() {
     let (doc, exit) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE, LIGHT_JOBS]);
     assert_ne!(exit, 0, "{doc}");
     assert!(
-        doc.to_string().contains("`stuck`"),
+        doc.to_string().contains("`rust.stuck`"),
         "its stop names it: {doc}"
     );
     assert_eq!(spans(root, "case-times").len(), 40, "{doc}");
@@ -563,13 +595,7 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
     if guard_off() {
         return;
     }
-    let config = format!(
-        "[machine]\ncpu = '4'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e left ]; do sleep 0.05; done']\n\
-         {}{}needs = ['wait']\n",
-        rust("first"),
-        rust("second")
-    );
-    let sample = workspace(&config, &[("first", 0, 1), ("second", 2, 1)]);
+    let sample = second_after("left");
     let root = sample.dir.path();
     let script = r#"fn main() {
     let loops = "i=0; while [ $i -lt 1500 ]; do date +%s.%N > ../left.new; mv ../left.new ../left; \
@@ -581,10 +607,16 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
     std::thread::sleep(std::time::Duration::from_secs(2));
 }"#;
     write(root, "first/build.rs", script);
-    let args = ["run", "first", "second", "--json", "--no-fail-fast"];
+    let args = [
+        "run",
+        "rust.first",
+        "rust.second",
+        "--json",
+        "--no-fail-fast",
+    ];
     let home = sample.home.path().join("fastgate");
     let (doc, _) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE, RUN_MEMORY]);
-    assert_eq!(target(&doc, "second")["status"], "passed", "{doc}");
+    assert_eq!(target(&doc, "rust.second")["status"], "passed", "{doc}");
     let left = fs::read_to_string(root.join("left")).expect("the helper ran");
     let left: f64 = left.trim().parse().expect("a time");
     let jobs = spans(root, "build-times");
@@ -595,28 +627,22 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
     );
 }
 
-/// A target beside a service, whose first width fastgate takes from the CPU its past runs used,
-/// and `peer`, which could use every thread and runs until `ends`.
-fn beside_a_service(ends: &str) -> String {
-    format!(
-        "[machine]\ncpu = '4'\n{}container-images = ['db:1']\n\
-        [target.peer]\nrunner = 'command'\nparallel = true\n\
-        command = ['sh', '-c', 'i=0; until {ends} || [ $i -ge 300 ]; do sleep 0.1; i=$((i + 1)); done']\n",
-        rust("service")
-    )
-}
-
-/// Its first run hardly used the CPU, because its build scripts sleep. That says nothing about
+/// A check beside containers gets its first width from the CPU that its past runs used. The first
+/// run here hardly used the CPU, because its build scripts sleep. That says nothing about
 /// what the next build can use.
 #[test]
 fn a_build_is_wide_after_a_run_that_used_little_cpu() {
-    let config = beside_a_service("true");
-    let sample = workspace(&config, &[("service", 8, 1)]);
+    let rust = beside_a_peer(
+        &rust_with("service", ", container-images: ['db:1']"),
+        "true",
+    );
+    let sample = workspace_of(&[("boundaries/rust.yaml", &rust)], &[("service", 8, 1)]);
+    sample.machine("cpu=4");
     let root = sample.dir.path();
-    run(&sample, &["service"]);
+    run(&sample, &["rust.service"]);
     fs::remove_file(root.join("build-times")).expect("the first build ran");
     fs::remove_dir_all(root.join("target-service")).expect("the first build's output");
-    run(&sample, &["service", "peer"]);
+    run(&sample, &["rust.service", "rust.peer"]);
     let jobs = spans(root, "build-times");
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, MACHINE), "{jobs:?}");
 }

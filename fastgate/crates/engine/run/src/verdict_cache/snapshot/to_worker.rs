@@ -20,8 +20,6 @@ pub(in crate::verdict_cache) struct SnapshotHandoff {
     computed: BTreeSet<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     wrapped: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    test_files: Option<Vec<String>>,
     leads_back: bool,
     #[serde(deserialize_with = "Option::deserialize")]
     tests_from: Option<TestsFrom>,
@@ -43,7 +41,6 @@ impl Snapshot {
             warning,
             computed,
             wrapped,
-            test_files,
             leads_back,
             tests_from,
             files,
@@ -64,7 +61,6 @@ impl Snapshot {
             warning: warning.clone(),
             computed: computed.clone(),
             wrapped: wrapped.clone(),
-            test_files: test_files.clone(),
             leads_back: *leads_back,
             tests_from: *tests_from,
             inputs: inputs.to_handoff(files, target, max_bytes)?,
@@ -87,7 +83,6 @@ impl Snapshot {
             warning,
             computed,
             wrapped,
-            test_files,
             leads_back,
             tests_from,
             inputs,
@@ -103,7 +98,6 @@ impl Snapshot {
             looked,
             computed,
             wrapped,
-            test_files,
             leads_back,
             tests_from,
             ..Self::new(warning, Arc::clone(files), inputs, facts, outputs)

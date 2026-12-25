@@ -57,7 +57,8 @@ fn a_check_that_was_killed_whole_ends_the_pass_that_came_beside_it() {
 /// lease the check has no worker of its own.
 #[test]
 fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
-    let project = Project::new();
+    // With one thread the checks go by their names, and `ts` has to end before the other one.
+    let project = Project::with_ty();
     project.settled("ts", "the first check");
     let leased = "queue exec --edit --threads 1 --memory 256MiB --";
     let leased: Vec<&str> = leased.split(' ').collect();
@@ -106,11 +107,11 @@ fn a_check_that_was_killed_beside_another_one_ends_its_pass() {
     let program = env!("CARGO_BIN_EXE_fastgate");
     let start = |unit: &str| format!("'{program}' typecheck {unit} --no-cache & {unit}=$!");
     let up = |folder: &str| format!("while [ ! -e .git/{folder}.up ]; do sleep 0.05; done");
-    let (ts, ty) = (start("ts"), start("ty"));
+    let (ts, py) = (start("ts"), start("py"));
     let (web, app) = (up("web"), up("app"));
-    let after = format!("{ts}\n{web}\nkill -9 $ts\nwait $ts\nrm .git/waits\n{ty}\nwait $ty\n");
+    let after = format!("{ts}\n{web}\nkill -9 $ts\nwait $ts\nrm .git/waits\n{py}\nwait $py\n");
     let beside =
-        format!("{ts}\n{web}\n{ty}\n{app}\nkill $ty\nwait $ty\nkill -9 $ts\nwait $ts\ntrue\n");
+        format!("{ts}\n{web}\n{py}\n{app}\nkill $py\nwait $py\nkill -9 $ts\nwait $ts\ntrue\n");
     for script in [&after, &beside] {
         project.write(".git/waits", "");
         project.write(".git/during", during);

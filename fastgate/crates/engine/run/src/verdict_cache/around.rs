@@ -4,7 +4,7 @@
 use fastgate_cache::Unkeyable;
 use fastgate_diag::Location;
 use fastgate_workspace::{
-    boundary::{beside, includes},
+    boundary::beside,
     config::{Loaded, Run, RunKind, SuiteTool},
     select::Pattern,
 };
@@ -39,7 +39,7 @@ pub(super) fn tool_writes(kind: &RunKind) -> &'static [&'static str] {
     }
 }
 
-/// What the units of the boundaries [`beside`] those of `target` make in their builds.
+/// What the units of the boundaries [`beside`] those of `target` make in their recipes and builds.
 pub(super) fn made_beside(loaded: &Loaded, target: &str) -> Vec<Pattern> {
     let others = beside(&loaded.project, &loaded.compiled, target);
     let there = |name: &String| {
@@ -49,8 +49,13 @@ pub(super) fn made_beside(loaded: &Loaded, target: &str) -> Vec<Pattern> {
     };
     let runs = loaded.config.runs.iter();
     let runs = runs.filter(|(name, _)| !others.is_empty() && there(name));
-    let made = runs.flat_map(|(_, run)| Beside::of(&run.kind).made);
-    made.collect()
+    let made = |(name, run): (&String, &Run)| {
+        [
+            Beside::of(&run.kind).made,
+            loaded.config.made_patterns(name, &[]),
+        ]
+    };
+    runs.flat_map(made).flatten().collect()
 }
 
 /// The programs `run` starts itself by name: its runner's and its `wrap`'s first word.
@@ -88,16 +93,6 @@ impl Beside {
             }
         }
         Ok(())
-    }
-
-    // A computed program uses a checkout listing without a boundary
-    // filter. Keep the positive include routes through excluded trees
-    // as reads, including those of boundaries the target depends on.
-    pub(super) fn include_routes(&mut self, loaded: &Loaded, target: &str, computed: bool) {
-        if computed && !loaded.project.fastignore.is_empty() {
-            let routes = includes(&loaded.project, &loaded.compiled, target);
-            self.reads.extend(routes.into_iter().map(unplaced));
-        }
     }
 
     /// What the runner of `kind` starts and reads by itself.

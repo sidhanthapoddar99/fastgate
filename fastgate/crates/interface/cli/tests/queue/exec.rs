@@ -2,20 +2,21 @@
 
 use super::*;
 use crate::common::interrupt::{RefusedStop, scope_reads};
-use crate::common::{FIXED_QUEUE, assert_json_exit, code, conforms, stderr, stdout, write};
+use crate::common::{FIXED_QUEUE, assert_json_exit, code, conforms, stderr, stdout};
 use fastgate_base::RunId;
 use fastgate_base::test_wait::{once, until};
 use fastgate_fake_systemd::{Answer, FakeSystemd, Gate, Rule, Value as Property};
+use fastgate_workspace::config::test_project::write as write_config;
 use serde_json::Value;
 use std::time::Duration;
 
 #[test]
-fn queue_exec_refuses_a_stale_project_file_before_admission() {
-    const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
+fn queue_exec_refuses_a_config_that_nothing_reads_before_admission() {
     let s = sample();
     let root = s.dir.path();
-    std::fs::rename(root.join("fastgate.toml"), root.join(LEGACY_PROJECT_FILE))
-        .expect("stale filename");
+    // Only the file of an older fastgate is left.
+    let _ = std::fs::remove_dir_all(root.join(".fastgate"));
+    write(root, "fastgate.toml", "[general]\nid = \"old\"\n");
     let out = s.run(&[
         "queue",
         "exec",
@@ -27,7 +28,7 @@ fn queue_exec_refuses_a_stale_project_file_before_admission() {
         "payload-ran",
     ]);
     assert_eq!(code(&out), 2, "{}", stderr(&out));
-    assert!(stderr(&out).contains("Rename it to `fastgate.toml`"));
+    assert!(stderr(&out).contains("error[FG2057]"), "{}", stderr(&out));
     assert!(!root.join("payload-ran").exists());
 }
 
@@ -674,7 +675,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
 #[test]
 fn a_repository_with_no_config_is_a_project_too() {
     let s = sample();
-    std::fs::remove_file(s.dir.path().join("fastgate.toml")).expect("remove the config");
+    std::fs::remove_dir_all(s.dir.path().join(".fastgate")).expect("remove the config");
     let (doc, _) = exec(&s, EXEC_FIXTURE_MEMORY, &["true"], 0);
     assert!(
         !doc["exec"]["project"]
@@ -696,10 +697,8 @@ fn a_payload_gets_the_callers_runtime_folder_and_bus_unchanged() {
     let s = sample();
     let shown = s.home.path().join("shown");
     s.write("show.sh", &format!("{SHOW} > '{}'\n", shown.display()));
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded("[target.t]\nrunner = 'command'\ncommand = ['sh', 'show.sh']\n"),
-    );
+    let app = "paths: ['**']\ncustom: { unit: { type: test, run: [sh, show.sh], reads: [] } }\n";
+    s.config(&[("boundaries/app.yaml", app)]);
     let bus = "unix:path=/payload/bus";
     for (own, address) in [
         (None, Some(bus)),
@@ -925,24 +924,20 @@ fn a_nested_secret_is_filtered_before_both_streams_enter_the_same_pipe() {
     assert!(!text.contains("synthetic-pipe-"), "{text:?}");
 }
 
-/// The project and its checkout still name the old share, which holds a run back no more.
 #[test]
-fn queue_exec_uses_an_explicit_projects_identity_and_no_old_share() {
-    let sample = crate::common::Sample::new();
-    let project = sample.dir.path().join("alt");
-    std::fs::create_dir(&project).expect("project");
-    let share = "[share]\ncpu = \"1\"\nmemory = \"32MiB\"\n";
-    crate::common::write_project(project.join("fastgate.toml"), "").expect("project marker");
-    crate::common::write_project(
-        project.join("named.toml"),
-        format!("[general]\nid = \"explicit-test\"\n{share}"),
-    )
-    .expect("named project");
-    std::fs::write(project.join("fastgate.local.toml"), share).expect("local project");
-    let output = sample
+fn queue_exec_uses_an_explicit_projects_identity() {
+    let s = sample();
+    named(&s, "alt", "explicit-test");
+    let output = s
         .command()
         .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
-        .args(["queue", "exec", "--json", "--config", "alt/named.toml"])
+        .args([
+            "queue",
+            "exec",
+            "--json",
+            "--config",
+            "alt/.fastgate/fastgate.yaml",
+        ])
         .args(["--edit", "--threads", "3", "--memory", "64MiB"])
         .args(["--", "sh", "-c", "echo width=$FASTGATE_LEASE_THREADS"])
         .output()
@@ -951,37 +946,36 @@ fn queue_exec_uses_an_explicit_projects_identity_and_no_old_share() {
     assert_eq!(code(&output), 0, "{doc:#}");
     assert_eq!(doc["exec"]["project"], "explicit-test");
     assert_eq!(doc["exec"]["threads"], 3, "{doc:#}");
-    let warnings = doc["diagnostics"].as_array().expect("diagnostics");
-    let old: Vec<_> = warnings.iter().filter(|d| d["code"] == "FG2033").collect();
-    let [old] = old.as_slice() else {
-        panic!("one warning: {doc:#}");
-    };
-    let cause = old["cause"].as_str().expect("cause");
-    assert!(
-        cause.starts_with("`[share]` is no longer read in 2 files"),
-        "{cause}"
-    );
+}
+
+/// Writes a project with this identity into the sample's folder `at`.
+fn named(s: &Sample, at: &str, id: &str) {
+    let settings = format!("id: {id}\n");
+    let files = [
+        ("fastgate.yaml", settings.as_str()),
+        ("boundaries/all.yaml", "paths: ['**']\n"),
+    ];
+    write_config(&s.dir.path().join(at), &files);
 }
 
 #[test]
 fn a_nested_run_names_the_project_mismatch_and_says_how_to_fix_it() {
     let s = sample();
     let root = s.dir.path();
-    let outer_config = "[project]\nid = 'outer-project'\n";
-    crate::common::write_project(root.join("fastgate.toml"), outer_config)
-        .expect("outer project config");
-    crate::common::write_project(
-        root.join("inner.toml"),
-        "[project]\nid = 'inner-project'\n[target.job]\nrunner = 'command'\ncommand = ['touch', 'ran']\n",
-    )
-    .expect("inner project config");
+    named(&s, ".", "outer-project");
+    let app = "paths: ['**']\ncustom: { job: { type: test, run: [touch, ran], reads: [] } }\n";
+    let inner = [
+        ("fastgate.yaml", "id: inner-project\n"),
+        ("boundaries/app.yaml", app),
+    ];
+    write_config(&root.join("inner"), &inner);
     let command = [
         env!("CARGO_BIN_EXE_fastgate"),
         "run",
         "--json",
         "--config",
-        "inner.toml",
-        "job",
+        "inner/.fastgate/fastgate.yaml",
+        "app.job",
     ];
     let (outer, log) = exec(&s, "64MiB", &command, 1);
     let inner: Value = serde_json::from_str(&log).expect("inner execution JSON");
@@ -991,7 +985,7 @@ fn a_nested_run_names_the_project_mismatch_and_says_how_to_fix_it() {
     assert!(cause.contains("nested project `inner-project`"), "{cause}");
     assert!(cause.contains("project `outer-project`"), "{cause}");
     assert!(cause.contains("use the same project config"), "{cause}");
-    assert!(!root.join("ran").exists());
+    assert!(!root.join("inner/ran").exists());
 }
 
 #[test]
@@ -1009,16 +1003,8 @@ fn assert_checkout_boundary(inner_project: &str) {
     let root = s.dir.path();
     std::fs::create_dir(root.join("other")).expect("other checkout");
     crate::common::git(&root.join("other"), &["init", "-q"]);
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded("[project]\nid = \"shared-name\"\n"),
-    );
-    crate::common::write_project(
-        root.join("other/fastgate.toml"),
-        format!("[project]\nid = '{inner_project}'\n"),
-    )
-    .expect("inner config");
+    named(&s, ".", "shared-name");
+    named(&s, "other", inner_project);
     let command = [
         env!("CARGO_BIN_EXE_fastgate"),
         "queue",
@@ -1026,7 +1012,7 @@ fn assert_checkout_boundary(inner_project: &str) {
         "--json",
         "--edit",
         "--config",
-        "other/fastgate.toml",
+        "other/.fastgate/fastgate.yaml",
         "--memory",
         "64MiB",
         "--",
@@ -1045,19 +1031,18 @@ fn assert_checkout_boundary(inner_project: &str) {
 fn an_opt_in_tmpfs_stages_logs_and_publishes_them_to_the_home() {
     let s = super::sample();
     let ram = s.runtime();
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        r#"
-[target.stage]
-runner = "command"
-command = ["sh", "-ec", 'test -n "$(ls -A "$FG_TEMP_CONTROL/logs")"; echo "$TMPDIR" > temp-location; echo staged-log']
-"#,
-    )
-    .expect("tmpfs fixture");
+    let app = r#"paths: ['**']
+custom:
+  stage:
+    type: test
+    run: [sh, -ec, 'test -n "$(ls -A "$FG_TEMP_CONTROL/logs")"; echo "$TMPDIR" > temp-location; echo staged-log']
+    reads: []
+"#;
+    s.config(&[("boundaries/app.yaml", app)]);
     let out = s
         .command()
         .env("FASTGATE_TMPFS_DIR", &ram)
-        .args(["run", "--json", "stage"])
+        .args(["run", "--json", "app.stage"])
         .output()
         .expect("run");
     let doc = assert_json_exit(&out, 0);
@@ -1079,16 +1064,15 @@ command = ["sh", "-ec", 'test -n "$(ls -A "$FG_TEMP_CONTROL/logs")"; echo "$TMPD
 #[test]
 fn a_capped_run_reports_the_mode_and_retires_before_natural_exit() {
     let s = crate::common::Sample::on_disk();
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        r#"
-[target.write]
-runner = "command"
-command = ["sh", "-ec", "dd if=/dev/zero of=writes bs=1048576 count=16 conv=fsync status=none; sleep 10; touch natural-exit"]
-"#,
-    )
-    .expect("ext4 write fixture");
-    let out = s.run(&["run", "--json", "--write-cap", "8388608", "write"]);
+    let app = r#"paths: ['**']
+custom:
+  write:
+    type: test
+    run: [sh, -ec, "dd if=/dev/zero of=writes bs=1048576 count=16 conv=fsync status=none; sleep 10; touch natural-exit"]
+    reads: []
+"#;
+    s.config(&[("boundaries/app.yaml", app)]);
+    let out = s.run(&["run", "--json", "--write-cap", "8388608", "app.write"]);
     let doc = assert_json_exit(&out, 3);
     assert!(
         matches!(doc["write_cap"].as_str(), Some("sampled" | "enforced")),

@@ -20,11 +20,24 @@ const WEB: [Runner; 3] = [Runner::Vitest, Runner::Jest, Runner::Bun];
 
 /// Whether the project in `root` shows which tool runs its tests. For Rust it is a package of the
 /// boundary, and the languages with one tool that finds everything itself always have it.
-pub(super) fn has_tool(model: &Model<'_>, lane: &Lane<'_>, language: Language, root: &Text) -> bool {
+pub(super) fn has_tool(
+    model: &Model<'_>,
+    lane: &Lane<'_>,
+    language: Language,
+    root: &Text,
+) -> bool {
     let brings = |tool: &Runner| model.facts.brings(&root.value, *tool) == Brings::Yes;
-    let named = || Usual::of(&model.form.languages, language).tools.test.is_some();
+    let named = || {
+        Usual::of(&model.form.languages, language)
+            .tools
+            .test
+            .is_some()
+    };
     match language {
-        Language::Rust => !model.facts.cargo_packages(&root.value, &lane.globs).is_empty(),
+        Language::Rust => !model
+            .facts
+            .cargo_packages(&root.value, &lane.globs)
+            .is_empty(),
         Language::Python => brings(&Runner::Pytest) || named(),
         Language::TypeScript | Language::JavaScript => WEB.iter().any(brings) || named(),
         Language::Go | Language::C | Language::CSharp => true,
@@ -118,7 +131,10 @@ pub(crate) fn test_tool(
     let known = all.iter().find(|one| one.name() == tool.value.name());
     if known.is_none() {
         let words: Vec<_> = all.iter().map(|one| format!("`{}`", one.name())).collect();
-        model.fault(tool, format!("the tests of this language run with {}", words.join(" or ")));
+        model.fault(
+            tool,
+            format!("the tests of this language run with {}", words.join(" or ")),
+        );
     }
     if tool.value.version().is_some() || matches!(&tool.value, Tool::Table(t) if t.run.is_some()) {
         model.later(tool, "a version or a `run` of the test tool");
@@ -204,7 +220,8 @@ fn go_folders(at: &At<'_>) -> Vec<crate::config::form::keys::words::Text> {
     if bases.iter().any(|base| within(root, base)) {
         return Vec::new();
     }
-    let inside = bases.iter().filter(|base| within(base, root));
+    let outer = |base: &&&str| bases.iter().all(|other| other == *base || !within(base, other));
+    let inside = bases.iter().filter(|base| within(base, root)).filter(outer);
     let inside = inside.map(|base| {
         let below = base[root.len()..].trim_start_matches('/');
         placed(&at.place(), format!("./{below}/..."))
@@ -220,14 +237,17 @@ pub(crate) fn c(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
     let c = &model.form.languages.c;
     out.set(&["preset"], c.preset.as_ref());
     out.list(&["configure"], &c.configure.flags);
+    out.list(&["configure-reads"], &c.configure.reads);
+    out.list(&["configure-looks"], &c.configure.looks);
     let build_type = first([&at.group.value.build_type, &c.build_type]);
     out.set(&["profile"], build_type);
     out.set(&["share-compiles"], c.share_compiles.as_ref());
     let boundary = at.lane.boundary().reads.iter().flatten();
-    let own = boundary.chain(&at.group.value.reads);
-    let own = own.chain(&at.group.value.looks);
-    let reads = own.chain(&c.configure.reads).chain(&c.configure.looks);
+    let reads = boundary
+        .chain(&at.group.value.reads)
+        .chain(&c.configure.reads);
     out.list(&["reads"], &reads.cloned().collect::<Vec<_>>());
+    out.list(&["looks"], &at.group.value.looks);
     if let Some(root) = &at.group.value.root {
         model.later(root, "`root` of a group of C tests");
     }

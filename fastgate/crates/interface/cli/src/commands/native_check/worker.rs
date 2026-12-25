@@ -29,7 +29,7 @@ pub(super) use report::publish;
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-pub(super) use check::{Borrowed, Checked, Looked, SharedCheck, check};
+pub(super) use check::{Borrowed, Checked, Looked, check};
 use reuse::Ground;
 pub(in crate::commands) use reuse::Scoped;
 pub(super) use reuse::stand;
@@ -51,9 +51,6 @@ pub(super) fn run(
     let mut records = Vec::new();
     if ctx.run_worker.is_none() {
         AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
-        records.extend(crate::commands::cache::record_limit(
-            &home, &project, loaded,
-        ));
     }
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {

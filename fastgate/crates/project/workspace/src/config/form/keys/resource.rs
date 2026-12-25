@@ -85,8 +85,6 @@ pub struct Service {
     pub limit: Option<Text>,
     /// `false`: a check that uses it runs every time. Normal: `true`.
     pub reuse: Option<Sourced<bool>>,
-    /// The folder where the commands start. Normal: the project's main folder.
-    pub root: Option<Text>,
 }
 
 impl Resource {

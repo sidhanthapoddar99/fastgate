@@ -35,7 +35,7 @@ fn service_guard_keeps_inherited_flags_when_an_image_script_runs_fresh() {
 fn check_service(mode: Mode) {
     let tools = tempfile::tempdir().unwrap();
     let folder = tools.path();
-    let _ = fixture::container_step(folder);
+    fixture::container_step(folder);
     let calls = folder.join("calls");
     let path = fixture::shim(
         folder,
@@ -69,7 +69,7 @@ fn prime_service(mode: Mode, check: impl Fn() -> (Value, i32)) {
 }
 
 fn service_project(folder: &std::path::Path, mode: Mode) -> Sample {
-    let sample = project(&format!(
+    let test = format!(
         r#"package fixture
 import ("os"; "testing")
 func TestService(t *testing.T) {{
@@ -78,30 +78,35 @@ func TestService(t *testing.T) {{
 }}
 "#,
         folder.join("response").display()
-    ));
-    let dir = sample.dir.path();
-    let _ = fs::remove_file(dir.join("fastgate.toml"));
-    let _ = fs::remove_dir_all(dir.join(".fastgate"));
-    if matches!(mode, Mode::Script | Mode::ImageScript) {
-        fs::write(dir.join("check.sh"), "exec go test ./...\n").unwrap();
-    }
-    crate::common::write(dir, ".fastgate/fastgate.yaml", "");
-    crate::common::write(
-        dir,
-        ".fastgate/resources/service.yaml",
-        &format!(
-            "services:\n  main:\n    run: ['{}/docker', run, 'fixture:1']\n    \
-             refresh: ['{}/docker', run, 'fixture:1']\n    reads: []\n    cleanup: ['true']\n",
-            folder.display(),
-            folder.display()
-        ),
     );
-    crate::common::write(dir, ".fastgate/boundaries/fixture.yaml", &service_target(mode));
+    let sample = project(&test);
+    sample.config(&[("boundaries/go.yaml", &service_boundary(mode))]);
+    let dir = sample.dir.path();
+    let docker = folder.join("docker");
+    if matches!(mode, Mode::Script | Mode::ImageScript) {
+        fs::write(
+            dir.join("check.sh"),
+            format!(
+                "set -e\n'{}' run fixture:1\nexec go test ./...\n",
+                docker.display()
+            ),
+        )
+        .unwrap();
+    } else {
+        fs::write(
+            dir.join("wrap.sh"),
+            format!(
+                "set -e\n'{}' run fixture:1\nexec \"$@\"\n",
+                docker.display()
+            ),
+        )
+        .unwrap();
+    }
     crate::common::commit(dir, "require a service");
     sample
 }
 
-fn service_target(mode: Mode) -> String {
+fn service_boundary(mode: Mode) -> String {
     let images = if matches!(mode, Mode::Image | Mode::ImageScript) {
         "    container-images: ['fixture:1']\n"
     } else {
@@ -109,18 +114,19 @@ fn service_target(mode: Mode) -> String {
     };
     if matches!(mode, Mode::Native | Mode::Image) {
         return format!(
-            "paths: ['**']\nlanguage: go\ntest:\n  go:\n    resources: [service.main]\n{images}"
+            "language: go\npaths: ['**']\nparallel: true\n\
+             env: {{ GOENV: 'off', GOFLAGS: '', GOTOOLCHAIN: local }}\n\
+             test:\n  unit:\n    wrap: [sh, wrap.sh]\n{images}"
         );
     }
     let flags = if mode == Mode::ImageScript {
         ""
     } else {
-        "      GOFLAGS: '-p=2 -short'\n"
+        "GOFLAGS: '-p=2 -short', "
     };
     format!(
-        "paths: ['**']\ncustom:\n  go:\n    type: test\n    resources: [service.main]\n    \
-         run: [sh, check.sh]\n    reads: ['**']\n{images}    env:\n{flags}      \
-         GOENV: 'off'\n      GOTOOLCHAIN: local\n"
+        "paths: ['**']\ncustom:\n  unit:\n    type: test\n    run: [sh, check.sh]\n    reads: []\n    \
+         env: {{ {flags}GOENV: 'off', GOTOOLCHAIN: local }}\n{images}"
     )
 }
 
@@ -129,7 +135,7 @@ fn service_run(sample: &Sample, path: &str, mode: Mode) -> (Value, i32) {
         crate::common::go_seed::cache_of(sample.home.path(), &crate::common::go_seed::Library::ALL);
     let out = sample
         .kept_command()
-        .args(["run", "fixture.go", "--json"])
+        .args(["run", "go.unit", "--json"])
         .env_remove("GOFLAGS")
         .envs((mode == Mode::ImageScript).then_some(("GOFLAGS", "-p=2 -short")))
         .env_remove("GOCACHE")

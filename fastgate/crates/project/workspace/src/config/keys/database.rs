@@ -1,5 +1,5 @@
-//! `[database.<name>]` in `fastgate.toml`, and `[db]` in the global config: the test database
-//! broker's keys. The broker reads the resolved values, never this file.
+//! `[database.<name>]`: the test database broker's keys. The broker reads the resolved values,
+//! never this file.
 
 use crate::config::de::Sourced;
 #[cfg(feature = "schema")]
@@ -140,62 +140,26 @@ pub struct HookDef {
     pub cases: Sourced<Vec<String>>,
 }
 
-/// `[db]` in the global config: how large each test server may grow on this machine.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+/// How large each test server may grow on this machine.
+#[derive(Debug, Clone, PartialEq)]
 pub struct DbSection {
     /// The memory cap of each server container, in Docker's form, such as `3g`.
-    #[serde(default = "memory")]
     pub memory: String,
     /// The size of each server's in-memory data folder, in Docker's form, such as `2g`.
-    #[serde(default = "tmpfs")]
     pub tmpfs: String,
-    /// The connection limit of each server, from 10 to 10,000.
-    #[serde(default = "max_connections")]
-    #[cfg_attr(feature = "schema", schemars(range(min = 10, max = 10000)))]
+    /// The connection limit of each server.
     pub max_connections: u32,
-    /// Minutes a shared server may sit with no run holding it before it stops itself. At least 1.
-    #[serde(default = "idle_stop_minutes")]
-    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    /// Minutes a shared server may sit with no run holding it before it stops itself.
     pub idle_stop_minutes: u32,
 }
 
 impl Default for DbSection {
     fn default() -> Self {
         Self {
-            memory: memory(),
-            tmpfs: tmpfs(),
-            max_connections: max_connections(),
-            idle_stop_minutes: idle_stop_minutes(),
+            memory: "3g".into(),
+            tmpfs: "2g".into(),
+            max_connections: 400,
+            idle_stop_minutes: 30,
         }
-    }
-}
-
-fn memory() -> String {
-    "3g".into()
-}
-fn tmpfs() -> String {
-    "2g".into()
-}
-fn max_connections() -> u32 {
-    400
-}
-fn idle_stop_minutes() -> u32 {
-    30
-}
-
-impl crate::config::Loaded {
-    /// The global config's `[db]`, or its defaults when the global config sets none. The load
-    /// already checked it, so a value that does not read is left at its default.
-    pub fn global_db(&self) -> DbSection {
-        self.layers
-            .iter()
-            .filter(|l| l.kind == crate::config::LayerKind::Global)
-            .find_map(|l| l.tree.at(&["db"]))
-            .and_then(|node| {
-                crate::config::de::read(node, "db", &crate::config::de::Sink::default())
-            })
-            .unwrap_or_default()
     }
 }

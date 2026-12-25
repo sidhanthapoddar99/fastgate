@@ -39,6 +39,12 @@ pub(super) fn shape(def: &Sourced<BlockDef>, block: &Block, faults: &mut Vec<Dia
     {
         faults.push(fault);
     }
+    for (name, at) in &def.value.request {
+        if block.env.contains_key(name) || block.args.contains_key(name) {
+            let why = format!("`{name}` stands in `request` and has another value too");
+            faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));
+        }
+    }
     for name in &def.value.export {
         let why = match block.request.contains_key(&name.value) {
             true => "is a value of `request`, and the block has ended before a check starts",
@@ -84,7 +90,11 @@ pub(super) fn waits(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
 /// Blocks that wait for each other in a circle can never start.
 pub(super) fn circle(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     let names = file.recipe.keys().map(String::as_str);
-    let waits = |name: &str| file.recipe.get(name).map_or(&[][..], |at| &at.value.depends_on);
+    let waits = |name: &str| {
+        file.recipe
+            .get(name)
+            .map_or(&[][..], |at| &at.value.depends_on)
+    };
     if let Some((circle, at)) = find(names, waits) {
         let why = format!("these blocks wait for each other: {circle}");
         faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));

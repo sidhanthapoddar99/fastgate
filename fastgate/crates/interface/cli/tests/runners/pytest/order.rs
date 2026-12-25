@@ -237,12 +237,7 @@ fn a_case_that_fails_in_the_projects_own_order_is_never_a_pass() {
         .zip(files.iter().map(String::as_str))
         .collect();
     let suite = Suite::new(&files);
-    let config =
-        crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("config");
-    suite.write(
-        "fastgate.toml",
-        &crate::common::bounded(config.replace("cpu = '3'", "cpu = '4'")),
-    );
+    suite.0.machine("cpu=4");
     let first = suite.run(&[]);
     assert_eq!(first.exit, 3, "{:#}\n{}", first.doc, first.log);
     first.says("fails in the project's own order");

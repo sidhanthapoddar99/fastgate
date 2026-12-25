@@ -2,28 +2,39 @@
 //! more than the run was granted. Its pass is keyed by what the target asks for, so the starter, the
 //! coordinator and every worker, however wide, mean the same pass.
 
-use super::super::rust::{project_with, run_targets};
+use super::super::rust::{project_of, run_targets};
 use crate::common::{RUN_MEMORY, Sample, assert_reused, commit, target, write};
 use serde_json::Value;
 use std::fs;
 
-/// One target of each kind that can set a width, each red while `.git/fail` stands.
-const KINDS: [&str; 4] = ["capped", "crate", "files", "whole"];
+/// One check of each kind that can set a width, each red while `.git/fail` stands.
+const KINDS: [&str; 4] = ["app.capped", "app.files", "app.unit", "app.whole"];
 
-const TARGETS: &str = "[target.capped]\nrunner = 'command'\ncommand = ['sh', 'check']\nparallel = true\nWIDE\
-[target.crate]\nrunner = 'rust'\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\nWIDE\
-[target.files]\nrunner = 'command'\nper-file = { command = ['sh', 'check', '{file}'], files = ['src/*.rs'] }\nWIDE\
-[target.whole]\nrunner = 'command'\ncommand = ['sh', 'check']\nWIDE";
-
-/// More than any machine grants.
-const WIDE: &str = "env = { CARGO_BUILD_JOBS = '4096', RUST_TEST_THREADS = '4096', \
-CMAKE_BUILD_PARALLEL_LEVEL = '4096', CTEST_PARALLEL_LEVEL = '4096' }\n";
+/// Its variables ask for more than any machine grants.
+const APP: &str = "\
+language: rust
+paths: ['**']
+lint: false
+format: false
+typecheck: false
+env:
+  CARGO_BUILD_JOBS: '4096'
+  RUST_TEST_THREADS: '4096'
+  CMAKE_BUILD_PARALLEL_LEVEL: '4096'
+  CTEST_PARALLEL_LEVEL: '4096'
+test:
+  unit: { programs: [lib] }
+custom:
+  capped: { type: test, run: [sh, check], reads: [], parallel: true }
+  files: { type: test, run: [sh, check, '{file}'], each: ['src/*.rs'], reads: [] }
+  whole: { type: test, run: [sh, check], reads: [] }
+";
 
 const SOURCE: &str = "#[test]\nfn stands() {\n    \
 assert!(!std::path::Path::new(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/.git/fail\")).exists());\n}\n";
 
 fn project() -> Sample {
-    let project = project_with(&TARGETS.replace("WIDE", WIDE), SOURCE);
+    let project = project_of(&[("boundaries/app.yaml", APP)], SOURCE);
     let root = project.dir.path();
     write(root, "check", "[ ! -e .git/fail ]\n");
     commit(root, "a check for the commands");

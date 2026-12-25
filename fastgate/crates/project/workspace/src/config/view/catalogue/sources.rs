@@ -63,13 +63,17 @@ fn role(places: &Places, layer: Layer, file: &Path) -> Option<&'static str> {
 fn keys(values: &Values<'_>, places: &Places, file: &Path) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
     for tree in values.levels {
-        leaves(tree, &mut Vec::new(), &mut |names: &[&str], _, node: &Node| {
-            let from = node.source.file().map(|from| places.absolute(from));
-            let key = dotted(names);
-            if from.as_deref() == Some(file) && !keys.contains(&key) {
-                keys.push(key);
-            }
-        });
+        leaves(
+            tree,
+            &mut Vec::new(),
+            &mut |names: &[&str], _, node: &Node| {
+                let from = node.source.file().map(|from| places.absolute(from));
+                let key = dotted(names);
+                if from.as_deref() == Some(file) && !keys.contains(&key) {
+                    keys.push(key);
+                }
+            },
+        );
     }
     keys
 }

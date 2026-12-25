@@ -14,13 +14,20 @@ impl Facts<'_> {
     /// `None` without settings in the folder.
     pub(super) fn pytest_names(&self, at: &str) -> Option<Said> {
         let toml = |file: &str, tables: &[&[&str]]| {
-            let table = self.is_file(&join(at, file)).then(|| self.toml(&join(at, file)))??;
-            let mut tables = tables.iter().filter_map(|keys| inner(&table, keys)).peekable();
+            let table = self
+                .is_file(&join(at, file))
+                .then(|| self.toml(&join(at, file)))??;
+            let mut tables = tables
+                .iter()
+                .filter_map(|keys| inner(&table, keys))
+                .peekable();
             tables.peek()?;
             Some(tables.flat_map(of_table).collect())
         };
         let ini = |file: &str, section: &str, alone: bool| {
-            let text = self.is_file(&join(at, file)).then(|| self.text(&join(at, file)))??;
+            let text = self
+                .is_file(&join(at, file))
+                .then(|| self.text(&join(at, file)))??;
             of_ini(&text, section).or_else(|| alone.then(Vec::new))
         };
         let options: Options = toml("pytest.toml", &[&["pytest"]])
@@ -28,7 +35,8 @@ impl Facts<'_> {
             .or_else(|| ini("pytest.ini", "pytest", true))
             .or_else(|| ini(".pytest.ini", "pytest", true))
             .or_else(|| {
-                let tables: [&[&str]; 2] = [&["tool", "pytest", "ini_options"], &["tool", "pytest"]];
+                let tables: [&[&str]; 2] =
+                    [&["tool", "pytest", "ini_options"], &["tool", "pytest"]];
                 toml("pyproject.toml", &tables)
             })
             .or_else(|| ini("tox.ini", "pytest", false))
@@ -45,11 +53,18 @@ fn said(options: &Options) -> Said {
     let mut names: Vec<&str> = of(FILES).collect();
     let usual = names.is_empty();
     // A doctest can stand in every file of the code.
-    names.extend(of(FLAGS).filter(|flag| *flag == "--doctest-modules").map(|_| "*.py"));
+    names.extend(
+        of(FLAGS)
+            .filter(|flag| *flag == "--doctest-modules")
+            .map(|_| "*.py"),
+    );
     Said {
         usual,
         // A name without a folder is the file's, and one with folders is the end of its path.
-        own: names.iter().filter_map(|name| ending(name, name.contains('/'))).collect(),
+        own: names
+            .iter()
+            .filter_map(|name| ending(name, name.contains('/')))
+            .collect(),
         unread: None,
         added: of(FLAGS).map(str::to_owned).collect(),
     }
@@ -62,7 +77,11 @@ fn inner<'t>(table: &'t Table, keys: &[&str]) -> Option<&'t Table> {
 
 fn of_table(table: &Table) -> Options {
     let words = |value: &Value| match value {
-        Value::Array(all) => all.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        Value::Array(all) => all
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
         other => other.as_str().map(split).unwrap_or_default(),
     };
     let of = |key: &'static str| Some((key, words(table.get(key)?)));
@@ -100,5 +119,7 @@ fn of_ini(text: &str, section: &str) -> Option<Options> {
 /// The words of a line, as pytest takes them from its settings and from `PYTEST_ADDOPTS`.
 pub(crate) fn split(words: &str) -> Vec<String> {
     let words = words.split_whitespace();
-    words.map(|word| word.trim_matches(['"', '\'']).to_owned()).collect()
+    words
+        .map(|word| word.trim_matches(['"', '\'']).to_owned())
+        .collect()
 }

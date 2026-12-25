@@ -70,7 +70,10 @@ fn both_parts_are_checked(project: &Project) {
         project.write(file, BAD);
         let (ended, report) = types(project, &["gate"]);
         assert_eq!(ended, "failed", "{report}");
-        assert!(report.contains(name) && report.contains("TS2322"), "{report}");
+        assert!(
+            report.contains(name) && report.contains("TS2322"),
+            "{report}"
+        );
         project.write(file, GOOD);
     }
 }

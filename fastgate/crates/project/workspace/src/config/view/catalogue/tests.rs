@@ -33,7 +33,10 @@ impl Place {
             home,
         };
         place
-            .put("Cargo.toml", "[package]\nname = \"api\"\nversion = \"0.1.0\"\n")
+            .put(
+                "Cargo.toml",
+                "[package]\nname = \"api\"\nversion = \"0.1.0\"\n",
+            )
             .put("src/lib.rs", "")
             .put(
                 MAIN,
@@ -129,17 +132,47 @@ fn each_key_has_its_kind_its_group_and_its_name() {
         ("min-version", "text 0.9.0", "top level", "min-version"),
         ("quiet", "list", "top level", "quiet"),
         ("run-graph", "one of off beside", "top level", "run-graph"),
-        ("vulnerabilities.accept", "other", "vulnerabilities", "accept"),
+        (
+            "vulnerabilities.accept",
+            "other",
+            "vulnerabilities",
+            "accept",
+        ),
         ("reserve.cpu", "text 75%", "reserve", "cpu"),
-        ("retention.listed-runs", "number 100 10000", "retention", "listed-runs"),
-        ("resources.container-memory", "text", "resources", "container-memory"),
+        (
+            "retention.listed-runs",
+            "number 100 10000",
+            "retention",
+            "listed-runs",
+        ),
+        (
+            "resources.container-memory",
+            "text",
+            "resources",
+            "container-memory",
+        ),
         ("api.paths", "list", "boundary api", "paths"),
         ("api.lint", "flag", "boundary api", "lint"),
         ("api.format", "flag", "boundary api", "format"),
         ("api.unit.reads", "list", "boundary api", "unit.reads"),
-        ("api.slow.when", "one of always change asked", "boundary api", "slow.when"),
-        ("languages.rust.build-type", "text", "language rust", "build-type"),
-        ("languages.rust.profile.debug", "text project", "language rust", "profile.debug"),
+        (
+            "api.slow.when",
+            "one of always change asked",
+            "boundary api",
+            "slow.when",
+        ),
+        (
+            "languages.rust.build-type",
+            "text",
+            "language rust",
+            "build-type",
+        ),
+        (
+            "languages.rust.profile.debug",
+            "text project",
+            "language rust",
+            "profile.debug",
+        ),
     ] {
         let entry = entry(&read, key);
         assert_eq!(said_kind(&entry.kind), kind, "{key}");
@@ -159,9 +192,10 @@ fn said_kind(kind: &Kind) -> String {
             let bounds = bounds.map(|bound| bound.to_string());
             ["number".to_owned()].into_iter().chain(bounds).collect()
         }
-        Kind::Text { example, .. } => {
-            ["text".to_owned()].into_iter().chain(example.clone()).collect()
-        }
+        Kind::Text { example, .. } => ["text".to_owned()]
+            .into_iter()
+            .chain(example.clone())
+            .collect(),
         Kind::OneOf(values) => {
             let values = values.iter().map(|(value, _)| value.clone());
             ["one of".to_owned()].into_iter().chain(values).collect()
@@ -183,7 +217,11 @@ fn each_key_names_the_file_of_each_place_that_may_hold_it() {
         ("reserve.cpu", Some("fastgate.yaml"), None),
         ("show-insights", Some("fastgate.yaml"), None),
         ("api.unit.limit", None, Some(api)),
-        ("languages.rust.share-builds", Some("languages/rust.yaml"), Some(RUST)),
+        (
+            "languages.rust.share-builds",
+            Some("languages/rust.yaml"),
+            Some(RUST),
+        ),
         ("languages.rust.build-type", None, Some(RUST)),
     ] {
         let local = project.map(|file| file.replace(".fastgate/", ".fastgate/local/"));
@@ -192,7 +230,9 @@ fn each_key_names_the_file_of_each_place_that_may_hold_it() {
             (Layer::Project, project.map(|file| place.root.join(file))),
             (Layer::Local, local.map(|file| place.root.join(file))),
         ];
-        let want = want.into_iter().filter_map(|(layer, file)| Some((layer, file?)));
+        let want = want
+            .into_iter()
+            .filter_map(|(layer, file)| Some((layer, file?)));
         assert_eq!(entry(&read, key).files, want.collect::<Vec<_>>(), "{key}");
     }
 }
@@ -206,7 +246,10 @@ fn the_value_in_force_comes_first_then_each_one_below_it() {
     options.env.insert("FASTGATE_LIMIT".into(), "4m".into());
     let read = read(&options);
     let set = &entry(&read, "checks.limit").set;
-    let from: Vec<_> = set.iter().map(|held| (held.value.as_str(), &held.origin)).collect();
+    let from: Vec<_> = set
+        .iter()
+        .map(|held| (held.value.as_str(), &held.origin))
+        .collect();
     let want = [
         ("\"4m\"", &Origin::Env("FASTGATE_LIMIT".into())),
         ("\"3m\"", &Origin::Layer(Layer::Local)),
@@ -222,7 +265,10 @@ fn the_value_in_force_comes_first_then_each_one_below_it() {
     let taken = entry(&read, "api.unit.limit");
     assert_eq!(taken.default.as_deref(), Some("\"4m\""));
     let note = taken.note.as_deref();
-    assert!(note.is_some_and(|note| note.contains("`checks.limit`")), "{note:?}");
+    assert!(
+        note.is_some_and(|note| note.contains("`checks.limit`")),
+        "{note:?}"
+    );
 }
 
 #[test]
@@ -232,8 +278,14 @@ fn outside_a_project_only_the_machines_settings_are_listed_with_their_values() {
         .at_home("languages/rust.yaml", "share-builds: false\n");
     let read = read(&place.outside());
     assert_eq!((read.root, read.files.len()), (None, 1));
-    let set: Vec<_> = read.entries.iter().filter(|entry| !entry.set.is_empty()).collect();
-    let set = set.iter().map(|entry| (entry.key.as_str(), entry.set[0].value.as_str()));
+    let set: Vec<_> = read
+        .entries
+        .iter()
+        .filter(|entry| !entry.set.is_empty())
+        .collect();
+    let set = set
+        .iter()
+        .map(|entry| (entry.key.as_str(), entry.set[0].value.as_str()));
     let want = [
         ("checks.limit", "\"1m\""),
         ("languages.rust.share-builds", "false"),
@@ -263,5 +315,8 @@ fn a_project_that_does_not_load_still_lists_the_machines_settings() {
     assert!(!read.problems.is_empty());
     assert_eq!(read.root.as_deref(), Some(place.root.as_path()));
     assert_eq!(read.sources, []);
-    assert_eq!(entry(&read, "reserve.cpu").default.as_deref(), Some("\"25%\""));
+    assert_eq!(
+        entry(&read, "reserve.cpu").default.as_deref(),
+        Some("\"25%\"")
+    );
 }

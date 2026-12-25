@@ -46,11 +46,13 @@ fn a_change_every_target_sees_runs_every_target_fresh() {
     every_target_moves(&env, "tools");
     fully_reused(&project, &env);
 
-    let config = root.join("fastgate.toml");
-    let text = crate::common::project_text(&config).unwrap();
-    crate::common::write_test_project(&config, format!("{text}# edited\n")).unwrap();
-    commit(&root, "the edited project config");
-    every_target_moves(&env, "configuration");
+    write(
+        &root,
+        ".fastgate/fastgate.yaml",
+        "checks: { env: { MORE: 'yes' } }\n",
+    );
+    commit(&root, "a variable of every check");
+    every_target_moves(&env, "settings");
     fully_reused(&project, &env);
 
     fs::write(&compiler.mark, "mark: two\n").unwrap();
@@ -59,8 +61,9 @@ fn a_change_every_target_sees_runs_every_target_fresh() {
 
 #[test]
 fn a_change_one_target_sees_runs_only_that_target_fresh() {
+    let [_, beta, gamma] = NAMES;
     let project = workspace_with(|name| match name {
-        "gamma" => "reads = ['web/**']\n".into(),
+        "gamma" => "    reads: ['web/**']\n".into(),
         _ => String::new(),
     });
     let root = root(&project);
@@ -71,7 +74,7 @@ fn a_change_one_target_sees_runs_only_that_target_fresh() {
 
     // A file in beta's package that Git does not track yet.
     fs::write(root.join("beta/notes.txt"), "untracked\n").unwrap();
-    ran_fresh(&project, &[], &["beta"]);
+    ran_fresh(&project, &[], &[beta]);
     fully_reused(&project, &[]);
 
     // An ignored dependency store in gamma's reads has no proof of what it installed, so gamma
@@ -80,8 +83,8 @@ fn a_change_one_target_sees_runs_only_that_target_fresh() {
     fs::create_dir_all(&store).unwrap();
     fs::write(store.join("index.js"), "module.exports = 1;\n").unwrap();
     for _ in 0..2 {
-        let report = ran_fresh(&project, &[], &["gamma"]);
-        let why = target(&report, "gamma")["cache"]["why"]
+        let report = ran_fresh(&project, &[], &[gamma]);
+        let why = target(&report, gamma)["cache"]["why"]
             .as_str()
             .unwrap_or_default();
         assert!(why.contains("dependency store"), "{report}");
@@ -92,6 +95,7 @@ fn a_change_one_target_sees_runs_only_that_target_fresh() {
 
 #[test]
 fn a_drawn_sample_runs_fresh_in_its_worker_and_a_second_disagreement_turns_reuse_off() {
+    let [alpha, ..] = NAMES;
     let project = workspace();
     let root = root(&project);
     let marks = tempfile::tempdir().unwrap();
@@ -125,7 +129,7 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_second_disagreement_turns_reuse
     fs::write(root.join(".git/fail-alpha"), "").unwrap();
     let (exit, failed) = run_in_shell(&project, &["--no-fail-fast"], &env);
     assert_eq!(exit, 1, "{failed}");
-    assert_eq!(target(&failed, "alpha")["status"], "failed", "{failed}");
+    assert_eq!(target(&failed, alpha)["status"], "failed", "{failed}");
     let wrong = |report: &Value, part: &str| {
         let said = report["diagnostics"].as_array().expect("diagnostics");
         let mut said = said.iter().filter(|said| said["code"] == "FG6037");
@@ -133,7 +137,7 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_second_disagreement_turns_reuse
             .next()
             .map_or("", |said| said["cause"].as_str().expect("a cause"));
         assert!(
-            cause.contains("`alpha`") && cause.contains(part),
+            cause.contains(&format!("`{alpha}`")) && cause.contains(part),
             "{report}"
         );
         assert!(said.next().is_none(), "{report}");
@@ -144,12 +148,12 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_second_disagreement_turns_reuse
     // The wrong pass is gone, so the red test stays red, and alpha earns a new pass once.
     let (exit, again) = run_in_shell(&project, &["--no-fail-fast"], &env);
     assert_eq!(
-        (exit, &target(&again, "alpha")["status"]),
+        (exit, &target(&again, alpha)["status"]),
         (1, &"failed".into()),
         "{again}"
     );
     fs::remove_file(root.join(".git/fail-alpha")).unwrap();
-    ran_fresh(&project, &env, &["alpha"]);
+    ran_fresh(&project, &env, &[alpha]);
     fully_reused(&project, &env);
 
     // The second wrong pass within a month turns reuse off for alpha.
@@ -160,16 +164,16 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_second_disagreement_turns_reuse
     wrong(&failed, "reuses no pass for 30 days");
     fs::remove_file(&draw).unwrap();
     fs::remove_file(root.join(".git/fail-alpha")).unwrap();
-    ran_fresh(&project, &env, &["alpha"]);
-    let after = ran_fresh(&project, &env, &["alpha"]);
-    let why = target(&after, "alpha")["cache"]["why"]
+    ran_fresh(&project, &env, &[alpha]);
+    let after = ran_fresh(&project, &env, &[alpha]);
+    let why = target(&after, alpha)["cache"]["why"]
         .as_str()
         .unwrap_or_default();
     assert!(why.contains("reuses none for 30 days"), "{after}");
 }
 
 /// A `PATH` whose `cargo`, once `arm` in `tools` exists, runs `edit` the first time a target with
-/// `FIXTURE_ROLE = 'edits'` asks it for metadata. Only beta has that role and gets its own answer,
+/// `FIXTURE_ROLE: edits` asks it for metadata. Only beta has that role and gets its own answer,
 /// so `edit` runs during the coordinator's first look at beta: after its first look at a target
 /// named before beta, and before its second look at any target.
 pub(super) fn editing_cargo(tools: &Path, edit: &str) -> String {
@@ -186,7 +190,7 @@ pub(super) fn editing_cargo(tools: &Path, edit: &str) -> String {
 
 pub(super) fn beta_edits(name: &str) -> String {
     match name {
-        "beta" => "env = { FIXTURE_ROLE = 'edits' }\n".into(),
+        "beta" => "    env: { FIXTURE_ROLE: edits }\n".into(),
         _ => String::new(),
     }
 }
@@ -194,18 +198,25 @@ pub(super) fn beta_edits(name: &str) -> String {
 /// Primes `project` run through `path`, then arms its `cargo` in `tools` and runs every target once
 /// more. Returns that run's report and the targets that ran a case in it.
 fn armed_run(project: &Sample, tools: &Path, path: &str) -> (Value, Vec<String>) {
+    let (exit, report, ran) = armed(project, tools, path);
+    assert_eq!(exit, 0, "{report}");
+    (report, ran)
+}
+
+/// The exit of a run while `tools` is armed, its report and the cases that ran.
+fn armed(project: &Sample, tools: &Path, path: &str) -> (i32, Value, Vec<String>) {
     let env = [("PATH", path)];
     run_all(project, &env);
     fully_reused(project, &env);
     let arm = tools.join("arm");
     fs::write(&arm, "").unwrap();
     let before = executions(project).len();
-    let report = run_all(project, &env);
+    let (exit, report) = run_in_shell(project, &[], &env);
     assert!(
         tools.join("arm.fired").exists(),
         "the edit never ran: {report}"
     );
-    (report, executions(project)[before..].to_vec())
+    (exit, report, executions(project)[before..].to_vec())
 }
 
 #[test]
@@ -223,33 +234,40 @@ fn an_input_edited_between_the_two_looks_runs_fresh() {
         .join("\n");
     let path = editing_cargo(tools.path(), &edit);
     let (report, ran) = armed_run(&project, tools.path(), &path);
-    assert_only_ran(&report, &ran, &["alpha", "gamma"]);
+    let [alpha, _, gamma] = NAMES;
+    assert_only_ran(&report, &ran, &[alpha, gamma]);
 }
 
+/// The worker reads the config again, finds another one than the looks rest on, and starts nothing.
+/// So no pass answers for settings that nobody looked at.
 #[test]
-fn a_config_file_made_between_the_two_looks_runs_every_target_fresh() {
+fn a_config_file_made_between_the_two_looks_answers_no_check_from_a_pass() {
     let project = workspace_with(beta_edits);
     let root = root(&project);
     let tools = tempfile::tempdir().unwrap();
-    // The config includes files from a folder outside the checkout, so a new match there is a
-    // file the load now reads that neither a snapshot nor the listing ever sees: only reading
-    // the config again finds it.
-    let parts = tools.path().join("parts");
-    fs::create_dir(&parts).unwrap();
-    let config = root.join("fastgate.toml");
-    let text = crate::common::project_text(&config).unwrap();
-    let include = format!("[project]\ninclude = ['{}/*.toml']\n", parts.display());
-    crate::common::write_test_project(&config, format!("{include}{text}")).unwrap();
-    commit(&root, "the config includes parts");
-    let part = parts.join("extra.toml");
-    let edit = format!("printf '# made during lookup\\n' > '{}'", part.display());
+    // Git leaves the folder of the checkout's own settings out, so no snapshot sees a new file there:
+    // only reading the config again finds it.
+    let ignored = "/target\nnode_modules/\n/.fastgate/local/\n";
+    write(&root, ".gitignore", ignored);
+    commit(&root, "the checkout's own settings");
+    let local = root.join(".fastgate/local");
+    let local = local.display();
+    let edit = format!(
+        "mkdir -p '{local}'\nprintf 'checks: {{ limit: 5m }}\\n' > '{local}/fastgate.yaml'"
+    );
     let path = editing_cargo(tools.path(), &edit);
-    let (report, ran) = armed_run(&project, tools.path(), &path);
-    assert_only_ran(&report, &ran, &NAMES);
+    let (exit, report, ran) = armed(&project, tools.path(), &path);
+    assert_eq!(exit, 3, "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "FG6024", "{report}");
+    assert!(ran.is_empty(), "{ran:?} {report}");
+    assert_eq!(report["verdict"]["targets"]["reused"], 0, "{report}");
+    let (exit, report) = run_in_shell(&project, &[], &[("PATH", &path)]);
+    assert_eq!(exit, 0, "{report}");
 }
 
 #[test]
 fn a_compiler_wrapper_that_changes_during_a_multi_target_run_stores_no_pass() {
+    let [_, beta, _] = NAMES;
     let project = workspace();
     let root = root(&project);
     let beta_src = root.join("beta/src/lib.rs");
@@ -267,7 +285,7 @@ fn a_compiler_wrapper_that_changes_during_a_multi_target_run_stores_no_pass() {
     let compiler = Compiler::new();
     let env = compiler.env();
     let first = run_all(&project, &env);
-    let why = target(&first, "beta")["cache"]["why"]
+    let why = target(&first, beta)["cache"]["why"]
         .as_str()
         .unwrap_or_default();
     assert!(why.contains("toolchain changed"), "{first}");
@@ -278,11 +296,11 @@ fn a_compiler_wrapper_that_changes_during_a_multi_target_run_stores_no_pass() {
     fs::write(&compiler.mark, "mark: one\n").unwrap();
     let before = executions(&project).len();
     let shell = [("PWD", root.to_str().expect("a UTF-8 fixture path"))];
-    let (exit, second) = run_targets(&project, &[], &["beta"], &[env.as_slice(), &shell].concat());
+    let (exit, second) = run_targets(&project, &[], &[beta], &[env.as_slice(), &shell].concat());
     assert_eq!(exit, 0, "{second}");
     let ran = executions(&project)[before..].to_vec();
-    assert!(ran.iter().any(|name| name == "beta"), "{ran:?} {second}");
-    assert!(target(&second, "beta")["reused"].is_null(), "{second}");
+    assert!(ran.iter().any(|name| name == beta), "{ran:?} {second}");
+    assert!(target(&second, beta)["reused"].is_null(), "{second}");
 }
 
 /// Compiler wrapper ABA: coordinator probes `mark: one`, wrapper immediately flips to `mark: two`
@@ -341,10 +359,11 @@ fn assert_switch_stored_no_pass(
     env: &[(&str, &str)],
     compiler: &str,
 ) {
+    let [alpha, ..] = NAMES;
     let (exit, first) = run_in_shell(project, &["--no-fail-fast"], env);
     assert_eq!(exit, 0, "{first}");
     assert!(tools.join("arm.fired").exists(), "{first}");
-    let why = target(&first, "alpha")["cache"]["why"]
+    let why = target(&first, alpha)["cache"]["why"]
         .as_str()
         .unwrap_or_default();
     assert!(why.contains("toolchain changed"), "{first}");
@@ -356,7 +375,7 @@ fn assert_switch_stored_no_pass(
         exit, 1,
         "rerun under {compiler} must fail, not reuse: {second}"
     );
-    assert!(target(&second, "alpha")["reused"].is_null(), "{second}");
+    assert!(target(&second, alpha)["reused"].is_null(), "{second}");
 }
 
 /// PATH-resolved rustup-style proxy ABA: the proxy binary's file identity never changes, only the

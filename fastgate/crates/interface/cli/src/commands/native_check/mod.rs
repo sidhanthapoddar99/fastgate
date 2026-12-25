@@ -217,13 +217,6 @@ fn load_pick(
             Some(&inventory.tracked),
             || Ok(&repo),
         )?);
-        notices.extend(super::plan::passed_over(
-            (&loaded, &repo),
-            (kind.rungs(), &[&names[..], &pick.commands[..]].concat()),
-            reference,
-            (&changed, &inventory),
-            sight,
-        )?);
     }
     Ok((loaded, repo, pick, seen))
 }

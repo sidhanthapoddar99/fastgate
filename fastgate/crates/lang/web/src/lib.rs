@@ -9,7 +9,7 @@ mod runner;
 
 use fastgate_lint::tools::js::configs::leads::suite as leads;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, Language, PassInputs, Setting, Settings, ToolStart};
+use fastgate_run::language::{Ask, Language, Outside, PassInputs, Setting, ToolStart};
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
 use fastgate_workspace::imports::suite::Suite as Scan;
 use runner::WebRunner;
@@ -60,13 +60,13 @@ impl Language for Web<'_> {
         Scan::Web.parent_config(name).then_some(Setting::Read)
     }
 
-    fn led_to(&self, settings: &Settings<'_>) -> BTreeSet<PathBuf> {
-        let asked = leads::Asked {
-            top: settings.cwd,
-            held: settings.held,
-            there: settings.there,
-        };
-        leads::files(settings.files, &asked)
+    fn named_in(&self, settings: &BTreeSet<PathBuf>, cwd: &Path) -> BTreeSet<PathBuf> {
+        leads::named(settings, cwd)
+    }
+
+    fn led_to(&self, places: &BTreeSet<PathBuf>, asked: &Outside<'_>) -> BTreeSet<PathBuf> {
+        let (held, gone) = (asked.held, asked.gone);
+        leads::files(places, &leads::Asked { held, gone })
     }
 
     fn pass_inputs(

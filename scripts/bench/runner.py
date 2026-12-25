@@ -18,10 +18,9 @@ fastgate-nocache when fastgate is there, because a cold run has nothing to reuse
   "as_user": true      fastgate runs with the flags a user's run has in every cell, the cold one included,
                        where it then pays for saving its passes; and every edit changes code, because a
                        comment leaves a Go or C test program as it was and so measures nothing
-A block may also hold "preflight" (the settings preflight.py checks once the checkouts are ready and
-before any run), "canary": {"tool": ..., "max_crates": N}, one cold sample that summarise.py must
-accept before the scenarios start, and what summarise.py reads: "expect" and "first_apart". When the
-preflight or the canary fails, the runner stops with exit 1 and no "done".
+A block may also hold "canary": {"tool": ..., "max_crates": N}, one cold sample that summarise.py must
+accept before the scenarios start, and what summarise.py reads: "expect" and "first_apart". When fastgate
+refuses a config or the canary fails, the runner stops with exit 1 and no "done".
 
 Results go to ~/fastgate-lab/bench/results/<repo>/<scenario>/<tool>/<NN>/, one folder per sample, each with
 measure.py's metrics.json plus what measure() here adds. Every sample appends one line to
@@ -61,7 +60,6 @@ from adapter import (PROJECTS, RESULTS, SCRIPTS, adapter_call, adapter_value, is
                      project_root, sample_env, tool_dir, tool_home)
 import broken  # noqa: E402
 from checkouts import cleanup_worktrees, edit_file, git_status, new_worktree, setup_repo  # noqa: E402
-import forms  # noqa: E402
 import jobs  # noqa: E402
 from jobs import LIMITS, MEASURE, limited, limited_adapter, log, measure, run_line, warm_up  # noqa: E402
 import preflight  # noqa: E402
@@ -258,13 +256,7 @@ def plan_faults(plan):
             if is_fastgate(tool):
                 try:
                     name = adapter_call(repo, shlex.join(["config_name", repo, tool]), capture=True).stdout.strip()
-                    root = project_root(repo) / "configs"
-                    form = forms.current()
-                    preflight.layout(root / name, form)
-                    if tool.startswith("fastgate-arm-"):
-                        if form != "toml":
-                            raise ValueError("a profile arm needs a fastgate below 0.9.0")
-                        preflight.split_profile((root / "homes" / f"{tool}.toml").read_text())
+                    preflight.layout(project_root(repo) / "configs" / name)
                 except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
                     faults.append(f"{repo}/{tool}: {error}")
             elif tool not in known:
@@ -290,15 +282,9 @@ def check_first(block, repo, tools):
                     body = f"{setup} >&2; cd {shlex.quote(str(cwd))}; " + shlex.join(["bench_exec", *words])
                     return adapter_call(repo, body, cwd=checkout, capture=True, env=sample_env(repo, tool)).stdout
 
-                preflight.installed(checkout, home, run, forms.current())
+                preflight.installed(checkout, run)
             except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
                 raise Stop(f"{repo}/{tool} preflight: {error} {getattr(error, 'stderr', '')}") from error
-    if "preflight" in block:
-        problems, facts = preflight.check({tool: (tool_dir(repo, tool), tool_home(repo, tool)) for tool in tools},
-                                          project_root(repo) / "configs" / "homes", RESULTS / "configs", **block["preflight"])
-        log("preflight", repo=repo, ok=not problems, problems=problems, **facts)
-        if problems:
-            raise Stop("the preflight found problems")
     if "canary" in block:
         canary(repo, **block["canary"])
 
@@ -311,8 +297,6 @@ def run_block(block, dry):
         setup_repo(repo, every)
     except Exception as error:  # a broken repo must not stop the others
         log("setup-failed", repo=repo, error=str(error))
-        if "preflight" in block:
-            raise Stop("the set-up failed") from error
         return
     check_first(block, repo, every)
     for scenario in block["scenarios"]:

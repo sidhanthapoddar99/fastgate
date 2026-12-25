@@ -216,6 +216,7 @@ pub(super) fn exact_leaf(worker: &JobPacket, part: Option<&str>, exit: u8) -> bo
 
 fn valid_pass(doc: &Value) -> bool {
     let counts = &doc["cases"];
+    let untested = doc["targets"][0]["untested"].is_array();
     doc["targets"][0]["status"] == "passed"
         && doc["targets"][0]["cases"] == *counts
         && doc["stopped"].is_null()
@@ -223,7 +224,7 @@ fn valid_pass(doc: &Value) -> bool {
         && counts["skipped"].is_u64()
         && counts["passed"]
             .as_u64()
-            .is_some_and(|n| n > 0 && counts["selected"] == n)
+            .is_some_and(|n| (n > 0 || untested) && counts["selected"] == n)
         && ["failed", "not_run", "unjudged"]
             .iter()
             .all(|status| counts[*status] == 0)

@@ -507,10 +507,6 @@ impl Run<'_> {
         }
         feed_bytes(&mut h, &own_settings);
         feed_bytes(&mut h, &self.filters.key(target));
-        h.update((self.configs.len() as u64).to_le_bytes());
-        for cfg in &self.configs {
-            feed_bytes(&mut h, cfg.as_os_str().as_encoded_bytes());
-        }
         h.update((effective.len() as u64).to_le_bytes());
         for (k, v) in effective {
             feed_bytes(&mut h, k.as_encoded_bytes());

@@ -1,4 +1,4 @@
-use super::{CONFIG, fixture, gate, git, guard_off, statuses};
+use super::{APP, PASSES, app_with, commit, fixture, gate, git, guard_off, statuses};
 use std::fs;
 
 #[test]
@@ -41,18 +41,20 @@ fn changed_source_requires_native_coverage() {
         fs::write(root.join(file), "export const outside = 1;\n").unwrap();
     }
     let uncovered = gate(&sample, &["--changed"], 3);
-    assert_eq!(
-        statuses(&uncovered)[..2],
-        ["could-not-run", "could-not-run"]
-    );
-    for rung in &uncovered["rungs"].as_array().unwrap()[..2] {
-        let diagnostics = rung["details"]["diagnostics"].as_array().unwrap();
-        let named = |file: &str| {
-            let mut faults = diagnostics.iter().filter(|d| d["code"] == "FG9016");
-            faults.any(|d| d["notes"].as_array().unwrap().iter().any(|note| note == file))
-        };
-        assert!(files.into_iter().all(named), "{rung}");
-    }
+    assert_eq!(statuses(&uncovered)[1], "could-not-run");
+    let rung = &uncovered["rungs"][1];
+    let diagnostics = rung["details"]["diagnostics"].as_array().unwrap();
+    let named = |file: &str| {
+        let mut faults = diagnostics.iter().filter(|d| d["code"] == "FG9016");
+        faults.any(|d| {
+            d["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|note| note == file)
+        })
+    };
+    assert!(files.into_iter().all(named), "{rung}");
 }
 
 #[test]
@@ -62,13 +64,9 @@ fn ignored_documentation_stays_no_work() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!("{CONFIG}\n[[rule]]\npaths = [\"**/*.md\"]\nignore = true\n"),
-    )
-    .unwrap();
-    git(root, &["commit", "-qam", "scope documentation"]);
-    fs::write(root.join("README.md"), "documentation only\n").unwrap();
+    sample.write(".fastignore", "*.md\n");
+    commit(root, "scope documentation");
+    fs::write(root.join("app/README.md"), "documentation only\n").unwrap();
     let doc = gate(&sample, &["--changed"], 0);
     assert_eq!(statuses(&doc), ["no-work", "no-work", "no-work", "passed"]);
 }
@@ -110,27 +108,6 @@ fi
     assert!(!typecheck.contains("FG9016"));
 }
 
-fn javascript_config(root: &str, project: &str) -> String {
-    let config = CONFIG
-        .replace(
-            "root = \"app\"\nversion = \"7.0.2\"",
-            &format!("root = \"{root}\"\nversion = \"7.0.2\""),
-        )
-        .replace(
-            "project-file = \"tsconfig.json\"",
-            &format!("project-file = \"{project}\""),
-        );
-    format!(
-        "{config}{}",
-        r#"
-[[rule]]
-paths = ["**/*.js"]
-ignore = true
-
-"#
-    )
-}
-
 #[test]
 fn javascript_coverage_normalizes_the_checker_root() {
     if guard_off() {
@@ -143,24 +120,14 @@ fn javascript_coverage_normalizes_the_checker_root() {
         r#"{"compilerOptions":{"checkJs":true}}"#,
     )
     .unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        javascript_config("./app", "./tsconfig.scripts.json"),
-    )
-    .unwrap();
-    git(
-        root,
-        &[
-            "add",
-            "fastgate.toml",
-            ".fastgate",
-            "app/tsconfig.scripts.json",
-        ],
-    );
+    let app = app_with(PASSES).replace("root: app\n", "root: ./app\n");
+    let types = "typecheck: { project: ./app/tsconfig.scripts.json }\n";
+    sample.write(APP, &(app + types));
+    git(root, &["add", ".fastgate", "app/tsconfig.scripts.json"]);
     git(root, &["commit", "-qm", "scope a JavaScript project"]);
     fs::write(
         root.join("app/unchecked.js"),
-        "// no automatic unit selected for this path\n",
+        "// the project has it, and tsc names it nowhere\n",
     )
     .unwrap();
     let doc = gate(&sample, &["--changed"], 3);
@@ -171,7 +138,7 @@ fn javascript_coverage_normalizes_the_checker_root() {
 }
 
 #[test]
-fn an_opt_in_project_does_not_require_javascript_typechecking() {
+fn a_project_that_no_check_uses_does_not_require_javascript_typechecking() {
     if guard_off() {
         return;
     }
@@ -179,31 +146,13 @@ fn an_opt_in_project_does_not_require_javascript_typechecking() {
     let root = sample.dir.path();
     let checks = r#"{"compilerOptions":{"checkJs":true}}"#;
     crate::common::write(root, "scripts/tsconfig.json", checks);
-    crate::common::write(root, "app/web/tsconfig.opt-in.json", checks);
-    let opt_in = r#"
-[target.opt-in-types]
-runner = "tsc"
-rung = "typecheck"
-root = "app/web"
-selection = "opt-in"
-version = "7.0.2"
-project-file = "tsconfig.opt-in.json"
-"#;
-    let config = javascript_config("", "scripts/tsconfig.json");
-    let config = config.replace("\"./tsc\"", "\"app/tsc\"");
-    crate::common::write_project(root.join("fastgate.toml"), format!("{config}{opt_in}")).unwrap();
+    crate::common::write(root, "app/web/tsconfig.unused.json", checks);
     git(root, &["add", "-A"]);
     git(
         root,
         &["commit", "-qm", "configure unrelated JavaScript projects"],
     );
     fs::write(root.join("app/web/vite.config.js"), "export default {};\n").unwrap();
-    // No linter covers the file, so the gate is red, but not for its types.
-    let doc = gate(&sample, &["--changed"], 3);
-    assert_eq!(
-        statuses(&doc)[..2],
-        ["could-not-run", "passed"],
-        "{}",
-        doc["rungs"]
-    );
+    let doc = gate(&sample, &["--changed"], 0);
+    assert!(!doc.to_string().contains("FG9016"), "{}", doc["rungs"]);
 }

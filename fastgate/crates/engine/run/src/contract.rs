@@ -5,11 +5,9 @@
 use crate::case::{CaseId, CaseResult};
 use crate::process::Launcher;
 use fastgate_reuse::compiled::CompiledInputs;
-use fastgate_reuse::program::{Mode, Passes, Under};
 use fastgate_workspace::config::Run;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// What a runner's list step names, because tools list at different grains: one lists every
@@ -92,13 +90,8 @@ pub struct RunCtx<'a> {
     /// Whether a shared build record should carry the builder's compiler version answer.
     pub builder_compiler: BuilderCompiler<'a>,
     pub(crate) probes: Option<crate::verdict_cache::Probes<'a>>,
-    /// What the runner may do with each test program's own pass, `None` when the run reuses no
-    /// pass of the target.
-    pub programs: Option<&'a Programs>,
     /// Whether fastgate's own program can start under the target's `wrap`.
     pub leads_back: crate::verdict_cache::LeadsBack<'a>,
-    /// Exact list selected from the initial snapshot, when one was taken.
-    pub test_files: Option<&'a [String]>,
     /// How to handle test results saved by the runner itself.
     pub replay: ToolReplay,
     /// The target that this one is a part of.
@@ -131,70 +124,6 @@ pub enum ToolReplay {
     Forget,
     /// The runner cannot account for this target's state. Execute every selected test.
     Off,
-}
-
-/// What a run lets a runner do with a test program's own pass.
-pub struct Programs {
-    pub mode: Mode,
-    /// The digest of the part of the target's key that no file holds: its action, settings and
-    /// environment, written as the target's key writes them. A program's key holds it, so a pass
-    /// is kept only under the same. It holds the names of the ignored entries that the run watches
-    /// too, because a test never ran beside a new one.
-    pub settled: String,
-    /// Those entries. The watch tells what a test opens there, so no key counts what lies in them.
-    pub watched: Vec<PathBuf>,
-    sample: fastgate_cache::ordinary::SampleRate,
-    left: Mutex<Vec<(Passes, Vec<Under>)>>,
-    told: Mutex<Vec<String>>,
-}
-
-impl Programs {
-    pub(crate) fn new(
-        mode: Mode,
-        (settled, watched): (String, Vec<PathBuf>),
-        sample: fastgate_cache::ordinary::SampleRate,
-    ) -> Self {
-        Self {
-            mode,
-            settled,
-            watched,
-            sample,
-            left: Mutex::default(),
-            told: Mutex::default(),
-        }
-    }
-
-    /// Leaves with the run the passes of tests that passed while their keys held. The run keeps them
-    /// once it knows that the tests read no ignored file that nothing names.
-    pub fn leave(&self, passes: Passes, under: Vec<Under>) {
-        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-        left.push((passes, under));
-    }
-
-    /// Says for `fastgate why` what the runner found of the tests' passes, one line at a time.
-    pub fn tell(&self, line: String) {
-        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        told.push(line);
-    }
-
-    /// Every line that a runner told.
-    pub(crate) fn told(&self) -> Vec<String> {
-        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut told)
-    }
-
-    /// Every pass that a runner left.
-    pub(crate) fn left(self) -> Vec<(Passes, Vec<Under>)> {
-        self.left
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Whether the run checks this kept pass by running its program, at the rate it checks a
-    /// target's. A draw that cannot be made checks.
-    pub fn draw(&self) -> bool {
-        self.sample.sample().unwrap_or(true)
-    }
 }
 
 /// The file in a run's folder that is there once a build of the run in the checkout's own folder has
@@ -276,6 +205,9 @@ pub enum Listing {
     /// The build failed before any case was listed: the code's fault, exit 1 when nothing else
     /// went wrong.
     Unbuilt(fastgate_diag::Diagnostic),
+    /// The run asked for the part of the target that a change reaches, these packages. They built,
+    /// and none of them has a test to run.
+    Untested(Vec<String>),
     /// Why the cases are not known.
     Unknown(fastgate_diag::Diagnostic),
 }

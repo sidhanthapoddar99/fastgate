@@ -108,9 +108,8 @@ outside-boundaries, other-boundary, unowned-code, tracked-ignored, force-include
 unwatched-folder and runtime-watch. No warning that is switched off ever makes a check green.
 
 `min-version` in fastgate.yaml names the oldest fastgate that may read the config. An older one
-stops with FG2035. A config of fastgate 0.8, in fastgate.toml, gives one error. Run
-`fastgate config migrate`, read what it shows, run it with --write, then `fastgate check`. When all
-is right, `fastgate config migrate --remove-old` deletes the old files.
+stops with FG2035. A project with only a fastgate.toml, the config of fastgate 0.8, stops with
+FG2057, which names the last version that can convert it and how.
 
 An unknown key, a wrong type, a missing key, a bad time, a bad glob and a name that refers to
 nothing stop every command that reads the config with exit 2 and the file, line and column.

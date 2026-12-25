@@ -10,7 +10,8 @@ const RS: &str = "language: rust\npaths: [rs/**]\nlint: false\nformat: false\n\
 const OWN: &str = "paths: [own/**]\ncustom:\n  \
      one: { type: test, args: { AT: '{project}/a' }, run: [x, '-I{project}', '--at={AT}'] }\n  \
      all: { type: check, each: ['own/*'], run: [x, '-I{project}', '{file}'] }\n";
-const CARGO: &str = "[package]\nname = \"rs\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n";
+const CARGO: &str =
+    "[package]\nname = \"rs\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n";
 
 /// The program gets the path. A key takes the text of the config, so a word such as `-I{project}`,
 /// in which nothing shows that a path starts, keeps no other worktree from the pass.
@@ -39,10 +40,19 @@ fn a_program_gets_the_path_of_the_checkout_and_a_key_the_word() {
         let written = kind.written(&loaded.project.target[name].value, &loaded.root);
         for text in texts {
             let path = text.replace(ROOT_WORD, root);
-            assert!(kind.arguments().any(|word| *word == path), "{name}: {kind:?}");
-            assert!(written.arguments().any(|word| word == text), "{name}: {written:?}");
+            assert!(
+                kind.arguments().any(|word| *word == path),
+                "{name}: {kind:?}"
+            );
+            assert!(
+                written.arguments().any(|word| word == text),
+                "{name}: {written:?}"
+            );
         }
-        assert!(!written.arguments().any(|word| word.contains(root)), "{name}: {written:?}");
+        assert!(
+            !written.arguments().any(|word| word.contains(root)),
+            "{name}: {written:?}"
+        );
     }
 }
 
@@ -53,6 +63,9 @@ fn a_text_that_would_become_the_path_is_a_fault() {
         let own = format!("paths: [own/**]\ncustom:\n  one: {{ type: test, {line} }}\n");
         let faults = Project::new(&[(".fastgate/boundaries/own.yaml", &own)]).faults();
         let why = "cannot tell the plain text `{root}`";
-        assert!(faults.len() == 1 && faults[0].contains(why), "{line}: {faults:?}");
+        assert!(
+            faults.len() == 1 && faults[0].contains(why),
+            "{line}: {faults:?}"
+        );
     }
 }

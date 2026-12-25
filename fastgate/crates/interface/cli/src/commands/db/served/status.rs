@@ -6,6 +6,7 @@ use fastgate_db::status::{Report, ServerReport};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_queue::Store;
 use fastgate_store::{Area, Home};
+use fastgate_workspace::config::database::DbSection;
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -31,7 +32,7 @@ pub(super) fn gc(stop_all: bool) -> Result<Outcome, Failure> {
         (Stop::Unheld, Vec::new())
     } else {
         let loaded = fastgate_workspace::config::load_global(&located.path).map_err(Failure)?;
-        let minutes = u64::from(loaded.global.db.idle_stop_minutes);
+        let minutes = u64::from(DbSection::default().idle_stop_minutes);
         let stop = Stop::IdleFor(Duration::from_secs(minutes * 60));
         (stop, loaded.warnings)
     };

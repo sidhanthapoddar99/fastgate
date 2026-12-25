@@ -1,5 +1,7 @@
 //! From the files in `resources/` to the services of the model.
 
+mod both;
+
 use crate::config::de::{Sourced, closest};
 use crate::config::form::keys::resource::{Resource, Service};
 use crate::config::form::keys::words::{
@@ -7,6 +9,7 @@ use crate::config::form::keys::words::{
 };
 use crate::config::keys::resource::{ResourceCache, ResourceCommand, ResourceDef, Share};
 use crate::config::keys::service::{Refresh, ServiceDef};
+pub(super) use both::without;
 use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,11 +42,11 @@ pub fn services(
 ) -> Services {
     let mut made = Services::default();
     for (file, resource) in files {
+        crate::config::build::names::check_name(file, resource, "resource", faults);
         for (own, service) in resource.value.parts() {
-            let def = placed(
-                &resource.value.services[own],
-                def(file, own, service, around, faults),
-            );
+            let at = &resource.value.services[own];
+            crate::config::build::names::check_name(own, at, "service", faults);
+            let def = placed(at, def(file, own, service, around));
             made.defs.insert(full(file, own), def);
         }
     }
@@ -206,17 +209,7 @@ impl Lines<'_> {
 }
 
 /// The service as it is.
-fn def(
-    file: &str,
-    own: &str,
-    service: Service,
-    around: Around<'_>,
-    faults: &mut Vec<Diagnostic>,
-) -> ResourceDef {
-    if let Some(root) = &service.root {
-        // The commands would start somewhere else than their author wrote.
-        faults.push(root.diagnostic(&BAD_VALUE, "`root` of a service is not built yet"));
-    }
+fn def(file: &str, own: &str, service: Service, around: Around<'_>) -> ResourceDef {
     let lines = Lines(around.wrap);
     let run = service.run.iter().flat_map(Sourced::launches);
     let run: Vec<_> = run.map(|line| lines.one(line)).collect();
@@ -243,22 +236,13 @@ fn def(
             .map(|at| placed(at, start))
             .unwrap_or_default(),
         stop: lines.all(end),
-        copies: None,
-        max_copies: None,
-        memory: None,
-        identity: None,
         inputs: service.reads.clone().unwrap_or_default(),
         service: Some(special(file, own, service, around)),
     }
 }
 
 /// What only a service has.
-fn special(
-    file: &str,
-    own: &str,
-    service: Service,
-    around: Around<'_>,
-) -> ServiceDef {
+fn special(file: &str, own: &str, service: Service, around: Around<'_>) -> ServiceDef {
     // The reader of the file refused a limit that is no duration.
     let limit = service.limit.as_ref().and_then(|limit| {
         let time = fastgate_base::duration::parse(&limit.value);
@@ -284,7 +268,6 @@ fn special(
         depends_on: service.depends_on.into_iter().map(beside).collect(),
         has_reads: service.reads.is_some(),
         writes: service.writes,
-        root: None,
         keep: around.keep.iter().map(|name| name.value.clone()).collect(),
         limit_ms: limit,
     }

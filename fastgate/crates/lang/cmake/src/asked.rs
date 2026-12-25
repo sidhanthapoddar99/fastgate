@@ -5,7 +5,7 @@
 mod promise;
 mod trace;
 
-pub(crate) use promise::{Promise, load as promise};
+pub(crate) use promise::Promise;
 
 use crate::changes::{Configure, Moment, Stamp, walk};
 use serde::{Deserialize, Serialize};

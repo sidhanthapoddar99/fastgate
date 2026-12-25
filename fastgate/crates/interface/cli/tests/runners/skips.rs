@@ -7,28 +7,29 @@ use crate::common::{Sample, code, commit, conforms, stdout};
 use serde_json::{Value, json};
 use std::fs;
 
-const CONFIG: &str = r#"
-[target.files]
-runner = "command"
-per-file = { files = ["specs/*.txt"], command = ["sh", "run.sh", "{file}"] }
-"#;
+const CONFIG: &str = "\
+paths: ['**']
+custom:
+  files:
+    type: test
+    run: [sh, run.sh, '{file}']
+    each: ['specs/*.txt']
+    reads: []
+";
 const SCRIPT: &str = "echo \"${1##*/}\" >> .git/ran\ntest \"$(cat \"$1\")\" = pass\n";
 
 fn entry(case: &str, until: &str) -> String {
-    format!(
-        "[[skip]]\ncase = '{case}'\nreason = 'the sandbox is down'\nuntil = {until}\nowner = 'ops'\n"
-    )
+    format!("- {{ case: '{case}', reason: the sandbox is down, until: {until}, owner: ops }}\n")
 }
 
 /// Three cases, of which `specs/b.txt` fails.
 fn files(skip: &str) -> Sample {
     let sample = Sample::in_target_dir();
-    sample.write("fastgate.toml", &crate::common::bounded(CONFIG));
+    sample.config(&[("boundaries/app.yaml", CONFIG), ("skip.yaml", skip)]);
     sample.write("run.sh", SCRIPT);
     for (name, text) in [("a", "pass"), ("b", "fail"), ("bb", "pass")] {
         sample.write(&format!("specs/{name}.txt"), text);
     }
-    sample.write(".fastgate/skip.toml", skip);
     commit(sample.dir.path(), "files");
     sample
 }
@@ -84,8 +85,8 @@ fn a_skipped_case_does_not_run_and_the_run_says_so_fresh_and_reused() {
     for args in [&["run", "--agent"][..], &["run", "--agent", "--no-cache"]] {
         let out = sample.kept_command().args(args).output().expect("run");
         let said = stdout(&out);
-        let line =
-            "skip list: files left out `specs/b.txt` until 2999-01-01: the sandbox is down (ops)";
+        let line = "skip list: app.files left out `specs/b.txt` until 2999-01-01: \
+                    the sandbox is down (ops)";
         assert!(said.lines().any(|found| found == line), "{said}");
         assert!(said.contains("1 skipped"), "{said}");
     }
@@ -97,8 +98,8 @@ fn a_pass_made_with_a_skip_answers_no_run_that_has_the_case() {
     run(&sample, &["--cache"]);
     let (doc, ..) = run(&sample, &["--cache"]);
     assert!(doc["targets"][0]["reused"].is_object(), "{doc:#}");
-    for list in [entry("specs/b.txt", "2000-01-01"), String::new()] {
-        sample.write(".fastgate/skip.toml", &list);
+    for list in [entry("specs/b.txt", "2000-01-01"), "[]\n".to_owned()] {
+        sample.write(".fastgate/skip.yaml", &list);
         let (doc, exit, ran) = run(&sample, &["--cache"]);
         assert_eq!((exit, ran.len()), (1, 3), "{list}: {doc:#}");
         assert!(doc["targets"][0]["skip_list"].is_null(), "{doc:#}");
@@ -113,7 +114,7 @@ fn an_entry_that_is_over_says_that_its_case_runs_again() {
     let said = warned(&doc, "FG2042");
     assert_eq!(
         said,
-        ["`specs/b.txt` of target `files` runs again, because its skip was until 2000-01-01"]
+        ["`specs/b.txt` of target `app.files` runs again, because its skip was until 2000-01-01"]
     );
     let out = sample.kept_command().args(["run", "--agent"]).output();
     let said = stdout(&out.expect("run"));
@@ -148,31 +149,11 @@ fn the_case_a_person_names_runs_and_nothing_left_is_no_pass() {
     let list: String = ["a", "b", "bb"]
         .map(|name| entry(&format!("specs/{name}.txt"), "2999-01-01"))
         .concat();
-    sample.write(".fastgate/skip.toml", &list);
+    sample.write(".fastgate/skip.yaml", &list);
     let (doc, exit, ran) = run(&sample, &[]);
     assert_ne!(exit, 0, "{doc:#}");
     assert!(ran.is_empty(), "{ran:?}");
     assert_eq!(doc["cases"]["skipped"], 3, "{doc:#}");
-}
-
-#[test]
-fn a_part_names_its_skipped_case_as_the_whole_target_does() {
-    let sample = files(&entry("specs/b.txt", "2999-01-01"));
-    let all = format!(
-        "{CONFIG}selection = 'opt-in'\n[target.all]\nrunner = 'parts'\nparts = ['files']\n"
-    );
-    sample.write("fastgate.toml", &crate::common::bounded(all));
-    commit(sample.dir.path(), "the parts target");
-    for reused in [false, true] {
-        let (doc, exit, _) = run(&sample, &["--cache", "all"]);
-        assert_eq!(exit, 0, "{doc:#}");
-        let target = &doc["targets"][0];
-        assert_eq!(target["reused"].is_object(), reused, "{doc:#}");
-        assert_eq!(
-            target["skip_list"][0]["case"], "files::specs/b.txt",
-            "{doc:#}"
-        );
-    }
 }
 
 #[test]
@@ -181,13 +162,8 @@ fn rust_leaves_out_the_test_by_its_whole_name() {
         "mod a {\n    #[test] fn slow() { panic!() }\n    #[test] fn slow_too() {}\n}\n\
          mod b { pub mod a { #[test] fn slow() {} } }\n",
     );
-    let root = sample.dir.path();
-    let config = crate::common::project_text(root.join("fastgate.toml")).expect("config");
     let skip = entry("fork-fixture a::slow", "2999-01-01");
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!("{skip}{config}")),
-    );
+    sample.write(".fastgate/skip.yaml", &skip);
     let (doc, exit, _) = run(&sample, &[]);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc:#}");

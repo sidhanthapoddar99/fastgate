@@ -1,7 +1,7 @@
 //! A target inherits the settings of its final boundary, after includes and overrides.
 //! Expand the sourced tree before reading typed defaults, so an explicit empty list wins too.
 
-use crate::config::tree::merge::{Policy, merge};
+use crate::config::tree::merge::merge;
 use crate::config::tree::{Node, Value, join_index, join_key};
 
 pub(super) fn apply(tree: &mut Node) {
@@ -12,7 +12,7 @@ pub(super) fn apply(tree: &mut Node) {
         for entry in table.entries.values_mut() {
             if let Some(defaults) = settings(tree, &entry.node) {
                 let explicit = std::mem::replace(&mut entry.node, defaults);
-                merge(&mut entry.node, explicit, Policy::Over, &mut Vec::new());
+                merge(&mut entry.node, explicit);
             }
         }
     }
@@ -29,7 +29,7 @@ fn settings(tree: &Node, target: &Node) -> Option<Node> {
     let mut defaults = Node::empty_table();
     for (field, entry) in &boundary.entries {
         let output = match field.as_str() {
-            "paths" | "uses" | "ignore" | "include" | "docs" => continue,
+            "paths" | "uses" => continue,
             "resources" if !test_leaf(target, boundary) => continue,
             "test-paths" => "paths",
             setting => setting,

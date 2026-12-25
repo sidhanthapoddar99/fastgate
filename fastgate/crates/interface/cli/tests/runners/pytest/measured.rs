@@ -24,7 +24,7 @@ fn a_run_reserves_its_own_threads_and_reports_when_it_tested() {
     assert_eq!(ran.exit, 0, "{:#}", ran.doc);
     assert_eq!(ran.doc["width"], 3, "{:#}", ran.doc);
     assert!(
-        stages(&ran.doc).contains(&("pytest", "py")),
+        stages(&ran.doc).contains(&("pytest", "py.unit")),
         "{:#}",
         ran.doc
     );

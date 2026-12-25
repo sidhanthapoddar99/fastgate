@@ -1,6 +1,6 @@
 //! What a person is told about a unit that ran although a pass could have answered it.
 
-use super::{ALL, Project};
+use super::{ALL, Project, check_of};
 use crate::common::{conforms, document, stdout};
 use std::ffi::OsStr;
 use std::path::Path;
@@ -9,13 +9,14 @@ use std::path::Path;
 fn why_explains_a_unit_of_the_lint_and_typecheck_rungs() {
     let project = Project::new();
     for unit in ALL {
-        let text = stdout(&project.run(&["why", unit]));
+        let check = check_of(unit);
+        let text = stdout(&project.run(&["why", &check]));
         assert!(text.contains("no run of it is recorded"), "{unit}: {text}");
         project.settled(unit, "the first check");
-        let text = stdout(&project.run(&["why", unit]));
+        let text = stdout(&project.run(&["why", &check]));
         assert!(text.contains("cache: the action, tools"), "{unit}: {text}");
         assert!(text.contains("origin run "), "{unit}: {text}");
-        let (doc, exit) = document(&project.run(&["why", unit, "--json"]));
+        let (doc, exit) = document(&project.run(&["why", &check, "--json"]));
         assert_eq!(exit, 0, "{unit}: {doc:#}");
         conforms(&project.sample, &["why"], &doc);
         assert_eq!(doc["cache"]["state"], "reused", "{unit}: {doc:#}");
@@ -28,11 +29,10 @@ fn a_gate_says_why_a_unit_ran() {
     let project = Project::new();
     project.run(&["gate", "--all"]);
     project.write("app/a.py", "a = 3\n");
-    project.write("app/b.py", "b = 3\n");
     let text = stdout(&project.run(&["gate", "--all"]));
-    let line = "  py, ty ran: there is no matching verified pass (changed: files). ";
+    let line = "  py.typecheck ran: there is no matching verified pass (changed: files). ";
     assert!(text.contains(line), "{text}");
-    assert!(text.contains("  ts reused from "), "{text}");
+    assert!(text.contains("  ts.typecheck reused from "), "{text}");
 }
 
 /// The first gate in a new worktree runs every unit when the shell there has another `PATH`, and
@@ -58,7 +58,7 @@ fn a_first_gate_in_a_worktree_names_what_differs_from_another_one() {
     let alone = "there is no matching verified pass (no earlier run of it is recorded in this \
                  checkout";
     let text = ran(&one, &host, &["gate", "--all"]);
-    let line = format!("  py, ts, ty ran: {alone}). ");
+    let line = format!("  py.typecheck, ts.typecheck ran: {alone}). ");
     assert!(text.contains(&line), "{text}");
     let text = ran(&two, &longer, &["gate", "--all"]);
     let differs = format!(
@@ -67,7 +67,7 @@ fn a_first_gate_in_a_worktree_names_what_differs_from_another_one() {
     );
     assert!(text.contains(&format!("ran: {differs}")), "{text}");
     for unit in ALL {
-        let text = ran(&two, &longer, &["why", unit]);
+        let text = ran(&two, &longer, &["why", &check_of(unit)]);
         assert!(text.contains(&format!("cache: {differs}")), "{text}");
         assert!(text.contains("the environment variable PATH). "), "{text}");
     }

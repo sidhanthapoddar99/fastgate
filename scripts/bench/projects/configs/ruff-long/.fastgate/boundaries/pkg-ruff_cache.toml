@@ -1,8 +1,0 @@
-paths = ["crates/ruff_cache/**"]
-uses = ["pkg-ruff_macros", "pkg-ruff_python_trivia"]
-
-[target.ruff_cache]
-runner = "rust"
-packages = ["ruff_cache"]
-lib = true
-tests = true

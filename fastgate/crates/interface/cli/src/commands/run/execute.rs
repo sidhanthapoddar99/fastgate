@@ -183,9 +183,6 @@ fn setup(
     let picked = &mut selected.picked;
     if !selected.role.is_worker() {
         let worktree = runview::canonical_worktree(&loaded.root)?;
-        picked
-            .warnings
-            .extend(crate::commands::cache::record_limit(&home, project, loaded));
         AfterAnswer::leave(ctx, loaded, &picked.targets, (&home, project));
         fastgate_store::logs::started::Started::now("run").keep(&home, project, &worktree);
     }
@@ -246,7 +243,7 @@ impl Selected<'_> {
             args: Some(args),
             reuse: reuse::asked(args, &loaded.config).then_some(args),
             answers_always: false,
-            audit: false,
+            audit: reuse::audit(args).is_some(),
         }
     }
 }

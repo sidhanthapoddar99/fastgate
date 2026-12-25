@@ -1,7 +1,10 @@
 //! Permanent proofs that no unit stays on an old build when only its dependency is built again: by
 //! another run during the call, under a name of the dependent's own, or through a build script.
 
-use super::{FAILING_LIB, PASSING_LIB, commit_workspace, workspace, write_with_restored_mtime};
+use super::{
+    FAILING_LIB, LEAF, PASSING_LIB, commit_workspace, rust_tests, workspace,
+    write_with_restored_mtime,
+};
 use crate::common::cargo::{write_crate, write_workspace};
 use crate::common::{Sample, document, fixture, target, write};
 use crate::execution::verdict_cache::rust::run_targets;
@@ -17,22 +20,20 @@ fn record_that_another_run_wrote_during_the_call_does_not_vouch_for_it() {
     let uses_mathlib = "[dependencies]\nmathlib = { path = '../mathlib' }\n";
     let documented = "/// ```\n/// assert_eq!(mathlib::value(), 3);\n/// ```\npub fn w() {}\n";
     let tested = "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n";
-    let targets: String = [("docs", "doc"), ("leaf", "lib"), ("peer", "lib")]
-        .map(|(name, kind)| {
-            format!(
-                "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\n{kind} = true\n\
-                 parallel = false\nbudget = '60s'\ncache-inputs = 'declared'\n"
-            )
-        })
-        .concat();
-    // A run of one target takes every free thread, and the other run needs one of them.
-    let quick = "[target.quick]\nrunner = 'command'\ncommand = ['true']\n";
-    let config = format!("{targets}{quick}");
-    for name in ["docs", "leaf"] {
+    let group = |(name, kind): (&str, &str)| {
+        format!(
+            "{name}: {{ packages: [{name}], programs: [{kind}], parallel: false, case-limit: 60s }}"
+        )
+    };
+    let groups = [("docs", "doc"), ("leaf", "lib"), ("peer", "lib")].map(group);
+    // A run of one check takes every free thread, and the other run needs one of them.
+    let quick = "custom: { quick: { type: test, run: ['true'] } }\n";
+    let boundary = rust_tests(&groups.join(", ")) + quick;
+    for name in ["all.docs", "all.leaf"] {
         let project = Sample::new();
         let root = project.dir.path();
         write(root, ".gitignore", "/target\n");
-        crate::common::write_project(root.join("fastgate.toml"), &config).unwrap();
+        project.config(&[("boundaries/all.yaml", &boundary)]);
         let crates = [
             ("mathlib", "", PASSING_LIB),
             ("docs", uses_mathlib, documented),
@@ -41,7 +42,7 @@ fn record_that_another_run_wrote_during_the_call_does_not_vouch_for_it() {
         ];
         write_workspace(root, &crates);
         commit_workspace(root);
-        let (exit, report) = run_targets(&project, &["--no-cache"], &[name, "peer"], &[]);
+        let (exit, report) = run_targets(&project, &["--no-cache"], &[name, "all.peer"], &[]);
         assert_eq!(exit, 0, "{report}");
 
         // Cargo's first call here keeps its output back until the other run is done.
@@ -69,13 +70,13 @@ fi
         write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), FAILING_LIB);
         let held = project
             .kept_command()
-            .args(["run", "--json", name, "quick"])
+            .args(["run", "--json", name, "all.quick"])
             .env("PATH", path)
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("the held run starts");
         until("Cargo runs", || at("judged").exists());
-        let (exit, report) = run_targets(&project, &["--no-cache"], &["peer"], &[]);
+        let (exit, report) = run_targets(&project, &["--no-cache"], &["all.peer"], &[]);
         assert_eq!(exit, 0, "{report}");
         fs::write(at("go"), "").expect("go");
         let (report, exit) = document(&held.wait_with_output().expect("the held run ends"));
@@ -127,13 +128,13 @@ fn main() {
             "[workspace.dependencies]\nmy-math = { package = 'mathlib', path = 'mathlib' }\n";
         write(root, "Cargo.toml", &format!("{manifest}\n{shared}"));
         commit_workspace(root);
-        let (exit, report) = run_targets(&project, &[], &["leaf"], &[]);
+        let (exit, report) = run_targets(&project, &[], &[LEAF], &[]);
         assert_eq!(exit, 0, "{report}");
 
         write_with_restored_mtime(&root.join("mathlib/list.txt"), "4\ntwo.txt\n");
         write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), &mathlib(4));
         for _ in 0..2 {
-            let (exit, report) = run_targets(&project, &[], &["leaf"], &[]);
+            let (exit, report) = run_targets(&project, &[], &[LEAF], &[]);
             assert_eq!(exit, 1, "{dependency}: {report}");
         }
     }
@@ -175,14 +176,14 @@ fn main() {
         write(root, path, text);
     }
     commit_workspace(root);
-    let (exit, report) = run_targets(&project, &[], &["leaf"], &[]);
+    let (exit, report) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(exit, 0, "{report}");
 
     write_with_restored_mtime(&root.join("mathlib/list.txt"), "4\ntwo.txt\n");
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), FAILING_LIB);
     write_with_restored_mtime(&root.join("leaf/src/lib.rs"), &format!("{leaf}// edited\n"));
     for _ in 0..2 {
-        let (exit, report) = run_targets(&project, &[], &["leaf"], &[]);
+        let (exit, report) = run_targets(&project, &[], &[LEAF], &[]);
         assert_eq!(exit, 1, "{report}");
     }
 }

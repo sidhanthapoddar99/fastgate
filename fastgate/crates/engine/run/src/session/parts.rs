@@ -81,6 +81,19 @@ pub(super) fn run(
         })
     });
     let passes = reuse::look_up(req, parts, cache.as_deref_mut());
+    // The parent's recipes run before any part, and not at all when every part that runs reuses its
+    // pass. A worker with one assigned part checks the parent inside one(), so a
+    // blocked recipe still reports the exact leaf its coordinator expects.
+    if req.part.is_none()
+        && !names.iter().all(|name| {
+            let excluded = matches!(Selection::for_part(name, req.filter), Selection::Excluded);
+            excluded || passes.contains_key(name)
+        })
+        && let Some(by) =
+            (req.recipes).and_then(|(blocks, moment)| blocks.blocked(parent.name, moment))
+    {
+        return super::behind_recipe::behind_recipe(parent.name, by);
+    }
     let log_name = format!("{}.log", parent.name);
     let log = req.dir.path().join(&log_name);
     let folder = match req.dir.claim_child(parent.name) {
@@ -251,6 +264,15 @@ fn one(
     if let Some(report) = reused_by(part, pass, cache.as_deref_mut()) {
         return target::Leaf::reused(report);
     }
+    // Check the parent here for a single assigned leaf or a pass we could not keep.
+    if let Some((blocks, moment)) = req.recipes {
+        let parent_name = part.part.map(|info| info.parent);
+        for owner in parent_name.into_iter().chain([part.name]) {
+            if let Some(by) = blocks.blocked(owner, moment) {
+                return target::Leaf::blocked(super::behind_recipe::behind_recipe(part.name, by));
+            }
+        }
+    }
     // Another part may have written files since the parts were looked up together.
     let leaf = launch(req, part, stage, cache.as_deref_mut());
     if let Some(cache) = cache {
@@ -373,6 +395,7 @@ fn merge(
     combined.peak_scope = super::peak_scope(combined.peak_bytes);
     combined.skipped += leaf.skipped;
     combined.skip_list.add(&leaf.name, leaf.skip_list);
+    combined.untested.extend(leaf.untested);
     combined.diagnostics.extend(leaf.diagnostics);
     combined
         .cases

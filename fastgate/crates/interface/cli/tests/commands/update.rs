@@ -186,7 +186,7 @@ impl Installed {
 /// Sets the home up, as a first run does.
 #[track_caller]
 fn set_up(s: &Sample) {
-    let out = s.run(&["run", "t"]);
+    let out = s.run(&["run", "all.t"]);
     assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
 }
 
@@ -400,9 +400,9 @@ fn only_a_persons_run_looks_for_a_newer_release_or_names_one() {
         env,
         terminal,
     };
-    let run: &[&str] = &["run", "t"];
+    let run: &[&str] = &["run", "all.t"];
     for (what, way) in [
-        ("--json", way(&[], &["run", "t", "--json"], &[], true)),
+        ("--json", way(&[], &["run", "all.t", "--json"], &[], true)),
         ("a pipe", way(&[], run, &[], false)),
         ("CI", way(&[], run, &[("CI", "true")], true)),
         ("an agent", way(&agent, run, &[], true)),
@@ -440,7 +440,7 @@ fn a_persons_run_names_the_release_already_known_once() {
     let typed = [&shell[..], &["\"$@\"; exit $?", "sh"]].concat();
     let way = Way {
         before: &typed,
-        args: &["run", "t"],
+        args: &["run", "all.t"],
         env: &[],
         terminal: true,
     };

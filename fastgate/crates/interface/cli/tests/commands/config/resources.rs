@@ -1,34 +1,38 @@
 use super::*;
 
+const MAIL: &str = ".fastgate/resources/mail.yaml";
+const PLAIN: &str = ".fastgate/boundaries/plain.yaml";
+const SERVICE: &str = "\
+services:
+  top: { run: [mail, serve], cleanup: ['true'], reads: [] }
+";
+/// Its check uses the service, and only its name starts it.
+const BOUND: &str = "\
+paths: [api/**]
+custom:
+  bound: { type: test, when: asked, run: [touch, ran], reads: [], resources: [mail.top] }
+";
+const FREE: &str = "\
+paths: [plain/**]
+custom:
+  words: { type: test, run: ['true'], reads: [] }
+";
 fn example() -> Project {
-    Project::new(&[
-        ("fastgate.toml", ""),
-        (
-            ".fastgate/resources/mail.yaml",
-            "inputs: []\nstart: [{run: [mail, serve]}]\nstop: []",
-        ),
-        (
-            ".fastgate/boundaries/api.toml",
-            "paths=['**']\nresources=['mail']\n[target.suite]\nrunner='parts'\nparts=['bound']\n[target.bound]\nselection='opt-in'\nrunner='command'\ncommand=['touch','ran']\n[target.plain]\nrunner='command'\ncommand=['true']\nresources=[]",
-        ),
-    ])
+    Project::new(&[(MAIN, ""), (MAIL, SERVICE), (API, BOUND), (PLAIN, FREE)])
 }
 
 #[test]
-fn check_show_and_explain_report_bindings_and_origins_without_an_engine() {
+fn check_show_and_explain_report_the_service_and_its_place_without_an_engine() {
     let p = example();
-    for args in [
-        &["check"][..],
-        &["config", "show", "--effective"],
-        &["config", "explain", "bound", "resources"],
-    ] {
-        let out = p.run(args, &[]);
-        assert!(out.status.success(), "{args:?} {}", stderr(&out));
-        if args[0] == "config" {
-            let text = String::from_utf8_lossy(&out.stdout);
-            assert!(text.contains("mail") && text.contains("api.toml"), "{text}");
-        }
-    }
+    let out = p.run(&["check"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = p.run(&["config", "show", "--effective"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("mail.top") && text.contains("api.yaml"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -55,64 +59,51 @@ fn the_resource_schema_goes_with_no_other_schema_flag() {
 }
 
 #[test]
-fn unavailable_resources_stop_direct_and_parts_runs_before_reuse_or_launch() {
-    let p = example();
-    let api = p.dir.path().join(".fastgate/boundaries/api.toml");
-    let text = std::fs::read_to_string(&api).unwrap();
-    std::fs::write(
-        api,
-        text.replace("runner='command'\ncommand=['touch','ran']", "runner='go'"),
-    )
-    .unwrap();
-    for name in ["bound", "suite"] {
-        let out = p.run(&["run", name], &[]);
-        let why = stderr(&out);
-        assert!(
-            why.contains("mail") && why.contains("bound") && why.contains("not yet"),
-            "{why}"
-        );
-        assert!(!out.status.success() && !p.dir.path().join("ran").exists());
-    }
+fn a_service_that_a_runner_cannot_give_each_test_stops_the_run_before_a_launch() {
+    let go = "\
+language: go
+paths: [api/**]
+lint: false
+format: false
+typecheck: false
+test:
+  bound: { resources: [mail.top: { refresh: each-test }] }
+";
+    let p = Project::new(&[
+        (MAIN, ""),
+        (
+            MAIL,
+            "services:\n  top:\n    run: [mail, serve]\n    refresh: { run: ['true'] }\n    \
+             cleanup: ['true']\n    reads: []\n",
+        ),
+        (API, go),
+        ("api/go.mod", "module example.com/api\n\ngo 1.24\n"),
+        ("api/api_test.go", "package api\n"),
+    ]);
+    let out = p.run(&["run", "api.bound"], &[]);
+    let why = stderr(&out);
+    assert!(!out.status.success(), "{why}");
+    assert!(why.contains("its own copy of `mail.top`"), "{why}");
 }
 
 #[test]
-fn an_unselected_resource_does_not_block_a_plain_target() {
-    let out = example().run(&["run", "plain"], &[]);
+fn an_unselected_service_does_not_block_another_check() {
+    let out = example().run(&["run", "plain.words"], &[]);
     assert!(out.status.success(), "{}", stderr(&out));
 }
 
 #[test]
-fn resource_explanation_tracks_override_and_hides_sensitive_service_values() {
-    let p = example();
-    let source = p.dir.path().join(".fastgate/resources/mail.yaml");
-    let mut text = std::fs::read_to_string(&source).unwrap();
-    text.push_str("\nready: [{run: [check], env: {API_TOKEN: 'hidden-fixture-token'}}]\n");
-    std::fs::write(source, text).unwrap();
+fn a_service_shows_its_source_and_hides_its_secrets() {
+    let secret = "services:\n  top:\n    run: [mail, serve]\n    cleanup: ['true']\n    \
+                  reads: []\n    env: { API_TOKEN: hidden-fixture-token }\n";
+    let p = Project::new(&[(MAIN, ""), (MAIL, secret), (API, BOUND)]);
     let (doc, out) = p.json(&["config", "show", "--effective", "--json"], &[]);
-    assert!(out.status.success() && !doc.to_string().contains("hidden-fixture-token"));
+    assert!(out.status.success(), "{doc}");
+    assert!(!doc.to_string().contains("hidden-fixture-token"), "{doc}");
     let mut rows = doc["values"].as_array().unwrap().iter();
-    let row = rows.find(|row| row["key"] == "target.bound.resources[0]");
-    assert_eq!(
-        row.unwrap()["from_key"],
-        "boundary.api.resources[0]",
-        "{doc}"
-    );
-    for (name, expected) in [
-        ("bound", serde_json::json!(["mail"])),
-        ("plain", serde_json::json!([])),
-    ] {
-        let (doc, out) = p.json(&["config", "explain", name, "resources", "--json"], &[]);
-        assert!(out.status.success(), "{doc}");
-        assert_eq!(doc["value"], expected, "{doc}");
-        assert_eq!(doc["in_pass_key"], true, "{doc}");
-        assert!(
-            doc["winner"]["file"]
-                .as_str()
-                .unwrap()
-                .ends_with("api.toml"),
-            "{doc}"
-        );
-    }
+    let place = rows.find(|row| row["key"] == "api.bound.resources");
+    let place = place.unwrap_or_else(|| panic!("no row of the service: {doc}"));
+    assert_eq!(place["source"]["file"], API, "{doc}");
 }
 
 #[test]
@@ -129,19 +120,12 @@ fn resource_status_and_repeat_gc_need_no_project_or_engine_for_an_empty_home() {
 }
 
 #[test]
-fn a_superseded_container_declaration_cannot_create_a_service() {
-    let service = "kind: container\nimage: mail:1\nport: 8080\nhealth: {tcp: true}";
-    let p = Project::new(&[
-        ("fastgate.toml", ""),
-        (".fastgate/resources/team/web.yaml", service),
-        (
-            ".fastgate/boundaries/api.toml",
-            "paths=['**']\nresources=['web']\n[target.a]\nrunner='command'\ncommand=['touch','ran']",
-        ),
-    ]);
-    let out = p.run(&["run", "a"], &[]);
+fn a_file_with_words_that_no_service_has_stops_the_run() {
+    let service = "kind: container\nimage: mail:1\nport: 8080\n";
+    let p = Project::new(&[(MAIN, ""), (MAIL, service), (API, BOUND)]);
+    let out = p.run(&["run", "api.bound"], &[]);
     assert!(!out.status.success());
-    assert!(stderr(&out).contains("web.yaml"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("mail.yaml"), "{}", stderr(&out));
     assert!(!p.dir.path().join("ran").exists());
 }
 

@@ -143,7 +143,9 @@ fn a_removal_that_is_stopped_on_another_disk_leaves_no_pass_in_use() {
             ("HOME", env!("CARGO_TARGET_TMPDIR")),
             ("PATH", "/usr/bin:/bin"),
         ];
-        let out = m.sample.run_env(&["run", "--cache", "t", "--json"], &env);
+        let out = m
+            .sample
+            .run_env(&["run", "--cache", "api.unit", "--json"], &env);
         let doc: Value = serde_json::from_slice(&out.stdout).expect("a document");
         assert_eq!(doc["ok"], true, "{doc}");
         !doc["targets"][0]["reused"].is_null()
@@ -213,7 +215,7 @@ fn a_daily_removal_that_fails_is_said_once_a_day_and_stops_no_other() {
     let place = m.folder("removed", "trial-old");
     fs::create_dir(place.parent().expect("parent")).expect("mkdir");
     symlink(elsewhere.path(), &place).expect("link");
-    let first = m.ask(&["run", "t"]);
+    let first = m.ask(&["run", "api.unit"]);
     assert_eq!(code(&first), 0, "{}", stderr(&first));
     let said = stderr(&first);
     let lines: Vec<&str> = said
@@ -236,7 +238,7 @@ fn a_daily_removal_that_fails_is_said_once_a_day_and_stops_no_other() {
         json!(["ours", "trial-new", "trial-old", "shop"])
     );
 
-    let second = m.ask(&["run", "t"]);
+    let second = m.ask(&["run", "api.unit"]);
     assert!(
         !stderr(&second).contains("temporary projects"),
         "{}",

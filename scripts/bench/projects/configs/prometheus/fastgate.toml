@@ -1,7 +1,0 @@
-# fastgate.toml for prometheus 2498042078: the main module, as `go test ./...` runs it. The two other modules
-# with tests, compliance/ and documentation/examples/remote_storage/, are not part of that command.
-# What differs from what `fastgate init` writes (its `docs = "exclude"` is the default, so it is left out):
-# - One target, so one boundary with every file. init adds targets for the two other modules and for
-#   web/ui, which the own command does not run.
-# - `include` counts the docs that the tests read, `budget` lets one test take longer than 30 s, and
-#   .fastignore names what the tests leave behind.

@@ -31,7 +31,7 @@ fastgate looks for a newer release by itself at most once a day, only beside a r
 
 ## Move an older project
 
-fastgate reads only the YAML files in `.fastgate/`. A project with a `fastgate.toml` stops with exit 2 and one error that names `fastgate config migrate`. `22_from-0.8.md` has the way, with 0.8.1 kept beside it for the projects that have not moved. Update fastgate on every machine and CI job that tests a project before you commit its new files, because 0.8 can't read them.
+fastgate reads only YAML in `.fastgate/`; for a project or home folder that still has an old `fastgate.toml`, convert it with fastgate 0.9.0 first.
 
 ## Build it from a checkout
 

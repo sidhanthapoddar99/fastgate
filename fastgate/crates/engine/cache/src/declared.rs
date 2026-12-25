@@ -1,7 +1,6 @@
 //! The inputs of a target: the files of the checkout that it can see, and the tools it is run with.
 
 mod boundary;
-mod excludes;
 mod explicit;
 mod handoff;
 mod listing;
@@ -50,7 +49,6 @@ pub fn spells_ignored(globs: &[Pattern], entries: &[String]) -> bool {
 }
 
 pub use crate::files::Opens;
-pub use excludes::ignored_hints;
 pub use explicit::explicit_inputs;
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
@@ -359,10 +357,10 @@ pub fn collect_shared_verdict(
     Ok(RunInputs { stamps, whole })
 }
 
-/// The files, relative to the checkout's top, that the globs of the runner or the reads table name
-/// beyond what the config says of the target. Each is stamped on its own, because a look for the
-/// target alone leaves out its bytes. A look that has them for a target beside it says the same,
-/// so no key depends on what else a run asks for.
+/// The files, relative to the checkout's top, that the globs of the runner or a recipe name beyond
+/// what the config says of the target. Each is stamped on its own, because a look for the target
+/// alone leaves out its bytes. A look that has them for a target beside it says the same, so no
+/// key depends on what else a run asks for.
 fn additional_reads(
     request: &Request<'_>,
     listing: &Listing<'_>,

@@ -49,7 +49,6 @@ pub(super) struct Choice<'f> {
     pub mode: RunIgnored,
     pub prefixes: &'f [String],
     pub names: &'f Names,
-    pub configured_filter: Option<&'f str>,
     pub filter: Option<&'f Filter>,
     /// The cases the project's skip list leaves out.
     pub left_out: &'f [CaseId],
@@ -89,9 +88,8 @@ pub(super) fn discover(
 
 impl Choice<'_> {
     fn selects(self, modules: &mut prefixes::Modules<'_>, name: &str, ignored: bool) -> bool {
-        let filter = self.configured_filter;
         // A module of which every test is left out has none.
-        if filter.is_some_and(|filter| !name.contains(filter)) || self.names.leaves_out(name) {
+        if self.names.leaves_out(name) {
             return false;
         }
         let module = modules.select(name, ignored, self.mode);

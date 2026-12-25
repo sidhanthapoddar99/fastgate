@@ -19,50 +19,6 @@ A shell `case` star crosses folders; port `docker/compose*.yaml` as `docker/comp
     next: Some("fastgate help selection"),
 };
 
-pub const UNKNOWN_NAME: Code = Code {
-    id: "FG4002",
-    exit: ExitClass::Usage,
-    title: "a name refers to no target or group",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A name in a rule's \
-`owner`, or in `reaches`, `selects` or `covered-by`, must be a declared `[target.<name>]` or \
-`[group.<name>]`, or `@default`, which stands for every default target. A name that refers to \
-nothing would drop the targets it was meant to reach. The message lists the names declared.",
-    next: Some("fastgate help selection"),
-};
-
-pub const NAME_CLASH: Code = Code {
-    id: "FG4003",
-    exit: ExitClass::Usage,
-    title: "a name is both a target and a group, or is reserved",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A target and a group \
-share one namespace, because `owner` and `reaches` name either kind. `@default` is reserved for \
-every default target. Rename one of the two.",
-    next: Some("fastgate help selection"),
-};
-
-pub const BAD_COVER: Code = Code {
-    id: "FG4004",
-    exit: ExitClass::Usage,
-    title: "a `covered-by` entry is not a target that can cover this one",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. `covered-by` names \
-other targets whose run does this target's work too. Each name must be a target, not a group or \
-`@default`, and not the target itself. The covering relation cannot loop, because then no target \
-in the loop could be judged covered.",
-    next: Some("fastgate help selection"),
-};
-
-pub const GROUP_IN_SELECTS: Code = Code {
-    id: "FG4006",
-    exit: ExitClass::Usage,
-    title: "a `selects` list names a group with work in it",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. `selects` picks \
-targets directly and does not follow them, so a group named there adds no target, and every target \
-the group reaches would be dropped without a word. Only an empty group, a marker such as `reaches \
-= []`, may stand in a `selects` list. Name the group's targets instead, or make the selecting \
-group `reaches` the group.",
-    next: Some("fastgate help selection"),
-};
-
 pub const RULE_MATCHES_NOTHING: Code = Code {
     id: "FG4010",
     exit: ExitClass::Usage,
@@ -70,39 +26,6 @@ pub const RULE_MATCHES_NOTHING: Code = Code {
     explain: "No file git tracks under the project root matches the rule. The rule may be stale, after a \
 move or a deletion, or its glob may be wrong, such as `*` where `**` was meant. A rule kept for files not \
 yet written is fine; the warning never changes the exit code.",
-    next: Some("fastgate help selection"),
-};
-
-pub const RULE_NEVER_WINS: Code = Code {
-    id: "FG4011",
-    exit: ExitClass::Usage,
-    title: "a rule matches tracked files but never wins",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. Rules are tried in \
-order and the first match takes a path. Every tracked file this rule matches is taken by an \
-earlier rule, so the rule decides nothing today. Move it above the rule that takes its files, or \
-delete it. The notes name the earlier rule for an example file.",
-    next: Some("fastgate help selection"),
-};
-
-pub const FILE_UNOWNED: Code = Code {
-    id: "FG4012",
-    exit: ExitClass::Usage,
-    title: "a tracked file matches no rule",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A change to a path \
-no rule matches runs every default target, because a guess would be worse than a full run. Give \
-the file an owner, or an `ignore = true` rule when no check reads it.",
-    next: Some("fastgate help selection"),
-};
-
-pub const OWNER_REACHES_NOTHING: Code = Code {
-    id: "FG4013",
-    exit: ExitClass::Usage,
-    title: "an owner reaches no target a change can select",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A rule gives its \
-paths an owner, and following that owner's `reaches` and `selects` finds no default or affected \
-target. A change to any of those paths therefore runs every default target, because a path meant \
-to select something that selects nothing means the rules are wrong. Point the owner at the targets \
-that check its paths, or make the rule `ignore = true` when none does.",
     next: Some("fastgate help selection"),
 };
 
@@ -117,37 +40,6 @@ warning never changes the exit code.",
     next: Some("fastgate help selection"),
 };
 
-pub const DATA_READER_MISSING: Code = Code {
-    id: "FG4015",
-    exit: ExitClass::Usage,
-    title: "a `data-readers` entry names a file, a package or a test that is not there",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A Rust target's \
-`data-readers` says which packages read a data file of another package, and a run over a change \
-leaves the other packages out. No tracked file matches the glob, or Cargo's workspace has no such \
-package, or the package has no such integration test. The files or the test may have moved, and \
-their readers would then be left out, so fastgate stops instead of passing without them. Correct \
-the entry, or remove it when nothing reads the files any more.",
-    next: Some("fastgate check"),
-};
-
-pub const READS_TABLE_BAD: Code = Code {
-    id: "FG4016",
-    exit: ExitClass::Usage,
-    title: "a file or a program that `reads` names is not there",
-    explain: "`reads` and `looks` name files that tests read and the target's boundary leaves out, \
-such as a document or a file that Git ignores. They only add files to a pass, so an edit to one \
-that they miss keeps the pass. An entry that names no package or program, or a glob that matches \
-no file, adds nothing, so the check stops on it. A config in the old form keeps them in \
-`.fastgate/reads.toml`; the check also stops on a table there that cannot be read, and a run then \
-counts its inputs as without a table. Correct the entry that the message names, or remove it when \
-nothing reads those files any more. As a warning: a Rust package with a build script or a proc \
-macro can read files that no tool names. Name those that the boundary leaves out in an entry of \
-its own, or write an empty one when there are none. A Go target built from a package with cgo, \
-SWIG or assembly keeps no pass, and no entry changes that. When nobody can list what a program \
-reads, write `reuse: false` on its target.",
-    next: Some("fastgate check"),
-};
-
 pub const NO_DEFAULT_TARGETS: Code = Code {
     id: "FG4020",
     exit: ExitClass::CouldNotRun,
@@ -156,17 +48,6 @@ pub const NO_DEFAULT_TARGETS: Code = Code {
 a guess would be worse than a full run. The config has none: each group of tests says `when: \
 asked`. That run would check nothing, and a check that could not run never passes. Take `when: \
 asked` out of the groups that a full run needs.",
-    next: Some("fastgate help selection"),
-};
-
-pub const EXCLUDED_CHECK_TRIGGER: Code = Code {
-    id: "FG4021",
-    exit: ExitClass::CouldNotRun,
-    title: "an owner exception kept a check unit out of the plan",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A changed path \
-matched an earlier owner rule that would reach a unit of this rung, but the rule's exception \
-excluded the path. That unit is neither selected nor covered. Check the exception and the rung's \
-follows list.",
     next: Some("fastgate help selection"),
 };
 
@@ -237,19 +118,9 @@ change the exit code.",
 
 pub const ALL: &[&Code] = &[
     &BAD_GLOB,
-    &UNKNOWN_NAME,
-    &NAME_CLASH,
-    &BAD_COVER,
-    &GROUP_IN_SELECTS,
     &RULE_MATCHES_NOTHING,
-    &RULE_NEVER_WINS,
-    &FILE_UNOWNED,
-    &OWNER_REACHES_NOTHING,
     &READS_MATCHES_NOTHING,
-    &DATA_READER_MISSING,
-    &READS_TABLE_BAD,
     &NO_DEFAULT_TARGETS,
-    &EXCLUDED_CHECK_TRIGGER,
     &TEST_INPUTS_UNKNOWN,
     &SAME_TESTS,
     &COMPUTED_PROGRAM,

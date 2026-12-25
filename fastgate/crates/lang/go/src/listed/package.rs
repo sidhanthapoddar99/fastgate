@@ -1,5 +1,5 @@
-//! The package information shared by Go's pass, reads table and runner. Import paths
-//! are graph edges, never names of files in the package's folder.
+//! The package information shared by Go's pass and runner. Import paths are graph edges, never
+//! names of files in the package's folder.
 
 use crate::wide::source::Source;
 use serde::{Deserialize, Deserializer};

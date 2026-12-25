@@ -1,7 +1,6 @@
 //! One call of CTest: what it is asked, and how it ended.
 
 use super::lanes::{self, LANES};
-use super::reds::Reds;
 use super::{CmakeRunner, failed, fault};
 use crate::build::Built;
 use crate::listing::Tests;
@@ -25,7 +24,6 @@ pub(super) struct Place<'a> {
     pub ctx: &'a RunCtx<'a>,
     pub built: &'a Built,
     pub tests: &'a Tests,
-    pub reds: Reds<'a>,
     /// How many tests may run at once.
     pub width: u32,
 }
@@ -194,7 +192,6 @@ impl CmakeRunner<'_> {
             words.extend(["-I".into(), file(CHOSEN)]);
         }
         let argv = self.ctest(built, &words);
-        place.reds.ask(taken);
         Ok(Ready { folder, argv })
     }
 
@@ -219,7 +216,6 @@ impl CmakeRunner<'_> {
         }
         let others_failed = others.iter().any(failed);
         for row in report.rows().unwrap_or_default() {
-            place.reds.hear(row);
             if failed(row) {
                 ctx.launcher.note(&row.log_block());
             }
@@ -267,7 +263,6 @@ impl<'a> Heard<'a> {
         running.ended(&row.id);
         self.running.remove(&row.id);
         if self.taken.contains(&row.id) {
-            self.place.reds.hear(&row);
             each(row);
         }
     }

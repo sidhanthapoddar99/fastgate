@@ -7,7 +7,7 @@ use crate::common::cargo::write_crate;
 use std::os::unix::fs::symlink;
 
 fn run_leaf_env(project: &Sample, env: &[(&str, &str)]) -> (i32, Value) {
-    run_targets(project, &[], &["leaf"], env)
+    run_targets(project, &[], &[LEAF], env)
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn ignored_file_that_adds_a_build_target_invalidates_declared_pass() {
     // The new target is a fact of the build and the script an ignored file of a package. Either
     // alone starts the run, so each is asked for by its name.
     for part in ["toolchain", "ignored files"] {
-        common::assert_moved(&after, "leaf", part);
+        common::assert_moved(&after, LEAF, part);
     }
 }
 
@@ -352,7 +352,7 @@ fn proc_macro_tracked_folder_invalidates_declared_pass_on_new_file() {
     }
     let project = Sample::new();
     let root = project.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), TARGETS).unwrap();
+    configure(&project, "leaf", LEAF_TESTS);
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nresolver = '3'\nmembers = ['dirmac', 'mathlib', 'leaf']\n",

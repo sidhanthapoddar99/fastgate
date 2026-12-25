@@ -43,7 +43,7 @@ test:
     files: ["web/src/**/*.test.ts", "!web/src/native/**", web/src/native/layout.test.ts]
 ```
 
-Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. Use `bunfig: bunfig.unit.toml` for a settings file of its own. Its contents count in the pass and Bun runs without parallel workers loading the default config. A group with `files` and extra `flags` runs fresh with FG6044, because they can change the file list.
+Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. Use `bunfig: bunfig.unit.toml` for a settings file of its own. Its contents count in the pass and Bun runs without parallel workers loading the default config.
 
 `files` starts at the project's main folder, also when the group has a `root`. When a recipe makes a copy of the sources, set `root` to the copy: the runner selects from the real files and requires matching copies at the same relative paths below `root`.
 

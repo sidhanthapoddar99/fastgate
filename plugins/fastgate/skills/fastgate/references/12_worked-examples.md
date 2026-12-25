@@ -67,7 +67,7 @@ test:
 Traps:
 
 - One boundary for the whole Cargo workspace, and not one for each crate. fastgate asks Cargo which crates a change reaches.
-- A group with `packages`, `env` or `features` of its own runs whole when one of its files changes. So keep `unit` free of them, and put the special tests in a second group.
+- A group with `features`, `programs`, `only` or `except` runs whole when one of its files changes. So keep `unit` free of them, and put the special tests in a second group. `packages`, `env`, `root` and `wrap` keep per-package narrowing.
 
 ## Generated code that the tests read
 
@@ -113,7 +113,7 @@ typecheck:
 Traps:
 
 - An edit to `proto/` runs both blocks, and then the checks of both parts. When a block writes the same content again, nothing behind it runs.
-- `scripts/gen.sh` counts by itself, because the command names it. What it opens stands in `reads`. A forgotten file fails with "Permission denied" on Linux.
+- `scripts/gen.sh` counts by itself, because the command names it. What it opens beyond that stands in `reads`; a forgotten file is not caught automatically, so an edit to it leaves the old result standing.
 - A generator that writes a date into its file makes everything behind it run each time it runs.
 
 ## Databases

@@ -167,7 +167,12 @@ impl Blocks<'_> {
             let record = self
                 .record(name, moment)
                 .ok_or_else(|| format!("`{name}` has not run"))?;
-            Ok((name.as_str(), record.made.content(&block.reads)))
+            // A good end leaves a file at least. A record without one could not be kept.
+            let content = match record.made.each.is_empty() {
+                true => self.made(name, moment)?.content(&block.reads),
+                false => record.made.content(&block.reads),
+            };
+            Ok((name.as_str(), content))
         });
         self.settings_with(block, after.collect::<Result<_, String>>()?)
     }

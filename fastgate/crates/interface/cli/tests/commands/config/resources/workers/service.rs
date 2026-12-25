@@ -99,9 +99,8 @@ fn boundary() -> String {
     let each = "run: [sh, client.sh, '{file}']
     each: [cases/*.txt]
     resources: [database.fake: { refresh: each-test }]";
-    let once = |uses: &str| {
-        format!("parallel: false\n    run: [sh, client.sh]\n    resources: [{uses}]")
-    };
+    let once =
+        |uses: &str| format!("parallel: false\n    run: [sh, client.sh]\n    resources: [{uses}]");
     let checks = [
         ("a", each.to_owned()),
         ("b", each.to_owned()),
@@ -267,6 +266,9 @@ mod groups;
 mod lives;
 mod lost;
 mod named;
+mod own_env;
+mod own_file;
 mod place;
 mod rust_cases;
 mod words;
+mod wrapped;

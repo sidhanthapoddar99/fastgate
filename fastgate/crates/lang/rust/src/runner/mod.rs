@@ -161,17 +161,13 @@ impl Runner for RustRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> Executed {
         match self.run(ctx, filter, phase, sink) {
-            Ok(executed) => executed,
+            Ok(found) => part::reached(&self.settings.build, ctx.target, found),
             Err(why) => Executed::stopped(*why),
         }
     }
 
-    /// A filter takes the place of the target's own, which kept some of its cases out of the whole
-    /// run and out of its names.
     fn recalls(&self, _: (&Path, &str), filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
-        let named = self.settings.filter.is_none();
-        let asked = || (!is_doc(case) || docs::takes(filter)).then(|| filter.matches(case));
-        named.then(asked).flatten()
+        (!is_doc(case) || docs::takes(filter)).then(|| filter.matches(case))
     }
 }
 
@@ -210,27 +206,6 @@ impl RustRunner<'_> {
         let deadline = clock::now()
             .checked_add(ctx.run.timeout)
             .ok_or_else(|| incomplete(ctx, "the Rust target deadline overflowed"))?;
-        let found = self.run_until(ctx, filter, phase, sink, deadline)?;
-        let Some(whole) = part::whole_instead(ctx, self.settings, &found) else {
-            return Ok(found);
-        };
-        let runner = RustRunner {
-            settings: &whole,
-            schedule: self.schedule,
-            funding: self.funding.clone(),
-            builds: self.builds,
-        };
-        runner.run_until(ctx, filter, phase, sink, deadline)
-    }
-
-    fn run_until(
-        &self,
-        ctx: &RunCtx<'_>,
-        filter: Option<&Filter>,
-        phase: &mut Phase,
-        sink: &mut dyn ResultSink,
-        deadline: Instant,
-    ) -> fastgate_diag::Result<Executed> {
         let funded = self.funding.as_ref().filter(|f| f.allowance.is_some());
         let (width, most) = case_widths(
             self.settings.parallel,
@@ -321,17 +296,10 @@ impl RustRunner<'_> {
         filter: Option<&'f Filter>,
         left_out: &'f [CaseId],
     ) -> harness::Choice<'f> {
-        let configured_filter = if filter.is_none() && !matches!(self.schedule, Schedule::Around(_))
-        {
-            self.settings.filter.as_deref()
-        } else {
-            None
-        };
         harness::Choice {
             mode: self.settings.run_ignored,
             prefixes: &self.settings.case_prefixes,
             names: &self.settings.names,
-            configured_filter,
             filter,
             left_out,
         }

@@ -17,9 +17,9 @@ use fastgate_run::verdict_cache::{self, Notes};
 use fastgate_workspace::config::{Config, JobId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The worker of a part takes a look of its own.
-pub(super) fn accepts_handoff(id: &JobId) -> bool {
-    matches!(id, JobId::Target(_))
+/// Parts and workers that prepare their inputs take a fresh look.
+pub(super) fn accepts_handoff(config: &Config, id: &JobId) -> bool {
+    matches!(id, JobId::Target(name) if !config.has_prerequisites(name))
 }
 
 impl Settled {
@@ -144,7 +144,7 @@ impl Driver<'_, '_> {
         let mut recipients = BTreeSet::new();
         for (name, _) in asked.iter().filter(|_| first) {
             let id = JobId::Target(name.clone());
-            if batch.graph.state(&id) == Some(State::Ready) && accepts_handoff(&id) {
+            if batch.graph.state(&id) == Some(State::Ready) && accepts_handoff(planned, &id) {
                 recipients.insert(name.clone());
             }
         }

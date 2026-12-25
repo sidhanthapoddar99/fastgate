@@ -1,8 +1,8 @@
 //! A file the compiler read counts for the target that compiled it, wherever the boundaries put it.
 
-use super::super::whole::Project;
-use super::{changed, kinds, planned, selects};
-use crate::common::{commit, document, git};
+use super::super::whole::{CHECK, Project};
+use super::{changed, kinds, library_of, planned, selects};
+use crate::common::{commit, document, fixture, git};
 use serde_json::Value;
 use std::fs;
 
@@ -10,17 +10,25 @@ use std::fs;
 /// boundary it does not use.
 const COMPILED: [&str; 3] = ["src/guide.md", "loose/data.txt", "away/data.txt"];
 
-const CONFIG: &str = "[boundary.lane]\npaths = ['Cargo.toml', 'Cargo.lock', 'src/**']\n\
-     [boundary.away]\npaths = ['away/**']\n\
-     [target.t]\nboundary = 'lane'\nrunner = 'rust'\nlib = true\nbudget = '60s'\n\
-     [target.other]\nboundary = 'away'\nrunner = 'command'\ncommand = ['true']\n";
+/// The files of the crate.
+const OWN: &str = "Cargo.toml, Cargo.lock, src/**";
+const AWAY: (&str, &str) = (
+    "boundaries/away.yaml",
+    "paths: [away/**]\ncustom: { unit: { type: test, run: ['true'], reads: [] } }\n",
+);
 
-fn lane() -> Project {
-    lane_with(CONFIG)
+/// The boundary `app` of the crate, whose files are `paths`. `more` is a line for its check.
+fn app(paths: &str, more: &str) -> String {
+    library_of(paths) + "    case-limit: 60s\n" + more
 }
 
-fn lane_with(config: &str) -> Project {
-    let project = Project::rust(config);
+/// The line that names each compiled-in file as a read.
+fn declared() -> String {
+    format!("    reads: {COMPILED:?}\n")
+}
+
+fn lane() -> Project {
+    let project = Project::cargo_with(&[("boundaries/app.yaml", &app(OWN, "")), AWAY]);
     let reads = ["guide.md", "../loose/data.txt", "../away/data.txt"];
     let reads = reads.map(|path| format!("assert!(!include_str!(\"{path}\").is_empty());\n"));
     let source = format!(
@@ -94,8 +102,7 @@ fn a_new_worktree_knows_what_the_target_compiled_and_check_names_it() {
 #[test]
 fn a_declared_compiled_in_file_is_neither_listed_nor_named() {
     let project = lane();
-    let reads = format!("lib = true\nreads = {COMPILED:?}\n");
-    project.configure(&CONFIG.replace("lib = true\n", &reads));
+    project.config(&[("boundaries/app.yaml", &app(OWN, &declared())), AWAY]);
     let first = project.fresh_once("the first run");
     assert!(said(&first).is_empty(), "{first}");
     selects(&project, |p| p.write("src/guide.md", "two\n"), &["reads"]);
@@ -106,7 +113,8 @@ fn a_declared_compiled_in_file_is_neither_listed_nor_named() {
 #[test]
 fn a_file_cargo_watches_only_by_default_selects_nothing() {
     let project = lane();
-    project.configure(&CONFIG.replace("'src/**'", "'src/**', 'build.rs'"));
+    let scripted = app(&format!("{OWN}, build.rs"), "");
+    project.config(&[("boundaries/app.yaml", &scripted), AWAY]);
     project.write("build.rs", "fn main() {}\n");
     commit(project.root(), "a build script that names no file");
     project.fresh_once("the first run");
@@ -135,29 +143,32 @@ fn a_checkout_opened_through_a_link_lists_the_same_files() {
     );
 }
 
-/// A part that runs by name alone is run by the target it is a part of, so an edit selects that one,
+/// A part that runs by name alone is run by the group it is a part of, so an edit selects that one,
 /// and a declared file leaves nothing to say.
 #[test]
 fn a_file_an_opt_in_part_compiled_selects_the_whole() {
-    let parts = CONFIG.replace("lib = true\n", "lib = true\nselection = 'opt-in'\n");
-    let whole = "[target.whole]\nrunner = 'parts'\nparts = ['t']\n";
-    let project = lane_with(&format!("{parts}{whole}"));
+    let project = lane();
+    let beside = "[package]\nname = 'beside'\nversion = '0.1.0'\nedition = '2024'\n";
+    project.write("beside/Cargo.toml", beside);
+    project.write("beside/src/lib.rs", "#[test]\nfn runs() {}\n");
+    fixture::lock(&project.root().join("beside"), "beside");
+    let both = format!("{OWN}, beside/**");
+    project.config(&[("boundaries/app.yaml", &app(&both, "")), AWAY]);
+    commit(project.root(), "a second crate for the same group");
     let ask = |args: &[&str]| {
         let mut command = project.sample.kept_command();
         document(&command.args(args).output().expect("the binary runs")).0
     };
-    let first = ask(&["run", "--json", "whole"]);
+    let first = ask(&["run", "--json", CHECK]);
     assert_eq!(first["exit_code"], 0, "{first}");
     assert!(!said(&ask(&["check", "--json"])).is_empty(), "{first}");
     project.write("src/guide.md", "two\n");
     let plan = ask(&["plan", "--json", "--changed", "HEAD"]);
     let targets = plan["targets"].as_array().expect("targets");
     let names: Vec<_> = targets.iter().map(|target| &target["name"]).collect();
-    assert_eq!(names, ["whole"], "{plan}");
+    assert_eq!(names, [CHECK], "{plan}");
     project.write("src/guide.md", "one\n");
-    let reads = format!("lib = true\nreads = {COMPILED:?}\n");
-    let declared = parts.replace("lib = true\n", &reads);
-    project.configure(&format!("{declared}{whole}"));
+    project.config(&[("boundaries/app.yaml", &app(&both, &declared())), AWAY]);
     let check = ask(&["check", "--json"]);
     assert!(said(&check).is_empty(), "{check}");
 }

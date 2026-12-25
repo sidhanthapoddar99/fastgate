@@ -17,8 +17,8 @@ pub(crate) mod resources;
 mod reuse;
 pub use resources::{
     GenerationGuard, ResourceFault, ResourceGrant, RunServices, SharedRequest, SharedTicket,
-    end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource, resource_order,
-    service_content,
+    check_programs, end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource,
+    resource_order, service_content,
 };
 mod target;
 mod watchers;
@@ -31,7 +31,7 @@ pub(crate) use resources::resource_order::filter_of;
 pub use reuse::{keyed_environment, may_reuse, reused_report};
 
 use crate::case::{CaseId, Reported};
-use crate::contract::{BuilderCompiler, CasePriority, Filter, ToolReplay};
+use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::skips::SkipList;
@@ -40,7 +40,7 @@ use crate::verdict_cache::{self, Mark};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::room::Room;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::process::guard::{self, Guard};
+use fastgate_exec::process::guard::Guard;
 use fastgate_exec::process::left::Left;
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
@@ -122,6 +122,8 @@ pub struct TargetReport {
     /// The texts of a filter of several that took none of the target's cases, which another target
     /// of the run may still take.
     pub unmatched: Vec<String>,
+    /// The packages that the change reaches, when they built and none of them has a test to run.
+    pub untested: Vec<String>,
     pub tool: Option<String>,
     /// The runner can run one chosen case, so a failure's rerun names it; else a rerun runs the
     /// whole target.
@@ -230,6 +232,7 @@ impl TargetReport {
             diagnostics: Vec::new(),
             filter_missed: false,
             unmatched: Vec::new(),
+            untested: Vec::new(),
             tool: None,
             filterable: false,
             build_mode: None,
@@ -343,6 +346,8 @@ pub struct StepReport {
     /// Why the step could not start, when its log cannot say: it has no config, or its log or
     /// its child could not be made.
     pub why: Option<String>,
+    /// Why nothing could be kept of a recipe that ended well.
+    pub unkept: Option<String>,
     /// How long it waited until the machine had room to start it, which its time leaves out.
     pub start_wait: Option<Room>,
 }
@@ -412,16 +417,6 @@ pub fn run(
     // The passes of a run of other cases say nothing of this one.
     let cache = cache.filter(|cache| cache.keeps_to(req.filter));
     verify_assignment(req)?;
-    let _shared_outputs = if uses_shared_paths(req) {
-        if matches!(req.guard, Guard::Off) {
-            return Err(guard::unavailable(
-                "shared step paths need a recoverable run slice",
-            ));
-        }
-        Some(req.scratch.lock_shared_outputs()?)
-    } else {
-        None
-    };
     let mut serial = resources::Serial::new(req)?;
     let mut faults = Vec::new();
     let mut report = supervised(req, |share, homes, watch| {
@@ -521,16 +516,6 @@ fn assignment_fault(part: &str) -> Box<Diagnostic> {
     .into()
 }
 
-fn uses_shared_paths(req: &Request<'_>) -> bool {
-    req.targets
-        .iter()
-        .flat_map(|target| req.config.execution_names(target))
-        .any(|name| {
-            let mut external = req.config.external.iter();
-            external.any(|external| external.targets.contains(name))
-        })
-}
-
 /// The secrets known to the run, including credentials in its targets, recipes and filter.
 pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process::redact::Redactor {
     let vars = config
@@ -541,15 +526,21 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
     let target_args = config
         .runs
         .values()
-        .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()));
+        .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()))
+        .map(String::as_str);
     let blocks = config.recipes.blocks.values();
     let vars = vars.chain(blocks.flat_map(|block| {
         let set = block.env.iter().chain(&block.args);
         set.map(|(name, value)| (name.as_str(), value.as_str()))
     }));
+    let prereq_args: Vec<&str> = config
+        .all_prerequisites()
+        .into_iter()
+        .flat_map(|(_, prereq)| prereq.arg_words())
+        .collect();
     let redactor = crate::process::redact::Redactor::open_to(&config.open_secrets)
         .with_process_and(vars)
-        .with_arguments(target_args);
+        .with_arguments(target_args.chain(prereq_args));
     match filter {
         Some(filter) => redactor.with_filter(filter),
         None => redactor,
@@ -709,6 +700,12 @@ fn run_target(
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }
+    if let Some(d) = (cache.as_deref()).and_then(|cache| cache.forgotten(t.name)) {
+        return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), d);
+    }
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.audit_steps_of(t.name);
+    }
     launch(req, t, stage, cache).report
 }
 
@@ -831,12 +828,12 @@ fn start(
     if let (Some(cache), Some(_)) = (cache.as_deref_mut(), &workers) {
         cache.resources_ready(t.name);
     }
-    let replay = verdict_cache::tool_replay(req.config, t.name, cache.as_deref());
-    // Before the watch begins, which then no longer says what it watches.
-    let programs = cache
-        .as_deref()
-        .filter(|_| replay != ToolReplay::Off)
-        .and_then(|cache| cache.programs(t.name));
+    let replay = verdict_cache::tool_replay(
+        req.config,
+        t.name,
+        t.part.map(|part| part.parent),
+        cache.as_deref(),
+    );
     if let Some(cache) = cache.as_deref_mut() {
         cache.target_starts(t.name);
     }
@@ -844,13 +841,12 @@ fn start(
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
-    let watch = (stage.watch, programs.as_ref(), replay);
+    let watch = (stage.watch, replay);
     // Another part or target may have run between lookup and launch, and can change a tool's answer.
     let probes = cache
         .as_deref()
         .filter(|_| req.targets.len() == 1 && t.part.is_none() && t.run.wrap.is_empty())
         .and_then(|cache| cache.probes(t.name));
-    let test_files = cache.as_deref().and_then(|cache| cache.test_files(t.name));
     let looked = cache.as_deref();
     let leads_back = match t.run.wrap.is_empty() {
         true => Some(true),
@@ -865,7 +861,7 @@ fn start(
             watch,
             stage.progress,
             stage.phase,
-            (probes, test_files, leads_back),
+            (probes, leads_back),
         )
     });
     let leaf = match workers {
@@ -877,9 +873,6 @@ fn start(
     }
     if let Some(cache) = cache {
         cache.target_ends(t.name);
-        if let Some(programs) = programs {
-            cache.keep_programs(&leaf.report, programs);
-        }
     }
     leaf
 }

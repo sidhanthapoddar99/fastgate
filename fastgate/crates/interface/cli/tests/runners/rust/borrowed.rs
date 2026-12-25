@@ -16,7 +16,7 @@ group=$(cut -d: -f3 /proc/self/cgroup)
 stat="/sys/fs/cgroup${group%/*}/memory.stat"
 shmem() { awk '$1 == "shmem" { print $2; n++ } END { if (n != 1) exit 1 }' "$stat"; }
 before=$(shmem)
-"$1" run rust --json > nested.json
+"$1" run rust.unit --json > nested.json
 after=$(shmem)
 printf '%s %s\n' "$before" "$after" > shmem
 "#;
@@ -45,7 +45,7 @@ fn an_explicit_shared_queue_command_builds_on_disk() {
     let home = sample.home.path().join("fastgate");
     let (mut cmd, _runtime) = fixture::command(root, &home);
     let output = queue_exec(&mut cmd)
-        .args([env!("CARGO_BIN_EXE_fastgate"), "run", "rust", "--json"])
+        .args([env!("CARGO_BIN_EXE_fastgate"), "run", "rust.unit", "--json"])
         .output()
         .expect("explicit shared queue command");
     let log = queue_output(&output);
@@ -78,8 +78,8 @@ fn disk_project() -> Sample {
     .expect("the sample is its own workspace");
     let home = sample.home.path().join("fastgate");
     fs::write(
-        home.join("fastgate.toml"),
-        "[reserve]\ndisk-floor = '0KiB'\n[builds]\nram-budget = '1GiB'\n",
+        home.join("fastgate.yaml"),
+        "reserve: { disk-floor: 0KiB }\nram: { budget: 1GiB }\n",
     )
     .expect("enable the RAM build cache");
     sample

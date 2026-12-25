@@ -23,11 +23,9 @@ pub enum ResourceCache {
     Never,
 }
 
-/// An argument list and variables for this command. A worker receives FASTGATE_ID,
-/// FASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,
-/// FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified
-/// probe result. FASTGATE_MEMORY holds the resource's `memory` in bytes, when it is set. Write NAME=value lines to FASTGATE_ENV from a foreground start
-/// or ready step to supply later steps of this instance and the test.
+/// An argument list and variables for this command. It gets the folder of its instance in
+/// FASTGATE_DIR and the memory that the service may use, in bytes, in FASTGATE_MEMORY. A command can
+/// write NAME=value lines to FASTGATE_ENV for the later commands of this instance and the test.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -41,20 +39,6 @@ pub struct ResourceCommand {
     pub background: Option<Sourced<bool>>,
 }
 
-/// A whole-suite pytest pool may leave its width to admission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Copies {
-    Exact(std::num::NonZeroU32),
-    Range {
-        #[cfg_attr(feature = "schema", schemars(range(min = 2)))]
-        min: u32,
-        #[cfg_attr(feature = "schema", schemars(range(min = 2)))]
-        max: u32,
-    },
-}
-
 /// One named test resource. Every binding takes its name from the file stem.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -64,30 +48,12 @@ pub struct ResourceDef {
     pub inputs: Vec<Sourced<String>>,
     #[serde(default)]
     pub share: Share,
-    /// An exact count, or bounds including the pytest controller. Above one, the last ready command reads
-    /// FASTGATE_MANIFEST and writes the only values sent to the test.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub copies: Option<Sourced<Copies>>,
-    /// Maximum live copies of one kept generation across all runs.
-    #[serde(rename = "max-copies", skip_serializing_if = "Option::is_none")]
-    pub max_copies: Option<Sourced<std::num::NonZeroU32>>,
-    /// The most memory each copy, or the kept service, may use, such as `768MiB`. fastgate reserves
-    /// this much for it, in place of `container-memory` in the global config, and gives it to every
-    /// command as `{memory}` and `FASTGATE_MEMORY`, in bytes. The commands must hold the service
-    /// to it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = MEMORY_PATTERN)))]
-    pub memory: Option<Sourced<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<ResourceCache>,
-    /// Read-only command identifying an immutable external dependency.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub identity: Option<ResourceCommand>,
-    /// Build seed files under FASTGATE_PREPARED or start a live generation
-    /// with a matching release. FASTGATE_GENERATION identifies that service.
+    /// What starts the service, once for all who share it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prepare: Vec<ResourceCommand>,
-    /// Retire a prepared service after all copies stop. Requires prepare and ready.
+    /// Retire a prepared service after all copies stop.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub release: Option<Sourced<Vec<ResourceCommand>>>,
@@ -110,28 +76,15 @@ pub const SCRIPTS: &str = ".fastgate/resources/scripts";
 
 impl ResourceDef {
     /// Whether the project has said which files its commands open beside those that they name. An
-    /// empty `reads` says it too, and an older resource names them nowhere.
+    /// empty `reads` says it too.
     pub fn says_reads(&self) -> bool {
         let service = self.service.as_ref();
         service.is_none_or(|service| service.has_reads)
     }
 
-    pub fn copies(&self) -> Copies {
-        self.copies
-            .as_ref()
-            .map_or(Copies::Exact(std::num::NonZeroU32::MIN), |n| n.value)
-    }
-
-    pub fn fixed_copies(&self) -> Option<u32> {
-        match self.copies() {
-            Copies::Exact(value) => Some(value.get()),
-            Copies::Range { .. } => None,
-        }
-    }
-
     pub fn input_patterns(&self, root: &std::path::Path) -> Vec<crate::select::Pattern> {
         use crate::select::Pattern;
-        let mut patterns = Vec::with_capacity(self.inputs.len() + 1);
+        let mut patterns = Vec::with_capacity(self.inputs.len());
         for file in &self.inputs {
             let mut pattern = Pattern::in_file(file.value.clone(), root);
             if let Some(source) = file.source.location(&file.key) {
@@ -139,22 +92,12 @@ impl ResourceDef {
             }
             patterns.push(pattern);
         }
-        // A script that a service's command names counts by itself.
-        if self.service.is_none() {
-            patterns.push(Pattern::in_file(format!("{SCRIPTS}/**"), root));
-        }
         patterns
-    }
-
-    /// The bytes its `memory` key sets, when it has one.
-    pub fn memory(&self) -> Option<u64> {
-        self.memory.as_ref().and_then(|text| memory(&text.value))
     }
 
     /// The placeholders every command of this resource has, whatever its phase.
     pub fn bindings(&self) -> Bindings<'_> {
         Bindings {
-            memory: self.memory(),
             values: self.service.as_ref().map(|service| &service.args),
             ..Default::default()
         }
@@ -165,9 +108,8 @@ impl ResourceDef {
     }
 
     pub fn generation_commands(&self) -> impl Iterator<Item = &ResourceCommand> {
-        self.identity
+        self.prepare
             .iter()
-            .chain(&self.prepare)
             .chain(self.release.iter().flat_map(|commands| &commands.value))
     }
 
@@ -179,48 +121,22 @@ impl ResourceDef {
     }
 }
 
-/// The only placeholders available to a lifecycle phase. No values are
-/// available to an identity probe but the memory size, and stop has no output channel.
+/// What a command of a lifecycle phase is given. A stop command has no output channel.
 #[derive(Clone, Copy, Default)]
 pub struct Bindings<'a> {
-    pub id: Option<&'a str>,
-    pub generation: Option<&'a str>,
     pub dir: Option<&'a str>,
-    pub prepared: Option<&'a str>,
-    pub port: Option<&'a str>,
     pub output: Option<&'a str>,
-    pub identity: Option<&'a str>,
-    /// In bytes. Only a resource with a `memory` key has it.
+    /// In bytes.
     pub memory: Option<u64>,
-    /// The values that a service's `{NAME}` can have. It has no other placeholders.
+    /// The values that `{NAME}` can have.
     pub values: Option<&'a BTreeMap<String, String>>,
 }
 
 impl Bindings<'_> {
     pub fn expand(&self, text: &str) -> Result<String, String> {
         super::words::expand(text, |key| {
-            if let Some(values) = self.values {
-                let value = values.get(key).cloned();
-                return value.ok_or_else(|| super::service::no_value(key));
-            }
-            let value = match key {
-                "memory" => {
-                    let bytes = self
-                        .memory
-                        .ok_or("`{memory}` needs the resource's `memory` key")?;
-                    return Ok(bytes.to_string());
-                }
-                "id" => self.id,
-                "generation" => self.generation,
-                "dir" => self.dir,
-                "prepared" => self.prepared,
-                "port" => self.port,
-                "output" => self.output,
-                "identity" => self.identity,
-                _ => None,
-            };
-            let value = value.ok_or("unknown or unavailable resource placeholder")?;
-            Ok(value.to_owned())
+            let value = self.values.and_then(|values| values.get(key));
+            value.cloned().ok_or_else(|| super::service::no_value(key))
         })
     }
 }
@@ -234,7 +150,7 @@ const MEMORY_PATTERN: &str = r"^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(Ki
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Limits {
-    /// A positive binary size such as 512MiB. Defaults to 1GiB.
+    /// A positive binary size such as 512MiB. Defaults to 3GiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
@@ -248,6 +164,28 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
     match parse(text, Unit::Memory).ok()? {
         Amount::Count(bytes) if bytes > 0 => Some(bytes),
         _ => None,
+    }
+}
+
+impl crate::config::keys::project::ProjectFile {
+    /// `names` and every service reached through `service.depends_on`, each once.
+    pub fn service_closure<'a>(
+        &'a self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> std::collections::BTreeSet<&'a str> {
+        let mut found = std::collections::BTreeSet::new();
+        let mut open: Vec<&str> = names.into_iter().collect();
+        while let Some(name) = open.pop() {
+            let Some((key, at)) = self.resource.get_key_value(name) else {
+                continue;
+            };
+            if found.insert(key.as_str())
+                && let Some(service) = &at.value.service
+            {
+                open.extend(service.depends_on.iter().map(|dep| dep.value.as_str()));
+            }
+        }
+        found
     }
 }
 
@@ -279,21 +217,30 @@ impl crate::config::Loaded {
         Err("this launch is not yet supported")
     }
 
-    /// Whether `run` uses a service that other targets of a run use too.
-    pub fn borrows_shared(&self, run: &crate::config::Run) -> bool {
-        let shared = |name: &String| self.project.resource[name].value.share == Share::Run;
-        run.resources.iter().any(shared)
+    /// Every service in `names`, together with every service reached through `depends-on`.
+    pub fn resource_closure(&self, names: &[String]) -> Vec<String> {
+        self.project
+            .service_closure(names.iter().map(String::as_str))
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
     }
 
-    /// What each copy of the resource `name`, or its kept service, is charged: its own `memory`,
-    /// or the machine's `container-memory` when it sets none.
+    /// Whether `run` uses a service (directly or via `depends-on`) that other targets of a run use
+    /// too.
+    pub fn borrows_shared(&self, run: &crate::config::Run) -> bool {
+        self.project
+            .service_closure(run.resources.iter().map(String::as_str))
+            .into_iter()
+            .any(|name| self.project.resource[name].value.share == Share::Run)
+    }
+
+    /// What the service `name` is charged: the machine's `container-memory`, or fastgate's own
+    /// number without one.
     pub fn resource_memory(&self, name: &str) -> u64 {
         let spec = &self.project.resource[name].value;
         let set = self.set_container_memory();
-        spec.service_memory(set)
-            .or_else(|| spec.memory())
-            .or(set)
-            .unwrap_or(1 << 30)
+        spec.service_memory(set).or(set).unwrap_or(1 << 30)
     }
 
     pub fn container_memory(&self) -> u64 {
@@ -314,5 +261,49 @@ impl crate::config::Loaded {
                 )
             })
             .and_then(|text| memory(&text))
+    }
+}
+
+#[cfg(test)]
+mod closure_tests {
+    use crate::config::{Find, LoadOptions, load};
+
+    /// Row 12: a per-worker (`refresh: each-test`) service that `depends-on` a shared service
+    /// still causes `borrows_shared` to return `true` and `resource_closure` to include both.
+    #[test]
+    fn a_service_depending_on_a_shared_service_borrows_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+        put(
+            ".fastgate/resources/svc.yaml",
+            "services:\n  \
+             shared_db:\n    run: ['true']\n    cleanup: ['true']\n    reads: []\n  \
+             worker_api:\n    depends-on: [shared_db]\n    run: ['true']\n    cleanup: ['true']\n    \
+             reads: []\n    refresh:\n      run: ['true']\n      cleanup: ['true']\n",
+        );
+        put(
+            ".fastgate/boundaries/app.yaml",
+            "paths: ['**']\ncustom:\n  \
+             t:\n    type: test\n    run: ['true']\n    reads: []\n    \
+             resources:\n      - svc.worker_api: { refresh: true }\n",
+        );
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).unwrap();
+        let run = &loaded.config.runs["app.t"];
+        assert!(
+            loaded.borrows_shared(run),
+            "transitive shared_db must count"
+        );
+        let closure = loaded.resource_closure(&run.resources);
+        assert!(closure.iter().any(|s| s == "svc.shared_db"), "{closure:?}");
+        assert!(
+            closure.iter().any(|s| s.starts_with("svc.worker_api")),
+            "{closure:?}"
+        );
     }
 }

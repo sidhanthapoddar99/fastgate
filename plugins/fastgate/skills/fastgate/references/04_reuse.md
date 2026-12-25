@@ -102,7 +102,7 @@ A file that changes while a test runs keeps the pass from being stored, also whe
 - A pass with a test that was tried again is never stored. Neither is one in which Linux ended a process for memory.
 - A pass answers for 30 days at most.
 
-In a run over a change (`--changed`, `gate`), a Rust group runs only those of its packages that the change reaches through Cargo's graph. That holds for a group without `features`, `programs`, `only` and `except`, so keep `unit` of a workspace plain, and put special tests in a second group. The whole group runs when the change holds a file that counts for it and says nothing of packages: a `Cargo.toml`, a data file, an input of its recipe or service, a line of its config, or a source that none of its packages is built from. Go answers an unchanged package from its own saved result.
+In a run over a change (`--changed`, `gate`), a Rust group runs only those of its packages that the change reaches through Cargo's graph. That holds for a group without `features`, `programs`, `only` and `except`, so keep `unit` of a workspace plain, and put special tests in a second group. The whole group runs when the change holds a file that counts for it and says nothing of packages: a `Cargo.toml`, a data file, an input of its recipe or service, a line of its config, or a source that none of its packages is built from. When no package that the change reaches has a test, fastgate only builds them, and the group ends green with the line `no test reaches this change`. No pass is stored then, so run the group by itself when you want its tests. Go answers an unchanged package from its own saved result.
 
 ## A run with `--filter` or `--case`
 
@@ -175,6 +175,8 @@ Cargo decides by file times whether a crate is fresh. fastgate compares the cont
 - a file that a build script reads without a `cargo::rerun-if-changed` line, and a variable without `cargo::rerun-if-env-changed`. Add the line;
 - a file that a proc macro reads without telling the compiler;
 - a vendored package that a person edited by hand. Use a `[patch]` path instead.
+
+`reads` alone does not repair the first two: an edit to a named file starts the tests again, but on what Cargo built before.
 
 After an edit to a C header outside a Go package's folder, run with `--no-cache`.
 

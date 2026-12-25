@@ -63,11 +63,39 @@ pub(super) fn tool(
             ));
         }
     }
+    followed(def, faults);
     Some(SuiteTool::Cmake {
         source,
         preset: (def.preset.as_ref()).map(|key| word(key, "a preset", faults)),
         build_type: (def.profile.as_ref()).map(|key| word(key, "a build type", faults)),
         configure: strings(&def.configure),
+        configure_reads: strings(&def.configure_reads),
+        configure_looks: strings(&def.configure_looks),
         share_compiles: def.share_compiles.as_ref().is_none_or(|share| share.value),
     })
+}
+
+/// Faults what a configure call's programs read where fastgate cannot follow it. It walks into no
+/// `.git`, so an edit there would configure nothing again, and a look asks for one plain path.
+fn followed(def: &TargetDef, faults: &mut Vec<Diagnostic>) {
+    let below_git = |glob: &str| glob.split('/').any(|part| part == ".git");
+    for glob in def
+        .configure_reads
+        .iter()
+        .filter(|glob| below_git(&glob.value))
+    {
+        faults.push(glob.diagnostic(
+            &BAD_VALUE,
+            "fastgate counts no file below `.git`; name a file that a configure program reads \
+             elsewhere, or look at `.git` with `looks`",
+        ));
+    }
+    let is_glob = |path: &str| path.contains(['*', '?', '[', ']', '{', '}']);
+    for path in def
+        .configure_looks
+        .iter()
+        .filter(|path| is_glob(&path.value))
+    {
+        faults.push(path.diagnostic(&BAD_VALUE, "this is a glob; `looks` names plain paths"));
+    }
 }

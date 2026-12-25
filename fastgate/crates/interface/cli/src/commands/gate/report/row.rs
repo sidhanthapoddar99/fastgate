@@ -185,6 +185,8 @@ impl Row {
                 }
             }
             text.push_str(&ran_text(&details));
+            let untested = crate::runview::untested::lines(&details);
+            text.extend(untested.iter().map(|line| format!("  {line}\n")));
             let credited = details.get("lint_credit").cloned();
             if let Some(credited) = credited.and_then(|said| serde_json::from_value(said).ok()) {
                 let said = crate::commands::native_check::coverage::credit_text(name, &credited);

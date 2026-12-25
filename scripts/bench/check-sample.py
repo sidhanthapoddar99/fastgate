@@ -20,9 +20,8 @@ Flags, each a reason not to roll a config out to the fleet:
            measured capacity (capped at the reported width): the one-core trap's mark. Not width, which is only the
            most test processes that one target ran at once, and 1 is common in a healthy run
   WIDTH    effective_width under a quarter of width (idle cores, a lock, or the width accounting)
-  PROFILE  a tool whose profile turns debug info off (*-profile, or an arm whose home config, kept in
-           results/configs/<tool>/, sets debug = 0) and whose Cargo built with it, or another tool whose
-           Cargo built without it
+  PROFILE  a fastgate tool whose Cargo built with debug info where the report's profile, or fastgate's own when
+           it names none, turns it off, or without it where the profile turns it on
   CACHE    a target whose cache.state is missing, or, in a fresh sample (a cold cell or a *-nocache
            tool), a target that was reused; a --no-cache run reports no state at all
   REPORT   missing or failed target evidence, or an incomplete worktree lane
@@ -37,7 +36,6 @@ import csv
 import json
 import re
 import sys
-import tomllib
 from collections import Counter
 from pathlib import Path
 
@@ -89,17 +87,14 @@ def cargo_text(sample, fastgate):
     return read(sample / "stderr.log") + read(sample / "stdout.log"), None
 
 
-def debug_off(sample, tool, targets):
+def debug_off(tool, targets):
     """Use the measured setting. A project-defined profile makes no promise about debug info."""
     if not tool.startswith("fastgate"):
         return None
     debug = {t["settings"]["build"]["profile"]["debug"] for t in targets
              if "debug" in (((t.get("settings") or {}).get("build") or {}).get("profile") or {})}
-    if not debug:
-        home = sample.resolve().parents[3] / "configs" / tool / "home.fastgate.toml"
-        rust = tomllib.loads(home.read_text()).get("rust", {}) if home.is_file() else {}
-        profile = rust.get("test", {}).get("profile") or rust.get("test-profile", {})
-        debug.add(profile.get("debug", 0))
+    if not debug:       # fastgate's own test profile
+        return True
     if len(debug) != 1 or "project" in debug or None in debug:
         return None
     return debug.pop() in (0, False, "none", "0")
@@ -168,7 +163,7 @@ def check(sample, cores=None):
         flags.append("NO-LOGS")
     if profiles:
         debug = any("debuginfo" in p for p in profiles)
-        if debug_off(sample, tool, targets) == debug:
+        if debug_off(tool, targets) == debug:
             flags.append("PROFILE")
     row["flags"] = flags
     return row

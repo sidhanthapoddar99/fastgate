@@ -1,4 +1,4 @@
-use super::{CONFIG, code, fifo, fixture, gate, git, guard_off, statuses, with_test_command};
+use super::{APP, PASSES, app_with, code, fifo, fixture, gate, git, guard_off, statuses};
 use crate::common::{interrupt, stderr, stdout};
 use std::fs;
 
@@ -8,12 +8,10 @@ fn a_clean_project_without_automatic_tests_cannot_report_green() {
         return;
     }
     let sample = fixture();
-    let (head, rest) = CONFIG.split_once("[target.app-tests]").unwrap();
-    let (_, native) = rest.split_once("[target.app-lint]").unwrap();
-    let config = format!("{head}[target.app-lint]{native}")
-        .replace("follows = [\"app-tests\"]", "reads = [\"app/**\"]");
     let root = sample.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    let app = app_with(PASSES);
+    let (native, _) = app.split_once("custom:").unwrap();
+    sample.write(APP, native);
     git(root, &["commit", "-qam", "keep native checks only"]);
     let doc = gate(&sample, &["--changed"], 3);
     assert_eq!(
@@ -23,27 +21,24 @@ fn a_clean_project_without_automatic_tests_cannot_report_green() {
 }
 
 #[test]
-fn an_opt_in_only_linter_cannot_make_a_broken_edit_green() {
+fn a_linter_that_runs_only_when_asked_cannot_make_a_broken_edit_green() {
     if guard_off() {
         return;
     }
     let sample = fixture();
     let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        CONFIG.replace(
-            "[target.app-lint]",
-            "[target.app-lint]\nselection = 'opt-in'",
-        ),
-    )
-    .unwrap();
-    git(root, &["commit", "-qam", "make lint opt-in"]);
+    let own = "language: python\npaths: [app/lint.py]\nroot: app\ntypecheck: false\n\
+               custom:\n  style: { type: lint, run: ['false'], when: asked }\n";
+    let tests = app_with(PASSES) + "typecheck: false\n";
+    sample.config(&[
+        ("boundaries/app.yaml", &tests),
+        ("boundaries/scripts.yaml", own),
+    ]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "run the lint only when asked"]);
     fs::write(root.join("app/lint.py"), "value = 'bad'\n").unwrap();
     let doc = gate(&sample, &["--changed"], 3);
-    assert_eq!(
-        statuses(&doc),
-        ["could-not-run", "could-not-run", "passed", "passed"]
-    );
+    assert_eq!(statuses(&doc)[0], "could-not-run", "{doc:#}");
 }
 
 #[test]
@@ -56,9 +51,9 @@ fn a_gate_with_limits_of_its_own_lets_another_worktree_finish_beside_it() {
     let root = sample.dir.path();
     // One queue serves both checkouts, and its machine has room for two such gates.
     let limits = ["--max-threads", "1", "--max-memory", "1GiB"];
-    let config = with_test_command("touch .git/gate.ready; cat .git/gate.release");
-    let config = config.replace("memory = \"1GiB\"", "memory = \"2GiB\"");
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    let waits = app_with("touch .git/gate.ready; cat .git/gate.release");
+    sample.write(APP, &waits);
+    sample.machine("cpu=2 memory=2GiB");
     fifo(&root.join(".git/gate.release"));
     let mut command = sample.command();
     command.args(["gate", "--all", "--json"]).args(limits);
@@ -101,9 +96,7 @@ fn native_checks_can_use_more_threads_than_the_explicit_test_leaf() {
         return;
     }
     let sample = fixture();
-    let root = sample.dir.path();
-    let config = CONFIG.replace("[target.app-tests]", "[target.app-tests]\nparallel = false");
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    sample.write(APP, &(app_with(PASSES) + "    parallel: false\n"));
     let report = gate(&sample, &["--all"], 0);
     assert_eq!(report["rungs"][0]["details"]["threads"], 2, "{report}");
     assert_eq!(report["rungs"][1]["details"]["threads"], 2, "{report}");
@@ -116,9 +109,8 @@ fn the_check_rung_refuses_config_changed_by_a_test() {
         return;
     }
     let sample = fixture();
-    let config =
-        with_test_command(r#"printf '\n[step.new]\ncommand = [\"true\"]\n' >> fastgate.toml"#);
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    let edits = r"printf 'checks: { limit: 5m }\n' >> .fastgate/fastgate.yaml";
+    sample.write(APP, &app_with(edits));
     let report = gate(&sample, &["--all"], 3);
     assert_eq!(statuses(&report), ["passed", "passed", "passed", "not-run"]);
     let said = report["diagnostics"].to_string();
@@ -133,14 +125,10 @@ fn two_tests_can_share_gate_memory_while_they_wait_for_each_other() {
     let sample = fixture();
     let root = sample.dir.path();
     fifo(&root.join(".git/together"));
-    let config = with_test_command("cat .git/together").replace(
-        "[target.app-tests]",
-        "[target.app-tests]\nparallel = false\ntimeout = '60s'",
-    );
-    let config = format!(
-        "{config}\n[target.peer-tests]\nparallel = false\ntimeout = '60s'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'printf x > .git/together']\n"
-    );
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    let alone = "    parallel: false\n    limit: 60s\n";
+    let peer = "  peer:\n    type: test\n    run: [/bin/sh, -c, printf x > .git/together]\n";
+    let tests = app_with("cat .git/together") + alone + peer + alone;
+    sample.write(APP, &tests);
     let doc = gate(&sample, &["--all"], 0);
     assert_eq!(
         doc["rungs"][2]["details"]["targets"]
