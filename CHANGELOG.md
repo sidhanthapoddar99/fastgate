@@ -10,6 +10,8 @@ Fixed
 - **`fastgate why <check>` works in projects without tests:** asking about a `custom` check no longer fails with `FG4020` when the project has no default test target.
 - **Concurrent .NET runs share NuGet's lock folder:** the .NET runner sets `NUGET_SCRATCH` to a user-shared folder beside the NuGet package cache unless the project or shell already set one, preventing concurrent restores from racing across per-run `TMPDIR` folders.
 - **Unstructured `dotnet restore` failures show the tool's last lines:** when `dotnet restore` fails without an MSBuild error code, the diagnostic includes the trailing lines of its output.
+- **Services killed for memory get more on the next start:** after a service is killed for memory, fastgate remembers the kill in the queue and gives its next start twice as much memory (capped at a quarter of the machine's memory), naming what the next start gets in the kill message.
+- **`pg.sh` names `PG_DATA_SIZE` and `at-once` when `/data` is full:** when PostgreSQL's tmpfs data folder runs out of space, the template script reports the active `PG_DATA_SIZE` and points to raising `PG_DATA_SIZE` or lowering `at-once`.
 
 ## 0.9.1
 

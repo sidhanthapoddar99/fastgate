@@ -153,7 +153,7 @@ fastgate can't see how much memory a container needs before it ran once. So the 
 
 **Hold the service to it:** hand `$FASTGATE_MEMORY` on, as `docker run --memory "$FASTGATE_MEMORY"` or `mem_limit: ${FASTGATE_MEMORY}` in a Compose file. Else a server that grows takes the memory of the tests. Data in `tmpfs` counts too.
 
-When Linux kills a server for memory, a test is red for no fault of its own. A script says so with a line that holds the words `killed for memory`. fastgate knows these words, names the cause and keeps no pass. `pg.sh` does it.
+When Linux kills a server for memory, a test is red for no fault of its own. A script says so with a line that holds the words `killed for memory`. fastgate knows these words, names the cause, keeps no pass, and remembers the kill so the next start of that service gets twice as much memory (up to a quarter of the machine's memory). `pg.sh` does it, and also reports `PG_DATA_SIZE` and `at-once` when its `/data` folder fills up.
 
 ## Docker and Compose
 
@@ -212,6 +212,7 @@ When Linux kills a server for memory, a test is red for no fault of its own. A s
 | it works for you and not in fastgate | the same: name the variable in `checks.variables.keep`, or set it in `env` |
 | a name in `export` has no value | no command wrote it to `$FASTGATE_ENV`, or with `several` it wrote to the file without a number |
 | a test sees another test's data | the group has no `refresh` |
-| "killed for memory" | raise `resources.container-memory`, or let the service need less. Ask the user, because it is a setting of the computer |
+| "killed for memory" | the next start automatically gets twice as much memory (up to a quarter of the machine's memory). To raise it further, raise `resources.container-memory` (ask the user, because it is a setting of the computer) or let the service need less |
+| "data folder /data (...) is full" | raise `PG_DATA_SIZE` in the service's `env`, or lower `at-once` so fewer copies live at once |
 | a service starts anew in every run | `ready` fails. Run it by hand, with the values that `fastgate resources status` shows |
 | something stays on after a crash | `fastgate resources status`, then `fastgate resources gc` |
