@@ -84,7 +84,7 @@ fn values(draft: &mut Draft<'_>, member: &Member<'_>, leaf: &mut Leaf) {
     }
     let parallel = def.parallel.as_ref().map(|on| on.value);
     if member.custom {
-        if parallel.is_some_and(|on| on || names_threads(def)) {
+        if parallel.is_some_and(|on| on || names_threads(def) || def.per_file.is_some()) {
             draft.copy(
                 &mut leaf.map,
                 "parallel",

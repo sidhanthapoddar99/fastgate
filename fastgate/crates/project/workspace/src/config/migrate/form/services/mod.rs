@@ -9,9 +9,9 @@ use super::draft::Draft;
 use super::groups::Waits;
 use crate::config::form::yaml::{Map, Yaml};
 
-const SERVICE: [&str; 13] = [
+const SERVICE: [&str; 12] = [
     "request", "env", "export", "reads", "writes", "run", "ready", "refresh", "at-once", "limit",
-    "reuse", "root", "cleanup",
+    "reuse", "cleanup",
 ];
 
 /// The script that a service of an old database table calls, as the skill has it.

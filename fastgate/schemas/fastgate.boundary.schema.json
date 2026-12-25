@@ -122,7 +122,7 @@
     },
     "parallel": {
       "type": "boolean",
-      "description": "Whether its tests may run side by side. Normal: `checks.parallel`."
+      "description": "Whether its tests may run side by side, and its `custom` may use more than one thread. Normal:\nfor the tests `checks.parallel`, and none for a `custom`, because only its command knows."
     },
     "reuse": {
       "description": "Which earlier passes count: `true`, `whole` or `false`. Normal: `checks.reuse`.",
@@ -873,7 +873,7 @@
         },
         "parallel": {
           "type": "boolean",
-          "description": "Whether the tests may run side by side. Normal: the boundary's."
+          "description": "Whether the tests may run side by side. Normal: the boundary's, then `checks.parallel`."
         },
         "reuse": {
           "description": "Which earlier passes count: `true`, `whole` or `false`. Normal: the boundary's.",
@@ -1175,8 +1175,7 @@
         },
         "parallel": {
           "type": "boolean",
-          "description": "Whether it uses more than one thread, as many as `$FASTGATE_LEASE_THREADS` says. Normal:\n`false`, unless the command names that variable.",
-          "default": false
+          "description": "Whether it uses more than one thread, as many as `$FASTGATE_LEASE_THREADS` says. With `each` it\nruns for several files side by side, unless somebody says `false`. Without `each` it has one\nthread, unless somebody says `true` or the command names that variable. Normal: the\nboundary's."
         },
         "reuse": {
           "description": "`false`: it runs every time. Normal: the boundary's.",

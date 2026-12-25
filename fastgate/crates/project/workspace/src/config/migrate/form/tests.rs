@@ -143,6 +143,37 @@ fn a_command_keeps_its_threads() {
     );
 }
 
+/// What the tests of a boundary share goes to its top only when each command there says so too.
+#[test]
+fn a_command_gets_no_word_on_threads_from_the_tests_beside_it() {
+    let tests = "paths = [\"api/**\"]\nparallel = false\n\
+                 [target.one]\nrunner = \"pytest\"\nargs = [\"api/one\"]\n\
+                 [target.two]\nrunner = \"pytest\"\nargs = [\"api/two\"]\n";
+    let own = "[target.own]\nrunner = \"command\"\ncommand = [\"make\"]\nparallel = true\n";
+    let silent = "[target.own]\nrunner = \"command\"\ncommand = [\"make\"]\n";
+    let each = "[target.own]\nrunner = \"command\"\n\
+                per-file = { files = [\"api/*.sh\"], command = [\"sh\", \"{file}\"] }\n";
+    for (own, count, says) in [
+        ("", 1, "language: python\nparallel: false\n"),
+        (own, 2, "parallel: true"),
+        (each, 2, "    reads: []\n    parallel: false"),
+        (silent, 2, "    flags: [api/one]\n    parallel: false"),
+    ] {
+        let api = format!("{tests}{own}");
+        let form = of(&[
+            ("fastgate.toml", ""),
+            (".fastgate/boundaries/api.toml", &api),
+            ("api/one/test_a.py", ""),
+            ("api/two/test_b.py", ""),
+            ("api/a.sh", ""),
+        ]);
+        let page = text(&form, ".fastgate/boundaries/api.yaml");
+        println!("{page}");
+        assert!(page.contains(says), "{page}");
+        assert_eq!(page.matches("parallel").count(), count, "{page}");
+    }
+}
+
 /// A file that no boundary has started one target. Now it makes the gate red.
 #[test]
 fn a_rule_for_files_without_an_owner_becomes_strict() {
