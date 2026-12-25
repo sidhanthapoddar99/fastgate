@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.2
+
+Fixed
+
+- Python type checks (`mypy`, `ty`) with `except` now pass only Python source files (`.py`, `.pyi`) on the command line instead of non-Python files such as `README.md` or `uv.lock`.
+
 ## 0.9.1
 
 Added
