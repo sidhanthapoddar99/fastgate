@@ -84,6 +84,17 @@ impl Metadata {
         if !doc_only && !build.targets.is_default() {
             return Ok(Vec::new());
         }
+        // Keep the declared doctest set for features, including when Cargo
+        // needs a separate call per package for a custom rustdoc.
+        let mut whole;
+        let build = match super::part::declared(build, ctx.target) {
+            Some(share) if !build.features.is_empty() => {
+                whole = build.clone();
+                whole.packages.clone_from(&share.packages);
+                &whole
+            }
+            _ => build,
+        };
         let picked = self
             .picked(ctx, build, deadline)?
             .into_values()
@@ -319,6 +330,9 @@ pub(super) fn build(
         if let Some(built) = built {
             return Ok(built);
         }
+        if !group.is_shared() && !group.only_held {
+            return Err(incomplete(ctx, "the declared Cargo build is unavailable"));
+        }
         ctx.launcher
             .note("fastgate: building the target alone, with its own packages' features");
     }
@@ -360,16 +374,7 @@ fn alone(
     let build = if finished {
         parsed.ready(ctx, metadata, libdir)?
     } else {
-        let error = parsed.first_error(|_| true).or_else(|| {
-            compile_error::printed(&guarded.captured.stderr, &|text| ctx.launcher.redact(text))
-        });
-        Build::Failed(ToolError::explain(
-            error,
-            Diagnostic::error(
-                &code::TARGET_FAILED,
-                format!("target `{}`: Cargo failed to build the tests", ctx.target),
-            ),
-        ))
+        failed_build(ctx, &parsed, &guarded.captured)
     };
     let observed = guarded.observed_inputs;
     Ok(BuiltTarget {
@@ -381,6 +386,19 @@ fn alone(
             ..Built::default()
         },
     })
+}
+
+pub(super) fn failed_build(ctx: &RunCtx<'_>, parsed: &BuildMessages, captured: &Captured) -> Build {
+    let error = parsed
+        .first_error(|_| true)
+        .or_else(|| compile_error::printed(&captured.stderr, &|text| ctx.launcher.redact(text)));
+    Build::Failed(ToolError::explain(
+        error,
+        Diagnostic::error(
+            &code::TARGET_FAILED,
+            format!("target `{}`: Cargo failed to build the tests", ctx.target),
+        ),
+    ))
 }
 
 /// What Cargo reported of a build, and whether the build finished. A build that was stopped, or

@@ -67,7 +67,7 @@ test:
 Traps:
 
 - One boundary for the whole Cargo workspace, and not one for each crate. fastgate asks Cargo which crates a change reaches.
-- A group with `features`, `programs`, `only` or `except` runs whole when one of its files changes. So keep `unit` free of them, and put the special tests in a second group. `packages`, `env`, `root` and `wrap` keep per-package narrowing.
+- A group with `programs`, `only` or `except` runs whole when one of its files changes. So keep `unit` free of them, and put the special tests in a second group. `packages`, `env`, `root` and `wrap` keep per-package narrowing.
 
 ## Generated code that the tests read
 

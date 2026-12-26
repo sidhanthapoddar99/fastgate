@@ -52,7 +52,7 @@ lint:
 
 ## Keep `unit` plain
 
-Within a group of Rust tests only the packages run that an edit reaches. That holds for a group without `features`, `programs`, `only` and `except`. So leave the group with most tests plain, and put the few special ones in a group of their own (`03_split-by-what-tests-need.md`).
+Within a group of Rust tests only the packages run that an edit reaches. That holds for a group without `programs`, `only` and `except`. A group with `features` builds all its packages together and keeps all doctests, even when a Rust source edit reaches only one package. So leave the group with most tests plain, and put the few special ones in a group of their own (`03_split-by-what-tests-need.md`).
 
 These start the whole group, whatever they change:
 

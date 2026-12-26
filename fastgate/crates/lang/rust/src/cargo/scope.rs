@@ -91,7 +91,10 @@ struct Candidate<'c> {
 /// Cargo knows nothing of, keeps a target whole unless `data-readers` is set on it.
 fn candidates<'c>(loaded: &'c Loaded, plan: &Plan, data: &[ChangedPath<'_>]) -> Vec<Candidate<'c>> {
     let candidate = |(name, run): (&'c String, &'c Run)| {
-        let (build, from) = automatic_scope(&loaded.config, name, run)?;
+        let (build, from) = for_sources(&loaded.config, name, run)?;
+        if !build.features.is_empty() && !data.is_empty() {
+            return None;
+        }
         let readers = data_readers(run);
         let has_data = data.iter().any(|file| counts(plan, name, file.name));
         (!has_data || readers.is_some()).then_some(Candidate {
@@ -126,7 +129,18 @@ impl Candidate<'_> {
             counts: &|path| counts(plan, self.name, path),
         };
         match self.readers.filter(|_| !data.is_empty()) {
-            None => Ok(Scoped::from(graph.scope(selects))),
+            None => {
+                let scope = graph.scope(selects);
+                // An integration target named on its own can change which programs Cargo
+                // builds. Keep the package when its features require the declared call.
+                let scope = scope.map(|scope| match scope {
+                    RustScope::Integration { package, .. } if !build.features.is_empty() => {
+                        RustScope::Packages(vec![package])
+                    }
+                    scope => scope,
+                });
+                Ok(Scoped::from(scope))
+            }
             Some(readers) => said(graph, selects, changes, data, readers, tracked),
         }
     }
@@ -246,14 +260,20 @@ pub(super) fn data_readers(run: &Run) -> Option<&DataReaders> {
     }
 }
 
-/// The build of a target that a run over a change may narrow, and the folder it starts in, or
-/// `None` for one that always runs whole.
-///
-/// What would mean something else for fewer packages keeps the target whole: Cargo reads features
-/// and test programs relative to the packages of the call, a choice of tests by name may leave a
-/// package without one, and nobody knows which package reads what a step makes. The folder, the variables and the
-/// command before Cargo are the same for a part and for the whole, so they do not.
+/// A group that may narrow even without a resolved graph of changed Rust
+/// sources, as for previously failed packages and declared data readers.
 pub(super) fn automatic_scope<'r>(
+    config: &fastgate_workspace::config::Config,
+    name: &str,
+    run: &'r Run,
+) -> Option<(&'r RustBuild, Option<&'r Path>)> {
+    let (build, from) = for_sources(config, name, run)?;
+    build.features.is_empty().then_some((build, from))
+}
+
+/// A resolved source graph covers optional dependencies too. For a featured
+/// group only the test selection may shrink, never Cargo's package list.
+fn for_sources<'r>(
     config: &fastgate_workspace::config::Config,
     name: &str,
     run: &'r Run,
@@ -262,7 +282,7 @@ pub(super) fn automatic_scope<'r>(
         return None;
     };
     let build = &rust.build;
-    (build.features.is_empty()
+    ((build.features.is_empty() || build.packages.len() != 1)
         && build.targets.is_default()
         && !rust.doc_only
         && rust.names.is_empty()

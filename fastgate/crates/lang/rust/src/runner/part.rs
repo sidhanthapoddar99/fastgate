@@ -77,10 +77,10 @@ fn whole_has_tests(
     }
     // No obvious test attribute found in the remaining packages; ask Cargo directly so custom
     // test macros stay green while a truly empty group stays red.
-    let other_build = RustBuild {
-        packages: others.iter().map(|pkg| pkg.name.clone()).collect(),
-        ..whole_build
-    };
+    let mut other_build = whole_build;
+    if other_build.features.is_empty() {
+        other_build.packages = others.iter().map(|pkg| pkg.name.clone()).collect();
+    }
     let cargo::BuiltTarget { build, .. } =
         cargo::build(ctx, &other_build, planned, libdir, runner.funding.as_ref())?;
     let cargo::Build::Ready(binaries) = build else {
