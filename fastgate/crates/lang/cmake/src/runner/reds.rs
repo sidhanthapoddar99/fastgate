@@ -49,11 +49,11 @@ impl<'a> Reds<'a> {
     }
 
     /// Hears the last word on the tests of `rows`: one that passed and that the judge will not call
-    /// a pass of its first attempt within `budget` is no pass to keep either.
+    /// a timed pass of its first attempt is no pass to keep either.
     pub(super) fn hear_last(&self, rows: &[CaseResult], budget: Option<Duration>) {
-        let overdue = overdue_or_retried(rows, budget);
+        let unproven = unproven(rows, budget);
         if let Some(programs) = self.programs {
-            programs.reds(&overdue);
+            programs.reds(&unproven);
         }
     }
 
@@ -65,19 +65,18 @@ impl<'a> Reds<'a> {
     }
 }
 
-/// The passed rows whose pass cannot stay because they were retried or exceeded `budget`.
-pub(super) fn overdue_or_retried(rows: &[CaseResult], budget: Option<Duration>) -> Vec<String> {
+/// The passed rows whose pass cannot stay because they were retried or lack a time.
+pub(super) fn unproven(rows: &[CaseResult], budget: Option<Duration>) -> Vec<String> {
     rows.iter()
-        .filter(|row| row.reported == Reported::Passed && !passed_within(row, budget))
+        .filter(|row| row.reported == Reported::Passed && !reusable(row, budget))
         .map(|row| row.id.0.clone())
         .collect()
 }
 
-/// Whether the test passed on its first attempt within its budget, as the judge will find it, so
+/// Whether the test passed on its first attempt with the timing the judge needs, so
 /// its pass may be kept. The budget is one of the target's settings, which the key holds.
-pub(super) fn passed_within(row: &CaseResult, budget: Option<Duration>) -> bool {
-    let timed = budget.is_none_or(|budget| row.time_or_bound().is_some_and(|took| took <= budget));
-    row.reported == Reported::Passed && first_attempt(row) && timed
+pub(super) fn reusable(row: &CaseResult, budget: Option<Duration>) -> bool {
+    row.reported == Reported::Passed && first_attempt(row) && row.has_timing(budget)
 }
 
 /// Whether the runner says the test ran once: a retry count of none and no earlier attempt.

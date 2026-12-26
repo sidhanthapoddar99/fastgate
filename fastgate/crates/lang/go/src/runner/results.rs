@@ -325,13 +325,9 @@ impl Results {
         }
     }
 
-    /// The packages that Go answered from an earlier run and whose answer is not taken yet, each
-    /// with the time of its slowest case.
-    pub(super) fn replayed(&self) -> impl Iterator<Item = (&str, Duration)> {
-        self.replayed.iter().map(|(package, rows)| {
-            let times = rows.iter().filter_map(|row| row.duration);
-            (package.as_str(), times.max().unwrap_or_default())
-        })
+    /// Packages for which Go supplied an earlier result that still needs checking.
+    pub(super) fn replayed(&self) -> impl Iterator<Item = &str> {
+        self.replayed.keys().map(String::as_str)
     }
 
     /// Whether a package ran and passed, so Go may have saved its result.

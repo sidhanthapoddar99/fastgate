@@ -41,13 +41,11 @@ fn a_case_with_no_time_of_its_own_is_held_to_its_wall_time() {
     let report: Value = serde_json::from_slice(&out.stdout).expect("a report");
     let said = report.to_string();
     let cases = &report["targets"][0]["cases"];
-    assert_eq!(
-        cases["passed"], 1,
-        "the quick case passes within its wall time: {said}"
+    assert_eq!(cases["passed"], 2, "{said}");
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains("FG6011") && said.contains("tests::slow"),
+        "{said}"
     );
     assert!(!said.contains("with no time"), "{said}");
-    // Its wall time is over the limit, so it is too slow, as a timed case would be; on a
-    // machine that may be over-full it is left unjudged for that reason.
-    assert!(said.contains("ran over their `case-limit`"), "{said}");
-    assert_ne!(out.status.code(), Some(0), "{said}");
 }

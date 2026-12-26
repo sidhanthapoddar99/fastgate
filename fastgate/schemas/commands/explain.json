@@ -25,6 +25,7 @@
             },
             "exit_class": {
               "enum": [
+                "warning",
                 "failed",
                 "usage",
                 "could-not-run",
@@ -33,6 +34,7 @@
             },
             "exit_code": {
               "enum": [
+                0,
                 1,
                 2,
                 3,
@@ -79,6 +81,7 @@
               },
               "exit_class": {
                 "enum": [
+                  "warning",
                   "failed",
                   "usage",
                   "could-not-run",
@@ -87,6 +90,7 @@
               },
               "exit_code": {
                 "enum": [
+                  0,
                   1,
                   2,
                   3,

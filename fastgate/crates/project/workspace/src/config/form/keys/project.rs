@@ -54,7 +54,7 @@ pub struct Checks {
     /// `60m`.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub limit: Option<Text>,
-    /// How long one single test may take. Past it, the test is red. Normal: `30s`.
+    /// How long a test may take before a pass warns with FG6011. Normal: `30s`.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub case_limit: Option<Text>,
     /// Whether tests and tools may use more than one thread at once. Normal: `true`.

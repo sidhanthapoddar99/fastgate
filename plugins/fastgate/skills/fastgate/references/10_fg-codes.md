@@ -34,6 +34,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG5010 | 3 or a warning | the store in fastgate's home can't be opened, for example because the disk is full | Free some space there. As a warning, the result stands and is only missing in the history |
 | FG5020, FG5021 | 3 | something could not be checked for known vulnerabilities | Each line names what settles it, most often `fastgate vulnerabilities refresh`. Never report the project as safe while one is left |
 | FG5022 | 1 | a package has a vulnerability as bad as `fail-on` | Move to the version that the line names. Where that is not possible yet: `02_config.md` § Known vulnerabilities |
+| FG6011 | warning | a test passed over `case-limit` | The pass counts. Check its usual time with `fastgate times --slowest 10` before changing the limit |
 | FG6020 | 3 | `cannot create the lock file … because --locked was passed` | Run `cargo generate-lockfile`, then `git add Cargo.lock` |
 | FG6020 | 3 | `toolchain '…' is not installed` | fastgate never installs one. Run `rustup toolchain install` in the project |
 | FG6021 | 3 | the tool wrote no report | Fix what the tool says at the end of the cause, such as a syntax error in its settings. A `custom` with `report` must write its report to `{junit}` |

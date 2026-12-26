@@ -76,9 +76,8 @@ fn look_again(ctx: &RunCtx<'_>, trust: Trust, saved: bool) {
     }
 }
 
-/// Takes back each saved result that does not stand and names its package, with why in the log. A
-/// case over its budget is measured again, because the machine may have been over-full when Go
-/// saved its time. With `only_source`, Go's answer for a wide package says that no source it is
+/// Takes back each saved result that does not stand and names its package, with why in the log.
+/// With `only_source`, Go's answer for a wide package says that no source it is
 /// built from changed, and the change holds nothing else that it reads, so the package rests.
 fn withdrawn(
     ctx: &RunCtx<'_>,
@@ -96,14 +95,11 @@ fn withdrawn(
     };
     let again: Vec<_> = results
         .replayed()
-        .filter_map(|(package, slowest)| {
+        .filter_map(|package| {
             let why = match wide {
                 Err(_) => "it is not known what its tests read".to_owned(),
                 Ok(wide) => match wide.why(package).filter(|_| !rests(wide, package)) {
                     Some(why) => format!("its tests can read what Go does not see: {why}"),
-                    None if ctx.run.budget.is_some_and(|budget| slowest > budget) => {
-                        "its saved time is over its `case-limit`".to_owned()
-                    }
                     None => return None,
                 },
             };

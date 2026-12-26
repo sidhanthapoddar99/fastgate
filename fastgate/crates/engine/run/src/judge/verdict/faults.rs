@@ -31,22 +31,10 @@ const KINDS: &[Kind] = &[
         what: "failed",
     },
     Kind {
-        status: CaseStatus::Failed,
-        whys: &[Why::OverBudget],
-        code: &code::OVER_BUDGET,
-        what: "ran over their `case-limit`",
-    },
-    Kind {
         status: CaseStatus::NotRun,
         whys: &[],
         code: &code::NOT_RUN,
         what: "were selected but have no result",
-    },
-    Kind {
-        status: CaseStatus::Unjudged,
-        whys: &[Why::OverBudget],
-        code: &code::UNJUDGED,
-        what: "ran over their `case-limit` on an over-full machine",
     },
     Kind {
         status: CaseStatus::Unjudged,
@@ -76,6 +64,35 @@ pub(super) fn count_faults(t: &str, cases: &[Judged], diags: &mut Vec<Diagnostic
                 format!("target `{t}`: {n} case(s) {}", k.what),
             ));
         }
+    }
+}
+
+/// A completed pass is still a pass even when other work delayed it. A runner
+/// that only timed the whole suite can state a bound, never an exact case time.
+pub(super) fn slow_passes(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnostic>) {
+    let Some(limit) = e.budget else {
+        return;
+    };
+    for case in cases
+        .iter()
+        .filter(|case| case.status == CaseStatus::Passed)
+    {
+        let row = &case.result;
+        let Some(took) = row.time_or_bound().filter(|time| *time > limit) else {
+            continue;
+        };
+        let measure = match (row.duration, row.replayed) {
+            (None, _) => "upper bound",
+            (_, crate::Replay::Tool) => "saved time",
+            _ => "time",
+        };
+        diags.push(Diagnostic::warning(
+            &code::OVER_BUDGET,
+            format!(
+                "target `{}`: `{}` passed, {measure} {took:?} over `case-limit` {limit:?}",
+                e.target, row.id
+            ),
+        ));
     }
 }
 

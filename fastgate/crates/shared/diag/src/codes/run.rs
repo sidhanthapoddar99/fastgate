@@ -39,13 +39,12 @@ output is in the target's log.",
 
 pub const OVER_BUDGET: Code = Code {
     id: "FG6011",
-    exit: ExitClass::Failed,
-    title: "a test case took longer than its `case-limit`",
-    explain: "The case passed, but its own time was over the target's `case-limit`, on a machine \
-that was not over-full. Every earlier speed-up decayed because nothing failed when a test grew \
-slow, so a slow case fails. Make the case faster, split it, or move it to a group of its own with \
-a higher `case-limit`; raising a limit is a recorded decision. The runner itself stops a case at \
-three times its `case-limit`.",
+    exit: ExitClass::Warning,
+    title: "a test passed over its `case-limit`",
+    explain: "A warning. The test passed and its pass can be reused. Its elapsed time or the \
+upper bound reported for it exceeded `case-limit`. Check its usual time before raising the limit. \
+A runner with an individual case timeout still stops a hanging test at three times the limit \
+or the remaining time of the check, whichever comes first.",
     next: Some("fastgate times --slowest 10"),
 };
 

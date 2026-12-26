@@ -31,17 +31,9 @@ fn an_unchanged_package_is_not_run_again_at_any_width() {
     assert_eq!(code(&out), 0, "{times}");
     assert_eq!(times["cases"][0]["runs"], 1, "{times}");
 
-    // Under a `case-limit` below its time it is measured again.
+    // A saved time above a new warning threshold does not cost another run.
     config(&sample, &format!("{GO}case-limit: 30ms\n"));
-    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
-    assert_ne!(exit, 0, "{doc}");
-    assert!(doc["targets"][0]["cached_by_go"].is_null(), "{doc}");
-    assert!(
-        doc["diagnostics"]
-            .to_string()
-            .contains("over their `case-limit`"),
-        "{doc}"
-    );
+    assert_eq!(passes(&sample, &[]), one);
 }
 
 #[test]

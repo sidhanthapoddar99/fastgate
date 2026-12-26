@@ -105,11 +105,7 @@ impl<'p, 'c> Doctests<'p, 'c> {
         }
         let verified = begun.verify();
         let text = String::from_utf8_lossy(&begun.captured.stdout);
-        let late = |suite: pretty::Summary| {
-            let budget = self.ctx.run.budget;
-            budget.is_some_and(|budget| suite.elapsed_upper > budget)
-        };
-        let whole = text.contains(stand_in::OPENS) && !suites(&text).any(late);
+        let whole = text.contains(stand_in::OPENS);
         (verified && whole && !stop()).then_some(begun)
     }
 

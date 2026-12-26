@@ -57,7 +57,7 @@ const CACHED: [&str; 5] = [
 fn a_replayed_package_waits_for_its_answer_to_be_taken_and_keeps_its_times() {
     let (mut results, mut shown) = read(&CACHED);
     let slowest = Duration::from_millis(500);
-    assert_eq!(results.replayed().collect::<Vec<_>>(), [("p", slowest)]);
+    assert_eq!(results.replayed().collect::<Vec<_>>(), ["p"]);
     assert!(!results.saved());
     assert!(results.rows.is_empty() && shown.0.is_empty());
     results.settle(&mut shown);

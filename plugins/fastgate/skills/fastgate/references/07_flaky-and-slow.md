@@ -1,6 +1,6 @@
 # Flaky and slow tests
 
-fastgate fails a test that passes only after a retry, or that runs over its time limit, and names one that hangs. A check that passes only sometimes, or only on an idle machine, proves nothing.
+fastgate warns when a test passes slowly. A test that hangs still meets the same hard deadline. A test that needs a retry follows the rules below.
 
 ## A test that passed only after a retry
 
@@ -29,9 +29,11 @@ Without `--no-cache` only the first run starts the test. Each later one answers 
 
 | Code | Exit | Meaning | Do |
 |---|---|---|---|
-| FG6011 | 1 | the test passed, but over its limit | make it faster, or split it. Or set `case-limit` on the group, and tell the user |
-| FG6023 | 3 | it ran over its limit while the machine was too full | run it again when the machine is quieter. It is neither a pass nor a failure |
+| FG6011 | warning | the test passed over its limit and the pass can be reused | check its usual time before changing the limit |
+| FG6023 | 3 | it timed out while the machine was too full, or its time is missing | run it again when the machine is quieter. It is neither a pass nor a failure |
 | FG6025 | 3 | a recipe or a command of a service ran over its own `limit` | read its log before you change a limit |
+
+With `case-limit: 30s`, a pass in 35s is green. FG6011 names the test, the 35s and the 30s limit. The warning says when the time is a saved result or only an upper bound. A native Rust test still running after 90s is stopped, sooner if the group runs out of time. Raising `case-limit` also delays that stop.
 
 `fastgate times` lists the slowest tests with their newest time, the median and the 95th percentile. `fastgate times api.unit --slowest 5` narrows it. When you do not know yet what takes the time, start with `fastgate analyze` (`19_analyze.md`).
 
