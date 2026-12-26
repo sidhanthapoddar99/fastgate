@@ -41,11 +41,7 @@ pub(super) const AGENTS: &[Agent] = &[
             ("CODEX_SANDBOX", ""),
         ],
     )
-    .with_shell(&[
-        ("NO_COLOR", "1"),
-        ("GIT_PAGER", "cat"),
-        ("GH_PAGER", "cat"),
-    ]),
+    .with_shell(&[("NO_COLOR", "1"), ("GIT_PAGER", "cat"), ("GH_PAGER", "cat")]),
     agent("Antigravity", &["agy"], &[("ANTIGRAVITY_AGENT", "")]),
     // With another value this is a setting of its own.
     agent("Grok", &["grok"], &[("GROK_AGENT", "1")]),
