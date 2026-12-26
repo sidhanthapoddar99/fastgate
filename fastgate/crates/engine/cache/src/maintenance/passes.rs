@@ -1,6 +1,5 @@
 //! Account for reusable passes and advisory trace state without treating refusal markers as entries.
 
-use super::LockMode;
 use super::{Mode, ORDINARY, Policy, Pruned, digest, fs, fs::Folder};
 use fastgate_store::CacheShare;
 use rustix::fd::AsFd;
@@ -100,7 +99,7 @@ pub(super) fn prune(
 }
 
 fn remove(entry: Entry, dir: &Folder, apply: bool) -> io::Result<bool> {
-    let Some(_lock) = dir.lock_guard(LockMode::TryExclusive)? else {
+    let Some(_lock) = dir.try_exclusive()? else {
         return Ok(false);
     };
     entry.remove(dir, apply)
