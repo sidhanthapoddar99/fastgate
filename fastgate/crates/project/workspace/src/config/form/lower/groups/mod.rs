@@ -86,13 +86,11 @@ fn one(
     let recipes = Made::of(model, lane, &group.value);
     let scope = Scope::of(model, lane, &group.value);
     let mut made = Vec::new();
-    // The names of its packages already say in which project a Rust group is.
-    let named = language == Language::Rust && !group.value.packages.is_empty();
-    let home = own_root.as_ref().filter(|_| !named);
-    let home = home.and_then(|own| project_of(&lane.roots, &own.value));
-    let roots = roots
-        .iter()
-        .filter(|root| home.is_none_or(|home| home.value == root.value));
+    let project = own_root
+        .as_ref()
+        .and_then(|folder| project_for(model, lane, language, &group.value, folder));
+    let single = project.as_ref().map(|root| [root]);
+    let roots = single.as_ref().map_or(roots, |one| one.as_slice());
     for &root in roots {
         let mut out = common(model, lane, group);
         let at = At {
@@ -104,17 +102,7 @@ fn one(
             recipes: &recipes,
             scope: &scope,
         };
-        let there = match language {
-            Language::Rust => rust::fill(model, &at, &mut out),
-            Language::Go => suites::go(model, &at, &mut out),
-            Language::Python => suites::python(model, &at, &mut out),
-            Language::TypeScript | Language::JavaScript => {
-                suites::web(model, &at, language, &mut out)
-            }
-            Language::C => suites::c(model, &at, &mut out),
-            Language::CSharp => suites::csharp(model, &at, &mut out),
-        };
-        if there {
+        if at.fill(model, language, &mut out, roots.len() == 1) {
             made.push((root, out));
         }
     }
@@ -123,6 +111,32 @@ fn one(
         model.fault(group, "the boundary has no test for this group");
     }
     put(model, lane, (&full, group), made);
+}
+
+/// A group can choose its working folder without moving the boundary's checks.
+fn project_for(
+    model: &Model<'_>,
+    lane: &Lane<'_>,
+    language: Language,
+    group: &Group,
+    folder: &Text,
+) -> Option<Text> {
+    match language {
+        Language::Go | Language::CSharp => return Some(folder.clone()),
+        Language::Rust => {
+            if lane.boundary().root.is_none()
+                && let Some(project) = rust::project(model, folder)
+            {
+                return Some(project);
+            }
+            // A named package can live in any of the boundary's explicit projects.
+            if !group.packages.is_empty() {
+                return None;
+            }
+        }
+        _ => {}
+    }
+    project_of(&lane.roots, &folder.value).cloned()
 }
 
 /// The project that `folder` is in, the innermost one. A folder that is in none of them belongs to
@@ -266,6 +280,17 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
 }
 
 impl At<'_> {
+    fn fill(&self, model: &mut Model<'_>, language: Language, out: &mut Out, single: bool) -> bool {
+        match language {
+            Language::Rust => rust::fill(model, self, out, single),
+            Language::Go => suites::go(model, self, out),
+            Language::Python => suites::python(model, self, out),
+            Language::TypeScript | Language::JavaScript => suites::web(model, self, language, out),
+            Language::C => suites::c(model, self, out),
+            Language::CSharp => suites::csharp(model, self, out),
+        }
+    }
+
     fn place(&self) -> Place {
         place(self.group)
     }

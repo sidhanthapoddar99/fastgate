@@ -63,7 +63,7 @@ At the top of the file `description`, `args` and `env` hold for all of its `serv
 | `reads` | the files that the commands open and don't name, docs too. A file, folder or script that a command names counts by itself (`21_recipes.md` § What you have to name in `reads`). `reads: []` says that they open nothing else. Without `reads`, `fastgate check` warns when it can't see what a command opens (FG2062) |
 | `writes` | files that the commands make in the project, also a log that a command only names, as in `server >> logs/db.log`. Then other worktrees can't share the service |
 | `depends-on` | services of the same file that start first and end last |
-| `at-once` | so many tests may use it at the same time, over all runs |
+| `at-once` | so many tests may use it at the same time, over all groups and runs. With `refresh: each-test`, allow room for up to `at-once` + min(`at-once`, cores) copies, or twice the cores without `at-once`. Copies made ahead and those still being cleaned up share the extra places. On 64 cores, `at-once: 40` allows 80 copies |
 | `limit`, `reuse`, `description` | time for the commands (`60m`); `reuse: false` runs every check that uses it each time; what it is |
 
 ## When each command runs
