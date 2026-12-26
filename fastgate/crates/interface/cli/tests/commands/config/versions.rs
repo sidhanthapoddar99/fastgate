@@ -5,17 +5,17 @@ use super::{Project, stderr};
 use crate::common::product_version;
 use fastgate_workspace::config::OLDEST_CONFIG;
 
-/// The folder holds only what fastgate 0.8 read, so every command that needs the config stops.
 #[test]
-fn a_config_of_the_old_form_stops_with_the_last_version_that_converts_it() {
-    let p = Project::new(&[("fastgate.toml", "[general]\nid = \"shop\"\n")]);
-    for command in ["check", "plan", "run"] {
-        let out = p.run(&[command], &[]);
+fn a_checkout_without_the_project_file_stops_before_any_check() {
+    for extension in ["toml", "yaml", "json"] {
+        let file = format!("fastgate.{extension}");
+        let p = Project::new(&[(&file, "")]);
+        let out = p.run(&["run"], &[]);
         let err = stderr(&out);
-        assert_eq!(out.status.code(), Some(2), "{command}: {err}");
-        assert!(err.contains("error[FG2057]"), "{command}: {err}");
-        assert!(err.contains("0.9.0"), "{command}: {err}");
-        assert!(err.contains("fastgate config migrate"), "{command}: {err}");
+        assert_eq!(out.status.code(), Some(2), "{file}: {err}");
+        assert!(err.contains("error[FG2043]"), "{file}: {err}");
+        assert!(err.contains(super::MAIN), "{file}: {err}");
+        assert!(err.contains("fastgate init"), "{file}: {err}");
     }
 }
 

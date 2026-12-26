@@ -6,13 +6,12 @@ use super::super::found::Found;
 use super::super::{Layer, LayerKind, lenient};
 use crate::config::de::{Sink, check_fields};
 use crate::config::form::files::Shelf;
-use crate::config::form::home::{not_read, old_sets};
 use crate::config::form::keys::home::{Home, HomeRust};
 use crate::config::form::keys::words::Language;
 use crate::config::form::typed;
 use crate::config::tree::{Entry, Node, yaml_doc};
-use fastgate_base::config_files::{MAIN, OLD_MAIN};
-use fastgate_diag::{Diagnostic, Severity, codes};
+use fastgate_base::config_files::MAIN;
+use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
 
 /// The file of the settings in the home `folder`.
@@ -76,7 +75,6 @@ pub(in crate::config::load) fn read(folder: &Path, wanted: Wanted, found: &mut F
     }
     let file = file(folder);
     let is_there = found.optional_present(&file) == Some(true);
-    old_file(&folder.join(OLD_MAIN), is_there, found);
     let Some(mut tree) = is_there.then(|| file_tree(&file, found)).flatten() else {
         return home;
     };
@@ -119,31 +117,6 @@ pub(in crate::config::load) fn read(folder: &Path, wanted: Wanted, found: &mut F
         tree,
     });
     home
-}
-
-/// The settings that an older fastgate kept in the home. Alone they stop every command, because
-/// running as if nothing were set would hide them. Beside a new file they are only left over.
-fn old_file(file: &Path, has_new: bool, found: &mut Found) {
-    if !old_sets(file) {
-        return;
-    }
-    if has_new {
-        found.warnings.push(leftover(file));
-        return;
-    }
-    let mut fault = not_read(file);
-    fault.severity = Severity::Error;
-    found.faults.push(fault);
-}
-
-fn leftover(file: &Path) -> Diagnostic {
-    let why = format!(
-        "{} is not read any more by this version because `{MAIN}` stands beside it. Keep it while older versions still use it",
-        file.display()
-    );
-    Diagnostic::warning(&codes::config::OLD_LAYOUT, why)
-        .next("fastgate help home-folder")
-        .at(fastgate_diag::Location::file(file.to_owned()))
 }
 
 fn file_tree(file: &Path, found: &mut Found) -> Option<Node> {

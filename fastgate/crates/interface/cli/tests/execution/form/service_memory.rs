@@ -29,7 +29,6 @@ fn a_new_size_starts_a_new_service_and_ends_no_pass() {
         ("api/code", "1"),
     ]);
     let home = project.sample.home.path().join("fastgate");
-    let _ = std::fs::remove_file(home.join("fastgate.toml"));
     let size = |mib: u32| {
         let text = format!(
             "reserve: {{ disk-floor: 0KiB }}\nresources: {{ container-memory: {mib}MiB }}\n"

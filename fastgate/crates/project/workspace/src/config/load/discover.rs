@@ -2,7 +2,7 @@
 //! checkout root.
 
 use super::Find;
-use fastgate_base::config_files::{OLD_MAIN, PROJECT};
+use fastgate_base::config_files::PROJECT;
 use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
 
@@ -29,10 +29,8 @@ pub(super) fn find_with(
     match how {
         Find::File(file) => {
             let file = std::path::absolute(file).map_err(|e| unreadable(file, &e))?;
-            if unwritten.contains(&file)
-                && let Some(root) = file.parent().and_then(Path::parent)
-            {
-                return Ok((root.to_owned(), file));
+            if unwritten.contains(&file) {
+                return project(file);
             }
             if !file.is_file() {
                 return Err(Diagnostic::error(
@@ -45,8 +43,7 @@ pub(super) fn find_with(
                 let not_a_file = std::io::Error::from(std::io::ErrorKind::InvalidInput);
                 return Err(unreadable(&file, &not_a_file).into());
             };
-            let file = resolved(folder)?.join(name);
-            Ok((root_of(&file).to_owned(), file))
+            project(resolved(folder)?.join(name))
         }
         Find::Upward(start) => {
             let start = std::path::absolute(start).map_err(|e| unreadable(start, &e))?;
@@ -55,10 +52,21 @@ pub(super) fn find_with(
     }
 }
 
+fn project(file: PathBuf) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
+    if !file.ends_with(PROJECT) {
+        return Err(Diagnostic::error(
+            &codes::config::NOT_FOUND,
+            format!("{} does not name {PROJECT}", file.display()),
+        )
+        .into());
+    }
+    Ok((root_of(&file).to_owned(), file))
+}
+
 /// The main folder of the project whose own file is `file`.
 pub fn root_of(file: &Path) -> &Path {
     let folder = file.parent().unwrap_or(file);
-    match super::form::is_main(file) {
+    match folder.ends_with(super::PROJECT_FOLDER) {
         true => folder.parent().unwrap_or(folder),
         false => folder,
     }
@@ -85,12 +93,6 @@ fn upward(
             return Ok((dir.to_path_buf(), main));
         }
         missing(&main, Absent::Config);
-        // A project of an older fastgate ends the walk too, so that no other config stands for it.
-        let old = dir.join(OLD_MAIN);
-        if present(&old)? {
-            return Ok((dir.to_path_buf(), old));
-        }
-        missing(&old, Absent::Config);
         let boundary = dir.join(".git");
         if present(&boundary)? {
             return Err(Diagnostic::error(

@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Changed
+
+- **A project needs `.fastgate/fastgate.yaml`.** Without it, `run`, `check` and `plan` stop with FG2043 and exit 2. Use `fastgate init --print` to preview the files for a new project. The computer's settings live in `~/.fastgate/fastgate.yaml`.
+
 ## 0.9.4
 
 Changed

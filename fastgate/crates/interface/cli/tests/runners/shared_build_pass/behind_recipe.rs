@@ -17,9 +17,7 @@ const READS: &str =
 fn checkout() -> Checkout {
     let sample = Sample::new();
     let root = sample.dir.path().to_owned();
-    // The template's own config has the form of before.
     std::fs::remove_dir_all(root.join(".fastgate")).expect("removed");
-    let _ = std::fs::remove_file(root.join("fastgate.toml"));
     let group =
         |name| format!("  {name}: {{ packages: [{name}], programs: [lib], recipes: [make] }}\n");
     let boundary = format!(

@@ -1034,32 +1034,32 @@
  "config": {
   "state": "read",
   "root": "/work/fastgate/.worktrees/slot-6",
-  "file": "/work/fastgate/.worktrees/slot-6/fastgate.toml",
+  "file": "/work/fastgate/.worktrees/slot-6/.fastgate/fastgate.yaml",
   "warnings": [],
   "read_at_ms": 1764590396000,
   "rows": [
    {
-    "key": "general.tier",
-    "value": "fast",
+    "key": "checks.fail-fast",
+    "value": "true",
     "source": "built-in default",
     "overrides": 0
    },
    {
-    "key": "general.id",
+    "key": "id",
     "value": "fastgate",
-    "source": "fastgate.toml:2:1",
+    "source": ".fastgate/fastgate.yaml:2:1",
     "overrides": 0
    },
    {
-    "key": "target.fastgate.env.API_TOKEN",
+    "key": "checks.env.API_TOKEN",
     "value": "[redacted]",
-    "source": "fastgate.local.toml:3:1",
+    "source": ".fastgate/local/fastgate.yaml:3:1",
     "overrides": 1
    },
    {
-    "key": "target.fastgate.runner",
+    "key": "fastgate.language",
     "value": "rust",
-    "source": "fastgate.toml:6:1",
+    "source": ".fastgate/boundaries/fastgate.yaml:6:1",
     "overrides": 0
    }
   ]

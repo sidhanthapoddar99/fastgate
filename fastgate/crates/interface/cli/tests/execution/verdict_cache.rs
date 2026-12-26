@@ -132,8 +132,6 @@ impl Fixture {
             ("boundaries/support.yaml", "paths: [shared.in]\n"),
         ]);
         self.git(&["add", "-A", "--", ".fastgate"]);
-        let old = ["rm", "-rq", "--cached", "--ignore-unmatch"];
-        self.git(&[&old[..], &["--", "fastgate.toml"]].concat());
         self.git(&["commit", "--allow-empty", "-qm", "Set the test boundary"]);
     }
 

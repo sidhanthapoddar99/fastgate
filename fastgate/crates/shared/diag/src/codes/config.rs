@@ -182,9 +182,7 @@ pub const ALL: &[&Code] = &[
     &HIDDEN_CONFIG,
     &READS_UNWATCHED,
     &READS_PARTIAL,
-    &OLD_LAYOUT,
     &LOCAL_CHANGES_GATE,
-    &OLD_CONFIG,
     &UNRUN_TESTS,
     &COMPILED_READ,
     &IMPORT_OUTSIDE,
@@ -199,17 +197,6 @@ pub const MIN_VERSION: Code = Code {
     next: Some("fastgate --version"),
 };
 
-pub const OLD_CONFIG: Code = Code {
-    id: "FG2060",
-    exit: ExitClass::Usage,
-    title: "this config was written for a fastgate older than the oldest this one reads",
-    explain: "The settings of this computer, `~/.fastgate/fastgate.toml`, have the form of \
-fastgate 0.8, which nothing reads any more. Write them into `~/.fastgate/fastgate.yaml`, or let \
-fastgate 0.9.0 do it, the last version that can: `fastgate config migrate --global --write`. A \
-file with only comments, as fastgate 0.8 made it, stops nothing and can stay.",
-    next: Some("fastgate help home-folder"),
-};
-
 pub const FORBIDDEN_SETTING: Code = Code {
     id: "FG2037",
     exit: ExitClass::Usage,
@@ -222,7 +209,7 @@ pub const BAD_SET: Code = Code {
     id: "FG2038",
     exit: ExitClass::Usage,
     title: "invalid --set override or disallowed key",
-    explain: "`--set <key>=<value>` sets one option for one command by the name it has in the config, such as `checks.fail-fast`, or `case-limit`, `parallel` or `limit` of a group of tests that exists, such as `api.unit.limit`. Of the settings of this computer it takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`. A project's files cannot set the reserve. Names of the old form and new boundaries, tests or commands are refused.",
+    explain: "`--set <key>=<value>` sets one option for one command by the name it has in the config, such as `checks.fail-fast`, or `case-limit`, `parallel` or `limit` of a group of tests that exists, such as `api.unit.limit`. Of the settings of this computer it takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`. A project's files cannot set the reserve. It cannot add a boundary, test or command.",
     next: Some("fastgate config show"),
 };
 
@@ -375,19 +362,6 @@ pub const IGNORE_LINE: Code = Code {
     exit: ExitClass::Usage,
     title: "a .fastignore file cannot be read",
     explain: "Use Git ignore syntax in the project root or a subfolder. A child cannot be restored while its parent is excluded. The file stands in the project's main folder, not in `.fastgate/`.",
-    next: Some("fastgate help config-files"),
-};
-
-pub const OLD_LAYOUT: Code = Code {
-    id: "FG2057",
-    exit: ExitClass::Usage,
-    title: "the config has the form of fastgate 0.8 or older",
-    explain: "The project has a `fastgate.toml`, and no `.fastgate/fastgate.yaml` that takes its \
-place. fastgate reads only the YAML files in `.fastgate/`, so nothing runs before the config is \
-moved. fastgate 0.9.0 is the last version that can convert it. Install it beside this one, and \
-with it run `fastgate config migrate`, which shows the new files and writes nothing, then the same \
-with `--write`. The old files stay, and nothing reads them. As a warning, this code names a \
-`fastgate.toml` in `~/.fastgate` that stands beside the new `fastgate.yaml`.",
     next: Some("fastgate help config-files"),
 };
 

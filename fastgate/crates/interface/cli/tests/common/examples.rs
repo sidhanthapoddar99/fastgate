@@ -45,7 +45,7 @@ impl Sample {
     /// `main`, as in every sample.
     pub(crate) fn of_the_examples() -> Self {
         let sample = Self::new();
-        sample.take_new_form(API);
+        sample.configure_example(API);
         commit(sample.dir.path(), "the config in .fastgate/");
         sample
     }
@@ -57,7 +57,7 @@ impl Sample {
             let file = format!("tests/test_items.py::{test}");
             write(sample.dir.path(), &file, "true\n");
         }
-        sample.take_new_form(CASES);
+        sample.configure_example(CASES);
         commit(sample.dir.path(), "the config in .fastgate/");
         sample
     }
@@ -100,7 +100,7 @@ impl Sample {
     fn python() -> Self {
         let sample = Self::new();
         let root = sample.dir.path();
-        sample.take_new_form(&format!("{PYTHON}{API}"));
+        sample.configure_example(&format!("{PYTHON}{API}"));
         write(root, ".fastgate/languages/python.yaml", TOOLS);
         write(root, "app/a.py", "value = 1\n");
         write(root, "app/pkg/a.py", "value: int = 1\n");
@@ -111,7 +111,7 @@ impl Sample {
     }
 
     /// Gives the sample the settings of the examples and this boundary `api`.
-    fn take_new_form(&self, boundary: &str) {
+    fn configure_example(&self, boundary: &str) {
         self.config(&[
             ("fastgate.yaml", PROJECT),
             ("boundaries/api.yaml", boundary),

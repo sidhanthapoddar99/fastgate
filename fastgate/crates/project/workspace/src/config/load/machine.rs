@@ -7,7 +7,6 @@ use crate::config::de::{Sink, read as read_value};
 use crate::config::keys::options::CONFIG_DIR;
 use crate::config::tree::Node;
 use crate::config::tree::source::Source;
-use fastgate_base::config_files::OLD_MAIN;
 use fastgate_diag::{Diagnostic, codes};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -93,8 +92,6 @@ fn verify_choice(mut choice: MachineFolder, found: &mut Found) -> Option<Machine
             ));
             return None;
         }
-        // Whoever reads the folder says what to do with the settings of an older fastgate.
-        Err(_) if choice.path.join(OLD_MAIN).is_file() => {}
         Err(error) => {
             found.faults.push(choice.source.place(
                 Diagnostic::io(&codes::config::BAD_CONFIG_DIR, &file, "read", &error),

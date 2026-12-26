@@ -84,9 +84,7 @@ impl Project {
     /// [`Self::new`] with the folders of `sample`.
     fn of(sample: Sample, files: &[(&str, &str)]) -> Self {
         let root = sample.dir.path();
-        // The template's own config has the form of before.
         std::fs::remove_dir_all(root.join(".fastgate")).expect("removed");
-        let _ = std::fs::remove_file(root.join("fastgate.toml"));
         let notes = root.join(".git/notes");
         std::fs::create_dir(&notes).expect("a folder");
         let project = Self {

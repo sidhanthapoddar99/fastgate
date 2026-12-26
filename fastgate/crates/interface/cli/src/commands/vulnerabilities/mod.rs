@@ -62,7 +62,7 @@ pub(crate) const SPEC: Spec = Spec {
                 },
             ],
             failing: &[Example {
-                run: "fastgate vulnerabilities --config no-such-file.toml",
+                run: "fastgate vulnerabilities --config missing/.fastgate/fastgate.yaml",
                 does: "Exit 2: the project file is missing",
             }],
             related: &["doctor", "check"],

@@ -177,7 +177,7 @@ fn a_run_and_a_gate_name_what_set_their_end() {
     }
 }
 
-/// Task E1 (new form): when every selected check waits on a synchronous recipe, waiting time
+/// When every selected check waits on a synchronous recipe, waiting time
 /// before the checks start is recorded as `"step"` (never `"setup"`) and the recipe appears first
 /// in `end_set_by`.
 #[test]
@@ -185,7 +185,6 @@ fn a_run_with_a_sync_recipe_names_step_and_end_set_by() {
     let sample = Sample::new();
     let root = sample.dir.path();
     let _ = std::fs::remove_dir_all(root.join(".fastgate"));
-    let _ = std::fs::remove_file(root.join("fastgate.toml"));
     sample.write(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
     sample.write(
         ".fastgate/recipes/generate.yaml",
@@ -201,7 +200,7 @@ fn a_run_with_a_sync_recipe_names_step_and_end_set_by() {
     write_workspace(root, &CRATES.map(|name| (name, "", test)));
     generate_lockfile(root);
     sample.write(".gitignore", "/target\n/made\n");
-    commit(root, "new-form sync recipe crates");
+    commit(root, "sync recipe crates");
     let tools = tempfile::tempdir().expect("tools");
     let slow = "case \"$*\" in *--no-run*) sleep 5 ;; esac\n";
     let path = fixture::cargo_shim(tools.path(), slow);

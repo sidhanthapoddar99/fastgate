@@ -60,8 +60,7 @@ impl Project {
         Self::made(&std::env::temp_dir(), language, files)
     }
 
-    /// One whose checkout lies in `parent`. With a `fastgate.toml` among the files it has that
-    /// config alone.
+    /// One whose checkout lies in `parent`.
     fn made(parent: &Path, language: &str, files: &[(&str, &str)]) -> Option<Self> {
         for tool in ["cmake", "ctest", "cc", "c++"] {
             let works = Command::new(tool).arg("--version").output();
@@ -84,16 +83,9 @@ impl Project {
             .args(["home", "init"])
             .output();
         assert!(made.expect("run fastgate").status.success());
-        if files.iter().all(|(name, _)| *name != "fastgate.toml") {
-            project.config(C, language);
-        }
+        project.config(C, language);
         for (name, text) in files {
-            if *name == "fastgate.toml" {
-                crate::common::write_project(project.sample.dir.path().join(name), text)
-                    .expect("config");
-            } else {
-                project.write(name, text);
-            }
+            project.write(name, text);
         }
         commit(project.sample.dir.path(), "A CMake project");
         Some(project)

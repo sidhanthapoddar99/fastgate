@@ -11,7 +11,6 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::config_files::PROJECT as CONFIG;
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_workspace::config::form::SINCE;
 use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FOLDER, folder_is_home};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::init::project_folder::{self, NewFile};
@@ -41,14 +40,14 @@ pub(crate) const SPEC: Spec = Spec {
         ],
         failing: &[Example {
             run: "fastgate init",
-            does: "Exit 2: .fastgate/fastgate.yaml already exists, or a config of an older form does",
+            does: "Exit 2: .fastgate/fastgate.yaml already exists",
         }],
         related: &["check", "plan", "run"],
         exit_codes: &[
             (0, "something new was written, or the config was printed"),
             (
                 2,
-                "everything exists already, the project has a config of an older form, the folder is in no git work tree, or no manifest proves a check",
+                "everything exists already, the folder is in no git work tree, or no manifest proves a check",
             ),
             (3, "the file could not be written, or git failed"),
         ],
@@ -71,8 +70,7 @@ fn command() -> Command {
              format and type check follow from these two, so a file says only what differs. A \
              .gitignore in .fastgate/ leaves out local/, which holds one person's own. An existing \
              file is never replaced, so in a project that has a config it adds that .gitignore \
-             when it is missing and nothing else. It writes nothing beside a config of fastgate 0.8, \
-             which fastgate 0.9.0 can still convert. To change an answer, edit the file.",
+             when it is missing and nothing else. To change an answer, edit the file.",
         )
         .arg(
             Arg::new("print")
@@ -95,9 +93,6 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     let folder = project_folder::missing(&root)?;
     if kept && !print {
         return add_folder(&root, &path, &folder);
-    }
-    if !kept && let Some(old) = project_folder::older_config(&root)? {
-        return Err(older(&old));
     }
     room(&root)?;
     let mut files = Repo::open(&root)?.files()?;
@@ -310,19 +305,6 @@ fn present(path: &Path) -> Result<bool, Failure> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(Diagnostic::io(&codes::config::UNREADABLE, path, "read", &e).into()),
     }
-}
-
-/// A second config beside an older one would leave out what the older one says.
-fn older(path: &Path) -> Failure {
-    let why = format!(
-        "this project has a config of fastgate 0.8, {}, so init writes nothing. Delete it, or let \
-         fastgate {SINCE} convert it, the last version that can: `fastgate config migrate`",
-        path.display()
-    );
-    Diagnostic::error(&codes::config::OLD_LAYOUT, why)
-        .at(Location::file(path))
-        .next("fastgate help config-files")
-        .into()
 }
 
 fn exists(path: &Path) -> Failure {

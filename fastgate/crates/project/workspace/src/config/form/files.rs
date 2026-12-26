@@ -188,9 +188,6 @@ pub(crate) fn of(folder: &Path, path: &Path) -> Option<Found> {
 fn level(folder: &Path, local: bool, listed: &mut Listed) -> io::Result<()> {
     for name in listed.folders.read(folder)? {
         let path = folder.join(&name);
-        if of_the_old_form(&path) {
-            continue;
-        }
         let Some(text) = name.to_str() else {
             listed
                 .strays
@@ -217,19 +214,11 @@ fn level(folder: &Path, local: bool, listed: &mut Listed) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the file or folder belonged to the config of fastgate 0.8. It may stay beside the new
-/// files, and nothing reads it.
-fn of_the_old_form(path: &Path) -> bool {
-    let ending = path.extension();
-    ending.is_some_and(|ending| ending == "toml" || ending == "old")
-        || path.ends_with("resources/scripts")
-}
-
 fn shelf_files(folder: &Path, shelf: Shelf, local: bool, listed: &mut Listed) -> io::Result<()> {
     for name in listed.folders.read(folder)? {
         let path = folder.join(&name);
         let text = name.to_str().unwrap_or_default();
-        if is_left_alone(text) || of_the_old_form(&path) {
+        if is_left_alone(text) || (shelf == Shelf::Resources && text == SCRIPTS) {
             continue;
         }
         let stem = text.strip_suffix(".yaml").filter(|stem| !stem.is_empty());

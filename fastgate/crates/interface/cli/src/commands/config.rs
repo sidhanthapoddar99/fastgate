@@ -29,7 +29,7 @@ const SHOW: Doc = Doc {
     ],
     failing: &[
         Example {
-            run: "fastgate config show --config missing.toml",
+            run: "fastgate config show --config missing/.fastgate/fastgate.yaml",
             does: "Exit 2: the named project file does not exist",
         },
         Example {

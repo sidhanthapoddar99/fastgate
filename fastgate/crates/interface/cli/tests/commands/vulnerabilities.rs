@@ -253,8 +253,6 @@ fn a_machine_that_checks_nothing_says_so_and_never_says_safe() {
     let home = sample.home.path().join("fastgate");
     let off = "reserve: { disk-floor: 0KiB }\nvulnerabilities: { enabled: false }\n";
     std::fs::write(home.join("fastgate.yaml"), off).expect("the settings");
-    // Settings of an older fastgate beside them only cost a warning.
-    let _ = std::fs::remove_file(home.join("fastgate.toml"));
     let (doc, out) = sample.json(COMMAND);
     assert_eq!(code(&out), 3, "{doc:#}");
     conforms(&sample, COMMAND, &doc);
