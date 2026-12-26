@@ -547,7 +547,6 @@
         "checkout": { "$ref": "#/$defs/checkout" },
         "outcome": { "enum": ["checked", "no-work"] },
         "summary": { "$ref": "#/$defs/check-summary" },
-        "run_graph": { "$ref": "#/$defs/run_graph" },
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "commands": { "type": "object", "description": "The project's own `custom` commands of this kind, run beside the built-in checks. Absent when none were selected." },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
@@ -690,7 +689,6 @@
           "items": { "type": "string" },
           "description": "The first folders that Git ignores and whose files are not in the key of a target that declares no inputs."
         },
-        "graph": { "$ref": "#/$defs/compared" },
         "rerun_cause": { "$ref": "#/$defs/rerun_cause" },
         "programs": {
           "type": "array",
@@ -730,65 +728,6 @@
             }
           }
         }
-      }
-    },
-    "compared": {
-      "type": "object",
-      "description": "What the project's run graph did or would have done, beside what the passes did. Absent where no graph was asked.",
-      "required": ["result"],
-      "additionalProperties": false,
-      "properties": {
-        "result": {
-          "enum": ["both_reuse", "both_run", "only_passes_reuse", "only_graph_reuses", "not_compared"],
-          "description": "A pass that is run to check it counts as one that the passes reuse."
-        },
-        "decided": {
-          "type": "boolean",
-          "description": "True when the run graph decided this target rather than only looking on beside the passes. Absent when false."
-        },
-        "why": { "type": "string", "description": "Why the graph ran or would have run it, or why nobody can say what it did or would have done." },
-        "origin": { "type": "string", "description": "The run whose result the graph gave or would have given." },
-        "saw": {
-          "type": "array",
-          "minItems": 1,
-          "items": { "type": "string" },
-          "description": "With only_graph_reuses: what the passes saw and the graph did not."
-        },
-        "afterwards": {
-          "enum": ["same", "other_cases", "red", "wrong_green", "unknown"],
-          "description": "How a fresh run ended that the graph had a green result for: same when it found what the graph's result had found, other_cases when it is green over other cases or files, red when nobody can say that its files stood still, wrong_green when it is red over the very files that the graph called or would have called green."
-        },
-        "others": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 9,
-          "items": { "type": "string" },
-          "description": "With other_cases: the first names that only one of the two results has, or that ended another way."
-        },
-        "keys": {
-          "type": "object",
-          "description": "With only_graph_reuses: the parts of both keys, each a hash.",
-          "required": ["graph", "passes"],
-          "additionalProperties": false,
-          "properties": {
-            "graph": { "type": "object", "additionalProperties": { "type": "string" } },
-            "passes": { "type": "object", "additionalProperties": { "type": "string" } }
-          }
-        }
-      }
-    },
-    "run_graph": {
-      "type": "object",
-      "description": "How often the project's run graph agreed with the kept passes, over the targets and parts, or the checks, of the run. Absent where no graph was asked.",
-      "required": ["both_reuse", "both_run", "only_passes_reuse", "only_graph_reuses", "not_compared", "wrong_greens"],
-      "additionalProperties": false,
-      "properties": {
-        "both_reuse": { "type": "integer", "minimum": 0 },
-        "both_run": { "type": "integer", "minimum": 0 },
-        "only_passes_reuse": { "type": "integer", "minimum": 0 },
-        "only_graph_reuses": { "type": "integer", "minimum": 0 },
-        "not_compared": { "type": "integer", "minimum": 0 },
-        "wrong_greens": { "type": "integer", "minimum": 0, "description": "Those that the graph had a green result for and that ended red over the same files." }
       }
     },
     "native-unit": {

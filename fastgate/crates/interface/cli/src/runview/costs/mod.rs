@@ -18,13 +18,13 @@ mod why_ran;
 pub(crate) use asked::own_args;
 pub(crate) use proofs::{Leaf, leaves};
 pub(crate) use run_end::{line as run_end_line, unopened_lines as run_unopened_lines};
-pub(crate) use rungs::{Listed as InReport, Rung};
+pub(crate) use rungs::Rung;
 pub(crate) use saved::LastSave;
 
 use super::listed::{Cases, Ended};
 use super::rows;
 use fastgate_analytics::commands::{
-    self, Beside, Command, LANE_WAIT, Listed, Measured, Proof, Records, Span, spent_in, split,
+    self, Command, LANE_WAIT, Listed, Measured, Records, Span, spent_in, split,
 };
 use fastgate_base::starter::Starter;
 use fastgate_base::trace::TracePacket;
@@ -125,8 +125,6 @@ pub(crate) struct Costs {
     pub command: Command,
     /// What it leaves beside its costs, but for the files that changed.
     records: Records,
-    /// What the run graph would have done with each thing that it worked on.
-    pub beside: Vec<Beside>,
     /// The tracked files that differ from the commit, when git said so in time.
     tracked: Option<saved::Saved>,
     /// The code of its first error.
@@ -305,12 +303,9 @@ pub(crate) fn of(
         proofs: proofs::all((tests, rungs), &origin, started_ms),
         builds: builds::used(tests, started_ms),
     };
-    let listed = rungs::targets(Proof::TEST, tests).into_iter();
-    let listed = listed.chain(rungs::units(rungs));
     let whole_boot_ms = u64::try_from(whole.as_millis()).unwrap_or(u64::MAX);
     let began_ms = fastgate_base::time::boot_ms().saturating_sub(whole_boot_ms);
     let mut costs = Costs {
-        beside: listed.filter_map(super::compared::beside).collect(),
         code: rows(doc, "diagnostics")
             .find(|row| row["severity"] == "error")
             .and_then(|row| row["code"].as_str())

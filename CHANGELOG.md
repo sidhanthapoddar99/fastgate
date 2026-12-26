@@ -6,6 +6,7 @@ Changed
 
 - **The run graph always decides reuse.** Remove `run-graph` from the home file and any overrides. The value `decide` gives a warning. Other values stop the run. Version 0.9.3 was the last with a fallback.
 - Sharing a home with fastgate 0.9.1 or earlier is unsupported.
+- The comparison report and `fastgate analyze graph` are gone. Use `fastgate why <check>` for a check's decision.
 
 ## 0.9.3
 

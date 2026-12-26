@@ -7,7 +7,6 @@ mod change;
 mod elsewhere;
 mod failures;
 mod findings;
-mod graph;
 mod hours;
 mod kept;
 pub(super) mod live;
@@ -112,7 +111,6 @@ pub(crate) const SPEC: Spec = Spec {
         change::compare::DOC,
         change::trend::DOC,
         reuse::DOC,
-        graph::DOC,
         hours::DOC,
         machine::DOC,
         failures::DOC,
@@ -132,8 +130,7 @@ fn command() -> Command {
              something got faster, `fastgate analyze trend <TARGET>` since when, and `fastgate \
              analyze reuse` why targets ran again. `fastgate analyze time` splits the time by day, \
              target, worktree or starter, `machine` tells whether the machine held the runs back, \
-             `failures` what went red, and `graph` how the run graph compares with the kept \
-             passes. It reads the records only, never a log, and changes nothing. A \
+             `failures` what went red. It reads the records only, never a log, and changes nothing. A \
              number that nobody measured reads unknown, never 0, and a sum says how many of its \
              parts are unknown; with less than half of them recorded it reads unknown too. The \
              store keeps the newest days with runs, 90 unless `retention.history-days` in \
@@ -156,7 +153,6 @@ fn command() -> Command {
         .subcommand(change::compare::command())
         .subcommand(change::trend::command())
         .subcommand(reuse::command())
-        .subcommand(graph::command())
         .subcommand(hours::command())
         .subcommand(machine::command())
         .subcommand(failures::command())
@@ -173,7 +169,6 @@ fn answered(m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(("compare", sub)) => change::compare::run(sub),
         Some(("trend", sub)) => change::trend::run(sub),
         Some(("reuse", sub)) => reuse::run(sub),
-        Some(("graph", sub)) => graph::run(sub),
         Some(("time", sub)) => hours::run(sub),
         Some(("machine", sub)) => machine::run(sub),
         Some(("failures", sub)) => failures::run(sub),

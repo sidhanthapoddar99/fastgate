@@ -390,9 +390,6 @@ impl<'a> Reports<'a> {
         let mut doc = self.document(dir, steps, peak_width)?;
         let (mut targets, mut cases) = (doc["targets"].take(), doc["cases"].take());
         overlap::note(&mut targets, &mut cases, overlap);
-        if let Some(counts) = crate::runview::compared::of_targets(&targets) {
-            doc["run_graph"] = counts;
-        }
         (doc["targets"], doc["cases"]) = (targets, cases);
         doc["ok"] = json!(exit == 0);
         doc["exit_code"] = json!(exit);

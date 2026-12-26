@@ -20,7 +20,6 @@
 | Why did this run take longer than that one? | `fastgate analyze compare <ID> <ID>`, the earlier one first |
 | Since when is this check slower? | `fastgate analyze trend <check>` |
 | Why do tests, lint or type check run again instead of answering from their last pass? | `fastgate analyze reuse` |
-| Would the run graph have given the right answers? | `fastgate analyze graph` |
 | Behind which run did this one wait? | `fastgate analyze run <ID>` |
 | What happened on another machine? | `fastgate analyze --from <zip>`, with a zip that `fastgate export` wrote there |
 | Which test cases are slow? | `fastgate times`, because `analyze` stops at the check |
@@ -341,25 +340,6 @@ The runs that chose some of the cases
 - The reason names the parts that changed and the first variable or ignored file, and never a changed file that Git tracks. For a run whose report is still there, `fastgate analyze run <ID>` has the whole sentence.
 - A group of tests counts, and so does each check of the other rungs of a gate, such as one linter in one folder. `kind` in the list of checks tells them apart. `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. With `--target` only that group of tests counts.
 - Two runs are in the same state when the command, the worktree, the commit, the version of fastgate, the number of uncommitted files and the time the newest was saved are the same. That holds for a checkout without an uncommitted file too. An older run in such a checkout does not say its state.
-
-## How the run graph compares with the passes
-
-Each run compares the project's run graph against the kept passes; by default `run-graph: decide` lets the graph decide what runs, while `run-graph: beside` lets the passes decide (`04_reuse.md` § The run graph). `fastgate analyze graph` adds these comparisons up. It takes the filters of `fastgate analyze` but `--target`. Each run keeps its comparisons for as long as the run itself is kept, and an export carries them.
-
-| Answer | What it means |
-|---|---|
-| both reuse, both run it | the two agree |
-| only the passes reuse | the work ran although a kept pass stood (under `beside`, the pass answered and the graph would have run it). That costs time and is never wrong |
-| only the graph reuses | the graph answered and nothing ran (under `beside`, the work ran and the graph would have answered it) |
-| not compared | nobody can say how the graph compared, and the reason stands in the list below |
-
-- Read `compared` under "What that is worth" first. When only a small share of the work was compared, no disagreement says little.
-- The last part names every check that the graph had a green result for and that ended red: its run, whose green it was, and what the passes saw. `--top` never cuts that list. `WRONG GREEN` there means red over the same files. It is a fault in fastgate, so report it. A plain "red" can be one whose files changed while it ran.
-- A check that found only a warning counts as red, because no pass is kept of one either.
-- `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. Their comparison is in `run_graph` of their own `--json`.
-- With `run-graph: off` everything stands under "not compared".
-- `(4 unknown)` beside a time counts the work whose time nobody measured. fastgate does not measure the processor time of a check, or how long each part of a check took when its pass was earned.
-- There is nothing to do about a disagreement. Where the passes decide, no run of yours was wrong because of it. Where the graph decides, "only the graph reuses" means that it answered, and "only the passes reuse" that the work ran although a pass stood.
 
 ## Traps
 
