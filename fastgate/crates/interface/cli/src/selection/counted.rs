@@ -40,7 +40,7 @@ pub(super) fn add(
         })
     });
     let settings = settings.unwrap_or_default();
-    let recipes = moved(loaded, repo, look.as_ref(), &changes.paths);
+    let recipes = moved(loaded, repo, look.as_ref(), changes);
     for name in loaded.config.runs.keys().chain(loaded.config.checks.keys()) {
         for part in loaded.config.execution_names(name) {
             if let Some(path) = commands.get(part) {
@@ -94,13 +94,13 @@ fn look(
     }
 }
 
-/// Each recipe that must run again because of one of `changed`, with the path. Before fastgate has
+/// Each recipe that must run again because of one of `changes`, with the path. Before fastgate has
 /// a home here, the names in the config say which files count.
 fn moved(
     loaded: &Loaded,
     repo: &Repo,
     look: Option<&Arc<keys::Look>>,
-    changed: &[String],
+    changes: &Changes,
 ) -> BTreeMap<String, String> {
     let blocks = &loaded.config.recipes.blocks;
     if blocks.is_empty() {
@@ -110,13 +110,17 @@ fn moved(
     let known = kept.and_then(|(home, project)| {
         crate::languages::of_project((loaded, &home, &project), None, |languages| {
             let blocks = Blocks::open(loaded, (&home, &project), languages)?;
-            Some(blocks.moved(changed, look))
+            Some(blocks.moved((&changes.paths, &changes.untracked), look))
         })
     });
     known.unwrap_or_else(|| {
         let moved = blocks.iter().filter_map(|(name, block)| {
             let named = Chosen::new(&block.selectors(), "a recipe's inputs", &mut Vec::new())?;
-            let path = changed.iter().find(|path| named.holds(path))?;
+            let made = Chosen::new(&block.writes, "a recipe's outputs", &mut Vec::new());
+            let path = changes
+                .paths
+                .iter()
+                .find(|path| named.holds(path) || made.as_ref().is_some_and(|w| w.holds(path)))?;
             Some((name.clone(), path.clone()))
         });
         moved.collect()

@@ -82,29 +82,75 @@ impl Blocks<'_> {
     }
 
     /// The first of `changed`, paths from the project's main folder, that counts for the block, or
-    /// a file that Git ignores and that changed since the block ran here.
+    /// a file that it made or that Git ignores and that changed since the block ran here.
     pub(super) fn moved_by(
         &self,
         name: &str,
-        changed: &[String],
+        (changed, untracked): (&[String], &BTreeSet<String>),
         moment: &Moment,
     ) -> Option<String> {
         let block = self.block(name);
         let record = self.record(name, moment);
         let makes = self.makes(block);
-        let changed: Vec<&String> = changed.iter().filter(|path| !makes(path)).collect();
-        if let Some(first) = changed.first() {
+        let good = record.as_deref().filter(|record| record.failed.is_none());
+        let wrote = |path: &&String| makes(path) && (good.is_none() || !untracked.contains(*path));
+        if let Some(path) = changed.iter().find(wrote) {
+            return Some(path.clone());
+        }
+        let inputs: Vec<&String> = changed.iter().filter(|path| !makes(path)).collect();
+        if let Some(first) = inputs.first() {
             let moved = match block.reads_unknown() {
                 Some(_) => Some((*first).clone()),
                 // Without an answer of its tools nobody knows its inputs.
-                None => (self.first_of(block, &changed, record.as_deref(), moment))
+                None => (self.first_of(block, &inputs, record.as_deref(), moment))
                     .unwrap_or_else(|_| Some((*first).clone())),
             };
             if moved.is_some() {
                 return moved;
             }
         }
-        self.ignored_moved(block, record.as_deref()?, moment)
+        let record = record.as_deref()?;
+        if let Some(path) = good.and_then(|good| self.made_moved(name, block, good, moment)) {
+            return Some(path);
+        }
+        self.ignored_moved(block, record, moment)
+    }
+
+    /// A file that the block makes and that is gone, added, or changed since its last good end.
+    fn made_moved(
+        &self,
+        name: &str,
+        block: &Block,
+        record: &Record,
+        moment: &Moment,
+    ) -> Option<String> {
+        if block.makes_unknown() {
+            return None;
+        }
+        match self.made(name, moment) {
+            Ok(made) if made.each == record.made.each => None,
+            Ok(made) => made
+                .each
+                .iter()
+                .find(|(path, digest)| record.made.each.get(*path) != Some(*digest))
+                .map(|(path, _)| path.clone())
+                .or_else(|| {
+                    record
+                        .made
+                        .each
+                        .keys()
+                        .find(|path| !made.each.contains_key(*path))
+                        .cloned()
+                }),
+            Err(_) => record
+                .made
+                .each
+                .keys()
+                .find(|path| !self.root.join(path).exists())
+                .or_else(|| record.made.each.keys().next())
+                .cloned()
+                .or_else(|| taken(&block.writes).next().map(|glob| glob.glob.clone())),
+        }
     }
 
     fn first_of(
