@@ -111,7 +111,7 @@ impl<'a> Cases<'a> {
         workers.remember(self.exports.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         workers.loss.extend_from_slice(self.loss);
         let mut instance = Instance {
-            grant: self.batch.grant,
+            batch: &self.batch,
             retirement: self.retirement,
             workers: Some(workers),
             taken: Vec::new(),
@@ -150,7 +150,7 @@ impl<'a> Cases<'a> {
 }
 
 pub(crate) struct Instance<'a> {
-    grant: &'a dyn ResourceGrant,
+    batch: &'a Batch<'a>,
     retirement: &'a Mutex<Retirement>,
     workers: Option<Workers>,
     /// The fresh copies of this test, each with where it goes back to.
@@ -181,10 +181,16 @@ impl Instance<'_> {
         for (shelf, taken) in self.taken.drain(..) {
             // A process that may still run can still use its copy, which then stays.
             if gone {
-                shelf.back(taken);
+                shelf.back(self.batch, taken);
             }
         }
-        Retirement::end(self.retirement, workers, Some(self.grant), gone, startup);
+        Retirement::end(
+            self.retirement,
+            workers,
+            Some(self.batch.grant),
+            gone,
+            startup,
+        );
     }
 }
 

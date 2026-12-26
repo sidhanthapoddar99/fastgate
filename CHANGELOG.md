@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3
+
+Fixed
+
+- **Slow cleanup no longer fills a service with used copies.** With `refresh: each-test`, copies waiting for cleanup share the space for copies made ahead. With `at-once: 40` on 64 cores, at most 80 copies live at once across all groups and runs.
+
 ## 0.9.2
 
 Added
