@@ -240,3 +240,47 @@ fn the_project_of_a_boundary_can_be_one_that_a_recipe_makes() {
         );
     }
 }
+
+#[test]
+fn go_package_paths_start_at_the_groups_working_folder() {
+    let text = "language: go\npaths: [module/api/sub/**]\ntest: { unit: { root: module/api } }\n";
+    let loaded = Project::new(&[
+        ("module/go.mod", "module example.test/work\ngo 1.24\n"),
+        ("module/api/sub/a_test.go", "package sub\n"),
+        (".fastgate/boundaries/api.yaml", text),
+    ])
+    .loaded();
+    let target = &loaded.project.target["api.unit"].value;
+    assert_eq!(target.cwd.as_ref().unwrap().value, "module/api");
+    assert_eq!(target.packages[0].value, "./sub/...");
+}
+
+#[test]
+fn a_rust_group_root_changes_its_manifest_and_leaves_boundary_checks_in_place() {
+    let cargo = "[package]\nname = 'sample'\nversion = '0.1.0'\n[workspace]\n";
+    let load = |folder: &str| {
+        let config = format!(
+            "language: rust\npaths: [api/**]\nuses: [other]\ntest:\n  \
+             own: {{ packages: [sample] }}\n  peer: {{ root: {folder}, packages: [sample] }}\n"
+        );
+        Project::new(&[
+            (".fastgate/boundaries/api.yaml", &config),
+            (".fastgate/boundaries/other.yaml", "paths: [peer/**]\n"),
+            ("api/Cargo.toml", cargo),
+            ("api/src/lib.rs", ""),
+            ("peer/Cargo.toml", cargo),
+            ("peer/src/lib.rs", ""),
+        ])
+        .loaded()
+    };
+    let (before, after) = (load("api"), load("peer"));
+    for kind in ["lint", "format", "typecheck"] {
+        let checks = Vec::from_iter(after.checks_for(kind, Some("api")));
+        assert_eq!(checks.len(), 1);
+        assert_eq!(after.config.checks[checks[0]].unit.root, "api");
+    }
+    let peer = &after.project.target["api.peer"].value;
+    assert_eq!(peer.manifest.as_ref().unwrap().value, "peer/Cargo.toml");
+    assert_eq!(before.counted("api.own"), after.counted("api.own"));
+    assert_ne!(before.counted("api.peer"), after.counted("api.peer"));
+}

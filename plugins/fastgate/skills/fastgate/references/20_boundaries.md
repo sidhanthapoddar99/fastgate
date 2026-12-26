@@ -174,6 +174,20 @@ fastgate does not leave a test out of one group because another one has it, so s
 | `change` | only when a file that it reads changed |
 | `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. Neither `fastgate gate` nor `fastgate run <boundary>` starts it, and both say `not run: web.browser (when: asked)`; a boundary with only `when: asked` groups is an error naming them |
 
+### A group with its own root
+
+Use a group's `root` when only its tests start in another folder. For example, a boundary for scripts can run a package from the workspace of a boundary it uses.
+
+```yaml
+language: rust
+paths: [scripts/check]
+uses: [code]
+test:
+  smoke: { root: apps/api, packages: [server], programs: [lib] }
+```
+
+With no boundary `root`, Rust looks for `Cargo.toml` in the group's folder and its parents. A working folder outside the Cargo project can still use the boundary's manifest. Go package paths start at the group's folder. Lint, format and type checks still follow the boundary. Keep the code in `paths` or `uses` so edits count for the pass.
+
 ## Files that a test reads
 
 fastgate sees by itself the files of the boundary and of `uses`, what a Rust or C build read, and on Linux many files that a test opens. Name the rest, because an edit to a file that nobody counts leaves an old pass standing:
