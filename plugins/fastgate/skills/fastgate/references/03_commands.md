@@ -72,6 +72,8 @@ Runs tests, and judges each one against its time limit. A test with no result is
 - A run and a gate that took over 5 seconds say what set their end: `types 3.0s, then the build of api and web 16s, then api.live 9.0s set the end of the run`. When a run is too slow, look at these first.
 - On Linux, `--write-cap <bytes>` stops the run once it wrote more than that to the disk.
 
+With `fastgate run --no-fail-fast`, a group that selects no cases fails with FG6013 and the other groups finish. A build failure can still stop the run.
+
 A pass over `case-limit` warns with FG6011 and can be reused. Exit 1 means that a test failed, crashed or timed out, or that a build failed. A timeout on an overloaded machine gives exit 3. Exit 3 means that something has no result, such as a test whose process the kernel ended for memory, or that `--changed` found no change. When the tests of a Rust group do not build, its doctests do not run either, and the log says so.
 
 ## `fastgate gate`

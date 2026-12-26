@@ -7,6 +7,7 @@ Fixed
 - With Jest's `testRegex`, `fastgate init` now writes the test folders from `roots` or lets Jest find the full suite. A nested project could make `fastgate check` stop with FG2013.
 - `fastgate init` turns off the automatic TypeScript check when it cannot find a `tsconfig.json` at the boundary root or above it. It explains how to add the project's own command.
 - Rust groups with `programs: [doc]` no longer expect doctest reports from libraries that Cargo cannot doctest, such as a `cdylib` on its own.
+- With `--no-fail-fast`, a group that selects no cases still fails with FG6013 and other groups can finish.
 
 ## 0.9.5
 

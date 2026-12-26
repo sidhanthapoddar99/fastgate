@@ -323,10 +323,12 @@ fn doctests_whose_output_is_cut_off_never_pass() {
     }
 }
 
+const CDYLIB: &str = "\n[lib]\ncrate-type = ['cdylib']\n";
+
 #[test]
 fn doc_only_skips_foreign_libraries_and_keeps_mixed_ones() {
     let sample = workspace();
-    add(&sample, "a/Cargo.toml", "\n[lib]\ncrate-type = ['cdylib']\n");
+    add(&sample, "a/Cargo.toml", CDYLIB);
     add(
         &sample,
         "b/Cargo.toml",
@@ -337,4 +339,22 @@ fn doc_only_skips_foreign_libraries_and_keeps_mixed_ones() {
     assert_eq!(exit, 0, "{json}\n{log}");
     assert_eq!(json["cases"]["passed"], 2, "{json}");
     assert_eq!(log.matches(OPENS).count(), 1, "{log}");
+}
+
+#[test]
+fn no_tests_fails_its_group_without_stopping_the_other_group() {
+    let sample = workspace();
+    add(&sample, "a/Cargo.toml", CDYLIB);
+    groups(
+        &sample,
+        "empty: { programs: [doc], packages: [a] }\ngood: { programs: [doc], packages: [b] }",
+    );
+    let args = ["run", "--json", "--no-fail-fast"];
+    let (exit, json, _) = run_with(&sample, &args, &[]);
+    assert_eq!(exit, 1, "{json}");
+    assert_eq!(json["targets"][0]["status"], "no_tests", "{json}");
+    let diagnostics = json["diagnostics"].as_array().unwrap();
+    assert!(diagnostics.iter().any(|d| d["code"] == "FG6013"), "{json}");
+    assert_eq!(json["targets"][1]["status"], "passed", "{json}");
+    assert_eq!(json["targets"][1]["cases"]["passed"], 2, "{json}");
 }
