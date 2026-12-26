@@ -150,8 +150,9 @@ so. --no-cache does it for one run.
 
 The graph keeps results for up to 30 days. An unused graph goes one day after
 the limit set by retention.cache-days. For manual cleanup, retention.max-pass-bytes
-limits separate result files to 512 MiB per project by default. Run fastgate cache
-prune to preview removals. Changing the byte limit leaves graph results alone.
+limits separate result files to 512 MiB per project by default. Run
+`fastgate cache prune` to preview removals. Changing the byte limit leaves
+graph results alone.
 
 Related:
   fastgate help selection      how a change selects tests
