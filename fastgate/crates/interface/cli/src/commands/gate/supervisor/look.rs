@@ -85,6 +85,18 @@ impl Selected {
         picked.map(|(_, picked)| picked.as_ref().map_or(&[][..], |picked| &picked.targets))
     }
 
+    /// Only the lookup uses this joint selection. Each rung keeps its own report and reasons.
+    fn together(&self) -> Option<Cow<'_, Picked>> {
+        let mut picks = self.commands.iter().filter_map(|(_, pick)| pick.as_ref());
+        let mut all = Cow::Borrowed(picks.next()?);
+        for picked in picks {
+            let all = all.to_mut();
+            all.targets.extend_from_slice(&picked.targets);
+            all.rust_scopes.extend(picked.rust_scopes.clone());
+        }
+        Some(all)
+    }
+
     /// Whether stored passes could answer every native unit. A command unit may always keep one.
     fn may_be_answered(&self, inputs: &Inputs) -> bool {
         let native = BESIDE.into_iter().filter_map(Step::native);
@@ -112,57 +124,69 @@ impl Work<'_, '_> {
         &self,
         selected: &'s Selected,
         ground: &mut Ground,
+        diagnostics: &mut Vec<fastgate_diag::Diagnostic>,
     ) -> Result<Vec<Found<'s>>, Left> {
         let mut clippy = selected
             .pair
             .as_ref()
             .and_then(|pair| self.shared_clippy(pair));
-        (selected.commands.iter())
-            .map(|(step, commands)| {
-                let start = Instant::now();
-                let _check = fastgate_base::trace::target_span("check_run", step.name());
-                let outcome = match step.native() {
-                    Some(kind) => {
-                        let given = (clippy.as_mut(), &mut *ground);
-                        self.native(kind, selected.native(kind), given)?.0
-                    }
-                    None => self.inputs.check(),
-                };
-                let own = Row::outcome(*step, outcome, start.elapsed());
-                if !own.status.passes() {
-                    return Err(Left::default());
+        let mut found = Vec::new();
+        for (step, commands) in &selected.commands {
+            let start = Instant::now();
+            let _check = fastgate_base::trace::target_span("check_run", step.name());
+            let outcome = match step.native() {
+                Some(kind) => {
+                    let given = (clippy.as_mut(), &mut *ground);
+                    self.native(kind, selected.native(kind), given)?.0
                 }
-                let commands = commands.as_ref().map(|picked| {
-                    ground.runs(picked);
-                    self.answers(picked, ground)
-                });
-                Ok(Found {
-                    own,
-                    commands: commands.transpose()?,
-                    took: start.elapsed(),
-                })
-            })
-            .collect()
+                None => self.inputs.check(),
+            };
+            let own = Row::outcome(*step, outcome, start.elapsed());
+            if !own.status.passes() {
+                return Err(Left::default());
+            }
+            found.push(Found {
+                own,
+                commands: commands
+                    .as_ref()
+                    .map(|picked| (picked, Answered::default())),
+                took: start.elapsed(),
+            });
+        }
+        if let Some(all) = selected.together() {
+            let warnings = self.answers(&all, ground, &mut found)?;
+            diagnostics.extend(warnings);
+        }
+        Ok(found)
     }
 
-    fn answers<'s>(
+    /// All command units share the first look and its confirmation before admission. No
+    /// command runs between them. A miss leaves the worker to look again in rung order.
+    fn answers(
         &self,
-        picked: &'s Picked,
+        all: &Picked,
         ground: &mut Ground,
-    ) -> Result<(&'s Picked, Answered), Left> {
-        let tests = self.tests(self.inputs, picked);
+        found: &mut [Found<'_>],
+    ) -> Result<Vec<fastgate_diag::Diagnostic>, Left> {
+        let tests = self.tests(self.inputs, all);
         self.inputs.repo.offer_listing();
-        let answered = tests.look_at_all(self.queue, self.drawn);
+        let mut answered = tests.look_at_all(self.queue, self.drawn);
         ground.remember(&self.inputs.loaded, &self.inputs.repo, &answered);
-        let left = tests.left(&answered).targets;
-        if left.is_empty() {
-            Ok((picked, answered))
-        } else {
-            Err(Left {
+        let left = answered.left(&all.targets);
+        if !left.is_empty() {
+            return Err(Left {
                 drawn: answered.sampled.clone(),
                 commands: Some(Box::new((left, answered))),
-            })
+            });
         }
+        for (picked, own) in found.iter_mut().filter_map(|row| row.commands.as_mut()) {
+            ground.runs(picked);
+            for name in &picked.targets {
+                let pass = answered.passes.remove(name).ok_or_else(Left::default)?;
+                own.passes.insert(name.clone(), pass);
+            }
+        }
+        Ok(answered.warnings)
     }
 
     /// The row of a rung that was found answered. This tells the live view and the history of it.
@@ -234,7 +258,7 @@ impl Coordinator<'_, '_> {
         &self,
         tests: &Tests<'_>,
         answered: &Answered,
-        (run, ground): (&RunId, &mut Ground),
+        (run, ground, carry): (&RunId, &mut Ground, &mut Option<Box<Answered>>),
         interrupt: &Interrupt,
         report: &mut Report,
     ) -> Result<Answer, Failure> {
@@ -270,14 +294,24 @@ impl Coordinator<'_, '_> {
         };
         ground.runs(tests.picked);
         ground.remember(&self.inputs.loaded, &self.inputs.repo, answered);
+        let mut diagnostics = Vec::new();
         let found = match selected
             .as_ref()
-            .map(|selected| work.found(selected, ground))
+            .map(|selected| work.found(selected, ground, &mut diagnostics))
         {
             Some(Err(Left { drawn, commands })) => {
                 report.again = commands.and_then(|commands| {
-                    let (left, beside) = *commands;
-                    Again::of(&self.inputs.loaded, [answered, &beside], left)
+                    let (left, mut beside) = *commands;
+                    let loaded = &self.inputs.loaded;
+                    let again = Again::of(loaded, [answered, &beside], left);
+                    beside.passes.retain(|name, _| !always_runs(loaded, name));
+                    beside
+                        .glob_reads
+                        .retain(|name, _| beside.passes.contains_key(name));
+                    if !beside.passes.is_empty() {
+                        *carry = Some(Box::new(beside));
+                    }
+                    again
                 });
                 return Ok(Err(drawn));
             }
@@ -303,6 +337,7 @@ impl Coordinator<'_, '_> {
         rows.push(work.told_tests(tests.picked));
         let passed = rows.iter().all(|row| row.status.passes());
         if passed {
+            report.add(diagnostics);
             report.day_old = day_old;
         }
         Ok(if passed { Ok(rows) } else { Err(none) })

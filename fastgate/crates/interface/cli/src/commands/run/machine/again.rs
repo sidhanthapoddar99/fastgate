@@ -22,6 +22,28 @@ use std::time::SystemTime;
 /// The variables of the run's lease, and where the process that uses them stands.
 type Lease<'a> = (&'a [(String, String)], Stands);
 
+/// Every reused command has a full earlier snapshot from gate admission.
+pub(in crate::commands::run) fn carried(earlier: &Answered, leaves: &[String]) -> bool {
+    !leaves.is_empty()
+        && earlier.passes.len() == leaves.len()
+        && earlier.passes.values().all(|pass| pass.snapshot.is_some())
+}
+
+/// One fresh look can confirm carried passes after a sibling ran. On a mismatch
+/// the ordinary path names the change and withdraws the affected passes.
+pub(in crate::commands::run) fn confirm(
+    leaves: &[String],
+    lease: Lease<'_>,
+    place: (&Path, &Config, &Languages<'_>),
+    run: Option<verdict_cache::Run<'_>>,
+    earlier: &Answered,
+) -> bool {
+    let Some(run) = run else { return false };
+    let keyed = |name: &String| keyed_leaf(name, lease, place);
+    let asked: Vec<_> = leaves.iter().filter_map(keyed).collect();
+    run.confirm_commands(&asked, earlier, false)
+}
+
 /// Those of `leaves`, which reused a pass, whose pass no longer matches, `since` being when the run was answered.
 pub(in crate::commands::run) fn moved(
     leaves: Vec<String>,
@@ -105,6 +127,24 @@ impl Work<'_> {
             return BTreeMap::new();
         };
         let lease = held.map(|lease| lease.env()).unwrap_or_default();
+        if held.is_some()
+            && let Some(earlier) = self.answered.filter(|a| carried(a, &leaves))
+        {
+            let confirmed = self.deciding_placed(
+                home,
+                dir,
+                args,
+                held,
+                placement.clone(),
+                |run, config, languages| {
+                    let place = (self.loaded.root.as_path(), config, languages);
+                    confirm(&leaves, (&lease, stands), place, run, earlier)
+                },
+            );
+            if confirmed {
+                return BTreeMap::new();
+            }
+        }
         self.deciding_placed(
             home,
             dir,

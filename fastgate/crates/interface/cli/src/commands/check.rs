@@ -421,10 +421,14 @@ fn report(
         || "a fastgate of unknown version".to_owned(),
         |v| format!("fastgate {v}"),
     );
-    text.push_str(&format!(
-        "config written for {written}; this is {running}, which reads configs from {} on\n",
-        versions.reads_from
-    ));
+    text.push_str(&format!("config written for {written}; this is {running}"));
+    if versions.written_for != Some(versions.reads_from) {
+        text.push_str(&format!(
+            ", which reads configs from {} on",
+            versions.reads_from
+        ));
+    }
+    text.push('\n');
     for hint in hints {
         text.push_str("hint: ");
         text.push_str(hint);

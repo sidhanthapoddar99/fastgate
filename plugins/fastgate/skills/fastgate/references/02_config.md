@@ -21,7 +21,7 @@ Most projects need `fastgate.yaml` and one or two boundaries. `fastgate init` wr
 
 ```yaml
 # .fastgate/fastgate.yaml
-min-version: 0.9.0
+min-version: 0.9.4
 ```
 
 ```yaml
@@ -301,6 +301,7 @@ It runs the group once under a watch of the whole checkout, and prints the lines
 
 - Add the lines that you agree with, and commit them. The kernel does not say which program opened a file, so a file that another program read meanwhile may be in the list.
 - It needs Linux, and exits 3 with FG2055 elsewhere. FG2056 means that the watch missed something, which `reads.gaps` in `--json` names.
+- If a build cleans and recreates its output, declare the whole folder, for example `writes: [web/out/**]`. The audit can then verify the cleanup by name. A pattern such as `web/out/*.js` only covers some files. Removing the folder can still give FG2056.
 - For a file that a recipe or a service opens, add it to their own `reads`.
 
 ## `fastgate init`
@@ -308,5 +309,6 @@ It runs the group once under a watch of the whole checkout, and prints the lines
 `fastgate init` writes `.fastgate/fastgate.yaml` with `min-version`, a boundary with `paths` and `language` for each part that it finds, and the `.gitignore` for `local/`. It starts no tool and never writes over a file. `fastgate init --print` shows the files and writes nothing.
 
 - It finds Rust, Go, pytest, Vitest, Jest, Bun, CMake and .NET projects by their manifests. It names what it left out, and why.
+- It sets `min-version` to the oldest config version this release reads unchanged. For example, after `fastgate init`, `fastgate check --json` shows the same `versions.written_for` and `versions.reads_from`. An existing project file keeps its own value.
 - It writes no recipe, no service, no `custom` and no limit. `05_setup.md` says what to add.
 - Read `paths` and `uses` before you commit, because a manifest does not name shared fixtures.

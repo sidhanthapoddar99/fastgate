@@ -73,12 +73,12 @@ fn check_calls(sample: &Sample) {
     assert_eq!(statuses(&doc), ["passed"; 4]);
     let (git, mise) = (tools.read("git"), tools.read("mise"));
     assert_eq!(tools.count("mise", "which"), 0, "{mise}");
-    // The gate looks at its tests and its worker at the commands of three rungs. A second look
+    // The gate looks at the tests, then all command rungs together. A second look
     // confirms each of them, and asks no version manager again.
-    let looks = 4;
+    let looks = 2;
     assert!(tools.count("mise", "bin-paths") <= looks, "{mise}");
     for (words, most) in [
-        // The gate and its worker each select once, and each first look starts from a listing
+        // The gate selects once and confirms the tree at the end. Each look starts from a list
         // made before it.
         ("--stage --cached --others", 2 + looks),
         // A look that starts from the look before it takes what that one read as well.
@@ -97,7 +97,7 @@ fn check_calls(sample: &Sample) {
     assert!(!git.lines().any(|call| call.ends_with("ls-files -z")));
 }
 
-/// The gate looks at its tests and at the commands of three rungs, and each look asks mise which
+/// The gate looks at its tests and then at all its commands. Each look asks mise which
 /// tools there are. What it sets for them is asked once, while each file that decides it stays.
 #[test]
 fn an_unchanged_gate_asks_mise_once_what_it_sets() {
@@ -116,9 +116,9 @@ fn an_unchanged_gate_asks_mise_once_what_it_sets() {
         assert_eq!(statuses(&doc), ["passed"; 4]);
         ["config ls", "env --json"].map(|words| tools.count("mise", words))
     };
-    assert_eq!(asks(), [4, 1], "{}", tools.read("mise"));
+    assert_eq!(asks(), [2, 1], "{}", tools.read("mise"));
     tools.grows(variables);
-    assert_eq!(asks(), [4, 4], "{}", tools.read("mise"));
+    assert_eq!(asks(), [2, 2], "{}", tools.read("mise"));
 }
 
 /// Runs the gate until every pass is stored, then once more with a test that runs `act`, and wants
@@ -242,4 +242,65 @@ fn a_gate_with_four_boundaries_asks_git_and_mise_once_per_answer() {
     sample.write("app/contract", "ok\n");
     commit(root, "quiet gate with four boundaries");
     check_calls(&sample);
+}
+
+fn one_fresh_command() -> Sample {
+    let sample = quiet_sample();
+    sample.write(
+        APP,
+        "paths: [verdict.txt]\ncustom:\n  tests: { type: test, run: ['true'], reads: [] }\n",
+    );
+    command_at(
+        &sample,
+        ("contract", "check", "app/contract"),
+        "test -s app/contract",
+    );
+    sample.write("app/second", "ok\n");
+    unit(&sample, "second", "check", "second");
+    let path = super::command_units::boundary("contract");
+    let text = fs::read_to_string(sample.dir.path().join(&path)).unwrap();
+    sample.write(&path, &format!("{text}    reuse: false\n"));
+    commit(sample.dir.path(), "a check apart from lint and tests");
+    sample
+}
+
+/// The last command runs afresh each time. All earlier commands have passes. A person
+/// breaking lint at any Git inventory up to the final one must still stop the gate.
+#[test]
+fn a_gate_with_one_fresh_command_shares_looks_and_sees_edits_through_the_last_one() {
+    use super::worker::{edit_at, git_calls, recording_git};
+
+    let sample = one_fresh_command();
+    let calls = tempfile::tempdir().unwrap();
+    let path = recording_git(calls.path());
+    let env = [("PATH", path.as_str())];
+    gate_with_env(&sample, &["--all"], 0, &env);
+    fs::write(calls.path().join("git.calls"), "").unwrap();
+    sample.write("app/contract", "first\n");
+    let doc = gate_with_env(&sample, &["--all"], 0, &env);
+    let unit = |i: usize| &doc["rungs"][i]["details"]["commands"]["targets"][0];
+    assert!(unit(0)["reused"]["origin"].is_string() && unit(1)["reused"]["origin"].is_string());
+    assert_eq!(unit(3)["cache"]["state"], "fresh", "{doc:#}");
+    let asked = git_calls(calls.path());
+    let lists = |call: &String| call.contains(" --stage --cached --others ");
+    let last = asked.iter().rposition(lists).expect("a final inventory");
+    let lint = sample.dir.path().join("app/s");
+    let edit = format!("echo bad > '{}'", lint.display());
+    for nth in (1..=last + 1).rev().step_by(6) {
+        sample.write("app/contract", &format!("change {nth}\n"));
+        edit_at(calls.path(), nth, &edit);
+        let out = sample.run_env(&["gate", "--all", "--json"], &[super::LIGHT_JOBS, env[0]]);
+        assert_eq!(fs::read_to_string(&lint).unwrap(), "bad\n", "call {nth}");
+        assert!(matches!(super::code(&out), 1 | 3), "call {nth}: {out:?}");
+        sample.write("app/s", "ok\n");
+    }
+    let tracked = asked.iter().filter(|line| lists(line)).count();
+    let ignored = asked
+        .iter()
+        .filter(|line| line.contains("--directory --ignored"))
+        .count();
+    assert!(
+        tracked <= 9 && ignored <= 7,
+        "{tracked} tracked, {ignored} ignored"
+    );
 }

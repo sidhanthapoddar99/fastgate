@@ -67,6 +67,9 @@ pub(crate) enum WorkerPlan {
         /// The test targets the gate settled from their stored passes before it asked the queue.
         #[serde(default, skip_serializing_if = "Answered::is_empty")]
         answered: Answered,
+        /// Command passes to confirm after admission, separate from test targets.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commands: Option<Box<Answered>>,
         /// The native and command units that the gate's own look drew for a verification sample:
         /// each runs fresh.
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

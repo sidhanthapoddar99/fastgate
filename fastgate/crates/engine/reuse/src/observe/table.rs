@@ -10,7 +10,7 @@ use std::{
 
 use rustix::fs::inotify::ReadFlags;
 
-use super::{Gap, Observed};
+use super::{Gap, Observed, linux::Cleanup};
 
 /// One regular file listed at arming. The bits only ever turn on, so the order of events is never
 /// needed.
@@ -39,6 +39,9 @@ pub(super) struct Folder {
 pub(super) struct Table {
     pub(super) folders: HashMap<i32, Folder>,
     pub(super) wide: bool,
+    pub(super) cleanup: Cleanup,
+    /// A child can lose its watch before the parent tells us which output was removed.
+    missing: BTreeSet<i32>,
     /// While `walk` lists folders that are already watched, ignore directory-read events so our
     /// own `read_dir` calls never mark folders as listed, while keeping CREATE/MOVED/file events.
     pub(super) ignoring_dir_reads: bool,
@@ -59,15 +62,7 @@ impl Table {
         if mask.contains(ReadFlags::QUEUE_OVERFLOW) {
             return self.lose("the kernel's event queue overflowed".to_owned());
         }
-        if self.wide
-            && mask.intersects(
-                ReadFlags::MOVE_SELF
-                    | ReadFlags::DELETE_SELF
-                    | ReadFlags::IGNORED
-                    | ReadFlags::UNMOUNT,
-            )
-        {
-            self.broken.get_or_insert(wd);
+        if self.wide && self.listing_event(wd, mask, name) {
             return;
         }
         let Some(folder) = self.folders.get_mut(&wd) else {
@@ -108,15 +103,42 @@ impl Table {
         }
     }
 
+    fn listing_event(&mut self, wd: i32, mask: ReadFlags, name: Option<&CStr>) -> bool {
+        if mask.intersects(ReadFlags::MOVE_SELF | ReadFlags::UNMOUNT) {
+            self.broken.get_or_insert(wd);
+        } else if mask.intersects(ReadFlags::DELETE_SELF | ReadFlags::IGNORED) {
+            self.missing.insert(wd);
+        } else if mask.intersects(
+            ReadFlags::CREATE | ReadFlags::DELETE | ReadFlags::MOVED_FROM | ReadFlags::MOVED_TO,
+        ) {
+            let allowed = self
+                .folders
+                .get(&wd)
+                .zip(name)
+                .is_some_and(|(folder, name)| self.cleanup.accepts(&folder.path, mask, name));
+            if !allowed {
+                self.broken.get_or_insert(wd);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// One `stat` per opened name. A regular file whose change time is before `observed.before`
     /// is stable. Anything else (missing, not a regular file, a failed `stat`, a later change
     /// time) is changed when a read was seen. The change time alone decides: a rename or a link
     /// moves the change time of the file it places, so a name that now holds another file shows
     /// a change time inside the run. Inode numbers are never compared, because on some mounts the
     /// listing and `stat` give different numbers for the same file.
-    pub(super) fn conclude(self, observed: &mut Observed) {
+    pub(super) fn conclude(self, observed: &mut Observed) -> Cleanup {
         let before = observed.before;
-        if let Some(wd) = self.broken {
+        let missing = self.missing.into_iter().find(|wd| {
+            self.folders
+                .get(wd)
+                .is_none_or(|f| !self.cleanup.removed(&f.path))
+        });
+        if let Some(wd) = self.broken.or(missing) {
             observed.gaps.push(Gap::Folder {
                 folder: self
                     .folders
@@ -157,5 +179,6 @@ impl Table {
         if let Some(why) = self.lost {
             observed.gaps.push(Gap::Lost(why));
         }
+        self.cleanup
     }
 }
