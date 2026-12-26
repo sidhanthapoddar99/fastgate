@@ -60,8 +60,7 @@ impl VerdictKey {
         &self.target
     }
 
-    /// Feeds all that the key holds, and no mark of a failure or a start, which stand in the
-    /// selector alone.
+    /// The input state shared by the selector and graph fingerprints.
     pub(crate) fn feed_whole(&self, hash: &mut Sha256) {
         feed(hash, b"format", FORMAT.as_bytes());
         feed(hash, b"target", self.target.as_bytes());

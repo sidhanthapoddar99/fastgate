@@ -1,6 +1,6 @@
 # What the kept runs say: `fastgate analyze`
 
-`fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <check>` since when, and `fastgate analyze reuse` why checks ran again. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. `fastgate analyze graph` says whether the run graph agrees with the kept passes. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
+`fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <check>` since when, and `fastgate analyze reuse` why checks ran again. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
 
 ## When to use it
 
@@ -25,7 +25,7 @@
 | Which test cases are slow? | `fastgate times`, because `analyze` stops at the check |
 | Why would this check run again now? | `fastgate why <check>` |
 
-Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare`, `trend`, `reuse`, `graph`, `time`, `machine` or `failures` after it, describes it.
+Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare`, `trend`, `reuse`, `time`, `machine` or `failures` after it, describes it.
 
 ## Many runs
 

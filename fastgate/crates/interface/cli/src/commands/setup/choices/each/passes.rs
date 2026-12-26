@@ -1,5 +1,4 @@
-//! Stored passes: the disk each project keeps for them, with a chart of what each room saves in an
-//! example project.
+//! Manual pruning of separate result files. Graph reuse follows the age limit.
 
 use super::offer;
 use crate::commands::setup::choices::{Def, Offer, Spot, plain};
@@ -12,17 +11,14 @@ const MIB: i64 = 1 << 20;
 const STEP: u64 = 128;
 const STEPS: u64 = 128;
 
-/// The room, in MiB, that keeps a branch's passes for a day, a week and a month in the example.
-const KEEPS_A_DAY: u64 = 256;
-const KEEPS_A_WEEK: u64 = 512;
-const KEEPS_A_MONTH: u64 = 2048;
+const DEFAULT_MIB: u64 = 512;
 
 pub(in crate::commands::setup) fn passes() -> Def {
-    let option = |mib: u64, says: &str| offer(&mib_label(mib), value(mib), says, Some(chart(mib)));
+    let option = |mib: u64, says: &str| offer(&mib_label(mib), value(mib), says, Some(chart()));
     let manual = (1..=STEPS).map(|n| Offer {
         row: Some(Row {
             name: "manual".to_owned(),
-            entry: n * STEP == KEEPS_A_WEEK,
+            entry: n * STEP == DEFAULT_MIB,
         }),
         ..option(n * STEP, "In steps of 128 MiB.")
     });
@@ -30,16 +26,16 @@ pub(in crate::commands::setup) fn passes() -> Def {
         spot: Spot::Home("retention.max-pass-bytes"),
         title: "Stored passes, and their room per project",
         short: "Passes",
-        helps: "When nothing a test reads has changed, fastgate answers with the pass it stored, \
-                in every worktree, instead of running the test again. Each project on this \
-                machine gets this much disk for its passes, and `fastgate cache prune --apply` \
-                removes the oldest ones above it."
+        helps: "Run fastgate cache prune to preview cleanup. Add --apply to remove separate \
+                result files above this limit in each project, oldest first. The graph can \
+                reuse results for up to 30 days. The byte limit leaves that history alone. To \
+                change how long unused graphs stay, set cache-days."
             .to_owned(),
-        shows: "How long a run takes, in an example project".to_owned(),
+        shows: "Example run times with graph reuse at any byte limit".to_owned(),
         options: [
-            option(KEEPS_A_DAY, "Keeps yesterday's branches."),
-            option(KEEPS_A_WEEK, "Keeps a week of branches and worktrees."),
-            option(KEEPS_A_MONTH, "Keeps a month of them; for a large project."),
+            option(256, "Keep fewer files."),
+            option(DEFAULT_MIB, "The default limit."),
+            option(2048, "Allow more space per project."),
         ]
         .into_iter()
         .chain(manual)
@@ -47,7 +43,7 @@ pub(in crate::commands::setup) fn passes() -> Def {
         recommended: 1,
         names: plain,
         own: |value, _| match value {
-            Setting::Number(bytes) => u64::try_from(*bytes).ok().map(|b| chart(b >> 20)),
+            Setting::Number(_) => Some(chart()),
             _ => None,
         },
     }
@@ -78,23 +74,17 @@ fn part(kind: Kind, tenths: u32) -> Part {
     Part { kind, tenths }
 }
 
-/// An example project whose first run builds for 40 s and tests for 20 s, with `room` MiB for
-/// passes: how long a run takes when nothing changed, after a small edit, and back on branches
-/// left a day, a week and a month, which keep their passes only with room enough.
-fn chart(room: u64) -> Sketch {
+/// The graph can serve an unchanged branch for up to 30 days.
+fn chart() -> Sketch {
     let full = || vec![part(Kind::Build, 400), part(Kind::Test, 200)];
     let answered = || vec![part(Kind::Test, 3)];
     let edit = vec![part(Kind::Build, 40), part(Kind::Test, 10)];
-    let back = |label: &str, keeps: u64| match room >= keeps {
-        true => lane(label, answered(), "0.3 s: still stored"),
-        false => lane(label, full(), "60 s: removed for room"),
-    };
     Sketch::Chart(vec![
         lane("First run", full(), "60 s"),
         lane("Nothing changed", answered(), "0.3 s"),
         lane("Small edit", edit, "5 s: what it reaches"),
-        back("Yesterday's branch", KEEPS_A_DAY),
-        back("Last week's branch", KEEPS_A_WEEK),
-        back("Last month's branch", KEEPS_A_MONTH),
+        lane("Yesterday's branch", answered(), "0.3 s: still stored"),
+        lane("Last week's branch", answered(), "0.3 s: still stored"),
+        lane("Last month's branch", full(), "60 s: over 30 days"),
     ])
 }

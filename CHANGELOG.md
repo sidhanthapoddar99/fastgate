@@ -5,7 +5,9 @@
 Changed
 
 - **The run graph always decides reuse.** Remove `run-graph` from the home file and any overrides. The value `decide` gives a warning. Other values stop the run. Version 0.9.3 was the last with a fallback.
+- Checks run once to establish results without the retired failure records. A result saved before the upgrade may have been invalidated while the graph was off.
 - Sharing a home with fastgate 0.9.1 or earlier is unsupported.
+- If a graph log or pack denies access, fastgate puts the graph aside when it can and starts fresh. Restoring access cannot bring a failed check’s earlier pass back.
 - The comparison report and `fastgate analyze graph` are gone. Use `fastgate why <check>` for a check's decision.
 
 ## 0.9.3

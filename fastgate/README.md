@@ -261,23 +261,13 @@ for the next answer.
 Two settings in the home's `fastgate.yaml` say how many days fastgate keeps what it wrote:
 
 - `retention.history-days` (default 90, 7 to 365): what each command ran, what failed and why, the
-  sums per day and the comparisons of the run graph. Only days with commands count, so a machine that
+  sums per day. Only days with commands count, so a machine that
   was off keeps what it had. The newest 50 runs of each target stay.
-- `retention.cache-days` (default 30, 1 to 30): passes, logs, reports and the build folders above
-  that nobody used, and a day more for a run graph. The newest pass of each target stays until it is
-  30 days old. It cannot be more than 30, because no pass answers for longer. The memory of a failure
-  stays for 31 days whatever the settings say, because an older pass could answer again without it.
+- `retention.cache-days` (default 30, 1 to 30) sets how many days to keep unused logs, reports
+  and build folders. A graph stays one day longer. Results older than 30 days never answer.
 
-`fastgate projects` shows beforehand what the next look takes of each project.
-
-`retention.max-pass-bytes` there sets how much each project's passes may take. The default is
-512 MiB.
-
-After reporting a result, fastgate checks the project's running byte count. If the
-store exceeds the limit, it removes the oldest passes until at most 90% of the
-limit is in use. The gap leaves room for the next runs. Zero clears the project's
-passes after each run. A busy store waits for another run. Automatic cleanup leaves
-trace history, refusal records, and other projects alone.
+`fastgate projects` shows what the next cleanup would remove. The `max-pass-bytes` limit
+applies to files eligible for manual pruning. Graphs have their own retention.
 
 On Linux, a run, a gate or a lint also cleans Cargo's `incremental` folders, at
 most once a day for each build folder: the checkout's own, when it lies in the checkout, and
@@ -289,10 +279,8 @@ after about two seconds. `fastgate cache prune --apply` does the checkout's at o
 
 ### The run graph
 
-A run graph holds what each check of a project read, found and gave. fastgate writes it beside
-the kept passes, which still decide alone what a run answers and what it runs. `run-graph: off`
-in the global config turns it off for every project, and `decide` lets it say what runs; the default is
-`beside`.
+A project's run graph decides reuse. It records what each check read, what it found and
+whether it passed. An uncertain answer always runs the check.
 
 It lies at `run-graphs/<name>-<hash>` in fastgate's home. The hash is of Git's common folder and the
 project's path in the repository, never of the configured ID, so every worktree meets in one graph
@@ -307,7 +295,7 @@ result rests on, what was asked, how it was built, which cases it found and how 
 and hashes no file for that. Where it does not know one of these, there is no row. So a lint or type
 check with findings has one, with the files that it covered. A build that broke off has none, because
 nobody knows what else it would have read. A start is written before the first process, a failure is
-on the disk before the run tells of it, and the rows follow at the end. A run that its passes answer
+on the disk before the run reports it, and the rows follow at the end. A run answered by the graph
 writes nothing, except when its worktree takes a result over for the first time: then the graph notes
 which work that worktree used, and the result gets no new age. One with `--no-cache` looks nothing up, so it has no keys and writes no rows. It tells
 the graph only that a target ended red.
@@ -320,35 +308,25 @@ keeps its settings apart. It also points at a list of all files of the checkout,
 the run found them. A worktree's first list holds all of them, and each later one only what moved. The
 list is there to be read by a person and decides nothing.
 
-A green target that borrows a service from another worker waits for its row as it waits for its pass.
+A target that borrows a service waits for the owner to publish its green result.
 The worker ends its attempt in the graph and hands the row to the owner of the service, which writes
 it once the service has ended well. If the target failed anywhere meanwhile, the graph refuses it.
 
-Each run also asks the graph what it would have done. The passes decide first and never wait for it.
-The graph answers from what it held before the run wrote anything of the target, and once the run is
-over both answers are laid side by side. It compares files by the stamps that the passes made, and
-reads only those that they did not look at. While another run of the same work goes on, nothing is
-compared, because nobody knows what it will see. When the graph would have answered a
-target that then ends red over the same files, `run-graph.log` and the target's record say `WRONG GREEN`.
-The counts are `run_graph` in the JSON report, and `fastgate why <target>` shows one target. The history
-keeps the comparisons with each run, and `fastgate analyze graph` adds them up.
-
-Not every failure reaches the graph: an older version of fastgate writes none there, and a full disk or
-a damaged graph can keep one out. So each row bears a number for all that had ended passes of its
-target when it started: the marks in its key, and the era of the pass store. A question bears the same
-number as it is now, and a row with another one does not answer. The marks go after 31 days, so a
-result over 30 days old does not answer either, and the clean-up for room leaves a mark that an older
-version wrote until then. After `fastgate projects remove` the era is another one.
+A lookup verifies the recorded files and build, then checks the inputs again before accepting
+the proof. A failure invalidates earlier results for the same inputs across worktrees. If those
+inputs cannot be determined, the graph withdraws every result for the target, including its
+test programs. Use `fastgate why <check>` to see why a check ran.
 
 A run that is killed cannot end what it began. So each process of a run holds the lock of an empty file
 in the graph's folder `1-runs` from before its first start until its last end. The system frees the lock
 when the process ends, however it ends. The next run that starts something finds the file, ends what the
 lost run began as a failure of that moment, and then removes the file. So no green from before the kill
-answers, and that of the next run does. An attempt whose run left no file stays open.
+answers, and that of the next run does. An attempt without a live owner counts as lost.
 
-The graph has a thread of its own, and a run waits at most a second for it, once. Whatever goes wrong
+The graph has a thread of its own, and a run stops waiting after a timeout. Whatever goes wrong
 there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. A graph
-that is damaged is begun anew, with such a line, and its files are kept once in the folder `1-spoiled`.
+that is damaged or denies access to its log or pack is put aside in `1-spoiled` when the folder
+allows it. A new graph starts there so a failure cannot be hidden by restoring file permissions.
 On a full disk the results of a run are lost, and what ends an older one goes into room that the log
 keeps free for that. After the answer, a command folds a log of over 1 MiB into the graph's packed
 files. The look of the day begins a graph anew that takes over 1 MiB and over 100 times the room of the

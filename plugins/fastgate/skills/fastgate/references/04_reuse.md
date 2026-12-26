@@ -205,16 +205,16 @@ All worktrees of one repository are one project. Two clones are two, also with t
 
 The run graph records what each check read and proved in `run-graphs/` in fastgate's home. Worktrees share it. Only a verified green answers a check. If a file has changed, the graph is missing or another run is still testing the same inputs, the check runs.
 
-When upgrading, delete the entire `run-graph: off` or `run-graph: beside` line in the home file. Remove `FASTGATE_RUN_GRAPH` and `--set run-graph=off` too. The old value `decide` gives a warning. Use `fastgate run --no-cache` for a fresh run. Do not share the home with 0.9.1 or earlier.
+When upgrading, delete the entire `run-graph: off` or `run-graph: beside` line in the home file. Remove `FASTGATE_RUN_GRAPH` and `--set run-graph=off` too. The old value `decide` gives a warning. Results from before the upgrade need a fresh check. Use `fastgate run --no-cache` for a fresh run. Do not share the home with 0.9.1 or earlier.
 
 ## Cleaning up
 
-fastgate cleans up by itself, once a day after an answer: old passes, logs and reports, build folders in its home that nobody used, old incremental Rust builds, and the test databases that an older fastgate left running in Docker.
+fastgate cleans up by itself, once a day after an answer: unused graphs, logs and reports, build folders in its home that nobody used, old incremental Rust builds, and the test databases that an older fastgate left running in Docker.
 
 - `fastgate cache status` lists what each project stores. `fastgate cache prune` shows what a cleanup by hand would remove, and `--apply` does it. `--project <id>` limits both.
 - `fastgate projects` lists the projects, with what goes at the next cleanup. `fastgate projects remove` takes a whole one out (`03_commands.md`).
 - The settings stand under `retention` in `~/.fastgate/fastgate.yaml`, for all projects. Ask the user before you change them:
-  - `max-pass-bytes`: room for the passes of one project. Above it the oldest go;
+  - `max-pass-bytes`: the limit on result files for manual pruning. Graphs follow `cache-days` independently.
   - `cache-days` (`30`, 1 to 30): what a later run makes again, when nobody used it so long;
   - `history-days` (`90`, 7 to 365): runs and their failures, which `fastgate analyze` and the live view read;
   - `old-builds-after-days` (`2`) and `old-builds-keep` (`8`): old builds in `target/incremental`. `0` days switches this cleanup off.

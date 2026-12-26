@@ -116,17 +116,6 @@ fn general() -> Vec<Entry> {
         offered(at(insights, "false", Layer::Global, 2)),
         entry(
             MACHINE,
-            (top, "run-graph"),
-            "Whether each run writes down what its checks read and gave, and lets that record decide what runs.",
-            one_of(&[
-                ("decide", "the run graph decides what runs"),
-                ("beside", "it is kept with the passes"),
-                ("off", "nothing is written"),
-            ]),
-            Some("\"decide\""),
-        ),
-        entry(
-            MACHINE,
             (top, "check-updates"),
             "Look once a day for a newer fastgate.",
             Kind::Flag,

@@ -151,8 +151,7 @@ pub struct Run<'a> {
     redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
     reload: Reload<'a>,
     run_id: &'a str,
-    /// The run that the marks of a start and of a red end name: that of a worker's coordinator, or
-    /// this one.
+    /// The run the graph records, shared with a worker’s coordinator.
     invocation: &'a str,
     /// The recipes that the targets wait for which may run beside this worker's own.
     beside: BTreeSet<String>,
@@ -318,7 +317,7 @@ pub struct Finished {
     pub audits: Vec<Audit>,
 }
 
-/// What the store said of a target, and the keys that its run stores and marks. The worker that
+/// The graph decision and the keys for the target, its build and its failures. The worker that
 /// runs the target gets it whole or not at all, because a decision about reuse must not rest on
 /// half of it. So no field has a default, and an `Option` that is missing is an error too.
 #[derive(Clone, Serialize, Deserialize)]

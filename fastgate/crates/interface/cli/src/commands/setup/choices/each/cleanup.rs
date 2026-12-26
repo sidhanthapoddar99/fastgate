@@ -65,10 +65,9 @@ pub(in crate::commands::setup) fn cache_days() -> Def {
         spot: Spot::Home("retention.cache-days"),
         title: "Days unused passes, logs and builds stay",
         short: "Unused",
-        helps: "Stored passes, logs, and the builds in fastgate's own folders go once nobody used \
-                them for this many days. A run makes again what it misses, so this only costs it \
-                time. The newest pass of each target stays for 30 days, and no pass answers for \
-                longer. Your project's own `target/` and `node_modules` are never touched."
+        helps: "Logs and builds in fastgate's own folders go after this many unused days. \
+                An unused graph stays one day longer. No result answers for more than 30 days. \
+                Your project's own target/ and node_modules are never touched."
             .to_owned(),
         shows: "How long it stays unused, out of the 30 days you can set".to_owned(),
         options: [
