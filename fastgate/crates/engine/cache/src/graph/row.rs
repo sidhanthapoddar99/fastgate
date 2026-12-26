@@ -149,16 +149,13 @@ impl Things {
 
 /// Where a result comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Origin {
     /// The run, as a person knows it.
     pub run: String,
     /// The numbers under which the history knows the work and what the result rests on.
     pub work: Option<i64>,
     pub evidence: Option<i64>,
-    /// Stands for all that had ended passes of its target when it began, as
-    /// [`VerdictKey::marks_in`] says. A failure that nobody told the graph moves it, such as one of
-    /// an older version or of a run that kept no graph.
-    pub marks: Option<u64>,
     /// The checkout where this run ran, for checkout-bound queries such as `plan --changed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout: Option<[u8; 16]>,

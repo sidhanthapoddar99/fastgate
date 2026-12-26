@@ -1,9 +1,8 @@
-//! The thread that keeps one graph open for a run. It does what the run tells it, and it looks at
-//! the run's questions when the run waits for nothing.
+//! One thread owns the open graph and processes each request in order.
 
 use super::beside::{Folder, Opens};
 use super::keeper::{Keeper, anew};
-use super::looking::{Before, Looked};
+use super::looking::Looked;
 use super::numbers::Role;
 use super::question::{List, Question, Reply, Written};
 use super::row::{Over, Row};
@@ -22,7 +21,7 @@ pub(super) enum Step {
     Accept(Vec<Chosen>),
     /// What a result found.
     Names(List),
-    Start(Work),
+    Start(Work, bool),
     Starts(Vec<Work>),
     Red(Scope),
     Reds(Vec<Scope>),
@@ -39,6 +38,7 @@ pub(super) enum Step {
 
 /// What a step gives back.
 pub(super) enum Said {
+    Failed,
     Looked(Looked),
     LookedMany(Vec<Looked>),
     Accepted(Vec<bool>),
@@ -71,7 +71,7 @@ impl Desk {
 
     fn step(&mut self, step: Step) -> Said {
         match step {
-            Step::Answer(question) => Said::Looked(self.state.look(&question, None, &self.say)),
+            Step::Answer(question) => Said::Looked(self.state.look(&question, &self.say)),
             Step::Answers(questions) => {
                 Said::LookedMany(self.state.look_many(&questions, &self.say))
             }
@@ -88,7 +88,11 @@ impl Desk {
             step => {
                 let names = step.names();
                 let written = self.state.take(step, &self.say);
-                Said::Written(written.unwrap_or_else(|why| Written::lost(names, &why)))
+                match written {
+                    Ok(rows) => Said::Written(rows),
+                    Err(_) if names.is_empty() => Said::Failed,
+                    Err(why) => Said::Written(Written::lost(names, &why)),
+                }
             }
         }
     }
@@ -125,31 +129,17 @@ impl State {
         done
     }
 
-    /// What the graph knows of `work` now.
-    fn before(&mut self, work: &Work, say: &dyn Fn(&str)) -> Before {
-        let found = self.with(Folder::IfThere, say, |keeper| keeper.before(work));
+    /// Ask once while the same graph is open.
+    fn look(&mut self, question: &Question, say: &dyn Fn(&str)) -> Looked {
+        let found = self.with(Folder::IfThere, say, |keeper| {
+            let mut known = keeper.before_many(std::slice::from_ref(&question.work))?;
+            keeper.look(question, known.pop().flatten())
+        });
         match found {
-            None => Before::NoGraph,
-            Some(Ok(before)) => before,
-            Some(Err(why)) => Before::Lost(why),
+            None => Looked::Said(Reply::Unproved(Reply::NO_GRAPH.into())),
+            Some(Ok(answer)) => answer,
+            Some(Err(why)) => Looked::Said(Reply::Unknown(why)),
         }
-    }
-
-    /// What the graph says to `question`, from `before` where the run has written of its work since.
-    fn look(&mut self, question: &Question, before: Option<Before>, say: &dyn Fn(&str)) -> Looked {
-        let before = before.unwrap_or_else(|| self.before(&question.work, say));
-        let looked = match before {
-            Before::NoGraph => {
-                return Looked::Said(Reply::Unproved("there is no run graph yet".into()));
-            }
-            Before::Lost(why) => Err(why),
-            Before::Known(known, life) => {
-                let look = |keeper: &mut Keeper| keeper.look(question, known, life);
-                let looked = self.with(Folder::IfThere, say, look);
-                looked.unwrap_or_else(|| Err(ANEW.to_owned()))
-            }
-        };
-        looked.unwrap_or_else(|why| Looked::Said(Reply::Unknown(why)))
     }
 
     /// Batch version of [`Self::look`] for many questions in one graph lookup.
@@ -160,16 +150,15 @@ impl State {
         let works: Vec<_> = questions.iter().map(|q| q.work.clone()).collect();
         let looked = self.with(Folder::IfThere, say, |keeper| {
             let known = keeper.before_many(&works)?;
-            let life = keeper.life;
             questions
                 .iter()
                 .zip(known)
-                .map(|(q, k)| keeper.look(q, k.map(Box::new), life))
+                .map(|(q, k)| keeper.look(q, k))
                 .collect::<Answer<Vec<_>>>()
         });
         match looked {
             None => (0..questions.len())
-                .map(|_| Looked::Said(Reply::Unproved("there is no run graph yet".into())))
+                .map(|_| Looked::Said(Reply::Unproved(Reply::NO_GRAPH.into())))
                 .collect(),
             Some(Ok(results)) => results,
             Some(Err(why)) => (0..questions.len())
@@ -253,8 +242,10 @@ impl Step {
             Self::Open | Self::Answer(_) | Self::Answers(_) | Self::Accept(_) | Self::Names(_) => {
                 Ok(Vec::new())
             }
-            Self::Start(work) => keeper.start(&work).map(none),
-            Self::Starts(works) => keeper.starts(&works).map(none),
+            Self::Start(work, replace) => keeper
+                .starts(std::slice::from_ref(&work), replace)
+                .map(none),
+            Self::Starts(works) => keeper.starts(&works, false).map(none),
             Self::Red(scope) => keeper.red(&scope).map(none),
             Self::Reds(scopes) => keeper.reds(&scopes).map(none),
             Self::Withdraw { check, name } => keeper.withdraw(check, &name).map(none),
@@ -268,7 +259,7 @@ impl Step {
     /// The same step for a graph that was begun anew, unless it needs what the old one held.
     fn once_more(&self) -> Option<Self> {
         match self {
-            Self::Start(work) => Some(Self::Start(work.clone())),
+            Self::Start(work, replace) => Some(Self::Start(work.clone(), *replace)),
             Self::Starts(works) => Some(Self::Starts(works.clone())),
             Self::Red(scope) => Some(Self::Red(scope.clone())),
             Self::Reds(scopes) => Some(Self::Reds(scopes.clone())),

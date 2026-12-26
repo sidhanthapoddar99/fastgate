@@ -17,7 +17,6 @@ mod decide;
 mod filtered;
 mod graph;
 mod handoff;
-mod held;
 mod inside;
 mod key;
 mod known;
@@ -65,7 +64,6 @@ pub use checks::{Check, Checked, Coverage, covered};
 pub use decide::{Decided, Reused};
 pub use filtered::Filters;
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
-pub(crate) use held::Held;
 pub use inside::{LeadsBack, answer as answer_inside};
 pub use known::Known;
 pub use mark::Mark;
@@ -94,10 +92,7 @@ use fastgate_cache::{
     files::Files,
     graph::Builds,
     input::InputStamp,
-    ordinary::{
-        Attempt, NotStored, PassKeys, Passes, Results, VerdictKey, VerdictNote, VerdictPass,
-        VerdictState, ignored::Baseline,
-    },
+    ordinary::{Results, VerdictKey, VerdictNote, VerdictPass, VerdictState, ignored::Baseline},
 };
 use fastgate_diag::Diagnostic;
 use fastgate_store::{Area, Home, ProjectId};
@@ -179,6 +174,8 @@ pub struct Run<'a> {
     /// The parts that ran fresh. A run's report holds only what they add up to.
     leaves: Vec<TargetReport>,
     /// The checks that a tool makes, and what each that ran fresh to its end went over.
+    // A failed check can lose its tool and therefore have no entry in checked.
+    native: bool,
     checked: BTreeMap<String, Check>,
     coverage: BTreeMap<String, Coverage>,
     pending: BTreeMap<String, Pending>,
@@ -327,7 +324,6 @@ pub struct Finished {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Choice {
-    missed: bool,
     /// Whether the store held a pass that matches, which a start of the target then ends.
     matched: bool,
     /// The key of what the run makes, under which a green end stores its pass.
@@ -339,9 +335,6 @@ struct Choice {
     builds: Builds,
     /// The key that a failure is remembered under.
     failed: VerdictKey,
-    /// What [`Results::taken_back`] said at the look.
-    #[serde(deserialize_with = "Option::deserialize")]
-    taken_back: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     sampled: Option<VerdictPass>,
 }
@@ -362,7 +355,6 @@ struct Pending {
     /// Whether the target did not pass and opened a file beside its key, or may have. Only a pass
     /// is worth reading such a file for.
     unread: bool,
-    attempt: Attempt,
     before: Snapshot,
     /// Where the target itself starts, when a command of its services moved a name after `before`.
     later: Option<Box<Snapshot>>,
@@ -435,6 +427,7 @@ impl<'a> Run<'a> {
             settled: BTreeMap::new(),
             program_rows: BTreeMap::new(),
             leaves: Vec::new(),
+            native: false,
             checked: BTreeMap::new(),
             coverage: BTreeMap::new(),
             stored: BTreeSet::new(),
@@ -488,11 +481,6 @@ impl<'a> Run<'a> {
             self.starting_snapshots.insert(target, digest);
         }
         self.run_started = started_at;
-    }
-
-    /// The passes of the project, as this run decides about them.
-    fn passes(&self) -> Passes<'_> {
-        self.store.passes(&self.loaded.root, self.invocation)
     }
 
     /// Runs every matching pass fresh to verify it, for a target whose coordinator already drew
@@ -608,7 +596,7 @@ impl<'a> Run<'a> {
     fn explain_ignored_miss(&mut self, name: &str, pending: &Pending) {
         // The starter and coordinator discard misses. Only the run that
         // retains this decision compares the original snapshot, before publication.
-        if pending.choice.missed
+        if !pending.choice.matched
             && let Some((_, note)) = self.decisions.get_mut(name)
         {
             let (key, last) = (&pending.choice.key, note.ignored_pass.as_ref());
@@ -759,12 +747,12 @@ impl<'a> Run<'a> {
             self.tell_kept(target, said);
             self.record_rerun_cause(target);
         }
+        self.graph_finish();
         let reused = ended_targets
             .iter()
             .filter(|target| target.reused.is_some());
         let kept = reused.map(|target| &target.name).chain(&self.stored);
         self.wrong.extend(ctest_warning(self.loaded, kept));
-        self.graph_finish();
         let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
             report
@@ -946,38 +934,17 @@ impl<'a> Run<'a> {
             (Some(grouped), Some("group" | "whole")) => grouped,
             _ => &pending.choice.key,
         };
-        let failed = &pending.choice.failed;
-        let keys = PassKeys { pass: key, failed };
-        let may = || self.passes().may_store(&pending.attempt, keys).err();
-        let refused = pass.as_ref().and_then(|_| may());
         let borrows = self.borrows(&target.name);
         let created = match pass.is_none() || borrows {
             true => None,
             false => self.created_key((target, &pending), (outputs.created, &after)),
         };
-        match refused {
-            Some(NotStored::RedHere) => self.graph_lacks(&target.name, NotStored::RedHere.why()),
-            Some(ref why) if self.always_runs(&target.name) => {
-                self.graph_lacks(&target.name, why.why());
+        let alias = created.as_ref().map(|created| (created, &after));
+        let recorded = self.graph_rows(target, (&pending, alias), (extras.as_ref(), pass.as_ref()));
+        if let Some(Proved { pass, report, .. }) = pass {
+            if !recorded {
+                return Ok("the graph could not record the result");
             }
-            _ => {
-                let created = created.as_ref().map(|created| (created, &after));
-                self.graph_rows(
-                    target,
-                    (&pending, created),
-                    (extras.as_ref(), pass.as_ref()),
-                );
-            }
-        }
-        if let Some(refused) = refused {
-            return Ok(refused.why());
-        }
-        if let Some(Proved {
-            mut pass,
-            report,
-            names,
-        }) = pass
-        {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let learned = std::mem::take(&mut pending.learned);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
@@ -991,7 +958,6 @@ impl<'a> Run<'a> {
                     artifacts.push(stamp);
                 }
             }
-            self.complete(target, &mut pass, names);
             let before = (key, &pending.before);
             let (named, at) = created
                 .as_ref()
@@ -1001,28 +967,17 @@ impl<'a> Run<'a> {
             let record =
                 (!some_cases).then(|| self.record(of, (&artifacts, learned.opened), since, named));
             if borrows {
-                self.defer(&pending, key, pass, (artifacts, record));
+                self.defer(&pending, record);
                 return Ok("pass awaits shared resource retirement");
             }
-            let store = |keys: PassKeys<'_>, pass, artifacts| {
-                let passes = self.passes();
-                passes.store(&pending.attempt, keys, pass, artifacts)
-            };
-            let publish = || {
-                // A pass lost here costs the next run its reuse and never an answer.
-                let created = created.filter(|created| {
-                    let own = created.pass.selector == key.selector;
-                    own || store(created.keys(), pass.clone(), artifacts.clone()).is_ok()
-                });
-                store(keys, pass, artifacts).is_ok().then_some(created)
-            };
-            let kept = self.keep_counted(&target.name, record.as_ref(), publish);
-            let Ok(kept) = kept else {
+            if self
+                .keep_counted(&target.name, record.as_ref(), || Some(()))
+                .is_err()
+            {
+                self.graph.rows.retain(|row| row.target() != target.name);
                 return Ok("what the pass counts could not be recorded, so it was not stored");
-            };
-            let Some(reused) = kept else {
-                return Ok("the pass could not be stored");
-            };
+            }
+            let reused = created;
             if !some_cases {
                 let (key, at) = match &reused {
                     Some(created) => (&created.pass, &after),

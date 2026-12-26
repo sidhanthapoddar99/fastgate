@@ -20,7 +20,7 @@ use fastgate_base::bounded_io::{BoundedWriter, ByteCounter};
 use fastgate_base::fs::file::FileId;
 use fastgate_cache::{
     files::Files,
-    ordinary::{Attempt, AttemptHandoff, VerdictNote, ignored},
+    ordinary::{VerdictNote, ignored},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -29,7 +29,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const WIRE_MAGIC: &[u8] = b"fgbh4";
+const WIRE_MAGIC: &[u8] = b"fgbh5";
 
 type MatchedHandoff<'h> = (
     String,
@@ -97,7 +97,6 @@ struct TargetHandoff {
     target: String,
     key_digest: String,
     before: SnapshotHandoff,
-    attempt: AttemptHandoff,
     choice: Choice,
     note: VerdictNote,
     /// The note's baseline of the ignored files at the last pass, which the note never writes out
@@ -212,7 +211,6 @@ impl Run<'_> {
             // needs it.
             let Pending {
                 choice,
-                attempt,
                 before,
                 environment,
                 // The worker's job holds it.
@@ -248,7 +246,6 @@ impl Run<'_> {
                 target: target.clone(),
                 key_digest,
                 before,
-                attempt: attempt.to_handoff(),
                 choice: choice.clone(),
                 note: note.clone(),
                 ignored_pass: note.ignored_pass.clone(),
@@ -447,7 +444,6 @@ impl Run<'_> {
                 target: _,
                 key_digest: _,
                 before,
-                attempt,
                 choice,
                 note,
                 ignored_pass,
@@ -461,7 +457,6 @@ impl Run<'_> {
                     program_withheld: None,
                     learned: boundary::Recorded::default(),
                     unread: false,
-                    attempt: Attempt::from_handoff(attempt, &self.store)?,
                     before: Snapshot::from_handoff(
                         before,
                         looks,

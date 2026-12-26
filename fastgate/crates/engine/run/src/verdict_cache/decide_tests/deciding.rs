@@ -1,4 +1,4 @@
-//! What a run starts where the machine lets the run graph decide.
+//! Reuse and confirmation of verified results.
 
 mod covers;
 
@@ -6,7 +6,6 @@ use super::told::{Asks, Case};
 use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::check::Checks;
-use fastgate_cache::ordinary::Results;
 use fastgate_cache::ordinary::VerdictNote;
 use fastgate_store::run_graphs;
 
@@ -65,7 +64,7 @@ fn is_reused(case: &Case, id: &str, between: impl FnOnce()) -> bool {
 }
 
 #[test]
-fn a_green_in_the_graph_answers_where_no_pass_does() {
+fn a_green_in_the_graph_answers_twice() {
     let case = only_the_graph();
     for _ in 0..2 {
         let note = run(&case, Asks::All, || case.red());
@@ -92,7 +91,7 @@ fn a_green_answers_only_while_nothing_changed() {
             red_run(case);
         }),
         ("an end of all passes", |case| {
-            store(case).end_all("t.unit", "another").unwrap();
+            withdraw(case);
         }),
         ("a graph that nobody can read", |case| {
             let kept = run_graphs::all(&case.checkout.home).unwrap().remove(0);
@@ -112,8 +111,12 @@ fn a_green_answers_only_while_nothing_changed() {
     }
 }
 
-fn store(case: &Case) -> Results {
-    Results::open_verdict(&case.checkout.home, &case.checkout.project).unwrap()
+fn withdraw(case: &Case) {
+    let c = &case.checkout;
+    let names = BTreeSet::from(["t.unit".to_owned()]);
+    assert!(fastgate_cache::graph::withdraw_everywhere(
+        &c.home, &c.project, &names
+    ));
 }
 
 /// A failure of a run that looked for nothing before.
@@ -138,7 +141,7 @@ fn what_changes_between_the_two_looks_ends_the_answer() {
             fs::write(&case.read, "after").unwrap();
         }),
         ("a failure of another run", |case| {
-            store(case).end_all("t.unit", "another").unwrap();
+            withdraw(case);
         }),
     ];
     for (what, change) in changes {
@@ -158,7 +161,7 @@ fn an_answer_that_was_refused_is_no_wrong_green() {
     let languages = Languages::new().with(&lang);
     let mut refused = drawn_run(scope(&c.loaded, (&c.home, &c.project), &dir, &languages));
     refused.part_of("refused");
-    let end = || store(&case).end_all("t.unit", "another").unwrap();
+    let end = || withdraw(&case);
     refused.decide_all_with(&c.asked(&c.names[..1]), end);
     refused.mark("t.unit", Mark::Start);
     let report = crate::session::Report {

@@ -21,7 +21,6 @@ pub(crate) mod manager;
 pub(crate) mod python_env;
 mod recipe_logs;
 pub(crate) mod recorder;
-mod run_graph;
 pub(crate) mod sample_repo;
 mod scripts;
 pub(crate) mod terminal;
@@ -32,25 +31,6 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
-
-/// The files of the passes stored in the fastgate home `home`.
-pub(crate) fn passes(home: &Path) -> Vec<PathBuf> {
-    let mut folders = vec![home.join("cache")];
-    let mut found = Vec::new();
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(folder).unwrap() {
-            let entry = entry.unwrap();
-            let name = entry.file_name();
-            if entry.file_type().unwrap().is_dir() {
-                // The marks have the names of passes.
-                folders.extend((name != "marks").then(|| entry.path()));
-            } else if name.to_string_lossy().starts_with("pass-") {
-                found.push(entry.path());
-            }
-        }
-    }
-    found
-}
 
 pub(crate) fn product_version() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../VERSION"))
@@ -735,4 +715,28 @@ pub(crate) fn tidy(pid: i32) {
 pub(crate) fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     fastgate_base::hex::encode(Sha256::digest(bytes))
+}
+
+/// Count proofs for the work the checkout used, even while the service owner is retiring.
+pub(crate) fn graph_answers(home: &Path) -> usize {
+    use fastgate_graph::{Graph, RunGraph};
+    let graphs = std::fs::read_dir(home.join("run-graphs")).expect("the graph folder");
+    let mut count = 0;
+    for entry in graphs {
+        let path = entry.unwrap().path();
+        if !path.join("place.json").is_file() {
+            continue;
+        }
+        let mut graph = Graph::open(&path).expect("the graph");
+        for tree in graph.worktrees().unwrap() {
+            let works: Vec<_> = tree.used.into_iter().map(|(_, work)| work).collect();
+            let found = graph.find(&works).unwrap();
+            count += found
+                .into_iter()
+                .flatten()
+                .filter(|work| !work.answers(None).is_empty())
+                .count();
+        }
+    }
+    count
 }

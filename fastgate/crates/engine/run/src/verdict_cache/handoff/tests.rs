@@ -387,7 +387,6 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
         key
     };
     pending.choice = Choice {
-        missed: false,
         matched: true,
         key: key("own"),
         grouped: Some(key("grouped")),
@@ -396,9 +395,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
             if_held: vec![graph::Built::Group(b"these".to_vec())],
         },
         failed: key("failed"),
-        taken_back: Some("then".into()),
         sampled: Some(VerdictPass {
-            names: Some("names".into()),
             left_over: vec![1],
             ..VerdictPass::new(
                 "an earlier run",
@@ -449,7 +446,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 7), ("/choice", 8), ("/before", 9)] {
+    for (part, count) in [("", 6), ("/choice", 6), ("/before", 9)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {
@@ -961,6 +958,7 @@ mod manager_handoff {
             assert!(worker.try_apply_handoff(&asked, &mut Decided::default()));
             assert!(!log.exists(), "{name}: {}", starts());
             fs::write(&chosen, format!("{release}\n")).unwrap();
+            worker.mark("b.t", crate::verdict_cache::Mark::Start);
             let finished = worker.finish(&passing_report(&["b.t"]), Ok(()));
             let why = &finished.notes["b.t"].why;
             assert_eq!(why.contains("a verified pass was stored"), stored, "{why}");

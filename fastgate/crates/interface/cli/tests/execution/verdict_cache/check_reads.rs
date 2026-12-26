@@ -391,7 +391,7 @@ fn the_report_changes_no_pass() {
     let cache = sample.home.path().join("fastgate/cache");
     let before = files(&cache);
     let names: Vec<&String> = before.keys().collect();
-    assert!(names.iter().any(|name| name.contains("pass-")), "{names:?}");
+    assert!(sample.home.path().join("fastgate/run-graphs").is_dir());
     let records = |files: &BTreeMap<String, Vec<u8>>| {
         let counted = files.iter().filter(|(name, _)| name.contains("counted-"));
         counted

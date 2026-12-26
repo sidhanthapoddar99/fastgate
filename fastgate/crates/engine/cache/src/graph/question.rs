@@ -1,5 +1,4 @@
-//! What a run asks of the graph before it writes into it, and what the graph answers. Where the
-//! passes decide, they have done so by then, and no answer changes that.
+//! The question a run asks and the evidence returned by the graph.
 
 use super::row::{Asked, Built};
 use super::work::Work;
@@ -17,8 +16,6 @@ pub struct Question {
     /// Each of these covers what the run asks for.
     pub asked: Vec<Asked>,
     pub builds: Builds,
-    /// The number of [`Origin::marks`](super::Origin::marks) as it is now.
-    pub marks: Option<u64>,
     pub files: Files,
     pub purpose: Purpose,
     /// Only accept a result made in this checkout.
@@ -48,7 +45,7 @@ pub struct Builds {
     pub if_held: Vec<Built>,
 }
 
-/// The files beside the keys, as one look of the passes found them.
+/// The checkout and the file stamps shared by this lookup.
 #[derive(Clone)]
 pub struct Files {
     /// The checkout, resolved.
@@ -66,18 +63,40 @@ impl Files {
     }
 }
 
-/// What the graph would have done.
+/// Why the graph could not answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
-    /// Answered from this result.
-    Proved(Box<Proved>),
     /// Run the work, for this reason.
     Unproved(String),
     /// Nobody can tell, for this reason.
     Unknown(String),
 }
 
-/// A result that would have answered.
+impl Reply {
+    pub(super) const NO_GRAPH: &'static str = "there is no run graph yet";
+    pub(super) const NO_RESULT: &'static str = "it holds no result of this work";
+    pub(super) const OTHER_PART: &'static str = "its result is of other packages or cases";
+    pub(super) const OTHER_BUILD: &'static str = "its result is of another build of the tests";
+
+    /// An answer about the wrong part is less useful than the reason a whole pass did not count.
+    pub fn other_part(&self) -> bool {
+        matches!(self, Self::Unproved(text) if text == Self::OTHER_PART)
+    }
+
+    /// Why a known result did not count. With no history the caller already has a reason.
+    pub fn reason(self, build: Option<&str>) -> Option<String> {
+        match self {
+            Self::Unproved(why) => match why.as_str() {
+                Self::NO_GRAPH | Self::NO_RESULT => None,
+                Self::OTHER_BUILD => Some(build.map_or(why, str::to_owned)),
+                _ => Some(why),
+            },
+            Self::Unknown(why) => Some(why),
+        }
+    }
+}
+
+/// The result of a successful lookup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proved {
     /// The run that it comes from.

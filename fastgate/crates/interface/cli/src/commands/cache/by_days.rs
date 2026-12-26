@@ -8,7 +8,7 @@ use fastgate_analytics::{Store, commands, timings};
 use fastgate_base::format;
 use fastgate_base::fs::upkeep::{DAY_MS, How, Look, Rule};
 use fastgate_base::time::now_ms;
-use fastgate_cache::ordinary::{Aged, Results};
+use fastgate_cache::ordinary::MAX_AGE;
 use fastgate_projects::{Project, unused_graphs};
 use fastgate_store::{Area, Home, ProjectId, logs};
 use fastgate_workspace::config::keys::global::{CACHE_DAYS, RetentionSection};
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 /// A pass that is kept for longer than it can answer only takes room, and the reason that the setting
 /// gives for its end would be wrong.
-const _: () = assert!(*CACHE_DAYS.end() as u64 * DAY_MS / 1000 == Aged::ANSWERS.as_secs());
+const _: () = assert!(*CACHE_DAYS.end() as u64 * DAY_MS / 1000 == MAX_AGE.as_secs());
 
 /// How long a pass, a log, a run graph and a build folder stay that nobody uses.
 pub(super) fn kept(set: &RetentionSection) -> Duration {
@@ -37,23 +37,13 @@ pub(super) fn clear(
     until: Instant,
     said: &mut Vec<String>,
 ) -> bool {
-    let (mut bytes, mut unfinished) = (0, false);
-    for project in home.projects_in(Area::Cache).unwrap_or_default() {
-        if unfinished {
-            break;
-        }
-        let aged = Results::clear_aged(home, &project, kept(set), How::Until(until));
-        let aged = aged.unwrap_or_default();
-        bytes += aged.bytes;
-        unfinished = aged.unfinished;
-    }
     let of_logs = logs::clear(&home.path(Area::Logs), kept(set), until).unwrap_or_default();
-    bytes += of_logs.bytes;
-    unfinished |= of_logs.unfinished;
+    let bytes = of_logs.bytes;
+    let unfinished = of_logs.unfinished;
     if bytes > 0 {
         let (bytes, days, rest) = (format::bytes(bytes), set.cache_days, rest(unfinished));
         said.push(format!(
-            "removed {bytes} of passes and logs older than {days} days{rest}"
+            "removed {bytes} of logs older than {days} days{rest}"
         ));
     }
     let history = history(home, set.history_days, until);
@@ -153,11 +143,10 @@ impl<'a> Preview<'a> {
         let kept = kept(&self.set);
         let runs = self.runs.as_ref();
         let logs = self.home.path(Area::Logs).join(id.folder_name());
-        let passes = Results::clear_aged(self.home, &id, kept, How::Preview);
         Next {
             runs: runs.map(|it| it.get(&project.project).copied().unwrap_or_default()),
             logs: logs::older(&logs, kept).ok(),
-            passes: passes.ok().map(|aged| aged.bytes),
+            passes: Some(0),
             builds: Some(self.builds(&id)),
             graph: unused_graphs(self.home, &id, kept),
         }

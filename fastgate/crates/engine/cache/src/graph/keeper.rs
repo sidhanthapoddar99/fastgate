@@ -118,14 +118,8 @@ impl Keeper {
         }
     }
 
-    /// Says that `work` is about to run. A target can start once for each of its parents, and that
-    /// is one attempt, because the run judges it once.
-    pub(super) fn start(&mut self, work: &Work) -> Answer<()> {
-        self.starts(std::slice::from_ref(work))
-    }
-
     /// Says that each of `works` is about to run, in one write to the graph.
-    pub(super) fn starts(&mut self, works: &[Work]) -> Answer<()> {
+    pub(super) fn starts(&mut self, works: &[Work], replace: bool) -> Answer<()> {
         let mut seen = HashSet::new();
         let pending: Vec<&Work> = works
             .iter()
@@ -140,10 +134,7 @@ impl Keeper {
             what: "given a sign of this run",
             why,
         })?;
-        let new_names: Vec<_> = pending
-            .iter()
-            .map(|w| w.scope.owner())
-            .collect();
+        let new_names: Vec<_> = pending.iter().map(|w| w.scope.owner()).collect();
         let names = self.numbers(new_names)?;
         let starts: Vec<_> = pending
             .iter()
@@ -155,7 +146,13 @@ impl Keeper {
                 run: self.holder,
             })
             .collect();
+        let reds = if replace {
+            starts.iter().map(|start| start.scope).collect()
+        } else {
+            Vec::new()
+        };
         let added = self.graph.add(&Piece {
+            reds,
             starts,
             ..Piece::default()
         })?;
@@ -224,7 +221,27 @@ impl Keeper {
         Ok(written)
     }
 
-    fn end_all(&mut self, rows: Vec<Row>) -> Answer<Vec<Written>> {
+    // A check that created declared files has a second row immediately after the first.
+    // Its late start covers concurrent failures from then on. Check the earlier interval too.
+    fn created_still_counts(&mut self, original: &Scope, work: &Work) -> Answer<bool> {
+        let Some(first) = self.open.get(original) else {
+            return Ok(false);
+        };
+        let known = self.graph.find(&[work.print()])?.pop().flatten();
+        Ok(known
+            .is_some_and(|entry| first.started > entry.last_red && first.started > entry.withdrawn))
+    }
+
+    fn end_all(&mut self, mut rows: Vec<Row>) -> Answer<Vec<Written>> {
+        for at in (1..rows.len()).rev() {
+            let (first, second) = (&rows[at - 1], &rows[at]);
+            if first.target() == second.target()
+                && first.work().scope() != second.work().scope()
+                && !self.created_still_counts(first.work().scope(), second.work())?
+            {
+                rows.remove(at);
+            }
+        }
         let mut written = Vec::new();
         let mut attempts = Vec::new();
         let mut judged = Vec::new();

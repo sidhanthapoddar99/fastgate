@@ -1,10 +1,7 @@
-//! What the graph says it would have done, from what it held before the run wrote into it.
+//! Which results can answer a question.
 
-use super::super::keeper::Keeper;
-use super::super::looking::{Before, Looked};
 use super::*;
 use crate::declared::Stamps;
-use fastgate_graph::Trouble;
 
 impl Case {
     /// Asks for the whole work over `text`, which is built in one way only.
@@ -16,7 +13,6 @@ impl Case {
                 sure: vec![Built::OneWay],
                 if_held: Vec::new(),
             },
-            marks: Some(1),
             files: files(self.root(), Arc::default()),
             purpose: Purpose::Decides,
             here_only: false,
@@ -25,12 +21,10 @@ impl Case {
     }
 
     /// What `question` gets in a run of its own.
-    pub(super) fn reply(&self, question: Question) -> Reply {
-        let run = self.run(99);
-        match run.answer(question, (&self.fixture.store, &ReadFiles::default())) {
-            Ok(answer) => Reply::Proved(Box::new(answer.proved)),
-            Err(reply) => reply,
-        }
+    pub(super) fn reply(&self, question: Question) -> Result<Proved, Reply> {
+        self.run(99)
+            .answer(question, (&self.fixture.store, &ReadFiles::default()))
+            .map(|answer| answer.proved)
     }
 
     /// Writes `row` in the run with this number.
@@ -51,11 +45,8 @@ pub(super) fn files(root: &Path, stamps: Arc<Stamps>) -> Files {
     Files::new(&fastgate_base::path::canonical(root).unwrap(), stamps)
 }
 
-pub(super) fn proved(reply: Reply) -> Proved {
-    match reply {
-        Reply::Proved(proved) => *proved,
-        other => panic!("{other:?}"),
-    }
+pub(super) fn proved(reply: Result<Proved, Reply>) -> Proved {
+    reply.expect("a verified result")
 }
 
 pub(super) fn unproved(why: &str) -> Reply {
@@ -63,7 +54,7 @@ pub(super) fn unproved(why: &str) -> Reply {
 }
 
 #[test]
-fn a_green_of_the_same_work_would_have_answered() {
+fn a_green_of_the_same_work_answers() {
     let case = Case::new();
     case.keep(1, case.row("one", End::Green));
     let proved = proved(case.reply(case.question("one")));
@@ -72,7 +63,10 @@ fn a_green_of_the_same_work_would_have_answered() {
         ("run-1", &Built::OneWay)
     );
     let other = case.reply(case.question("two"));
-    assert_eq!(other, unproved("it holds no result of this work"));
+    assert_eq!(
+        other.unwrap_err(),
+        unproved("it holds no result of this work")
+    );
 }
 
 #[test]
@@ -177,7 +171,7 @@ fn a_result_that_does_not_fit_says_why() {
         let case = Case::new();
         case.keep(1, row(&case, case.row("one", End::Green)));
         let question = question(&case, case.question("one"));
-        assert_eq!(case.reply(question), unproved(why));
+        assert_eq!(case.reply(question).unwrap_err(), unproved(why));
     }
 }
 
@@ -190,30 +184,30 @@ fn an_attempt_without_an_end_leaves_the_question_open() {
     lives.start(&case.work("one").0);
     let why = "another run of this work has not ended yet";
     let reply = case.reply(case.question("one"));
-    assert_eq!(reply, Reply::Unknown(why.into()));
+    assert_eq!(reply.unwrap_err(), Reply::Unknown(why.into()));
     lives.finish(Vec::new());
     proved(case.reply(case.question("one")));
 }
 
-/// What a run writes says nothing of what it could have reused.
+/// A list number from the old graph cannot name cases in its replacement.
 #[test]
 fn what_a_graph_said_counts_for_nothing_once_it_was_begun_anew() {
     let case = Case::new();
     case.ran(1, "one", End::Green).unwrap();
-    let question = case.question("one");
-    let mut keeper = Keeper::open(found(&case.graph, RunNumbers::new("two", "two")), &|_| {})
-        .expect("the graph");
-    let said = keeper.before(&question.work).expect("an answer");
-    let Before::Known(known, life) = said else {
-        panic!("the graph is there");
-    };
+    let run = case.run(2);
+    let answer = run
+        .answer(
+            case.question("one"),
+            (&case.fixture.store, &ReadFiles::default()),
+        )
+        .unwrap_or_else(|why| panic!("{why:?}"));
     let graph = Graph::open(&case.graph).expect("the graph");
-    graph.begin_anew(Duration::ZERO).expect("a new graph");
-    let keeper = keeper.begin_anew(Trouble::Renewed);
-    let looked = keeper.expect("the new graph").look(&question, known, life);
-    let Ok(Looked::Said(reply)) = looked else {
-        panic!("no reply");
-    };
-    let anew = "the run graph was begun anew".to_owned();
-    assert_eq!(reply, Reply::Unknown(anew));
+    drop(
+        graph
+            .begin_anew(Duration::ZERO)
+            .expect("a new graph")
+            .expect("no writers"),
+    );
+    assert_eq!(run.accept(&[&answer]), [false]);
+    assert!(run.cases_of(&answer.proved).is_none());
 }

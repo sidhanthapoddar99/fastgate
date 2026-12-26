@@ -101,10 +101,6 @@ pub struct VerdictPass {
     pub origin: String,
     pub counts: PassCounts,
     pub cases: Cases,
-    /// What finds the names of the cases, for a pass of all of them. `None` when they cannot tell
-    /// which cases a filter takes.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub names: Option<String>,
     /// For a pass of some cases, the places of the filter's texts that took none, in the filter's
     /// own order.
     pub left_over: Vec<usize>,
@@ -116,7 +112,6 @@ impl VerdictPass {
             origin: origin.into(),
             counts,
             cases,
-            names: None,
             left_over: Vec::new(),
         }
     }

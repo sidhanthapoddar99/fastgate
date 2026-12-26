@@ -8,7 +8,6 @@ use crate::config::build::reserve::AdmissionReserve;
 use crate::config::build::resolve::Config;
 use crate::config::build::settings::TargetSettingsReport;
 use crate::config::form::lower::Absent;
-use crate::config::keys::global::RetentionSection;
 use crate::config::keys::project::ProjectFile;
 use crate::config::tree::Node;
 use fastgate_base::fs::inspect::{self, Identity};
@@ -111,17 +110,6 @@ impl Loaded {
                 })
                 .collect()
         })
-    }
-
-    /// The room for the project's stored passes: what the home says, or the usual one.
-    pub fn pass_limit(&self) -> u64 {
-        const KEY: [&str; 2] = ["retention", "max-pass-bytes"];
-        let mut global = self.layers.iter();
-        let global = global.find(|layer| layer.kind == LayerKind::Global);
-        let set = global.and_then(|layer| layer.tree.at(&KEY));
-        let sink = crate::config::de::Sink::default();
-        set.and_then(|node| crate::config::de::read(node, &KEY.join("."), &sink))
-            .unwrap_or_else(|| RetentionSection::default().max_pass_bytes)
     }
 
     /// Every file that this load looked for, with its text, or `None` when it was not there.

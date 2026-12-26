@@ -1,24 +1,9 @@
 //! `plan`, `why`, `--cache-shadow`, native checks, custom checks, and the gate under `decide`.
 
-use super::untold::home;
 use super::whole::{CHECK, CUSTOM, Project};
 use crate::common::{Sample, assert_json_exit, commit, stdout, target};
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
-
-fn delete_passes(folder: &Path) -> usize {
-    let entries = fs::read_dir(folder).expect("a folder").flatten();
-    let deleted = entries.map(|entry| match entry.path() {
-        path if path.is_dir() => delete_passes(&path),
-        path if entry.file_name().to_string_lossy().starts_with("pass-") => {
-            fs::remove_file(path).expect("deleted");
-            1
-        }
-        _ => 0,
-    });
-    deleted.sum()
-}
 
 fn selected_names(plan: &Value) -> Vec<String> {
     plan["targets"]
@@ -33,7 +18,6 @@ fn selected_names(plan: &Value) -> Vec<String> {
 fn plan_and_why_changed_ask_the_graph_for_resource_bound_targets() {
     let sample = Sample::new();
     sample.machine("cpu=2 memory=8GiB");
-    sample.lets_the_graph_decide();
     sample.write("src/a.txt", "one");
     sample.write("seed.txt", "seed-1");
     sample.write("other.txt", "other-1");
@@ -97,9 +81,6 @@ fn plan_and_why_changed_ask_the_graph_for_resource_bound_targets() {
     run();
     sample.write("other.txt", "other-2");
 
-    // 1. Only the run graph holds the green (old passes deleted): plan and why must omit all.bound.
-    let cache = sample.home.path().join("fastgate/cache");
-    assert!(delete_passes(&cache) > 0, "old pass existed");
     let p1 = plan();
     assert!(
         selected_names(&p1).is_empty(),
@@ -111,15 +92,13 @@ fn plan_and_why_changed_ask_the_graph_for_resource_bound_targets() {
         "graph alone must confirm all.bound in why --changed: {w1:#}"
     );
 
-    // 2. Restore both, then remove the run graph while keeping old passes: plan and why must NOT
-    // omit all.bound (that would be a wrong green under decide).
     run();
     fs::remove_dir_all(sample.home.path().join("fastgate/run-graphs")).expect("drop graph");
     let p2 = plan();
     assert_eq!(
         selected_names(&p2),
         vec!["all.bound".to_owned()],
-        "missing graph must select all.bound even when old pass exists: {p2:#}"
+        "missing graph must select all.bound: {p2:#}"
     );
     let (sel2, w2) = why_selected();
     assert!(
@@ -131,7 +110,6 @@ fn plan_and_why_changed_ask_the_graph_for_resource_bound_targets() {
 #[test]
 fn cache_shadow_asks_the_graph_and_why_reports_its_decision() {
     let project = Project::custom(CUSTOM);
-    project.sample.lets_the_graph_decide();
     project.fresh("first run");
 
     let shadow = || {
@@ -156,8 +134,6 @@ fn cache_shadow_asks_the_graph_and_why_reports_its_decision() {
         )
     };
 
-    // With old passes deleted, shadow mode under decide must still see the graph's green.
-    assert!(delete_passes(&home(&project).join("cache")) > 0);
     let report = shadow();
     assert_eq!(
         target(&report, CHECK)["shadow"]["would_reuse"],
@@ -165,13 +141,9 @@ fn cache_shadow_asks_the_graph_and_why_reports_its_decision() {
         "shadow mode must ask the graph when deciding: {report}"
     );
     let text = why();
-    assert!(
-        text.contains("run graph: reused the result of run "),
-        "{text}"
-    );
+    assert!(text.contains("origin run "), "{text}");
     assert!(!text.contains("would have"), "{text}");
 
-    // With both passes and graph present, why after shadow must still speak of the graph's decision.
     let report = shadow();
     assert_eq!(
         target(&report, CHECK)["shadow"]["would_reuse"],
@@ -179,15 +151,12 @@ fn cache_shadow_asks_the_graph_and_why_reports_its_decision() {
         "{report}"
     );
     let text = why();
-    assert!(
-        text.contains("run graph: reused the result of run "),
-        "{text}"
-    );
+    assert!(text.contains("origin run "), "{text}");
     assert!(!text.contains("would have"), "{text}");
 }
 
 #[test]
-fn reuse_whole_narrowed_check_answers_from_graph_without_old_passes() {
+fn reuse_whole_narrowed_check_answers_from_graph_with_a_filter() {
     use crate::common::assert_reused;
     use crate::common::cargo::{generate_lockfile, write_workspace};
 
@@ -203,7 +172,6 @@ fn reuse_whole_narrowed_check_answers_from_graph_without_old_passes() {
             "  unit: { reuse: whole }\n",
         ),
     )]);
-    sample.lets_the_graph_decide();
     sample.write(".gitignore", "target\n");
     write_workspace(
         sample.dir.path(),
@@ -221,10 +189,6 @@ fn reuse_whole_narrowed_check_answers_from_graph_without_old_passes() {
             .expect("whole run"),
         0,
     );
-
-    // 2. Delete old passes; only the run graph holds the whole-target green.
-    let cache = sample.home.path().join("fastgate/cache");
-    assert!(delete_passes(&cache) > 0, "old pass existed");
 
     // 3. Narrowed run (--filter) must reuse the whole-target green from the graph.
     let narrowed = assert_json_exit(
@@ -287,7 +251,6 @@ fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
             "  check_custom: { type: check, run: [sh, -c, 'cat alpha/src/lib.rs >/dev/null'], reads: ['alpha/**'] }\n",
         ),
     )]);
-    sample.lets_the_graph_decide();
     sample.write(".gitignore", "target\n");
     write_workspace(sample.dir.path(), &[("alpha", "", "#[test]\nfn ok() {}\n")]);
     generate_lockfile(sample.dir.path());
@@ -316,7 +279,6 @@ fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
                 row["cache"]["state"], expected_state,
                 "expected {expected_state}: {doc:#}"
             );
-            assert_eq!(row["cache"]["graph"]["decided"], true, "{doc:#}");
         }
     };
 
@@ -327,15 +289,10 @@ fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
     run_cmd(lint);
     run_cmd(gate);
 
-    // 2. Delete all old passes: graph alone must reuse native lint and all custom checks.
-    let cache = sample.home.path().join("fastgate/cache");
-    assert!(delete_passes(&cache) > 0, "old passes existed");
     check_unit(&run_cmd(lint), "reused");
     let gate_reused = run_cmd(gate);
     assert_gate_all_reused(&gate_reused, 5);
 
-    // 3. Re-prime both stores, then remove run-graphs while keeping old passes:
-    // every check must run fresh (old passes must not decide under decide).
     sample.write("alpha/src/lib.rs", "// edit\n#[test]\nfn ok() {}\n");
     run_cmd(lint);
     run_cmd(gate);

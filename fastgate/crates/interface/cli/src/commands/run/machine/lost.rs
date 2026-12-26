@@ -35,6 +35,10 @@ impl Work<'_> {
     ) -> Vec<Diagnostic> {
         let left = self.open_ends(home, lease).left(stopped);
         if left.leaves.is_empty() {
+            // Only the holder knows that all of its workers have stopped.
+            if stopped && stands == Stands::Outside {
+                fastgate_cache::graph::stopped_everywhere(home, self.project, lease.run().as_str());
+            }
             left.settled();
             return Vec::new();
         }

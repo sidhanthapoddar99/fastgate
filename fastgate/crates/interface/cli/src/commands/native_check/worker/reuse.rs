@@ -11,7 +11,6 @@ use fastgate_base::env::{LAUNCHER_STRIPPED_NAMES, fold_name};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::search_path;
 use fastgate_cache::declared::Opens;
-use fastgate_cache::ordinary::Block;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::lint::TOOL_MISSING;
 use fastgate_diag::findings::{Status, UnitResult};
@@ -89,8 +88,6 @@ pub(super) struct Answers<'g> {
     /// The checks that a stored pass matches and that were drawn to run all the same.
     pub sampled: BTreeSet<String>,
     verdicts: verdict_cache::Run<'g>,
-    /// The block of each check that started and has no end yet.
-    blocks: BTreeMap<String, Block>,
 }
 
 /// What became of each pass, what a person must know of it, and which checks left a new one.
@@ -141,24 +138,16 @@ impl Answers<'_> {
     /// Remembers that the check `name` starts now, so a stored pass that it was drawn to check
     /// answers no more, whatever becomes of this command. `false` when nobody looked it up.
     pub(super) fn start(&mut self, name: &str) -> bool {
-        let block = self.verdicts.block(name);
-        self.blocks
-            .extend(block.map(|block| (name.to_owned(), block)));
         self.verdicts.mark(name, verdict_cache::Mark::Start)
     }
 
     /// Remembers the end of every check that started, of which the checks `red` did not end clean, and
     /// gives those of `red` that nobody looked up. Nobody was told of a red one before.
     pub(super) fn ended<'n>(&mut self, red: &BTreeSet<&'n str>) -> BTreeSet<&'n str> {
-        let unknown = red.iter().filter(|name| {
-            let block = self.blocks.remove(**name);
-            !self.verdicts.mark_red(name, block)
-        });
-        let unknown = unknown.copied().collect();
-        for block in std::mem::take(&mut self.blocks).into_values() {
-            block.lift();
-        }
-        unknown
+        red.iter()
+            .copied()
+            .filter(|name| !self.verdicts.mark_red(name))
+            .collect()
     }
 }
 
@@ -403,7 +392,6 @@ impl<'a> Ground<'a> {
             units,
             sampled: decided.sampled,
             verdicts,
-            blocks: BTreeMap::new(),
         })
     }
 

@@ -201,7 +201,7 @@ fn resolve_looked(
             Err(not) => _ = why.get_or_insert(not),
         }
     }
-    let why = why.unwrap_or_else(|| "it holds no result of this work".to_owned());
+    let why = why.unwrap_or_else(|| Reply::NO_RESULT.to_owned());
     Err(Reply::Unproved(why))
 }
 
@@ -218,7 +218,6 @@ fn stands(
         verdict,
         chosen,
     } = candidate;
-    let verdict = verdict.ok_or("its result does not say how it ended")?;
     let artifacts = known.stamps(store, files, &rests).ok_or(UNNAMED)?;
     let checked = verify_artifacts(&files.root, &files.stamps, artifacts.clone());
     // A file that is another one now was read all the same.

@@ -195,6 +195,9 @@ fn a_mise_file_that_appears_between_two_runs_gets_a_new_answer() {
     assert_eq!(decided1.snapshots.len(), 2);
     assert_eq!(count_calls(&calls, "bin-paths"), 1);
     let report = passing_report(&names);
+    for name in names {
+        run1.mark(name, Mark::Start);
+    }
     let finished = run1.finish(&report, Ok(()));
     assert!(
         finished.notes["all.t1"]

@@ -203,7 +203,7 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0,
-          "description": "Bytes of stored passing results to keep per project. Zero drops all passes.",
+          "description": "Bytes of result files to keep per project on manual prune. Graph retention is independent.",
           "default": 536870912
         },
         "max-trace-bytes": {
@@ -217,7 +217,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 7,
-          "description": "How many days with commands the history keeps, for Analytics and the live view: every\ncommand, what failed, the sums of each day and the comparisons of the run graph. A longer\nhistory makes the store larger. The newest 50 runs of each target always stay, because the\nqueue plans with them.",
+          "description": "How many days with commands the history keeps, for Analytics and the live view: every\ncommand, what failed and the sums of each day. A longer\nhistory makes the store larger. The newest 50 runs of each target always stay, because the\nqueue plans with them.",
           "maximum": 365,
           "default": 90
         },

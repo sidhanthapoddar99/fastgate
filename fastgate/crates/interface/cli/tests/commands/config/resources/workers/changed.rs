@@ -103,15 +103,6 @@ fn a_service_that_was_edited_under_a_check_leaves_no_pass() {
     }
 }
 
-/// How many stored passes can answer. The mark of a red end lies beside them under a name like
-/// theirs, and holds the run alone.
-fn answers(home: &Path) -> usize {
-    let texts = common::passes(home).into_iter().map(fs::read_to_string);
-    texts
-        .filter(|text| text.as_ref().unwrap().contains("\"verdict\""))
-        .count()
-}
-
 /// A reader of a pass must never see one whose copy can still fail to end.
 #[test]
 fn no_pass_can_be_read_while_a_copy_ends() {
@@ -128,7 +119,7 @@ fn no_pass_can_be_read_while_a_copy_ends() {
             std::thread::scope(|scope| {
                 let run = scope.spawn(|| barrier.beside(|| p.json(RUN, env)));
                 let ending = barrier.reached();
-                assert!(common::passes(&home).is_empty(), "{then}");
+                assert_eq!(common::graph_answers(&home), 0, "{then}");
                 match then {
                     "fail" => mark(state, "full"),
                     "edit" => common::write(p.dir.path(), "client.sh", "exit 1\n"),
@@ -139,7 +130,7 @@ fn no_pass_can_be_read_while_a_copy_ends() {
                 let (doc, out) = run.join().unwrap();
                 assert_eq!(out.status.success(), then != "fail", "{then}: {doc:#}");
                 let want = usize::from(then == "pass");
-                assert_eq!(answers(&home), want, "{then}: {doc:#}");
+                assert_eq!(common::graph_answers(&home), want, "{then}: {doc:#}");
             });
         });
     }

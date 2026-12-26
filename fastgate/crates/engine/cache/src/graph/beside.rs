@@ -43,7 +43,7 @@ pub enum Folder {
 /// Says one line about trouble with the graph where a person who looks for it finds it.
 type Says = Box<dyn Fn(&str) + Send>;
 
-/// The graph beside the passes of one run. Every copy leads to the same one.
+/// The graph handle of one run. Every copy leads to the same one.
 #[derive(Clone)]
 pub struct Beside {
     jobs: mpsc::Sender<Job>,
@@ -87,7 +87,12 @@ impl Beside {
 
     /// Says that `work` is about to run. It is written before the first process starts.
     pub fn start(&self, work: &Work) {
-        self.ask(Step::Start(work.clone()));
+        self.begin(work, false);
+    }
+
+    /// When repeating a confirmed result, invalidate it in the same write as the new start.
+    pub fn begin(&self, work: &Work, replace: bool) {
+        self.ask(Step::Start(work.clone(), replace));
     }
 
     /// Says that each of `works` is about to run, in one write to the graph.
@@ -101,7 +106,11 @@ impl Beside {
     /// Says that a failure was seen in `scope`. It is on the disk on return, so that a person may be
     /// told.
     pub fn red(&self, scope: &Scope) {
-        self.ask(Step::Red(scope.clone()));
+        self.invalidate(scope);
+    }
+
+    pub fn invalidate(&self, scope: &Scope) -> bool {
+        matches!(self.ask(Step::Red(scope.clone())), Some(Said::Written(_)))
     }
 
     /// Records failures for all of `scopes` in one write to the graph.
@@ -113,9 +122,12 @@ impl Beside {
     }
 
     /// Takes back every result of the target `name`, or of the `check` of a tool.
-    pub fn withdraw(&self, check: bool, name: &str) {
+    pub fn withdraw(&self, check: bool, name: &str) -> bool {
         let name = name.to_owned();
-        self.ask(Step::Withdraw { check, name });
+        matches!(
+            self.ask(Step::Withdraw { check, name }),
+            Some(Said::Written(_))
+        )
     }
 
     /// Writes the results of a run and ends each start that has none. Gives for each of `rows` what
@@ -176,18 +188,17 @@ pub(crate) fn may_answer(home: &Home, project: &ProjectId) -> bool {
 /// Takes back every result of the targets and checks `names` in each graph of `project`, for a
 /// process that outlives the one that ran them. It knows neither the files that they began with nor
 /// the checkout.
-pub fn withdraw_everywhere(home: &Home, project: &ProjectId, names: &BTreeSet<String>) {
-    if names.is_empty() {
-        return;
-    }
-    // No attempt is made here, so no run is named.
-    in_each_graph((home, project), "", |beside| {
-        for name in names {
-            for check in [false, true] {
-                beside.withdraw(check, name);
+pub fn withdraw_everywhere(home: &Home, project: &ProjectId, names: &BTreeSet<String>) -> bool {
+    names.is_empty()
+        || in_each_graph((home, project), "", |graph| {
+            let mut ended = true;
+            for name in names {
+                for check in [false, true] {
+                    ended &= graph.withdraw(check, name);
+                }
             }
-        }
-    });
+            ended
+        })
 }
 
 /// Ends the attempts that were left without an end below the share of the machine that the run
@@ -196,13 +207,21 @@ pub fn withdraw_everywhere(home: &Home, project: &ProjectId, names: &BTreeSet<St
 /// result from before nor against one.
 pub fn stopped_everywhere(home: &Home, project: &ProjectId, holder: &str) {
     in_each_graph((home, project), holder, |beside| {
-        beside.ask(Step::Stopped);
+        matches!(beside.ask(Step::Stopped), Some(Said::Written(_)))
     });
 }
 
-fn in_each_graph((home, project): (&Home, &ProjectId), holder: &str, tell: impl Fn(&Beside)) {
+fn in_each_graph(
+    (home, project): (&Home, &ProjectId),
+    holder: &str,
+    tell: impl Fn(&Beside) -> bool,
+) -> bool {
     // A graph that can not be listed or read answers nobody either.
-    let graphs = run_graphs::all(home).unwrap_or_default().into_iter();
+    let Ok(all) = run_graphs::all(home) else {
+        return false;
+    };
+    let mut ended = true;
+    let graphs = all.into_iter();
     for graph in graphs.filter(|graph| graph.project.as_ref().is_none_or(|it| it == project)) {
         let numbers = RunNumbers::new(holder, holder);
         // It writes no name but those of targets, which the config holds.
@@ -213,9 +232,12 @@ fn in_each_graph((home, project): (&Home, &ProjectId), holder: &str, tell: impl 
         };
         let opens = move |_| Ok(Some(found()));
         if let Some(beside) = Beside::new(Box::new(opens), Box::new(|_| {})) {
-            tell(&beside);
+            ended &= tell(&beside);
+        } else {
+            ended = false;
         }
     }
+    ended
 }
 
 fn say(says: &Mutex<Says>, line: &str) {

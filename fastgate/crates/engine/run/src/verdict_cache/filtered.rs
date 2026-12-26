@@ -178,22 +178,6 @@ impl Run<'_> {
         }))
     }
 
-    /// Adds to `pass`, which a run of `target` proved, what a later run needs of it beside its
-    /// counts: for a filter the texts that took no case, and else the names of the cases.
-    pub(super) fn complete(&self, target: &TargetReport, pass: &mut VerdictPass, names: CaseNames) {
-        if let Some(filter) = self.filters.on(&target.name) {
-            pass.left_over = places(filter, &target.unmatched);
-            return;
-        }
-        let mut all = names.passed.iter().chain(&names.skipped);
-        let hidden = all.any(|name| name.contains(fastgate_base::secret::MASK));
-        // A tool's check has no cases, and two that differ in a secret alone have no names of
-        // their own.
-        if !hidden && !names.passed.is_empty() {
-            pass.names = self.store.keep_names(names);
-        }
-    }
-
     /// Stores a pass of `target` by `publish`, with the `record` of what it counts. A pass of some
     /// cases has none, because a selection by the changed files asks for the whole target.
     pub(super) fn keep_counted<T>(

@@ -18,7 +18,6 @@ use fastgate_cache::ordinary::{VerdictKey, VerdictState};
 use fastgate_store::run_graphs::Place;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::RunKind;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -39,9 +38,7 @@ pub(super) struct Graph<'a> {
     root: OnceLock<PathBuf>,
     pub(super) read: std::sync::Arc<ReadFiles>,
     /// The work of each target that a pass matches.
-    matched: BTreeMap<String, Work>,
-    /// The era of the store when this run last began to decide, once a question needs it.
-    era: OnceCell<Option<String>>,
+    pub(super) matched: BTreeMap<String, Work>,
 }
 
 impl<'a> Graph<'a> {
@@ -54,15 +51,7 @@ impl<'a> Graph<'a> {
             root: OnceLock::new(),
             read: std::sync::Arc::default(),
             matched: BTreeMap::new(),
-            era: OnceCell::new(),
         }
-    }
-}
-
-impl Choice {
-    /// The number of all that had ended passes of the target by the look, for a result in the graph.
-    pub(super) fn marks_in(&self, era: Option<&str>) -> Option<u64> {
-        self.key.marks_in(era, self.taken_back.as_deref())
     }
 }
 
@@ -125,12 +114,7 @@ impl Run<'_> {
         self.graph.root.get_or_init(real)
     }
 
-    pub(super) fn graph_era(&self) -> Option<&str> {
-        self.graph.era.get_or_init(|| self.store.era()).as_deref()
-    }
-
     pub(super) fn graph_prepare(&mut self) {
-        self.graph.era.take();
         if !self.confirms
             && let Some(beside) = self.graph_beside()
         {
@@ -145,16 +129,11 @@ impl Run<'_> {
         }
     }
 
-    /// Whether `target` is a check that a tool makes.
-    fn is_check(&self, target: &str) -> bool {
-        self.checked.contains_key(target)
-    }
-
     /// The key that holds the work of `target`: that of a check or a target that always runs is its
     /// own, and that of any other target is the one that a failure is remembered under, which names
     /// neither a filter nor a build.
     fn work_key<'c>(&self, target: &str, choice: &'c Choice) -> &'c VerdictKey {
-        match self.is_check(target) || self.always_runs(target) {
+        match self.native || self.always_runs(target) {
             true => &choice.key,
             false => &choice.failed,
         }
@@ -162,17 +141,29 @@ impl Run<'_> {
 
     pub(super) fn graph_work(&self, target: &str, choice: &Choice) -> Work {
         let key = self.work_key(target, choice);
-        let check = self.is_check(target);
-        self.store.graph_work(check, key, &choice.failed)
+        let work = self.store.graph_work(self.native, key, &choice.failed);
+        if self.always_runs(target) {
+            work.in_own_scope()
+        } else {
+            work
+        }
     }
 
     /// Says that `target` is about to run, when it was looked up and may leave a result in the graph.
     pub(super) fn graph_start(&self, target: &str) {
-        if let Some(pending) = self.pending.get(target)
-            && (!self.always_runs(target) || self.always != super::Always::Runs)
+        let always = self.always_runs(target);
+        let pending = self.pending.get(target);
+        if always && (self.always == super::Always::Runs || pending.is_none()) {
+            self.graph_red(&self.always_failed(target));
+        } else if let Some(pending) = pending
             && let Some(beside) = self.graph_beside()
         {
-            beside.start(&self.graph_work(target, &pending.choice));
+            // A run of just part of a target cannot replace a whole pass.
+            let replace = always
+                || (pending.choice.matched
+                    && self.filters.on(target).is_none()
+                    && !self.scoped.contains_key(target));
+            beside.begin(&self.graph_work(target, &pending.choice), replace);
         }
     }
 
@@ -182,24 +173,19 @@ impl Run<'_> {
         if self.always_runs(target) && self.always == super::Always::Runs {
             return None;
         }
-        let scope = self
-            .store
-            .graph_scope(self.is_check(target), &pending.choice.failed);
+        let scope = self.store.graph_scope(self.native, &pending.choice.failed);
         Some(TellsRed(self.graph_beside()?.clone(), scope))
     }
 
-    /// Says that `target` failed over the files that the key `failed` holds.
-    pub(super) fn graph_red(&self, target: &str, failed: &VerdictKey) {
-        if let Some(beside) = self.graph_beside() {
-            beside.red(&self.store.graph_scope(self.is_check(target), failed));
-        }
+    /// Records a failure over the files in the key.
+    pub(super) fn graph_red(&self, failed: &VerdictKey) -> bool {
+        self.graph_beside()
+            .is_some_and(|graph| graph.invalidate(&self.store.graph_scope(self.native, failed)))
     }
 
-    /// Takes back every result of `target`.
-    pub(super) fn graph_withdraw(&self, target: &str) {
-        if let Some(beside) = self.graph_beside() {
-            beside.withdraw(self.is_check(target), target);
-        }
+    pub(super) fn graph_withdraw(&self, target: &str) -> bool {
+        self.graph_beside()
+            .is_some_and(|graph| graph.withdraw(self.native, target))
     }
 
     /// What this run asks of `target`. Entries that skip a case until a day are in its work. A person
@@ -248,6 +234,12 @@ impl Run<'_> {
             if let Some((_, note)) = self.decisions.get_mut(&of.name)
                 && told.insert(of.name.clone())
             {
+                if let Err(why) = &of.kept
+                    && self.stored.remove(&of.name)
+                {
+                    note.told.kept = Some(Err(why.clone()));
+                    note.why = format!("the graph did not store the result: {why}");
+                }
                 note.told.graph = Some(of.kept);
             }
             if let Some(deferred) = &mut self.resources.deferred {

@@ -43,8 +43,9 @@ pub struct Coverage {
 }
 
 impl<'a> Run<'a> {
-    /// Lets the run decide and store the passes of `checks` too.
+    /// Makes this a run of tool checks, including any whose tool can no longer be keyed.
     pub fn with_checks(mut self, checks: BTreeMap<String, Check>) -> Self {
+        self.native = true;
         self.checked = checks;
         self
     }

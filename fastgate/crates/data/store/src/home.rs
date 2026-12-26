@@ -286,11 +286,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path().join("home");
         std::fs::create_dir_all(&root).expect("mkdir");
-        std::fs::write(root.join("fastgate.yaml"), "run-graph: beside\n").expect("write");
+        std::fs::write(root.join("fastgate.yaml"), "check-updates: false\n").expect("write");
         Home::open(&located(dir.path())).expect("open");
         assert_eq!(
             std::fs::read_to_string(root.join("fastgate.yaml")).expect("read"),
-            "run-graph: beside\n"
+            "check-updates: false\n"
         );
     }
 

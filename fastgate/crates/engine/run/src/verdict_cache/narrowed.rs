@@ -15,9 +15,8 @@ use super::Run;
 use super::filtered::CHOSEN;
 use super::graph::{ByGraph, group_of};
 use crate::language::TestsFrom;
-use fastgate_cache::declared::Stamps;
 use fastgate_cache::graph::{self, Built};
-use fastgate_cache::ordinary::{Attempt, Lookup, SampleRate, VerdictKey, VerdictPass, Within};
+use fastgate_cache::ordinary::VerdictKey;
 use fastgate_workspace::config::{Reuse, RunKind};
 
 /// The most packages that a note names.
@@ -36,11 +35,7 @@ pub(super) struct Builds {
 }
 
 impl Builds {
-    fn each_mut(&mut self) -> impl Iterator<Item = &mut VerdictKey> {
-        std::iter::once(&mut self.alone).chain(&mut self.grouped)
-    }
-
-    fn each(&self) -> impl Iterator<Item = &VerdictKey> {
+    pub(super) fn each(&self) -> impl Iterator<Item = &VerdictKey> {
         std::iter::once(&self.alone).chain(&self.grouped)
     }
 }
@@ -96,6 +91,15 @@ impl Keys {
         }
     }
 
+    pub(super) fn build_reason(&self) -> Option<&'static str> {
+        [true, false]
+            .into_iter()
+            .find_map(|grouped| match self.stands(&self.own, grouped) {
+                Stands::Other(why) => Some(why),
+                _ => None,
+            })
+    }
+
     /// The builds that the run may take the tests from, as the run graph names them.
     pub(super) fn answering(&self) -> graph::Builds {
         // Where there is one way only, the work itself says so.
@@ -119,18 +123,6 @@ impl Keys {
         }
         all
     }
-
-    /// Every key that a pass is looked for under.
-    pub(super) fn passes(&self) -> impl Iterator<Item = &VerdictKey> {
-        self.own
-            .each()
-            .chain(self.whole.iter().flat_map(Builds::each))
-    }
-
-    pub(super) fn passes_mut(&mut self) -> impl Iterator<Item = &mut VerdictKey> {
-        let whole = self.whole.iter_mut().flat_map(Builds::each_mut);
-        self.own.each_mut().chain(whole)
-    }
 }
 
 /// Where a pass that a look found is stored, and what it is of.
@@ -142,16 +134,8 @@ pub(super) struct Place {
     /// Whether a run can repeat what it proves, and so check it. A run may build the target
     /// another way than its group did, and one that a change narrows starts only some packages.
     pub(super) checkable: bool,
-    /// The result in the run graph that answers, when no pass does.
-    pub(super) by_graph: Option<Box<ByGraph>>,
-}
-
-/// The first look at a target's stored passes.
-pub(super) struct Found {
-    pub(super) attempt: Attempt,
-    pub(super) decision: Lookup<VerdictPass>,
-    /// Where the pass of `decision` is, or else where the run looked for one of its own.
-    pub(super) place: Place,
+    /// The result in the run graph that answers.
+    pub(super) by_graph: Box<ByGraph>,
 }
 
 impl Run<'_> {
@@ -166,124 +150,6 @@ impl Run<'_> {
     pub(super) fn refuses_part(&self, target: &str) -> bool {
         let narrowed = self.filters.on(target).is_some() || self.scoped.contains_key(target);
         narrowed && self.target_reuse(target) == Reuse::Whole
-    }
-
-    /// Looks for a pass of `target`: that of the whole target, which may answer a part, and then
-    /// that of what the run makes. Of each, one that the target built alone comes before one that
-    /// this checkout made with the target's group, whose build its folder holds, but where the run's
-    /// build is known, only a pass of that build answers. A pass drawn for a check is one that the
-    /// run can repeat.
-    pub(super) fn find(
-        &self,
-        target: &str,
-        keys: &Keys,
-        stamps: &Stamps,
-        sample: SampleRate,
-    ) -> Result<Found, String> {
-        let passes = self.passes();
-        let filtered = self.filters.on(target).is_some();
-        let refuses_part = self.refuses_part(target);
-        let (mut refused, mut own) = (None, None);
-        let whole = keys.whole.iter().map(|builds| (builds, true));
-        for (builds, whole) in whole.chain([(&keys.own, false)]) {
-            if !whole && refuses_part {
-                if !self.graph_decides() {
-                    return Err(NO_PART.into());
-                }
-                let found =
-                    passes.look_up(&keys.own.alone, Within::Project, stamps, SampleRate::NEVER);
-                let place = Place {
-                    key: keys.own.alone.clone(),
-                    whole: false,
-                    checkable: false,
-                    by_graph: None,
-                };
-                return Ok(Found {
-                    attempt: found.into_attempt()?.0,
-                    decision: Lookup::Miss(NO_PART.to_owned()),
-                    place,
-                });
-            }
-            for (key, grouped) in builds.each().zip([false, true]) {
-                let stands = keys.stands(builds, grouped);
-                let checkable = stands == Stands::Same && (!whole || filtered);
-                // The run needs one look of its own, also where no pass can answer it.
-                let own_look = !whole && !grouped;
-                // Shadow mode runs the target to compare it with the pass.
-                if !checkable && !own_look && self.shadow.is_some() {
-                    continue;
-                }
-                let made = match stands {
-                    Stands::Held => Within::Checkout,
-                    Stands::Same | Stands::Other(_) => Within::Project,
-                };
-                let found = passes.look_up(key, made, stamps, sample);
-                let saved = found.saved();
-                let (attempt, decision) = found.into_attempt()?;
-                let decision = match decision {
-                    Lookup::Hit(_) | Lookup::Sample(_) if let Stands::Other(why) = stands => {
-                        Lookup::Miss(why.to_owned())
-                    }
-                    Lookup::Hit(_) if let Some(old) = self.too_old(target, saved) => {
-                        Lookup::Miss(old)
-                    }
-                    Lookup::Sample(_) if !checkable => continue,
-                    decision if whole && filtered => self.recall(target, decision),
-                    decision => decision,
-                };
-                let place = Place {
-                    key: key.clone(),
-                    whole,
-                    checkable,
-                    by_graph: None,
-                };
-                match decision {
-                    Lookup::Hit(_) | Lookup::Sample(_) => {
-                        return Ok(Found {
-                            attempt,
-                            decision,
-                            place,
-                        });
-                    }
-                    decision => {
-                        refused = refused.or_else(|| decision.refused().map(str::to_owned));
-                        if own_look {
-                            own = Some((attempt, decision, place));
-                        }
-                    }
-                }
-            }
-        }
-        let (attempt, mut decision, place) = own.expect("a run looks for a pass of its own");
-        // A pass under another key was there and did not count, which says more than that none is
-        // under this one.
-        if let Lookup::Miss(why) = &mut decision
-            && Lookup::<()>::Miss(why.clone()).refused().is_none()
-            && let Some(refused) = refused
-        {
-            *why = refused;
-        }
-        Ok(Found {
-            attempt,
-            decision,
-            place,
-        })
-    }
-
-    /// What `decision`, on a pass of the whole of `target`, says of the cases that the run keeps to.
-    fn recall(&self, target: &str, decision: Lookup<VerdictPass>) -> Lookup<VerdictPass> {
-        let (pass, kept): (_, fn(VerdictPass) -> _) = match decision {
-            Lookup::Hit(pass) => (pass, Lookup::Hit),
-            Lookup::Sample(pass) => (pass, Lookup::Sample),
-            none => return none,
-        };
-        let names = pass.names.as_ref();
-        let names = names.and_then(|names| self.store.case_names(names));
-        match self.recalled(target, pass, names) {
-            Ok(Some(pass)) => kept(pass),
-            Ok(None) => Lookup::none(),
-            Err(why) => Lookup::Miss(why.to_owned()),
-        }
     }
 
     /// What the run narrows `target` to, as a note says it. `None` for a whole target.

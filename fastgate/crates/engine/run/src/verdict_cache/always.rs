@@ -5,23 +5,15 @@
 //! state with it. What lies outside, such as a service or a list on the network, no key can hold,
 //! so the pass says only that the target was green a short while ago over these very files.
 //!
-//! Such a pass answers only for the target's last start. A run marks the start before the target's
-//! first process, its build included, and that ends the older passes of this checkout. Only a green
-//! end stores a new one, and only while that mark is still the last. So a run that is stopped,
-//! killed or never reports leaves no pass, whatever the cause. A target that never started, as in a
-//! run that waits for its turn, keeps its pass. Any other end than a green one is marked by the
-//! target's name alone and ends the passes of every checkout.
-//!
-//! One limit is accepted. The mark of a start is not flushed to the disk, so a power cut in the second
-//! after it can lose it. A run that is killed, or stopped after a failed case, leaves its block, which
-//! ends the passes of every checkout. Where the store takes no new file, no pass answers at all.
+//! A new attempt replaces its earlier result before the first process starts. A failure
+//! invalidates every checkout's result for this target.
 
 use super::snapshot::{Snapshot, until};
 use super::{Run, VerdictKey};
 use fastgate_cache::{Unkeyable, declared::Listing, ordinary::KeyedRun};
 use fastgate_workspace::config::{Loaded, keys::target::CacheInputs};
 use std::ffi::OsString;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 /// How long such a pass answers for its target after the run that made it.
 pub const DAY: Duration = Duration::from_hours(24);
@@ -62,12 +54,6 @@ pub(super) fn facts(
     }
 }
 
-/// Whether a pass stored at `saved` still answers at `now`. One from the future says that a clock
-/// was set, so its age is not known.
-fn holds(saved: SystemTime, now: SystemTime) -> bool {
-    now.duration_since(saved).is_ok_and(|age| age <= DAY)
-}
-
 impl Run<'_> {
     /// Sets what the run does with the passes of the targets that always run.
     pub fn with_always(mut self, always: Always) -> Self {
@@ -85,11 +71,13 @@ impl Run<'_> {
         self.always != Always::Answers && self.always_runs(target)
     }
 
-    /// The key that a failure of `target`, which always runs, is remembered under. It holds no
-    /// file, so a red run in any checkout of the project ends every pass made before it.
+    /// Starts invalidate only this checkout. A failure withdraws the target in all checkouts.
     pub(super) fn always_failed(&self, target: &str) -> VerdictKey {
         let keyed = KeyedRun {
-            action: &[OsString::from("a target that always runs")],
+            action: &[
+                OsString::from("a target that always runs"),
+                self.graph_root().as_os_str().to_owned(),
+            ],
             settings: &[],
             environment: &[],
             configs: &[],
@@ -98,16 +86,6 @@ impl Run<'_> {
             facts: &[],
         };
         self.store.verdict_key(self.scope(), target, keyed)
-    }
-
-    /// Why a pass that was stored at the time `saved` no longer answers for `target`, when it always
-    /// runs.
-    pub(super) fn too_old(&self, target: &str, saved: Option<SystemTime>) -> Option<String> {
-        if !self.always_runs(target) {
-            return None;
-        }
-        let holds = saved.is_some_and(|saved| holds(saved, SystemTime::now()));
-        (!holds).then(|| "the pass of a target that always runs is older than a day".to_owned())
     }
 }
 
@@ -126,22 +104,3 @@ impl Snapshot {
 
 /// The facts of [`fastgate_cache::declared::Listing::everything`] that a command can move.
 const EVERYTHING: [&str; 3] = ["every listed file", "every ignored file", "Git's own state"];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_pass_answers_for_a_day_to_the_second_and_never_from_the_future() {
-        let saved = SystemTime::UNIX_EPOCH + Duration::from_hours(1_000);
-        let second = Duration::from_secs(1);
-        for (now, still) in [
-            (saved, true),
-            (saved + DAY, true),
-            (saved + DAY + second, false),
-            (saved - second, false),
-        ] {
-            assert_eq!(holds(saved, now), still, "{now:?}");
-        }
-    }
-}

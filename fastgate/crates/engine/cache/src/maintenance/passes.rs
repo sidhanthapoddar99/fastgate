@@ -2,13 +2,11 @@
 
 use super::LockMode;
 use super::{Mode, ORDINARY, Policy, Pruned, digest, fs, fs::Folder};
-use crate::ordinary::only_copy;
 use fastgate_store::CacheShare;
 use rustix::fd::AsFd;
 use rustix::fs::{AtFlags, Stat};
-use std::ffi::{CString, OsStr};
+use std::ffi::CString;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Lane {
@@ -86,9 +84,7 @@ pub(super) fn prune(
         } else {
             (&mut passes, policy.max_pass_bytes, &mut pruned.passes)
         };
-        let path = || dir.path().join(OsStr::from_bytes(entry.name.as_bytes()));
-        let stays = || !entry.trace() && only_copy(&path());
-        if (*used > limit || limit == 0) && !stays() {
+        if *used > limit || limit == 0 {
             let bytes = fs::bytes(&entry.stat);
             match remove(entry, &dir, mode.applies())? {
                 true => {
@@ -107,13 +103,7 @@ fn remove(entry: Entry, dir: &Folder, apply: bool) -> io::Result<bool> {
     let Some(_lock) = dir.lock_guard(LockMode::TryExclusive)? else {
         return Ok(false);
     };
-    let pass = !entry.trace();
-    let bytes = fs::bytes(&entry.stat);
-    let removed = entry.remove(dir, apply)?;
-    if pass && apply && removed {
-        super::super::automatic::removed(&dir.path(), bytes);
-    }
-    Ok(removed)
+    entry.remove(dir, apply)
 }
 
 fn inventory(dir: &Folder) -> io::Result<Vec<Entry>> {
@@ -136,7 +126,7 @@ fn ordinary_kind(name: &str) -> Option<Lane> {
             .and_then(|rest| rest.strip_suffix(suffix))
             .is_some_and(digest)
     };
-    if super::super::automatic::counts(name) {
+    if tagged("pass-", ".json") || tagged("names-", ".json") {
         Some(Lane::Ordinary)
     } else if tagged("stat-", ".json")
         || tagged("files-", ".idx")

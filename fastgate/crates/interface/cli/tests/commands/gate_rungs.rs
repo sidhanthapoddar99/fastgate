@@ -242,14 +242,11 @@ fn a_check_whose_files_are_all_left_out_by_except_needs_no_tool_and_does_not_run
         "check must not mention missing tools for all-excluded boundaries: {check}"
     );
 
-    for mode in ["beside", "decide"] {
-        sample.run_graph(mode);
-        let (gate, out) = sample.json(&["gate", "--all"]);
-        assert_eq!(code(&out), 0, "{mode}: {gate}");
-        let text = gate.to_string();
-        assert!(!text.contains("ctl.lint"), "{mode}: {gate}");
-        assert!(!text.contains("ctl.format"), "{mode}: {gate}");
-        assert!(!text.contains("pyctl.typecheck"), "{mode}: {gate}");
-        assert!(!text.contains("FG9002"), "{mode}: {gate}");
-    }
+    let (gate, out) = sample.json(&["gate", "--all"]);
+    assert_eq!(code(&out), 0, "{gate}");
+    let text = gate.to_string();
+    assert!(!text.contains("ctl.lint"), "{gate}");
+    assert!(!text.contains("ctl.format"), "{gate}");
+    assert!(!text.contains("pyctl.typecheck"), "{gate}");
+    assert!(!text.contains("FG9002"), "{gate}");
 }

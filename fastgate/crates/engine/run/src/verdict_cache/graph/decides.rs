@@ -1,13 +1,15 @@
 //! A check runs unless the graph can prove its result over the same inputs.
 
-use super::super::decide::{Looked, run_parallel};
+use super::super::Run;
+use super::super::decide::Looked;
 use super::super::narrowed::{Builds, Place};
-use super::super::{Pending, Run};
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Stamps;
-use fastgate_cache::graph::{Answer, Asked, Beside, Files, Purpose, Question, ReadFiles, Reply};
+use fastgate_cache::graph::{
+    Answer, Asked, Beside, Built, Files, Purpose, Question, ReadFiles, Reply,
+};
 use fastgate_cache::input::InputStamp;
-use fastgate_cache::ordinary::{Cases, Lookup, PassKeys, Passes, Results, SampleRate, VerdictPass};
+use fastgate_cache::ordinary::{Cases, Results, VerdictKey, VerdictPass};
 use fastgate_workspace::config::Reuse;
 use std::sync::Arc;
 
@@ -19,47 +21,9 @@ pub(in crate::verdict_cache) struct ByGraph {
 }
 
 impl Run<'_> {
-    /// Whether the graph decides what this run starts.
-    pub(in crate::verdict_cache) fn graph_decides(&self) -> bool {
-        !self.audit
-    }
-
-    /// The decision on the target of `looked`: what the graph says where it decides, and else `found`,
-    /// what the passes say. `whole` are the keys of the whole target, when the run makes a part.
-    pub(in crate::verdict_cache) fn graph_decision(
-        &mut self,
-        looked: &mut Looked,
-        found: (Lookup<VerdictPass>, Place),
-        whole: Option<&Builds>,
-        (stamps, sample): (&Arc<Stamps>, SampleRate),
-    ) -> (Lookup<VerdictPass>, Place) {
-        if !self.graph_decides() || self.only_keeps(&looked.target) {
-            return found;
-        }
-        let answer = self.graph_answer(looked, whole, stamps);
-        let matched = looked.pending.choice.matched;
-        let (_, own) = found;
-        match answer {
-            // A run repeats only what it can compare.
-            Ok((pass, place)) if sample.draw(1).is_some() => match place.checkable {
-                true => (Lookup::Sample(pass), place),
-                false => (Lookup::Miss(TO_CHECK.to_owned()), own),
-            },
-            Ok((pass, place)) => (Lookup::Hit(pass), place),
-            Err(Reply::Unproved(why) | Reply::Unknown(why)) => {
-                // Where the passes have nothing either, they say better what changed.
-                if matched {
-                    looked.note.why = format!("the run graph decides, and {why}");
-                }
-                (Lookup::Miss(why), own)
-            }
-            Err(Reply::Proved(_)) => (Lookup::Miss(NOT_LOOKED_AT.to_owned()), own),
-        }
-    }
-
     /// Looks for a green of the target of `looked`: of the whole target, which may answer a part, and
     /// then of what the run makes.
-    fn graph_answer(
+    pub(in crate::verdict_cache) fn graph_answer(
         &self,
         looked: &Looked,
         whole: Option<&Builds>,
@@ -85,7 +49,11 @@ impl Run<'_> {
             let answer = match beside.answer(question.clone(), read) {
                 Ok(answer) => answer,
                 Err(why) => {
-                    none = Some(why);
+                    if why.other_part() {
+                        none.get_or_insert(why);
+                    } else {
+                        none = Some(why);
+                    }
                     continue;
                 }
             };
@@ -106,7 +74,7 @@ impl Run<'_> {
                 key: key_of(&answer.proved.built, keys).clone(),
                 whole: is_whole,
                 checkable: !is_whole || recalls,
-                by_graph: Some(Box::new(ByGraph { question, answer })),
+                by_graph: Box::new(ByGraph { question, answer }),
             };
             return Ok((pass, place));
         }
@@ -115,12 +83,10 @@ impl Run<'_> {
 
     fn graph_question(&self, looked: &Looked, asked: Asked, stamps: &Arc<Stamps>) -> Question {
         let choice = &looked.pending.choice;
-        let era = self.graph.era.get_or_init(|| self.store.era());
         Question {
             work: self.graph_work(&looked.target, choice),
             asked: vec![asked],
             builds: choice.builds.clone(),
-            marks: choice.marks_in(era.as_deref()),
             files: Files::new(self.graph_root(), Arc::clone(stamps)),
             purpose: match self.confirms {
                 true => Purpose::Confirms,
@@ -170,61 +136,44 @@ impl Run<'_> {
 
     /// What the second look asks the graph with, whose stamps `stamps` holds.
     pub(in crate::verdict_cache) fn graph_confirms(&self, stamps: &Arc<Stamps>) -> Confirms<'_> {
-        let decides = self.graph_decides();
         Confirms {
-            beside: decides.then(|| self.graph_beside()).flatten(),
+            beside: self.graph_beside(),
             store: &self.store,
             read: &self.graph.read,
-            era: self.store.era(),
             files: Files::new(self.graph_root(), Arc::clone(stamps)),
         }
     }
 
     /// Keeps the stamps of the files that the graph's results rest on, for the next run.
     pub(in crate::verdict_cache) fn graph_learned(&self) {
-        if self.graph_decides() && !self.selecting {
+        if !self.audit && !self.selecting {
             self.graph.read.store(&self.store, self.graph_root());
         }
     }
 }
 
-const TO_CHECK: &str = "it runs to check a result, and the one in the run graph is of more than this \
-                        run can repeat";
 const ENDED: &str = "its result in the run graph was ended during the lookup";
-const NOT_LOOKED_AT: &str = "nobody looked at the files of the result";
 
 /// The second look at the results of the graph.
 pub(in crate::verdict_cache) struct Confirms<'r> {
     beside: Option<&'r Beside>,
     store: &'r Results,
     read: &'r ReadFiles,
-    era: Option<String>,
     files: Files,
 }
 
 impl Confirms<'_> {
     /// Whether the graph still gives the result `by`, which the first look found, for the target of
     /// `pending`, and each file that it rests on is the same on this look. Gives those files.
-    pub(in crate::verdict_cache) fn look(
-        &self,
-        pending: &Pending,
-        by: &ByGraph,
-    ) -> Result<Vec<InputStamp>, String> {
+    pub(in crate::verdict_cache) fn look(&self, by: &ByGraph) -> Result<Vec<InputStamp>, String> {
         let beside = self.beside.ok_or("no run graph could be asked")?;
-        let choice = &pending.choice;
-        let taken_back = self.store.taken_back(choice.failed.target());
-        let marks = choice
-            .key
-            .marks_in(self.era.as_deref(), taken_back.as_deref());
         let question = Question {
-            marks,
             files: self.files.clone(),
             ..by.question.clone()
         };
         let answer = match beside.answer(question, (self.store, self.read)) {
             Ok(answer) => answer,
             Err(Reply::Unproved(why) | Reply::Unknown(why)) => return Err(why),
-            Err(Reply::Proved(_)) => return Err(NOT_LOOKED_AT.to_owned()),
         };
         if !answer.is(&by.answer) {
             return Err("another run ended with another result during the lookup".to_owned());
@@ -232,45 +181,33 @@ impl Confirms<'_> {
         Ok(answer.artifacts)
     }
 
-    /// Whether each of `taken`, whose files are the same, answers its target at the end. The graph says
-    /// so of all of them at one moment. Whoever ends a result tells the store of passes first, so its
-    /// marks are read last.
+    /// Confirm every selected proof against one view of the graph.
     pub(in crate::verdict_cache) fn accept(
         &self,
-        passes: Passes<'_>,
-        taken: &[(&Pending, &ByGraph)],
-        width: usize,
+        taken: &[&ByGraph],
     ) -> Vec<Result<(), Unkeyable>> {
-        let answers: Vec<_> = taken.iter().map(|(_, by)| &by.answer).collect();
+        let answers: Vec<_> = taken.iter().map(|by| &by.answer).collect();
         let count = match self.beside.filter(|_| !answers.is_empty()) {
             Some(beside) => beside.accept(&answers),
             None => vec![false; answers.len()],
         };
-        let taken: Vec<_> = taken.iter().zip(count).collect();
-        run_parallel(&taken, width, |((pending, _), counts)| {
-            if !counts {
-                return Err(Unkeyable::new(ENDED.to_owned()));
-            }
-            let keys = PassKeys {
-                pass: &pending.choice.key,
-                failed: &pending.choice.failed,
-            };
-            let last = passes.may_answer(&pending.attempt, keys);
-            last.map_err(|why| Unkeyable::new(why.to_owned()))
-        })
+        count
+            .into_iter()
+            .map(|valid| {
+                valid
+                    .then_some(())
+                    .ok_or_else(|| Unkeyable::new(ENDED.to_owned()))
+            })
+            .collect()
     }
 }
 
-/// The key of the pass that a build as `built` stores.
 fn key_of<'k>(
-    built: &fastgate_cache::graph::Built,
-    (alone, grouped): (
-        &'k fastgate_cache::ordinary::VerdictKey,
-        Option<&'k fastgate_cache::ordinary::VerdictKey>,
-    ),
-) -> &'k fastgate_cache::ordinary::VerdictKey {
+    built: &Built,
+    (alone, grouped): (&'k VerdictKey, Option<&'k VerdictKey>),
+) -> &'k VerdictKey {
     match built {
-        fastgate_cache::graph::Built::Group(_) => grouped.unwrap_or(alone),
-        fastgate_cache::graph::Built::OneWay | fastgate_cache::graph::Built::Alone => alone,
+        Built::Group(_) => grouped.unwrap_or(alone),
+        Built::OneWay | Built::Alone => alone,
     }
 }

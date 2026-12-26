@@ -725,9 +725,7 @@ fn reused_by(
     report
 }
 
-/// Runs `t` between the marks that end its older passes: one before its first process, whatever
-/// becomes of the run then, and one as soon as it ended red. Its block ends them too, from the first
-/// red case on or once this process is gone. A run without a block marks its first red case.
+/// Record the first failure before reporting it, even if the worker is later killed.
 fn launch(
     req: &Request<'_>,
     t: &target::In<'_>,
@@ -735,10 +733,8 @@ fn launch(
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
     let since = Some(SystemTime::now());
-    let block = (cache.as_deref()).and_then(|cache| cache.block(t.name));
-    let held = block.map(verdict_cache::Held::new);
     let looked = (cache.as_deref_mut()).is_some_and(|cache| cache.mark(t.name, Mark::Start));
-    let noted = !looked || held.is_none();
+    let noted = !looked;
     if !looked {
         (req.mark)(&[t.name], Mark::Start);
     }
@@ -749,14 +745,10 @@ fn launch(
         if first_red.is_none() && case_failed(&event) {
             first_red = Some(fastgate_base::time::now_ms());
             // Whoever reads of the red after this can look for a pass at once.
-            if let Some(held) = &held {
-                held.let_go();
-            }
             if let Some(tells_red) = &tells_red {
                 tells_red.tell();
             }
             if noted {
-                let since = since.filter(|_| held.is_none());
                 (req.mark)(&[t.name], Mark::Failing { since });
             }
         }
@@ -775,17 +767,7 @@ fn launch(
     let ended_red = ended_red(&leaf.report);
     let failed = leaf.report.status == TargetStatus::Failed;
     leaf.report.first_red_ms = first_red.or_else(|| failed.then(fastgate_base::time::now_ms));
-    let marked = match (ended_red, held.and_then(verdict_cache::Held::take)) {
-        (true, block) => cache.is_some_and(|cache| cache.mark_red(t.name, block)),
-        (false, Some(block)) => {
-            match leaf.report.status == TargetStatus::Passed {
-                true => block.lift(),
-                false => block.stopped(),
-            }
-            true
-        }
-        (false, None) => true,
-    };
+    let marked = !ended_red || cache.is_some_and(|cache| cache.mark_red(t.name));
     if !marked {
         (req.mark)(&[t.name], Mark::Red { since });
     } else if noted {

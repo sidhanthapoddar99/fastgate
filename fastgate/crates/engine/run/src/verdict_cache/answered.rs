@@ -228,7 +228,7 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            let ended = self.fail(&job.target, &keys.failed, None);
+            let ended = self.fail(&job.target, &keys.failed);
             if ended
                 && since
                     .is_none_or(|since| !self.written_during_failure(&job.target, &before, since))

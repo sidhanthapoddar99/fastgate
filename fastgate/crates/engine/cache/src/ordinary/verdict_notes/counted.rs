@@ -151,11 +151,6 @@ impl Results {
     }
 }
 
-/// Whether the file `name` of the store is the record of a target.
-pub(in crate::ordinary) fn is_record(name: &str) -> bool {
-    name.starts_with(RECORD) && name.ends_with(".json")
-}
-
 pub(super) fn checkout(root: &Path) -> String {
     let real = fastgate_base::path::canonical(root);
     checkout_id(real.as_deref().unwrap_or(root))

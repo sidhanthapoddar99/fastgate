@@ -100,7 +100,6 @@ pub struct ProgramGraph {
     pub root: PathBuf,
     pub target: String,
     pub run_id: String,
-    pub marks: u64,
     pub max_age: Option<Duration>,
 }
 
@@ -120,7 +119,6 @@ impl ProgramGraph {
             },
             files: Files::new(&self.root, Arc::clone(&self.stamps)),
             max_age: self.max_age,
-            marks: Some(self.marks),
             purpose: Purpose::Decides,
             here_only: false,
         }
@@ -173,7 +171,6 @@ impl ProgramGraph {
             run: self.run_id.clone(),
             work: None,
             evidence: None,
-            marks: Some(self.marks),
             checkout: None,
         };
         let verdict = Verdict {

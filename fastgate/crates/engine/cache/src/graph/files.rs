@@ -17,8 +17,7 @@ pub(super) struct Seen {
 pub(super) struct Candidate {
     pub(super) proved: Proved,
     pub(super) rests: Vec<Seen>,
-    /// Asked for only when the answer decides. `None` too in a row of an older version.
-    pub(super) verdict: Option<Verdict>,
+    pub(super) verdict: Verdict,
     /// Stands for all that the result says.
     pub(super) chosen: Chosen,
 }

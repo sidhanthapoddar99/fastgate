@@ -7,7 +7,7 @@ use fastgate_graph::{NewName, Print};
 use sha2::{Digest, Sha256};
 
 /// Raise it when the same key says something else than before, or when a result is judged another
-/// way. The format of the passes goes in as well.
+/// way.
 const VERSION: u32 = 1;
 
 /// A target or a check, as the graph names it, with what a failure of it counts for.
@@ -43,6 +43,15 @@ impl Scope {
 }
 
 impl Work {
+    /// Bind a checkout-specific result to the scope invalidated by its next start.
+    pub fn in_own_scope(mut self) -> Self {
+        let mut hash = Sha256::new();
+        feed(&mut hash, b"checkout scope", &self.scope.print.0);
+        feed(&mut hash, b"work", &self.print.0);
+        self.print = print_of(hash);
+        self
+    }
+
     /// What the graph finds the work by.
     pub fn print(&self) -> Print {
         self.print

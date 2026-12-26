@@ -1,5 +1,4 @@
-//! The store of a project's passes, and what lies beside them: the keys, the notes, the hints. Only
-//! [`passes`] reads and writes a pass itself.
+//! Shared input keys, checkout indexes, diagnostic notes and sampling policy.
 
 use crate::maintenance::{self, ORDINARY};
 use crate::{Unkeyable, key::feed};
@@ -12,33 +11,31 @@ use sha2::{Digest, Sha256};
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::OnceLock,
     time::{Duration, SystemTime},
 };
 
 mod agreed;
+mod artifacts;
 mod binaries;
 mod case_names;
 mod hints;
-mod passes;
 mod recipe;
 mod records;
+mod sampling;
 mod sealed;
 mod steady_names;
 mod verdict;
 mod verdict_notes;
 
 pub use agreed::Agreed;
+pub(crate) use artifacts::verify_artifacts;
 pub use binaries::BinaryStamp;
 pub use case_names::CaseNames;
-#[cfg(target_os = "linux")]
-pub(crate) use passes::remembered;
-pub use passes::{
-    Aged, Block, BoundLookup, Distrust, Lookup, NotStored, Outlives, PassKeys, Passes, Why, Within,
-};
-pub(crate) use passes::{clean_marks, only_copy, verify_artifacts};
 pub use recipe::text_digest;
 pub use records::Records;
+#[cfg(target_os = "linux")]
+pub(crate) use sampling::remembered;
+pub use sampling::{Distrust, Why};
 pub(crate) use verdict::input_role;
 pub use verdict::{
     Cases, KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
@@ -47,7 +44,7 @@ pub use verdict_notes::{ChangedEnvironment, Told, VerdictDiff, VerdictNote, Verd
 pub use verdict_notes::{compiled, counted, ignored, not_green};
 
 const MAX_ENTRY: usize = 16 << 20;
-const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Whether a result from `saved` may still answer. One from the future is from a clock that moved.
 pub(crate) fn may_answer(saved: SystemTime) -> bool {
@@ -61,63 +58,6 @@ pub struct Results {
     pub(crate) keys: fastgate_store::CaseKeys,
     /// Whether it was opened to be written. A plan only looks.
     writable: bool,
-    /// The era that lasted when it was opened.
-    opened: Option<String>,
-    /// Whether a new file can be made in it, and whether the blocks that killed runs left are marks
-    /// by now, each asked once.
-    takes_blocks: OnceLock<bool>,
-    settled: OnceLock<()>,
-}
-
-/// The target, its disable marker, and the era of the store, under which one attempt began.
-pub struct Attempt {
-    target: String,
-    marker: PathBuf,
-    /// `None` when the store had no room for one.
-    era: Option<String>,
-    /// The pass that its look read, which alone the end of the look may take.
-    found: Option<passes::Made>,
-}
-
-/// Serializable [`Attempt`] for coordinator-to-worker handoff inside one run.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AttemptHandoff {
-    target: String,
-    marker: PathBuf,
-    era: Option<String>,
-}
-
-impl Attempt {
-    pub fn to_handoff(&self) -> AttemptHandoff {
-        AttemptHandoff {
-            target: self.target.clone(),
-            marker: self.marker.clone(),
-            era: self.era.clone(),
-        }
-    }
-
-    pub fn from_handoff(handoff: AttemptHandoff, results: &Results) -> Option<Self> {
-        let attempt = Self {
-            target: handoff.target,
-            marker: handoff.marker,
-            era: handoff.era,
-            // The look that found a pass ends in its own process.
-            found: None,
-        };
-        attempt.check_store(results).ok()?;
-        Some(attempt)
-    }
-
-    fn check_store(&self, results: &Results) -> Result<(), Unkeyable> {
-        if self.marker.parent() == Some(results.folder.as_path()) {
-            Ok(())
-        } else {
-            Err(Unkeyable::new(
-                "the attempt belongs to a different results cache".into(),
-            ))
-        }
-    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -211,10 +151,11 @@ impl Results {
             .map_err(unavailable)?;
         let folder = directory.join(ORDINARY);
         let _ = entry_dir(&folder).map_err(unavailable)?;
-        Self::make_folders(&folder);
-        let mut store = Self::at(folder, home.case_keys().map_err(unavailable)?, true);
-        store.opened = store.begin_era();
-        Ok(store)
+        Ok(Self::at(
+            folder,
+            home.case_keys().map_err(unavailable)?,
+            true,
+        ))
     }
 
     fn at(folder: PathBuf, keys: fastgate_store::CaseKeys, writable: bool) -> Self {
@@ -222,13 +163,15 @@ impl Results {
             folder,
             keys,
             writable,
-            opened: None,
-            takes_blocks: OnceLock::new(),
-            settled: OnceLock::new(),
         }
     }
 
-    /// The folder of the passes, which also holds the index of each checkout.
+    /// A first run need not hash inputs to search a graph that does not exist.
+    pub fn holds_a_pass(home: &Home, project: &ProjectId) -> bool {
+        crate::graph::may_answer(home, project)
+    }
+
+    /// The folder with each checkout's index and notes.
     pub fn folder(&self) -> &Path {
         &self.folder
     }

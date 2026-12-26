@@ -12,7 +12,6 @@ fn after(home: &Path, root: &Path, runs: Vec<Run>) -> AfterAnswer {
     AfterAnswer {
         home: Home::fixture(home),
         project: ProjectId::explicit("demo").expect("an ID"),
-        pass_limit: 0,
         root: root.to_owned(),
         runs,
         made_room: OnceLock::new(),

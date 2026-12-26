@@ -45,7 +45,7 @@ pub(super) fn ran(
     });
     run.mark("t.unit", Mark::Start);
     if checked.status == TargetStatus::Failed {
-        run.mark_red("t.unit", None);
+        run.mark_red("t.unit");
     }
     let ran = BTreeMap::from([("t.unit".to_owned(), checked)]);
     let note = run

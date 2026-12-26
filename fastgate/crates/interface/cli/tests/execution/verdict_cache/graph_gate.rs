@@ -6,23 +6,6 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-fn delete_passes(folder: &Path) -> usize {
-    let entries = fs::read_dir(folder).expect("a folder").flatten();
-    let deleted = entries.map(|entry| match entry.path() {
-        path if path.is_dir() && entry.file_name() != "marks" => delete_passes(&path),
-        path if entry.file_name().to_string_lossy().starts_with("pass-")
-            && fs::read(&path)
-                .map(|bytes| String::from_utf8_lossy(&bytes).contains("\"target\":"))
-                .unwrap_or(false) =>
-        {
-            fs::remove_file(path).expect("deleted");
-            1
-        }
-        _ => 0,
-    });
-    deleted.sum()
-}
-
 fn count_runs(outside: &Path, name: &str) -> usize {
     fs::read_to_string(outside.join(name)).map_or(0, |text| text.lines().count())
 }
@@ -43,7 +26,6 @@ fn gate_whole_commit_including_always_runs_is_answered_by_the_graph() {
         at = at,
     );
     let sample = Sample::with_config(&[("boundaries/all.yaml", &boundary)]);
-    sample.lets_the_graph_decide();
     sample.write(".gitignore", "target/\nprivate/\n");
     sample.write("private/list.txt", "one\n");
     write_workspace(sample.dir.path(), &[("alpha", "", "#[test]\nfn ok() {}\n")]);
@@ -73,9 +55,6 @@ fn gate_whole_commit_including_always_runs_is_answered_by_the_graph() {
     gate();
     let primed = runs();
 
-    // 1. Delete old passes: the run graph alone must answer the whole gate, including always_runs.
-    let cache = sample.home.path().join("fastgate/cache");
-    assert!(delete_passes(&cache) > 0, "old passes existed");
     let reused = gate();
     assert_eq!(
         runs(),
@@ -91,8 +70,6 @@ fn gate_whole_commit_including_always_runs_is_answered_by_the_graph() {
         "gate must report reused always_runs targets: {reused:#}"
     );
 
-    // 2. Restore both stores, then drop run-graphs while keeping old passes:
-    // under decide, missing graph must run always_runs fresh (old passes must not decide).
     sample.write("private/list.txt", "two\n");
     gate();
     let after_edit = runs();
@@ -106,7 +83,7 @@ fn gate_whole_commit_including_always_runs_is_answered_by_the_graph() {
     assert_eq!(
         runs(),
         after_edit.map(|n| n + 1),
-        "missing graph must run always_runs fresh even when old passes exist: {fresh:#}"
+        "missing graph must run always_runs fresh: {fresh:#}"
     );
 
     // 3. Ordinary `fastgate run` still runs always_runs fresh (only a whole gate reuses it).

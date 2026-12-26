@@ -126,10 +126,12 @@ fn a_red_check_beside_a_service_has_its_row_in_the_run_graph() {
         failed(p, &args, env);
         let doc = failed(p, &args, env);
         for name in names {
-            let graph = &common::target(&doc, name)["cache"]["graph"];
-            assert_eq!(
-                graph["why"], "this work failed, or its run was lost, since its last green",
-                "{name}: {doc:#}"
+            let why = &common::target(&doc, name)["cache"]["why"];
+            assert!(
+                why.as_str()
+                    .unwrap()
+                    .contains("this work failed, or its run was lost, since its last green"),
+                "{doc}"
             );
         }
     });

@@ -188,6 +188,7 @@ fn a_serial_run_makes_no_folder_after_a_command_ran() {
     let (dir, languages) = (c.claim("serial"), Languages::new().with(&lang));
     let mut run = c.run(&c.home, &dir, &languages);
     run.look_up(c.asked(&c.names[..1]));
+    run.mark("t.unit", Mark::Start);
     fastgate_base::started::count();
     run.commands_ended();
     run.look_up(c.asked(&c.names[1..]));

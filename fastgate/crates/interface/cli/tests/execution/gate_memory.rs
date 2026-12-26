@@ -193,7 +193,8 @@ fn a_gate_that_asks_once_more_says_why_and_counts_what_had_passed() {
         rows.map(|t| (json!([t["name"], t["state"]]), t["started_ms"].is_u64()))
             .collect::<Vec<_>>()
     };
-    let stored = || asks(&["cache", "status"])["projects"][0]["pass_bytes"].as_u64();
+    let home = sample.home.path().join("fastgate");
+    let stored = || crate::common::graph_answers(&home);
     let args = ["gate", "--all"];
     let gate = piped(sample.kept_command().args(args).envs([COLD]));
     until("both tests run", || {

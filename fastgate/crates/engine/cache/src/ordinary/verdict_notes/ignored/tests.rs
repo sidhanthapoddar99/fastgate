@@ -187,42 +187,11 @@ fn protected_components_never_enter_the_trace_or_any_kind_of_difference() {
 }
 
 #[test]
-fn holding_the_trace_writer_keeps_pass_lookup_and_confirmation_available() {
-    use crate::declared::Stamps;
-    use crate::ordinary::{
-        KeyedRun, Lookup, PassKeys, SampleRate, VerdictPass, VerdictScope, Within,
-    };
+fn holding_the_trace_writer_leaves_reuse_available() {
     let fixture = Fixture::new();
     let root = fixture.root.path();
     let store = &fixture.store;
-    let scope = VerdictScope {
-        root,
-        common_git_dir: root,
-        project_prefix: "",
-    };
-    let key = store.verdict_key(scope, "t", KeyedRun::default());
-    let (passes, stamps) = (store.passes(root, "first"), Stamps::default());
-    let lookup = || {
-        let found = passes.look_up(&key, Within::Project, &stamps, SampleRate(0));
-        found.into_attempt().unwrap()
-    };
-    let counts = crate::ordinary::PassCounts {
-        passed: 1.try_into().unwrap(),
-        skipped: 0,
-    };
-    let pass = VerdictPass::new("first", counts, store.verdict_cases(["case"]));
-    let keys = PassKeys {
-        pass: &key,
-        failed: &key,
-    };
-    passes.store(&lookup().0, keys, pass, vec![]).unwrap();
-    let confirmed = || {
-        let (attempt, result) = lookup();
-        assert!(matches!(result, Lookup::Hit(_)));
-        let taken = passes.accept(&attempt, keys, Within::Project, &stamps);
-        assert_eq!(taken, Ok(Vec::new()));
-    };
-    confirmed();
+    let confirmed = || store.reuse_allowed("t").unwrap();
     let slot = store.ignored_slot(root, "other");
     trace::with_writer(&slot, |_| {
         confirmed();

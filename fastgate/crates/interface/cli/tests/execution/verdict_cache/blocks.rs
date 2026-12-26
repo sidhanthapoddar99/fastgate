@@ -1,18 +1,11 @@
-//! A failure that a run saw and that no mark tells of: the run was killed, it goes on, or nothing can
-//! be written. The older pass over the same files must not answer then, and must answer again once
-//! nothing speaks against it.
+//! Only a clean stop leaves a result intact when a run breaks off.
 
-mod shut;
-mod steps;
-
-use self::shut::{Shut, store};
-use super::whole::{CHECK, Project};
+use super::whole::Project;
 use crate::common::busy::until_beside;
 use crate::common::interrupt::{kill_every_fastgate, kills_fastgate};
-use crate::common::{commit, document, target};
+use crate::common::{commit, document};
 use fastgate_base::test_wait::until;
 use rustix::process::{Pid, Signal, kill_process};
-use serde_json::Value;
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Output, Stdio};
@@ -75,8 +68,6 @@ fn run_beside_a_pass(
     exit: u8,
     meanwhile: impl FnOnce(&Child),
 ) -> Output {
-    // Tests old-pass block reuse while another run is open; in decide mode an open run blocks reuse.
-    project.sample.run_graph("beside");
     let other = project.git.join("other");
     fs::create_dir(&other).expect("a folder");
     let mut command = project.sample.kept_command();
@@ -86,7 +77,7 @@ fn run_beside_a_pass(
     until_beside(&mut child, "the other run began", || {
         other.join("first").is_dir()
     });
-    project.fresh_once("the other run is under way");
+    project.fresh("the other run is under way");
     fs::write(other.join("go"), exit.to_string()).expect("written");
     until_beside(&mut child, &format!("{words} went on"), || {
         other.join("going").is_file()
@@ -96,11 +87,6 @@ fn run_beside_a_pass(
     let out = child.wait_with_output().expect("it ends");
     fs::remove_dir_all(&other).expect("removed");
     out
-}
-
-fn warned(report: &Value) -> usize {
-    let said = report["diagnostics"].as_array().expect("a list").iter();
-    said.filter(|said| said["code"] == "FG6047").count()
 }
 
 /// Its test program can go on after it.
@@ -119,7 +105,7 @@ fn a_run_that_is_killed_whole_after_a_failure_ends_the_pass_over_its_files() {
 fn a_failure_that_a_run_told_ends_the_pass_while_the_run_goes_on() {
     let project = project();
     let out = beside_a_pass(&project, 1, |_| {
-        project.fresh_once("the other run saw a red case");
+        project.fresh("the other run saw a red case");
     });
     assert_eq!(document(&out).1, 1, "{out:?}");
     project.fresh_once("the other run ended after that");
@@ -187,7 +173,7 @@ fn a_worker_that_is_lost_after_a_failure_leaves_no_pass_that_its_run_did_not_fin
 fn a_run_without_a_failure_says_nothing_against_a_pass_over_its_files() {
     let project = project();
     let out = beside_a_pass(&project, 0, |_| {
-        project.reused("the other run is under way");
+        project.fresh("an open attempt prevents reuse");
     });
     assert_eq!(document(&out).1, 0, "{out:?}");
     project.reused("the other run was green");
@@ -214,67 +200,4 @@ fn a_run_that_the_user_stopped_ends_the_pass_over_its_files_only_after_a_failure
             _ => project.fresh_once("a case was red before the stop"),
         };
     }
-}
-
-#[test]
-fn a_failure_that_cannot_be_written_down_ends_the_pass_all_the_same() {
-    let project = project();
-    // No mark, then also no pass that can be deleted and no marker in the place of one.
-    for names in [&["marks"][..], &["marks", ""]] {
-        project.write("data/input.txt", &format!("{names:?}"));
-        let mut shut = None;
-        let out = beside_a_pass(&project, 1, |_| shut = Some(Shut::new(&project, names)));
-        let (report, exit) = document(&out);
-        assert_eq!(exit, 1, "{report}");
-        assert_eq!(warned(&report), 0, "the block ends it: {report}");
-        project.fresh(&format!("{names:?} took no file"));
-        drop(shut);
-        project.fresh("the first run that can write it down");
-        project.reused("a pass from after it");
-    }
-}
-
-/// Nothing can be deleted either, so the older pass stays. The run says so once, and its note stays for
-/// whatever ends after it.
-#[test]
-fn a_fresh_run_whose_failure_ended_no_pass_leaves_its_note() {
-    let project = project();
-    let notes = || {
-        let logs = project.sample.home.path().join("fastgate/logs");
-        let logs = fs::read_dir(logs).expect("logs").flatten();
-        let notes = logs.filter_map(|project| fs::read_dir(project.path().join("open-ends")).ok());
-        notes.flatten().count()
-    };
-    project.fresh_once("before the failure");
-    for shut in [&[][..], &["marks", "blocks", ""]] {
-        let other = project.git.join("other");
-        fs::create_dir(&other).expect("a folder");
-        for (name, text) in [("go", "1"), ("enough", "")] {
-            fs::write(other.join(name), text).expect("written");
-        }
-        let shut = Shut::new(&project, shut);
-        let mut command = project.sample.kept_command();
-        command.envs(project.capacity);
-        let out = command
-            .args("run --json --no-cache app.unit".split(' '))
-            .output();
-        let (report, exit) = document(&out.expect("the binary runs"));
-        assert_eq!(exit, 1, "{report}");
-        let kept = usize::from(!shut.0.is_empty());
-        assert_eq!((warned(&report), notes()), (kept, kept), "{report}");
-        fs::remove_dir_all(&other).expect("removed");
-    }
-}
-
-#[test]
-fn a_store_that_takes_no_new_file_answers_nothing_and_a_run_says_so_once() {
-    let project = project();
-    project.fresh_once("before the store was shut");
-    {
-        let _shut = Shut::new(&project, &["marks", "blocks", ""]);
-        let report = project.fresh("the store takes no block");
-        assert!(target(&report, CHECK)["reused"].is_null());
-        assert_eq!(warned(&report), 1, "{report}");
-    }
-    project.reused("no failure came between");
 }

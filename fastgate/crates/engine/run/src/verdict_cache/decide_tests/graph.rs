@@ -4,7 +4,6 @@ use super::told::{Asks, Case};
 use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::Mark;
-use fastgate_cache::ordinary::Results;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{TARGET_FAILED, UNJUDGED};
 use fastgate_graph::{Entry, Graph, NameSet, Print, Proof, RunGraph, State};
@@ -55,12 +54,13 @@ impl Held {
 
 /// The work of `t.unit` as the files are now. It ends the passes, so that the look finds none.
 fn work_of(case: &Case) -> Print {
-    let store = Results::open_verdict(&case.checkout.home, &case.checkout.project).unwrap();
-    store.end_all("t.unit", "the test").unwrap();
     let mut print = None;
     let look = |run: &mut Run<'_>| {
-        let pending = &run.pending["t.unit"];
-        print = Some(run.graph_work("t.unit", &pending.choice).print());
+        print = run
+            .pending
+            .get("t.unit")
+            .map(|p| run.graph_work("t.unit", &p.choice).print())
+            .or_else(|| run.graph.matched.get("t.unit").map(|work| work.print()));
     };
     let _ = case.told(Asks::Package, || stopped(case), look);
     print.expect("a look")
@@ -254,10 +254,10 @@ fn a_graph_that_can_not_be_made_costs_one_line() {
     let (state, _) = case.ended(Asks::All, case.green());
     assert_eq!(state, VerdictState::Fresh, "no graph could answer");
     let logs: Vec<_> = logs(case.checkout.dir.path());
-    let [log] = &logs[..] else {
-        panic!("one log: {logs:?} beside {}", home.display());
-    };
-    assert_eq!(fs::read_to_string(log).unwrap(), format!("{why}\n"));
+    assert_eq!(logs.len(), 2, "one log per run in {}", home.display());
+    for log in logs {
+        assert_eq!(fs::read_to_string(log).unwrap(), format!("{why}\n"));
+    }
 }
 
 /// A process that is left can still change what a test rests on, so nobody knows what this green is of.

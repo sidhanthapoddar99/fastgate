@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RetentionSection {
-    /// Bytes of stored passing results to keep per project. Zero drops all passes.
+    /// Bytes of result files to keep per project on manual prune. Graph retention is independent.
     pub max_pass_bytes: u64,
     /// Bytes of old history and check memos to keep per project. Zero drops all history.
     pub max_trace_bytes: u64,
     /// How many days with commands the history keeps, for Analytics and the live view: every
-    /// command, what failed, the sums of each day and the comparisons of the run graph. A longer
+    /// command, what failed and the sums of each day. A longer
     /// history makes the store larger. The newest 50 runs of each target always stay, because the
     /// queue plans with them.
     #[cfg_attr(feature = "schema", schemars(range(min = 7, max = 365)))]

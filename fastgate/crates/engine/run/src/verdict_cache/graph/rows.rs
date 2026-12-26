@@ -31,9 +31,9 @@ impl Run<'_> {
         target: &TargetReport,
         (pending, created): (&Pending, Option<(&CreatedKeys, &Snapshot)>),
         evidence: (Option<&Extras>, Option<&Proved>),
-    ) {
+    ) -> bool {
         if target.reused.is_some() || self.graph_beside().is_none() {
-            return;
+            return false;
         }
         let over = Ran {
             pending,
@@ -42,7 +42,10 @@ impl Run<'_> {
         };
         match self.row(target, over, evidence) {
             Ok(row) => self.graph.rows.push(row),
-            Err(why) => return self.graph_lacks(&target.name, why),
+            Err(why) => {
+                self.graph_lacks(&target.name, why);
+                return false;
+            }
         }
         let choice = created.map(|(created, after)| (created.choice(&pending.choice), after));
         if let Some((choice, after)) = &choice
@@ -53,7 +56,7 @@ impl Run<'_> {
                 choice,
                 files: after,
             };
-            // A failure over these files while the target ran left a mark, and then `created` is `None`.
+            // The graph compares this work against the start of the original attempt.
             if let Ok(row) = self.row(target, left, evidence)
                 && let Some(beside) = self.graph_beside()
             {
@@ -61,6 +64,7 @@ impl Run<'_> {
                 self.graph.rows.push(row);
             }
         }
+        true
     }
 
     fn row(
@@ -97,7 +101,6 @@ impl Run<'_> {
             run: self.run_id.to_owned(),
             work,
             evidence,
-            marks: choice.marks_in(self.store.era_at_first()),
             checkout: None,
         };
         let built = built(target, choice);
