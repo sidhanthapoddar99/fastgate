@@ -330,12 +330,12 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # The Windows-gated tests of exec and queue on a real Windows machine. The test shards above run on
+  # The tests of exec, queue, the run graph and the cache on a real Windows machine. The test shards above run on
   # Linux, where these tests only compile. Nothing needs this job yet, so a flaky Windows test cannot
   # hold a release back; it joins the gate once it has been green on several releases.
   windows-tests:
     needs: plan
-    name: windows tests exec and queue
+    name: windows tests exec, queue and graph
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:
@@ -357,7 +357,7 @@ jobs:
         working-directory: fastgate
         run: |
           set -o pipefail
-          cargo test --locked --no-fail-fast -p fastgate-exec -p fastgate-queue 2>&1 | tee "$RUNNER_TEMP/windows-tests.log"
+          cargo test --locked --no-fail-fast -p fastgate-exec -p fastgate-queue -p fastgate-graph -p fastgate-cache 2>&1 | tee "$RUNNER_TEMP/windows-tests.log"
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
