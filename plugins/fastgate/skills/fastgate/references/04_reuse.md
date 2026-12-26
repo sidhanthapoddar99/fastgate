@@ -162,7 +162,7 @@ A reused pass can be wrong when one of these decides the result. Write `reuse: f
 - the time of a file;
 - another branch (unless a command or script asks Git for it, such as `git branch`, `symbolic-ref`, `rev-parse --symbolic-full-name` or `--abbrev-ref`, `status --branch` or `-sb`, `name-rev`, `describe --all`, or `--format=%D`), and the settings in `.git/config`;
 - a program that a test starts from Cargo's `target/`. Name it: `reads: [target/debug/app]`;
-- an installed package that a person edited by hand;
+- an installed package that a person edited by hand, including one in the `.tox` or `.nox` cache. If a check depends on such edits, name the files it reads, for example `reads: [.tox/py/pkg.py, .nox/py/pkg.py]`;
 - an image behind a tag, when a service starts it. Pin the tag (`18_resources.md` § Docker and Compose).
 
 ## How fastgate checks itself
