@@ -5,7 +5,7 @@ use super::links::Lane;
 use super::project_folder::NewFile;
 use super::tools::{Kind, usual_tests};
 use super::{Found, LeftOut, Part, Scan, Suite, Tests, javascript};
-use crate::config::form::SINCE;
+use crate::config::OLDEST_CONFIG;
 use crate::config::form::facts::{Facts, Globs};
 use crate::config::form::keys::boundary::TestTool;
 use crate::config::form::yaml::{Map, Yaml, document};
@@ -47,7 +47,7 @@ fn project(scan: &Scan<'_>) -> String {
         header.extend([String::new(), format!("Not covered: {}.", left.line())]);
     }
     let mut map = Map::open();
-    map.put("min-version", SINCE);
+    map.put("min-version", OLDEST_CONFIG);
     let none = |kind: Kind| {
         let mut parts = scan.parts.iter();
         !parts.any(|part| {

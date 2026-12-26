@@ -587,3 +587,39 @@ mod versions;
 mod words;
 
 mod resources;
+
+/// Cleaning an output also changes its parent's listing. Even in that same parent, another
+/// folder or a short-lived file outside the output must still make the report incomplete.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_read_audit_survives_only_the_declared_output_cleanup() {
+    for (writes, extra, complete) in [
+        ("work/out/**", "", true),
+        ("work/out", "", true),
+        ("work/out/**", "rm -r work/other", false),
+        ("work/out/**", "touch work/new && rm work/new", false),
+        ("work/other/**", "", false),
+        ("work/out/*.js", "", false),
+    ] {
+        let boundary = format!(
+            "paths: [src/**]\ncustom:\n  compile:\n    type: test\n    reads: []\n    \
+             writes: ['{writes}', 'fresh/**']\n    run: [sh, -ec, 'rm -r work/out; mkdir fresh work/out; \
+             echo new > work/out/code.js; cat data/input; {extra}']\n"
+        );
+        let sample = common::Sample::with_config(&[("boundaries/app.yaml", &boundary)]);
+        sample.write(".gitignore", "/work/\n/data/\n");
+        sample.write("src/main", "code");
+        sample.write("data/input", "input");
+        sample.write("work/out/nested/old", "old");
+        sample.write("work/other/source", "keep");
+        common::commit(sample.dir.path(), "a build with output");
+        let (doc, out) = sample.json(&["check", "--reads", "app.compile"]);
+        assert_eq!(common::code(&out), 0, "{doc:#}");
+        let reads = &doc["reads"];
+        assert_eq!(reads["run"]["status"], "passed", "{doc:#}");
+        assert_eq!(reads["complete"], complete, "{writes} {extra} {doc:#}");
+        assert_eq!(doc["diagnostics"].to_string().contains("FG2056"), !complete);
+        let files = reads["files"].as_array().unwrap();
+        assert!(files.iter().any(|f| f["path"] == "data/input"), "{doc:#}");
+    }
+}

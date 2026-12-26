@@ -180,6 +180,15 @@ impl Observer {
 }
 
 #[cfg(target_os = "linux")]
+pub use linux::with_output_folders;
+
+/// Where there is no observer, arming a watch needs no output paths.
+#[cfg(not(target_os = "linux"))]
+pub fn with_output_folders(_: Vec<PathBuf>, arm: impl FnOnce()) {
+    arm();
+}
+
+#[cfg(target_os = "linux")]
 mod drain;
 #[cfg(target_os = "linux")]
 mod linux;
