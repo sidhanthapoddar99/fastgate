@@ -363,13 +363,78 @@ test("the gate jobs run on every tag, a test tag too, and start beside the build
   expect(needs("gate")).toEqual(["gate-static", "gate-tests", "gate-live"]);
 });
 
-test("publish needs every gate job and the macOS tests, and one that did not pass ships nothing", () => {
+test("publish needs every gate job and the macOS tests, or a test release that passed whole", () => {
   for (const job of ["gate", "macos-tests"]) {
     expect(needs("publish")).toContain(job);
     expect(workflow.jobs.publish.if).toContain(`needs.${job}.result == 'success'`);
   }
-  const text = JSON.stringify(workflow.jobs.publish);
-  expect(text).not.toContain("checks.sh");
+  expect(JSON.stringify(workflow.jobs.publish)).not.toContain("checks.sh");
+  // The one other way to a release, and only a release takes it.
+  expect(workflow.jobs.publish.if).toContain("(needs.plan.outputs.tested_run != '' || (");
+  const plan = workflow.jobs.plan.steps.find((step) => (step.run ?? "").includes("tested.sh"))!.run!;
+  expect(plan).toMatch(/if \[\[ \$GITHUB_REF_NAME == "\$tag" \]\]; then\n\s+bash scripts\/release\/tested\.sh/);
+});
+
+test("nothing is built, tried or checked again when a test release passed on the commit", () => {
+  const jobs = Object.keys(workflow.jobs).filter((job) => !["plan", "publish", "gate"].includes(job));
+  expect(jobs.length).toBeGreaterThan(6);
+  for (const job of jobs) expect(workflow.jobs[job].if).toContain("needs.plan.outputs.tested_run == ''");
+});
+
+const COMMIT = "a".repeat(40);
+type Run = { id: number; head_branch: string; head_sha?: string; event?: string; conclusion?: string };
+type Files = { name: string; expired?: boolean; created_at?: string };
+
+// What tested.sh prints when GitHub lists these runs, each with these files.
+async function tested(runs: Run[], files: Record<number, Files[]>, down = false) {
+  const api = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (down) return new Response("", { status: 404 });
+      const run = pathname.match(/\/runs\/(\d+)\/artifacts$/);
+      if (run) {
+        const kept = files[Number(run[1])].map((file) => ({ expired: false, created_at: "2026-01-01T00:00:00Z", ...file }));
+        return Response.json({ artifacts: kept });
+      }
+      expect(pathname).toBe("/repos/acme/tool/actions/workflows/release.yml/runs");
+      return Response.json({ workflow_runs: runs.map((run) => ({ head_sha: COMMIT, event: "push", conclusion: "success", ...run })) });
+    },
+  });
+  const done = Bun.spawn(["bash", "scripts/release/tested.sh", "acme/tool", "release.yml", "v1.2.0", COMMIT], {
+    cwd: root, stdout: "pipe", stderr: "pipe", env: { ...process.env, GITHUB_API_URL: `http://localhost:${api.port}`, GH_TOKEN: "" },
+  });
+  const [out, err, code] = [await new Response(done.stdout).text(), await new Response(done.stderr).text(), await done.exited];
+  await api.stop(true);
+  expect(code).toBe(0);
+  return { out, err };
+}
+const NONE = "tested_run=\ntested_files=\n";
+
+test("a release takes the files of a test release that passed on its commit, the newest it kept", async () => {
+  const kept = [
+    { name: "release-1", created_at: "2026-01-01T00:00:00Z" }, { name: "release-2", created_at: "2026-01-02T00:00:00Z" },
+    { name: "release-3", expired: true, created_at: "2026-01-03T00:00:00Z" }, { name: "release-notes", created_at: "2026-01-04T00:00:00Z" },
+  ];
+  const done = await tested([{ id: 7, head_branch: "v1.2.0-rc.1" }], { 7: kept });
+  expect(done.out).toBe("tested_run=7\ntested_files=release-2\n");
+});
+
+test("another commit, another version, the release itself and a run that no push started do not count", async () => {
+  const files = [{ name: "release-1" }];
+  const others: Run[] = [
+    { id: 1, head_branch: "v1.2.0-rc.1", head_sha: "b".repeat(40) }, { id: 2, head_branch: "v1.2.01-rc.1" },
+    { id: 3, head_branch: "v1.2.0" }, { id: 4, head_branch: "v1.2.0-rc.2", event: "workflow_dispatch" },
+    { id: 5, head_branch: "v1.2.0-rc.3", conclusion: "failure" },
+  ];
+  expect((await tested(others, Object.fromEntries(others.map((run) => [run.id, files])))).out).toBe(NONE);
+});
+
+test("a test release whose files are gone, and a GitHub that does not answer, mean a new build", async () => {
+  expect((await tested([{ id: 7, head_branch: "v1.2.0-rc.1" }], { 7: [{ name: "release-1", expired: true }] })).out).toBe(NONE);
+  const down = await tested([], {}, true);
+  expect(down.out).toBe(NONE);
+  expect(down.err).toContain("GitHub did not say which runs passed");
 });
 
 test("the gate jobs can only read, and no token or secret reaches them", () => {
