@@ -108,8 +108,8 @@ pub(super) struct Files {
 }
 
 impl Files {
-    /// The last look before asking Go. A missing or damaged record cannot vouch for any
-    /// result, including ones saved by a version that never checked content.
+    /// No record means either a new checkout or a lost baseline. Only the former
+    /// can join an existing set of answers.
     pub(super) fn load(folder: &Path) -> Option<Self> {
         let bytes = regular::read(&folder.join("files-v1"), 1 << 30).ok()??;
         let (digest, body) = bytes.split_at_checked(32)?;
@@ -139,8 +139,8 @@ impl Files {
 
     /// Git lists the files again to catch additions and removals. Go keys its own source by
     /// content, except inside testdata where it is just another input.
-    pub(super) fn read(root: &Path, previous: Option<&Self>) -> Result<Self, String> {
-        let listed = Repo::open_kept(root).and_then(|repo| repo.file_candidates());
+    pub(super) fn read(root: &Path, repo: &Repo, previous: Option<&Self>) -> Result<Self, String> {
+        let listed = repo.file_candidates();
         let quiet = file::quiet_before(SystemTime::now());
         let mut files = Self::default();
         for name in listed.map_err(|fault| fault.cause)? {

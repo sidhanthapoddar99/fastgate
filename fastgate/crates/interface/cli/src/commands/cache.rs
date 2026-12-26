@@ -14,6 +14,14 @@ use fastgate_diag::{Diagnostic, codes};
 use fastgate_store::{Home, ProjectId};
 use std::io;
 
+/// Project IDs start with a letter or digit. Hidden cache directories, including Go's
+/// short temporary folder, never identify a project.
+pub(super) fn project_name(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+}
+
 pub(crate) const SPEC: Spec = Spec {
     name: "cache",
     group: Group::Setup,

@@ -51,6 +51,10 @@ fn sweep_at(folder: &Path, now: SystemTime) {
         return;
     };
     for entry in entries.flatten() {
+        // Hidden files belong to the store, including the claim on this short name.
+        if entry.file_name().as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
         let Ok(meta) = entry.metadata() else {
             continue;
         };
@@ -78,11 +82,14 @@ mod tests {
         let left = folder.path().join("go-build1");
         std::fs::create_dir_all(left.join("b001")).expect("a leftover");
         std::fs::write(left.join("b001/a.test"), "program").expect("its program");
+        let owner = folder.path().join(".owner");
+        std::fs::write(&owner, "project").unwrap();
         let now = SystemTime::now();
         sweep_at(folder.path(), now + LEFT - Duration::from_secs(60));
         assert!(left.exists(), "it may be a run's that still goes on");
         sweep_at(folder.path(), now + LEFT + Duration::from_secs(60));
         assert!(!left.exists());
+        assert!(owner.exists(), "sweeping must preserve the project claim");
     }
 
     #[test]

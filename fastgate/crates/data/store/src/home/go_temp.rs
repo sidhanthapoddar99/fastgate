@@ -1,6 +1,6 @@
 //! Go appends a test name and two numbers before a Unix socket's own name. Keep the
 //! working directory beside the usual project caches. Short names locate it, while full
-//! claims prevent two projects or checkouts from ever sharing one by accident.
+//! claims prevent two projects from ever sharing one by accident.
 
 use super::{Home, entry_dir};
 use crate::{Area, CacheShare, ProjectId};
@@ -36,25 +36,14 @@ impl Home {
         Ok(owner.as_deref() == Some(project.as_str().as_bytes()))
     }
 
-    /// Creates the private link directory for one checkout and names the previous layout
-    /// too, so that runs can still retire old link jobs there.
-    pub fn go_temp(
-        &self,
-        project: &ProjectId,
-        checkout: &Path,
-    ) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
+    /// Worktrees need the same path for Go to reuse their results.
+    pub fn go_temp(&self, project: &ProjectId) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
         let (cache, _) = self.project_dir(Area::Cache, project)?;
         let root = self.go_temp_root(project);
-        let parent = private(&root)?;
-        let hash = hex::encode(Sha256::digest(checkout.as_os_str().as_encoded_bytes()));
-        let name = &hash[..6];
-        parent
+        private(&root)?
             .write_once(OWNER, project.as_str().as_bytes())
-            .and_then(|()| parent.write_once(&format!(".{name}"), hash.as_bytes()))
             .map_err(|why| io_fault(&root, "claimed", &io::Error::other(why)))?;
-        let path = root.join(name);
-        private(&path)?;
-        Ok((path, cache.join(CacheShare::GoTemp.name())))
+        Ok((root, cache.join(CacheShare::GoTemp.name())))
     }
 }
 

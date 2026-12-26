@@ -32,7 +32,10 @@ const OPEN: &str = "open-";
 /// One run that lets Go answer from its saved results.
 pub(crate) struct Trust {
     cache: PathBuf,
+    /// Worktrees share the module key until one has inputs Go cannot distinguish.
     folder: PathBuf,
+    /// File stamps, in-flight runs and lists of opened files belong to one worktree.
+    local: PathBuf,
     root: PathBuf,
     before: Files,
     word: String,
@@ -52,27 +55,29 @@ impl Trust {
         forget: bool,
     ) -> Result<Self, String> {
         let root = scope(cwd, packages)?;
-        let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
-        let folder = cache.join(FOLDER).join(&hex::encode(key)[..16]);
-        std::fs::create_dir_all(&folder).map_err(|why| at(&folder, &why))?;
+        let repo = Repo::open_kept(&root).map_err(|fault| fault.cause)?;
+        let local = place(cache, &root, "")?;
+        let known = local.join("lock").is_file();
         // Publish a new baseline only after retiring the answers it supersedes. Another
         // run may start here at the same time, but the tests never hold this lock.
-        let _guard = guard(&folder)?;
-        let old = Files::load(&folder);
-        let before = Files::read(&root, old.as_ref())?;
+        let _guard = guard(&local)?;
+        let old = Files::load(&local);
+        let before = Files::read(&root, &repo, old.as_ref())?;
         let state = before.digest();
-        settle_left(&folder, &state)?;
-        if forget || old.is_none() || before.hidden {
+        let mut folder = answers(cache, &repo, &local)?;
+        settle_left(&local, &folder, &state)?;
+        if forget || before.hidden || (known && old.is_none()) {
+            folder = local.clone();
             mark(&folder)?;
         }
-        before.keep(&folder, old.as_ref())?;
-        let (open, lock) = open(&folder, &state)?;
-        let path = folder.join(MARK);
-        let mark = std::fs::read_to_string(&path).map_err(|why| at(&path, &why))?;
+        let mark = current(&folder)?;
+        before.keep(&local, old.as_ref())?;
+        let (open, lock) = open(&local, &state)?;
         Ok(Self {
             word: hex::encode(Sha256::digest(mark))[..16].to_owned(),
             cache: cache.to_owned(),
             folder,
+            local,
             root,
             before,
             open,
@@ -82,7 +87,7 @@ impl Trust {
 
     /// Go's lists of opened files that this checkout keeps.
     pub(crate) fn lists(&self) -> Lists {
-        Lists::take(&self.cache, &self.folder)
+        Lists::take(&self.cache, &self.local)
     }
 
     /// The flag that keeps Go from results saved before the last change it could not see. A `:` is
@@ -95,18 +100,50 @@ impl Trust {
     /// next run leaves them alone, and this names the file.
     pub(crate) fn finish(self, saved: bool) -> Result<Option<String>, String> {
         let changed = if saved {
-            let after = Files::read(&self.root, Some(&self.before))?;
+            let repo = Repo::open_kept(&self.root).map_err(|fault| fault.cause)?;
+            let after = Files::read(&self.root, &repo, Some(&self.before))?;
             self.before.changed(&after)
         } else {
             None
         };
-        let _guard = guard(&self.folder)?;
+        let _guard = guard(&self.local)?;
         if changed.is_some() {
             mark(&self.folder)?;
         }
         // A file that stays only makes a later run look again.
         let _ = std::fs::remove_file(&self.open);
         Ok(changed)
+    }
+}
+
+/// A backdated replacement can differ between checkouts under the same Go key. Once
+/// that happens, keep that checkout's answers separate even after its next source edit.
+fn answers(cache: &Path, repo: &Repo, local: &Path) -> Result<PathBuf, String> {
+    let path = local.join(MARK);
+    if path.try_exists().map_err(|why| at(&path, &why))? {
+        return Ok(local.to_owned());
+    }
+    let common = repo.common_dir().map_err(|fault| fault.cause)?;
+    place(cache, &common.join(&repo.prefix), "module-")
+}
+
+fn place(cache: &Path, path: &Path, prefix: &str) -> Result<PathBuf, String> {
+    let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    let name = format!("{prefix}{}", &hex::encode(key)[..16]);
+    let folder = cache.join(FOLDER).join(name);
+    std::fs::create_dir_all(&folder).map_err(|why| at(&folder, &why))?;
+    Ok(folder)
+}
+
+/// Start one new generation for the module, even if two worktrees are its first users.
+fn current(folder: &Path) -> Result<String, String> {
+    let path = folder.join(MARK);
+    match std::fs::read_to_string(&path) {
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
+            let _ = atomic::create_new(&path, unique().as_bytes()).map_err(|fault| fault.cause)?;
+            std::fs::read_to_string(&path).map_err(|why| at(&path, &why))
+        }
+        other => other.map_err(|why| at(&path, &why)),
     }
 }
 
@@ -133,7 +170,7 @@ fn scope(cwd: &Path, packages: &[String]) -> Result<PathBuf, String> {
 
 /// A killed run may have saved results without checking its inputs afterwards. Retire
 /// answers only if its inputs changed. A live neighbour keeps its file for its own check.
-fn settle_left(folder: &Path, state: &str) -> Result<(), String> {
+fn settle_left(folder: &Path, module: &Path, state: &str) -> Result<(), String> {
     let entries = std::fs::read_dir(folder).map_err(|why| at(folder, &why))?;
     for entry in entries {
         let entry = entry.map_err(|why| at(folder, &why))?;
@@ -143,7 +180,7 @@ fn settle_left(folder: &Path, state: &str) -> Result<(), String> {
         };
         let held = flock::held(&entry.path());
         if !started.starts_with(state) {
-            mark(folder)?;
+            mark(module)?;
         }
         if held == Some(false) {
             let _ = std::fs::remove_file(entry.path());

@@ -433,8 +433,7 @@ fn go_link_jobs_count_as_builds_and_leave_with_their_project() {
     let bytes = || Bytes::of(&f.home, &id(HERE)).builds.unwrap();
     let before = bytes();
     let jobs = |project| {
-        let checkout = f.checkout(project);
-        let (path, _) = f.home.go_temp(&id(project), Path::new(&checkout)).unwrap();
+        let (path, _) = f.home.go_temp(&id(project)).unwrap();
         fs::write(path.join("program"), vec![1; 16384]).unwrap();
         path
     };

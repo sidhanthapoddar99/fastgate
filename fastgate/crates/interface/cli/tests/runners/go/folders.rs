@@ -33,6 +33,11 @@ func TestLinkedHere(t *testing.T) {
     let folder = std::path::PathBuf::from(fs::read_to_string(&report).unwrap());
     let legacy = go_seed::project_cache(&sample).with_file_name("go-tmp");
     assert_ne!(folder, legacy);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        fs::metadata(&folder).unwrap().permissions().mode() & 0o077,
+        0
+    );
     let jobs = [folder, legacy].map(leftovers);
     let (doc, exit) = run(&sample, dir, &["--no-cache"], &[tell]);
     assert_eq!(exit, 0, "{doc}");
@@ -109,45 +114,6 @@ func TestSocketBetweenPairedClients(t *testing.T) {
     assert_eq!(exit, 0, "{doc}");
 }
 
-#[test]
-fn each_worktree_links_tests_in_its_own_private_directory() {
-    use crate::common::git;
-    use std::os::unix::fs::PermissionsExt;
-
-    let sample = project(
-        r#"package fixture
-import ("os"; "testing")
-func TestPlace(t *testing.T) {
-    path := os.Getenv("GOTMPDIR")
-    if err := os.WriteFile(os.Getenv("REPORT"), []byte(path), 0600); err != nil { t.Fatal(err) }
-}"#,
-    );
-    let dir = sample.dir.path();
-    let second = sample.home.path().join("second");
-    git(
-        dir,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            second.to_str().unwrap(),
-        ],
-    );
-    let place = |tree: &std::path::Path| {
-        let report = sample.home.path().join("place");
-        let env = [("REPORT", report.to_str().unwrap())];
-        let (doc, exit) = run(&sample, tree, &["--no-cache"], &env);
-        assert_eq!(exit, 0, "{doc}");
-        let path = std::path::PathBuf::from(fs::read_to_string(report).unwrap());
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
-        path
-    };
-    let first = place(dir);
-    assert_ne!(place(&second), first);
-    assert_eq!(place(dir), first);
-}
-
 const TEMP_TEST: &str = r#"package fixture
 import "testing"
 func TestTempDir(t *testing.T) { t.TempDir() }
@@ -171,6 +137,23 @@ fn edit_one(sample: &crate::common::Sample, dir: &std::path::Path) {
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(doc["targets"][0]["cached_by_go"]["packages"], 1, "{doc}");
+}
+
+#[test]
+fn a_new_worktree_reuses_the_other_packages_tempdir_result() {
+    let sample = two_packages();
+    let second = sample.home.path().join("second");
+    crate::common::git(
+        sample.dir.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            second.to_str().unwrap(),
+        ],
+    );
+    edit_one(&sample, &second);
 }
 
 #[test]

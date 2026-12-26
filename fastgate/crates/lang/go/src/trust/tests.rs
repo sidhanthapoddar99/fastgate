@@ -183,3 +183,40 @@ fn a_cache_without_content_evidence_starts_with_a_fresh_key() {
     std::fs::remove_dir_all(folder).unwrap();
     assert_ne!(fixture.run(|| ()).0, skip);
 }
+
+#[test]
+fn a_backdated_replacement_in_a_worktree_cannot_supply_another_worktrees_answer() {
+    let fixture = Fixture::new();
+    let dir = fixture.root.path();
+    let git = |args: &[&str]| fastgate_base::test_git::git(dir, args);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "inputs"]);
+    let other = tempfile::tempdir().unwrap();
+    let linked = other.path().join("linked");
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        linked.to_str().unwrap(),
+    ]);
+    let key = |tree: &Path, value: &str| {
+        let file = tree.join("data.txt");
+        std::fs::write(&file, value).unwrap();
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+        let run = Trust::start(fixture.cache.path(), tree, &[".".into()], false).unwrap();
+        let key = run.skip();
+        run.finish(true).unwrap();
+        key
+    };
+    let first = key(dir, "good");
+    let second = key(&linked, "evil");
+    assert_ne!(first, second);
+    assert_ne!(fixture.run(|| ()).0, second);
+}
