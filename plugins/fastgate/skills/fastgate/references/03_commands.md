@@ -143,6 +143,8 @@ Both exit 0 when no change needed a check.
 
 ## Reading results afterwards
 
+When a recipe made a check run again, `fastgate why api.unit` shows the modified output paths recorded for that check. It gives counts for additions, removals and modified paths it cannot show. A run without a recorded comparison has no list of names.
+
 | Command | Shows |
 |---|---|
 | `fastgate last` | the latest `run` or `gate` in this worktree, its failures and its log path |

@@ -52,6 +52,7 @@ fn assert_finding_and_improve(project: &Project) {
         .expect("why");
     let why_text = String::from_utf8_lossy(&why_out.stdout);
     assert!(why_text.contains("recipe stage"), "{why_text}");
+    assert!(why_text.contains("copy/other/note.txt"), "{why_text}");
     assert!(!why_text.contains("toolchain"), "{why_text}");
 
     let reuse = run_json(&project.sample, &["analyze", "reuse"]);
