@@ -78,6 +78,22 @@ fn any_other_path_a_macro_makes_or_a_string_that_does_not_decode_makes_the_sourc
 }
 
 #[test]
+fn a_fixture_with_a_folder_and_an_ending_is_bounded() {
+    let source = r#"macro_rules! fixture { ($name:literal) => {
+        include_str!(concat!("../../../fixtures/", $name, ".json"))
+    }; }"#;
+    assert_eq!(read(source).unnamed, None);
+    for path in [
+        r#"concat!("name-", $name, ".json")"#,
+        r#"concat!("fixtures/", read!(), ".json")"#,
+        r#"concat!("fixtures/", $name, "/../file")"#,
+    ] {
+        let file = format!("include_str!({path})");
+        assert!(read(&file).unnamed.is_some(), "{file}");
+    }
+}
+
+#[test]
 fn a_module_path_counts_only_in_an_attribute() {
     let source = "#[path = \"../shared/a.rs\"]\nmod a;\n#[cfg_attr(unix, path = r\"unix.rs\")]\nmod b;\n\
                   #![doc = \"x\"]\nfn f() { let path = \"/elsewhere.rs\"; g(path = \"x\"); }";

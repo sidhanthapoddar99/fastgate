@@ -5,6 +5,7 @@
 Fixed
 
 - **Rust doc attributes that only assemble text no longer make an unrelated edit run the whole test group.** For example, `concat!("Needs ", stringify!($name))` reads no file. An unknown macro still makes every listed file in reach count.
+- **Rust file macros with a known folder and ending count matching files.** With `include_str!(concat!("fixtures/", $name, ".json"))`, adding or editing a JSON file below `fixtures/` counts. The macro no longer makes an unrelated README count.
 
 ## 0.9.2
 

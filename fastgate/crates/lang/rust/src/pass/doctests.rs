@@ -12,6 +12,7 @@ mod reading;
 use crate::metadata::graph::Package;
 use fastgate_base::ignored::CACHE_TAG;
 use fastgate_base::path::lexical;
+use fastgate_run::language::Listed;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -50,16 +51,27 @@ struct Scanner<'c> {
     scan: Scan,
     /// The checkout's real top folder. The scan reads no source outside it.
     checkout: &'c Path,
+    listed: Option<&'c Listed<'c>>,
     folders: BTreeSet<PathBuf>,
     sources: BTreeSet<(PathBuf, PathBuf)>,
     /// What the sources of the libraries say, read together before each is followed in its turn.
     ahead: BTreeMap<(PathBuf, PathBuf), reading::Read>,
 }
 
+#[cfg(test)]
+fn scan(local: &[(&Package, PathBuf)], checkout: &Path) -> Scan {
+    scan_listed(local, checkout, None)
+}
+
 /// All local libraries can export macros to examples of the tested packages. `checkout` is the
 /// real top folder of the checkout.
-pub(super) fn scan(local: &[(&Package, PathBuf)], checkout: &Path) -> Scan {
+pub(super) fn scan_listed(
+    local: &[(&Package, PathBuf)],
+    checkout: &Path,
+    listed: Option<&Listed<'_>>,
+) -> Scan {
     let mut scanner = Scanner::new(checkout);
+    scanner.listed = listed;
     if !local
         .iter()
         .any(|(package, _)| package.targets.iter().any(|t| t.doctest))
@@ -102,6 +114,7 @@ impl<'c> Scanner<'c> {
         Self {
             scan: Scan::default(),
             checkout,
+            listed: None,
             folders: BTreeSet::new(),
             sources: BTreeSet::new(),
             ahead: BTreeMap::new(),
