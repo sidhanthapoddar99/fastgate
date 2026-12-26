@@ -157,6 +157,31 @@ fn rustdoc_literals_and_comments_add_the_files_the_examples_read() {
 }
 
 #[test]
+fn built_in_doc_macros_leave_only_the_files_they_read() {
+    let source = r#"macro_rules! needs { ($($name:ident),*) => {$(
+        #[doc = concat!("Needs the `", stringify!($name), "` permission.", line!(), env!("TAG"))]
+        pub struct $name;
+    )*}; }"#;
+    assert_eq!(read(source), Named::default());
+    let guide = read(r#"#[doc = concat!("See ", include_str!("guide.md"))]"#);
+    assert_eq!(
+        guide.files,
+        [(Macro::Text, Base::Source, "guide.md".into())]
+    );
+    for custom in [
+        r#"#[doc = guide!()]"#,
+        r#"#[doc = concat!("See ", guide!())]"#,
+        r#"#[doc = concat!("See ", other::stringify!($name))]"#,
+        r#"#[doc = concat!("See ", include_str!(env!("FILE")))]"#,
+    ] {
+        assert!(
+            mentions(custom) && read(custom).unnamed.is_some(),
+            "{custom}"
+        );
+    }
+}
+
+#[test]
 fn a_doctest_built_from_fragments_is_scanned_once_as_a_complete_document() {
     let known = r#"#[doc = concat!("```rust\ninclude_str!(", "\"guide\");\n```")]"#;
     let adjacent = r#"/// ```rust

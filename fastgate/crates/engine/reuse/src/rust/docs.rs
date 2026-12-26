@@ -128,7 +128,7 @@ pub fn mentions(source: &str) -> bool {
     ["include", "path", "$", "\\x", "\\u{"]
         .iter()
         .any(|it| source.contains(it))
-        || (source.contains("doc") && source.contains("concat"))
+        || (source.contains("doc") && source.contains('!') && source.contains('='))
 }
 
 /// Whether `text` names a file macro: `include_str` or `include_bytes` as a word, or `include`
@@ -215,15 +215,13 @@ impl Code<'_> {
                         None => named.uncertain(MADE, line()),
                     }
                 }
-                Some("concat")
+                Some("doc")
                     if let Some(docs) = docs.as_deref_mut()
-                        && self.in_doc(at, &attributes) =>
+                        && self.punct(at + 1, '=')
+                        && attributes.iter().any(|range| range.contains(&at))
+                        && !self.attribute(at + 2, docs) =>
                 {
-                    if let Some(text) = self.doc_concat(at + 3) {
-                        docs.insert(self.tokens[at].start, text);
-                    } else {
-                        named.uncertain(IN_TEXT, line());
-                    }
+                    named.uncertain(IN_TEXT, line());
                 }
                 Some("path") if attributes.iter().any(|range| range.contains(&at)) => {
                     let module = self.path(at + 2).filter(|_| self.punct(at + 1, '='));
@@ -233,40 +231,6 @@ impl Code<'_> {
             }
         }
         named
-    }
-
-    fn in_doc(&self, at: usize, attributes: &[Range<usize>]) -> bool {
-        self.called(at)
-            && !self.file_argument(at)
-            && attributes.iter().any(|range| {
-                range.contains(&at)
-                    && (range.start..at)
-                        .any(|i| self.ident(i) == Some("doc") && self.punct(i + 1, '='))
-            })
-    }
-
-    // A file macro already checks its own argument in place(). That
-    // argument builds a path, not the document returned by the macro.
-    fn file_argument(&self, at: usize) -> bool {
-        at.checked_sub(3).is_some_and(|i| {
-            self.called(i) && self.ident(i).is_some_and(|name| MACROS.contains(&name))
-        })
-    }
-
-    /// Adjacent pieces of a doc string can spell a macro name together.
-    /// A nested expression may supply any name, so only accept plain strings.
-    fn doc_concat(&self, mut at: usize) -> Option<(usize, String)> {
-        let mut text = String::new();
-        while !self.closes(at) {
-            text.push_str(&self.path(at)?);
-            at += 1;
-            if self.punct(at, ',') {
-                at += 1;
-            } else if !self.closes(at) {
-                return None;
-            }
-        }
-        Some((self.tokens[at].end, text))
     }
 
     /// The places of each attribute's brackets, `#[..]` or `#![..]`.

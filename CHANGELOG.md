@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Fixed
+
+- **Rust doc attributes that only assemble text no longer make an unrelated edit run the whole test group.** For example, `concat!("Needs ", stringify!($name))` reads no file. An unknown macro still makes every listed file in reach count.
+
 ## 0.9.2
 
 Added
