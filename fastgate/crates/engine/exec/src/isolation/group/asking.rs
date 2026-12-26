@@ -35,10 +35,10 @@ impl Asked {
         let ended = self.ended_now();
         let relays = &mut self.relays;
         let mut missed = Vec::new();
-        ask_all(deadline, &mut self.all, running, |pid, before| {
-            let asked = |above| before.contains(&above) || relays.contains(&above);
-            let nobody = before.is_empty() && relays.is_empty();
-            if !nobody && members::held_by(pid, asked) == Ok(true) {
+        ask_all(deadline, &mut self.all, running, |pid, protected| {
+            let held = |above| protected.contains(&above) || relays.contains(&above);
+            let nobody = protected.is_empty() && relays.is_empty();
+            if !nobody && members::held_by(pid, held) == Ok(true) {
                 return false;
             }
             // Read before the signal, which can end it.
@@ -81,8 +81,8 @@ impl Asked {
 }
 
 /// Asks each process that `running` lists and that is not `asked` yet, and adds it there. `ask` sees
-/// who was asked in earlier searches and says no to a process that is left alone. One forked just
-/// before its parent was asked is in no list yet, so the search repeats until it asks nobody.
+/// who was asked earlier or left alone in this pass. It returns false to leave a process alone.
+/// A child forked just before its parent was asked is in no list yet, so repeat until nobody is asked.
 fn ask_all(
     deadline: Instant,
     asked: &mut BTreeSet<u32>,
@@ -90,19 +90,24 @@ fn ask_all(
     mut ask: impl FnMut(u32, &BTreeSet<u32>) -> bool,
 ) {
     while Instant::now() < deadline {
-        let before = asked.clone();
+        let before = asked.len();
+        let mut protected = asked.clone();
         for pid in running() {
-            if before.contains(&pid) {
+            if protected.contains(&pid) {
                 continue;
             }
             if Instant::now() >= deadline {
                 return;
             }
-            if ask(pid, &before) {
+            if ask(pid, &protected) {
                 asked.insert(pid);
+            } else {
+                // Its ancestor may exit before we reach its children. Leave them with it for
+                // this pass so the next one can still signal the parent first.
+                protected.insert(pid);
             }
         }
-        if asked.len() == before.len() {
+        if asked.len() == before {
             break;
         }
     }
@@ -164,6 +169,37 @@ mod tests {
         shell.wait().expect("collected");
     }
 
+    /// Process 1 ends after the search leaves shell 2 to it, but before it checks the shell's
+    /// child 3. Ending 3 first would let 2 finish its wait without ever running its trap.
+    #[test]
+    fn a_shell_skipped_before_its_parent_exits_still_gets_asked_before_its_child() {
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut known = BTreeSet::from([1]);
+        let mut order = Vec::new();
+        let mut parent_alive = true;
+        let mut search = || {
+            ask_all(
+                end,
+                &mut known,
+                || vec![2, 3],
+                |pid, protected| {
+                    let held = match pid {
+                        2 => std::mem::take(&mut parent_alive) && protected.contains(&1),
+                        3 => protected.contains(&2),
+                        _ => panic!("unexpected process {pid}"),
+                    };
+                    if !held {
+                        order.push(pid);
+                    }
+                    !held
+                },
+            );
+        };
+        search();
+        search();
+        assert_eq!(order, [2, 3]);
+    }
+
     /// Process 1 ends at the signal and leaves 2, which it forked just before. Process 3 cleans up,
     /// and its helper 4 is left alone for as long as 3 runs.
     #[test]
@@ -176,8 +212,8 @@ mod tests {
                 end,
                 &mut known,
                 || lists.next().expect("a search after nobody new").to_vec(),
-                |pid, before| {
-                    let ask = before.is_empty() || !held.contains(&pid);
+                |pid, protected| {
+                    let ask = protected.is_empty() || !held.contains(&pid);
                     order.extend(ask.then_some(pid));
                     ask
                 },
