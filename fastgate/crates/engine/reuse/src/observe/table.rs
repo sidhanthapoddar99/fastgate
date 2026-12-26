@@ -73,8 +73,9 @@ impl Table {
         let Some(folder) = self.folders.get_mut(&wd) else {
             return;
         };
-        let dir_read = mask.contains(ReadFlags::ISDIR)
-            && mask.intersects(ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE);
+        // Only ACCESS|ISDIR means the folder's entries were read (`getdents`/`read_dir`); plain
+        // `open(O_DIRECTORY)` (e.g. `openat` or `realpath`) emits OPEN|ISDIR without listing.
+        let dir_read = mask.contains(ReadFlags::ISDIR | ReadFlags::ACCESS);
         let Some(name) = name else {
             if dir_read && folder.came.is_some() && !self.ignoring_dir_reads {
                 folder.listed = true;

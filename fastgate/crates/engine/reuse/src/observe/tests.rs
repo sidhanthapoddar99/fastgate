@@ -369,6 +369,32 @@ fn listed_folders_are_seen_without_marking_file_opens_or_scratch() {
 }
 
 #[test]
+fn opening_a_folder_without_reading_entries_does_not_mark_it_listed() {
+    let (_dir, root) = root();
+    let sub = root.join("sub");
+    fs::create_dir(&sub).unwrap();
+    let file = sub.join("a.txt");
+    put(&file, "a");
+    settle(&[&file]);
+
+    let observer = arm(&root);
+    // Opening folders without getdents/read_dir (as openat or realpath does) emits OPEN|ISDIR and
+    // CLOSE_NOWRITE|ISDIR, never ACCESS|ISDIR, so it must not count as listing them.
+    drop(fs::File::open(&root).unwrap());
+    drop(fs::File::open(&sub).unwrap());
+    read(&file);
+    let observed = observer.finish();
+
+    assert_eq!(observed.stable, set(&[&file]));
+    assert!(
+        observed.listed.is_empty(),
+        "opening a folder without reading entries must not mark it listed: {:?}",
+        observed.listed
+    );
+    quiet(&observed);
+}
+
+#[test]
 fn file_created_during_walk_after_its_folder_is_watched_still_lands_in_came() {
     let (_dir, root) = root();
     let (a, b) = (root.join("a"), root.join("b"));

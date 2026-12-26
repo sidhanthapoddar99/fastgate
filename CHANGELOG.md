@@ -6,13 +6,15 @@ Added
 
 - **fastgate names the recipe that made checks run again, and the line that stops it.** `why`, the reports, `analyze reuse` and `improve` say `recipe <name>` instead of `toolchain`. On Linux they also say when no check opened any of the files that changed, how much time that cost, and which `reads:` line to try for each group. A run that lost more than 10 s this way says so at its end.
 - `alone: true` on `lint`, `format`, `typecheck` and `also` entries runs that check in a tool call of its own instead of sharing one with other boundaries (for example when another crate in the same call would switch on features this crate must not see). Normal value: `false`.
-- **`data-readers` on Rust and C test groups:** maps file globs to the packages or tests that read them while running (`package`, `package::test` / `package/test` in Rust; raw CTest test names in C; `[]` for files no test reads at run time). Overlapping globs take the union, unmatched files keep counting for all tests, and unmatched globs or unknown readers stop with `FG4015` (exit 2).
-- **Per-program CMake test passes on Linux, stored on the run graph:** standalone C/C++ test programs keep their own passes when another program rebuilds, keyed by their bytes, loaded libraries, working folder, named files, non-built group files (narrowed by `data-readers` when present), CTest definition, and non-file target settings. Writing `reads: []` or omitting `reads` gives the same key, and ignored files opened while running are stamped onto each stored program row by content.
+- **A Rust or C test group can say which tests read a data file: `data-readers`.** An edit of such a file then runs only these tests, not the whole group. It was in 0.8.1 for Rust and was missing in 0.9.0 and 0.9.1. Each line is a glob and its readers: in Rust `<package>` or `<package> --test <name>`, in C the name of a CTest test. `[]` means only the package that holds the file, and in C no test. A file that no line names counts for all tests. A glob without a file, or a reader that is not there, stops the run (`FG4015`).
+- **On Linux each C or C++ test program keeps its own pass again,** as in 0.8.1. An edit runs only the programs that come out of the build differently, or that read a changed file. Tests that depend on each other, or that change their environment, still run together with their group.
 
 Changed
 
-- **The run graph now decides reuse by default (`run-graph: decide`).** `run-graph: beside` and `run-graph: off` in `~/.fastgate/fastgate.yaml` stay as the way back, and passes are still written beside the graph.
-- **`fastgate plan`, `fastgate why`, `--cache-shadow`, lint/format/typecheck/`custom` checks, narrowed `reuse: whole` checks, and a whole gate's 24-hour reuse of always-run checks all ask the run graph when deciding.**
+- **The run graph now decides reuse by default (`run-graph: decide`).** Kept passes are still written beside it. `run-graph: beside` and `run-graph: off` in `~/.fastgate/fastgate.yaml` stay as the way back.
+- **Projects already on 0.9.1 reuse their graph at once.** Tests, lint, format, type checks, and `custom` checks do not run again after the update. Only checks that 0.9.1 did not record in the graph run once more: always-run checks in a whole gate, and projects that had `run-graph: off` or came straight from 0.9.0.
+- **A check runs again while another run of the same work, on the same files, is open.** Once the first run ends green, later runs reuse it.
+- **Every command asks the run graph when it decides.** That covers `fastgate plan`, `fastgate why`, `--cache-shadow`, lint, format, type check, `custom` checks, narrowed `reuse: whole` checks, and a whole gate's 24-hour reuse of always-run checks.
 
 Fixed
 
@@ -37,10 +39,13 @@ Fixed
 - `fastgate plan --explain` now accepts multiple paths and reports the checks triggered by `.fastgate/` config files and scripts instead of marking them ignored.
 - **A gate that started with few cores on a busy machine takes more as other work ends**, and more memory with them, by the same rule as `fastgate run`. Runs that wait still start first. `queue`, `status` and the report show the width it reached.
 - `fastgate queue exec` goes on with a warning when a boundary that it doesn't use has a config fault. `fastgate run` and `fastgate gate` still stop.
-- Narrowed runs of `reuse: whole` checks now ask the run graph for a whole-target green before refusing part passes, while still never storing a pass of a part.
-- `fastgate why --changed` now enters the session environment for resource-bound targets, matching `fastgate plan --changed`.
-- Re-checking a reused Rust group member beside a fresh target now passes the same build-folder placement, and a whole-build declared-write pass is no longer stored under the alone key.
-- Withdrawing passes on a full disk now ends the store era before purging old pass files, so a process killed mid-withdrawal cannot leave a green row behind in the run graph.
+- `fastgate check` refuses a group that asks a service with `background: true` for `refresh`, and says what to write instead (`FG2013`). Before, the run ended with exit 3.
+- `FG6036` names the file that changed while the run went on, and the recipe, check or service that writes it. It names files outside the project too, but never a secret one.
+- A run with `--events` that is stopped with Ctrl-C has 5 s instead of 0.5 s to write its last line, so a busy machine no longer loses it.
+- `fastgate check --reads` says so when the run gave no report, and shows that run's own errors.
+- A narrowed run of a check with `reuse: whole` now finds an earlier green of the whole check. It still keeps no pass for a part.
+- `fastgate why --changed` gives the same answer as `fastgate plan --changed` for checks with services.
+- A process that is killed while old passes are taken back, for example on a full disk, can no longer leave an old green behind.
 
 ## 0.9.1
 

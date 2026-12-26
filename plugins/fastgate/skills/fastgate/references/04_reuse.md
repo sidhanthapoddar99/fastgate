@@ -210,10 +210,9 @@ fastgate writes down what each check read, found and gave: the run graph, in its
 
 With `run-graph: decide` (the default), only a green in the graph answers a check — including `fastgate plan`, `fastgate why`, `--cache-shadow`, lint, format, type check, `custom` checks, and a whole gate's 24-hour reuse of checks that always run. `cache.why` says "the run graph decides, and …" where a kept pass would have answered and the graph did not.
 
-- The passes are still written, so `run-graph: beside` is the way back. The change starts nothing by itself, and a red that a run saw before it counts after it.
+- The passes are still written, so `run-graph: beside` is the way back. Moving from 0.9.1 (where `beside` already wrote the graph) reuses existing test, lint, format, type check, and `custom` greens at once. Only checks that 0.9.1 did not record in the graph run once more: checks with `reuse: false` (or `custom` without `reads`) in a whole gate, and projects that had `run-graph: off` or came straight from 0.9.0. A red that a run saw before the move still counts after it.
 - It answers more: the graph keeps older greens too, so files that were green within 30 days answer at once.
-- It runs more in three cases, which cost time and never give a wrong answer. A check runs while another run of the same work has not ended. A Rust check that you run alone takes the green of its group's build only while the build folder still holds that build. All checks run once when the graph was damaged.
-- The passes still decide only for the per-test passes that a CMake (CTest) check keeps one by one.
+- It runs more in three cases, which cost time and never give a wrong answer. A check also runs while another run of the same work, on the same files, is still open. A Rust check that you run alone takes the green of its group's build only while the build folder still holds that build. All checks run once when the graph was damaged.
 
 ## Cleaning up
 

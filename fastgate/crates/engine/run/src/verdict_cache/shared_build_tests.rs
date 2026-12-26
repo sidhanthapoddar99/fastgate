@@ -287,15 +287,23 @@ fn verify_unchanged_rejects_tests_from_change_on_confirmation_only() {
     after.tests_from = Some(TestsFrom::OwnBuild);
     let redactor = super::run_redactor(&loaded.config, None);
 
-    // Confirmation look (`outputs: None`) must fail when build-folder held state flips.
+    // Confirmation look (`verify_confirmed`) must fail when build-folder held state flips.
+    let err = before
+        .verify_confirmed(&after, &redactor, &|_| None)
+        .expect_err("confirmation look must reject a tests_from flip");
+    assert_eq!(
+        err.0,
+        "the build folder changed while this run looked for an earlier result"
+    );
+
+    // Post-run store (`verify_unchanged`) may still publish after a fresh build creates the held note,
+    // whether or not `outputs` is passed.
     assert!(
         before
             .verify_unchanged(&after, None, &redactor, &|_| None)
-            .is_err(),
-        "confirmation look must reject a tests_from flip"
+            .is_ok(),
+        "post-run verification must not depend on whether outputs is Some or None"
     );
-
-    // Post-run store (`outputs: Some`) may still publish after a fresh build creates the held note.
     let mut outputs = Outputs::default();
     assert!(
         before

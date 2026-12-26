@@ -202,3 +202,52 @@ fn both_registration_and_event_loss_give_fg2056_but_only_one_lost_events() {
         assert_eq!(out.all_diagnostics(true)[0].code.id, "FG2056");
     }
 }
+
+#[test]
+fn a_retired_audit_run_reports_its_missing_report_and_reason() {
+    let (_dir, loaded) = project();
+    let retired = Diagnostic::error(
+        &COMMAND_NOT_RUN,
+        "machine memory low for private-fixture-value",
+    );
+    let outcome = Outcome::new().diagnostic(retired);
+    let mut diagnostics = Vec::new();
+    let run = ran(outcome, &loaded, &mut diagnostics);
+    let out = report(&loaded, "b.t", run, vec![audit()], diagnostics).unwrap();
+    let (_, doc, _) = out.parts();
+    assert_eq!(doc["reads"]["complete"], false, "{doc:?}");
+    let gaps = doc["reads"]["gaps"].to_string();
+    assert!(gaps.contains("the run gave no report"), "{gaps}");
+    assert!(gaps.contains("machine memory low"), "{gaps}");
+    assert!(!gaps.contains("private-fixture-value"), "{gaps}");
+    let diags = out.all_diagnostics(true);
+    assert!(diags.iter().any(|d| d.code.id == "FG2056"), "{diags:?}");
+    assert!(
+        diags.iter().any(|d| d.cause.contains("machine memory low")),
+        "{diags:?}"
+    );
+    assert!(
+        diags
+            .iter()
+            .all(|d| !d.cause.contains("private-fixture-value")),
+        "{diags:?}"
+    );
+}
+
+#[test]
+fn an_unreadable_supervised_report_marks_the_audit_incomplete() {
+    let (_dir, loaded) = project();
+    let outcome = Outcome::supervised(emit::Printed::new(0, String::new(), String::new()));
+    let mut diagnostics = Vec::new();
+    let run = ran(outcome, &loaded, &mut diagnostics);
+    let out = report(&loaded, "b.t", run, vec![audit()], diagnostics).unwrap();
+    let (_, doc, _) = out.parts();
+    assert_eq!(doc["reads"]["complete"], false, "{doc:?}");
+    let gaps = doc["reads"]["gaps"].to_string();
+    assert!(gaps.contains("the run gave no report"), "{gaps}");
+    assert!(
+        out.all_diagnostics(true)
+            .iter()
+            .any(|d| d.code.id == "FG2056")
+    );
+}

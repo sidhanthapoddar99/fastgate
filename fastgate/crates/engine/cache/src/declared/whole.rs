@@ -498,12 +498,24 @@ impl Whole {
     /// any file of the checkout went away since. The key holds only files that are there now, and
     /// one that is gone can have counted by its name, behind a link or as a tool's config.
     pub(super) fn written_since(&self, since: (i64, i64)) -> bool {
+        self.written_since_except(since, |_| false)
+    }
+
+    /// Like [`Self::written_since`], skipping project-relative paths for which `skip` is true
+    /// (for files whose content still matches a recipe's own record from before the check began).
+    pub(super) fn written_since_except(
+        &self,
+        since: (i64, i64),
+        skip: impl Fn(&Path) -> bool,
+    ) -> bool {
         let files = &self.kept.files;
         // The key of a tool's check holds the name of every file, and a new file is a new name.
         let names = self.opens.is_some() && !self.scoped;
         let written = files.written_since(moment(since));
-        written.iter().any(|path| names || self.opens(path))
-            || self.ignored_since(since, |_| true).is_some()
+        written
+            .iter()
+            .any(|path| !skip(path) && (names || self.opens(path)))
+            || self.ignored_since(since, |path| !skip(path)).is_some()
             || files.moved_away_since(moment(since))
     }
 }

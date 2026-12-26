@@ -236,8 +236,15 @@ impl Tests<'_> {
         let GateRun::Done(outcome) = self.round(ctx, (queue, lease), &answered)? else {
             return Ok(GateRun::ReserveServices);
         };
+        let mut reasons = Vec::new();
+        for change in moved.values() {
+            let what = super::machine::again::what_changed(change);
+            if !reasons.contains(&what) {
+                reasons.push(what);
+            }
+        }
         let left = answered.left(&self.picked.targets);
-        last_round::ended(&coordinator(ctx), *outcome, &left, |_| ()).map(GateRun::done)
+        last_round::ended(&coordinator(ctx), *outcome, &left, &reasons, |_| ()).map(GateRun::done)
     }
 
     /// Runs once what `answered` leaves of the rung.

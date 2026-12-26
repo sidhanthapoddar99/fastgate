@@ -106,6 +106,7 @@ fn a_last_round_over_a_moving_tree_is_refused() {
             "g".to_owned(),
             Moved {
                 path: Some("out/made".into()),
+                by: None,
                 protected: false,
                 forgotten: true,
                 hint: None,

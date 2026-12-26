@@ -165,7 +165,7 @@ fn unopened_recipes(page: &mut Page, causes: &[UnopenedCause]) {
     for cause in causes {
         let groups: Vec<&str> = cause.targets.iter().map(|t| t.target.as_str()).collect();
         page.line(format!(
-            "  recipe `{}`: {} ({} in {} of {} runs)",
+            "  recipe `{}`: {} ({} in {} of {})",
             cause.recipe,
             groups.join(", "),
             duration(cause.wall_ms),

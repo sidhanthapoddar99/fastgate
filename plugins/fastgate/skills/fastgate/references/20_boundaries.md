@@ -181,7 +181,22 @@ fastgate sees by itself the files of the boundary and of `uses`, what a Rust or 
 - `reads: [docs/**, testdata/orders.json]`: the content of these files counts. **A doc counts only here, never through `paths`,** also when it lies in the own boundary. `02_config.md` § What counts for a pass, and `.fastignore` says what a doc is. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing.
 - `looks: [.insta.yaml]`: plain paths (files or folders) where only whether something is there and its kind count, not its content.
 - `writes: [api/snapshots/**]`: files of the project that the tests write again. Without it a test that changes a counted file loses its pass (FG6038).
-- `data-readers` (Rust and C test groups only): narrows non-built files that the group counts, so editing a fixture runs only the tests that read it. Each entry is `"<glob>": [readers...]`. In Rust, a reader is `package` (that package and everything built from it) or `package::test` / `package/test` (only that integration test binary); in C, a reader is a raw CTest test name. An empty list `[]` promises that no test reads matched files while running. Overlapping globs take the union of their readers; unmatched files keep counting for every test. `reads` never narrows — it only adds files to the group. A glob that matches no file, or a reader that names no package or test, stops `run`, `plan` and `check` with FG4015 (exit 2).
+- `data-readers` (Rust and C test groups only) says which tests read a file that the build does not read, such as a fixture. An edit of it then runs only these tests. Without it such an edit runs the whole group.
+
+  ```yaml
+  test:
+    unit:
+      data-readers:
+        "crates/**": []                                     # read only by the package that holds the file
+        "crates/parser/fixtures/**": ["linter"]             # also by the package `linter` and what is built from it
+        "crates/parser/corpus/**": ["cli --test corpus"]    # also by one integration test of the package `cli`
+  ```
+
+  - In C a reader is the name of a CTest test, and `[]` says that no test reads the file while it runs.
+  - Each line is a promise for its own files. A file that two lines name has the readers of both. A file that no line names counts for all tests.
+  - `reads` never narrows; it only adds files to the group.
+  - A glob that matches no file, or a reader that is not there, stops `run`, `plan` and `check` with FG4015 (exit 2), because the files or the test may have moved.
+  - A forgotten reader gives a pass over a file that its test never saw again. In Rust one change in a hundred runs every package to find it.
 
 What a recipe made counts for every group that names it, and so does what the recipes before it made. The group needs no `reads` for that. When `reads` names files below its `writes`, only those count: for a recipe that makes a large copy, of which one group needs a part. A group may also run in such a copy: `root` and `files` below the `writes` of its recipe are looked up after the recipe has run.
 

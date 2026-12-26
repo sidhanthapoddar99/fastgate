@@ -821,7 +821,7 @@ fn run_targets(
             )
         };
         let found = (&mut report, &mut finished.notes);
-        machine::again::check(found, work.waited_with_answers(), look);
+        machine::again::check(work.loaded, found, work.waited_with_answers(), look);
     }
 
     let timing = if req.part.is_some() || keys.is_none() {
