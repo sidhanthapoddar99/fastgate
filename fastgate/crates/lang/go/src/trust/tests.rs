@@ -31,7 +31,7 @@ impl Fixture {
     }
 
     /// One run that saves results, with `during` in its middle.
-    fn run(&self, during: impl FnOnce()) -> (Option<String>, Option<String>) {
+    fn run(&self, during: impl FnOnce()) -> (String, Option<String>) {
         let trust = self.start();
         let skip = trust.skip();
         during();
@@ -42,17 +42,23 @@ impl Fixture {
 #[test]
 fn results_count_until_a_file_changes_during_a_run() {
     let fixture = Fixture::new();
-    assert_eq!(fixture.run(|| ()), (None, None));
+    let (first, changed) = fixture.run(|| ());
+    assert_eq!(changed, None);
     fixture.write("data.txt", "between two runs");
-    assert_eq!(fixture.run(|| ()), (None, None));
+    assert_eq!(fixture.run(|| ()), (first.clone(), None));
     fixture.write("main.go", "package m");
     let seen = fixture.run(|| fixture.write("main.go", "package m // edited"));
-    assert_eq!(seen, (None, None), "Go keys its own files by content");
+    assert_eq!(
+        seen,
+        (first.clone(), None),
+        "Go keys its own files by content"
+    );
 
     let (_, changed) = fixture.run(|| fixture.write("data.txt", "during"));
     assert_eq!(changed.as_deref(), Some("data.txt"));
     let (after, changed) = fixture.run(|| ());
-    assert!(after.is_some() && changed.is_none());
+    assert_ne!(after, first);
+    assert_eq!(changed, None);
     assert_eq!(fixture.run(|| ()).0, after, "the new results count again");
     let (_, changed) = fixture.run(|| fixture.write("new.txt", "a new file"));
     assert_eq!(changed.as_deref(), Some("new.txt"));
@@ -64,10 +70,10 @@ fn results_count_until_a_file_changes_during_a_run() {
 #[test]
 fn a_run_that_forgets_leaves_every_earlier_result_alone() {
     let fixture = Fixture::new();
-    assert_eq!(fixture.run(|| ()), (None, None));
+    let before = fixture.run(|| ()).0;
     let forgot = fixture.start_forgetting(true);
     let skip = forgot.skip();
-    assert!(skip.is_some(), "the results saved before are left alone");
+    assert_ne!(skip, before, "the results saved before are left alone");
     assert_eq!(forgot.finish(true), Ok(None));
     assert_eq!(fixture.run(|| ()).0, skip, "the new results count again");
 }
@@ -84,12 +90,13 @@ fn a_go_file_that_tests_read_as_data_counts() {
 #[test]
 fn a_run_that_was_killed_counts_as_one_whose_files_changed() {
     let fixture = Fixture::new();
-    drop(fixture.start());
-    assert_eq!(fixture.run(|| ()), (None, None), "nothing changed since");
+    let killed = fixture.start().skip();
+    let after = fixture.run(|| ()).0;
+    assert_ne!(after, killed);
     drop(fixture.start());
     fixture.write("data.txt", "maybe during the killed run");
     let (skip, _) = fixture.run(|| ());
-    assert!(skip.is_some());
+    assert_ne!(skip, after);
     assert_eq!(fixture.run(|| ()).0, skip, "it counts once");
 }
 
@@ -97,7 +104,7 @@ fn a_run_that_was_killed_counts_as_one_whose_files_changed() {
 fn a_run_beside_this_one_is_left_alone() {
     let fixture = Fixture::new();
     let beside = fixture.start();
-    assert_eq!(fixture.run(|| ()), (None, None));
+    assert_eq!(fixture.run(|| ()), (beside.skip(), None));
     assert!(beside.open.exists());
     assert_eq!(beside.finish(true), Ok(None));
 }
@@ -128,23 +135,51 @@ fn a_pattern_outside_the_module_widens_the_files_to_the_checkout() {
     }
 }
 
-/// A platform that gives no time of a file's last status change cannot tell.
-#[test]
-#[cfg(unix)]
-fn a_change_that_kept_size_and_time_is_seen_by_its_status_change() {
+/// Change only the status time, then replace the bytes under the exact same Go key.
+fn preserved_time(during: bool) {
     let fixture = Fixture::new();
     let data = fixture.root.path().join("data.txt");
-    let set = |age: u64| {
-        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let restore = || {
         let file = std::fs::File::options().write(true).open(&data);
         file.and_then(|file| file.set_modified(at)).expect("time");
     };
-    set(3600);
+    restore();
     let before = fixture.run(|| ()).0;
-    assert!(before.is_some());
-    assert_eq!(fixture.run(|| ()).0, before);
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    fixture.write("data.txt", "evil");
-    set(3600);
-    assert_ne!(fixture.run(|| ()).0, before);
+    assert_eq!(fixture.run(restore), (before.clone(), None));
+    let replace = || {
+        fixture.write("data.txt", "evil");
+        restore();
+    };
+    if during {
+        let (skip, changed) = fixture.run(replace);
+        assert_eq!(skip, before);
+        assert_eq!(changed.as_deref(), Some("data.txt"));
+    } else {
+        replace();
+    }
+    let after = fixture.run(|| ()).0;
+    assert_ne!(after, before);
+    assert_eq!(fixture.run(|| ()).0, after);
+}
+
+#[test]
+fn preserved_time_between_runs_only_invalidates_changed_bytes() {
+    preserved_time(false);
+}
+
+#[test]
+fn preserved_time_during_a_run_only_invalidates_changed_bytes() {
+    preserved_time(true);
+}
+
+#[test]
+fn a_cache_without_content_evidence_starts_with_a_fresh_key() {
+    let fixture = Fixture::new();
+    let first = fixture.start();
+    let folder = first.folder.clone();
+    let skip = first.skip();
+    first.finish(true).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_ne!(fixture.run(|| ()).0, skip);
 }

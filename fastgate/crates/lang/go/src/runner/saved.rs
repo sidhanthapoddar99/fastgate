@@ -35,7 +35,11 @@ pub(super) fn run(
     let wide = wide.unwrap_or_else(|_| Err("the packages could not be read".into()));
     let stopped = end.exit.is_none() || end.killed;
     lists.keep(start, &results.savings);
-    look_again(ctx, trust, stopped || results.saved());
+    // A stopped process may have saved results without reporting which packages ran.
+    // Leave its open record for the next run, just as if the worker itself had died.
+    if !stopped {
+        look_again(ctx, trust, results.saved());
+    }
     let again = withdrawn(ctx, only_source, results, &wide);
     results.settle(sink);
     let left = ctx.run.timeout.saturating_sub(started.elapsed());

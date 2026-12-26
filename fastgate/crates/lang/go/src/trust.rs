@@ -6,17 +6,19 @@
 //!
 //! - A file changed while the tests ran. The pass is of the old content, saved under the new time.
 //! - A file changed and kept its size and modification time, as `cp -p` and `touch -r` leave it.
-//!   The time of its last status change still tells, where the platform gives one.
+//!   A changed status time calls for another read, because chmod alone changes that time.
 //!
 //! After either, the results saved before are never asked for again: every later run carries a new
 //! `-skip` pattern that no test can match, and Go keys each result by that pattern.
 
+mod files;
+
 use crate::lists::Lists;
-use fastgate_base::fs::{atomic, file, flock};
+use fastgate_base::fs::{atomic, flock};
 use fastgate_base::{hex, time::unique};
 use fastgate_workspace::git::Repo;
+use files::Files;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The folder inside Go's build cache that says which results of each module to leave alone. It
@@ -26,18 +28,6 @@ const FOLDER: &str = "fastgate";
 const MARK: &str = "mark";
 /// A run that goes on, or was killed, with the state of the files when it started in its name.
 const OPEN: &str = "open-";
-/// Go saves no result that read a file this young, so a status change this soon after the last
-/// write was there when a result was saved.
-const YOUNG: i64 = 2;
-
-type Time = (i64, i64);
-
-/// The files a test of the module could open, each as it is now.
-struct Files {
-    seen: BTreeMap<String, Option<(u64, Time, Option<Time>)>>,
-    /// The latest status change that a file's modification time does not show.
-    hidden: Option<Time>,
-}
 
 /// One run that lets Go answer from its saved results.
 pub(crate) struct Trust {
@@ -45,7 +35,7 @@ pub(crate) struct Trust {
     folder: PathBuf,
     root: PathBuf,
     before: Files,
-    word: Option<String>,
+    word: String,
     open: PathBuf,
     _lock: flock::FileLock,
 }
@@ -65,16 +55,22 @@ impl Trust {
         let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
         let folder = cache.join(FOLDER).join(&hex::encode(key)[..16]);
         std::fs::create_dir_all(&folder).map_err(|why| at(&folder, &why))?;
-        let before = Files::read(&root)?;
+        // Publish a new baseline only after retiring the answers it supersedes. Another
+        // run may start here at the same time, but the tests never hold this lock.
+        let _guard = guard(&folder)?;
+        let old = Files::load(&folder);
+        let before = Files::read(&root, old.as_ref())?;
         let state = before.digest();
         settle_left(&folder, &state)?;
-        if forget {
+        if forget || old.is_none() || before.hidden {
             mark(&folder)?;
         }
+        before.keep(&folder, old.as_ref())?;
         let (open, lock) = open(&folder, &state)?;
-        let mark = read(&folder.join(MARK))?;
+        let path = folder.join(MARK);
+        let mark = std::fs::read_to_string(&path).map_err(|why| at(&path, &why))?;
         Ok(Self {
-            word: word(mark.as_deref(), before.hidden),
+            word: hex::encode(Sha256::digest(mark))[..16].to_owned(),
             cache: cache.to_owned(),
             folder,
             root,
@@ -91,20 +87,20 @@ impl Trust {
 
     /// The flag that keeps Go from results saved before the last change it could not see. A `:` is
     /// in no test's name, so the pattern skips nothing.
-    pub(crate) fn skip(&self) -> Option<String> {
-        let word = self.word.as_ref()?;
-        Some(format!("-skip=^fastgate:{word}$"))
+    pub(crate) fn skip(&self) -> String {
+        format!("-skip=^fastgate:{}$", self.word)
     }
 
     /// Reads the files again after the run. When one changed and Go `saved` results meanwhile, the
     /// next run leaves them alone, and this names the file.
     pub(crate) fn finish(self, saved: bool) -> Result<Option<String>, String> {
         let changed = if saved {
-            let after = Files::read(&self.root)?;
+            let after = Files::read(&self.root, Some(&self.before))?;
             self.before.changed(&after)
         } else {
             None
         };
+        let _guard = guard(&self.folder)?;
         if changed.is_some() {
             mark(&self.folder)?;
         }
@@ -114,59 +110,11 @@ impl Trust {
     }
 }
 
-impl Files {
-    /// Every file below `root` that Git tracks or would add. Git lists them now, and never from a
-    /// listing the process kept, because a file that came since must make the state differ from
-    /// the one a left run started with. A Go file outside a `testdata` folder is left out, because
-    /// Go keys it by content where a program is built from it.
-    fn read(root: &Path) -> Result<Self, String> {
-        let listed = Repo::open_kept(root).and_then(|repo| repo.file_candidates());
-        let listed = listed.map_err(|fault| fault.cause)?;
-        let mut files = Self {
-            seen: BTreeMap::new(),
-            hidden: None,
-        };
-        for name in listed {
-            if name.ends_with(".go") && !name.split('/').any(|part| part == "testdata") {
-                continue;
-            }
-            let path = root.join(&name);
-            let stamp = match std::fs::metadata(&path) {
-                Ok(meta) if meta.is_dir() => continue,
-                Ok(meta) => Some((meta.len(), file::modified(&meta), file::changed(&meta))),
-                Err(why) if file::is_absent(&why) => None,
-                Err(why) => return Err(at(&path, &why)),
-            };
-            if let Some((_, modified, Some(changed))) = stamp
-                && changed.0 - modified.0 >= YOUNG
-            {
-                files.hidden = files.hidden.max(Some(changed));
-            }
-            files.seen.insert(name, stamp);
-        }
-        Ok(files)
-    }
-
-    fn digest(&self) -> String {
-        let mut hash = Sha256::new();
-        for (name, stamp) in &self.seen {
-            hash.update(format!("{name}\0{stamp:?}\0"));
-        }
-        hex::encode(hash.finalize())[..32].to_owned()
-    }
-
-    /// One file that is not in `after` as it is here.
-    fn changed(&self, after: &Self) -> Option<String> {
-        let gone = self
-            .seen
-            .iter()
-            .find(|(name, stamp)| after.seen.get(*name) != Some(stamp));
-        let new = || {
-            let mut names = after.seen.keys();
-            names.find(|name| !self.seen.contains_key(*name))
-        };
-        gone.map(|(name, _)| name).or_else(new).cloned()
-    }
+fn guard(folder: &Path) -> Result<flock::FileLock, String> {
+    let path = folder.join("lock");
+    flock::open_lock_file_nonblocking(&path)
+        .and_then(flock::FileLock::exclusive)
+        .map_err(|why| at(&path, &why))
 }
 
 /// The folder whose files the tests can open and Go checks again: the module's, or the whole
@@ -183,8 +131,8 @@ fn scope(cwd: &Path, packages: &[String]) -> Result<PathBuf, String> {
     }
 }
 
-/// Deals with runs that did not finish. Their results may be saved, so a change since one started
-/// counts as a change during it. A run that still goes on keeps its file and looks for itself too.
+/// A killed run may have saved results without checking its inputs afterwards. A live
+/// neighbour keeps its file, and only a change since it started retires its answers.
 fn settle_left(folder: &Path, state: &str) -> Result<(), String> {
     let entries = std::fs::read_dir(folder).map_err(|why| at(folder, &why))?;
     for entry in entries {
@@ -193,10 +141,11 @@ fn settle_left(folder: &Path, state: &str) -> Result<(), String> {
         let Some(started) = name.to_str().and_then(|name| name.strip_prefix(OPEN)) else {
             continue;
         };
-        if !started.starts_with(state) {
+        let held = flock::held(&entry.path());
+        if held != Some(true) || !started.starts_with(state) {
             mark(folder)?;
         }
-        if flock::held(&entry.path()) == Some(false) {
+        if held == Some(false) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -216,21 +165,6 @@ fn mark(folder: &Path) -> Result<(), String> {
     atomic::write(&folder.join(MARK), unique().as_bytes())
         .map(drop)
         .map_err(|fault| fault.cause)
-}
-
-fn read(path: &Path) -> Result<Option<String>, String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(why) => Err(at(path, &why)),
-    }
-}
-
-fn word(mark: Option<&str>, hidden: Option<Time>) -> Option<String> {
-    (mark.is_some() || hidden.is_some()).then(|| {
-        let text = format!("{mark:?} {hidden:?}");
-        hex::encode(Sha256::digest(text))[..16].to_owned()
-    })
 }
 
 fn at(path: &Path, why: &std::io::Error) -> String {

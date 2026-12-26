@@ -58,7 +58,7 @@ impl Options {
             Some(pattern) => argv.push(format!("-run={pattern}")),
             None => argv.extend(self.sets("run").then(|| "-run=".into())),
         }
-        match trust.and_then(Trust::skip) {
+        match trust.map(Trust::skip) {
             Some(skip) => argv.push(skip),
             None => argv.extend(self.sets("skip").then(|| "-skip=".into())),
         }

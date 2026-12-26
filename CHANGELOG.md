@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Fixed
+
+- A Go test that calls `chmod` on a fixture no longer makes unrelated packages run again.
+
 ## 0.9.5
 
 Changed
