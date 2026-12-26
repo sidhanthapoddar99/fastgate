@@ -179,6 +179,8 @@ In about one run in a hundred it runs one reused check again and compares. When 
 
 ## Cargo's blind spots
 
+The Cargo query that picks packages for a change runs without the group’s `env` and `wrap`. If these change the dependency graph, run the whole group by name, for example `fastgate run api.unit`.
+
 Cargo decides by file times whether a crate is fresh. fastgate compares the contents too. These stay hidden from both:
 
 - a file that a build script reads without a `cargo::rerun-if-changed` line, and a variable without `cargo::rerun-if-env-changed`. Add the line;
