@@ -243,3 +243,59 @@ fn a_gate_with_four_boundaries_asks_git_and_mise_once_per_answer() {
     commit(root, "quiet gate with four boundaries");
     check_calls(&sample);
 }
+
+fn one_fresh_command() -> Sample {
+    let sample = quiet_sample();
+    sample.write(
+        APP,
+        "paths: [verdict.txt]\ncustom:\n  tests: { type: test, run: ['true'], reads: [] }\n",
+    );
+    command_at(
+        &sample,
+        ("contract", "check", "app/contract"),
+        "test -s app/contract",
+    );
+    commit(sample.dir.path(), "a check apart from lint and tests");
+    sample
+}
+
+/// The last command runs afresh each time. All earlier commands have passes. A person
+/// breaking lint at any Git inventory up to the final one must still stop the gate.
+#[test]
+fn a_gate_with_one_fresh_command_shares_looks_and_sees_edits_through_the_last_one() {
+    use super::worker::{edit_at, git_calls, recording_git};
+
+    let sample = one_fresh_command();
+    let calls = tempfile::tempdir().unwrap();
+    let path = recording_git(calls.path());
+    let env = [("PATH", path.as_str())];
+    gate_with_env(&sample, &["--all"], 0, &env);
+    fs::write(calls.path().join("git.calls"), "").unwrap();
+    sample.write("app/contract", "first\n");
+    let doc = gate_with_env(&sample, &["--all"], 0, &env);
+    let unit = |i: usize| &doc["rungs"][i]["details"]["commands"]["targets"][0];
+    assert!(unit(0)["reused"]["origin"].is_string() && unit(1)["reused"]["origin"].is_string());
+    assert_eq!(unit(3)["cache"]["state"], "fresh", "{doc:#}");
+    let asked = git_calls(calls.path());
+    let lists = |call: &String| call.contains(" --stage --cached --others ");
+    let last = asked.iter().rposition(lists).expect("a final inventory");
+    let lint = sample.dir.path().join("app/s");
+    let edit = format!("echo bad > '{}'", lint.display());
+    for nth in (1..=last + 1).rev().step_by(6) {
+        sample.write("app/contract", &format!("change {nth}\n"));
+        edit_at(calls.path(), nth, &edit);
+        let out = sample.run_env(&["gate", "--all", "--json"], &[super::LIGHT_JOBS, env[0]]);
+        assert_eq!(fs::read_to_string(&lint).unwrap(), "bad\n", "call {nth}");
+        assert!(matches!(super::code(&out), 1 | 3), "call {nth}: {out:?}");
+        sample.write("app/s", "ok\n");
+    }
+    let tracked = asked.iter().filter(|line| lists(line)).count();
+    let ignored = asked
+        .iter()
+        .filter(|line| line.contains("--directory --ignored"))
+        .count();
+    assert!(
+        tracked <= 10 && ignored <= 8,
+        "{tracked} tracked, {ignored} ignored"
+    );
+}

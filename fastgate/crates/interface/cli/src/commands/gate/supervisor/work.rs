@@ -71,6 +71,48 @@ struct Ladder<'l, 's> {
     ground: Ground,
     /// What was done since the last look at the files.
     stage: Option<Stage>,
+    confirmed: Option<(Mark, Answered)>,
+}
+
+impl Ladder<'_, '_> {
+    /// A pass confirmed before another command ran cannot answer after it.
+    fn covers(&self, picked: &Picked, fresh: impl Fn(&str) -> bool) -> bool {
+        let Some((mark, answers)) = &self.confirmed else {
+            return false;
+        };
+        self.ground.still()
+            && mark.quiet()
+            && picked
+                .targets
+                .iter()
+                .all(|name| answers.passes.contains_key(name) || fresh(name))
+    }
+
+    fn take_confirmed(
+        &mut self,
+        picked: &Picked,
+        loaded: &fastgate_workspace::config::Loaded,
+    ) -> Option<Answered> {
+        if !self.covers(picked, |name| {
+            fastgate_run::verdict_cache::always_runs(loaded, name)
+        }) {
+            return None;
+        }
+        let (_, confirmed) = self.confirmed.as_mut()?;
+        let mut own = Answered {
+            at: confirmed.at,
+            ..Answered::default()
+        };
+        for name in &picked.targets {
+            if let Some(pass) = confirmed.passes.remove(name) {
+                own.passes.insert(name.clone(), pass);
+            }
+            if let Some(files) = confirmed.glob_reads.remove(name) {
+                own.glob_reads.insert(name.clone(), files);
+            }
+        }
+        Some(own)
+    }
 }
 
 /// Something of a rung is left to run, and there is no grant to run it under.
@@ -107,6 +149,7 @@ impl Work<'_, '_> {
         lease: &Lease,
         tests: Result<Picked, Failure>,
         mut ground: Ground,
+        commands: Option<&Answered>,
         report: &mut Report,
     ) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
@@ -121,6 +164,7 @@ impl Work<'_, '_> {
             tests: Some(tests),
             ground,
             stage: None,
+            confirmed: commands.and_then(|passes| self.confirm(passes)),
         };
         // Only a gate that is green so far has to stand on one state of the files. Before the tests,
         // which cost the most, any gate stops on a move.
@@ -158,6 +202,20 @@ impl Work<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// One post-admission look covers the commands up to the first possible writer.
+    fn confirm(&self, passes: &Answered) -> Option<(Mark, Answered)> {
+        if !self.answers_hold || !self.inputs.mark.quiet() {
+            return None;
+        }
+        let mark = Mark::now();
+        let names: Vec<_> = passes.passes.keys().cloned().collect();
+        let picked = crate::runview::named(&self.inputs.loaded, &names).ok()?;
+        let tests = self.tests(self.inputs, &picked);
+        tests
+            .confirm_commands(self.queue, passes)
+            .then(|| (mark, passes.clone()))
     }
 
     /// Tells `ground` what runs after the first rung. Only a project with recipes needs to know,
@@ -315,11 +373,15 @@ impl Work<'_, '_> {
         };
         let commands = match commands.transpose() {
             Some(picked) => {
-                // From here on the project's own programs write files too.
-                if native.status.passes() {
-                    self.stands(ladder)?;
+                // A confirmed rung starts nothing. Its final file check can cover the
+                // preceding native work too, up to the next possible writer.
+                let quiet = picked.as_ref().is_ok_and(|p| ladder.covers(p, |_| false));
+                if !quiet {
+                    if native.status.passes() {
+                        self.stands(ladder)?;
+                    }
+                    ladder.stage = Some(Stage::Commands(step));
                 }
-                ladder.stage = Some(Stage::Commands(step));
                 match self.commands_row(ladder, step, (self.inputs, picked), start) {
                     Some(cmd_row) => Some(cmd_row),
                     None => return Ok(None),
@@ -357,7 +419,9 @@ impl Work<'_, '_> {
                 ..self.tests(inputs, &picked)
             };
             let looked = Mark::now();
-            let answered = tests.look(self.queue, self.drawn);
+            let answered = ladder
+                .take_confirmed(&picked, &inputs.loaded)
+                .unwrap_or_else(|| tests.look(self.queue, self.drawn));
             ladder
                 .ground
                 .remember(&inputs.loaded, &inputs.repo, &answered);

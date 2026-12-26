@@ -79,6 +79,37 @@ impl Work<'_> {
         )
     }
 
+    /// The worker rechecks all the supervisor's command passes on one fresh inventory.
+    pub(in crate::commands::run) fn confirm_commands(
+        &self,
+        home: &Home,
+        queue: &Queue,
+        earlier: &Answered,
+    ) -> bool {
+        let Some(args) = self.reuse else { return false };
+        if queue.child_memory_budget().is_some() || self.write_cap.is_some() {
+            return false;
+        }
+        let Some(dir) = self.looking_from(home) else {
+            return false;
+        };
+        let placement = super::builds::disk_only(home, self);
+        self.deciding_placed(
+            home,
+            &dir,
+            args,
+            None,
+            placement,
+            |run, planned, languages| {
+                let Some(run) = run else { return false };
+                let leaves = self.picked.targets.iter().map(String::as_str);
+                let lease = (&[][..], Stands::Outside);
+                let asked = self.asked(leaves, lease, (planned, languages), &run);
+                run.confirm_commands(&asked, earlier)
+            },
+        )
+    }
+
     /// Leaves in `answered` what the worker of the other targets is told. It decides the rest again.
     pub(in crate::commands::run) fn carries(&self, answered: &mut Answered) {
         if !answered.left(&self.picked.targets).is_empty() {

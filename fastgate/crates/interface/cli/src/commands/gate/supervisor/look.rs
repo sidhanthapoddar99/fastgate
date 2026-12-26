@@ -258,7 +258,7 @@ impl Coordinator<'_, '_> {
         &self,
         tests: &Tests<'_>,
         answered: &Answered,
-        (run, ground): (&RunId, &mut Ground),
+        (run, ground, carry): (&RunId, &mut Ground, &mut Option<Box<Answered>>),
         interrupt: &Interrupt,
         report: &mut Report,
     ) -> Result<Answer, Failure> {
@@ -301,8 +301,17 @@ impl Coordinator<'_, '_> {
         {
             Some(Err(Left { drawn, commands })) => {
                 report.again = commands.and_then(|commands| {
-                    let (left, beside) = *commands;
-                    Again::of(&self.inputs.loaded, [answered, &beside], left)
+                    let (left, mut beside) = *commands;
+                    let loaded = &self.inputs.loaded;
+                    let again = Again::of(loaded, [answered, &beside], left);
+                    beside.passes.retain(|name, _| !always_runs(loaded, name));
+                    beside
+                        .glob_reads
+                        .retain(|name, _| beside.passes.contains_key(name));
+                    if !beside.passes.is_empty() {
+                        *carry = Some(Box::new(beside));
+                    }
+                    again
                 });
                 return Ok(Err(drawn));
             }

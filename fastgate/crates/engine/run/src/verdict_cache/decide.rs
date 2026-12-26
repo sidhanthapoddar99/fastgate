@@ -203,6 +203,43 @@ impl<'a> Run<'a> {
         decided
     }
 
+    /// Confirm the command passes a gate already settled before admission. Read the
+    /// inputs anew and require the same work, result and evidence under one graph view.
+    /// Any doubt returns the gate to its ordinary two looks on each rung.
+    pub fn confirm_commands(mut self, asked: &[super::Asked], earlier: &super::Answered) -> bool {
+        if asked.len() != earlier.passes.len() || self.shadow.is_some() || !self.config_matches() {
+            return false;
+        }
+        self.checks = super::check::Checks::Drawn;
+        self.graph_prepare();
+        let Ok((listing, jobs, taken)) = self.look(asked, false) else {
+            return false;
+        };
+        let mut keys = BTreeMap::new();
+        let matches = self.look_up_all(jobs.into_iter().zip(taken), &listing, &mut keys);
+        let same = |found: &Matched| {
+            let name = &found.looked.target;
+            let Some(old) = earlier.passes.get(name) else {
+                return false;
+            };
+            let work = self.work(name, &found.looked.pending.choice.failed);
+            let stamps = &found.place.by_graph.answer.artifacts;
+            let evidence = self.store.evidence(&self.loaded.root, stamps);
+            work.is_some()
+                && old.told.work == work
+                && old.told.evidence == Some(evidence)
+                && old.pass.origin == found.pass.origin
+                && old.snapshot.is_some()
+                && old.snapshot.as_ref() == keys.get(name)
+        };
+        if matches.len() != asked.len() || !matches.iter().all(same) || !self.config_matches() {
+            return false;
+        }
+        let graph = self.graph_confirms(listing.stamps());
+        let taken: Vec<_> = matches.iter().map(|m| m.place.by_graph.as_ref()).collect();
+        graph.accept(&taken).iter().all(Result::is_ok)
+    }
+
     /// A gate asks about command units in rung order. Each rung still has its own
     /// chance of a verification run, up to the first one that needs it.
     fn draw_match(&mut self, matches: &[Matched]) -> Option<usize> {
