@@ -293,12 +293,12 @@
  │ Settings           │     │                             128 MiB  ━━━●─────────────────────────────────  16 GiB  │
  │ In force         8 │     │                                                                                     │
  │▌Global        !1 9 │     │   Example run times with graph reuse at any byte limit                              │
- │ Project          · │     │     First run            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s                       │
- │ Project local    · │     │     Nothing changed      ▆                               0.3 s                      │
- │ Export           · │     │     Small edit           ▆▆▆                             5 s: what it reaches       │
- │                    │     │     Yesterday's branch   ▆                               0.3 s: still stored        │
- │ Help             ? │     │     Last week's branch   ▆                               0.3 s: still stored        │
- │ Integrations     · │     │     Last month's branch  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s: over 30 days         │
+ │ Project          · │     │     First run            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s                     │
+ │ Project local    · │     │     Nothing changed      ▆                                 0.3 s                    │
+ │ Export           · │     │     Small edit           ▆▆▆                               5 s: what it reaches     │
+ │                    │     │     Yesterday's branch   ▆                                 0.3 s: still stored      │
+ │ Help             ? │     │     Last week's branch   ▆                                 0.3 s: still stored      │
+ │ Integrations     · │     │     Last month's branch  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s: over 30 days       │
  │                    │     │                          ▆ build   ▆ tests                                          │
  │                    │     │                                                                                     │
  │ Machine            │     │ ↑↓ select   ←→ change   PgUp/PgDn faster   Enter save   Esc close                   │
