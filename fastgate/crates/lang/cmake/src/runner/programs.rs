@@ -15,6 +15,7 @@ mod sources;
 use super::apart::Again;
 use super::call::Place;
 use super::reds::passed_within;
+use crate::build::Generated;
 use fastgate_reuse::program::{Facts, Files, Key, Look, Mode, storable};
 use fastgate_run::contract::ProgramWork;
 use fastgate_run::{CaseId, CaseResult, Replay, Reported};
@@ -30,6 +31,8 @@ pub(super) struct Decided {
     before: BTreeMap<CaseId, Facts>,
     folders: BTreeMap<String, Files>,
     sources: Sources,
+    /// Parsed custom-command inputs and uncompiled outputs, computed once per run in `decide`.
+    generated: Generated,
 }
 
 /// Takes each test whose kept pass answers out of `chosen`, and gives its passing row.
@@ -40,9 +43,14 @@ pub(super) fn decide(
     let Some(programs) = place.ctx.programs else {
         return (None, Vec::new());
     };
+    if chosen.is_empty() || programs.counted.is_none() || place.built.compiled.refusal.is_some() {
+        return (None, Vec::new());
+    }
     let ids: Vec<CaseId> = chosen.iter().map(|id| (*id).clone()).collect();
     let sources = Sources::of(place, &ids);
-    let Some(facts::Gathered { found, folders }) = facts::gather(place, &ids, &sources.files)
+    let generated = facts::generated(place);
+    let Some(facts::Gathered { found, folders }) =
+        facts::gather(place, &ids, &sources.files, &generated)
     else {
         return (None, Vec::new());
     };
@@ -79,6 +87,7 @@ pub(super) fn decide(
         before,
         folders,
         sources: sources.watched(),
+        generated,
     };
     (Some(decided), rows)
 }
@@ -126,6 +135,7 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
         before: old,
         folders,
         mut sources,
+        generated,
     } = decided;
     let opened = sources.opened(&place.built.dir);
     let mut passed = Vec::new();
@@ -165,7 +175,7 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
     if passed.is_empty() {
         return;
     }
-    if let Some(after) = facts::gather(place, &passed, &sources.files) {
+    if let Some(after) = facts::gather(place, &passed, &sources.files, &generated) {
         store(place, &works, &old, &folders, after);
     }
 }

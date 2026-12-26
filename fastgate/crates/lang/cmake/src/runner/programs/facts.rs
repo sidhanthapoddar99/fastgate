@@ -3,6 +3,7 @@
 use super::super::call::Place;
 use super::places::{Places, Spot};
 use super::{loader, named};
+use crate::build::{self, Generated};
 use crate::folder::HASHES;
 use crate::sharing::link::elf;
 use crate::sharing::paths::LINK;
@@ -31,6 +32,16 @@ const HEAD: u64 = 16 << 10;
 /// The folders whose files are CMake's own or Git's: objects, CTest's logs and the history.
 const CMAKE_FOLDERS: [&str; 3] = ["CMakeFiles", "Testing", ".git"];
 
+/// Parses custom commands in the build folder once per run for commands that produced at least
+/// one compiled file in `place.built.made`.
+pub(super) fn generated(place: &Place<'_>) -> Generated {
+    let root = place.ctx.root;
+    let real_root = canonical(root).unwrap_or_else(|_| root.to_path_buf());
+    let link = place.built.dir.with_file_name(LINK);
+    let roots = [root, real_root.as_path(), link.as_path()];
+    build::generated(&place.built.dir, &place.built.made, &roots)
+}
+
 /// The facts of each test of `ids`, or why it can keep no pass. `None` when the build could not
 /// name all compiled inputs or the target has no complete counted file set, so all tests run.
 /// `sources` are generated files in the build folder whose content the programs already hold.
@@ -38,16 +49,15 @@ pub(super) fn gather(
     place: &Place<'_>,
     ids: &[CaseId],
     sources: &BTreeSet<PathBuf>,
+    generated: &Generated,
 ) -> Option<Gathered> {
     let programs = place.ctx.programs?;
     if place.built.compiled.refusal.is_some() {
         return None;
     }
     let counted = programs.counted.as_deref()?;
-    let built = built_files(place, counted)?;
+    let built = built_files(place, counted, &generated.built)?;
     let readers = reader_entries(place);
-    let reads = DataReads::build(counted, &built, &readers).ok()?;
-    programs.set_data_reads(reads.clone());
     let hash_dir = place.built.dir.with_file_name(HASHES);
     std::fs::create_dir_all(&hash_dir).ok()?;
     let moment = clock::now(&hash_dir).ok()?;
@@ -59,6 +69,15 @@ pub(super) fn gather(
             .ok()
             .map(|(hash, _)| hash)
     };
+    let mut extra = Vec::with_capacity(generated.outputs.len());
+    for rel in &generated.outputs {
+        let digest = hash(&place.built.dir.join(rel))?;
+        extra.push((format!("<build>/{rel}"), digest));
+    }
+    let reads = DataReads::build(counted, &built, &readers)
+        .ok()?
+        .with_extra(extra);
+    programs.set_data_reads(reads.clone());
     let places = Places::new(&place.built.dir, place.ctx.root).ok()?;
     let gathered = Gathering {
         place,
@@ -122,14 +141,18 @@ fn attach_libraries(
     }
 }
 
-/// Project-relative slash paths of every file the build read: compiled/configured files plus any
-/// counted files matched by `configure-reads`.
-fn built_files(place: &Place<'_>, counted: &BTreeMap<String, Hash>) -> Option<BTreeSet<String>> {
+/// Project-relative slash paths of every file the build read: compiled/configured files, checkout
+/// inputs of source-generating build commands, plus any counted files matched by `configure-reads`.
+fn built_files(
+    place: &Place<'_>,
+    counted: &BTreeMap<String, Hash>,
+    generated_built: &BTreeSet<String>,
+) -> Option<BTreeSet<String>> {
     let root = place.ctx.root;
     let real_root = canonical(root).unwrap_or_else(|_| root.to_path_buf());
     let link = place.built.dir.with_file_name(LINK);
     let prefixes = [root, real_root.as_path(), link.as_path()];
-    let mut built = BTreeSet::new();
+    let mut built = generated_built.clone();
     for path in place.built.compiled.files.keys() {
         let stripped = prefixes
             .iter()

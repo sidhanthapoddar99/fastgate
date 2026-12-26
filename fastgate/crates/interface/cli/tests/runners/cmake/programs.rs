@@ -3,6 +3,7 @@
 
 mod around;
 mod concurrent;
+mod generators;
 mod lane;
 mod made;
 mod red;

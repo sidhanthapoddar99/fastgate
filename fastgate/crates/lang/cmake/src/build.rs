@@ -12,6 +12,8 @@ use crate::sharing::{
     self, Sharing,
     paths::{LINK, Place},
 };
+#[cfg(target_os = "linux")]
+pub(crate) use deps::commands::{Generated, generated};
 #[cfg(unix)]
 pub(crate) use deps::paths;
 use errors::Printed;

@@ -13,10 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Pre-partitioned non-built files of one test group, ready to hash for any test in the group.
 #[derive(Debug, Clone)]
 pub struct DataReads {
-    /// Non-built files matching no `data-readers` glob: counted by every test in the group.
+    /// Non-built checkout files matching no `data-readers` glob: counted by every test.
     common: Vec<(String, Hash)>,
+    /// Extra common files outside checkout `counted` (such as uncompiled build-folder outputs of
+    /// source-generating build commands): counted by every test, not compared against checkout
+    /// snapshots in [`Self::first_change`].
+    extra: Vec<(String, Hash)>,
     common_digest: Hash,
-    /// Files matched by `data-readers` globs, grouped by the named reader test.
+    /// Checkout files matched by `data-readers` globs, grouped by the named reader test.
     by_test: BTreeMap<String, Vec<(String, Hash)>>,
 }
 
@@ -58,9 +62,25 @@ impl DataReads {
         let common_digest = Files::from_sorted(common.clone()).digest();
         Ok(Self {
             common,
+            extra: Vec::new(),
             common_digest,
             by_test,
         })
+    }
+
+    /// Adds extra common `(name, digest)` entries (such as uncompiled build-folder outputs of
+    /// source-generating commands) to every test's digest without adding them to checkout
+    /// [`Self::first_change`] checks.
+    pub fn with_extra(mut self, extra: Vec<(String, Hash)>) -> Self {
+        if extra.is_empty() {
+            return self;
+        }
+        self.extra = extra;
+        let mut all = Vec::with_capacity(self.common.len() + self.extra.len());
+        all.extend(self.common.iter().cloned());
+        all.extend(self.extra.iter().cloned());
+        self.common_digest = Files::from_sorted(all).digest();
+        self
     }
 
     /// Digest of the data files counted by `test`. O(1) when `test` has no `data-readers` entries.
@@ -73,12 +93,14 @@ impl DataReads {
 
     /// The exact sorted `(path, digest)` list counted by `test`, for `fastgate why` diffing.
     pub fn files_for(&self, test: &str) -> Files {
-        let Some(extra) = self.by_test.get(test) else {
+        let extra_test = self.by_test.get(test).map_or(&[][..], Vec::as_slice);
+        if self.extra.is_empty() && extra_test.is_empty() {
             return Files::from_sorted(self.common.clone());
-        };
-        let mut all = Vec::with_capacity(self.common.len() + extra.len());
+        }
+        let mut all = Vec::with_capacity(self.common.len() + self.extra.len() + extra_test.len());
         all.extend(self.common.iter().cloned());
-        all.extend(extra.iter().cloned());
+        all.extend(self.extra.iter().cloned());
+        all.extend(extra_test.iter().cloned());
         Files::from_sorted(all)
     }
 

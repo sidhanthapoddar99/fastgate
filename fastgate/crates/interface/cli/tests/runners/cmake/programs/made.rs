@@ -50,14 +50,9 @@ fn header(value: u8) -> String {
 /// The project, whose test `b` reads the file `reads`.
 fn project(reads: &str) -> Option<Programs> {
     let programs = Programs::new()?;
-    // `*.function` is copied into `gen/*.c` by a custom command, so tell `data-readers` no test
-    // reads the raw `.function` or `notes/**` files at runtime (only the copied `gen/*.datax`).
-    programs.config(
-        ALONE,
-        "",
-        "",
-        "    data-readers:\n      '*.function': []\n      '*.data': []\n      'notes/**': []\n",
-    );
+    // `notes/b.txt` is edited by `a_made_source_that_a_test_opens_counts_by_its_content` only to
+    // force a target-level rerun without changing `a`/`b`/`c`'s reads.
+    programs.config(ALONE, "", "", "    data-readers:\n      'notes/**': []\n");
     let files = [
         ("CMakeLists.txt", LISTS),
         ("a.function", &a(1)),
@@ -148,7 +143,8 @@ fn why_names_the_part_of_the_key_and_the_file_that_make_a_test_run() {
     assert_eq!(programs.ran(&[]), ["a", "b", "c"]);
     let data = why(&programs, root);
     let changed = "3 test(s) run again, because their key changed since the last run: \
-                   its working folder (3)\n  <build>/gen changed since the last run: a.datax\n";
+                   its working folder (3), the data files it counts (3)\n  \
+                   <build>/gen changed since the last run: a.datax\n";
     assert!(data.contains(changed), "{data}");
 
     programs.edit("a.function", &a(2));

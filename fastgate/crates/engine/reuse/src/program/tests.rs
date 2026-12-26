@@ -295,3 +295,29 @@ fn data_reads_first_change_ignores_build_read_edits_and_catches_data_or_shape_ch
         Some("src/a.c".to_owned())
     );
 }
+
+#[test]
+fn data_reads_with_extra_counts_generated_outputs_for_every_test_without_affecting_first_change() {
+    let counted = BTreeMap::from([
+        ("a.function".into(), digest_of(b"fn1")),
+        ("notes/a.txt".into(), digest_of(b"na1")),
+    ]);
+    let built = BTreeSet::from(["a.function".to_owned()]);
+    let readers = vec![("notes/a.txt".to_owned(), vec!["t_a".to_owned()])];
+    let base = DataReads::build(&counted, &built, &readers).unwrap();
+    let with_v1 = base
+        .clone()
+        .with_extra(vec![("<build>/gen/a.datax".into(), digest_of(b"d1"))]);
+    let with_v2 = base
+        .clone()
+        .with_extra(vec![("<build>/gen/a.datax".into(), digest_of(b"d2"))]);
+    assert_ne!(with_v1.digest_for("t_a"), base.digest_for("t_a"));
+    assert_ne!(with_v1.digest_for("t_b"), base.digest_for("t_b"));
+    assert_ne!(with_v1.digest_for("t_a"), with_v2.digest_for("t_a"));
+    assert_ne!(with_v1.digest_for("t_b"), with_v2.digest_for("t_b"));
+    // `first_change` only inspects checkout files, so extra build-folder entries never false-trigger.
+    assert_eq!(
+        with_v1.first_change(&counted, &counted, &BTreeSet::new()),
+        None
+    );
+}
