@@ -188,7 +188,7 @@ Two more questions about ruff: how long a pull request takes from an empty build
   </picture>
 </p>
 
-In a pull request, fastgate runs what the change can reach, with `--changed` against the commit before it, while the other commands run everything. Each starts with no build and no earlier pass. A change of test data runs every package since 0.9, which was so in four of the five pull requests: up to 0.8.1 the config could say which packages read it, and the average was 213.9 s. This comes back in a later release. fastgate was faster than `cargo test` on 19 of the 20 commits. On commit 14 it took 57 s against 51 s. `cargo test` ended red on 2 of the 5 pull requests and 9 of the 20 commits, from one or two `ty_server` tests that pass when they run in a process of their own, as they do under nextest and fastgate.
+In a pull request, fastgate runs what the change can reach, with `--changed` against the commit before it, while the other commands run everything. Each starts with no build and no earlier pass. Four of the five pull requests change test data, and in 0.9.0 and 0.9.1 that runs every package. Since 0.9.2 the config can say which packages read the data (`data-readers`), and each of the five takes 216 to 222 s, measured once on one server. fastgate was faster than `cargo test` on 19 of the 20 commits. On commit 14 it took 57 s against 51 s. `cargo test` ended red on 2 of the 5 pull requests and 9 of the 20 commits, from one or two `ty_server` tests that pass when they run in a process of their own, as they do under nextest and fastgate.
 
 ### How it was measured
 
@@ -198,7 +198,7 @@ Five EC2 m7a.2xlarge servers (8 cores, 32 GB) side by side on 26 December 2026, 
 - **prometheus, first run:** the 5% are less than the scatter. Both runs took 166 s, those of 0.8.1 166 to 193 s, and earlier runs of `go test` 173 to 197 s. One package writes to the disk and waits for it, which took 58 s of each fastgate run. The same package makes the runs after a shared edit differ, 92 to 107 s.
 - **prometheus, four worktrees at once:** the seven runs took 178 to 230 s. The time depends on how many cores each worktree got at its start, because `go test` cannot take more later.
 - **abseil** has a new config, which is what `fastgate init` writes and a few lines of a developer. Its numbers cannot be compared with those of earlier versions of this page.
-- **C and C++, small edit:** 0.9 builds only what changed, but then runs the whole group of tests. Up to 0.8.1 each test program kept a pass of its own, and abseil's small edit took 7 s, not 24.6 s. The same holds for abseil's new worktrees, 35.5 s with 0.8.1. This comes back in a later release.
+- **C and C++, small edit:** 0.9.0 and 0.9.1 build only what changed, but then run the whole group of tests. Since 0.9.2 each test program keeps a pass of its own on Linux: abseil's small edit takes 4.4 s, not 24.6 s, and mbedtls' 1.0 s, not 7.5 s. An abseil worktree beside a finished one takes 35.7 s, not 44.8 s. These were measured on one server, beside 0.9.1.
 - **vite:** its config names the files that its tests write themselves, as fastgate advises. Without those lines fastgate tests it again every time.
 - **elysia, four worktrees at once** is left out, because its own command failed tests in every run when four ran at the same time. ruff and vite have no number of their own command there.
 
@@ -390,14 +390,14 @@ cd fastgate/fastgate && cargo build --release --locked
 
 ```powershell
 # a certain version, or another folder (Windows PowerShell 5.1 or 7)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.9.1 -To "$HOME\bin"
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.9.2 -To "$HOME\bin"
 ```
 
 With [mise](https://mise.jdx.dev), pin a release in `mise.toml` using its `github:` backend (the older `ubi:` backend was removed from mise):
 
 ```toml
 [tools]
-"github:sidhanthapoddar99/fastgate" = "0.9.1"
+"github:sidhanthapoddar99/fastgate" = "0.9.2"
 ```
 
 When mise installed fastgate, update it with `mise upgrade`; `fastgate update` refuses to replace it behind mise's back.
