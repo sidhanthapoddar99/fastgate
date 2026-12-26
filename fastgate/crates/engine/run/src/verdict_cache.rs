@@ -963,8 +963,10 @@ impl<'a> Run<'a> {
                 .map_or(before, |created| (&created.pass, &after));
             let named = Baseline::of(named, at.ignored(), &pass.origin);
             let of = (target.name.as_str(), &after, &pending.choice.failed);
-            let record =
-                (!some_cases).then(|| self.record(of, (&artifacts, learned.opened), since, named));
+            let record = (!some_cases).then(|| {
+                let known = self.store.counted(&self.loaded.root, &target.name);
+                self.record(of, (&artifacts, learned.opened), since, named, known)
+            });
             if borrows {
                 self.defer(&pending, record);
                 return Ok("pass awaits shared resource retirement");

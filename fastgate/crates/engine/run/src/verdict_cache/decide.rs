@@ -800,16 +800,21 @@ impl<'a> Run<'a> {
             let ignored = pending.before.ignored();
             self.store
                 .bind_ignored(&mut note, &key, ignored, &pass.origin);
-            let place = (self.loaded.root.as_path(), target.as_str());
-            let known = || self.store.counted(place.0, place.1);
-            let named = note.ignored_pass.as_ref();
-            if !self.selecting && !known().is_some_and(|record| record.speaks_for(named)) {
-                let of = (place.1, &pending.before, &pending.choice.failed);
-                let opened = BTreeSet::new();
-                let record = self.record(of, (artifacts, opened), since, named.cloned());
-                // Where nothing can be written, the pass still answers for this run, and the
-                // record of another pass speaks for none.
-                let _ = self.store.keep_counted(place, &record, || Some(()));
+            if !self.selecting {
+                let place = (self.loaded.root.as_path(), target.as_str());
+                let known = self.store.counted(place.0, place.1);
+                let named = note.ignored_pass.as_ref();
+                if !known
+                    .as_ref()
+                    .is_some_and(|record| record.speaks_for(named))
+                {
+                    let of = (place.1, &pending.before, &pending.choice.failed);
+                    let files = (artifacts, BTreeSet::new());
+                    let record = self.record(of, files, since, named.cloned(), known);
+                    // Where nothing can be written, the pass still answers for this run, and the
+                    // record of another pass speaks for none.
+                    let _ = self.store.keep_counted(place, &record, || Some(()));
+                }
             }
         }
         note.told.work = self.work(&target, &pending.choice.failed);

@@ -42,7 +42,7 @@ fn graph(changed: &[&str]) -> Graph {
     };
     let changes: Vec<_> = changed.iter().map(|name| change(*name)).collect();
     let inventory = serde_json::from_value(inventory).expect("an inventory");
-    Graph::new(inventory, &manifest(), &changes).expect("a graph")
+    Graph::new(inventory, &manifest(), &changes, true).expect("a graph")
 }
 
 fn manifest() -> PathBuf {
@@ -62,6 +62,15 @@ fn run(packages: &[&str], changed: &[&str], other: &[&str]) -> Option<String> {
         RustScope::Packages(packages) => packages.join(" "),
         RustScope::Integration { package, test } => format!("{package}/{test}"),
     })
+}
+
+#[test]
+fn narrowing_walks_consumers_for_sources_only() {
+    let graph = graph(&["low/src/lib.rs"]);
+    let sources = graph.sources.as_ref().expect("resolved sources");
+    let reached = &sources.built_with[&Path::new(ROOT).join("low")];
+    assert!(reached.contains(&Path::new(ROOT).join("high")));
+    assert!(graph.reached.is_empty(), "also walked consumers for Clippy");
 }
 
 #[test]

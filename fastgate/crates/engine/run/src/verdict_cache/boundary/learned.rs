@@ -169,8 +169,8 @@ impl Run<'_> {
         (artifacts, mut opened): (&[InputStamp], BTreeSet<String>),
         since: (i64, i64),
         pass: Option<Baseline>,
+        mut known: Option<Record>,
     ) -> Record {
-        let mut known = self.store.counted(&self.loaded.root, target);
         let scoped = self.scoped.contains_key(target);
         // Nor does this checkout know the rest where only parts passed. Another one can have built it.
         let whole = known.as_ref().and_then(|known| known.counted.as_ref());
