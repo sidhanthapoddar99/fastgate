@@ -122,10 +122,27 @@ impl Beside {
         self.ask(Step::Start(work.clone()));
     }
 
+    /// Says that each of `works` is about to run, in one write to the graph.
+    pub fn starts(&self, works: &[Work]) {
+        if works.is_empty() {
+            return;
+        }
+        self.started.store(true, Ordering::SeqCst);
+        self.ask(Step::Starts(works.to_vec()));
+    }
+
     /// Says that a failure was seen in `scope`. It is on the disk on return, so that a person may be
     /// told.
     pub fn red(&self, scope: &Scope) {
         self.ask(Step::Red(scope.clone()));
+    }
+
+    /// Records failures for all of `scopes` in one write to the graph.
+    pub fn reds(&self, scopes: &[Scope]) {
+        if scopes.is_empty() {
+            return;
+        }
+        self.ask(Step::Reds(scopes.to_vec()));
     }
 
     /// Takes back every result of the target `name`, or of the `check` of a tool.

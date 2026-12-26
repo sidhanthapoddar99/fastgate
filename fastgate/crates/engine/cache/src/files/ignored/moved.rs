@@ -86,6 +86,30 @@ impl Ignored {
         }
     }
 
+    /// Returns repo-relative paths of counted ignored entries whose on-disk state moved since this
+    /// look was taken (using the exact `revisions` stamp computed when building `Ignored`, so
+    /// unchanged files need only `lstat` and named-only folders check existence).
+    pub(crate) fn moved_counted_since(&self, root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        for path in self.files.keys() {
+            let full = root.join(path);
+            if !self.answers_for(Path::new(path)) {
+                if !full.exists() {
+                    out.push(path.clone());
+                }
+                continue;
+            }
+            let Some(expected) = self.revisions.get(path) else {
+                continue;
+            };
+            let now = current_revision(&full);
+            if now.as_ref() != Some(expected) {
+                out.push(path.clone());
+            }
+        }
+        out
+    }
+
     /// The paths that a later look at the same checkout found otherwise, also where the content is
     /// what it was: a file that another program changed and put back was not the same throughout.
     pub fn moved(&self, now: &Self) -> Vec<PathBuf> {
@@ -101,4 +125,16 @@ fn moved<'a>(was: &'a Digests, now: &'a Digests) -> BTreeSet<&'a String> {
     paths
         .filter(|path| was.get(*path) != now.get(*path))
         .collect()
+}
+
+fn current_revision(path: &Path) -> Option<[u8; 32]> {
+    let (meta, stamp) = Stamp::at(path).ok()??;
+    let mut numbers = Vec::with_capacity(16);
+    numbers.extend_from_slice(&stamp.numbers());
+    if meta.file_type().is_symlink() {
+        let (_, behind) = Stamp::behind(path).ok()??;
+        numbers.extend_from_slice(&behind.numbers());
+    }
+    let bytes: Vec<u8> = numbers.into_iter().flat_map(u64::to_le_bytes).collect();
+    Some(crate::files::stamp::sealed(&[&bytes]))
 }

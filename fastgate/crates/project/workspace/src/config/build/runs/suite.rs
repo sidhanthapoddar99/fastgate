@@ -7,7 +7,7 @@ pub(super) mod libtest;
 mod pytest;
 mod web;
 
-use super::{resolved, strings};
+use super::{CDataReaders, resolved, strings};
 use crate::config::build::paths::Paths;
 use crate::config::de::Sourced;
 use crate::config::keys::target::{Runner, TargetDef, WebRuntime};
@@ -121,6 +121,9 @@ pub enum SuiteTool {
         configure_looks: Vec<String>,
         /// Whether the project's worktrees share compiled files through fastgate's store.
         share_compiles: bool,
+        /// Globs mapped to the CTest tests that read matching non-built files.
+        #[serde(skip)]
+        data_readers: Option<CDataReaders>,
     },
     Dotnet {
         /// The solution or project, from the folder the target runs in.
@@ -222,7 +225,7 @@ pub(super) fn kind(
         Runner::Vitest => web::vitest(def, faults),
         Runner::Jest => SuiteTool::Jest,
         Runner::Bun => web::bun(def, faults),
-        Runner::Cmake => cmake::tool(def, paths, faults)?,
+        Runner::Cmake => cmake::tool(def, &target.key, paths, faults)?,
         Runner::Dotnet => dotnet::tool(def, paths, faults)?,
         _ => return None,
     };

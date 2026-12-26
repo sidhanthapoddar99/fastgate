@@ -285,7 +285,7 @@ impl Default for TestSection {
     }
 }
 
-/// `[log]`: each run's log, the readable progress and results, and its report, the document
+/// `log`: each run's log, the readable progress and results, and its report, the document
 /// `--json` prints. `--log` names the file for one run, and `--headless` always writes one.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

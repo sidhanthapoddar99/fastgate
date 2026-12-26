@@ -1,4 +1,4 @@
-//! `[vulnerabilities]`: what a project does with a known vulnerability in its packages, and how
+//! `vulnerabilities`: what a project does with a known vulnerability in its packages, and how
 //! this machine keeps its lists.
 
 use crate::config::de::Sourced;
@@ -7,7 +7,7 @@ use crate::config::keys::skip::EndDate;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `[vulnerabilities]` of a project. Only the files the project commits set it, so everybody's
+/// `vulnerabilities` of a project. Only the files the project commits set it, so everybody's
 /// gate gives the same answer.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -69,7 +69,7 @@ impl FailOn {
     }
 }
 
-/// `[[vulnerabilities.accept]]`: one advisory that never makes a gate red until a day the project
+/// `vulnerabilities.accept`: one advisory that never makes a gate red until a day the project
 /// names. It stays visible, with the reason and the day.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -90,7 +90,7 @@ pub struct AcceptDef {
     pub until: Sourced<EndDate>,
 }
 
-/// `[vulnerabilities]` of the global config: how this machine keeps the lists of known
+/// `vulnerabilities` of the global config: how this machine keeps the lists of known
 /// vulnerabilities, which every project here shares.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

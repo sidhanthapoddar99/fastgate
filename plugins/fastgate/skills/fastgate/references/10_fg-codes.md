@@ -25,6 +25,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2054 | 2 | a `.fastignore` can't be read | Correct the line. The file stands outside `.fastgate/` |
 | FG2057, FG2060 | 2 | the config is in the form of 0.8 or older | Convert it with fastgate 0.9.0 first |
 | FG4010, FG4014 | 2 or a warning | a glob or a name fits nothing | The files moved. Correct the line |
+| FG4015 | 2 | a `data-readers` glob matches no file, or names an unknown package or test | Correct the glob or reader name, or remove the stale line |
 | FG4023 | warning | two groups run the same tests | Keep them apart with `only` and `except`, or remove one |
 
 ### A run

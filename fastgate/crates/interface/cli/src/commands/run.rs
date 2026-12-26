@@ -704,6 +704,30 @@ fn run_targets(
     let blocks = Blocks::open(work.loaded, store, languages);
     let looked = Moment::default();
     let slots = run.slots();
+    let lazy_reds = if verdicts.is_none() && reuse::audit(run.args).is_none() {
+        work.checkout.repo().ok().and_then(|repo| {
+            let common_git_dir = repo.common_dir().ok()?;
+            let home = run.home.clone();
+            let project = work.project.clone();
+            let prefix = repo.prefix.clone();
+            let invocation = run
+                .job
+                .map_or(work.run_id, |job| job.coordinator.run.as_str())
+                .to_owned();
+            Some(move |target: &str| {
+                fastgate_run::verdict_cache::lazy_program_reds(
+                    home.clone(),
+                    project.clone(),
+                    common_git_dir.clone(),
+                    prefix.clone(),
+                    invocation.clone(),
+                    target.to_owned(),
+                )
+            })
+        })
+    } else {
+        None
+    };
     let req = Request {
         config,
         targets: &targets,
@@ -717,6 +741,9 @@ fn run_targets(
         slots: slots.as_ref().map(|slots| slots as &dyn Slots),
         hears: &hears,
         recipes: blocks.as_ref().map(|blocks| (blocks, &looked)),
+        program_reds: lazy_reds
+            .as_ref()
+            .map(|f| f as &(dyn Fn(&str) -> fastgate_run::contract::ProgramReds + Sync)),
         ..run.request(guard, languages, &builds, &mark)
     };
     if let Some(verdicts) = &mut verdicts {
@@ -907,6 +934,7 @@ impl Started<'_> {
             hears: &|_| {},
             recipes: None,
             mark,
+            program_reds: None,
         }
     }
 }

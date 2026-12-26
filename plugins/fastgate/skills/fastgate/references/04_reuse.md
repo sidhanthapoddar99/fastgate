@@ -87,6 +87,7 @@ A file that changes while a test runs keeps the pass from being stored, also whe
 |---|---|
 | a group of tests, whole | yes |
 | the packages of a Rust or Go group that a change does not reach | yes, one by one |
+| the test programs of a C or C++ group (Linux) | yes, one by one on the run graph |
 | lint, format and type check | yes |
 | a `custom` | yes, when it has `reads` |
 | a recipe | each block by itself (`21_recipes.md`) |
@@ -105,6 +106,8 @@ A file that changes while a test runs keeps the pass from being stored, also whe
 - A pass answers for 30 days at most.
 
 In a run over a change (`--changed`, `gate`), a Rust group runs only those of its packages that the change reaches through Cargo's graph. That holds for a group without `features`, `programs`, `only` and `except`, so keep `unit` of a workspace plain, and put special tests in a second group. The whole group runs when the change holds a file that counts for it and says nothing of packages: a `Cargo.toml`, a data file, an input of its recipe or service, a line of its config, or a source that none of its packages is built from. When no package that the change reaches has a test, fastgate only builds them, and the group ends green with the line `no test reaches this change`. No pass is stored then, so run the group by itself when you want its tests. Go answers an unchanged package from its own saved result.
+
+One rule holds for Rust and C test groups alike: a file that the build read — including inputs of build commands that generate compiled sources — counts through what is built from it (the crates built from it in Rust, and in C/C++ the linked programs, their libraries, and any uncompiled outputs of those commands), and every other file that the group counts, counts for all of its tests until `data-readers` says who reads it. On Linux, each standalone CMake/CTest test program keeps its own pass on the run graph, keyed by its binary bytes, the libraries the system loader finds for it, its working folder, paths named on its command line / environment / `REQUIRED_FILES`, non-built files that the group counts (less those `data-readers` gives only to other tests), its CTest definition and the target's non-file settings. Writing `reads: []` or leaving `reads` out produces the same program key. Ignored files opened during the run are stamped onto each stored program row by content, just like the group's own pass. To narrow non-built data files in Rust or C, add `data-readers` on the test group (`20_boundaries.md` § Files that a test reads).
 
 ## A run with `--filter` or `--case`
 
@@ -200,7 +203,7 @@ fastgate writes down what each check read, found and gave: the run graph, in its
 
 - It keeps names of files and digests, no content and no value of a variable.
 - `run_graph` in `--json` and one line of `fastgate why` say what the graph decided (or, under `beside`, would have done). `fastgate analyze graph` adds up many runs (`19_analyze.md`).
-- `WRONG GREEN` in `run-graph.log` means that the graph would have called something green that was red. Report it: it is a fault in fastgate.
+- `WRONG GREEN` in `run-graph.log` means that the graph called (or, under `beside`, would have called) something green that was red over the same files. Report it: it is a fault in fastgate.
 - Trouble with the graph never makes a run red. A graph that no run used for 31 days goes by itself.
 
 ### How the graph decides

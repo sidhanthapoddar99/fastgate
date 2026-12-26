@@ -264,6 +264,23 @@ impl Row {
         (holds, found, complete): (Things, Things, bool),
         origin: Origin,
     ) -> Self {
+        Self::from_parts(
+            (work, key.parts.clone()),
+            end,
+            (asked, built),
+            (holds, found, complete),
+            origin,
+        )
+    }
+
+    /// As [`Row::new`], for a work whose key parts come from its own key, such as a test program.
+    pub fn from_parts(
+        (work, parts): (Work, BTreeMap<String, String>),
+        end: End,
+        (asked, built): (Asked, Built),
+        (holds, found, complete): (Things, Things, bool),
+        origin: Origin,
+    ) -> Self {
         Self {
             work,
             end,
@@ -274,7 +291,7 @@ impl Row {
             found,
             complete,
             tied: Print::ABSENT,
-            parts: key.parts.clone(),
+            parts,
             origin,
             facts: Facts::default(),
             pass: None,
@@ -380,6 +397,11 @@ impl Row {
     /// The name of its target or check.
     pub fn target(&self) -> &str {
         &self.work.scope.name
+    }
+
+    /// Whether this row belongs to a single test program rather than a whole target or check.
+    pub fn is_program(&self) -> bool {
+        self.work.scope.is_program()
     }
 
     pub(super) fn state(&self) -> State {

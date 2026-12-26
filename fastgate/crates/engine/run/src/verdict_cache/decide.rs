@@ -200,6 +200,7 @@ impl<'a> Run<'a> {
             self.confirm_all(matched, lookups, &mut decided);
         }
         self.graph_learned();
+        self.settle_programs(asked, &decided);
         decided
     }
 
@@ -603,6 +604,8 @@ impl<'a> Run<'a> {
                 },
                 watch: boundary::Watch::Idle,
                 observed: Vec::new(),
+                kept_program_observed: Vec::new(),
+                program_withheld: None,
                 learned: boundary::Recorded::default(),
                 unread: false,
                 attempt,

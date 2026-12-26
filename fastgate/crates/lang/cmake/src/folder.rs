@@ -39,6 +39,18 @@ pub(crate) const SETTINGS: &str = "compile.json";
 pub(crate) const COMPILES: &str = "compiles.log";
 /// Where CMake writes what a configure call does, beside `build`.
 pub(crate) const TRACE: &str = "trace.json";
+/// What the last run saw of each test program's key, for `fastgate why`.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+pub(crate) const LOOKED: &str = "looked.json";
+/// Generated build sources that a test opened while running, beside `build`.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+pub(crate) const OPENED: &str = "opened";
+/// Cached file-content hashes for per-program facts, beside `build`.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+pub(crate) const HASHES: &str = "hashes";
+/// Regular files left by tests in build working folders, with their stamps, beside `build`.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+pub(crate) const LEFTOVERS: &str = "leftovers.json";
 const MAX_RECORD: usize = 256 << 20;
 
 /// How far the folder's last build came.
@@ -78,6 +90,9 @@ pub(crate) struct Record {
     pub clean: bool,
     pub build: Build,
     pub files: Files,
+    /// Generated files inside `build` that compilers read, relative to `build`.
+    #[serde(default)]
+    pub made: Option<std::collections::BTreeSet<String>>,
 }
 
 /// A build folder this run has to itself. Its lock goes when this is dropped.

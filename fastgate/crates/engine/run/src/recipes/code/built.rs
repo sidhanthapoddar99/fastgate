@@ -105,6 +105,7 @@ impl Blocks<'_> {
             flags: Vec::new(),
             run_ignored: Default::default(),
             parallel: true,
+            data_readers: None,
         }))
     }
 }

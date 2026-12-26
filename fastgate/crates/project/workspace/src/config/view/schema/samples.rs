@@ -72,15 +72,7 @@ fn the_schemas_take_every_template_of_the_skill() {
 }
 
 fn files(folder: &Path) -> Vec<PathBuf> {
-    let entries = std::fs::read_dir(folder).expect("the templates");
-    let paths = entries.map(|entry| entry.expect("an entry").path());
-    let inside = paths.flat_map(|path| match path.is_dir() {
-        true => files(&path),
-        false => vec![path],
-    });
-    inside
-        .filter(|path| path.extension().is_some_and(|end| end == "yaml"))
-        .collect()
+    files_with_ext(folder, "yaml")
 }
 
 /// Which config file a template is, by its name and its folder.
@@ -99,4 +91,99 @@ fn kind(path: &Path) -> Option<File> {
             _ => None,
         },
     }
+}
+
+/// Every fenced YAML block on a skill page whose first comment names a config file loads through
+/// the schema and the loader of that file kind.
+#[test]
+fn the_schemas_and_loader_take_every_named_yaml_block_of_the_skill() {
+    let skill =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../plugins/fastgate/skills/fastgate");
+    let mut wrong = Vec::new();
+    let mut checked = 0usize;
+    for path in files_with_ext(&skill, "md") {
+        let text = std::fs::read_to_string(&path).expect("a skill page");
+        for (line, block) in yaml_blocks(&text) {
+            let Some(file) = named_file(block.lines().next().unwrap_or("")) else {
+                continue;
+            };
+            checked += 1;
+            let place = format!("{}:{line}", path.display());
+            match yaml_doc::parse_file(&block, Path::new(&place)) {
+                Ok(node) => {
+                    for fault in faults(file, &node) {
+                        wrong.push(format!("{place}: {fault}"));
+                    }
+                    if !loads(file, &node) {
+                        wrong.push(format!("{place}: the loader does not take it"));
+                    }
+                }
+                Err(why) => wrong.push(format!("{place}: {why}")),
+            }
+        }
+    }
+    assert!(
+        checked >= 60,
+        "expected named YAML blocks across skill pages, got {checked}"
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn files_with_ext(folder: &Path, ext: &str) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).expect("a folder");
+    let mut found: Vec<PathBuf> = entries
+        .map(|entry| entry.expect("an entry").path())
+        .flat_map(|path| match path.is_dir() {
+            true => files_with_ext(&path, ext),
+            false => vec![path],
+        })
+        .filter(|path| path.extension().is_some_and(|end| end == ext))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Every fenced `yaml` block in `text` with its 1-based starting line, dedented by the fence's
+/// leading spaces.
+fn yaml_blocks(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut current: Option<(usize, usize, String)> = None;
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if let Some((start, base, ref mut body)) = current {
+            if trimmed == "```" {
+                out.push((start, std::mem::take(body)));
+                current = None;
+            } else {
+                let cut = indent.min(base);
+                body.push_str(&line[cut..]);
+                body.push('\n');
+            }
+        } else if trimmed == "```yaml" {
+            current = Some((idx + 1, indent, String::new()));
+        }
+    }
+    assert!(current.is_none(), "an unclosed yaml code block");
+    out
+}
+
+/// Maps a leading comment that names a `.fastgate/...` or `~/.fastgate/...` YAML file to its kind.
+fn named_file(first: &str) -> Option<File> {
+    let comment = first.trim_start().strip_prefix('#')?;
+    let raw = comment
+        .split_whitespace()
+        .find(|word| word.starts_with(".fastgate/") || word.starts_with("~/.fastgate/"))?;
+    let path = raw.trim_end_matches([':', ',', ';', ')']);
+    if !path.ends_with(".yaml") {
+        return None;
+    }
+    if let Some(rest) = path.strip_prefix("~/.fastgate/") {
+        return match rest {
+            "fastgate.yaml" => Some(File::Home),
+            "languages/rust.yaml" => Some(File::HomeRust),
+            _ => panic!("unknown home config path in skill comment: {first:?}"),
+        };
+    }
+    kind(Path::new(path)).or_else(|| panic!("unknown config path in skill comment: {first:?}"))
 }

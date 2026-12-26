@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate analyze graph --json",
-  "description": "How often the project's run graph would have given the same answer as the kept passes, which alone decide, and every green result of the graph that was red.",
+  "description": "How often the project's run graph agreed with the kept passes, and every green result of the graph that was red.",
   "allOf": [
     {
       "$ref": "envelope.json"
@@ -40,7 +40,7 @@
             "runs": {
               "type": "integer",
               "minimum": 0,
-              "description": "The runs that say what the graph would have done."
+              "description": "The runs that say what the graph did or would have done."
             },
             "unstated": {
               "type": "integer",
@@ -79,15 +79,15 @@
                   },
                   "only_passes_reuse": {
                     "$ref": "#/$defs/runs",
-                    "description": "A pass answered, and the graph would have run it."
+                    "description": "The passes had a green result and the graph did not."
                   },
                   "only_graph_reuses": {
                     "$ref": "#/$defs/runs",
-                    "description": "It ran, and the graph would have answered it."
+                    "description": "The graph had a green result and the passes did not."
                   },
                   "not_compared": {
                     "$ref": "#/$defs/runs",
-                    "description": "Nobody can say what the graph would have done. A result that this fastgate does not know counts here too."
+                    "description": "Nobody can say what the graph did or would have done. A result that this fastgate does not know counts here too."
                   }
                 }
               }
@@ -106,13 +106,13 @@
                 },
                 "compared": {
                   "$ref": "#/$defs/runs",
-                  "description": "The part of it for which it is known what the graph would have done."
+                  "description": "The part of it for which it is known what the graph did or would have done."
                 }
               }
             },
             "avoided": {
               "$ref": "#/$defs/runs",
-              "description": "The work that ran, that the graph alone would have answered, and that did not end red."
+              "description": "The work that ran, that the graph alone had a green result for, and that did not end red."
             },
             "ended": {
               "type": "array",
@@ -135,7 +135,7 @@
                       "red",
                       "wrong_green"
                     ],
-                    "description": "`same`: it found what the graph's result had found. `other_cases`: it is green over other cases or files. `unknown`: nothing says it, such as after a run that was stopped. `red`: it is red, and nobody can say that it is so over the same files. `wrong_green`: it is red over the very files that the graph would have called green."
+                    "description": "`same`: it found what the graph's result had found. `other_cases`: it is green over other cases or files. `unknown`: nothing says it, such as after a run that was stopped. `red`: it is red, and nobody can say that it is so over the same files. `wrong_green`: it is red over the very files that the graph called or would have called green."
                   },
                   "times": {
                     "type": "integer",
@@ -233,15 +233,15 @@
         },
         "only_passes_reuse": {
           "$ref": "#/$defs/runs",
-          "description": "A pass answered, and the graph would have run it."
+          "description": "The passes had a green result and the graph did not."
         },
         "only_graph_reuses": {
           "$ref": "#/$defs/runs",
-          "description": "It ran, and the graph would have answered it."
+          "description": "The graph had a green result and the passes did not."
         },
         "not_compared": {
           "$ref": "#/$defs/runs",
-          "description": "Nobody can say what the graph would have done. A result that this fastgate does not know counts here too."
+          "description": "Nobody can say what the graph did or would have done. A result that this fastgate does not know counts here too."
         }
       }
     },
@@ -267,7 +267,7 @@
             "string",
             "null"
           ],
-          "description": "Why the graph would have run it, what the passes saw and the graph did not, or why nobody can say. A sentence for a person, which can change."
+          "description": "Why the graph ran or would have run it, what the passes saw and the graph did not, or why nobody can say. A sentence for a person, which can change."
         },
         "times": {
           "type": "integer",
@@ -342,7 +342,7 @@
         },
         "wrong_green": {
           "type": "boolean",
-          "description": "Whether it ended red over the very files that the graph would have called green. With false nobody can say that its files stood still while it ran."
+          "description": "Whether it ended red over the very files that the graph called or would have called green. With false nobody can say that its files stood still while it ran."
         },
         "only_graph": {
           "type": "boolean",

@@ -22,7 +22,7 @@ pub enum RunGraph {
     Decide,
 }
 
-/// `[retention]`: retention in the fastgate home. Sizes are in bytes.
+/// `retention`: retention in the fastgate home. Sizes are in bytes.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -89,7 +89,7 @@ impl Default for RetentionSection {
     }
 }
 
-/// `[ram]`: capacity for verified RAM-backed native build targets.
+/// `ram`: capacity for verified RAM-backed native build targets.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -118,7 +118,7 @@ impl RamSection {
     }
 }
 
-/// `[reserve]`: the machine's reserve and the queue's rules.
+/// `reserve`: the machine's reserve and the queue's rules.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]

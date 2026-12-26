@@ -24,6 +24,8 @@ impl Case {
             build_type: None,
             words: &words,
             promise: None,
+            configure_reads: &[],
+            data_readers: None,
             share,
         };
         let env = |name: &str| self.env.get(name).cloned();

@@ -199,6 +199,11 @@ impl Ignored {
             ends: handoff.ends,
         }
     }
+
+    /// Counted ignored files, keyed by checkout-relative slash path.
+    pub(crate) fn counted_files(&self) -> &BTreeMap<String, [u8; 32]> {
+        &self.files
+    }
 }
 
 type Digests = BTreeMap<String, [u8; 32]>;
@@ -506,7 +511,7 @@ fn name(path: &str) -> &str {
 
 /// Whether the file at `path` is one that tools and editors leave. A link never is, because it can
 /// lead to a folder whose files count, whatever its name.
-fn noise(path: &str, link: bool) -> bool {
+pub fn noise(path: &str, link: bool) -> bool {
     let name = name(path);
     let left = name == ".DS_Store"
         || name.starts_with(".coverage")

@@ -30,6 +30,7 @@ impl CmakeRunner<'_> {
         &self,
         place: &Place<'_>,
         chosen: &BTreeSet<&CaseId>,
+        before: &Before,
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<(RunEnd, Vec<Diagnostic>)> {
         if place.width < 2 {
@@ -38,7 +39,7 @@ impl CmakeRunner<'_> {
         }
         // A second attempt may follow a failure, so it is not final yet.
         let mut held = Vec::new();
-        let ran = self.parts(place, chosen, &mut held, sink);
+        let ran = self.parts(place, chosen, before, &mut held, sink);
         held.into_iter().for_each(|row| sink.case(row));
         let (end, cured) = ran?;
         let warnings = warning(place.ctx.target, &cured).into_iter().collect();
@@ -53,6 +54,7 @@ impl CmakeRunner<'_> {
         &self,
         place: &Place<'_>,
         chosen: &BTreeSet<&CaseId>,
+        before: &Before,
         held: &mut Vec<CaseResult>,
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<(RunEnd, Vec<CaseResult>)> {
@@ -64,10 +66,6 @@ impl CmakeRunner<'_> {
         let known = tests.with_bound(known.collect());
         let (apart, beside): (BTreeSet<&CaseId>, BTreeSet<&CaseId>) =
             chosen.iter().partition(|id| known.contains(*id));
-        let folders = chosen.iter().filter_map(|id| tests.folder(id));
-        let look = fastgate_base::trace::target_span("cmake_folders_look", ctx.target);
-        let before = Before::look(&place.built.dir, folders);
-        drop(look);
         let mut each = |row: CaseResult| match failed(&row) {
             true => held.push(row),
             false => sink.case(row),
@@ -106,7 +104,7 @@ impl CmakeRunner<'_> {
             return Ok((first.end, Vec::new()));
         }
         let clearing = fastgate_base::trace::target_span("cmake_clash_clear", ctx.target);
-        clear(place, &before, &doubt, &alone);
+        clear(place, before, &doubt, &alone);
         drop(clearing);
         let second = self.call(place, &alone, 1, &mut |row| {
             if !doubt.contains(&row.id) {

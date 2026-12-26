@@ -55,6 +55,7 @@ pub(crate) fn may_answer(saved: SystemTime) -> bool {
     age.is_ok_and(|age| age <= MAX_AGE)
 }
 
+#[derive(Clone)]
 pub struct Results {
     folder: PathBuf,
     pub(crate) keys: fastgate_store::CaseKeys,

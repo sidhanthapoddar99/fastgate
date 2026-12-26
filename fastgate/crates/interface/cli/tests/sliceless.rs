@@ -186,15 +186,8 @@ custom:
     fn a_stop_command_and_a_kept_service_are_refused_before_anything_starts() {
         let kept = "    request: { DATA_DIR: folder }\n    reads: []\n    run: [touch, 'MARKS']\n    ready: ['true']\n    cleanup: ['true']\n";
         let no_bg = "    request: { DATA_DIR: folder }\n    reads: []\n    run: [touch, 'MARKS']\n    ready: ['true']\n";
-        let refresh_cleanup = format!(
-            "    request: {{ DATA_DIR: folder }}\n    reads: []\n{WATCHED}    ready: ['true']\n    refresh:\n      run: [touch, 'MARKS']\n      cleanup: ['true']\n"
-        );
-        for (resource, uses) in [
-            (kept, "web.main"),
-            (no_bg, "web.main"),
-            (refresh_cleanup.as_str(), "web.main: { refresh: true }"),
-        ] {
-            let place = Place::new(resource, uses, "touch 'MARKS'\n");
+        for resource in [kept, no_bg] {
+            let place = Place::new(resource, "web.main", "touch 'MARKS'\n");
             let (code, doc) = place.run(&["api.a"], &[]);
             let text = doc.to_string();
             assert_eq!(code, Some(3), "{doc:#}");

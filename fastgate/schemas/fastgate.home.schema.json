@@ -176,7 +176,7 @@
           "default": "normal"
         }
       },
-      "description": "`[reserve]`: the machine's reserve and the queue's rules."
+      "description": "`reserve`: the machine's reserve and the queue's rules."
     },
     "IdleCores": {
       "oneOf": [
@@ -218,7 +218,7 @@
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
         }
       },
-      "description": "`[ram]`: capacity for verified RAM-backed native build targets."
+      "description": "`ram`: capacity for verified RAM-backed native build targets."
     },
     "RetentionSection": {
       "type": "object",
@@ -279,7 +279,7 @@
           "default": 1000
         }
       },
-      "description": "`[retention]`: retention in the fastgate home. Sizes are in bytes."
+      "description": "`retention`: retention in the fastgate home. Sizes are in bytes."
     },
     "LogSection": {
       "type": "object",
@@ -300,7 +300,7 @@
           "minLength": 1
         }
       },
-      "description": "`[log]`: each run's log, the readable progress and results, and its report, the document\n`--json` prints. `--log` names the file for one run, and `--headless` always writes one."
+      "description": "`log`: each run's log, the readable progress and results, and its report, the document\n`--json` prints. `--log` names the file for one run, and `--headless` always writes one."
     },
     "GlobalVulnerabilitiesSection": {
       "type": "object",
@@ -325,7 +325,7 @@
           "default": false
         }
       },
-      "description": "`[vulnerabilities]` of the global config: how this machine keeps the lists of known\nvulnerabilities, which every project here shares."
+      "description": "`vulnerabilities` of the global config: how this machine keeps the lists of known\nvulnerabilities, which every project here shares."
     },
     "Limits": {
       "type": "object",

@@ -30,6 +30,7 @@ pub(crate) mod named;
 mod narrowed;
 mod outside;
 mod permit;
+mod programs;
 mod proof;
 mod python;
 mod reach;
@@ -71,6 +72,7 @@ pub use mark::Mark;
 pub use miss::{NO_MATCH, NONE_HERE};
 pub(crate) use named::paths as named_paths;
 pub(crate) use permit::tool_replay;
+pub use programs::lazy_program_reds;
 pub use reach::check_data_names;
 pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use settings::{moved as moved_settings, no_settings};
@@ -224,6 +226,17 @@ pub struct Run<'a> {
     /// Recipe-made file opens and listed dirs captured during `conclude_watch`.
     made_watch: BTreeMap<String, boundary::MadeWatch>,
     above: BTreeMap<String, Vec<String>>,
+    /// Non-file settled keys for targets that use per-program passes.
+    settled: BTreeMap<String, String>,
+    /// Green per-program graph rows and their `DataReads` snapshot, waiting for `after` and watch
+    /// checks before `Beside::finish`.
+    program_rows: BTreeMap<
+        String,
+        (
+            Vec<fastgate_cache::graph::Row>,
+            Option<fastgate_reuse::program::DataReads>,
+        ),
+    >,
     /// Pre-run `before`-snapshot bundle handed off by the coordinator for this worker's initial
     /// lookup.
     handoff: Option<BeforeHandoff>,
@@ -339,6 +352,11 @@ struct Pending {
     watch: boundary::Watch,
     /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
     observed: Vec<InputStamp>,
+    /// Checked observed stamps inherited from kept per-program rows of this target, so the whole
+    /// group row and kept pass carry them even when only other programs ran in this invocation.
+    kept_program_observed: Vec<InputStamp>,
+    /// Why per-program rows of this target are withheld (e.g. a new ignored file came during run).
+    program_withheld: Option<String>,
     /// The files that a test opened in this run or for an earlier pass.
     learned: boundary::Recorded,
     /// Whether the target did not pass and opened a file beside its key, or may have. Only a pass
@@ -414,6 +432,8 @@ impl<'a> Run<'a> {
             files: None,
             read: BTreeSet::new(),
             above: BTreeMap::new(),
+            settled: BTreeMap::new(),
+            program_rows: BTreeMap::new(),
             leaves: Vec::new(),
             checked: BTreeMap::new(),
             coverage: BTreeMap::new(),
@@ -684,10 +704,20 @@ impl<'a> Run<'a> {
         let config = !ready.is_empty() && self.config_matches();
         for (index, target) in ended_targets.iter().enumerate() {
             let publication = if let Some(held) = skipped.remove(&index) {
+                self.publish_program_rows(&target.name, None, Some(&held.why));
                 let why = self.hold_back(&target.name, held, ready.remove(&index));
                 Some(Ok(Cow::Owned(why)))
             } else {
                 ready.remove(&index).map(|(pending, after)| {
+                    if config {
+                        self.check_program_rows(&target.name, &pending, after.as_ref());
+                    } else {
+                        self.publish_program_rows(
+                            &target.name,
+                            None,
+                            Some("config changed during the run"),
+                        );
+                    }
                     after
                         .and_then(|after| {
                             if config {
@@ -699,6 +729,11 @@ impl<'a> Run<'a> {
                         .map(Cow::Borrowed)
                 })
             };
+            // Drop any remaining staged program rows (e.g. from an unkeyed target).
+            let fallback_why = refused
+                .as_deref()
+                .or((!config).then_some("config changed during the run"));
+            self.publish_program_rows(&target.name, None, fallback_why);
             let (loaded, filters) = (self.loaded, &self.filters);
             let (_, note) = self
                 .decisions
@@ -952,6 +987,14 @@ impl<'a> Run<'a> {
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extras.into_iter().flat_map(|extras| extras.stamps));
             artifacts.extend(std::mem::take(&mut pending.observed));
+            for stamp in std::mem::take(&mut pending.kept_program_observed) {
+                if !artifacts
+                    .iter()
+                    .any(|existing| existing.key() == stamp.key())
+                {
+                    artifacts.push(stamp);
+                }
+            }
             self.complete(target, &mut pass, names);
             let before = (key, &pending.before);
             let (named, at) = created

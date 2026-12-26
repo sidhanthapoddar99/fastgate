@@ -38,13 +38,76 @@ pub(crate) fn runpaths(bytes: &[u8]) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
+/// The loader a program names in its `PT_INTERP`: `Some` for an ELF program that the system's
+/// loader starts, `None` for a file that is not ELF or names none, such as a static program. An
+/// error for an ELF file whose headers cannot be read.
+#[cfg(target_os = "linux")]
+pub(crate) fn interpreter(bytes: &[u8]) -> Result<Option<String>, String> {
+    if !bytes.starts_with(b"\x7fELF") {
+        return Ok(None);
+    }
+    let elf = Elf::of(bytes)?;
+    let headers = elf.headers()?;
+    let Some(named) = headers.iter().find(|header| header.kind == PT_INTERP) else {
+        return Ok(None);
+    };
+    elf.text(named.offset).map(|text| Some(text.to_owned()))
+}
+
+/// Whether an ELF binary built in the build folder is an executable or a shared library/module.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ElfKind {
+    Executable,
+    SharedLib,
+}
+
+/// Classifies an ELF file as an executable (`ET_EXEC`, PIE with `PT_INTERP` or `DF_1_PIE`) or a
+/// shared/module library (`ET_DYN` without those). Returns `Ok(None)` for non-ELF files and `.o`
+/// relocatables (`ET_REL`).
+#[cfg(target_os = "linux")]
+pub(crate) fn kind(bytes: &[u8]) -> Result<Option<ElfKind>, String> {
+    if !bytes.starts_with(b"\x7fELF") {
+        return Ok(None);
+    }
+    let elf = Elf::of(bytes)?;
+    match elf.half(16)? {
+        ET_EXEC => Ok(Some(ElfKind::Executable)),
+        ET_DYN => {
+            let headers = elf.headers()?;
+            if headers.iter().any(|header| header.kind == PT_INTERP) {
+                return Ok(Some(ElfKind::Executable));
+            }
+            if let Some(dynamic) = headers.iter().find(|header| header.kind == PT_DYNAMIC) {
+                let entries = elf.dynamic(dynamic)?;
+                let pie = entries
+                    .iter()
+                    .any(|(tag, val)| *tag == DT_FLAGS_1 && (*val & DF_1_PIE) != 0);
+                if pie {
+                    return Ok(Some(ElfKind::Executable));
+                }
+            }
+            Ok(Some(ElfKind::SharedLib))
+        }
+        _ => Ok(None),
+    }
+}
+
 const BROKEN: &str = "a library's dynamic section is cut off";
+#[cfg(target_os = "linux")]
+const ET_EXEC: u64 = 2;
 const ET_DYN: u64 = 3;
 const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
+#[cfg(target_os = "linux")]
+const PT_INTERP: u32 = 3;
 const DT_STRTAB: u64 = 5;
 const DT_RPATH: u64 = 15;
 const DT_RUNPATH: u64 = 29;
+#[cfg(target_os = "linux")]
+const DT_FLAGS_1: u64 = 0x6fff_fffb;
+#[cfg(target_os = "linux")]
+const DF_1_PIE: u64 = 0x0800_0000;
 
 struct Elf<'a> {
     bytes: &'a [u8],

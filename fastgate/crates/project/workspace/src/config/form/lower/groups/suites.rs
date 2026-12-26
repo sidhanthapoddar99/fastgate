@@ -252,6 +252,9 @@ pub(crate) fn c(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
         .chain(&c.configure.reads);
     out.list(&["reads"], &reads.cloned().collect::<Vec<_>>());
     out.list(&["looks"], &at.group.value.looks);
+    if let Some(readers) = &at.group.value.data_readers {
+        out.lists(&["data-readers"], &readers.value);
+    }
     if let Some(root) = &at.group.value.root {
         model.later(root, "`root` of a group of C tests");
     }

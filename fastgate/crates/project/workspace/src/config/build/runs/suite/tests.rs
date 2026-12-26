@@ -65,6 +65,7 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
         configure_reads: Vec::new(),
         configure_looks: Vec::new(),
         share_compiles: true,
+        data_readers: None,
     };
     let dotnet = SuiteTool::Dotnet {
         project: None,
@@ -146,6 +147,7 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
             configure_reads: words(&["tools/**"]),
             configure_looks: words(&[".git"]),
             share_compiles: false,
+            data_readers: None,
         }
     );
     // The target's `reads` hold them too, so its settings, which key a pass, leave them out.

@@ -60,12 +60,16 @@ What a service counts, its tests count too. So an edit there runs every test beh
 
 ```yaml
 # slow, in .fastgate/resources/database.yaml
-reads: [db/**]                  # with the notes, the scripts for production and old dumps
+services:
+  postgres:
+    reads: [db/**]              # with the notes, the scripts for production and old dumps
 ```
 
 ```yaml
 # in .fastgate/resources/database.yaml
-reads: [db/migrations/**]       # what the start commands really open
+services:
+  postgres:
+    reads: [db/migrations/**]   # what the start commands really open
 ```
 
 ## A server that ends too early

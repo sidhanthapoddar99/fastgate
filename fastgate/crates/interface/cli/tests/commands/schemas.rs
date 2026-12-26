@@ -566,3 +566,58 @@ fn a_status_document_says_why_each_part_is_missing() {
     );
     assert_eq!(status["remote"]["state"], "none-configured");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cmake_run_with_program_notes_passes_its_schema() {
+    for tool in ["cmake", "ctest", "cc"] {
+        if !std::process::Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+        {
+            eprintln!("ignored: `{tool}` is not installed here");
+            return;
+        }
+    }
+    let lists = "\
+cmake_minimum_required(VERSION 3.15)
+project(fixture C)
+enable_testing()
+add_executable(test_a test_a.c)
+add_executable(test_b test_b.c)
+add_test(NAME a COMMAND test_a)
+add_test(NAME b COMMAND test_b)
+";
+    let s = Sample::with_config(&[
+        (
+            "boundaries/c.yaml",
+            "language: c\npaths: ['**']\ncase-limit: 20s\ntest: { unit: {} }\n",
+        ),
+        ("languages/c.yaml", "share-compiles: false\n"),
+    ]);
+    let root = s.dir.path();
+    common::write(root, "CMakeLists.txt", lists);
+    common::write(root, "test_a.c", "int main(void) { return 0; }\n");
+    common::write(root, "test_b.c", "int main(void) { return 0; }\n");
+    common::commit(root, "initial cmake tests");
+
+    let (first, out) = s.json(&["run", "c.unit"]);
+    assert_eq!(code(&out), 0, "{first:#}");
+    common::write(
+        root,
+        "test_a.c",
+        "int main(void) { volatile int x = 0; return x; }\n",
+    );
+    let (second, out) = s.json(&["run", "c.unit"]);
+    assert_eq!(code(&out), 0, "{second:#}");
+    let programs = second["targets"][0]["cache"]["programs"]
+        .as_array()
+        .expect("CMake run emits per-program cache notes");
+    assert!(!programs.is_empty(), "{second:#}");
+    check(
+        &validator(&bundled("run.json")),
+        &second,
+        "cmake run with program notes",
+    );
+}

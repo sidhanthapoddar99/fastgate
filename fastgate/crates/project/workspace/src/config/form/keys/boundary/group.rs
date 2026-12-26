@@ -2,7 +2,7 @@
 
 use crate::config::de::Sourced;
 use crate::config::form::keys::words::{
-    Args, CommandLine, Env, Request, ResourceUse, Reuse, Text, Texts, When,
+    Args, CommandLine, DataReadersMap, Env, Request, ResourceUse, Reuse, Text, Texts, When,
 };
 use crate::config::keys::target::WebRuntime;
 #[cfg(feature = "schema")]
@@ -67,6 +67,11 @@ pub struct Group {
     /// Files in the project that the tests write again. Normal: none.
     #[serde(default)]
     pub writes: Texts,
+    /// For Rust and C: files that only named tests read, as globs mapped to readers. In Rust a
+    /// reader is `<package>` or `<package> --test <name>`, and `[]` means the package holding the
+    /// file and packages built from it. In C a reader is a test name, and `[]` means no test reads
+    /// it while running. Files matching no glob count for all tests. Normal: none.
+    pub data_readers: Option<Sourced<DataReadersMap>>,
     /// What must be different in each run, by the variable that gets it: `port`, `name` or
     /// `folder`. Each program that fastgate starts gets its own, so each Rust test does, and all
     /// tests of one pytest or Vitest process share theirs. The doctests of a group share one set

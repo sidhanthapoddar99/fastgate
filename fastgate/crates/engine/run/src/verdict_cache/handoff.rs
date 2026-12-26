@@ -223,6 +223,8 @@ impl Run<'_> {
                 // The worker plans its own watch and looks at the learned files itself.
                 watch: _,
                 observed: _,
+                kept_program_observed: _,
+                program_withheld: _,
                 learned: _,
                 unread: _,
             } = pending;
@@ -462,6 +464,8 @@ impl Run<'_> {
                     choice,
                     watch: boundary::Watch::Idle,
                     observed: Vec::new(),
+                    kept_program_observed: Vec::new(),
+                    program_withheld: None,
                     learned: boundary::Recorded::default(),
                     unread: false,
                     attempt: Attempt::from_handoff(attempt, &self.store)?,

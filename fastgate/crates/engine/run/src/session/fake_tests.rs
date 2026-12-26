@@ -154,6 +154,7 @@ fn run_with(
         fail_fast: false,
         close_on_failure: None,
         mark: &|_, _| {},
+        program_reds: None,
         queue_job: false,
         shares_passes: false,
         slots: None,

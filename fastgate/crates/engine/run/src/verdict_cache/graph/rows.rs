@@ -132,7 +132,10 @@ impl Run<'_> {
             true => row.held_by(root, &target.held_by),
             false => row,
         };
-        let read = extras.into_iter().flat_map(|extras| &extras.stamps);
+        let read = extras
+            .into_iter()
+            .flat_map(|extras| &extras.stamps)
+            .chain(&ran.pending.kept_program_observed);
         let row = row.rests_on(root, read, &ran.pending.observed);
         let row = match proved.and_then(|proved| proved.report.as_ref()) {
             Some(report) => row.with_report(report),

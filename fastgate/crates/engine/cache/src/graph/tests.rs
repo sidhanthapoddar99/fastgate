@@ -17,6 +17,7 @@ mod holds;
 mod lives;
 mod lost;
 mod masked;
+mod programs;
 mod trouble;
 
 struct Case {

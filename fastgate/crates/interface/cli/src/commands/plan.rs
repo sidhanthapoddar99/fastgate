@@ -376,9 +376,14 @@ pub(super) fn changed_from(
         && changed.skipped_untracked == 0
         && fastgate_lang_go::changes_are_only_source(&changes);
     let (plan, mut rust_scopes) = match unverified {
-        Some(unverified) => {
-            fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, &unverified, plan)
-        }
+        Some(unverified) => fastgate_lang_rust::cargo::scope_changed(
+            loaded,
+            &changes,
+            &repo.top,
+            &unverified,
+            tracked,
+            plan,
+        )?,
         None => (plan, Default::default()),
     };
     let (plan, seen, none) = with_unseen(

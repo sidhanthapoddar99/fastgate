@@ -7,6 +7,7 @@ mod graph;
 pub mod hints;
 pub(crate) mod known;
 mod not_green;
+pub mod readers;
 mod scope;
 
 pub use known::{answers, keep_on_disk, receive};

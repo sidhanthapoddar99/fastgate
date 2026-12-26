@@ -14,7 +14,7 @@ const RUST: &[Language] = &[Language::Rust];
 pub(crate) fn check(model: &mut Model<'_>, group: &Sourced<Group>, language: Language) {
     let own = &group.value;
     let list = |items: &[Text]| items.first().map(place);
-    let rows: [(&str, Option<Place>, &[Language], &str); 12] = [
+    let rows: [(&str, Option<Place>, &[Language], &str); 13] = [
         (
             "packages",
             list(&own.packages),
@@ -26,6 +26,12 @@ pub(crate) fn check(model: &mut Model<'_>, group: &Sourced<Group>, language: Lan
         ("programs", list(&own.programs), RUST, ""),
         ("ignored", own.ignored.as_ref().map(place), RUST, ""),
         ("target-dir", own.target_dir.as_ref().map(place), RUST, ""),
+        (
+            "data-readers",
+            own.data_readers.as_ref().map(place),
+            &[Language::Rust, Language::C],
+            "",
+        ),
         ("tool", own.tool.as_ref().map(place), SCRIPTS, ""),
         ("runtime", own.runtime.as_ref().map(place), WEB, ""),
         ("bunfig", own.bunfig.as_ref().map(place), WEB, ""),

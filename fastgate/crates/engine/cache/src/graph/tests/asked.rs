@@ -326,6 +326,9 @@ fn what_the_passes_saw_of_a_file_counts_and_not_what_it_is_later() {
 }
 
 /// What a process of the run may have written says nothing of the files that the passes looked at.
+/// Windows does not say when a file changed, so there the question stays open for each file that no
+/// look had read.
+#[cfg(unix)]
 #[test]
 fn a_file_that_changed_after_the_question_leaves_it_open_once_the_run_has_started() {
     let case = Case::new();

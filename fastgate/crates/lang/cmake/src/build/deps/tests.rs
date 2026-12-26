@@ -19,11 +19,12 @@ fn only_files_outside_the_build_count_and_only_of_this_build() {
     put("notes.txt", "a.c.o: /p/no.c\n");
     let none = BTreeMap::new();
     let run: Run<'_> = &|_, _| unreachable!("Make has no list of its own");
-    let found = read(&none, dir.path(), None, run).expect("the files");
+    let (found, made) = read(&none, dir.path(), (0, 0), false, run).expect("the files");
     assert_eq!(found.into_iter().collect::<Vec<_>>(), ["/p/a.c"]);
-    let later = Some((crate::changes::now().0 + 60, 0));
-    let found = read(&none, dir.path(), later, run).expect("none");
-    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(made.into_iter().collect::<Vec<_>>(), ["gen/made.h"]);
+    let later = (crate::changes::now().0 + 60, 0);
+    let (found, made) = read(&none, dir.path(), later, true, run).expect("none");
+    assert!(found.is_empty() && made.is_empty(), "{found:?} {made:?}");
 }
 
 #[test]
@@ -62,8 +63,9 @@ fn ninja_is_asked_for_its_own_list() {
         said.lines().for_each(give);
         Ok(())
     };
-    let found = read(&entries, dir.path(), None, run).expect("the files");
+    let (found, made) = read(&entries, dir.path(), (0, 0), false, run).expect("the files");
     assert_eq!(found.into_iter().collect::<Vec<_>>(), ["/p/a.c"]);
+    assert_eq!(made.into_iter().collect::<Vec<_>>(), ["gen/made.h"]);
 }
 
 /// A Ninja folder with a log that names `a.o`, written now, and `b.o`, written an hour ago.
@@ -100,7 +102,7 @@ fn after_a_whole_build_ninja_is_asked_only_of_the_outputs_it_made() {
         give("    /p/a.h");
         Ok(())
     };
-    let found = read(&entries, dir.path(), Some(a_minute_ago()), run).expect("the files");
+    let (found, _) = read(&entries, dir.path(), a_minute_ago(), true, run).expect("the files");
     assert_eq!(found.into_iter().collect::<Vec<_>>(), ["/p/a.h"]);
     assert_eq!(*asked.borrow(), [["a.o"]]);
 }
@@ -120,8 +122,7 @@ fn a_cut_off_build_a_failed_question_or_an_unread_log_asks_for_every_output() {
                 false => Ok(()),
             }
         };
-        let started = whole.then(a_minute_ago);
-        read(&entries, dir.path(), started, run).expect("the files");
+        read(&entries, dir.path(), a_minute_ago(), whole, run).expect("the files");
         asked.into_inner()
     };
     let whole: Vec<Vec<String>> = vec![vec![]];
@@ -137,9 +138,9 @@ fn a_cut_off_build_a_failed_question_or_an_unread_log_asks_for_every_output() {
 fn a_build_that_made_nothing_asks_ninja_nothing() {
     let (dir, entries) = ninja_folder();
     let run: Run<'_> = &|_, _| unreachable!("nothing was made");
-    let later = Some((crate::changes::now().0 + 60, 0));
-    let found = read(&entries, dir.path(), later, run).expect("none");
-    assert!(found.is_empty(), "{found:?}");
+    let later = (crate::changes::now().0 + 60, 0);
+    let (found, made) = read(&entries, dir.path(), later, true, run).expect("none");
+    assert!(found.is_empty() && made.is_empty(), "{found:?} {made:?}");
 }
 
 #[test]
@@ -165,4 +166,69 @@ fn a_path_that_leaves_the_checkout_through_the_link_is_named() {
     assert_eq!(escaped(through), Some("beside".to_owned()));
     assert_eq!(escaped("/h/one/build/../../up"), Some("../up".to_owned()));
     assert_eq!(escaped("\"/h/one/beside\""), Some("beside".to_owned()));
+}
+
+#[test]
+fn ninja_custom_commands_collect_compiled_inputs_and_other_existing_outputs() {
+    let dir = tempfile::tempdir().expect("build folder");
+    let root = Path::new("/src/proj");
+    fs::create_dir_all(dir.path().join("gen")).expect("gen dir");
+    fs::write(dir.path().join("gen/a.c"), "int a;\n").expect("a.c");
+    fs::write(dir.path().join("gen/a.datax"), "1\n").expect("a.datax");
+    // `gen/missing.datax` is listed as an output but does not exist on disk.
+    fs::write(dir.path().join("stamp.ok"), "").expect("stamp");
+    let ninja = format!(
+        "cmake_ninja_workdir = {}/\n\
+         build gen/a.c gen/a.datax gen/missing.datax | ${{cmake_ninja_workdir}}gen/a.c: $\n\
+           CUSTOM_COMMAND /src/proj/a.function /src/proj/with$ space.data | /src/proj/gen.py || /src/proj/order_only.txt\n\
+         build stamp.ok | ${{cmake_ninja_workdir}}stamp.ok: CUSTOM_COMMAND /src/proj/data/x.txt\n",
+        dir.path().display()
+    );
+    fs::write(dir.path().join("build.ninja"), ninja).expect("build.ninja");
+    let made = BTreeSet::from(["gen/a.c".to_owned()]);
+    let found = commands::generated(dir.path(), &made, &[root]);
+    assert_eq!(
+        found.built.into_iter().collect::<Vec<_>>(),
+        ["a.function", "gen.py", "with space.data"]
+    );
+    assert_eq!(found.outputs, ["gen/a.datax"]);
+}
+
+#[test]
+fn make_custom_commands_merge_touch_nocreate_in_either_output_order() {
+    let dir = tempfile::tempdir().expect("build folder");
+    let root = Path::new("/src/proj");
+    fs::create_dir_all(dir.path().join("CMakeFiles/t.dir")).expect("cmake dir");
+    fs::create_dir_all(dir.path().join("gen")).expect("gen dir");
+    fs::write(dir.path().join("gen/a.c"), "int a;\n").expect("a.c");
+    fs::write(dir.path().join("gen/a.datax"), "1\n").expect("a.datax");
+    fs::write(dir.path().join("gen/b.c"), "int b;\n").expect("b.c");
+    fs::write(dir.path().join("gen/b.datax"), "1\n").expect("b.datax");
+    fs::write(dir.path().join("stamp.ok"), "").expect("stamp");
+    let make = "\
+gen/a.c: /src/proj/a.function
+gen/a.c: /src/proj/with\\ space.data | /src/proj/order_only.txt
+\t/usr/bin/cmake -E copy /src/proj/a.function gen/a.c
+
+gen/a.datax: gen/a.c
+\t@$(CMAKE_COMMAND) -E touch_nocreate gen/a.datax
+
+gen/b.datax: /src/proj/b.function
+gen/b.datax: /src/proj/gen.py
+\t/usr/bin/cmake -E copy /src/proj/b.function gen/b.c
+
+gen/b.c: gen/b.datax
+\t@$(CMAKE_COMMAND) -E touch_nocreate gen/b.c
+
+stamp.ok: /src/proj/data/x.txt
+\t/usr/bin/cmake -E touch stamp.ok
+";
+    fs::write(dir.path().join("CMakeFiles/t.dir/build.make"), make).expect("build.make");
+    let made = BTreeSet::from(["gen/a.c".to_owned(), "gen/b.c".to_owned()]);
+    let found = commands::generated(dir.path(), &made, &[root]);
+    assert_eq!(
+        found.built.into_iter().collect::<Vec<_>>(),
+        ["a.function", "b.function", "gen.py", "with space.data"]
+    );
+    assert_eq!(found.outputs, ["gen/a.datax", "gen/b.datax"]);
 }

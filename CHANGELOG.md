@@ -6,6 +6,8 @@ Added
 
 - **fastgate names the recipe that made checks run again, and the line that stops it.** `why`, the reports, `analyze reuse` and `improve` say `recipe <name>` instead of `toolchain`. On Linux they also say when no check opened any of the files that changed, how much time that cost, and which `reads:` line to try for each group. A run that lost more than 10 s this way says so at its end.
 - `alone: true` on `lint`, `format`, `typecheck` and `also` entries runs that check in a tool call of its own instead of sharing one with other boundaries (for example when another crate in the same call would switch on features this crate must not see). Normal value: `false`.
+- **A Rust or C test group can say which tests read a data file: `data-readers`.** An edit of such a file then runs only these tests, not the whole group. It was in 0.8.1 for Rust and was missing in 0.9.0 and 0.9.1. Each line is a glob and its readers: in Rust `<package>` or `<package> --test <name>`, in C the name of a CTest test. `[]` means only the package that holds the file, and in C no test. A file that no line names counts for all tests. A glob without a file, or a reader that is not there, stops the run (`FG4015`).
+- **On Linux each C or C++ test program keeps its own pass again,** as in 0.8.1. An edit runs only the programs that come out of the build differently, or that read a changed file; inputs of build commands that generate compiled sources count through what those commands make. Tests that depend on each other, or that change their environment, still run together with their group.
 
 Changed
 

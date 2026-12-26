@@ -1,3 +1,10 @@
 paths: ["**"]
 language: rust
 root: .
+
+test:
+  unit:
+    data-readers:
+      "crates/**": []
+      "crates/ruff_linter/resources/mdtest/**": ["ty_python_semantic --test mdtest"]
+      "crates/ruff_linter/resources/test/fixtures/**": ["ty_python_semantic --test corpus"]

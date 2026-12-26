@@ -298,6 +298,7 @@ mod tests {
                 flags: Vec::new(),
                 run_ignored: Default::default(),
                 parallel: true,
+                data_readers: None,
             }),
             cwd: None,
             wrap: Vec::new(),

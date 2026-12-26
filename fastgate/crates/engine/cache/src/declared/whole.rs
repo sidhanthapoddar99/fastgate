@@ -223,6 +223,19 @@ impl Whole {
         &self.ignored
     }
 
+    /// Every file this group counts (listed and counted ignored), keyed by project-relative slash
+    /// path with its sealed digest. Returns `None` if any counted listed file lacks a digest.
+    pub(super) fn counted_files(&self) -> Option<std::collections::BTreeMap<String, [u8; 32]>> {
+        let mut out = self.kept.files.counted_rows(|path| self.opens(path))?;
+        let prefix = self.kept.files.prefix();
+        for (path, digest) in self.ignored.counted_files() {
+            let rel = crate::declared::from_project(Path::new(path), prefix);
+            let name = fastgate_base::path::slashes(&rel)?;
+            out.insert(name, *digest);
+        }
+        Some(out)
+    }
+
     /// The ignored folders that nobody watches for this target.
     pub fn unwatched(&self) -> &[PathBuf] {
         &self.ignored.unwatched

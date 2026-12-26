@@ -111,7 +111,8 @@ impl Run<'_> {
         if !self.always_runs(target) {
             return self.fail(target, &failed, block);
         }
-        // The key of one that always runs names no file, so nothing of it stays in the graph.
+        // An always-run target keeps its last green in the graph for a whole gate's 24-hour reuse,
+        // so withdraw it here instead of writing a file-keyed red mark.
         let marked = self.passes().fail(&failed, block);
         self.graph_withdraw(target);
         self.tell_end(target, marked)

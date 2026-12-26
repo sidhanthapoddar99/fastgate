@@ -11,7 +11,7 @@ use super::work::Work;
 use crate::ordinary::may_answer;
 use fastgate_base::secret::MASK;
 use fastgate_graph::{
-    Answer, Attempt, Chosen, End, How, Open, Outcome, Piece, Print, Proof, RunGraph, Seq, State,
+    Answer, Attempt, Chosen, End, How, Outcome, Piece, Print, Proof, RunGraph, Seq, State,
     Work as Known,
 };
 use serde::de::DeserializeOwned;
@@ -49,40 +49,54 @@ pub(super) enum Before {
 
 impl Keeper {
     pub(super) fn before(&mut self, work: &Work) -> Answer<Before> {
-        let mut known = self.graph.find(&[work.print()])?.pop().flatten();
-        if known.as_ref().is_some_and(|known| !known.open.is_empty()) {
-            self.end_lost()?;
-            known = self.graph.find(&[work.print()])?.pop().flatten();
-        }
-        if let Some(open) = known.as_ref().map(|known| &known.open)
-            && self.end_unsigned(work.scope.print, open)?
-        {
-            known = self.graph.find(&[work.print()])?.pop().flatten();
-        }
-        Ok(Before::Known(known.map(Box::new), self.life))
+        let mut found = self.before_many(std::slice::from_ref(work))?;
+        Ok(Before::Known(
+            found.pop().flatten().map(Box::new),
+            self.life,
+        ))
     }
 
-    /// Ends those of the attempts `open` in `scope` whose run has no sign, and says whether there are
-    /// any. A run has one from before its first attempt until all have ended, so a power cut took it,
-    /// and with it the run.
-    fn end_unsigned(&mut self, scope: Print, open: &[Open]) -> Answer<bool> {
-        if open.is_empty() {
+    /// Looks up all `works` in one batch, ending lost or unsigned open attempts once if any exist.
+    pub(super) fn before_many(&mut self, works: &[Work]) -> Answer<Vec<Option<Known>>> {
+        if works.is_empty() {
+            return Ok(Vec::new());
+        }
+        let prints: Vec<_> = works.iter().map(Work::print).collect();
+        let mut known = self.graph.find(&prints)?;
+        if known.iter().flatten().any(|k| !k.open.is_empty()) {
+            self.end_lost()?;
+            known = self.graph.find(&prints)?;
+        }
+        if self.end_unsigned_many(works, &known)? {
+            known = self.graph.find(&prints)?;
+        }
+        Ok(known)
+    }
+
+    /// Ends unsigned open attempts across all `works` in one write, returning whether any ended.
+    fn end_unsigned_many(&mut self, works: &[Work], known: &[Option<Known>]) -> Answer<bool> {
+        if !known.iter().flatten().any(|k| !k.open.is_empty()) {
             return Ok(false);
         }
-        // They were open before the signs are read. One that ends meanwhile is not ended again.
         let Some(signed) = self.signs.runs() else {
             return Ok(false);
         };
-        let gone = |open: &&Open| open.run != self.holder && !signed.contains(&open.run);
-        let ends = open.iter().filter(gone).map(|open| End {
-            attempt: Attempt {
-                work: open.work,
-                scope,
-                started: open.started,
-            },
-            how: How::Lost,
-        });
-        let ends: Vec<End> = ends.collect();
+        let mut ends = Vec::new();
+        for (work, entry) in works.iter().zip(known) {
+            let Some(entry) = entry else { continue };
+            for open in &entry.open {
+                if open.run != self.holder && !signed.contains(&open.run) {
+                    ends.push(End {
+                        attempt: Attempt {
+                            work: open.work,
+                            scope: work.scope.print,
+                            started: open.started,
+                        },
+                        how: How::Lost,
+                    });
+                }
+            }
+        }
         if ends.is_empty() {
             return Ok(false);
         }
@@ -91,7 +105,6 @@ impl Keeper {
             ..Piece::default()
         };
         match self.graph.add(&piece) {
-            // They stay open, and the next run tries again.
             Err(trouble) if trouble.is_full() => Ok(false),
             added => added.map(|_| true),
         }

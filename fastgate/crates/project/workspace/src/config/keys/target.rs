@@ -270,6 +270,10 @@ definitions! {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub looks: Vec<Sourced<String>>,
+    /// For Rust and C: project-relative globs mapped to the packages or tests that read them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub data_readers: BTreeMap<String, Sourced<Vec<Sourced<String>>>>,
     /// For CMake: share compiled C and C++ files between the project's worktrees through
     /// fastgate's own store. Defaults to true. A compiler launcher of the project's own always
     /// wins.

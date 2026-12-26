@@ -1,6 +1,6 @@
 //! CMake's own keys. `args` are CTest's words, for its listing and its run alike.
 
-use super::{Owned, Rules, SuiteTool, resolved, strings, word};
+use super::{CDataReaders, Owned, Rules, SuiteTool, resolved, strings, word};
 use crate::config::build::paths::Paths;
 use crate::config::keys::target::TargetDef;
 use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
@@ -16,6 +16,7 @@ pub(super) const RULES: Rules = Rules {
         "profile",
         "configure",
         "share-compiles",
+        "data-readers",
     ],
     owned: &[
         Owned {
@@ -42,6 +43,7 @@ const FOLDERS: [&str; 2] = ["-B", "-S"];
 
 pub(super) fn tool(
     def: &TargetDef,
+    target_key: &str,
     paths: &Paths<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<SuiteTool> {
@@ -72,6 +74,7 @@ pub(super) fn tool(
         configure_reads: strings(&def.configure_reads),
         configure_looks: strings(&def.configure_looks),
         share_compiles: def.share_compiles.as_ref().is_none_or(|share| share.value),
+        data_readers: CDataReaders::c(&def.data_readers, target_key, faults),
     })
 }
 

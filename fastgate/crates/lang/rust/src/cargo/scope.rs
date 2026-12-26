@@ -1,9 +1,11 @@
 //! The packages of a Rust target that a change reaches, for a run that builds only those.
 
 use super::catalog::Catalog;
-use super::graph::Selects;
+use super::graph::{Graph, Scoped, Selects};
+use super::readers;
 use super::{ChangedPath, all_paths, cargo_input};
-use fastgate_workspace::config::{Loaded, Run, RunKind, RustBuild, RustScope};
+use fastgate_diag::Diagnostic;
+use fastgate_workspace::config::{DataReaders, Loaded, Run, RunKind, RustBuild, RustScope};
 use fastgate_workspace::select::{
     Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why,
 };
@@ -14,15 +16,16 @@ pub type Scopes = BTreeMap<String, RustScope>;
 
 /// `plan` with the targets the changes reach through Cargo, and the scope of each Rust target that
 /// runs only some of its packages. A target runs whole when a changed file that Cargo knows nothing
-/// of counts for it, because nobody knows which package reads that file, and when an `unverified`
+/// of counts for it and no `data-readers` glob promises who reads it, or when an `unverified`
 /// input may change it.
 pub fn scope_changed(
     loaded: &Loaded,
     changes: &Changes,
     outside: &Path,
     unverified: &[UnverifiedInput],
+    tracked: Option<&[String]>,
     mut plan: Plan,
-) -> (Plan, Scopes) {
+) -> Result<(Plan, Scopes), Vec<Diagnostic>> {
     let selected: BTreeSet<_> = plan
         .run
         .iter()
@@ -50,20 +53,29 @@ pub fn scope_changed(
     // Any other input of Cargo can change the recipe or reach an unmodeled dependency.
     let narrow = placed && !candidates.is_empty() && paths.iter().all(is_rust);
     let mut scopes = Scopes::new();
-    if !narrow || paths.is_empty() {
-        return (plan, scopes);
+    if !narrow || (paths.is_empty() && data.is_empty()) {
+        return Ok((plan, scopes));
     }
     let mut catalog = Catalog::new(&loaded.root, paths, narrow);
     for candidate in candidates {
         let name = candidate.name;
         if let Some(path) = service_path(loaded, &plan, name) {
-            explain(loaded, &mut plan, name, &every(&path, SERVICE));
+            explain(loaded, &mut plan, name, &[every(&path, SERVICE)]);
             continue;
         }
-        let scope = candidate.scope(&mut catalog, &plan);
-        scopes.extend(scope.map(|scope| (name.clone(), scope)));
+        let own_data: Vec<_> = data
+            .iter()
+            .filter(|file| counts(&plan, name, file.name))
+            .map(|file| ChangedPath {
+                name: file.name,
+                absolute: file.absolute.clone(),
+            })
+            .collect();
+        let scoped = candidate.scope(&mut catalog, &plan, changes, &own_data, tracked)?;
+        explain(loaded, &mut plan, name, &scoped.reasons);
+        scopes.extend(scoped.scope.map(|scope| (name.clone(), scope)));
     }
-    (plan, scopes)
+    Ok((plan, scopes))
 }
 
 /// A target that a change may narrow.
@@ -72,31 +84,91 @@ struct Candidate<'c> {
     build: &'c RustBuild,
     /// The folder where Cargo starts, when it is not the project's.
     from: Option<&'c Path>,
+    readers: Option<&'c DataReaders>,
 }
 
 /// Each Rust target that can say which of its packages the change reaches. A file of `data`, which
-/// Cargo knows nothing of, keeps only the targets whole that it counts for.
+/// Cargo knows nothing of, keeps a target whole unless `data-readers` is set on it.
 fn candidates<'c>(loaded: &'c Loaded, plan: &Plan, data: &[ChangedPath<'_>]) -> Vec<Candidate<'c>> {
     let candidate = |(name, run): (&'c String, &'c Run)| {
         let (build, from) = automatic_scope(&loaded.config, name, run)?;
-        let whole = data.iter().any(|file| counts(plan, name, file.name));
-        (!whole).then_some(Candidate { name, build, from })
+        let readers = data_readers(run);
+        let has_data = data.iter().any(|file| counts(plan, name, file.name));
+        (!has_data || readers.is_some()).then_some(Candidate {
+            name,
+            build,
+            from,
+            readers,
+        })
     };
     loaded.config.runs.iter().filter_map(candidate).collect()
 }
 
 impl Candidate<'_> {
     /// What the target runs. `None` for all of it, as where Cargo gives no graph.
-    fn scope(&self, catalog: &mut Catalog<'_>, plan: &Plan) -> Option<RustScope> {
+    fn scope(
+        &self,
+        catalog: &mut Catalog<'_>,
+        plan: &Plan,
+        changes: &Changes,
+        data: &[ChangedPath<'_>],
+        tracked: Option<&[String]>,
+    ) -> Result<Scoped, Vec<Diagnostic>> {
         let build = self.build;
         let defaults = build.packages.is_empty();
         let (graph, manifest) = catalog.for_manifest(&build.manifest_declared, self.from, defaults);
-        graph?.scope(Selects {
+        let Some(graph) = graph else {
+            return Ok(Scoped::default());
+        };
+        let selects = Selects {
             manifest: &manifest,
             packages: &build.packages,
             counts: &|path| counts(plan, self.name, path),
-        })
+        };
+        match self.readers.filter(|_| !data.is_empty()) {
+            None => Ok(Scoped::from(graph.scope(selects))),
+            Some(readers) => said(graph, selects, changes, data, readers, tracked),
+        }
     }
+}
+
+/// What a target runs when `readers` promises who reads matching `data` files.
+fn said(
+    graph: &Graph,
+    selects: Selects<'_>,
+    changes: &Changes,
+    data: &[ChangedPath<'_>],
+    readers: &DataReaders,
+    tracked: Option<&[String]>,
+) -> Result<Scoped, Vec<Diagnostic>> {
+    let mut faults = graph.missing(readers);
+    let Some(tracked) = tracked else {
+        return if faults.is_empty() {
+            Ok(Scoped::default())
+        } else {
+            Err(faults)
+        };
+    };
+    faults.extend(readers::unmatched(readers, tracked, &changes.paths));
+    if !faults.is_empty() {
+        return Err(faults);
+    }
+    // The globs are relative to the project's folder, so they cannot name a file beyond it.
+    let beyond = |file: &&ChangedPath<'_>| changes.paths.iter().all(|path| path != file.name);
+    if let Some(file) = data.iter().find(beyond) {
+        return Ok(Scoped::every(
+            file.name,
+            "it is outside the project's folder",
+        ));
+    }
+    let scoped = graph.scope_with_data(selects, data, readers);
+    // Only draw the 1-in-100 audit when `data-readers` actually narrowed the run.
+    if scoped.scope.is_some()
+        && let Some(path) = readers::drawn(data)
+    {
+        return Ok(Scoped::every(path, readers::DRAWN));
+    }
+    Ok(scoped)
 }
 
 /// The targets that one of `inputs` may change, which no list of packages can say. An input does not
@@ -149,8 +221,8 @@ fn is_rust(change: &ChangedPath<'_>) -> bool {
     extension.is_some_and(|extension| extension == "rs")
 }
 
-/// Puts `reason` first in the targets that run the Rust target `leaf`.
-fn explain(loaded: &Loaded, plan: &mut Plan, leaf: &str, reason: &Reason) {
+/// Adds `reasons` to the targets that run the Rust target `leaf`, what takes every package first.
+fn explain(loaded: &Loaded, plan: &mut Plan, leaf: &str, reasons: &[Reason]) {
     let runs_it = |target: &Planned| match loaded.config.runs.get(&target.name) {
         Some(run) => match &run.kind {
             RunKind::Parts(parts) => parts.iter().any(|part| part == leaf),
@@ -159,9 +231,18 @@ fn explain(loaded: &Loaded, plan: &mut Plan, leaf: &str, reason: &Reason) {
         None => false,
     };
     for target in plan.run.iter_mut().filter(|it| runs_it(it)) {
-        if !target.reasons.contains(reason) {
-            target.reasons.insert(0, reason.clone());
+        for reason in reasons.iter().rev() {
+            if !target.reasons.contains(reason) {
+                target.reasons.insert(0, reason.clone());
+            }
         }
+    }
+}
+
+pub(super) fn data_readers(run: &Run) -> Option<&DataReaders> {
+    match &run.kind {
+        RunKind::Rust(rust) => rust.data_readers.as_ref(),
+        _ => None,
     }
 }
 
@@ -210,38 +291,3 @@ pub fn scoped_runs(runs: &BTreeMap<String, Run>, scopes: &Scopes) -> BTreeMap<St
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod recipe_tests {
-    use super::automatic_scope;
-    use fastgate_workspace::config::{Find, LoadOptions, load};
-    use std::fs;
-
-    #[test]
-    fn a_rust_target_with_a_recipe_has_no_automatic_scope() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let write = |rel: &str, text: &str| {
-            let path = dir.path().join(rel);
-            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-            fs::write(path, text).expect("write");
-        };
-        write(
-            "Cargo.toml",
-            "[package]\nname = 'demo'\nversion = '0.1.0'\nedition = '2024'\n",
-        );
-        write("src/lib.rs", "");
-        write(".fastgate/fastgate.yaml", "");
-        write(".fastgate/recipes/gen.yaml", "run: ['true']\nreads: []\n");
-        write(
-            ".fastgate/boundaries/rust.yaml",
-            "paths: ['**']\nlanguage: rust\nlint: false\nformat: false\ntypecheck: false\n\
-             test:\n  stepped: { recipes: [gen] }\n  plain: {}\n",
-        );
-        let loaded =
-            load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).expect("config loads");
-        let stepped = &loaded.config.runs["rust.stepped"];
-        let plain = &loaded.config.runs["rust.plain"];
-        assert!(automatic_scope(&loaded.config, "rust.stepped", stepped).is_none());
-        assert!(automatic_scope(&loaded.config, "rust.plain", plain).is_some());
-    }
-}

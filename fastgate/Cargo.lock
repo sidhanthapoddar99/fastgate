@@ -977,6 +977,7 @@ dependencies = [
 name = "fastgate-lang-cmake"
 version = "0.0.0"
 dependencies = [
+ "aho-corasick",
  "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",

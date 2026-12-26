@@ -35,6 +35,7 @@ fn rust(parallel: bool) -> RunKind {
         flags: Vec::new(),
         run_ignored: RunIgnored::Default,
         parallel,
+        data_readers: None,
     })
 }
 

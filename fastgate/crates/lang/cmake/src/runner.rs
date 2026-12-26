@@ -26,6 +26,10 @@ mod apart;
 mod call;
 pub(crate) mod lanes;
 mod leftovers;
+#[cfg(target_os = "linux")]
+mod programs;
+mod readers;
+mod reds;
 
 pub(crate) struct CmakeRunner<'a> {
     pub suite: &'a Suite,
@@ -199,6 +203,13 @@ impl CmakeRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<Executed> {
         let tests = self.list(ctx, built)?;
+        if let Some(readers) = self.project.data_readers {
+            let mut faults = readers::check(ctx, &tests, readers);
+            if !faults.is_empty() {
+                let first = faults.remove(0);
+                return Ok(Executed::new(Listing::Unknown(first), None, faults));
+            }
+        }
         let ids = tests.ids();
         let mut chosen = tests.chosen(filter);
         if filter.is_some() && chosen.is_empty() {
@@ -215,17 +226,41 @@ impl CmakeRunner<'_> {
         let left_out = left_out(ctx, &tests, &mut chosen)?;
         let place = Place {
             ctx,
+            project: &self.project,
             built,
             tests: &tests,
+            reds: reds::Reds::new(ctx.programs),
             width,
         };
-        // CTest reads a choice of no test as a choice of every test.
-        let (mut end, warnings) = match chosen.is_empty() {
-            true => (Ended::of_nothing().end, Vec::new()),
-            false => self.run(&place, &chosen, sink)?,
+        let folders = chosen.iter().filter_map(|id| tests.folder(id));
+        let look = fastgate_base::trace::target_span("cmake_folders_look", ctx.target);
+        let before = leftovers::Before::look(&place.built.dir, folders);
+        drop(look);
+        #[cfg(target_os = "linux")]
+        let (decided, kept) = {
+            let _decide = fastgate_base::trace::target_span("cmake_programs_decide", ctx.target);
+            programs::decide(&place, &mut chosen)
         };
+        #[cfg(not(target_os = "linux"))]
+        let kept: Vec<CaseResult> = Vec::new();
+        // CTest reads a choice of no test as a choice of every test.
+        let ran = match chosen.is_empty() {
+            true => Ok((Ended::of_nothing().end, Vec::new())),
+            false => self.run(&place, &chosen, &before, sink),
+        };
+        place.reds.all_ended();
+        let (mut end, warnings) = ran?;
+        let rows = end.report.rows().unwrap_or_default();
+        place.reds.hear_last(rows, ctx.run.budget);
+        #[cfg(target_os = "linux")]
+        if let (Some(decided), Some(rows)) = (decided, end.report.rows()) {
+            let _settle = fastgate_base::trace::target_span("cmake_programs_settle", ctx.target);
+            programs::settle(&place, decided, rows, &before);
+        }
+        end.no_cases &= kept.is_empty();
         if let Report::Read(rows) = &mut end.report {
             rows.extend(left_out);
+            rows.extend(kept);
         }
         let rows = end.report.rows().unwrap_or_default();
         // A disabled test, or one that asked to be skipped, is no failure to CTest.

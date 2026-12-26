@@ -180,6 +180,7 @@ Every error code, its exit code and its title:
   FG4001  2  a glob is not valid
   FG4010  2  a rule matches no tracked file
   FG4014  2  a `reads` glob matches no tracked file
+  FG4015  2  a `data-readers` entry names a file, a package or a test that is not there
   FG4020  3  the plan must run every default target, and there is none
   FG4022  3  some test inputs could not be determined
   FG4023  2  two test targets run the same tests

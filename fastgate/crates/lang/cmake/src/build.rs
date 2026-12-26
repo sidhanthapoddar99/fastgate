@@ -12,6 +12,8 @@ use crate::sharing::{
     self, Sharing,
     paths::{LINK, Place},
 };
+#[cfg(target_os = "linux")]
+pub(crate) use deps::commands::{Generated, generated};
 #[cfg(unix)]
 pub(crate) use deps::paths;
 use errors::Printed;
@@ -39,8 +41,14 @@ pub(crate) struct Built {
     pub ctest: String,
     /// CMake's version.
     pub version: String,
-    /// Every file the compilers read for this build.
+    /// Every file the compilers and configure step read for this build.
     pub compiled: CompiledInputs,
+    /// Only the files that compilers actually read (excluding configure-only files).
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    pub compiler_read: BTreeSet<PathBuf>,
+    /// The files among them that the build itself made, by their paths from `dir`.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    pub made: BTreeSet<String>,
     /// Where the build takes the checkout from, when it shares its compiles.
     pub place: Option<Place>,
     _folder: Folder,
@@ -126,6 +134,8 @@ impl Builder<'_> {
             ctest: self.program(&entries, "CMAKE_CTEST_COMMAND", "ctest"),
             version: record.cmake.1,
             compiled,
+            compiler_read: record.files.compiler_read(),
+            made: record.made.unwrap_or_default(),
             place: self.place(&folder),
             _folder: folder,
         })
@@ -341,10 +351,12 @@ impl Builder<'_> {
             return Err(Stop::Fault(why));
         }
         let _deps = self.span("cmake_deps_read");
-        let read = deps::read(entries, &dir, whole.then_some(started), &|argv, line| {
+        let since = record.made.as_ref().map_or((0, 0), |_| started);
+        let read = deps::read(entries, &dir, since, whole, &|argv, line| {
             self.lines(argv, line).map_err(|why| why.cause)
         });
-        let read = read.map_err(|why| self.fault(why))?;
+        let (read, made) = read.map_err(|why| self.fault(why))?;
+        record.made.get_or_insert_default().extend(made);
         let configured = self.configured(folder, record, entries);
         record.files.read(&configured, started, false);
         record.files.read(&read, started, true);

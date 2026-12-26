@@ -9,6 +9,7 @@ use std::path::Path;
 const CASE_KEY_FILE: &str = "case-key";
 const KEY_LEN: usize = 32;
 
+#[derive(Clone, Copy)]
 pub struct CaseKeys([u8; KEY_LEN]);
 
 impl Home {

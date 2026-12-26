@@ -8,6 +8,8 @@ fn project(words: &[String]) -> Project<'_> {
         build_type: None,
         words,
         promise: None,
+        configure_reads: &[],
+        data_readers: None,
     }
 }
 
