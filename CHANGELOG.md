@@ -2,13 +2,14 @@
 
 ## 0.9.4
 
+Added
+
+- **FG2069 names Rust packages that no test group selects.** A package included by another boundary or a group that runs by name counts as covered.
+- **Tests that fake every container command can reuse a pass.** Write `container-images: []` on the group or custom check. fastgate redirects the check's container connections to a missing socket. Local commands such as `docker compose config` still work, and a client update ends the pass. Leave the key out to keep running checks that name an engine, or list the images for real containers.
+
 Changed
 
 - **Checks can reuse a pass before you commit the shared config.** A change to the settings a check uses counts at once. Uncommitted `.fastignore` rules and private boundary overrides still hold back reuse.
-
-Added
-
-- **Tests that fake every container command can reuse a pass.** Write `container-images: []` on the group or custom check. fastgate redirects the check's container connections to a missing socket. Local commands such as `docker compose config` still work, and a client update ends the pass. Leave the key out to keep running checks that name an engine, or list the images for real containers.
 
 Fixed
 

@@ -4,11 +4,14 @@
 use super::made::Made;
 use super::usual::{TOOLS, TargetCheck, target_checks};
 use crate::config::form::keys::boundary::{Kind, Switch};
+use crate::config::form::keys::words::Language;
 use crate::config::form::lower::Model;
 use crate::config::form::lower::lane::Lane;
 use crate::config::keys::target::Runner;
-use crate::init::tree::within;
+use crate::config::tree::{Node, Value};
+use crate::init::tree::{join, within};
 use fastgate_diag::{Diagnostic, codes::config::UNRUN_TESTS};
+use std::collections::BTreeSet;
 
 /// As many names as a person reads at once.
 const NAMED: usize = 3;
@@ -17,26 +20,52 @@ const NAMED: usize = 3;
 /// another boundary may run it.
 pub(crate) fn tell(model: &mut Model<'_>, lanes: &[Lane<'_>]) {
     let checks = target_checks(model);
+    let rust = std::cell::OnceCell::new();
     let told: Vec<Diagnostic> = lanes
         .iter()
-        .filter_map(|lane| told(model, lanes, lane, &checks))
+        .filter_map(|lane| told(model, lanes, lane, &checks, &rust))
         .collect();
     model.warnings.extend(told);
 }
 
-fn told(
-    model: &Model<'_>,
+fn told<'a>(
+    model: &'a Model<'_>,
     lanes: &[Lane<'_>],
     lane: &Lane<'_>,
     checks: &[TargetCheck<'_>],
+    rust: &std::cell::OnceCell<Packages<'a>>,
 ) -> Option<Diagnostic> {
     let test = lane.boundary().test.as_ref()?;
     let groups = lane.boundary().groups().next().is_some();
     if !groups || by_command(lane) || runs_a_copy(model, lane) {
         return None;
     }
-    let mut left = left(model, lane, checks);
-    left.retain(|path| !lanes.iter().any(|other| answers(other, lane, path)));
+    let is_rust = lane
+        .language
+        .is_some_and(|lang| lang.value == Language::Rust);
+    let left = if is_rust {
+        let restricted = lane
+            .boundary()
+            .groups()
+            .all(|(_, at)| !at.value.packages.is_empty() || at.value.root.is_some());
+        if !restricted {
+            return None;
+        }
+        missing(model, lanes, lane, rust.get_or_init(|| packages(model)))
+    } else {
+        let mut files = left(model, lane, checks);
+        files.retain(|path| !lanes.iter().any(|other| answers(other, lane, path)));
+        files
+    };
+    let why = message(lane.name, &left, is_rust)?;
+    let warning = Diagnostic::warning(&UNRUN_TESTS, why);
+    Some(test.source.place(warning, &test.key))
+}
+
+fn message(boundary: &str, left: &[String], rust: bool) -> Option<String> {
+    if left.is_empty() {
+        return None;
+    }
     let names: Vec<_> = left
         .iter()
         .take(NAMED)
@@ -46,14 +75,67 @@ fn told(
         0 => String::new(),
         more => format!(" and {more} more"),
     };
-    let why = format!(
-        "no group of `{}` runs {}{more}. Add the folder to `files` of a group. A group with \
-         `when: asked` runs only by its name",
-        lane.name,
-        names.join(", ")
-    );
-    let warning = Diagnostic::warning(&UNRUN_TESTS, why);
-    (!left.is_empty()).then(|| test.source.place(warning, &test.key))
+    let names = names.join(", ");
+    if rust {
+        let what = if left.len() == 1 {
+            "package"
+        } else {
+            "packages"
+        };
+        return Some(format!(
+            "no group of `{boundary}` selects Rust {what} {names}{more}. Add the missing names to `packages` of a group"
+        ));
+    }
+    Some(format!(
+        "no group of `{boundary}` runs {names}{more}. Add the folder to `files` of a group. A group with \
+         `when: asked` runs only by its name"
+    ))
+}
+
+/// The same package name can occur in two workspaces. Count the manifest with it.
+type Packages<'a> = BTreeSet<(&'a str, &'a str)>;
+
+fn packages<'a>(model: &'a Model<'_>) -> Packages<'a> {
+    let mut selected = BTreeSet::new();
+    let Some(table) = model.out.node.at(&["target"]).and_then(Node::table) else {
+        return selected;
+    };
+    for entry in table.entries.values() {
+        let target = &entry.node;
+        if super::usual::word(target, "runner") != Runner::Rust.name() {
+            continue;
+        }
+        let manifest = super::usual::word(target, "manifest");
+        if let Some(Value::Array(names)) = target.at(&["packages"]).map(|n| &n.value) {
+            for name in names {
+                if let Value::String(name) = &name.value {
+                    selected.insert((manifest, name.as_str()));
+                }
+            }
+        }
+    }
+    selected
+}
+
+fn missing(
+    model: &Model<'_>,
+    lanes: &[Lane<'_>],
+    lane: &Lane<'_>,
+    selected: &Packages<'_>,
+) -> Vec<String> {
+    let mut left = Vec::new();
+    for root in &lane.roots {
+        let manifest = join(&root.value, "Cargo.toml");
+        let members = model.facts.cargo_manifests(&root.value, &lane.globs);
+        for (name, file) in members {
+            if !selected.contains(&(manifest.as_str(), name.as_str()))
+                && !lanes.iter().any(|other| answers(other, lane, &file))
+            {
+                left.push(name);
+            }
+        }
+    }
+    left
 }
 
 /// Whether whoever wrote the boundary has a command for its tests, and so has said how they run.
