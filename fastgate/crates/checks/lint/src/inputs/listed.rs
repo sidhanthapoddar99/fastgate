@@ -39,10 +39,11 @@ fn filtered<'a>(
 ) -> Result<Vec<String>, String> {
     let mut files = BTreeSet::new();
     for line in records {
-        if let Some(file) = one(tool, line, place, &includes)?
-            && !files.insert(file)
-        {
-            return Err(format!("{} listed an input more than once", tool.name()));
+        // Overlapping search roots can make the tool list a file twice. Validate each
+        // spelling, but inspect the file and give it to the check only once.
+        let wanted = |file: &str| !files.contains(file) && includes(file);
+        if let Some(file) = one(tool, line, place, &wanted)? {
+            files.insert(file);
         }
     }
     Ok(files.into_iter().collect())
