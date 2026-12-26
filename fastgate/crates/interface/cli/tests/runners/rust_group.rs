@@ -147,9 +147,15 @@ fi
         for names in [&["rust.gamma"][..], &["rust.beta", "rust.gamma"]] {
             let (doc, code) = run(&sample, names, &path);
             assert_eq!(code, 3, "{doc}");
-            let why = doc["diagnostics"][0].to_string();
-            let cause = "report and exit status did not agree";
-            assert!(why.contains(cause), "{doc}");
+            let errors = doc["diagnostics"].as_array().expect("diagnostics");
+            let disagreement = |d: &Value| {
+                d["code"] == "FG6020"
+                    && d["severity"] == "error"
+                    && d["cause"]
+                        .as_str()
+                        .is_some_and(|why| why.contains("report and exit status did not agree"))
+            };
+            assert!(errors.iter().any(disagreement), "{doc}");
             for name in names {
                 assert_eq!(target(&doc, name)["status"], "not_run", "{doc}");
             }
