@@ -4,17 +4,26 @@
 use super::links::Lane;
 use super::project_folder::NewFile;
 use super::tools::{Kind, usual_tests};
-use super::{Found, Part, Scan, Suite, Tests};
+use super::{Found, LeftOut, Part, Scan, Suite, Tests, javascript};
 use crate::config::form::SINCE;
 use crate::config::form::facts::{Facts, Globs};
 use crate::config::form::keys::boundary::TestTool;
 use crate::config::form::yaml::{Map, Yaml, document};
 use std::collections::BTreeSet;
 
-pub(super) fn found(scan: Scan<'_>, lanes: &[Lane]) -> Found {
-    let parts = scan.parts.iter().zip(lanes);
+pub(super) fn found(mut scan: Scan<'_>, lanes: &[Lane]) -> Found {
+    let parts = scan.parts.iter_mut().zip(lanes);
     let boundaries = parts.map(|(part, lane)| {
-        let text = document(&[], &boundary(&scan.facts, part, lane));
+        let mut header = Vec::new();
+        if let Some(why) = javascript::jest_files(part, &scan.facts) {
+            scan.left_out.push(LeftOut {
+                at: part.source.clone(),
+                why: why.clone(),
+            });
+            header.push(why);
+            header.push("files: [tests]".to_owned());
+        }
+        let text = document(&header, &boundary(&scan.facts, part, lane));
         NewFile::boundary(&part.name, text)
     });
     let boundaries = boundaries.collect();

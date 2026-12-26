@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Fixed
+
+- With Jest's `testRegex`, `fastgate init` now writes the test folders from `roots` or lets Jest find the full suite. A nested project could make `fastgate check` stop with FG2013.
+
 ## 0.9.5
 
 Changed

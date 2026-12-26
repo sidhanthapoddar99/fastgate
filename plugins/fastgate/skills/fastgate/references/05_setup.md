@@ -43,6 +43,8 @@ Write down every test, lint and type check that CI runs. Step 4 compares the con
 3. Read what it left out and why. Each one is a decision: add it, or say in your reply why not.
 4. Look at a `test` script in `package.json` that builds or generates before it tests. Make a recipe of the first part, and let the group run the tool itself.
 
+With Jest's `testRegex`, `init` writes the folders in `roots` under `test.unit.files`. For example, `roots: ['./tests']` at the top gives `files: [tests]`. If the folders are unclear, `files: ["**"]` lets Jest discover the whole suite. Replace it only when you can name every test folder from the repository root. The commented line is an example.
+
 ## 3. Complete the config
 
 Compare the nearest template in `SKILL.md` with the survey. The comment at the top of its `fastgate.yaml` names the tree that it fits. Then go through this table. Write only what differs from the normal value.

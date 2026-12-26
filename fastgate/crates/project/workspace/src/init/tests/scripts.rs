@@ -161,3 +161,41 @@ fn a_test_tool_without_a_file_that_is_named_as_a_test_keeps_the_script() {
     assert!(of("test/all.js"));
     assert!(!of("test/all.spec.js"));
 }
+
+/// A nested project makes the outer boundary name its files with more than one glob.
+fn jest_regex(settings: &str) -> super::Found {
+    let config = format!(r#"module.exports = {{ {settings} testRegex: '\\.test\\.ts$' }};"#);
+    given(&[
+        ("package.json", r#"{"scripts": {"test": "jest"}}"#),
+        ("jest.config.js", &config),
+        ("src/main.ts", ""),
+        ("tests/a.test.ts", ""),
+        ("more/b.test.ts", ""),
+        ("native/Cargo.toml", "[package]\nname = 'native'\n"),
+        ("native/src/lib.rs", super::RUST_TEST),
+    ])
+}
+
+#[test]
+fn jest_regex_writes_every_literal_root() {
+    let found = jest_regex("roots: ['./tests', '<rootDir>/more'],");
+    let text = boundaries(&found);
+    assert!(text.contains("files: [tests, more]"), "{text}");
+    assert!(found.left_out.is_empty(), "{found:?}");
+}
+
+#[test]
+fn jest_regex_leaves_discovery_to_jest_when_a_root_is_unknown() {
+    for settings in [
+        "",
+        "roots: ['./tests', other],",
+        "roots: ['tests'], ...options,",
+        "projects: ['other'], roots: ['tests'],",
+    ] {
+        let found = jest_regex(settings);
+        let text = boundaries(&found);
+        assert!(text.contains("# files: [tests]"), "{text}");
+        assert!(text.contains("files: [\"**\"]"), "{text}");
+        assert!(left(&found).iter().any(|why| why.contains("testRegex")));
+    }
+}
