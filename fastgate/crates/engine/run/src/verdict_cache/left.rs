@@ -1,7 +1,9 @@
-//! What a person is told when a fresh run left ignored inputs behind.
+//! What a person is told when a fresh run stored its pass and left ignored files that the pass
+//! counts: the pass holds them as they were before the run, so the next look counts the new ones
+//! and the next run starts the target again.
 
 use crate::process::redact::Redactor;
-use fastgate_cache::declared::{Created, FoundFiles};
+use fastgate_cache::declared::FoundFiles;
 use fastgate_workspace::config::FastIgnore;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -21,7 +23,6 @@ pub(super) fn left_behind(
     appeared: &FoundFiles,
     rules: &FastIgnore,
     written: &FoundFiles,
-    created: Created,
     redactor: &Redactor,
 ) -> Option<String> {
     let mut found = Vec::new();
@@ -40,14 +41,11 @@ pub(super) fn left_behind(
     if found.is_empty() {
         return None;
     }
-    let mut text = format!("While `{target}` ran, {}. ", found.join(", and "));
-    if created == Created::NewFolder {
-        text.push_str("An input appeared in a new folder, so no pass is stored");
-    } else {
-        text.push_str(&format!(
-            "The pass is stored as the files were before the run, so the next run counts them and starts `{target}` again"
-        ));
-    }
+    let mut text = format!(
+        "While `{target}` ran, {}. The pass is stored as the files were before the run, so the \
+         next run counts them and starts `{target}` again",
+        found.join(", and ")
+    );
     if appeared.is_empty() {
         text.push_str(&format!(
             ". As `{target}` writes them, the run after that reuses the pass"

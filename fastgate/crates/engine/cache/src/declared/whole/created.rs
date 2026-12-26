@@ -15,8 +15,6 @@ pub enum Created {
     Declared,
     /// At least one path that appeared is one that no line says the run writes.
     Undeclared,
-    /// An undeclared input appeared in a folder missing from the starting inventory.
-    NewFolder,
 }
 
 impl Whole {
@@ -30,29 +28,24 @@ impl Whole {
         }
         // In path order, what lies in a folder follows the folder at once.
         created.sort();
-        let mut kind = Created::Declared;
-        let mut new_folder: Option<PathBuf> = None;
+        let mut declared = true;
         let mut paths = created.into_iter().peekable();
         while let Some(path) = paths.next() {
             let folder = path.to_str().is_some_and(|path| path.ends_with('/'));
             if folder && paths.peek().is_some_and(|next| next.starts_with(&path)) {
-                if new_folder.as_ref().is_none_or(|dir| !path.starts_with(dir)) {
-                    new_folder = Some(path);
-                }
                 continue;
             }
             match self.made.holds(&path) {
                 true => out.appeared_written.add(path),
                 false => {
-                    if folder || new_folder.as_ref().is_some_and(|dir| path.starts_with(dir)) {
-                        kind = Created::NewFolder;
-                    } else if kind == Created::Declared {
-                        kind = Created::Undeclared;
-                    }
+                    declared = false;
                     out.appeared.add(path);
                 }
             }
         }
-        out.created = kind;
+        out.created = match declared {
+            true => Created::Declared,
+            false => Created::Undeclared,
+        };
     }
 }

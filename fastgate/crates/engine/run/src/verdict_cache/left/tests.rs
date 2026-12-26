@@ -8,7 +8,6 @@ fn left_behind(target: &str, appeared: &FoundFiles, written: &FoundFiles) -> Opt
         appeared,
         &FastIgnore::default(),
         written,
-        Default::default(),
         &Default::default(),
     )
 }
@@ -100,15 +99,7 @@ fn an_exclusion_hint_is_separate_from_the_visible_path() {
         let rules = FastIgnore::parse(files.into())
             .unwrap()
             .prefixed(Path::new("app"));
-        super::left_behind(
-            "t",
-            &created,
-            &rules,
-            &written,
-            Default::default(),
-            &Default::default(),
-        )
-        .unwrap()
+        super::left_behind("t", &created, &rules, &written, &Default::default()).unwrap()
     };
     let without = warning("!/build/output.json");
     assert!(

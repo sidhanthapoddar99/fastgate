@@ -79,7 +79,7 @@ A file that changes while a test runs keeps the pass from being stored, also whe
 
 - Best is a temporary folder.
 - When the tests write a file of the project again on each run, name it: `writes: [api/snapshots/**]`. This promises that these tests alone write it. The file still counts by its content at the start.
-- A new file that nobody named makes the next run start the group once more (FG6042). If an undeclared input appears in a new ignored folder during the run, fastgate stores no pass for the group. Name outputs in `writes`, or in `.fastignore` when no test reads them.
+- A new file that nobody named makes the next run start the group once more (FG6042). Name it in `writes`, or in `.fastignore` when no test reads it.
 - In a gate, a test that changes a file of the project which another check reads — including an untracked or ignored file matched by a glob in `reads` when that reader was answered by a kept pass — ends the gate with exit 3 (FG9013), because the checks saw two states. `writes` helps on the check that makes it. For a lint of that file nothing helps: write it before the gate, and commit it.
 
 ## What is reused, and by whom

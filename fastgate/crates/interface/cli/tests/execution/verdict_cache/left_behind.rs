@@ -33,7 +33,6 @@ pub(super) fn left(report: &Value) -> Vec<&str> {
 #[test]
 fn a_run_that_leaves_a_counted_ignored_file_says_so_and_the_next_run_counts_it() {
     let project = leaves("", "gen", 1);
-    project.write("gen/existing.txt", "present before the test");
     let report = project.fresh("the first run");
     assert!(why(&report).contains("was stored"), "{report}");
     let said = left(&report);
@@ -180,23 +179,4 @@ fn a_new_protected_ignored_file_is_counted_without_an_exclusion_hint() {
     assert!(!report.to_string().contains("private-fixture"));
     assert!(warning[0].contains("1 protected ignored file"));
     assert!(!warning[0].contains(".fastignore"));
-}
-
-#[test]
-fn a_pass_cannot_outlive_an_ignored_folder_that_appeared_during_the_test() {
-    let project = Project::custom(CUSTOM);
-    project.write(".gitignore", "/target\n/gen/\n");
-    project.write("note", &format!("{NOTE}grep -q good gen/value\n"));
-    commit(project.root(), "a test that reads an ignored file");
-    let first = project.run_held(|p| p.write("gen/value", "good\n"));
-    std::fs::remove_dir_all(project.root().join("gen")).expect("remove the generated folder");
-    let out = project
-        .sample
-        .kept_command()
-        .args(["run", "--json", CHECK])
-        .output()
-        .expect("run the check again");
-    assert_eq!(out.status.code(), Some(1), "{first}");
-    assert_eq!(project.ran(), 2);
-    assert!(left(&first).iter().any(|line| line.contains("no pass")));
 }
