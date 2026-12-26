@@ -12,6 +12,19 @@ pub(crate) fn is(target: &Value) -> bool {
     target["reused"]["origin"].is_string()
 }
 
+/// A whole pass includes the passes of all the parts. Otherwise each part and
+/// each case a tool or a test program answered counts separately.
+pub(crate) fn cases(target: &Value) -> u64 {
+    if let Some(whole) = target["reused"]["passed"].as_u64() {
+        return whole;
+    }
+    let parts = super::rows(target, "parts");
+    let reused: u64 = parts.filter_map(|p| p["reused"]["passed"].as_u64()).sum();
+    reused
+        + target["cached_by_go"]["cases"].as_u64().unwrap_or(0)
+        + target["reused_program_cases"].as_u64().unwrap_or(0)
+}
+
 /// What a report says of a target or a part that reused the pass of the run `origin`. It says in
 /// words that nothing ran, because a green answer to a chosen case reads like a fresh run of it.
 pub(crate) fn document(origin: &str, passed: u64) -> Value {

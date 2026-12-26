@@ -112,13 +112,8 @@ impl Packet {
         let target = &self.worker.document["targets"][0];
         let number = |value: &Value| value.as_u64().unwrap_or(0);
         let counted = number(&target["cases"]["passed"]) + number(&target["cases"]["failed"]);
-        let parts = target["parts"].as_array().into_iter().flatten();
-        let reused = match number(&target["reused"]["passed"]) {
-            0 => parts.map(|part| number(&part["reused"]["passed"])).sum(),
-            whole => whole,
-        };
-        let cached = number(&target["cached_by_go"]["cases"]);
-        (ids.len() as u64 + reused + cached >= counted).then_some(ids)
+        let reused = crate::runview::reused::cases(target);
+        (ids.len() as u64 + reused >= counted).then_some(ids)
     }
 
     pub(super) fn omit_timings(&mut self, limit: &str) -> Result<(), Failure> {
