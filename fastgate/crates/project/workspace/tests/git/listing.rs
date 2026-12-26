@@ -333,4 +333,20 @@ child_tests! {
         let changed = r.changed_since_listed(&head, none).unwrap();
         assert_eq!(changed.paths, ["a.txt", "b.txt", "late.txt", "new.txt"]);
     }
+
+    fn own_output_excludes_only_untracked_candidates() {
+        let tmp = repo(&["tracked.txt"]);
+        let dir = tmp.path();
+        write(dir, "untracked.txt", "");
+        let tracked_id = fastgate_base::fs::file::id_at(&dir.join("tracked.txt")).unwrap();
+        let untracked_id = fastgate_base::fs::file::id_at(&dir.join("untracked.txt")).unwrap();
+        fastgate_base::fs::own_output::keep(vec![tracked_id, untracked_id]);
+        let r = Repo::open(dir).unwrap();
+        assert_eq!(r.first_candidates().unwrap(), ["tracked.txt"]);
+        assert_eq!(
+            r.first_checkout_candidates().unwrap().unwrap(),
+            ["tracked.txt"]
+        );
+        assert_eq!(r.file_candidates().unwrap(), ["tracked.txt"]);
+    }
 }
