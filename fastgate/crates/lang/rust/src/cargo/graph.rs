@@ -2,11 +2,13 @@
 
 mod part;
 
-pub(super) use part::Selects;
+pub(super) use part::{Scoped, Selects};
 
 use super::ChangedPath;
 use super::dependencies::{Dependencies, Reach};
 use crate::metadata::graph::{Metadata, Package};
+use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
+use fastgate_workspace::config::DataReaders;
 use fastgate_workspace::select::{Reason, Why};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -125,19 +127,60 @@ impl Graph {
             }
         })
     }
+
+    /// Errors for `data-readers` entries whose package or integration test is absent from this
+    /// workspace.
+    pub(super) fn missing(&self, readers: &DataReaders) -> Vec<Diagnostic> {
+        let mut faults = Vec::new();
+        for (_, entries) in readers.entries() {
+            for reader in entries {
+                let package = self.inventory.packages.iter().find(|package| {
+                    self.inventory.workspace_members.contains(&package.id)
+                        && package.name == reader.package
+                });
+                let Some(package) = package else {
+                    let cause = format!("the workspace has no package `{}`", reader.package);
+                    faults.push(
+                        Diagnostic::error(&DATA_READER_MISSING, cause).at(reader.source.clone()),
+                    );
+                    continue;
+                };
+                if let Some(test) = &reader.test
+                    && !package
+                        .targets
+                        .iter()
+                        .any(|target| target.kind.as_slice() == ["test"] && target.name == *test)
+                {
+                    let cause = format!("the package `{}` has no test `{test}`", reader.package);
+                    faults.push(
+                        Diagnostic::error(&DATA_READER_MISSING, cause).at(reader.source.clone()),
+                    );
+                }
+            }
+        }
+        faults
+    }
 }
 
 fn reaches<'a>(reached: &'a BTreeMap<PathBuf, Reach>, package: &Package) -> Option<&'a Reach> {
     reached.get(package.manifest_path.parent()?)
 }
 
-fn reason(package: &Package, reach: &Reach) -> Reason {
-    Reason {
-        path: Some(reach.changed.clone()),
-        why: Why::CargoGraph {
+pub(super) fn reason(package: &Package, reach: &Reach) -> Reason {
+    let why = match &reach.reads {
+        Some(pattern) => Why::CargoReader {
+            from: reach.owner.clone(),
+            package: package.name.clone(),
+            pattern: pattern.clone(),
+        },
+        None => Why::CargoGraph {
             from: reach.owner.clone(),
             package: package.name.clone(),
         },
+    };
+    Reason {
+        path: Some(reach.changed.clone()),
+        why,
     }
 }
 

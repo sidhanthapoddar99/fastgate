@@ -2,12 +2,41 @@
 //! changed source.
 
 use super::super::ChangedPath;
-use super::super::dependencies::{Dependencies, Integration};
-use super::{Graph, matches_spec};
+use super::super::dependencies::{DataStop, Dependencies, Integration};
+use super::{Graph, matches_spec, reason};
 use crate::metadata::graph::{Metadata, Package};
-use fastgate_workspace::config::RustScope;
+use fastgate_workspace::config::{DataReaders, RustScope};
+use fastgate_workspace::select::{Reason, Why};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+/// The narrowed scope of one Rust target and any reasons explaining it (or why every package runs).
+#[derive(Default)]
+pub(in crate::cargo) struct Scoped {
+    pub(in crate::cargo) scope: Option<RustScope>,
+    pub(in crate::cargo) reasons: Vec<Reason>,
+}
+
+impl Scoped {
+    pub(in crate::cargo) fn every(path: &str, because: &'static str) -> Self {
+        Self {
+            scope: None,
+            reasons: vec![Reason {
+                path: Some(path.to_owned()),
+                why: Why::CargoEvery { because },
+            }],
+        }
+    }
+}
+
+impl From<Option<RustScope>> for Scoped {
+    fn from(scope: Option<RustScope>) -> Self {
+        Self {
+            scope,
+            reasons: Vec::new(),
+        }
+    }
+}
 
 /// What a target selects, and which changed files count for it.
 #[derive(Clone, Copy)]
@@ -96,6 +125,45 @@ impl Graph {
             });
         }
         part(target, &members, |member| reached.contains(member.folder))
+    }
+
+    /// The same for a change that also holds `data` files whose readers `readers` promises.
+    pub(in crate::cargo) fn scope_with_data(
+        &self,
+        target: Selects<'_>,
+        data: &[ChangedPath<'_>],
+        readers: &DataReaders,
+    ) -> Scoped {
+        let Some(members) = self.members(target) else {
+            return Scoped::default();
+        };
+        let Some((_, rs_reached)) = self.changed(target, &members) else {
+            return Scoped::default();
+        };
+        let Some(dependencies) = Dependencies::new(&self.inventory) else {
+            return Scoped::default();
+        };
+        let data_reached = match dependencies.readers(&self.inventory, data, readers) {
+            Ok(reached) => reached,
+            Err(DataStop::Unmatched(path)) => {
+                return Scoped::every(path, "no `data-readers` glob matches it");
+            }
+            Err(DataStop::Stray(stray)) => {
+                return Scoped::every(stray, "no Cargo package holds it, so it can reach them all");
+            }
+        };
+        let reasons = members
+            .iter()
+            .filter(|member| !rs_reached.contains(member.folder))
+            .filter_map(|member| {
+                let reach = data_reached.get(member.folder)?;
+                Some(reason(member.package, reach))
+            })
+            .collect();
+        let scope = part(target, &members, |member| {
+            rs_reached.contains(member.folder) || data_reached.contains_key(member.folder)
+        });
+        Scoped { scope, reasons }
     }
 
     /// The packages of the `known` scope and those that `names` names, as Cargo calls them. `None`,

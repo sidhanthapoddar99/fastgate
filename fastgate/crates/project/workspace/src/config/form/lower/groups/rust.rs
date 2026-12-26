@@ -40,6 +40,9 @@ pub(crate) fn fill(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
     programs(model, at, out);
     only(at, out);
     at.flags(model, out);
+    if let Some(readers) = &group.data_readers {
+        out.lists(&["data-readers"], &readers.value);
+    }
     true
 }
 

@@ -1,7 +1,35 @@
-use super::service_path;
+use super::{automatic_scope, service_path};
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use fastgate_workspace::select::{Changes, select};
 use std::fs;
+
+#[test]
+fn a_rust_target_with_a_recipe_has_no_automatic_scope() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let write = |rel: &str, text: &str| {
+        let path = dir.path().join(rel);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, text).expect("write");
+    };
+    write(
+        "Cargo.toml",
+        "[package]\nname = 'demo'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write("src/lib.rs", "");
+    write(".fastgate/fastgate.yaml", "");
+    write(".fastgate/recipes/gen.yaml", "run: ['true']\nreads: []\n");
+    write(
+        ".fastgate/boundaries/rust.yaml",
+        "paths: ['**']\nlanguage: rust\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  stepped: { recipes: [gen] }\n  plain: {}\n",
+    );
+    let loaded =
+        load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).expect("config loads");
+    let stepped = &loaded.config.runs["rust.stepped"];
+    let plain = &loaded.config.runs["rust.plain"];
+    assert!(automatic_scope(&loaded.config, "rust.stepped", stepped).is_none());
+    assert!(automatic_scope(&loaded.config, "rust.plain", plain).is_some());
+}
 
 #[test]
 fn service_path_detects_depended_reads_and_command_named_scripts() {

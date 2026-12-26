@@ -29,6 +29,9 @@ pub type Args = BTreeMap<String, Text>;
 /// Variables of the programs that fastgate starts.
 pub type Env = BTreeMap<String, Text>;
 
+/// Globs mapped to the tests or packages that read matching non-built data files.
+pub type DataReadersMap = BTreeMap<String, Sourced<Texts>>;
+
 /// Puts the names of `wide` under `own`, whose values win.
 pub(super) fn below<T: Clone>(own: &mut BTreeMap<String, T>, wide: &BTreeMap<String, T>) {
     for (name, value) in wide {

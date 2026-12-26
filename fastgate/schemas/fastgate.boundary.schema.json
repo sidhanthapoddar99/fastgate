@@ -832,6 +832,20 @@
           "description": "Files in the project that the tests write again. Normal: none.",
           "default": []
         },
+        "data-readers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "description": "For Rust and C: files that only named tests read, as globs mapped to readers. In Rust a\nreader is `<package>` or `<package> --test <name>`, and `[]` means the package holding the\nfile and packages built from it. In C a reader is a test name, and `[]` means no test reads\nit while running. Files matching no glob count for all tests. Normal: none."
+        },
         "request": {
           "type": "object",
           "additionalProperties": {

@@ -131,9 +131,9 @@ fn a_file_that_the_group_names_runs_every_package() {
 }
 
 /// The packages of the boundary that has the whole workspace.
-const EVERY: [&str; 3] = ["consumer", "independent", "provider"];
+pub(super) const EVERY: [&str; 3] = ["consumer", "independent", "provider"];
 
-fn scoped_workspace() -> Sample {
+pub(super) fn scoped_workspace() -> Sample {
     let all = "language: rust\npaths: ['**']\ncase-limit: 2m\n\
                lint: false\nformat: false\ntypecheck: false\ntest: { unit: {} }\n";
     let sample = Sample::with_config(&[("boundaries/all.yaml", all)]);

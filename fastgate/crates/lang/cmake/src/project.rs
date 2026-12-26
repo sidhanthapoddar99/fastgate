@@ -70,6 +70,7 @@ impl<'a> Project<'a> {
             configure_reads,
             configure_looks,
             share_compiles,
+            data_readers: _,
         } = &suite.tool
         else {
             return None;

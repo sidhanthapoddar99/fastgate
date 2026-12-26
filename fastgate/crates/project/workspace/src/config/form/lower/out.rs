@@ -120,6 +120,15 @@ impl Out {
         }
     }
 
+    pub(crate) fn lists(&mut self, path: &[&str], values: &BTreeMap<String, Sourced<Vec<Text>>>) {
+        for (name, items) in values {
+            let nodes = items.value.iter().map(node).collect();
+            let list = spot(items, Value::Array(nodes));
+            let path: Vec<&str> = path.iter().copied().chain([name.as_str()]).collect();
+            self.node(&path, list);
+        }
+    }
+
     pub(crate) fn has(&self, path: &[&str]) -> bool {
         self.node.at(path).is_some()
     }

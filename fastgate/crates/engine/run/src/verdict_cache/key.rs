@@ -136,6 +136,8 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         run_ignored,
         // In the key's `settings` part.
         parallel: _,
+        // Narrowed runs store passes only for the packages that ran, never the whole group.
+        data_readers: _,
     } = rust;
     let RustBuild {
         manifest,

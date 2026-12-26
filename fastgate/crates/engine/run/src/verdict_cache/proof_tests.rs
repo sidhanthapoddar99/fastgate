@@ -128,6 +128,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
             flags: Vec::new(),
             run_ignored: RunIgnored::Default,
             parallel: true,
+            data_readers: None,
         }),
         cwd: None,
         wrap: Vec::new(),

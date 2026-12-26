@@ -173,6 +173,7 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
             Why::Owner { .. }
             | Why::Follows { .. }
             | Why::CargoGraph { .. }
+            | Why::CargoReader { .. }
             | Why::CargoEvery { .. } => false,
         });
     let older = crate::selection::older::since(&unit.reasons);

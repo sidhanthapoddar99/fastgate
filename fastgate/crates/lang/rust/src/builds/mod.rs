@@ -254,6 +254,7 @@ mod tests {
                 run_ignored: Default::default(),
                 parallel: true,
                 doc_only: true,
+                data_readers: None,
             }),
             cwd: None,
             wrap: vec![],

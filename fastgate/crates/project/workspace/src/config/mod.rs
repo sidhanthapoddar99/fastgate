@@ -33,8 +33,9 @@ pub use build::recipes::{Block, Filled, Recipes, follows_scripts};
 pub use build::resolve::{Config, Log, RustBuilds};
 pub(crate) use build::runs::suite_owns_flag;
 pub use build::runs::{
-    DEFAULT_TIMEOUT, GoTest, Names, PerFile, PytestWorkers, Requests, Run, RunKind, RustBuild,
-    RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite, SuiteTool,
+    CDataReaders, CReader, DEFAULT_TIMEOUT, DataReaders, GoTest, Names, PerFile, PytestWorkers,
+    Reader, Requests, Run, RunKind, RustBuild, RustGroup, RustScope, RustShare, RustTargets,
+    RustTest, Step, StepPath, Suite, SuiteTool,
 };
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,

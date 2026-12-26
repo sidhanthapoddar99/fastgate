@@ -4,6 +4,7 @@
 
 use super::duration;
 mod case_prefixes;
+mod data_readers;
 mod go;
 mod names;
 mod per_file;
@@ -19,6 +20,7 @@ use crate::config::keys::target::{self, Runner, StepDef, TargetDef};
 use crate::config::tree::source::Source;
 use crate::select::Pattern;
 use crate::select::matcher::PatternSet;
+pub use data_readers::{CDataReaders, CReader, DataReaders, Reader};
 use fastgate_diag::{Diagnostic, codes};
 pub use names::Names;
 pub use per_file::PerFile;
@@ -294,6 +296,9 @@ pub struct RustTest {
     pub run_ignored: target::RunIgnored,
     /// Whether its tests may run side by side.
     pub parallel: bool,
+    /// Project-relative globs mapped to the packages or integration tests that read matching data
+    /// files, besides the package holding each file. Never enters the verdict pass key.
+    pub data_readers: Option<DataReaders>,
 }
 
 impl RustTest {
@@ -689,6 +694,7 @@ fn rust_kind(
         flags: strings(&def.args),
         run_ignored: def.run_ignored.unwrap_or_default(),
         parallel: side_by_side(def),
+        data_readers: DataReaders::new(&def.data_readers, &target.key, faults),
     }))
 }
 
@@ -796,6 +802,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("preset", def.preset.is_some(), false),
         ("configure", !def.configure.is_empty(), false),
         ("share-compiles", def.share_compiles.is_some(), false),
+        ("data-readers", !def.data_readers.is_empty(), rust),
         ("pass-env", !def.pass_env.is_empty(), runner.runs_tests()),
         (
             "strip-session-env",

@@ -11,6 +11,7 @@ fn suite(configure: &[&str], build_type: Option<&str>) -> Suite {
             configure_reads: Vec::new(),
             configure_looks: Vec::new(),
             share_compiles: true,
+            data_readers: None,
         },
         paths: Vec::new(),
         args: Vec::new(),
