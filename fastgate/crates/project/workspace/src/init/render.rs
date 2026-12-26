@@ -50,14 +50,17 @@ fn project(scan: &Scan<'_>) -> String {
     map.put("min-version", SINCE);
     let none = |kind: Kind| {
         let mut parts = scan.parts.iter();
-        !parts.any(|part| kind.comes(&scan.facts, part.language, part.at()))
+        !parts.any(|part| {
+            (kind != Kind::Typecheck || part.typecheck_off.is_none())
+                && kind.comes(&scan.facts, part.language, part.at())
+        })
     };
     let without = [(Kind::Lint, "lint"), (Kind::Typecheck, "typecheck")];
     let without = without.into_iter().filter(|(kind, _)| none(*kind));
     let without: Vec<String> = without.map(|(_, word)| word.to_owned()).collect();
     if !without.is_empty() {
         let mut gate = Map::lines();
-        let why = "the project has no tool for it; take a word out once it has one";
+        let why = "no check runs for it yet. Remove the word when you add one";
         gate.put_with("without", without, why);
         map.put("gate", gate);
     }
@@ -73,6 +76,9 @@ fn boundary(facts: &Facts<'_>, part: &Part, lane: &Lane) -> Map {
     if facts.roots(&globs, part.language) != [part.at()] {
         let root = if part.at().is_empty() { "." } else { part.at() };
         map.put("root", root);
+    }
+    if let Some(why) = part.typecheck_off {
+        map.put_with("typecheck", false, why);
     }
     tests(&mut map, facts, part, lane);
     map
