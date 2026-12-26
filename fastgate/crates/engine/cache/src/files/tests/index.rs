@@ -21,6 +21,7 @@ fn an_unchanged_look_reads_no_file() {
 #[test]
 fn a_file_that_is_new_is_read_on_every_look() {
     let fixture = Fixture::new(&["a"]);
+    just_written(&fixture.root.join("a"));
     assert_eq!(fixture.look().hashed(), 1);
     assert_eq!(fixture.look().hashed(), 1, "its stamp cannot vouch yet");
     let look = scan::look(&fixture.root, &Default::default(), until());

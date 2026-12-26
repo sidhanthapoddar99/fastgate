@@ -11,12 +11,13 @@ fn recheck(fixture: &Fixture) -> Recheck {
     Recheck::new(&fixture.root, &fixture.exclude, true)
 }
 
-/// The time now as the looks of this test tell it, a tick after what the test wrote.
+/// Use the test’s fixed time when set, otherwise wait a tick after the write.
 fn moment() -> (i64, i64) {
+    if let Some(at) = FIXED.get() {
+        return fastgate_base::fs::file::time_of(at);
+    }
     sleep(Duration::from_millis(10));
-    let (seconds, rest) = fastgate_base::fs::file::stamped_now();
-    let ahead = AHEAD.get().as_secs();
-    (seconds.saturating_add_unsigned(ahead), rest)
+    fastgate_base::fs::file::stamped_now()
 }
 
 fn record(fixture: &Fixture, wanted: &Wanted) -> Counted {
@@ -141,6 +142,7 @@ fn a_file_saved_right_before_the_pass_counts_by_its_content() {
     let fixture = ignoring("data\n");
     let path = "data/table";
     fixture.write(path, "one");
+    just_written(&fixture.root.join(path));
     let mut counted = record(&fixture, &all());
     // The digest of its revision stands behind that of its content.
     let vouches = |counted: &Counted| {
