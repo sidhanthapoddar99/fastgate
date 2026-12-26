@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 pub(in crate::verdict_cache) struct Recorded {
     /// The target's record when the run was decided. `None` when there was none.
-    record: Option<Record>,
+    pub(in crate::verdict_cache) record: Option<Record>,
     /// Each file the record says a test opened, as the last look before the target found it.
     before: Vec<Known>,
     /// The files a test opened that the new pass checks.
@@ -68,7 +68,11 @@ impl Recorded {
 impl Run<'_> {
     /// Looks at the files the last pass of `target` learned, before its fresh run starts.
     pub(in crate::verdict_cache) fn look_learned(&mut self, target: &str, pending: &mut Pending) {
-        let record = self.store.counted(&self.loaded.root, target);
+        let record = pending
+            .learned
+            .record
+            .take()
+            .or_else(|| self.store.counted(&self.loaded.root, target));
         // The clock a change time is told by, so a later change never shows a time before the look.
         let looked = fastgate_base::fs::file::stamped_now();
         let top = &self.place.repo.top;
@@ -161,30 +165,39 @@ impl Run<'_> {
     /// pass learned stays, as far as this one counts it.
     pub(in crate::verdict_cache) fn record(
         &self,
-        (target, at): (&str, &Snapshot),
+        (target, at, key): (&str, &Snapshot, &fastgate_cache::ordinary::VerdictKey),
         (artifacts, mut opened): (&[InputStamp], BTreeSet<String>),
         since: (i64, i64),
         pass: Option<Baseline>,
     ) -> Record {
-        let known = self.store.counted(&self.loaded.root, target);
+        let mut known = self.store.counted(&self.loaded.root, target);
         let scoped = self.scoped.contains_key(target);
         // Nor does this checkout know the rest where only parts passed. Another one can have built it.
         let whole = known.as_ref().and_then(|known| known.counted.as_ref());
         let rest = self.store.compiled().of(target);
         let rest = rest.filter(|path| scoped && !whole.is_some_and(|whole| whole.holds(path)));
         let mut counted = self.counts(at, artifacts, rest, since);
-        if let Some(known) = known {
-            opened.extend(known.opened);
+        if let Some(known) = &mut known {
+            opened.append(&mut known.opened);
             // A pass of one part says nothing of what the rest of the target counts.
             if scoped {
-                let both = counted.zip(known.counted);
+                let both = counted.zip(known.counted.take());
                 counted = both.and_then(|(own, whole)| own.beside(whole));
             }
         }
         if let Some(counted) = &counted {
             opened.retain(|path| counted.holds(path));
         }
-        Record::new(pass, counted, opened)
+        let record = Record::new(pass, counted, opened);
+        if !key.facts.is_empty()
+            && matches!(
+                self.loaded.config.runs[target].kind,
+                fastgate_workspace::config::RunKind::Rust(_)
+            )
+        {
+            return record.with_recipes(key, scoped, known.as_ref());
+        }
+        record
     }
 
     /// What a pass counts that Git does not list: all that its key counts at the look `at`, each of

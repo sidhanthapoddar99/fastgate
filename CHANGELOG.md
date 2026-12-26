@@ -7,6 +7,7 @@ Changed
 - **A test that passes over `case-limit` stays green.** FG6011 now warns with the test name, its time and the limit. The pass can be reused. Hanging tests still stop at the same deadline. A timeout under measured overload still gives exit 3.
 - `fastgate explain FG6011 --json` reports exit class `warning` and code 0. Run diagnostics use the same class for FG6011.
 - Rust groups with `features` build all their declared packages together. For mapped Rust source edits, `--changed` and `gate` run the tests of just the packages the edit reaches. Doctests keep the full group.
+- When a recipe writes the same files with the same content as in the last verified whole pass, Rust tests can still narrow to the packages a source edit reaches. Changed or unknown output keeps the group whole.
 
 ## 0.9.4
 

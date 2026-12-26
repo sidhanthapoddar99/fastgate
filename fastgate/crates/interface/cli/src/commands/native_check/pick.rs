@@ -160,7 +160,7 @@ fn picks<const N: usize>(
     let none = Seen::default();
     let found = seen.as_ref().unwrap_or(&none);
     let unlisted = selection::Unlisted {
-        unverified: &unverified,
+        unverified: &unverified.all,
         unseen: &found.reasons(),
         settled: &found.settled,
     };
@@ -180,7 +180,7 @@ fn picks<const N: usize>(
                     target,
                     &changes,
                     unsure.is_some(),
-                    &unverified,
+                    &unverified.all,
                     &configs,
                 )
             } else {

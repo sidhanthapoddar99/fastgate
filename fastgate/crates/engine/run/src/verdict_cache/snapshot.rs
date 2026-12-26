@@ -359,7 +359,7 @@ impl<'a> Run<'a> {
             recipes: &self.recipes.contents,
             sources: &self.sources,
             checked: &self.checked,
-            scoped: self.scoped,
+            scoped: &self.scoped,
             contracts: &self.contracts,
             repo: &self.place.repo,
         }

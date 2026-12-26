@@ -521,8 +521,11 @@ impl<'a> Run<'a> {
         self.read.insert(target.clone());
         self.warn_computed(&target, &before.computed);
         self.warn_wrapped(&target, before.wrapped.as_ref());
-        let Some(keys) = self.keys(&target, &environment, &before) else {
+        let Some(mut keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
+        };
+        let Some(learned) = self.check_recipe_scope(&target, &mut keys) else {
+            return Err((target, "the whole target has no key".into()));
         };
         self.note_start(&target, &before, snapshots);
         let sample = match self.always_runs(&target) {
@@ -563,7 +566,7 @@ impl<'a> Run<'a> {
                 observed: Vec::new(),
                 kept_program_observed: Vec::new(),
                 program_withheld: None,
-                learned: boundary::Recorded::default(),
+                learned,
                 unread: false,
                 before,
                 later: None,
@@ -801,7 +804,8 @@ impl<'a> Run<'a> {
             let known = || self.store.counted(place.0, place.1);
             let named = note.ignored_pass.as_ref();
             if !self.selecting && !known().is_some_and(|record| record.speaks_for(named)) {
-                let (of, opened) = ((place.1, &pending.before), BTreeSet::new());
+                let of = (place.1, &pending.before, &pending.choice.failed);
+                let opened = BTreeSet::new();
                 let record = self.record(of, (artifacts, opened), since, named.cloned());
                 // Where nothing can be written, the pass still answers for this run, and the
                 // record of another pass speaks for none.

@@ -20,6 +20,7 @@ pub(super) fn add(
     repo: &Repo,
     (changes, tracked): (&Changes, Option<&[String]>),
     inputs: &mut Inputs,
+    mut due: Option<&mut Inputs>,
 ) {
     let blocks = &loaded.config.recipes;
     let changed = super::unseen::from_top(repo, changes);
@@ -54,7 +55,7 @@ pub(super) fn add(
         }
         for block in blocks.needed(loaded.config.execution_names(name)) {
             if let Some(why) = recipes.get(block) {
-                select(inputs, name, Path::new(why));
+                select(due.as_deref_mut().unwrap_or(inputs), name, Path::new(why));
             }
         }
     }

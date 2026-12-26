@@ -35,6 +35,35 @@ impl<'a> Batch<'a> {
 }
 
 impl Run<'_> {
+    /// A source edit may reach just one package, but the files its recipe made
+    /// can reach every package. Decide after the recipe, before asking the graph.
+    pub(super) fn check_recipe_scope(
+        &mut self,
+        target: &str,
+        keys: &mut super::narrowed::Keys,
+    ) -> Option<super::boundary::Recorded> {
+        let mut learned = super::boundary::Recorded::default();
+        if self.scoped.contains_key(target) && self.loaded.config.has_prerequisites(target) {
+            if !self.audit {
+                learned.record = self.store.counted(&self.loaded.root, target);
+            }
+            let known = learned.record.as_ref();
+            if !known.is_some_and(|record| record.same_recipes(&keys.failed)) {
+                self.scoped.to_mut().remove(target);
+                keys.own = keys.whole.take()?;
+            }
+        }
+        Some(learned)
+    }
+
+    /// Without a completed lookup there is no proof of what the recipe made.
+    pub(crate) fn recipe_scope(&self, target: &str) -> bool {
+        self.scoped.contains_key(target)
+            && self.pending.get(target).is_some_and(|pending| {
+                pending.later.is_none() || pending.before.facts() == pending.start().facts()
+            })
+    }
+
     /// Looks at the files of every block that one of `targets` names. A file can move between two
     /// looks, so each look asks for every file again.
     pub(super) fn observe_recipes<'t>(&mut self, targets: impl Iterator<Item = &'t str>) {

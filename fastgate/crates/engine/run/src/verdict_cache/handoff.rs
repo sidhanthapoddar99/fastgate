@@ -487,6 +487,10 @@ impl Run<'_> {
             return None;
         }
         let part = self.scoped.get(target);
+        if part.is_some() && self.loaded.config.has_prerequisites(target) {
+            // The worker checks the files after the recipes have settled.
+            return None;
+        }
         let effective_run = part.unwrap_or(run);
         let own_action = action(self.loaded, (target, effective_run), Built::Alone)?;
         let own_settings = settings(self.loaded, target, effective_run);
