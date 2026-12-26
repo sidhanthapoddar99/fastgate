@@ -5,6 +5,7 @@
 Fixed
 
 - When both home settings files exist, the warning tells you to keep the old file while older versions still use it.
+- Edits to an installed editable Python package now reach checks that name the package in `requirements.txt` or `setup.py`, as they already did for `pyproject.toml`.
 - A check no longer stores a pass when an undeclared input appears in a new ignored folder while it runs. Removing the folder could previously make the next run reuse that pass.
 - `fastgate why` names changed recipe outputs when the run recorded them. It reports additions and removals together as a count.
 - In the same run, CTest commands wait for CMake and Ninja builds in the same directory, and builds wait for CTest to finish loading its libraries.

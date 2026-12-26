@@ -161,14 +161,22 @@ pub(super) fn named(
     files: &Files,
     Packages { members, led, .. }: &Packages,
 ) -> Result<Vec<(PathBuf, PathBuf)>, Stop> {
+    if members.is_empty() {
+        return Ok(Vec::new());
+    }
     let ends = members.iter().flat_map(|(name, folder)| {
         let own = led.iter().filter(move |led| led.starts_with(folder));
         let whole = own.clone().next().is_none().then_some(folder);
         own.chain(whole).map(move |to| (name, folder, to))
     });
     let mut links = Vec::new();
-    let manifests = files.paths().filter(|at| at.ends_with("pyproject.toml"));
-    for manifest in manifests.filter(|_| !members.is_empty()) {
+    let manifests = files.paths().filter(|at| {
+        matches!(
+            at.file_name().and_then(|name| name.to_str()),
+            Some("pyproject.toml" | "requirements.txt" | "setup.py")
+        )
+    });
+    for manifest in manifests {
         let Some((bytes, _)) = read(look, &manifest.to_string_lossy())? else {
             continue;
         };
