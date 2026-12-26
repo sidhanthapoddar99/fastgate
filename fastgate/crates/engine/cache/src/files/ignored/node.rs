@@ -23,16 +23,7 @@ const MARKERS: &[&str] = &[
 /// Folders in `node_modules` that hold the packages themselves or what a tool keeps for itself.
 /// Any other name with a dot is code that a tool generated from the project's own files.
 const KEPT: &[&str] = &[
-    ".bin",
-    ".bun",
-    ".deno",
-    ".ignored",
-    ".pnpm",
-    ".staging",
-    ".store",
-    ".tmp",
-    ".vite-temp",
-    ".vitest",
+    ".bin", ".bun", ".deno", ".ignored", ".pnpm", ".staging", ".store", ".tmp",
 ];
 /// The one that pnpm puts beside a package and not in `node_modules` itself.
 const GENERATED: &str = ".prisma";
@@ -90,7 +81,7 @@ pub(super) fn installed(
 /// Whether `name` in the `node_modules` at `path` is a folder of generated code.
 fn generated(look: &Look, path: &str, name: &str) -> bool {
     let folder = || look.root.join(path).join(name).is_dir();
-    name.starts_with('.') && !KEPT.contains(&name) && folder()
+    name.starts_with('.') && !KEPT.contains(&name) && !cache_name(name) && folder()
 }
 
 /// pnpm keeps each package, with what is generated beside it, in a folder of its own.
@@ -109,7 +100,7 @@ pub(super) fn counts(look: &Look, folder: &str, name: &str) -> bool {
         || match folder.rsplit('/').next() {
             Some("site-packages") => name != "__pycache__",
             Some("node_modules") if [".bun", ".pnpm"].contains(&name) => true,
-            Some("node_modules") => !cache_name(name) && generated(look, folder, name),
+            Some("node_modules") => generated(look, folder, name),
             _ => false,
         }
 }

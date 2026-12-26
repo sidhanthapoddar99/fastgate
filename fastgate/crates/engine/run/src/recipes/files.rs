@@ -3,6 +3,8 @@
 use super::record::Files;
 use fastgate_base::fs::file;
 use fastgate_base::hex;
+use fastgate_base::ignored::{CACHE_TAG, ctest_note};
+use fastgate_cache::outputs::{cache_name, tagged};
 use fastgate_workspace::select::Pattern;
 use fastgate_workspace::select::chosen::{Chosen, taken};
 use sha2::{Digest, Sha256};
@@ -14,11 +16,12 @@ use std::time::SystemTime;
 /// The most entries that one look goes over.
 const MOST: usize = 200_000;
 
-/// Whether a walk enters a folder that holds a tool's cache, such as `node_modules`.
+/// Whether a walk counts installed packages. Tool caches count only at a named start.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Caches {
-    /// Only one that a glob names itself, because no person writes what lies there.
+    /// An input or a folder behind a link to one.
     Pass,
+    /// A recipe can itself install packages and leave links to them.
     Count,
 }
 
@@ -96,54 +99,71 @@ impl<'a> Walk<'a> {
             Ok(meta) => meta.file_type(),
             // A link that leads nowhere is a file with its own content.
             Err(_) if full.symlink_metadata().is_ok() => {
-                self.add(path);
+                self.add(path.to_owned());
                 return Ok(());
             }
             Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(why) => return Err(told(why)),
         };
         if !kind.is_dir() {
-            self.add(path);
+            self.add(path.to_owned());
             return Ok(());
         }
-        let real = fastgate_base::path::canonical(&full).map_err(told)?;
+        self.folder(path, &full)
+    }
+
+    /// Each glob starts at its literal prefix. Only a cache reached below that
+    /// start is incidental. Read a tag only when the listing shows one, before
+    /// descending into any of the folder's children.
+    fn folder(&mut self, path: &str, full: &Path) -> Result<(), String> {
+        let told = |why: std::io::Error| format!("`{path}` could not be read: {why}");
+        let real = fastgate_base::path::canonical(full).map_err(told)?;
         if self.above.contains(&real) {
             return Ok(());
         }
+        let mut children = Vec::new();
+        for entry in std::fs::read_dir(full).map_err(told)? {
+            let entry = entry.map_err(told)?;
+            let name = entry.file_name();
+            if name == CACHE_TAG && !self.above.is_empty() && tagged(full) {
+                return Ok(());
+            }
+            self.visited += 1;
+            if self.visited > MOST {
+                return Err(format!(
+                    "`{path}` and what else it names hold more than {MOST} files"
+                ));
+            }
+            let name = name
+                .to_str()
+                .ok_or_else(|| format!("`{path}` holds a name that is no text"))?;
+            let kind = entry.file_type().ok();
+            if !self.passes(name, &entry.path(), kind) {
+                let child = match path.is_empty() {
+                    true => name.to_owned(),
+                    false => format!("{path}/{name}"),
+                };
+                children.push((child, kind));
+            }
+        }
         self.above.push(real);
-        for entry in std::fs::read_dir(&full).map_err(told)? {
-            self.entry(path, &entry.map_err(told)?)?;
+        for (child, kind) in children {
+            self.entry(child, kind)?;
         }
         self.above.pop();
         Ok(())
     }
 
-    /// One entry of the folder `path`.
-    fn entry(&mut self, path: &str, entry: &std::fs::DirEntry) -> Result<(), String> {
-        self.visited += 1;
-        if self.visited > MOST {
-            return Err(format!(
-                "`{path}` and what else it names hold more than {MOST} files"
-            ));
-        }
-        let name = entry.file_name();
-        let name = name
-            .to_str()
-            .ok_or_else(|| format!("`{path}` holds a name that is no text"))?;
-        if self.passes(name, &entry.path()) {
-            return Ok(());
-        }
-        let path = match path.is_empty() {
-            true => name.to_owned(),
-            false => format!("{path}/{name}"),
-        };
-        // The folder says what most entries are, so only the others are asked themselves.
-        match entry.file_type() {
-            Ok(kind) if kind.is_file() => {
-                self.add(&path);
+    /// The listing already gave the kind of most entries. Ask again only for
+    /// links and entries whose kind could not be read.
+    fn entry(&mut self, path: String, kind: Option<std::fs::FileType>) -> Result<(), String> {
+        match kind {
+            Some(kind) if kind.is_file() => {
+                self.add(path);
                 Ok(())
             }
-            Ok(kind) if kind.is_symlink() && self.caches == Caches::Count => self.follow(&path),
+            Some(kind) if kind.is_dir() => self.folder(&path, &self.root.join(&path)),
+            Some(kind) if kind.is_symlink() && self.caches == Caches::Count => self.follow(&path),
             _ => self.enter(&path),
         }
     }
@@ -154,7 +174,7 @@ impl<'a> Walk<'a> {
     fn follow(&mut self, path: &str) -> Result<(), String> {
         let real = fastgate_base::path::canonical(self.root.join(path));
         if real.is_ok_and(|real| real.is_dir() && self.in_cache(&real)) {
-            self.add(path);
+            self.add(path.to_owned());
             return Ok(());
         }
         self.caches = Caches::Pass;
@@ -166,25 +186,27 @@ impl<'a> Walk<'a> {
     fn in_cache(&self, folder: &Path) -> bool {
         let own = folder.strip_prefix(self.root).unwrap_or(folder);
         let mut names = own.iter().filter_map(|name| name.to_str());
-        names.any(cache) || fastgate_cache::outputs::tagged(folder)
+        names.any(cache) || tagged(folder)
     }
 
-    fn passes(&self, name: &str, path: &Path) -> bool {
+    fn passes(&self, name: &str, path: &Path, kind: Option<std::fs::FileType>) -> bool {
         name == ".git"
-            || fastgate_base::ignored::ctest_note(path)
-            || self.caches == Caches::Pass
-                && (cache(name) || path.is_dir() && fastgate_cache::outputs::tagged(path))
+            || ctest_note(path)
+            || match self.caches {
+                Caches::Pass => cache(name),
+                Caches::Count => kind.is_some_and(|kind| kind.is_dir()) && cache_name(name),
+            }
     }
 
-    fn add(&mut self, path: &str) {
-        if self.set.as_ref().is_none_or(|set| set.holds(path)) {
-            self.found.insert(path.to_owned());
+    fn add(&mut self, path: String) {
+        if self.set.as_ref().is_none_or(|set| set.holds(&path)) {
+            self.found.insert(path);
         }
     }
 }
 
 fn cache(name: &str) -> bool {
-    name == "node_modules" || fastgate_cache::outputs::cache_name(name)
+    name == "node_modules" || cache_name(name)
 }
 
 /// The fewest items for which one more thread pays: files to read, and files to ask for their state.

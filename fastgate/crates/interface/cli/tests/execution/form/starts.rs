@@ -111,9 +111,8 @@ fn a_check_whose_folder_nobody_makes_is_no_pass_and_names_the_folder() {
 }
 
 /// A tool of a language is asked its version in the folder where its tests start. The stand-in for
-/// Bun answers that, and passes one test.
-#[test]
-fn the_tests_of_a_language_start_in_a_folder_that_a_recipe_makes() {
+/// Bun answers that, writes the caches a bundler leaves and passes one test.
+fn bundler() -> tempfile::TempDir {
     let bin = tempfile::tempdir().expect("a folder");
     let passed = "<testsuites tests=\"1\"><testsuite name=\"a.test.ts\" file=\"a.test.ts\" tests=\"1\">\
                   <testcase name=\"adds\" classname=\"\" time=\"0.1\" file=\"a.test.ts\"/>\
@@ -121,18 +120,28 @@ fn the_tests_of_a_language_start_in_a_folder_that_a_recipe_makes() {
     let bun = format!(
         "#!/bin/sh\ntest \"$*\" != --version || {{ echo 1.4.5; exit; }}\n\
          for word; do case $word in --reporter-outfile=*) out=${{word#*=}} ;; esac; done\n\
+         mkdir -p node_modules/.vite/vitest/hash node_modules/.vite-temp\n\
+         echo $$ > node_modules/.vite/vitest/hash/results.json\n\
+         echo $$ > node_modules/.vite-temp/config.timestamp-$$.mjs\n\
+         if test -f change; then echo changed >> a.test.ts; fi\n\
          echo 'bun test v1.4.5 (abc)'\nprintf '%s' '{passed}' > \"$out\"\n\
          printf 'a.test.ts:\\n(pass) adds\\n' >&2\n"
     );
     write_script(&bin.path().join("bun"), &bun);
+    bin
+}
+
+#[test]
+fn the_tests_of_a_language_start_in_a_folder_that_a_recipe_makes() {
+    let bin = bundler();
     let boundary = format!(
         "language: typescript\npaths: [web/**]\nroot: made/web\nrecipes: [copy]\nlint: false\n\
          format: false\ntypecheck: false\nenv: {{ PATH: '{}:/usr/bin:/bin' }}\n\
-         test: {{ unit: {{ tool: bun }} }}\n",
+         test: {{ unit: {{ tool: bun, reads: [made/web/**] }} }}\n",
         bin.path().display()
     );
-    let copy =
-        "run: [sh, -c, 'mkdir -p made && cp -r web made']\nreads: [web/**]\nwrites: [made/**]\n";
+    let copy = "run: [sh, -c, 'mkdir -p made && cp -r web made && mkdir -p made/web/node_modules']\n\
+                reads: [web/**]\nwrites: [made/**]\n";
     let project = Project::new(&[
         (".fastgate/fastgate.yaml", ""),
         (".fastgate/recipes/copy.yaml", copy),
@@ -141,13 +150,27 @@ fn the_tests_of_a_language_start_in_a_folder_that_a_recipe_makes() {
         ("web/package.json", "{ \"private\": true }\n"),
         (".gitignore", "made\n"),
     ]);
-    for reused in [false, true] {
+    let run = |checked: &str| {
         let (report, exit) = project.ask(&["run"]);
         assert_eq!(exit, 0, "{report:#}");
         let row = target(&report, "web.unit");
         assert_eq!(row["status"], "passed", "{report:#}");
+        let reused = checked == "reused";
+        if !reused {
+            assert_eq!(row["proof"]["checked"], checked, "{report:#}");
+        }
         assert_eq!(!row["reused"].is_null(), reused, "{report:#}");
-    }
+        let steps = report["steps"].as_array().expect("recipe steps");
+        assert_eq!(steps.len(), usize::from(!reused), "{report:#}");
+    };
+    run("stored");
+    run("reused");
+    project.write("elsewhere.txt", "another edit");
+    run("reused");
+    // A rewrite of the copied source still costs the recipe and the test their passes.
+    project.write("web/change", "");
+    run("not_stored");
+    run("not_stored");
 }
 
 /// The first check puts a folder where the log of the second one goes.

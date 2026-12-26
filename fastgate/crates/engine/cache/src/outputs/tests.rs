@@ -172,10 +172,12 @@ fn every_runners_cache_folders_are_outputs_by_a_fact_of_their_tool_or_the_list()
     for share in &shares {
         assert!(outputs.prune(&share.join("00/file")), "{share:?}");
     }
-    let table: [(&str, Option<Proof>, Option<Proof>); 23] = [
+    let table: [(&str, Option<Proof>, Option<Proof>); 25] = [
         ("target/debug", Some(Proof::Tool), Some(Proof::Tool)),
         ("node_modules/.cache", Some(Proof::Cache), None),
         (".vite", Some(Proof::Cache), None),
+        ("node_modules/.vite-temp", Some(Proof::Cache), None),
+        ("node_modules/.vitest", Some(Proof::Cache), None),
         (".turbo", Some(Proof::Cache), None),
         (".nx", Some(Proof::Cache), None),
         (".parcel-cache", Some(Proof::Cache), None),

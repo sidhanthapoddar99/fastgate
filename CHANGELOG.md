@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3
+
+Fixed
+
+- **Tool caches inside a recipe's copy no longer make the recipe and its tests run again.** A broad `writes: [target/view/**]` skips caches such as Vitest's `node_modules/.vite` and Vite's `node_modules/.vite-temp`. A recipe that names `web/node_modules/.vite/deps/**` still counts what it makes there.
+
 ## 0.9.2
 
 Added
