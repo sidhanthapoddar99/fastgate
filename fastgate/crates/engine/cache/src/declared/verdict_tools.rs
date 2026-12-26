@@ -90,7 +90,7 @@ pub fn interpreter(path: &std::path::Path) -> Result<Option<String>, Unkeyable> 
 /// The program that a script's first line, without its `#!`, starts: an absolute path, or the name
 /// that `env` looks up on the target's search path. `env` can also set variables and take options
 /// that start another program, so every other form of it names none.
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 fn named_interpreter(line: &str) -> Option<String> {
     let mut words = line.split_ascii_whitespace();
     let program = std::path::Path::new(words.next()?);
@@ -115,7 +115,7 @@ pub fn interpreter(_: &std::path::Path) -> Result<Option<String>, Unkeyable> {
     Ok(None)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::named_interpreter;
 

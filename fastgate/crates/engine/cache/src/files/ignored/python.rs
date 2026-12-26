@@ -142,7 +142,10 @@ fn package(
         Ok((installed_files(&portable(look, bytes)).into_bytes(), ()))
     })?;
     let origin = found.file(look, format!("{path}/direct_url.json"), |bytes| {
-        Ok((portable(look, bytes).into_bytes(), edited(bytes)))
+        // A file URL spells even a Windows checkout with forward slashes.
+        let root = fastgate_base::path::slashes_cow(&look.root)
+            .unwrap_or_else(|| look.root.to_string_lossy());
+        Ok((without_root(&root, bytes).into_bytes(), edited(bytes)))
     })?;
     let package = plain_name(name.split('-').next().unwrap_or(name));
     let folders = stays(look, home, &path, origin.flatten())?;
@@ -292,16 +295,19 @@ fn installed_files(record: &str) -> String {
 /// The text with the checkout's path replaced, so it reads the same in every worktree. A longer
 /// name that only begins like the checkout's is another path and stays.
 fn portable(look: &Look, bytes: &[u8]) -> String {
+    without_root(&look.root.to_string_lossy(), bytes)
+}
+
+fn without_root(root: &str, bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
-    let root = look.root.to_string_lossy();
-    let mut parts = text.split(root.as_ref());
+    let mut parts = text.split(root);
     let mut out = parts.next().unwrap_or_default().to_owned();
     for part in parts {
         let whole = part
             .chars()
             .next()
             .is_none_or(|next| !next.is_alphanumeric() && !"-_.".contains(next));
-        out.push_str(if whole { "<checkout>" } else { &root });
+        out.push_str(if whole { "<checkout>" } else { root });
         out.push_str(part);
     }
     out

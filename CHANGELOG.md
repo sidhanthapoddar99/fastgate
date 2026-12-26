@@ -4,6 +4,7 @@
 
 Fixed
 
+- On Windows, fastgate now finds a version manager's `.exe` in its own `bin` or `libexec` folder. Python packages installed from the checkout can reuse a pass across worktrees when their file URLs differ only in the checkout path.
 - A Rust group with short tests can now start while another group still has long tests queued.
 - When both home settings files exist, the warning tells you to keep the old file while older versions still use it.
 - Edits to an installed editable Python package now reach checks that name the package in `requirements.txt` or `setup.py`, as they already did for `pyproject.toml`.

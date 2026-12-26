@@ -161,7 +161,8 @@ impl Fixture {
         fs::write(path, text).expect("written");
     }
 
-    /// Other bytes of the same length and with the same write time.
+    /// Other bytes of the same length. Restore the write time where a separate change time
+    /// records the edit. On Windows give the write a distinct timestamp even on a coarse clock.
     fn swap(&self, path: &str, text: &str) {
         let path = self.root.join(path);
         let meta = fs::metadata(&path).expect("a file");
@@ -169,9 +170,15 @@ impl Fixture {
         // A tick, so the change time moves on a kernel with a coarse clock.
         sleep(Duration::from_millis(10));
         fs::write(&path, text).expect("written");
-        let times = FileTimes::new().set_modified(meta.modified().expect("a time"));
+        let old = meta.modified().expect("a time");
+        let changed = if cfg!(windows) {
+            old - Duration::from_secs(2)
+        } else {
+            old
+        };
+        let times = FileTimes::new().set_modified(changed);
         let file = File::options().write(true).open(&path).expect("opened");
-        file.set_times(times).expect("the old time");
+        file.set_times(times).expect("set the write time");
     }
 
     fn index(&self) -> PathBuf {

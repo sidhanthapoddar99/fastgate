@@ -2,10 +2,9 @@
 //! another boundary does not, and an unchanged tree keys alike in two runs and two checkouts of
 //! one commit.
 
-use super::{git, keyed, request_for_project, verdict};
-use crate::declared::{Derived, Hints, Sees};
+use super::{git, keyed, request_for_project};
+use crate::declared::{Derived, Sees};
 use crate::ordinary::{KeyedRun, Results, VerdictScope};
-use fastgate_base::test_wait::once;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, load, test_project};
 use std::ffi::OsString;
@@ -379,8 +378,13 @@ fn a_second_link_that_leaves_the_checkout_is_refused() {
 
 /// The stamps of the files beside the index, such as a compiler, save reading them again. They are
 /// written only when one is new, so an unchanged run writes nothing.
+/// Windows has no change time for the stamp and never keeps the hint.
+#[cfg(unix)]
 #[test]
 fn hints_are_written_once_and_read_by_the_next_run() {
+    use crate::declared::Hints;
+    use fastgate_base::test_wait::once;
+
     let fixture = Fixture::new();
     let (store, root) = (fixture.store(), &fixture.main.root);
     let tool = fixture.home.root().join("compiler");
@@ -392,7 +396,7 @@ fn hints_are_written_once_and_read_by_the_next_run() {
             files: &files,
             ..Derived::default()
         };
-        verdict(&request, &derived).unwrap()
+        super::verdict(&request, &derived).unwrap()
     };
     let none = store.hints(root);
     assert!(none.is_empty());

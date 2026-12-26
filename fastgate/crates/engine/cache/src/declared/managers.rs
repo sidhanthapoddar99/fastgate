@@ -185,8 +185,9 @@ fn manager(
     let Some(owner) = shims_owner(path) else {
         return Ok(None);
     };
+    let program = format!("{}{}", owner.1, std::env::consts::EXE_SUFFIX);
     for candidate in candidates(cwd, search, owner.1)
-        .chain(["bin", "libexec"].map(|folder| owner.0.join(folder).join(owner.1)))
+        .chain(["bin", "libexec"].map(|folder| owner.0.join(folder).join(&program)))
     {
         match paths.inspect_guarded(&candidate) {
             GuardedPath::Safe(resolved) if paths.is_executable(&resolved) => {
