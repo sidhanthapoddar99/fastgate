@@ -203,7 +203,7 @@ fastgate writes down what each check read, found and gave: the run graph, in its
 
 - It keeps names of files and digests, no content and no value of a variable.
 - `run_graph` in `--json` and one line of `fastgate why` say what the graph decided (or, under `beside`, would have done). `fastgate analyze graph` adds up many runs (`19_analyze.md`).
-- `WRONG GREEN` in `run-graph.log` means that the graph would have called something green that was red. Report it: it is a fault in fastgate.
+- `WRONG GREEN` in `run-graph.log` means that the graph called (or, under `beside`, would have called) something green that was red over the same files. Report it: it is a fault in fastgate.
 - Trouble with the graph never makes a run red. A graph that no run used for 31 days goes by itself.
 
 ### How the graph decides

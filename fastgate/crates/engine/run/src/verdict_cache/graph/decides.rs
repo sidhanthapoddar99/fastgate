@@ -5,8 +5,9 @@
 //! reuse anything at all, their marks end the results in the graph too, and the notes say what they
 //! would have done. So a machine can go back to them at any time.
 //!
-//! The passes still decide for a target that always runs, because its key names no file, and in a run
-//! that checks the passes themselves or that starts nothing.
+//! A target that always runs records its green in the graph too, for a whole gate's 24-hour
+//! reuse of it. The passes still decide in a run that checks the passes themselves (`--cache-shadow`
+//! audit) or that starts nothing.
 
 use super::super::decide::{Looked, run_parallel};
 use super::super::narrowed::{Builds, Place};

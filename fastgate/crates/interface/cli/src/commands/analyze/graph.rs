@@ -1,5 +1,5 @@
-//! `fastgate analyze graph`: how often the project's run graph would have answered as the passes
-//! did, and every green of the graph that was red.
+//! `fastgate analyze graph`: how the project's run graph compares with the kept passes, and every
+//! green of the graph that was red.
 
 use super::args::{Asked, filters_but};
 use super::page::{Column, Page, count, known, maybe, moment, percent, time};
@@ -15,7 +15,7 @@ pub(super) const DOC: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate analyze graph",
-            does: "The last 7 days of this project: how often its run graph would have answered as the kept passes did, what each answer is worth, and every green of the graph that was red",
+            does: "The last 7 days of this project: how its run graph compares with the kept passes, what each answer is worth, and every green of the graph that was red",
         },
         Example {
             run: "fastgate analyze graph --from export.zip --since 92d --until 1h --project shop --in-worktree main --command run --result failed --starter agent --fastgate 0.8.1 --full --top 20",
@@ -32,7 +32,10 @@ pub(super) const DOC: Doc = Doc {
     }],
     related: &["analyze", "analyze reuse", "projects"],
     exit_codes: &[
-        (0, "the runs were read, whatever the graph would have done"),
+        (
+            0,
+            "the runs were read, whatever the graph did or would have done",
+        ),
         (2, "a wrong filter, or a zip that is no export"),
         (3, "the store could not be read"),
     ],
@@ -44,15 +47,14 @@ pub(super) const DOC: Doc = Doc {
 
 pub(super) fn command() -> Command {
     Command::new("graph")
-        .about("Show how often the run graph would have answered as the kept passes did")
+        .about("Show how the run graph compares with the kept passes")
         .long_about(
-            "Show how often the project's run graph would have given the same answer as the kept \
-             passes, which alone decide, with the time that each answer is worth, and how much of \
-             the work was compared at all. Then every target and check that the graph had a green \
-             result for and that ended red, by its run, however long that list is. fastgate records \
-             this since 0.8.1, for as long as it keeps the run. `fastgate lint`, `typecheck` and \
-             `check` on their own keep no run, so they are not in it. It reads the records only \
-             and changes nothing.",
+            "Show how the project's run graph compares with the kept passes, with the time that \
+             each answer is worth, and how much of the work was compared at all. Then every target \
+             and check that the graph had a green result for and that ended red, by its run, \
+             however long that list is. fastgate records this since 0.8.1, for as long as it keeps \
+             the run. `fastgate lint`, `typecheck` and `check` on their own keep no run, so they \
+             are not in it. It reads the records only and changes nothing.",
         )
         .arg(source::from_arg())
         // Where both say the same, only their number is kept, and not whom it was of.
@@ -81,11 +83,11 @@ fn page(told: &Told, asked: &Asked, read: &Read, graph: &Graph) -> String {
     what_was_read(&mut page, told, asked, read);
     page.line("");
     if graph.runs == 0 {
-        page.line("None of them says what a run graph would have done, as no run of a fastgate before 0.8.1 does. --since reads further back, and --all-projects reads more.");
+        page.line("None of them says how the run graph compared with the kept passes, as no run of a fastgate before 0.8.1 does. --since reads further back, and --all-projects reads more.");
         return page.into_text();
     }
     page.line(format!(
-        "{} {} what the run graph would have done. The kept passes decide, unless this machine's config lets the graph do it.",
+        "{} {} how the run graph compared with the kept passes. The run graph decides by default; `run-graph: beside` in ~/.fastgate/fastgate.yaml puts the kept passes back.",
         count(graph.runs, "run"),
         if graph.runs == 1 { "says" } else { "say" }
     ));
@@ -165,7 +167,7 @@ fn kinds(page: &mut Page, graph: &Graph) {
     }
 }
 
-/// What was compared of the work that started, and what the graph alone would have avoided of it.
+/// What was compared of the work that started, and what the graph alone had a green result for.
 fn worth(page: &mut Page, graph: &Graph) {
     let started = &graph.started.all;
     let part = |of: &Time, whole: &Time| {
@@ -187,7 +189,7 @@ fn worth(page: &mut Page, graph: &Graph) {
     ));
     let avoided = &graph.avoided;
     page.line(format!(
-        "  the graph alone would have avoided {} of them that did not end red: {}, core time {}, {} of the core time",
+        "  of those that ran, the graph alone had a green result for {} that did not end red: {}, core time {}, {} of the core time",
         avoided.times,
         time(&avoided.time),
         time(&avoided.core),

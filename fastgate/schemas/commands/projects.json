@@ -24,7 +24,7 @@
                 "required": ["next_cleanup"],
                 "properties": {
                   "next_cleanup": {
-                    "description": "What goes of it by itself after the next runs, as `[retention]` in the global config says. A clean-up works two seconds after an answer at most, and the next one goes on. Old versions of incremental builds are not counted. Null when the global config could not be read, because then nothing goes.",
+                    "description": "What goes of it by itself after the next runs, as `retention` in the global config says. A clean-up works two seconds after an answer at most, and the next one goes on. Old versions of incremental builds are not counted. Null when the global config could not be read, because then nothing goes.",
                     "anyOf": [
                       { "type": "null" },
                       {

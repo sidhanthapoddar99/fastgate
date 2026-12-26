@@ -60,7 +60,7 @@ only for an exception:
     limit: 60m                           # one whole check
     case-limit: 30s                      # one single test
     parallel: true                       # may tests run side by side?
-    fail-fast: false                     # stop after the first red test?
+    fail-fast: true                      # stop after the first red test?
     reuse: true                          # true, whole or false: which earlier passes count
     wrap: [mise, exec, --]               # goes before every program
     env: { APP_MODE: test }

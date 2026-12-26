@@ -1,11 +1,11 @@
-//! `[merge]`: how `fastgate merge` lands a branch in this project.
+//! `merge`: how `fastgate merge` lands a branch in this project.
 
 use crate::config::de::Sourced;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `[merge]`: where branches land and the project's own commands around a landing.
+/// `merge`: where branches land and the project's own commands around a landing.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
