@@ -345,6 +345,8 @@ struct Pending {
     watch: boundary::Watch,
     /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
     observed: Vec<InputStamp>,
+    /// Why per-program rows of this target are withheld (e.g. a new ignored file came during run).
+    program_withheld: Option<String>,
     /// The files that a test opened in this run or for an earlier pass.
     learned: boundary::Recorded,
     /// Whether the target did not pass and opened a file beside its key, or may have. Only a pass

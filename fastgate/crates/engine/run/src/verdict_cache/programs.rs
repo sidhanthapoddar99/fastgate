@@ -144,7 +144,8 @@ impl Run<'_> {
         if rows.is_empty() {
             return;
         }
-        if let Some(why) = withheld {
+        let why = withheld.or_else(|| pending.and_then(|p| p.program_withheld.as_deref()));
+        if let Some(why) = why {
             if let Some((_, note)) = self.decisions.get_mut(target) {
                 note.programs.push(format!(
                     "the tests that ran kept no passes of their own: {why}"
@@ -188,7 +189,7 @@ impl Run<'_> {
         let action = action(self.loaded, (target, run), Built::Alone)?;
         let effective = effective_environment(environment, &run.env);
         let mut facts = match self.pending.get(target) {
-            Some(pending) => pending.before.facts().to_vec(),
+            Some(pending) => pending.before.beside_files(),
             None if run.wrap.is_empty() => Vec::new(),
             None => return None,
         };

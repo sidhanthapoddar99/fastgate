@@ -606,6 +606,7 @@ impl<'a> Run<'a> {
                 },
                 watch: boundary::Watch::Idle,
                 observed: Vec::new(),
+                program_withheld: None,
                 learned: boundary::Recorded::default(),
                 unread: false,
                 attempt,

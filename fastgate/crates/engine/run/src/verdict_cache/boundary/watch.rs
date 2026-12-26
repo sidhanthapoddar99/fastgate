@@ -20,16 +20,17 @@ pub(in crate::verdict_cache) enum Watch {
     Idle,
     /// What to watch once the target starts.
     Planned(Plan),
-    Armed(Observer),
-    Ended(Observed),
+    Armed(Observer, Vec<PathBuf>),
+    Ended(Observed, Vec<PathBuf>),
 }
 
 impl Watch {
-    /// The ignored entries planned to be watched before the target starts.
+    /// The ignored entries planned to be watched for this target.
     pub(in crate::verdict_cache) fn planned(&self) -> &[PathBuf] {
         match self {
+            Self::Idle => &[],
             Self::Planned(plan) => &plan.entries,
-            _ => &[],
+            Self::Armed(_, entries) | Self::Ended(_, entries) => entries,
         }
     }
 }
@@ -217,8 +218,13 @@ impl Watch {
     /// nothing.
     pub(in crate::verdict_cache) fn advance(&mut self, moment: Moment) {
         *self = match (std::mem::take(self), moment) {
-            (Self::Planned(plan), Moment::Start) => Self::Armed(plan.arm()),
-            (Self::Armed(observer), Moment::End) => Self::Ended(observer.finish()),
+            (Self::Planned(plan), Moment::Start) => {
+                let entries = plan.entries.clone();
+                Self::Armed(plan.arm(), entries)
+            }
+            (Self::Armed(observer, entries), Moment::End) => {
+                Self::Ended(observer.finish(), entries)
+            }
             (state, _) => state,
         };
     }
@@ -226,8 +232,8 @@ impl Watch {
     /// What the watch saw, ending it if it still runs. `None` when it never started.
     pub(in crate::verdict_cache) fn observed(self) -> Option<Observed> {
         match self {
-            Self::Armed(observer) => Some(observer.finish()),
-            Self::Ended(observed) => Some(observed),
+            Self::Armed(observer, _) => Some(observer.finish()),
+            Self::Ended(observed, _) => Some(observed),
             Self::Idle | Self::Planned(_) => None,
         }
     }

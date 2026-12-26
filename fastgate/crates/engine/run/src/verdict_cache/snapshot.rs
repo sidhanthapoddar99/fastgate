@@ -116,6 +116,15 @@ impl Snapshot {
         &self.facts
     }
 
+    /// The non-file facts excluding checkout Git state, which moves on every commit.
+    pub(super) fn beside_files(&self) -> Facts {
+        self.facts
+            .iter()
+            .filter(|(name, _)| name != GIT)
+            .cloned()
+            .collect()
+    }
+
     #[cfg(test)]
     pub(super) fn include(&mut self, stamp: fastgate_cache::input::InputStamp) {
         self.digest.take();

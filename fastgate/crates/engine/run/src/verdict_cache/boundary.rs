@@ -454,6 +454,14 @@ impl Run<'_> {
             return None;
         }
         self.warn_gaps(&observed.gaps);
+        if self.has_program_rows(&target.name)
+            && let Some(came) = self.beside(target, pending, observed.came.iter())
+        {
+            let top = &self.place.repo.top;
+            let own = came.strip_prefix(top).unwrap_or(came);
+            let file = self.redactor().ignored_description(own);
+            pending.program_withheld = Some(format!("{file} came while they ran"));
+        }
         if observed.stable.is_empty() && observed.changed.is_empty() {
             return None;
         }

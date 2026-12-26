@@ -190,18 +190,18 @@ mod moves {
             "a watch that never started cannot end"
         );
         watch.advance(Moment::Start);
-        assert!(matches!(watch, Watch::Armed(_)));
+        assert!(matches!(watch, Watch::Armed(..)));
         watch.advance(Moment::Start);
         assert!(
-            matches!(watch, Watch::Armed(_)),
+            matches!(watch, Watch::Armed(..)),
             "a second start arms nothing more"
         );
         watch.advance(Moment::End);
-        assert!(matches!(watch, Watch::Ended(_)));
+        assert!(matches!(watch, Watch::Ended(..)));
         watch.advance(Moment::Start);
         watch.advance(Moment::End);
         assert!(
-            matches!(watch, Watch::Ended(_)),
+            matches!(watch, Watch::Ended(..)),
             "an ended watch stays ended"
         );
     }
@@ -270,7 +270,7 @@ mod wide {
         let mut watch = Watch::plan_wide(&files, &outputs);
         assert!(matches!(&watch, Watch::Planned(plan) if plan.entries == [root.clone()]));
         watch.advance(Moment::Start);
-        assert!(matches!(watch, Watch::Armed(_)));
+        assert!(matches!(watch, Watch::Armed(..)));
         for path in [
             "src/lib.rs",
             "web/README.md",
