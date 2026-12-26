@@ -1,11 +1,5 @@
 # Changelog
 
-## Next
-
-Changed
-
-- Repeat `fastgate run --changed HEAD` after a Go source edit and fastgate runs the packages whose child processes Go could not check. It can then save a verified pass for later runs.
-
 ## 0.9.6
 
 Fixed

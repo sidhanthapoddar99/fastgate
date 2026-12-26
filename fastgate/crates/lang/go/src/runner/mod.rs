@@ -93,7 +93,6 @@ impl Runner for GoRunner<'_> {
             match self.trust(ctx, filter, &options, &selection) {
                 Some(trust) => {
                     let only_source = self.only_source
-                        && ctx.replay == ToolReplay::Allow
                         && self.config.is_none_or(|config| {
                             !config.has_prerequisites(ctx.target)
                                 && !config.runs.iter().any(|(parent, run)| {

@@ -93,17 +93,9 @@ impl Run<'_> {
             let counted = record.counted.as_ref();
             counted.is_some_and(|counted| counted.moved(&self.recheck(false)).0.is_none())
         });
-        if !same {
-            return Some(ToolReplay::Forget);
-        }
-        // A change against Git can stay the same for many runs. Without another file edit,
-        // finish the work that a run over the change alone can leave out. The comparison
-        // only asks for more work. It never vouches for a pass.
-        let (_, note) = self.decisions.get(target)?;
-        Some(if note.changed.iter().any(|part| part == "files") {
-            ToolReplay::Allow
-        } else {
-            ToolReplay::Complete
+        Some(match same {
+            true => ToolReplay::Allow,
+            false => ToolReplay::Forget,
         })
     }
 
