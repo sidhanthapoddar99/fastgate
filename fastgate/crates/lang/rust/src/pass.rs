@@ -16,7 +16,7 @@ use crate::metadata::{
 use fastgate_base::executable::{candidates, relative_entry};
 use fastgate_base::ignored::CARGO_TAG;
 use fastgate_base::toolchain_files;
-use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, TestsFrom, ToolQuery};
+use fastgate_run::language::{Ask, Fact, Ignored, Listed, PassInputs, TestsFrom, ToolQuery};
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind, RustBuild};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +35,7 @@ pub fn inputs(
     env: &BTreeMap<String, String>,
     ask: &Ask<'_>,
 ) -> Result<PassInputs, String> {
-    inputs_with(root, run, env, ask, (&Builds::none(), None))
+    inputs_with(root, run, env, ask, None, (&Builds::none(), None))
 }
 
 /// [`inputs`] with access to the run's build-folder notes and settled build placement, so a target
@@ -45,6 +45,7 @@ pub(crate) fn inputs_with(
     run: &Run,
     env: &BTreeMap<String, String>,
     ask: &Ask<'_>,
+    listed: Option<&Listed<'_>>,
     (builds, placement): (&Builds<'_>, Option<&Placement>),
 ) -> Result<PassInputs, String> {
     let RunKind::Rust(test) = &run.kind else {
@@ -109,7 +110,7 @@ pub(crate) fn inputs_with(
     };
     let runtime = settings(&cwd, env, &mut found)?;
     if test.runs_doctests() {
-        doctested(ask, (root, &cwd, &manifest), &metadata, &mut found);
+        doctested(ask, listed, (root, &cwd, &manifest), &metadata, &mut found);
     }
     let mut facts = vec![Fact::plain("cargo", cargo?), Fact::plain("rustc", rustc)];
     if !runtime.is_empty() {
@@ -201,6 +202,7 @@ fn decide_tests_from(
 /// Without that answer the listed packages still count, and a warning names the one that is not.
 fn doctested(
     ask: &Ask<'_>,
+    listed: Option<&Listed<'_>>,
     (root, cwd, manifest): (&Path, &Path, &Path),
     metadata: &Metadata,
     found: &mut Found,
@@ -224,7 +226,7 @@ fn doctested(
     let checkout = fastgate_workspace::git::checkout_root(root)
         .or_else(|| fastgate_base::path::canonical(root).ok())
         .unwrap_or_else(|| root.to_owned());
-    let scan = doctests::scan(&local, &checkout);
+    let scan = doctests::scan_listed(&local, &checkout, listed);
     found.warning = scan.warning.or_else(|| {
         Some(format!(
             "Rust doctest package at `{}:1` was not listed. A saved pass may miss an input.",

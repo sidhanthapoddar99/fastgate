@@ -23,7 +23,7 @@ impl Facts<'_> {
     }
 
     /// The names of the workspace's packages that `paths` hold: those whose manifest they take,
-    /// and the one around a glob that starts inside it and can hold Rust code.
+    /// or at least one Rust source of their own.
     pub(crate) fn cargo_packages(&self, workspace: &str, paths: &Globs) -> Vec<String> {
         let (_, held) = self.held_packages(workspace, paths);
         held.into_iter().map(|package| package.name).collect()
@@ -45,24 +45,19 @@ impl Facts<'_> {
 
     fn held_packages(&self, workspace: &str, paths: &Globs) -> (Arc<Vec<Package>>, Vec<Package>) {
         let all = self.members(workspace);
-        let around = |path: &str| {
-            let mut around = all.iter().filter(|package| within(path, &package.folder));
-            let first = around.next()?;
-            let nearest = around.fold(first, |a, b| match b.folder.len() > a.folder.len() {
-                true => b,
-                false => a,
-            });
-            Some(nearest.folder.clone())
-        };
-        let around: BTreeSet<_> = paths
-            .rust_bases(self)
-            .into_iter()
-            .filter_map(|path| around(&path))
-            .collect();
+        let bases = paths.rust_bases();
         let held = all
             .iter()
             .filter(|package| {
-                paths.holds(&join(&package.folder, MANIFEST)) || around.contains(&package.folder)
+                paths.holds(&join(&package.folder, MANIFEST))
+                    || bases.iter().any(|base| {
+                        let Some(at) = base.inside(&package.folder) else {
+                            return false;
+                        };
+                        self.any_file_of(at, &|path| {
+                            paths.holds(path) && package.owns_rust(path, &all)
+                        })
+                    })
             })
             .map(|package| Package {
                 name: package.name.clone(),
@@ -82,19 +77,9 @@ impl Facts<'_> {
         if !except.holds(&join(&package.folder, MANIFEST)) {
             return false;
         }
-        let deeper: Vec<&str> = all
-            .iter()
-            .filter(|other| {
-                other.folder != package.folder && within(&other.folder, &package.folder)
-            })
-            .map(|other| other.folder.as_str())
-            .collect();
-        let own_rs = |path: &str| {
-            path.ends_with(".rs")
-                && !deeper.iter().any(|sub| within(path, sub))
-                && paths.holds(path)
-        };
-        !self.any_file(&package.folder, &|path| own_rs(path) && !except.holds(path))
+        !self.any_file(&package.folder, &|path| {
+            paths.holds(path) && !except.holds(path) && package.owns_rust(path, all)
+        })
     }
 
     /// Every member: the ones that the workspace names, and each package inside it that one of
@@ -192,6 +177,16 @@ impl Facts<'_> {
     }
 }
 
+impl Package {
+    /// A nested member owns its own sources even when a parent glob matches them.
+    fn owns_rust(&self, path: &str, all: &[Package]) -> bool {
+        path.ends_with(".rs")
+            && !all
+                .iter()
+                .any(|other| other.folder.len() > self.folder.len() && within(path, &other.folder))
+    }
+}
+
 fn strings(section: &Value, key: &str) -> Vec<String> {
     let list = section.get(key).and_then(Value::as_array);
     let texts = list.into_iter().flatten().filter_map(Value::as_str);
@@ -255,6 +250,31 @@ mod tests {
     }
 
     #[test]
+    fn only_a_manifest_or_a_matching_rust_file_adds_a_package() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        fs::write(root.join(MANIFEST), "[workspace]\nmembers = ['crates/*']").unwrap();
+        for name in ["a", "b", "c"] {
+            let folder = root.join("crates").join(name);
+            fs::create_dir_all(folder.join("src")).unwrap();
+            let manifest = format!("[package]\nname = '{name}'");
+            fs::write(folder.join(MANIFEST), manifest).unwrap();
+            fs::write(folder.join("src/lib.rs"), "").unwrap();
+        }
+        fs::write(root.join("crates/b/limits.json"), "{}").unwrap();
+        let facts = Facts::new(root);
+        let packages = |extra| {
+            let globs = Globs::new(["crates/a/**", "crates/b/limits.json", extra].into_iter());
+            assert!(globs.holds("crates/b/limits.json"));
+            facts.cargo_packages("", &globs)
+        };
+        assert_eq!(packages("crates/b/limits.json/**"), ["a"]);
+        assert_eq!(packages("crates/b/lim*"), ["a"]);
+        assert_eq!(packages("crates/*/src/*.rs"), ["a", "b", "c"]);
+        assert_eq!(packages("crates/c/Cargo.toml"), ["a", "c"]);
+    }
+
+    #[test]
     fn a_data_file_inside_another_crate_does_not_pull_that_crate_in() {
         let dir = tempfile::tempdir().expect("tempdir");
         let write = |rel: &str, text: &str| {
@@ -268,6 +288,9 @@ mod tests {
                 &format!("crates/{name}/Cargo.toml"),
                 &format!("[package]\nname = '{name}'\nversion = '0.1.0'\n"),
             );
+        }
+        for name in ["c", "d", "e"] {
+            write(&format!("crates/{name}/src/lib.rs"), "");
         }
         let facts = Facts::new(dir.path());
         let globs = Globs::new(

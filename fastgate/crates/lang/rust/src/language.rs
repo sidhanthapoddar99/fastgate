@@ -5,7 +5,9 @@ use crate::{builds, jobs, runner};
 use fastgate_base::toolchain_files;
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, Builds, CaseMemory, Language, PassInputs, Setting, ToolStart};
+use fastgate_run::language::{
+    Ask, Builds, CaseMemory, Language, Listed, PassInputs, Setting, ToolStart,
+};
 use fastgate_run::machine::Share;
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind};
@@ -115,6 +117,17 @@ impl Language for Rust<'_> {
         env: &BTreeMap<String, String>,
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
+        self.listed_inputs(root, run, env, ask, None)
+    }
+
+    fn listed_inputs(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+        ask: &Ask<'_>,
+        listed: Option<&Listed<'_>>,
+    ) -> Option<Result<PassInputs, String>> {
         let RunKind::Rust(_) = &run.kind else {
             return None;
         };
@@ -123,6 +136,7 @@ impl Language for Rust<'_> {
             run,
             env,
             ask,
+            listed,
             (&self.builds, self.placement.as_ref()),
         ))
     }

@@ -1,7 +1,9 @@
 //! Markdown chooses the examples. Rust tokens inside each compiled example
 //! distinguish an actual macro from a comment or a quoted sample program.
 
-use super::{Assembled, Code, Kind, Named, Token, cooked, line_at, names_a_file_macro, tokens};
+use super::{
+    Assembled, Code, Kind, MACROS, Named, Token, cooked, line_at, names_a_file_macro, tokens,
+};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 const UNREADABLE: &str = "contains a Rust example the scan cannot parse";
@@ -258,4 +260,98 @@ fn unbalanced(tokens: &[Token]) -> Option<usize> {
         stack.push((close, token.start));
     }
     stack.first().map(|&(_, at)| at)
+}
+
+impl Code<'_> {
+    fn invocation(&self, mut at: usize) -> Option<usize> {
+        if self.punct(at, ':') && self.punct(at + 1, ':') {
+            at += 2;
+        }
+        while self.ident(at).is_some() && self.punct(at + 1, ':') && self.punct(at + 2, ':') {
+            at += 3;
+        }
+        (self.ident(at).is_some() && self.called(at)).then_some(at)
+    }
+
+    fn standard(&self, start: usize, call: usize) -> bool {
+        let start = start + usize::from(self.punct(start, ':')) * 2;
+        start == call || (call == start + 3 && matches!(self.ident(start), Some("std" | "core")))
+    }
+
+    /// A nonliteral fragment can finish a file macro's name or supply its argument.
+    /// Keep that uncertainty, even when the fragment itself reads nothing.
+    pub(super) fn doc_text(&self, call: usize, depth: usize) -> Option<(usize, String)> {
+        if depth > 64 {
+            return None;
+        }
+        let mut at = call + 3;
+        match self.ident(call)? {
+            "concat" => {}
+            "stringify" | "env" | "option_env" | "line" | "column" | "file" | "module_path"
+            | "cfg" => return Some((self.arguments_end(at, depth + 1)?, "\0".into())),
+            _ => return None,
+        }
+        let mut text = String::new();
+        while !self.closes(at) {
+            if let Some(inner) = self.invocation(at) {
+                if !self.standard(at, inner) {
+                    return None;
+                }
+                let (end, part) = self.doc_text(inner, depth + 1)?;
+                text.push_str(&part);
+                at = end + 1;
+            } else {
+                text.push_str(&self.path(at)?);
+                at += 1;
+            }
+            if self.punct(at, ',') {
+                at += 1;
+            } else if !self.closes(at) {
+                return None;
+            }
+        }
+        if text.contains('\0') && (names_a_file_macro(&text) || split_name(&text)) {
+            return None;
+        }
+        Some((at, text))
+    }
+
+    fn arguments_end(&self, mut at: usize, nesting: usize) -> Option<usize> {
+        let mut depth = 0;
+        while let Some(token) = self.tokens.get(at) {
+            if token.kind == Kind::Ident
+                && let Some(inner) = self.invocation(at)
+            {
+                if !self.standard(at, inner) {
+                    return None;
+                }
+                at = self.doc_text(inner, nesting)?.0 + 1;
+                continue;
+            }
+            if self.closes(at) {
+                if depth == 0 {
+                    return Some(at);
+                }
+                depth -= 1;
+            } else if self.opens(at) {
+                depth += 1;
+            }
+            at += 1;
+        }
+        None
+    }
+}
+
+/// Either side of an unknown fragment can be part of a file macro's name.
+fn split_name(text: &str) -> bool {
+    text.match_indices('\0').any(|(at, _)| {
+        let (before, after) = text.split_at(at);
+        let word = |c: char| !c.is_alphanumeric() && c != '_';
+        let left = before.rsplit(word).next().unwrap_or_default();
+        let right = after[1..].split(word).next().unwrap_or_default();
+        MACROS.iter().any(|name| {
+            (!left.is_empty() && name.starts_with(left))
+                || (!right.is_empty() && name.ends_with(right))
+        })
+    })
 }

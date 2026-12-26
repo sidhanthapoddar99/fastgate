@@ -170,6 +170,9 @@ impl Default for SettledAnswer {
 /// threads at once.
 pub type Ask<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + Sync + 'a;
 
+/// The absolute paths Git lists below an absolute folder in this snapshot.
+pub type Listed<'a> = dyn Fn(&Path) -> Vec<PathBuf> + 'a;
+
 /// What a passing run of a target depends on beyond its declared inputs, as its language derives
 /// it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -410,6 +413,19 @@ pub trait Language: Sync {
         None
     }
 
+    /// As [`Self::pass_inputs`], with the current listing for languages that discover
+    /// a folder of inputs while reading the sources.
+    fn listed_inputs(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+        ask: &Ask<'_>,
+        _listed: Option<&Listed<'_>>,
+    ) -> Option<Result<PassInputs, String>> {
+        self.pass_inputs(root, run, env, ask)
+    }
+
     /// Files a read audit can account for even when external state forbids reusing a pass.
     /// Only the diagnostic run, which never takes or stores a pass, may use this answer.
     fn audit_inputs(
@@ -418,8 +434,9 @@ pub trait Language: Sync {
         run: &Run,
         env: &BTreeMap<String, String>,
         ask: &Ask<'_>,
+        listed: &Listed<'_>,
     ) -> Option<Result<PassInputs, String>> {
-        self.pass_inputs(root, run, env, ask)
+        self.listed_inputs(root, run, env, ask, Some(listed))
     }
 
     /// The questions that settle the answer to `query`, one that `pass_inputs` asks, together with
@@ -570,12 +587,13 @@ impl<'a> Languages<'a> {
         env: &BTreeMap<String, String>,
         ask: &Ask<'_>,
         audit: bool,
+        listed: &Listed<'_>,
     ) -> Option<Result<PassInputs, String>> {
         let language = self.of(run)?;
         if audit {
-            language.audit_inputs(root, run, env, ask)
+            language.audit_inputs(root, run, env, ask, listed)
         } else {
-            language.pass_inputs(root, run, env, ask)
+            language.listed_inputs(root, run, env, ask, Some(listed))
         }
     }
 

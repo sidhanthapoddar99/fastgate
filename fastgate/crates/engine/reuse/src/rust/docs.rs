@@ -48,12 +48,24 @@ pub enum Base {
     Package,
 }
 
+/// A path made from a literal folder, a macro argument and a literal ending.
+/// The argument may itself contain folder separators.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PartialPath {
+    pub kind: Macro,
+    pub folder: String,
+    pub prefix: String,
+    pub suffix: String,
+}
+
 /// What one source says about the files that rustdoc reads for it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Named {
     /// Each path that a file macro gives, with the folder it begins in. A fixed file below
     /// `OUT_DIR` is not among them, because the build script that writes it stands for it.
     pub files: Vec<(Macro, Base, String)>,
+    /// File macros whose arguments select a set of files below the source folder.
+    pub partial: Vec<PartialPath>,
     /// Each plain path that a `path` attribute gives a module, as written.
     pub modules: Vec<String>,
     /// Why the source may bring in a file that no path above names.
@@ -99,6 +111,7 @@ impl Named {
         self.doubts(&other);
         self.files.extend(other.files);
         self.modules.extend(other.modules);
+        self.partial.extend(other.partial);
     }
 
     /// Moves each line this names by `to`, as for text that is part of a larger one.
@@ -212,6 +225,9 @@ impl Code<'_> {
                             named.files.push((kind(name), base, path))
                         }
                         Some(Place::Built) => {}
+                        None if let Some(path) = self.partial(kind(name), at + 3) => {
+                            named.partial.push(path);
+                        }
                         None => named.uncertain(MADE, line()),
                     }
                 }
@@ -219,8 +235,8 @@ impl Code<'_> {
                     if let Some(docs) = docs.as_deref_mut()
                         && self.in_doc(at, &attributes) =>
                 {
-                    if let Some(text) = self.doc_concat(at + 3) {
-                        docs.insert(self.tokens[at].start, text);
+                    if let Some((end, text)) = self.doc_text(at, 0) {
+                        docs.insert(self.tokens[at].start, (self.tokens[end].end, text));
                     } else {
                         named.uncertain(IN_TEXT, line());
                     }
@@ -251,22 +267,6 @@ impl Code<'_> {
         at.checked_sub(3).is_some_and(|i| {
             self.called(i) && self.ident(i).is_some_and(|name| MACROS.contains(&name))
         })
-    }
-
-    /// Adjacent pieces of a doc string can spell a macro name together.
-    /// A nested expression may supply any name, so only accept plain strings.
-    fn doc_concat(&self, mut at: usize) -> Option<(usize, String)> {
-        let mut text = String::new();
-        while !self.closes(at) {
-            text.push_str(&self.path(at)?);
-            at += 1;
-            if self.punct(at, ',') {
-                at += 1;
-            } else if !self.closes(at) {
-                return None;
-            }
-        }
-        Some((self.tokens[at].end, text))
     }
 
     /// The places of each attribute's brackets, `#[..]` or `#![..]`.
@@ -349,6 +349,45 @@ impl Code<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Only a macro argument between literal strings can vary here. A call that builds
+    /// the path itself may read other files or lead outside the known folder.
+    fn partial(&self, kind: Macro, at: usize) -> Option<PartialPath> {
+        if self.ident(at) != Some("concat") || !self.called(at) {
+            return None;
+        }
+        let mut next = at + 3;
+        let mut head = String::new();
+        while !self.punct(next, '$') {
+            head.push_str(&self.path(next)?);
+            if !self.punct(next + 1, ',') {
+                return None;
+            }
+            next += 2;
+        }
+        self.ident(next + 1)?;
+        next += 2;
+        let mut suffix = String::new();
+        while self.punct(next, ',') && !self.closes(next + 1) {
+            suffix.push_str(&self.path(next + 1)?);
+            next += 2;
+        }
+        next += usize::from(self.punct(next, ','));
+        let (folder, prefix) = head.rsplit_once('/')?;
+        if !self.closes(next)
+            || folder.is_empty()
+            || suffix.is_empty()
+            || suffix.contains(['/', '\\'])
+        {
+            return None;
+        }
+        Some(PartialPath {
+            kind,
+            folder: folder.into(),
+            prefix: prefix.into(),
+            suffix,
+        })
     }
 
     /// The value of the plain string at `at`.
