@@ -29,7 +29,7 @@ fastgate is the testing layer for this way of working. It runs your project's te
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/ruff-dark.svg">
-    <img src="assets/ruff-light.svg" width="880" alt="Seconds to test ruff, cargo test against fastgate: Nothing changed 46 s against 0.31 s; One small edit 46 s against 1.7 s; New worktree 298 s against 8 s; First run, nothing built 292 s against 274 s. Bad tests caught: 1 of 5 against 5 of 5.">
+    <img src="assets/ruff-light.svg" width="880" alt="Seconds to test ruff, cargo test against fastgate: Nothing changed 46 s against 0.31 s; One small edit 46 s against 1.7 s; New worktree 298 s against 8.2 s; First run, nothing built 292 s against 278 s. Bad tests caught: 1 of 5 against 5 of 5.">
   </picture>
 </p>
 
@@ -147,17 +147,17 @@ Reusing proven passes across checkouts also makes every loop shorter. Here is fa
 
 | Project | Language | Against | Nothing changed | Small edit | Shared code edited | New worktree | Four worktrees at once | First run |
 |---|---|---|---|---|---|---|---|---|
-| [ruff](https://github.com/astral-sh/ruff) | Rust | `cargo test` | **149×** | **27×** | **22% faster** | **37×** | – | **6% faster** |
-| 15+ private crates | Rust | `cargo test` | **165×** | **27×** | **2.5×** | **12×** | **23×** | **34% faster** |
-| [prometheus](https://github.com/prometheus/prometheus) | Go | `go test` | **5.5×** | 16% slower | **6% faster** | **44% faster** | **36% faster** | 6% slower |
-| [pydantic](https://github.com/pydantic/pydantic) | Python | `pytest` | **529×** | **3.5×** | **3.4×** | **3.8×** | **34% faster** | **3.4×** |
-| [elysia](https://github.com/elysiajs/elysia) | TypeScript | `bun test` | **35×** | **2.5×** | **2.5×** | **2.4×** | – | **2.6×** |
-| [vite](https://github.com/vitejs/vite) | TypeScript | `vitest run` | **16×** | 15% slower | 18% slower | 13% slower | – | 13% slower |
-| [metro](https://github.com/facebook/metro) | JavaScript | `jest` | **127×** | ≈ | ≈ | ≈ | 12% slower | ≈ |
-| [mbedtls](https://github.com/Mbed-TLS/mbedtls) | C | `ctest` | **3.6×** | **16×** | **20% faster** | **26% faster** | **16% faster** | 5% slower |
-| [abseil](https://github.com/abseil/abseil-cpp) | C++ | `ctest` | **241×** | **3.4×** | **8% faster** | **6.6×** | **9.7×** | **9% faster** |
+| [ruff](https://github.com/astral-sh/ruff) | Rust | `cargo test` | **149×** | **27×** | **22% faster** | **36×** | – | **5% faster** |
+| 15+ private crates | Rust | `cargo test` | **182×** | **27×** | **2.4×** | **12×** | **23×** | **35% faster** |
+| [prometheus](https://github.com/prometheus/prometheus) | Go | `go test` | **5.6×** | 17% slower | ≈ | **42% faster** | **23% faster** | **5% faster** |
+| [pydantic](https://github.com/pydantic/pydantic) | Python | `pytest` | **529×** | **3.6×** | **3.5×** | **3.8×** | **29% faster** | **3.4×** |
+| [elysia](https://github.com/elysiajs/elysia) | TypeScript | `bun test` | **35×** | **2.5×** | **2.5×** | **2.6×** | – | **2.6×** |
+| [vite](https://github.com/vitejs/vite) | TypeScript | `vitest run` | **16×** | 15% slower | 18% slower | 13% slower | – | 10% slower |
+| [metro](https://github.com/facebook/metro) | JavaScript | `jest` | **141×** | ≈ | ≈ | ≈ | 13% slower | ≈ |
+| [mbedtls](https://github.com/Mbed-TLS/mbedtls) | C | `ctest` | **3.8×** | **45% faster** | **21% faster** | **27% faster** | **16% faster** | ≈ |
+| [abseil](https://github.com/abseil/abseil-cpp) | C++ | `ctest` | **241×** | ≈ | **8% faster** | **5.3×** | **6.7×** | **9% faster** |
 
-**×** is how many times faster fastgate is. Under 2×, the table gives the time saved or added: **44% faster** takes 44% less time, and 12% slower takes 12% more. **≈** is within 3%.
+**×** is how many times faster fastgate is. Under 2×, the table gives the time saved or added: **42% faster** takes 42% less time, and 13% slower takes 13% more. **≈** is within 3%.
 
 **Small edit** changes code that little else uses. **Shared code edited** changes code that most of the project depends on, so almost everything has to be built and tested again.
 
@@ -166,7 +166,7 @@ Reusing proven passes across checkouts also makes every loop shorter. Here is fa
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/seconds-dark.svg">
-    <img src="assets/seconds-light.svg" width="880" alt="Seconds of each project's own test command, then of fastgate. Nothing changed: ruff 46.1 and 0.31, 15+ private crates 54.5 and 0.33, prometheus 3.6 and 0.65, pydantic 74.1 and 0.14, elysia 3.5 and 0.1, vite 3.3 and 0.21, metro 12.7 and 0.1, mbedtls 13.6 and 3.8, abseil 21.7 and 0.09. Small edit: ruff 46.2 and 1.7, 15+ private crates 56.3 and 2.1, prometheus 7.5 and 8.7, pydantic 74.3 and 21.4, elysia 3.5 and 1.4, vite 3.3 and 3.8, metro 12.8 and 12.8, mbedtls 13.6 and 0.85, abseil 24.5 and 7.2. Shared code edited: ruff 96.2 and 74.8, 15+ private crates 64.6 and 26.3, prometheus 103 and 97.3, pydantic 74.1 and 21.5, elysia 3.5 and 1.4, vite 3.3 and 3.9, metro 12.7 and 13.1, mbedtls 26.2 and 21, abseil 223 and 206. New worktree: ruff 298 and 8, 15+ private crates 211 and 17.2, prometheus 97.9 and 54.6, pydantic 90 and 23.5, elysia 3.4 and 1.4, vite 3.9 and 4.4, metro 19.8 and 19.9, mbedtls 27 and 20, abseil 236 and 35.5. Four worktrees at once: 15+ private crates 779 and 34.5, prometheus 274 and 175, pydantic 95.3 and 62.8, metro 58.3 and 65.1, mbedtls 71.9 and 60.4, abseil 950 and 98. First run: ruff 292 and 274, 15+ private crates 211 and 139, prometheus 175 and 186, pydantic 84 and 24.8, elysia 3.6 and 1.4, vite 3.9 and 4.4, metro 19.7 and 19.8, mbedtls 27.2 and 28.5, abseil 232 and 212.">
+    <img src="assets/seconds-light.svg" width="880" alt="Seconds of each project's own test command, then of fastgate. Nothing changed: ruff 46.1 and 0.31, 15+ private crates 54.5 and 0.3, prometheus 3.6 and 0.64, pydantic 74.1 and 0.14, elysia 3.5 and 0.1, vite 3.3 and 0.21, metro 12.7 and 0.09, mbedtls 13.6 and 3.6, abseil 21.7 and 0.09. Small edit: ruff 46.2 and 1.7, 15+ private crates 56.3 and 2.1, prometheus 7.5 and 8.8, pydantic 74.3 and 20.8, elysia 3.5 and 1.4, vite 3.3 and 3.8, metro 12.8 and 12.9, mbedtls 13.6 and 7.5, abseil 24.5 and 24.6. Shared code edited: ruff 96.2 and 75, 15+ private crates 64.6 and 26.7, prometheus 103 and 100, pydantic 74.1 and 21.1, elysia 3.5 and 1.4, vite 3.3 and 3.9, metro 12.7 and 13.1, mbedtls 26.2 and 20.8, abseil 223 and 206. New worktree: ruff 298 and 8.2, 15+ private crates 211 and 17.1, prometheus 97.9 and 57, pydantic 90 and 23.4, elysia 3.4 and 1.3, vite 3.9 and 4.4, metro 19.8 and 20.1, mbedtls 27 and 19.7, abseil 236 and 44.6. Four worktrees at once: 15+ private crates 779 and 33.5, prometheus 274 and 211, pydantic 95.3 and 67.6, metro 58.3 and 66, mbedtls 71.9 and 60.4, abseil 950 and 141. First run: ruff 292 and 278, 15+ private crates 211 and 138, prometheus 175 and 166, pydantic 84 and 24.7, elysia 3.6 and 1.4, vite 3.9 and 4.3, metro 19.7 and 19.9, mbedtls 27.2 and 28.1, abseil 232 and 211.">
   </picture>
 </p>
 
@@ -177,36 +177,37 @@ Two more questions about ruff: how long a pull request takes from an empty build
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/pull-requests-dark.svg">
-    <img src="assets/pull-requests-light.svg" width="880" alt="Seconds to check a ruff pull request from an empty build folder, as CI does, the average of five: cargo test 292.6; cargo test, no debug info 268.2; cargo nextest 318.6; fastgate 213.9.">
+    <img src="assets/pull-requests-light.svg" width="880" alt="Seconds to check a ruff pull request from an empty build folder, as CI does, the average of five: cargo test 292.6; cargo test, no debug info 268.2; cargo nextest 318.6; fastgate 262.4.">
   </picture>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/commits-dark.svg">
-    <img src="assets/commits-light.svg" width="880" alt="Seconds per ruff commit, twenty commits one after another on a warm machine. Average: cargo test 120.8, cargo test, no debug info 103.4, cargo nextest 145.0, fastgate 89.9. Each commit, cargo test and fastgate: 1 dependency 54 and 42; 2 dependency 50 and 43; 3 ty 197 and 156; 4 ty 135 and 92; 5 ty 155 and 119; 6 ty 103 and 69; 7 linter 67 and 53; 8 ty 50 and 43; 9 ty 156 and 111; 10 ty 201 and 160; 11 linter 189 and 122; 12 ty 112 and 81; 13 ty 161 and 104; 14 ty 51 and 57; 15 docs 50 and 43; 16 ty 133 and 99; 17 ty 160 and 117; 18 ty 156 and 113; 19 linter 72 and 57; 20 ty 164 and 114.">
+    <img src="assets/commits-light.svg" width="880" alt="Seconds per ruff commit, twenty commits one after another on a warm machine. Average: cargo test 120.8, cargo test, no debug info 103.4, cargo nextest 145.0, fastgate 90.2. Each commit, cargo test and fastgate: 1 dependency 54 and 43; 2 dependency 50 and 43; 3 ty 197 and 157; 4 ty 135 and 93; 5 ty 155 and 118; 6 ty 103 and 69; 7 linter 67 and 53; 8 ty 50 and 43; 9 ty 156 and 111; 10 ty 201 and 161; 11 linter 189 and 124; 12 ty 112 and 82; 13 ty 161 and 105; 14 ty 51 and 57; 15 docs 50 and 43; 16 ty 133 and 99; 17 ty 160 and 116; 18 ty 156 and 112; 19 linter 72 and 59; 20 ty 164 and 114.">
   </picture>
 </p>
 
-In a pull request, fastgate runs what the change can reach, with `--changed` against the commit before it, while the other commands run everything. Each starts with no build and no earlier pass. fastgate was faster than `cargo test` on 19 of the 20 commits. On commit 14 it took 57 s against 51 s. `cargo test` ended red on 2 of the 5 pull requests and 9 of the 20 commits, from one or two `ty_server` tests that pass when they run in a process of their own, as they do under nextest and fastgate.
+In a pull request, fastgate runs what the change can reach, with `--changed` against the commit before it, while the other commands run everything. Each starts with no build and no earlier pass. A change of test data runs every package since 0.9, which was so in four of the five pull requests: up to 0.8.1 the config could say which packages read it, and the average was 213.9 s. This comes back in a later release. fastgate was faster than `cargo test` on 19 of the 20 commits. On commit 14 it took 57 s against 51 s. `cargo test` ended red on 2 of the 5 pull requests and 9 of the 20 commits, from one or two `ty_server` tests that pass when they run in a process of their own, as they do under nextest and fastgate.
 
 ### How it was measured
 
-Five EC2 m7a.2xlarge servers (8 cores, 32 GB) side by side on 25 December 2026, all with fastgate 0.8.1. Two of its settings are not the defaults: it may use all 8 cores, as the other commands do, where it normally keeps a quarter of them free, and its look for known vulnerabilities is off. Each fastgate number is the average of two runs, or the middle one of three or more where the runs differ with no order in them. Two numbers are the average of more runs, as the list below says. In the ruff charts each pull request and each commit ran once. So read a difference of a few percent as no difference. The other commands were measured earlier on the same kind of server and the same project versions, and their numbers are kept, because they do not change when fastgate does. fastgate builds Rust tests without debug info by default, and that is a large part of its gain on Rust, so the ruff charts above also compare `cargo test` without debug info.
+Five EC2 m7a.2xlarge servers (8 cores, 32 GB) side by side on 26 December 2026, all with fastgate 0.9.1. Two of its settings are not the defaults: it may use all 8 cores, as the other commands do, where it normally keeps a quarter of them free, and its look for known vulnerabilities is off. Each fastgate number is the average of two runs, or the middle one of three or more where the runs differ with no order in them. The shared edit of prometheus is the average of eight. In the ruff charts each pull request and each commit ran once. So read a difference of a few percent as no difference. The other commands were measured earlier on the same kind of server and the same project versions, and their numbers are kept, because they do not change when fastgate does. fastgate builds Rust tests without debug info by default, and that is a large part of its gain on Rust, so the ruff charts above also compare `cargo test` without debug info.
 
-- **The first run of its kind can cost more than the next ones.** Where it does so every time, the number is the average of the first two. The first unchanged run after a build takes 7.4 s in mbedtls, because a test passed only at its second try during the build's run, and each one after that takes 0.11 s. The first new worktree takes 25.6 s in the private crates and 9.3 s in ruff, and each one after that 8.8 s and 6.7 s. pydantic's first run took 26.7 s and then 22.9 s, and `pytest` alone 88.7 s and then 79.2 s.
-- **prometheus, first run:** the 6% are less than the scatter. The three runs took 166 to 193 s, and earlier runs of `go test` 173 to 197 s. One package writes to the disk and waits for it, which took 57 to 87 s of each fastgate run. The same package makes the runs after a shared edit differ, 91 to 108 s, so that number is the average of eight.
+- **The first run of its kind can cost more than the next ones.** Where it does so every time, the number is the average of the first two. The first unchanged run after a build takes 7.1 s in mbedtls, because a test passed only at its second try during the build's run, and each one after that takes 0.11 s. The first new worktree takes 25.7 s in the private crates and 9.3 s in ruff, and each one after that 8.5 s and 7 s. pydantic's first run took 26.8 s and then 22.7 s, and `pytest` alone 88.7 s and then 79.2 s.
+- **prometheus, first run:** the 5% are less than the scatter. Both runs took 166 s, those of 0.8.1 166 to 193 s, and earlier runs of `go test` 173 to 197 s. One package writes to the disk and waits for it, which took 58 s of each fastgate run. The same package makes the runs after a shared edit differ, 92 to 107 s.
+- **prometheus, four worktrees at once:** the seven runs took 178 to 230 s. The time depends on how many cores each worktree got at its start, because `go test` cannot take more later.
 - **abseil** has a new config, which is what `fastgate init` writes and a few lines of a developer. Its numbers cannot be compared with those of earlier versions of this page.
-- **abseil, small edit:** the average of 13 runs, 4.4 to 17 s. Building and everything around it takes 4.2 s in each of them. The rest are tests that fastgate runs again by chance: it repeats 1% of the passes it could reuse, to find a wrong one, and a few of abseil's tests take 3 to 13 s.
-- **vite:** its config names the files that its tests write themselves, as fastgate advises. Without those lines fastgate tests it again every time. With nothing changed, one of 12 runs repeated its pass by the same chance and took 3.7 s. The number in the table is the middle one, 0.21 s.
+- **C and C++, small edit:** 0.9 builds only what changed, but then runs the whole group of tests. Up to 0.8.1 each test program kept a pass of its own, and abseil's small edit took 7 s, not 24.6 s. The same holds for abseil's new worktrees, 35.5 s with 0.8.1. This comes back in a later release.
+- **vite:** its config names the files that its tests write themselves, as fastgate advises. Without those lines fastgate tests it again every time.
 - **elysia, four worktrees at once** is left out, because its own command failed tests in every run when four ran at the same time. ruff and vite have no number of their own command there.
 
 The scripts are in [`scripts/bench/`](scripts/bench/).
 
 ### Where it does not help
 
-- **The first run** builds and tests everything, so it often takes about as long as your own command. In C and C++ it also fills the compile cache that fastgate's worktrees share, which makes abseil's next worktree 6.6× faster.
-- **After an edit, only Rust, Go, C and C++ run just what the edit can reach.** The other languages run the whole group of tests again. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. vite and metro do not: after an edit metro takes as long as its own command, and vite 15 to 18% longer. In Go, a small edit in prometheus takes 8.7 s against 7.5 s. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
+- **The first run** builds and tests everything, so it often takes about as long as your own command. In C and C++ it also fills the compile cache that fastgate's worktrees share, which makes abseil's next worktree 5.3× faster.
+- **After an edit, only Rust and Go run just what the edit can reach.** The other languages run the whole group of tests again, C and C++ after building only what changed. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. vite and metro do not: after an edit metro takes as long as its own command, and vite 15 to 18% longer. In Go, a small edit in prometheus takes 8.8 s against 7.5 s. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
 - **C# is not in the table.** Up to 0.7.0 a run with .NET's new test platform could end with exit 3 and `FG6021` on Linux, because the path of the temporary folder was too long for a socket. 0.7.1 repairs that, and Polly, a C# project, is measured with a later release.
 - **`__FILE__` in a C or C++ header names a relative path** in a CMake build, such as `../fastgate-checkout/include/log.h`, because that is how worktrees share their compiled files. A test that opens a file through a header's `__FILE__` may not find it, and then fails. Set `share-compiles: false` in `.fastgate/languages/c.yaml` then. A source file that names `__FILE__` itself keeps its whole path.
 - **Four worktrees at once** share the machine's cores and memory, so some of them wait for others. metro's own command finishes sooner when four of it simply run side by side.
@@ -246,7 +247,7 @@ The exit code says what happened, so an agent never takes "nothing ran" for gree
 
 An agent does not work alone in one checkout anymore. Several share one machine, each editing its own branch and running tests after every change:
 
-- **Reruns that cost almost nothing, even in a new worktree.** Passes travel across checkouts, branches and reverted changes, so every new worktree starts from what already passed. In ruff, that means 0.31 s instead of 46.1 s when nothing changed, 1.7 s instead of 46.2 s after a small edit, and 8 s instead of 298 s in a new worktree.
+- **Reruns that cost almost nothing, even in a new worktree.** Passes travel across checkouts, branches and reverted changes, so every new worktree starts from what already passed. In ruff, that means 0.31 s instead of 46.1 s when nothing changed, 1.7 s instead of 46.2 s after a small edit, and 8.2 s instead of 298 s in a new worktree.
 - **One queue for every agent.** Ten agents can start tests at the same time. One queue shares the machine's cores and memory between all runs, so none of them crashes the others. `fastgate queue why` says what a waiting run waits for.
 - **Suites by name and dated skips.** Slow suites that agents should run only when asked, such as an end-to-end suite, carry `when: asked`. `.fastgate/skip.yaml` leaves one test out until a date, with a reason, and every run says so (Rust, pytest, CTest and commands that run once for each file).
 - **Tests, lint, type checks and clean databases.** fastgate runs each language with your project's own tool. `fastgate gate` runs lint (rustfmt, Clippy, Ruff, Oxlint), type checks (tsc, mypy and more) and tests for your uncommitted changes in one go, and your own commands beside them. One shared PostgreSQL server gives every test a clean copy.
