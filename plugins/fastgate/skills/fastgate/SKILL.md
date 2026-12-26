@@ -23,7 +23,6 @@ Find your task in the table. Open its file before your first command or edit, be
 | Your task | Open first |
 |---|---|
 | Set fastgate up in a project, or extend what `fastgate init` wrote | `references/05_setup.md`, then the nearest template below |
-| A project still has an old `fastgate.toml`, or a run stops with FG2057 or FG2060 | Convert it with fastgate 0.9.0 first |
 | Write or change a boundary: its files, tests, lint, format, type check, or the project's own commands in the gate | `references/20_boundaries.md` |
 | Set how a language is tested or built: its tools, threads, build folders | `references/20_boundaries.md` § Languages |
 | Make files before a check reads them: generated types, a built program, a prepared corpus | `references/21_recipes.md` |
