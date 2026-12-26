@@ -79,7 +79,7 @@ A file that changes while a test runs keeps the pass from being stored, also whe
 - Best is a temporary folder.
 - When the tests write a file of the project again on each run, name it: `writes: [api/snapshots/**]`. This promises that these tests alone write it. The file still counts by its content at the start.
 - A new file that nobody named makes the next run start the group once more (FG6042). Name it in `writes`, or in `.fastignore` when no test reads it.
-- In a gate, a test that changes a file of the project which another check reads — including an untracked or ignored file matched by a glob in `reads` — ends the gate with exit 3 (FG9013), because the checks saw two states. `writes` helps for the group itself. For a lint of that file nothing helps: write it before the gate, and commit it.
+- In a gate, a test that changes a file of the project which another check reads — including an untracked or ignored file matched by a glob in `reads` when that reader was answered by a kept pass — ends the gate with exit 3 (FG9013), because the checks saw two states. `writes` helps on the check that makes it. For a lint of that file nothing helps: write it before the gate, and commit it.
 
 ## What is reused, and by whom
 
@@ -153,7 +153,7 @@ A reused pass can be wrong when one of these decides the result. Write `reuse: f
 - a file that Git lists and that the group does not name, such as one of another boundary or a doc;
 - the path of the checkout, such as its length or a space in it, because worktrees share passes;
 - the time of a file;
-- another branch (unless a command or script asks Git for it, such as `git branch`, `symbolic-ref`, `rev-parse --symbolic-full-name` or `--abbrev-ref`, `name-rev`, `describe --all`, or `--format=%D`), and the settings in `.git/config`;
+- another branch (unless a command or script asks Git for it, such as `git branch`, `symbolic-ref`, `rev-parse --symbolic-full-name` or `--abbrev-ref`, `status --branch` or `-sb`, `name-rev`, `describe --all`, or `--format=%D`), and the settings in `.git/config`;
 - a program that a test starts from Cargo's `target/`. Name it: `reads: [target/debug/app]`;
 - an installed package that a person edited by hand;
 - an image behind a tag, when a service starts it. Pin the tag (`18_resources.md` § Docker and Compose).

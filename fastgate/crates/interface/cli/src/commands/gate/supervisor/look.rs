@@ -153,7 +153,7 @@ impl Work<'_, '_> {
         let tests = self.tests(self.inputs, picked);
         self.inputs.repo.offer_listing();
         let answered = tests.look_at_all(self.queue, self.drawn);
-        ground.remember(&self.inputs.loaded, &self.inputs.repo, &answered.glob_reads);
+        ground.remember(&self.inputs.loaded, &self.inputs.repo, &answered);
         let left = tests.left(&answered).targets;
         if left.is_empty() {
             Ok((picked, answered))
@@ -269,7 +269,7 @@ impl Coordinator<'_, '_> {
             waited: tests.waited,
         };
         ground.runs(tests.picked);
-        ground.remember(&self.inputs.loaded, &self.inputs.repo, &answered.glob_reads);
+        ground.remember(&self.inputs.loaded, &self.inputs.repo, answered);
         let found = match selected
             .as_ref()
             .map(|selected| work.found(selected, ground))

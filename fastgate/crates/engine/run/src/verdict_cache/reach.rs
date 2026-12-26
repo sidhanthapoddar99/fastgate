@@ -34,9 +34,8 @@ const DEEPEST: u8 = 4;
 const ELSEWHERE: [&str; 3] = ["kubectl", "scp", "ssh"];
 
 /// Words that ask Git for the name of the branch, which two checkouts of one commit differ in.
-const BRANCH: [&str; 9] = [
+const BRANCH: [&str; 8] = [
     "--abbrev-ref",
-    "--branch",
     "--decorate",
     "--show-current",
     "--symbolic",
@@ -574,6 +573,8 @@ impl Reach {
     /// The answers may name the branch.
     pub(super) fn asks_branch(&self) -> bool {
         BRANCH.iter().any(|word| self.words.contains(*word))
+            || (self.words.contains("status")
+                && (self.words.contains("--branch") || self.words.contains("-sb")))
             || (self.words.contains("describe") && self.words.contains("--all"))
             || self.words.iter().any(|word| asks_decorate(word))
     }

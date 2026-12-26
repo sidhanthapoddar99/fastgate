@@ -50,6 +50,8 @@ pub struct Decided {
     pub reused: BTreeMap<String, Reused>,
     /// What the record of each reused pass says it proved.
     pub cases: BTreeMap<String, String>,
+    /// Ignored files matched by a reused target's `reads` globs, relative to the project folder.
+    pub glob_reads: BTreeMap<String, Vec<String>>,
     pub sampled: BTreeSet<String>,
     pub snapshots: BTreeMap<String, String>,
 }
@@ -439,8 +441,12 @@ impl<'a> Run<'a> {
             };
             let target = found.looked.target.clone();
             let cases = found.pass.cases.exact.clone();
+            let glob_reads = found.looked.pending.before.ignored().read_files();
             match self.settle(found, (&artifacts, since), confirmations.stamps()) {
                 Some(reused) => {
+                    if !glob_reads.is_empty() {
+                        decided.glob_reads.insert(target.clone(), glob_reads);
+                    }
                     decided.cases.insert(target.clone(), cases);
                     decided.reused.insert(target, reused);
                 }

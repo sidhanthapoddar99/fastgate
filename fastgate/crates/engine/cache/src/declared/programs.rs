@@ -20,12 +20,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 const MAX_THREADS: usize = 8;
 
 type ToolInputs = BTreeSet<(PathBuf, InputKind)>;
-type ProgramKey = (PathBuf, OsString, String);
+type PlacePrograms = (PathBuf, OsString, HashMap<String, (bool, Arc<ToolInputs>)>);
 
 /// Resolved inputs for plain (non-shim) programs and misses within one moment, so each word is
 /// resolved once across all targets of a run. The `bool` records whether an executable was found.
 #[derive(Default)]
-pub(super) struct Resolved(Mutex<HashMap<ProgramKey, (bool, Arc<ToolInputs>)>>);
+pub(super) struct Resolved(Mutex<Vec<PlacePrograms>>);
 
 /// One search for the programs of a target.
 #[derive(Clone, Copy)]
@@ -48,13 +48,11 @@ pub(super) fn tools(request: &Request<'_>, listing: &Listing<'_>) -> Result<Tool
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let place = cache
+            .iter()
+            .find(|(cwd, search, _)| cwd == request.cwd && search == request.search);
         for name in names {
-            let key = (
-                request.cwd.to_owned(),
-                request.search.to_owned(),
-                name.to_owned(),
-            );
-            match cache.get(&key) {
+            match place.and_then(|(_, _, map)| map.get(name)) {
                 Some((found, cached)) => {
                     if !*found && request.tools.iter().any(|required| required == name) {
                         return Err(refusal("a declared command executable was not found"));
@@ -97,9 +95,20 @@ pub(super) fn tools(request: &Request<'_>, listing: &Listing<'_>) -> Result<Tool
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let pos = cache
+            .iter()
+            .position(|(cwd, search, _)| cwd == request.cwd && search == request.search)
+            .unwrap_or_else(|| {
+                cache.push((
+                    request.cwd.to_owned(),
+                    request.search.to_owned(),
+                    HashMap::new(),
+                ));
+                cache.len() - 1
+            });
+        let map = &mut cache[pos].2;
         for (name, entry) in to_cache {
-            let key = (request.cwd.to_owned(), request.search.to_owned(), name);
-            cache.entry(key).or_insert(entry);
+            map.entry(name).or_insert(entry);
         }
     }
     Ok(inputs)

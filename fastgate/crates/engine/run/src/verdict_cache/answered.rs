@@ -127,14 +127,6 @@ impl Run<'_> {
             Some((name.clone(), pending.before.compiler()?.to_owned()))
         });
         let compilers = compilers.collect();
-        let glob_reads = self
-            .pending
-            .iter()
-            .filter_map(|(name, pending)| {
-                let files = pending.before.ignored().read_files();
-                (!files.is_empty()).then(|| (name.clone(), files))
-            })
-            .collect();
         let waited = self.answers.waited();
         let mut notes = self.keep_reused();
         let passes = decided.reused.into_iter().filter_map(|(name, found)| {
@@ -156,7 +148,7 @@ impl Run<'_> {
             passes: passes.collect(),
             sampled: decided.sampled,
             waited,
-            glob_reads,
+            glob_reads: decided.glob_reads,
             at,
         }
     }

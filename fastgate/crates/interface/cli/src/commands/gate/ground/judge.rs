@@ -93,9 +93,17 @@ impl Judge<'_> {
         let (file, reader) = (format!("`{}`", named.name), format!("`{unit}`"));
         let mut why = mixed(loaded, &file, &reader, self.stage);
         if self.stage.late() && self.own && !loaded.config.checks.contains_key(unit) {
-            why = why.note(format!(
-                "if {reader} writes this file itself, name it in the `writes` of that check"
-            ));
+            let note = match self
+                .parts_for(unit)
+                .iter()
+                .any(|part| self.ground.reused.contains(part))
+            {
+                true => "if a check of this gate writes this file, name it in the `writes` of the check that makes it".to_owned(),
+                false => format!(
+                    "if {reader} writes this file itself, name it in the `writes` of that check"
+                ),
+            };
+            why = why.note(note);
         }
         Mixture {
             why: why.into(),
@@ -116,10 +124,14 @@ impl Judge<'_> {
     /// What the move of a file that `unit` reads means for the gate.
     fn meets(&self, unit: &str, named: &Named<'_>) -> Result<Meets, Failure> {
         let parts = self.parts_for(unit);
-        // What the config names in `reads` for the unit is an input, unless the gate makes it.
-        let declared =
-            self.ground.spelled.by(unit, &named.name) || self.declared_read(unit, named)?;
-        let input = declared && !(self.own && self.made(named)?);
+        // A spelled-out path is always an input unless the gate makes it; a file matched only by a
+        // glob counts as an input only for a part answered by a kept pass in this gate.
+        let spelled = self.ground.spelled.by(unit, &named.name);
+        let reused = parts.iter().any(|part| self.ground.reused.contains(part));
+        let glob_input = reused
+            && (self.ground.spelled.by_glob(unit, &named.name)
+                || self.declared_read(unit, named)?);
+        let input = (spelled || glob_input) && !(self.own && self.made(named)?);
         if !named.listed && !input {
             return Ok(Meets::Nothing);
         }

@@ -360,7 +360,7 @@ impl Work<'_, '_> {
             let answered = tests.look(self.queue, self.drawn);
             ladder
                 .ground
-                .remember(&inputs.loaded, &inputs.repo, &answered.glob_reads);
+                .remember(&inputs.loaded, &inputs.repo, &answered);
             tests.run(self.ctx, (self.queue, ladder.lease), (&answered, looked))
         }) {
             Ok(run::GateRun::Done(outcome)) => Ok(*outcome),
@@ -488,7 +488,7 @@ impl Work<'_, '_> {
             let again =
                 (!self.answers_hold).then(|| tests.look(self.queue, &self.answered.sampled));
             if let Some(answered) = &again {
-                ground.remember(&self.inputs.loaded, &self.inputs.repo, &answered.glob_reads);
+                ground.remember(&self.inputs.loaded, &self.inputs.repo, answered);
             }
             let given = match &again {
                 Some(answered) => (answered, looked),

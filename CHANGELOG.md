@@ -16,9 +16,9 @@ Changed
 
 Fixed
 
-- **Programs named inside `sh -c` and project scripts count in the pass key:** replacing a tool named at the start of a simple command (by absolute path or on `PATH`) invalidates stored passes, with each program resolved once per run.
-- **Untracked and ignored files matched by a glob in `reads` count as inputs in a gate:** editing one while the gate runs now refuses with `FG9013` unless the gate itself declares it in `writes` or a recipe.
-- **More Git branch queries count the branch in the pass key:** `--symbolic-full-name`, `--symbolic`, `--branch`, `--decorate`, `%D`/`%d`, `name-rev`, and `describe --all` now invalidate passes when switching or detaching `HEAD` on the same commit.
+- **Programs named inside `sh -c` and project scripts count in the pass key:** replacing a tool named at the start of a simple command (by absolute path or on `PATH`) invalidates stored passes, with each program resolved once per run. Checks whose command or script starts programs outside the built-in tool list get a new key and run once more after updating.
+- **Untracked and ignored files matched by a glob in `reads` count as inputs for reused parts in a gate:** editing one while the gate runs now refuses with `FG9013` when a reader was answered by a kept pass without running (unless the check that writes it names it in `writes` or a recipe); parts that ran in the gate keep the previous rule.
+- **More Git branch queries count the branch in the pass key:** `--symbolic-full-name`, `--symbolic`, `status --branch`, `status -sb`, `--decorate`, `%D`/`%d`, `name-rev`, and `describe --all` now invalidate passes when switching or detaching `HEAD` on the same commit.
 - **An unchanged run of a project with many files is faster:** it no longer looks at each tracked file to find its own output, and no longer sorts all names for test settings that no check of the project has.
 - **`looks` no longer counts as `reads`:** `looks` checks only existence and kind, so editing the content of a file under `looks` keeps earlier passes, adding/removing/renaming triggers the check, and naming a folder in `looks` no longer emits `FG4014`.
 - **Boundary `variables: { keep, remove }` stays scoped to that boundary:** `variables.keep` and the new `variables.remove` in a boundary file apply only to that boundary's tests and `custom`, so other boundaries keep their passes when a kept or removed variable changes.

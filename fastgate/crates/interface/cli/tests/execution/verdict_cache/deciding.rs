@@ -362,6 +362,7 @@ fn a_detached_head_changes_the_symbolic_full_name() {
         "test \"$(git rev-parse --symbolic-full-name HEAD)\" != HEAD\n",
         "git log -1 --format=%D | grep -q 'HEAD -> '\n",
         "git status --branch --porcelain | grep -qv '^## HEAD'\n",
+        "git status -sb | grep -qv '^## HEAD'\n",
     ] {
         let p = decided(Project::custom(CUSTOM));
         p.write("note", script);
@@ -371,4 +372,23 @@ fn a_detached_head_changes_the_symbolic_full_name() {
         crate::common::git(p.root(), &["switch", "--detach", "HEAD"]);
         expect_fresh_failure(&p);
     }
+}
+
+#[test]
+fn coverage_run_branch_does_not_ask_git_for_the_branch() {
+    let p = decided(Project::custom(CUSTOM));
+    p.write(
+        "note",
+        "git rev-parse HEAD >/dev/null\necho coverage run --branch >/dev/null\n",
+    );
+    commit(p.root(), "coverage flag is not git status --branch");
+    let (exit, report) = run_targets(&p.sample, &[], &[CHECK], &[]);
+    assert_eq!(exit, 0, "{report:#}");
+    crate::common::git(p.root(), &["switch", "--detach", "HEAD"]);
+    let (exit, report) = run_targets(&p.sample, &[], &[CHECK], &[]);
+    assert_eq!(exit, 0, "{report:#}");
+    assert_eq!(
+        report["targets"][0]["cache"]["state"], "reused",
+        "{report:#}"
+    );
 }
