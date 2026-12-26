@@ -520,6 +520,7 @@ impl Reader<'_> {
                 && cd == "cd"
             {
                 for folder in &parent.folders {
+                    let (folder, dir) = shell::anchor(parent, folder, dir);
                     if let Some(next) = follow::joined(self.files, folder, dir)
                         && !folders.iter().any(|known| known == next.as_ref())
                     {

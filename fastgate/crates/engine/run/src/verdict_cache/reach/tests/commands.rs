@@ -548,3 +548,23 @@ fn path_commands_resolve_the_script_folder_and_checkout_root() {
         );
     }
 }
+
+#[test]
+fn a_script_location_in_an_assignment_is_not_an_extra_search_folder() {
+    let dir = checkout(&[
+        (
+            "tools/sub/task.sh",
+            r#"top=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+say "try $extra/start.sh"
+mkdir -p "$(logs)/run"
+[[ -f $(logs)/run/pid ]]
+mv "$(base "$dir")/old" new
+echo hi > "$(logs)/out"
+"#,
+        ),
+        ("tools/extra/start.sh", "docker info"),
+    ]);
+    let seen = from(dir.path(), "", &["bash", "tools/sub/task.sh"]).unwrap();
+    assert!(seen.computed.is_empty(), "{seen:?}");
+    assert_eq!(seen.sources.len(), 1, "{seen:?}");
+}

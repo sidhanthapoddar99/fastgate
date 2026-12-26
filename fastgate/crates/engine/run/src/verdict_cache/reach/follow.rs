@@ -382,7 +382,9 @@ pub(super) fn joined<'a>(
     folder: &Path,
     word: &'a str,
 ) -> Option<Cow<'a, Path>> {
-    if word.is_empty() {
+    // A parsed shell location is meaningful only with its script's base. Treating its
+    // marker as one more folder lets a following '..' invent a search path.
+    if word.is_empty() || word.contains('\0') {
         return None;
     }
     if folder.as_os_str().is_empty() && is_plain_relative(word) {
