@@ -177,6 +177,22 @@ pub(super) fn kept_for(
     Ok(env)
 }
 
+/// The project-wide strict environment for native checks, including the language tool names
+/// that tests inherit. A native check has no test group's own overrides.
+pub fn strict_check_environment(
+    languages: &Languages<'_>,
+    root: &Path,
+    config: &Config,
+) -> fastgate_diag::Result<BTreeMap<String, String>> {
+    strict(
+        languages,
+        root,
+        &BTreeMap::new(),
+        (&config.pass_env, &config.strip_session_env),
+        BTreeMap::new(),
+    )
+}
+
 /// The environment a workload sees in strict mode (`[cache] env-mode = "strict"`), and a target is
 /// keyed by: `configured` over fastgate's own variables that the built-in tool list, `pass-env` or
 /// a language names, with a tidied `PATH`. Everything else is absent from the test and its pass

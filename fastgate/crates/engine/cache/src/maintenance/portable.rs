@@ -46,7 +46,6 @@ pub(crate) fn with_ordinary<T>(
     match mode {
         LockMode::Shared => lock.lock_shared()?,
         LockMode::Exclusive => lock.lock()?,
-        LockMode::TryExclusive => lock.try_lock().map_err(io::Error::from)?,
     }
     let guard = flock::FileLock::from_locked(lock);
     if file::id_from_file(&directory)? != file::id_from_file(&regular::open_plain_dir(folder)?)?

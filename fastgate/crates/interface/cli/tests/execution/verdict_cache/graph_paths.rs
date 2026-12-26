@@ -319,3 +319,111 @@ fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
         }
     }
 }
+
+fn agent_project(settings: &str) -> Sample {
+    use crate::common::cargo::{generate_lockfile, write_workspace};
+    let sample = Sample::with_config(&[
+        ("fastgate.yaml", settings),
+        (
+            "boundaries/all.yaml",
+            concat!(
+                "language: rust\npaths: ['alpha/**', Cargo.toml, Cargo.lock]\n",
+                "format: false\ntest:\n  unit: { programs: [lib] }\n",
+                "custom:\n",
+                "  types: { type: typecheck, run: [sh, -c, 'cat alpha/src/lib.rs >/dev/null'], reads: ['alpha/**'] }\n",
+                "  layout: { type: check, run: [sh, -c, 'test -f alpha/src/lib.rs'], reads: ['alpha/**'], wrap: [sh, -c, 'export PATH=/usr/bin:$PATH; exec \"$0\" \"$@\"'] }\n",
+            ),
+        ),
+    ]);
+    sample.write(".gitignore", "target\n");
+    write_workspace(sample.dir.path(), &[("alpha", "", "#[test]\nfn ok() {}\n")]);
+    generate_lockfile(sample.dir.path());
+    fs::remove_dir_all(sample.dir.path().join(".fastgate-settings")).unwrap();
+    commit(sample.dir.path(), "agent project");
+    sample
+}
+
+#[test]
+fn agents_share_passes_with_a_plain_shell_and_a_second_worktree() {
+    agent_gate("checks: { variables: { mode: strict } }\n");
+}
+
+#[test]
+fn agents_share_passes_in_the_default_inherited_environment() {
+    agent_gate("");
+}
+
+const CODEX: &[(&str, &str)] = &[
+    ("CODEX_THREAD_ID", "thread"),
+    ("CODEX_TOOL_CALL_ID", "call"),
+    ("CODEX_VERSION", "0.180.0"),
+    ("CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS", "1"),
+    ("GIT_PAGER", "cat"),
+    ("GH_PAGER", "cat"),
+    ("NO_COLOR", "1"),
+];
+const CLAUDE: &[(&str, &str)] = &[
+    ("CLAUDECODE", "1"),
+    ("CLAUDE_CODE_SESSION_ID", "session"),
+    ("GIT_EDITOR", "true"),
+    ("COREPACK_ENABLE_AUTO_PIN", "0"),
+    ("NoDefaultCurrentDirectoryInExePath", "1"),
+];
+
+fn shell(sample: &Sample, agent: Option<&std::path::Path>) -> std::process::Command {
+    let home = sample.home.path();
+    let mut command = sample.kept_command();
+    for &(name, _) in CODEX.iter().chain(CLAUDE) {
+        command.env_remove(name);
+    }
+    if let Some(folder) = agent {
+        let path = std::env::var_os("PATH").unwrap();
+        let entries = std::iter::once(folder.to_owned()).chain(std::env::split_paths(&path));
+        command.env("PATH", std::env::join_paths(entries).unwrap());
+        if folder.starts_with(home.join("custom")) {
+            command
+                .envs(CODEX.iter().copied())
+                .env("CODEX_HOME", home.join("custom"))
+                .env("CODEX_SQLITE_HOME", home.join("state"));
+        } else {
+            command
+                .envs(CLAUDE.iter().copied())
+                .env("CLAUDE_CONFIG_DIR", home.join("custom-guard"));
+        }
+    }
+    command
+}
+
+fn agent_gate(settings: &str) {
+    use crate::common::{git, write_script};
+    let sample = agent_project(settings);
+    let home = sample.home.path();
+    let codex = home.join("custom/tmp/session");
+    let guard = home.join("custom-guard/bin");
+    fs::create_dir_all(&codex).unwrap();
+    fs::create_dir_all(&guard).unwrap();
+    write_script(&guard.join("rm"), "#!/bin/sh\nexit 1\n");
+    let gate = |tree: &std::path::Path, mut command: std::process::Command| {
+        command
+            .current_dir(tree)
+            .env("FG_TEST_COLD_MEMORY_MIB", "4096");
+        let out = command.args(["gate", "--all", "--json"]).output().unwrap();
+        assert_json_exit(&out, 0)
+    };
+    let root = sample.dir.path();
+    let from = |folder| shell(&sample, folder);
+    gate(root, from(Some(&codex)));
+    let mut newer = from(Some(&codex));
+    newer
+        .env("CODEX_VERSION", "1.2.3")
+        .env("CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS", "0");
+    assert_gate_all_reused(&gate(root, newer), 4);
+    assert_gate_all_reused(&gate(root, from(Some(&guard))), 4);
+    assert_gate_all_reused(&gate(root, from(None)), 4);
+    let other = home.join("other");
+    git(
+        root,
+        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+    );
+    assert_gate_all_reused(&gate(&other, from(None)), 4);
+}

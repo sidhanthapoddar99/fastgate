@@ -10,10 +10,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Two folder names in a row that a coding agent makes anew for each session and puts first.
-const SESSION_FOLDERS: [(&str, &str); 1] = [(".codex", "tmp")];
-
-/// `search` without its repeated, empty and missing entries, the folders of one agent session and
+/// `search` without its repeated, empty and missing entries and
 /// the private folders fastgate never opens, because no key could name a program found there. A
 /// missing folder inside the project at `root` stays, because the run itself may make it.
 pub fn tidied(root: &Path, search: &OsStr) -> Result<String, &'static str> {
@@ -34,7 +31,6 @@ fn kept(root: &Path, search: &OsStr) -> Vec<PathBuf> {
     for entry in std::env::split_paths(search) {
         if !entry.as_os_str().is_empty()
             && !crate::forbidden(&root.join(&entry))
-            && !of_one_session(&entry)
             && !missing(root, &entry)
             && !kept.contains(&entry)
         {
@@ -157,13 +153,80 @@ fn for_tools(root: &Path, search: OsString) -> Result<OsString, &'static str> {
     }
 }
 
-fn of_one_session(entry: &Path) -> bool {
-    let names: Vec<_> = entry.components().map(|part| part.as_os_str()).collect();
-    names.windows(2).any(|pair| {
-        SESSION_FOLDERS
-            .iter()
-            .any(|(first, second)| pair[0] == *first && pair[1] == *second)
+/// The launch keeps guards. Only programs a check looks up in an agent's own folders
+/// count for its pass, by their own stamps. Never discount a project folder.
+pub fn for_key(root: &Path, search: &OsStr) -> OsString {
+    if agent_folders().is_empty() {
+        return search.to_owned();
+    }
+    let kept = std::env::split_paths(search).filter(|entry| !agent_folder(root, entry));
+    std::env::join_paths(kept).unwrap_or_else(|_| search.to_owned())
+}
+
+pub fn agent_folder(root: &Path, folder: &Path) -> bool {
+    agent_folders().iter().any(|entry| entry == folder)
+        && !folder.starts_with(root)
+        && !root.starts_with(folder)
+}
+
+static AGENT_FOLDERS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+
+fn inherited() -> impl Iterator<Item = PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+fn agent_folders() -> &'static [PathBuf] {
+    AGENT_FOLDERS.get_or_init(|| {
+        let names = [
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "GEMINI_CLI_HOME",
+            "GROK_HOME",
+        ];
+        let mut homes: Vec<_> = names
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute() && home.parent().is_some())
+            .collect();
+        if let Some(home) = std::env::home_dir() {
+            for name in [".codex", ".claude", ".gemini", ".grok", ".cursor"] {
+                homes.push(home.join(name));
+            }
+        }
+        inherited()
+            .filter(|entry| {
+                homes.iter().any(|home| entry.starts_with(home))
+                    && !entry
+                        .components()
+                        .any(|part| part == std::path::Component::ParentDir)
+            })
+            .collect()
     })
+}
+
+fn folder_id(folder: &Path) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(folder.as_os_str().as_encoded_bytes()).into()
+}
+
+/// A restart drops the variables naming the agent. Hand on only fingerprints of its
+/// search folders, because another process can read command arguments.
+pub fn agent_search() -> Vec<[u8; 32]> {
+    agent_folders().iter().map(|path| folder_id(path)).collect()
+}
+
+pub fn take_agent_search(ids: Vec<[u8; 32]>) {
+    let entries = if ids.is_empty() {
+        Vec::new()
+    } else {
+        inherited()
+            .filter(|path| ids.contains(&folder_id(path)))
+            .collect()
+    };
+    let _ = AGENT_FOLDERS.set(entries);
 }
 
 fn missing(root: &Path, entry: &Path) -> bool {
@@ -184,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn repeated_empty_missing_and_one_session_entries_go_and_the_order_stays() {
+    fn repeated_empty_and_missing_entries_go_but_a_session_folder_stays() {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         for name in ["b", "a", ".codex/tmp/arg0/one", "project"] {
@@ -199,7 +262,10 @@ mod tests {
             at("gone"),
             at("b"),
         ];
-        assert_eq!(tidy(&root, &entries), [at("b"), at("a")]);
+        assert_eq!(
+            tidy(&root, &entries),
+            [at(".codex/tmp/arg0/one"), at("b"), at("a")]
+        );
     }
 
     #[test]

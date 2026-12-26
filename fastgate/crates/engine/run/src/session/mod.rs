@@ -23,6 +23,7 @@ pub use resources::{
 mod target;
 mod watchers;
 
+pub use environment::strict_check_environment;
 pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
 pub use go_flags::GoFlags;
 pub(crate) use parts::case_name;

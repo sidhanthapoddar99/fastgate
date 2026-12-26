@@ -96,7 +96,7 @@ Runs four rungs in order, under one share of the machine:
 | `interrupted` | you stopped it | stops with exit 130 |
 | `not-run` | an earlier rung stopped the gate | |
 
-- `6 tests ran, 7 reused` counts only the test rung. A whole group, a part, a saved Go result or a per-program pass can supply reused cases. Skipped tests stay separate.
+- `6 tests ran, 7 reused` counts only the test rung. Reused cases can come from a whole group, a part, a saved Go result or a per-program pass. Skipped tests stay separate.
 - **Code that no tool looked at has a line of its own**, such as `no tool in the project: lint of web; format of web`. The gate goes on, and the code is as good as unchecked. So tell the user, and propose the tool. When it is on purpose, write `lint: false`, `format: false` or `typecheck: false` in the boundary, or `gate: { without: [lint] }` for the project.
 - **Every changed source file needs a built-in tool that looked at it** (FG9016): Rust, Python and TypeScript files in lint and type check, JavaScript in lint, and in type check when the `tsconfig.json` checks JavaScript. That holds for a tool that the project has. A `custom` does not count for it, but it is enough in a boundary without such a tool. A passing Clippy counts for both rungs. A Rust file that no `mod` line reaches is never covered: delete it or wire it in. For a gap that the project accepts, use `lint.except` or `typecheck.except` in the boundary. The rung then says `intentionally unchecked` with each file.
 - **All parts must read the same files.** When a file that a part read changes before the end, the gate exits 3 with FG9013, and names the file, the part and the time. Stop the edits and run it again: what still holds is reused. A file that no part reads may change. What to do when a test writes the file: `04_reuse.md` § Files that a run writes.
@@ -192,7 +192,7 @@ Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history)
 - `gone` also fits a project on a disk that is not mounted. Check the folder's path before you apply `--gone`.
 - An active project is refused by name (FG1035). With a filter it stays, and the others go.
 - A temporary project goes by itself seven days after its last run, so leave the ones that are not yours.
-- After an interruption run the same `fastgate projects remove` with `--apply` again: it finishes the removal. One for another project deletes only what the stopped one had already taken away.
+- Once the cache moves, the old passes are already out of use. After an interruption, repeat the same `fastgate projects remove` command with `--apply` to finish the removal. Removing a different project clears only what the interrupted command had already moved aside.
 - To try fastgate itself, give it a home of its own: `FASTGATE_HOME=$(mktemp -d) fastgate run`. Then the trial leaves nothing in the user's history.
 
 A person can do the same in the live view, so point them there when they want to look through the list and choose:

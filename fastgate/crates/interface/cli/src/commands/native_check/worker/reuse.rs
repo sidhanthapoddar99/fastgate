@@ -177,7 +177,7 @@ impl<'a> Ground<'a> {
     ) -> Option<Self> {
         let began = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
         let stands = scope.lease.map_or(Stands::Outside, |_| Stands::Inside);
-        let environment = environment(&loaded.root, &loaded.config, stands);
+        let environment = environment(loaded, stands);
         let keyable = environment.is_some();
         let mut ground = Self {
             loaded: loaded.clone(),
@@ -449,19 +449,35 @@ impl<'a> Ground<'a> {
     }
 }
 
+pub(super) fn strict(loaded: &Loaded) -> fastgate_diag::Result<Option<BTreeMap<String, String>>> {
+    if !loaded.config.strict_env {
+        return Ok(None);
+    }
+    crate::languages::known(|languages| {
+        fastgate_run::session::strict_check_environment(languages, &loaded.root, &loaded.config)
+    })
+    .map(Some)
+}
+
 /// Every variable a tool can see. `None` when one is not text, so nothing can be keyed. No tool
 /// sees what the caller's shell or systemd set for one process. The search path is the one the
 /// tools of the project at `root` get.
-fn environment(
-    root: &Path,
-    config: &fastgate_workspace::config::Config,
-    stands: Stands,
-) -> Option<BTreeMap<String, String>> {
+fn environment(loaded: &Loaded, stands: Stands) -> Option<BTreeMap<String, String>> {
+    let (root, config) = (&loaded.root, &loaded.config);
+    // Every native invocation supplies its own colour switches.
+    let unseen = |name: &str| {
+        matches!(name, "NO_COLOR" | "FORCE_COLOR")
+            || LAUNCHER_STRIPPED_NAMES.contains(&name)
+            || stands.hides(name)
+    };
+    if let Some(mut kept) = strict(loaded).ok()? {
+        kept.retain(|name, _| !unseen(name));
+        return Some(kept);
+    }
     let filtered = fastgate_workspace::config::session_environment::Filtered::of(
         &config.pass_env,
         &config.strip_session_env,
     );
-    let unseen = |name: &str| LAUNCHER_STRIPPED_NAMES.contains(&name) || stands.hides(name);
     let mut all = BTreeMap::new();
     for (raw_name, value) in std::env::vars_os() {
         if filtered.gone.iter().any(|gone| gone == &raw_name) {

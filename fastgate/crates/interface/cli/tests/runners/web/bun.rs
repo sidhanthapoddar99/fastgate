@@ -183,3 +183,70 @@ fn a_group_without_a_test_file_never_starts_bun() {
     );
     assert!(!project.bin.path().join("args").exists());
 }
+
+fn web_worktrees() -> (Project, PathBuf, PathBuf) {
+    use crate::common::{commit, git};
+    let project = Project::new("tool: bun");
+    let sample = &project.sample;
+    let guard = sample.home.path().join(".claude/guard");
+    std::fs::create_dir_all(&guard).unwrap();
+    write_script(&guard.join("rm"), "#!/bin/sh\nexit 1\n");
+    write(project.bin.path(), "report", &junit(CASES, 1));
+    project.ends(0, "b.test.ts:\n(pass) adds\n");
+    sample.write(".gitignore", "/generated/\nnode_modules\n");
+    sample.write("b.test.ts", "");
+    sample.write("generated/data", "same");
+    sample.config(&[(
+        "boundaries/app.yaml",
+        &boundary(ALL, "  web: { tool: bun, files: [b.test.ts] }\n"),
+    )]);
+    let root = sample.dir.path();
+    std::fs::remove_dir_all(root.join(".fastgate-settings")).unwrap();
+    commit(root, "web tests");
+    let other = sample.home.path().join("other");
+    git(
+        root,
+        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+    );
+    write(&other, "generated/data", "same");
+    for name in ["vitest", "jest"] {
+        let file = format!("node_modules/{name}/package.json");
+        write(
+            &other,
+            &file,
+            &std::fs::read_to_string(root.join(&file)).unwrap(),
+        );
+    }
+    (project, guard, other)
+}
+
+#[test]
+fn agents_share_passes_for_web_tests_in_another_worktree() {
+    use crate::common::assert_json_exit;
+    let (project, guard, other) = web_worktrees();
+    let sample = &project.sample;
+    let root = sample.dir.path();
+    let run = |tree: &std::path::Path, front: &std::path::Path, state: &str| {
+        let search = std::env::join_paths([
+            front,
+            project.bin.path(),
+            "/usr/bin".as_ref(),
+            "/bin".as_ref(),
+        ])
+        .unwrap();
+        let out = sample
+            .command()
+            .current_dir(tree)
+            .envs([LIGHT_JOBS])
+            .env("PATH", search)
+            .args(["run", "app.web", "--json"])
+            .output()
+            .unwrap();
+        let report = assert_json_exit(&out, 0);
+        assert_eq!(report["targets"][0]["cache"]["state"], state, "{report}");
+    };
+    run(root, &guard, "fresh");
+    run(&other, project.bin.path(), "reused");
+    write(&other, "generated/data", "different");
+    run(&other, project.bin.path(), "fresh");
+}

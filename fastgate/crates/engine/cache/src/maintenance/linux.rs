@@ -9,11 +9,18 @@ mod passes;
 
 pub(crate) use disabled::record_disable_locked;
 
-use super::{LockMode, ORDINARY, Policy, Pruned, Status, digest};
+use super::{LockMode, ORDINARY, Policy, Pruned, Status};
 use fastgate_base::fs::{atomic, regular};
 use fastgate_store::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId};
 use fs::Folder;
 use std::{collections::BTreeMap, io, path::Path};
+
+fn digest(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
 
 pub(crate) fn write_ordinary(path: &Path, bytes: &[u8]) -> io::Result<()> {
     with_ordinary(path, LockMode::Shared, |path| {
@@ -29,11 +36,8 @@ pub(crate) fn with_ordinary<T>(
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let folder = Folder::open(folder)?.ok_or(io::ErrorKind::NotFound)?;
-    if !folder.lock(mode)? {
-        return Err(io::ErrorKind::WouldBlock.into());
-    }
+    let _lock = folder.lock(mode)?;
     let path = folder.path().join(name);
-    let _lock = folder.locked();
     Ok(update(&path))
 }
 

@@ -29,11 +29,15 @@ Added
 
 Fixed
 
+- **Codex, Claude Code and a plain terminal now reuse each other's passes.** An agent's own folder on `PATH`, its session settings and its shell defaults, such as `GIT_EDITOR=true`, no longer make every check run again. Use `checks.variables.keep` if a check needs one of those settings.
+- Native lint, format and type checks now follow `checks.variables.mode: strict`. An agent’s search folder can keep its guard on `PATH` without losing a pass when the programs the check uses stay the same.
+- `fastgate why` can name changed ignored files from another worktree and distinguish changes made by a `wrap` from other toolchain changes.
 - On Linux, fastgate names the temporary filesystem and stops before testing when it has no free space or inodes.
 - A green gate says how many tests ran and how many answers it reused, including passes of individual test programs.
 - The live view says when Rust tests wait for their build. A build lock no longer makes the tests look slow.
 - FG2063 now names only files seen with the check’s current settings. Older reads still select tests across worktrees.
 - Overlapping globs no longer stop lint with FG9004 when the tool lists a file twice.
+- If `fastgate projects remove` stops after moving the cache, the project’s old passes are already out of use.
 - On Windows, fastgate now finds a version manager's `.exe` in its own `bin` or `libexec` folder. Python packages installed from the checkout can reuse a pass across worktrees when their file URLs differ only in the checkout path.
 - A Rust group with short tests can now start while another group still has long tests queued.
 - When both home settings files exist, the warning tells you to keep the old file while older versions still use it.

@@ -6,6 +6,16 @@ use crate::common::{
 };
 use serde_json::Value;
 
+/// The variables that one agent or another gives its shell.
+const SHELL_DEFAULTS: [&str; 6] = [
+    "NO_COLOR",
+    "GIT_PAGER",
+    "GH_PAGER",
+    "GIT_EDITOR",
+    "COREPACK_ENABLE_AUTO_PIN",
+    "NoDefaultCurrentDirectoryInExePath",
+];
+
 impl Project {
     /// `fastgate <args>` under a program named `agent`, which the kernel names by its file.
     fn under(&self, agent: &str, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
@@ -20,6 +30,10 @@ impl Project {
                 Some(value) => command.env(name, value),
                 None => command.env_remove(name),
             };
+        }
+        // What the shell around these tests sets is not what the agent set.
+        for name in SHELL_DEFAULTS {
+            command.env_remove(name);
         }
         let command = command.envs(env.iter().copied());
         command.output().expect("the agent runs")
@@ -90,4 +104,42 @@ fn the_queue_names_who_started_what_runs() {
     assert_eq!(*version, crate::common::product_version());
     let text = read("queue.txt");
     assert!(text.contains(", started by Codex"), "{text}");
+}
+
+#[test]
+fn an_agents_shell_defaults_leave_the_check_but_a_users_editor_counts() {
+    let run = ["run", "--json", UNIT];
+    let project = Project::new("", &app(""), PROBE);
+    let editor = |value| {
+        let env = [("GIT_EDITOR", value), ("COREPACK_ENABLE_AUTO_PIN", "0")];
+        assert_json_exit(&project.under("claude", &run, &env), 0)
+    };
+    editor("true");
+    project.assert_seen(&[("GIT_EDITOR", None), ("COREPACK_ENABLE_AUTO_PIN", None)]);
+    let changed = editor("vim");
+    assert_eq!(
+        changed["targets"][0]["cache"]["state"], "fresh",
+        "{changed}"
+    );
+    project.assert_seen(&[("GIT_EDITOR", Some("vim"))]);
+    assert_reused(&editor("vim"), &[UNIT]);
+
+    for mode in ["inherit", "strict"] {
+        let checks =
+            format!("checks: {{ variables: {{ mode: {mode}, keep: [GIT_PAGER, CODEX_HOME] }} }}\n");
+        let kept = Project::new(&checks, &app(""), PROBE);
+        let vars = [
+            ("GIT_PAGER", "cat"),
+            ("GH_PAGER", "cat"),
+            ("CODEX_HOME", "/agent-home"),
+            ("CODEX_SQLITE_HOME", "/agent-state"),
+        ];
+        assert_json_exit(&kept.under("codex", &run, &vars), 0);
+        kept.assert_seen(&[
+            ("GIT_PAGER", Some("cat")),
+            ("GH_PAGER", None),
+            ("CODEX_HOME", Some("/agent-home")),
+            ("CODEX_SQLITE_HOME", None),
+        ]);
+    }
 }

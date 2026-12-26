@@ -75,7 +75,7 @@ const STEADY: [&str; 22] = [
 ];
 
 /// The name of the fact that a key holds of what a `wrap` changes.
-pub(super) const FACT: &str = "the variables that its `wrap` sets";
+pub(super) const FACT: &str = fastgate_cache::ordinary::WRAP_FACT;
 
 type Env = BTreeMap<String, String>;
 /// Each variable that a `wrap` changed, with its value, or `None` for one that it took away.
@@ -286,7 +286,16 @@ impl Inside {
         let steady = steady.filter(|(name, _)| !self.moved.contains(*name));
         let value = |value: &String| fastgate_cache::ordinary::text_digest(value, root);
         let steady: Vec<_> = steady
-            .map(|(name, set)| (name, set.as_ref().map(value)))
+            .map(|(name, set)| {
+                let digest = set.as_ref().map(|text| {
+                    if name == "PATH" {
+                        let search = fastgate_base::search_path::for_key(root, text.as_ref());
+                        return value(&search.into_string().expect("PATH was text"));
+                    }
+                    value(text)
+                });
+                (name, digest)
+            })
             .collect();
         let all = serde_json::to_vec(&(steady, &self.moved, &self.around));
         let all = all.expect("all of it is text");

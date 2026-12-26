@@ -2,7 +2,8 @@
 //! budget, reconcile the results with what was selected, and keep the times in the home's store.
 
 use super::load_args::{
-    self, CASE_LIMIT_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, LIMIT_VAR, load_args, set_arg,
+    self, CASE_LIMIT_VAR, CONFIG_DIR_VAR, CONFIG_VAR, GRAPH_VAR, HOME_VAR, LIMIT_VAR, load_args,
+    set_arg,
 };
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
@@ -128,6 +129,7 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
     CONFIG_DIR_VAR,
     CASE_LIMIT_VAR,
     LIMIT_VAR,
+    GRAPH_VAR,
     EnvVar {
         name: GUARD_ENV,
         meaning: "the memory guard: `required`, or `off` on a machine with no user systemd, such as CI",

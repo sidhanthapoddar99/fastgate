@@ -17,6 +17,13 @@ fn another_value_that_a_wrap_sets_misses() {
         let before = project.ran("t");
         manager.sets("FLAVOUR=two");
         let report = project.run(0);
+        assert!(
+            target(&report, CHECK)["cache"]["why"]
+                .as_str()
+                .unwrap()
+                .contains("variables that its `wrap` sets"),
+            "{report}"
+        );
         assert_eq!(project.ran("t"), 2 * before, "{config}\n{report}");
     }
 }

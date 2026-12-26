@@ -128,17 +128,8 @@ fn command(
     }
     argv.splice(0..0, ctx.control.front.iter().cloned());
     let configure = environment(unit, env, toolchain);
-    let filtered = fastgate_workspace::config::session_environment::Filtered::of(
-        ctx.control.pass_env,
-        ctx.control.strip_session_env,
-    );
     let configure = move |command: &mut Command| {
-        for name in &filtered.gone {
-            command.env_remove(name);
-        }
-        if let Some(want) = filtered.locale {
-            command.env("LC_ALL", want);
-        }
+        inherited(command, ctx);
         configure(command);
     };
     let own;
@@ -151,6 +142,36 @@ fn command(
         }
     };
     process::command(&argv, (search, &cwd), configure).map_err(|f| failed(unit, f))
+}
+
+/// The capture backend carries explicit removals across its startup shell. The tool's own
+/// settings (including the bound search path and colour switches) still win.
+fn inherited(command: &mut Command, ctx: &Ctx<'_>) {
+    if let Some(strict) = ctx.control.strict {
+        let own: Vec<_> = command.get_envs().map(|(key, _)| key.to_owned()).collect();
+        for (name, _) in std::env::vars_os() {
+            let kept = name
+                .to_str()
+                .map(|s| fastgate_base::env::fold_name(s.to_owned()));
+            if !kept.is_some_and(|key| strict.contains_key(&key)) && !own.contains(&name) {
+                command.env_remove(name);
+            }
+        }
+        if let Some(locale) = strict.get("LC_ALL") {
+            command.env("LC_ALL", locale);
+        }
+        return;
+    }
+    let filtered = fastgate_workspace::config::session_environment::Filtered::of(
+        ctx.control.pass_env,
+        ctx.control.strip_session_env,
+    );
+    for name in filtered.gone {
+        command.env_remove(name);
+    }
+    if let Some(want) = filtered.locale {
+        command.env("LC_ALL", want);
+    }
 }
 
 /// Names in `argv` the files that the unit's launch was bound to, so no call looks its program up

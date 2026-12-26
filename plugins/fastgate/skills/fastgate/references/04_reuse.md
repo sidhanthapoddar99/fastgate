@@ -39,7 +39,7 @@ fastgate keeps the pass of each test and each check, with everything that it rea
    | the images in `container-images` are not all known | start Docker, or pull the image |
    | it has no `reads` (a `custom`) | name what it opens in `reads`, or write `reads: []` |
    | it sets `reuse: false` | take that out, when files alone decide the result |
-   | no earlier run in this checkout, and the last one in `x` differs in … | nothing, when files differ. When only `PATH` differs, start both worktrees from the same shell setup |
+   | no earlier run in this checkout, and the last one in `x` differs in … | run `fastgate why web.unit` for a check named `web.unit`. It names added or changed ignored inputs when the earlier checkout kept their names. Removed or protected files appear as counts |
 
 3. Run the same once more. A pass must answer now.
 
@@ -57,6 +57,7 @@ A check that writes into a shared folder makes every check that reads the folder
 - **The tools:** the version of the runner, of each program that a command names (including inside `sh -c` and scripts that it starts), and what a version manager such as mise picks. On Windows, fastgate also looks for the manager's `.exe` in its own `bin` and `libexec` folders. A file, folder or script that a command names counts by its content. A data file that Git ignores doesn't count by its name in a command, because most such files are output: for `run: [grep, -q, ok, made/word]` write `reads: [made/word]` too.
 - **The packages:** `node_modules`, `vendor` and a Python environment by the record of the package manager. In a Python package's `file://` URL, fastgate replaces the checkout path with the same marker in every worktree, including on Windows.
 - For editable Python installs, fastgate looks for the installed package name in `pyproject.toml`, `requirements.txt` and `setup.py`. If a script builds that name at runtime or the folder has a different name, list the library’s boundary in `uses`, for example `uses: [shared]`.
+- **The search path.** A guard in an agent's own folder stays on `PATH`. That folder alone costs no pass. A known program such as `node` found there still counts. Keep project tools in their own folders, because a command that builds a program name at runtime can hide that lookup. The order of ordinary search folders counts. When `why` names the variables set by a `wrap`, compare what it adds to `PATH` in each shell.
 - **The variables** that the check sees (`02_config.md` § The variables that a check sees).
 - **The files that count for every check,** such as lockfiles and tool pins: `02_config.md` § What counts for a pass, and `.fastignore`.
 
