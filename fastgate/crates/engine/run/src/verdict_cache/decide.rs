@@ -200,6 +200,7 @@ impl<'a> Run<'a> {
             self.confirm_all(matched, lookups, &mut decided);
         }
         self.graph_learned();
+        self.settle_programs(asked, &decided);
         decided
     }
 

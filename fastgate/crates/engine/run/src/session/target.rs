@@ -211,7 +211,11 @@ pub(super) fn run(
     (watch, replay): (&LoadWatch, ToolReplay),
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-    (probes, leads_back): (Option<crate::verdict_cache::Probes<'_>>, Option<bool>),
+    (probes, leads_back, programs): (
+        Option<crate::verdict_cache::Probes<'_>>,
+        Option<bool>,
+        Option<&crate::contract::Programs>,
+    ),
 ) -> Leaf {
     let scoped_target = In {
         run: req.scoped.get(t.name).unwrap_or(t.run),
@@ -282,6 +286,7 @@ pub(super) fn run(
         placement: Some(&placement),
         builder_compiler: t.compiler,
         probes,
+        programs,
         leads_back,
         replay,
         part_of: t.part.map(|part| part.parent),

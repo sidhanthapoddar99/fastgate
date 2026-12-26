@@ -42,14 +42,14 @@ pub(super) struct Graph<'a> {
     /// `None` once the machine is known to keep none.
     beside: OnceLock<Option<Beside>>,
     /// What the run has proved so far. It is written in one go at the end.
-    rows: Vec<Row>,
+    pub(super) rows: Vec<Row>,
     /// The checkout, resolved once.
     root: OnceLock<PathBuf>,
     /// The targets that the graph was asked about, with what the passes did.
     asked: BTreeMap<String, compared::Side>,
     /// What the graph said of each target that it decided.
     replied: BTreeMap<String, Reply>,
-    read: ReadFiles,
+    pub(super) read: std::sync::Arc<ReadFiles>,
     ends: compared::Ends,
     /// The work of each target that a pass matches.
     matched: BTreeMap<String, Work>,
@@ -70,7 +70,7 @@ impl<'a> Graph<'a> {
             root: OnceLock::new(),
             asked: BTreeMap::new(),
             replied: BTreeMap::new(),
-            read: ReadFiles::default(),
+            read: std::sync::Arc::default(),
             ends: compared::Ends::default(),
             matched: BTreeMap::new(),
             era: OnceCell::new(),
@@ -85,7 +85,7 @@ impl<'a> Graph<'a> {
 
 impl Choice {
     /// The number of all that had ended passes of the target by the look, for a result in the graph.
-    fn marks_in(&self, era: Option<&str>) -> Option<u64> {
+    pub(super) fn marks_in(&self, era: Option<&str>) -> Option<u64> {
         self.key.marks_in(era, self.taken_back.as_deref())
     }
 }
@@ -101,7 +101,7 @@ impl TellsRed {
 
 impl Run<'_> {
     /// The way to the graph, for a run that may write into it.
-    fn graph_beside(&self) -> Option<&Beside> {
+    pub(super) fn graph_beside(&self) -> Option<&Beside> {
         if self.audit || (self.selecting && self.graph.rule() != RunGraph::Decide) {
             return None;
         }
@@ -148,10 +148,14 @@ impl Run<'_> {
         open(Box::new(opens), Box::new(move |line| say(&log, line)))
     }
 
-    fn graph_root(&self) -> &Path {
+    pub(super) fn graph_root(&self) -> &Path {
         let root = &self.loaded.root;
         let real = || fastgate_base::path::canonical(root).unwrap_or_else(|_| root.clone());
         self.graph.root.get_or_init(real)
+    }
+
+    pub(super) fn graph_era(&self) -> Option<&str> {
+        self.graph.era.get_or_init(|| self.store.era()).as_deref()
     }
 
     /// Leaves each target that this process does not reuse to the one that decides it again.
@@ -262,15 +266,31 @@ impl Run<'_> {
     pub(super) fn graph_finish(&mut self) {
         let replies = self.graph_replies();
         let rows = std::mem::take(&mut self.graph.rows);
-        let judged: Vec<Work> = rows.iter().map(|row| row.work().clone()).collect();
+        let judged: Vec<Work> = rows
+            .iter()
+            .filter(|row| !row.is_program())
+            .map(|row| row.work().clone())
+            .collect();
         let Some(Some(beside)) = self.graph.beside.get() else {
             return;
         };
-        let rows = rows.into_iter().map(|row| match replies.get(row.target()) {
-            Some(Reply::Proved(proved)) => row.beside(proved),
-            _ => row,
+        let program_names: std::collections::HashSet<String> = rows
+            .iter()
+            .filter(|row| row.is_program())
+            .map(|row| row.target().to_owned())
+            .collect();
+        let rows = rows.into_iter().map(|row| {
+            if row.is_program() {
+                return row;
+            }
+            match replies.get(row.target()) {
+                Some(Reply::Proved(proved)) => row.beside(proved),
+                _ => row,
+            }
         });
         let mut written = beside.finish(rows.collect());
+        // Drop program rows before comparing target outcomes or updating target decisions.
+        written.retain(|entry| !program_names.contains(&entry.name));
         let others = compared::others(&mut written);
         let mut told = BTreeSet::new();
         for of in written {

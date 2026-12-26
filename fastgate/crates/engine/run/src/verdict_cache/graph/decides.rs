@@ -115,7 +115,7 @@ impl Run<'_> {
         let (mut unsaid, mut none) = (None, None);
         for (asked, is_whole, _) in asked.into_iter().filter(|(.., counts)| *counts) {
             let question = self.graph_question(looked, asked, stamps);
-            let read = (&self.store, &self.graph.read);
+            let read = (&self.store, &*self.graph.read);
             let answer = match beside.answer(question.clone(), read) {
                 Ok(answer) => answer,
                 Err(why) => {

@@ -2,6 +2,9 @@
 //! runs cases, and where its results go. Selection, budgets, timings and reports read only these
 //! types, so a new language is one runner, not a new tool.
 
+mod programs;
+pub use programs::{LazyGraphOpener, ProgramGraph, ProgramReds, Programs};
+
 use crate::case::{CaseId, CaseResult};
 use crate::process::Launcher;
 use fastgate_reuse::compiled::CompiledInputs;
@@ -90,6 +93,8 @@ pub struct RunCtx<'a> {
     /// Whether a shared build record should carry the builder's compiler version answer.
     pub builder_compiler: BuilderCompiler<'a>,
     pub(crate) probes: Option<crate::verdict_cache::Probes<'a>>,
+    /// Per-program pass lookup, red recording, and green staging on the run graph.
+    pub programs: Option<&'a Programs>,
     /// Whether fastgate's own program can start under the target's `wrap`.
     pub leads_back: crate::verdict_cache::LeadsBack<'a>,
     /// How to handle test results saved by the runner itself.

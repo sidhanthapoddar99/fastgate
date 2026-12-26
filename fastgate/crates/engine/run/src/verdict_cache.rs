@@ -30,6 +30,7 @@ pub(crate) mod named;
 mod narrowed;
 mod outside;
 mod permit;
+mod programs;
 mod proof;
 mod python;
 mod reach;
@@ -71,6 +72,7 @@ pub use mark::Mark;
 pub use miss::{NO_MATCH, NONE_HERE};
 pub(crate) use named::paths as named_paths;
 pub(crate) use permit::tool_replay;
+pub use programs::lazy_program_reds;
 pub use reach::check_data_names;
 pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use settings::{moved as moved_settings, no_settings};
@@ -224,6 +226,10 @@ pub struct Run<'a> {
     /// Recipe-made file opens and listed dirs captured during `conclude_watch`.
     made_watch: BTreeMap<String, boundary::MadeWatch>,
     above: BTreeMap<String, Vec<String>>,
+    /// Non-file settled keys for targets that use per-program passes.
+    settled: BTreeMap<String, String>,
+    /// Green per-program graph rows waiting for `conclude_watch` before `Beside::finish`.
+    program_rows: BTreeMap<String, Vec<fastgate_cache::graph::Row>>,
     /// Pre-run `before`-snapshot bundle handed off by the coordinator for this worker's initial
     /// lookup.
     handoff: Option<BeforeHandoff>,
@@ -414,6 +420,8 @@ impl<'a> Run<'a> {
             files: None,
             read: BTreeSet::new(),
             above: BTreeMap::new(),
+            settled: BTreeMap::new(),
+            program_rows: BTreeMap::new(),
             leaves: Vec::new(),
             checked: BTreeMap::new(),
             coverage: BTreeMap::new(),
@@ -684,10 +692,20 @@ impl<'a> Run<'a> {
         let config = !ready.is_empty() && self.config_matches();
         for (index, target) in ended_targets.iter().enumerate() {
             let publication = if let Some(held) = skipped.remove(&index) {
+                self.publish_program_rows(&target.name, None, Some(&held.why));
                 let why = self.hold_back(&target.name, held, ready.remove(&index));
                 Some(Ok(Cow::Owned(why)))
             } else {
                 ready.remove(&index).map(|(pending, after)| {
+                    if config {
+                        self.publish_program_rows(&target.name, Some(&pending), None);
+                    } else {
+                        self.publish_program_rows(
+                            &target.name,
+                            None,
+                            Some("config changed during the run"),
+                        );
+                    }
                     after
                         .and_then(|after| {
                             if config {
@@ -699,6 +717,11 @@ impl<'a> Run<'a> {
                         .map(Cow::Borrowed)
                 })
             };
+            // Drop any remaining staged program rows (e.g. from an unkeyed target).
+            let fallback_why = refused
+                .as_deref()
+                .or((!config).then_some("config changed during the run"));
+            self.publish_program_rows(&target.name, None, fallback_why);
             let (loaded, filters) = (self.loaded, &self.filters);
             let (_, note) = self
                 .decisions

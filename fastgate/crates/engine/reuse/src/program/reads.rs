@@ -1,0 +1,100 @@
+//! Non-built group files that a test program counts, filtered by `data-readers`.
+//!
+//! One rule holds for every test in the group:
+//! - A file the build read counts through what is built from it, unless a `data-readers` glob
+//!   names tests that read it while running.
+//! - Every other file the group counts, counts for all tests, unless one or more `data-readers`
+//!   globs match it, in which case it counts only for the union of tests named by those globs.
+
+use super::{Files, Hash};
+use globset::{GlobSet, GlobSetBuilder};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Pre-partitioned non-built files of one test group, ready to hash for any test in the group.
+#[derive(Debug, Clone)]
+pub struct DataReads {
+    /// Non-built files matching no `data-readers` glob: counted by every test in the group.
+    common: Vec<(String, Hash)>,
+    common_digest: Hash,
+    /// Files matched by `data-readers` globs, grouped by the named reader test.
+    by_test: BTreeMap<String, Vec<(String, Hash)>>,
+}
+
+impl DataReads {
+    /// Partitions `counted` (all files counted by the group, project-relative slash paths) against
+    /// `built` (project-relative slash paths read by the build) and `readers` (`(glob, tests)`
+    /// entries from `data-readers`).
+    pub fn build(
+        counted: &BTreeMap<String, Hash>,
+        built: &BTreeSet<String>,
+        readers: &[(String, Vec<String>)],
+    ) -> Result<Self, String> {
+        let globs = compile(readers)?;
+        let mut common = Vec::new();
+        let mut by_test: BTreeMap<String, Vec<(String, Hash)>> = BTreeMap::new();
+        let mut matches = Vec::new();
+        for (path, digest) in counted {
+            matches.clear();
+            if let Some(set) = &globs {
+                set.matches_into(path, &mut matches);
+            }
+            if matches.is_empty() {
+                if !built.contains(path) {
+                    common.push((path.clone(), *digest));
+                }
+                continue;
+            }
+            let owners: BTreeSet<&str> = matches
+                .iter()
+                .flat_map(|&idx| readers[idx].1.iter().map(String::as_str))
+                .collect();
+            for owner in owners {
+                by_test
+                    .entry(owner.to_owned())
+                    .or_default()
+                    .push((path.clone(), *digest));
+            }
+        }
+        let common_digest = Files::from_sorted(common.clone()).digest();
+        Ok(Self {
+            common,
+            common_digest,
+            by_test,
+        })
+    }
+
+    /// Digest of the data files counted by `test`. O(1) when `test` has no `data-readers` entries.
+    pub fn digest_for(&self, test: &str) -> Hash {
+        match self.by_test.get(test) {
+            None => self.common_digest,
+            Some(_) => self.files_for(test).digest(),
+        }
+    }
+
+    /// The exact sorted `(path, digest)` list counted by `test`, for `fastgate why` diffing.
+    pub fn files_for(&self, test: &str) -> Files {
+        let Some(extra) = self.by_test.get(test) else {
+            return Files::from_sorted(self.common.clone());
+        };
+        let mut all = Vec::with_capacity(self.common.len() + extra.len());
+        all.extend(self.common.iter().cloned());
+        all.extend(extra.iter().cloned());
+        Files::from_sorted(all)
+    }
+}
+
+fn compile(readers: &[(String, Vec<String>)]) -> Result<Option<GlobSet>, String> {
+    if readers.is_empty() {
+        return Ok(None);
+    }
+    let mut builder = GlobSetBuilder::new();
+    for (glob, _) in readers {
+        let compiled = fastgate_base::glob::path(glob)
+            .map_err(|why| format!("bad `data-readers` glob `{glob}`: {why}"))?;
+        builder.add(compiled);
+    }
+    builder
+        .build()
+        .map(Some)
+        .map_err(|why| format!("cannot compile `data-readers` globs: {why}"))
+}

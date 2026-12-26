@@ -24,6 +24,16 @@ pub(in crate::verdict_cache) enum Watch {
     Ended(Observed),
 }
 
+impl Watch {
+    /// The ignored entries planned to be watched before the target starts.
+    pub(in crate::verdict_cache) fn planned(&self) -> &[PathBuf] {
+        match self {
+            Self::Planned(plan) => &plan.entries,
+            _ => &[],
+        }
+    }
+}
+
 /// What moves a watch: its target starts or ends.
 #[derive(Clone, Copy)]
 pub(in crate::verdict_cache) enum Moment {

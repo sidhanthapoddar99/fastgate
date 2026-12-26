@@ -266,7 +266,9 @@ impl RunInputs {
 
     /// Every file this target's group counts (listed, counted ignored, and project-relative
     /// content stamps such as linked folders and explicit reads), keyed by project-relative slash
-    /// path with its digest. Returns `None` if any counted file lacks a digest.
+    /// path with its digest. Fastgate's own config files are omitted because their effective
+    /// settings enter the target's settled key directly. Returns `None` if any counted file lacks a
+    /// digest.
     pub fn counted_files(&self) -> Option<std::collections::BTreeMap<String, [u8; 32]>> {
         let mut out = self.whole.counted_files()?;
         for stamp in &self.stamps {
@@ -286,6 +288,7 @@ impl RunInputs {
                 out.entry(name).or_insert(*stamp.digest());
             }
         }
+        out.retain(|name, _| !fastgate_workspace::config::is_config_file(Path::new(name)));
         Some(out)
     }
 

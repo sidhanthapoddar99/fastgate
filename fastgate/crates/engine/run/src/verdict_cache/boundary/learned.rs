@@ -107,7 +107,7 @@ impl Run<'_> {
         target: &TargetReport,
         pending: &mut Pending,
     ) -> Option<Withheld> {
-        if target.status != TargetStatus::Passed {
+        if target.status != TargetStatus::Passed && !self.has_program_rows(&target.name) {
             pending.unread |= !pending.learned.before.is_empty();
             return None;
         }

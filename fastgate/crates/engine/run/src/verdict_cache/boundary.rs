@@ -448,7 +448,7 @@ impl Run<'_> {
         if let Some(captured) = captured {
             self.made_watch.insert(target.name.clone(), captured);
         }
-        if target.status != TargetStatus::Passed {
+        if target.status != TargetStatus::Passed && !self.has_program_rows(&target.name) {
             let opened = observed.stable.iter().chain(&observed.changed);
             pending.unread |= self.beside(target, pending, opened).is_some();
             return None;

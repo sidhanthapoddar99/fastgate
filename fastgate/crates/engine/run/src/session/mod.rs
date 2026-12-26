@@ -90,6 +90,8 @@ pub struct Request<'a> {
     pub close_on_failure: Option<&'a dyn Fn() -> fastgate_diag::Result<()>>,
     /// Remembers a mark of targets that the run did not look up.
     pub mark: &'a dyn Fn(&[&str], verdict_cache::Mark),
+    /// Builds a lazy red-recorder for per-program passes when reuse is disabled (`--no-reuse`).
+    pub program_reds: Option<&'a (dyn Fn(&str) -> crate::contract::ProgramReds + Sync)>,
     /// Build children must respect the grant of this individual queue job.
     pub queue_job: bool,
     /// Whether another worker of this run may store a pass from a build this one makes, so a
@@ -846,6 +848,10 @@ fn start(
         .filter(|_| req.targets.len() == 1 && t.part.is_none() && t.run.wrap.is_empty())
         .and_then(|cache| cache.probes(t.name));
     let looked = cache.as_deref();
+    let programs = looked.and_then(|cache| cache.programs(t.name)).or_else(|| {
+        req.program_reds
+            .map(|make| crate::contract::Programs::reds_only(make(t.name)))
+    });
     let leads_back = match t.run.wrap.is_empty() {
         true => Some(true),
         false => looked.and_then(|cache| cache.leads_back(t.name)),
@@ -859,7 +865,7 @@ fn start(
             watch,
             stage.progress,
             stage.phase,
-            (probes, leads_back),
+            (probes, leads_back, programs.as_ref()),
         )
     });
     let leaf = match workers {
@@ -871,6 +877,9 @@ fn start(
     }
     if let Some(cache) = cache {
         cache.target_ends(t.name);
+        if let Some(programs) = programs {
+            cache.keep_programs(&leaf.report, programs);
+        }
     }
     leaf
 }

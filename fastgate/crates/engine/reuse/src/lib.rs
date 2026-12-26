@@ -5,5 +5,6 @@
 
 pub mod compiled;
 pub mod observe;
+pub mod program;
 pub mod reads;
 pub mod rust;
