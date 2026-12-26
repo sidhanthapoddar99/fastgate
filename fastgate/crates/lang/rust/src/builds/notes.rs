@@ -54,6 +54,14 @@ impl<'a> Builds<'a> {
         self.share.is_some()
     }
 
+    /// Drops cached build-folder tokens and notes so a confirmation look reads the disk anew.
+    pub(crate) fn refresh(&self) {
+        self.known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
     /// The notes of `build`, when it has a token: one that its last build made.
     pub(crate) fn found(&self, build: &Path) -> Option<Arc<Notes>> {
         self.of(build, false)

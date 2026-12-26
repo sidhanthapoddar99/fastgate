@@ -20,6 +20,8 @@ impl Case {
             marks: Some(1),
             files: files(self.root(), Arc::default()),
             purpose: Purpose::Compares,
+            here_only: false,
+            max_age: None,
         }
     }
 

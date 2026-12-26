@@ -72,10 +72,11 @@ impl Results {
     pub(super) fn withdraw(&self, target: &str) -> bool {
         let known = owned(&self.folder, target, &Owned::new()).unwrap_or_default();
         with_ordinary(&self.disabled(target), LockMode::Exclusive, |marker| {
+            // Ending the era first only unlinks one file, makes room on a full disk, and ends
+            // every green in the run graph before a kill after `purge` can leave it behind.
+            let ended = era::end(&marker.with_file_name(ERA)).is_ok();
             let folder = marker.parent();
             let deleted = folder.is_some_and(|folder| purge(folder, target, &known).is_ok());
-            // That makes the room of one file too.
-            let ended = era::end(&marker.with_file_name(ERA)).is_ok();
             step("marker", || switch_off(marker, target)).is_ok() || (deleted && ended)
         })
         .unwrap_or(false)

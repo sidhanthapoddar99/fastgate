@@ -101,6 +101,25 @@ fn a_clean_build_folder_or_a_moved_checkout_finds_no_note() {
 }
 
 #[test]
+fn refresh_rereads_a_build_folder_token_after_cargo_clean() {
+    let fixture = Fixture::new();
+    let share = given(fixture.share());
+    let build = fixture.build();
+    let builds = of(&share);
+    builds
+        .made(&build)
+        .expect("notes")
+        .keep("held", "abc", b"/the/checkout");
+    assert!(builds.found(&build).is_some());
+    fs::remove_dir_all(&build).expect("cargo clean");
+    fs::create_dir_all(build.join("debug")).expect("empty target");
+    // Cached before refresh; cleared after refresh so a confirmation look sees the clean folder.
+    assert!(builds.found(&build).is_some());
+    builds.refresh();
+    assert!(builds.found(&build).is_none());
+}
+
+#[test]
 fn two_workers_agree_on_one_token() {
     let fixture = Fixture::new();
     let share = given(fixture.share());

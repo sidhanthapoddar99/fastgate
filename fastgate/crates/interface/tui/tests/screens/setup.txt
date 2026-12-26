@@ -76,7 +76,7 @@
  │ Disk             5 │ │ SETTING                                                  HERE              RECOMMENDED    IN FORCE, FROM                            │▐
  │ Activity         6 │ │▌Colours of the live view                                 violet            ✓ recommended                                            │▐
  │ Remote CI        · │ │ Tips after a run                                         on                ✓ recommended  no  global                                │▐
- │                    │ │ run-graph                                                ·                 ✓ recommended  beside  default                           │▐
+ │                    │ │ run-graph                                                ·                 ✓ recommended  decide  default                           │▐
  │ Analytics          │ │                                                                                                                                     │▐
  │ Analytics        · │ │ Updates                                                                                                                             │▐
  │ Improve          7 │ │ Check once a day                                         ● on              ✓ recommended  yes  default                              │▐
@@ -190,7 +190,7 @@
  │ Speed            4 │ ╭ General ────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Disk             5 │ │ SETTING                     IN FORCE                                FROM                    │▐
  │ Activity         6 │ │▌show-insights               no                                      global                  │▐
- │ Remote CI        · │ │ run-graph                   beside                                  default                 │▐
+ │ Remote CI        · │ │ run-graph                   decide                                  default                 │▐
  │                    │ │ check-updates               yes                                     default                 │▐
  │ Analytics          │ │ min-version                 0.9.0                                   project                 │▐
  │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
@@ -231,7 +231,7 @@
  │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮▐
  │ ·     │ │ SETTING                     IN FORCE     FROM                    │
  │ ·     │ │▌show-insights               no           global                  │
- │ 7     │ │ run-graph                   beside       default                 │
+ │ 7     │ │ run-graph                   decide       default                 │
  │ · !2  │ │ check-updates               yes          default                 │
  │ ·     │ │ min-version                 0.9.0        project                 │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯

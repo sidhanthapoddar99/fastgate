@@ -48,8 +48,6 @@ fn project() -> Project {
         ("boundaries/other.yaml", "paths: ['other/**']\n"),
     ]);
     project.sample.machine("cpu=4 memory=2GiB");
-    // Tests old pass reuse while another run is open; in decide mode an open run blocks reuse.
-    project.sample.run_graph("beside");
     project.capacity = Some(crate::common::FIXED_QUEUE);
     project.write("case", CASE);
     project.write(".git/kills", &kills_fastgate("1"));
@@ -77,6 +75,8 @@ fn run_beside_a_pass(
     exit: u8,
     meanwhile: impl FnOnce(&Child),
 ) -> Output {
+    // Tests old-pass block reuse while another run is open; in decide mode an open run blocks reuse.
+    project.sample.run_graph("beside");
     let other = project.git.join("other");
     fs::create_dir(&other).expect("a folder");
     let mut command = project.sample.kept_command();

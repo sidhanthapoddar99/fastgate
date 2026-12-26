@@ -124,7 +124,7 @@ impl Snapshot {
             .include([stamp]);
     }
 
-    /// Only a fresh execution may produce new ignored outputs. A hit must confirm all inputs.
+    /// Only a fresh execution may produce new ignored outputs.
     pub(super) fn verify_unchanged(
         &self,
         after: &Self,
@@ -174,6 +174,23 @@ impl Snapshot {
         if self.facts != after.facts {
             return Err(Unkeyable::new(
                 "the packages or their test targets changed during the command".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Confirms a reused hit against a second look: all inputs, facts, and whether the build
+    /// folder holds a group build must match.
+    pub(super) fn verify_confirmed(
+        &self,
+        after: &Self,
+        redactor: &crate::process::redact::Redactor,
+        advice: &dyn Fn(&std::path::Path) -> Option<String>,
+    ) -> Result<(), Unkeyable> {
+        self.verify_unchanged(after, None, redactor, advice)?;
+        if self.tests_from != after.tests_from {
+            return Err(Unkeyable::new(
+                "the build folder changed while this run looked for an earlier result".into(),
             ));
         }
         Ok(())

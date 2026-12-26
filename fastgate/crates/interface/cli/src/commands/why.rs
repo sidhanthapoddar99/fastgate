@@ -89,6 +89,10 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
         None => {
             let opened = crate::commands::queue::project::Checkout::new(&loaded.root);
             let changed = m.get_one::<String>("changed").map(String::as_str);
+            if !loaded.project.resource.is_empty() && changed.is_some() {
+                // Prove the same launch environment the test command and plan use.
+                super::run::session_environment::enter(&loaded.root, &loaded.config)?;
+            }
             current_selection(&loaded, &opened, name, changed)?.map(|selection| explain::Target {
                 selection,
                 execution: None,

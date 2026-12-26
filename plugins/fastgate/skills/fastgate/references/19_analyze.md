@@ -344,7 +344,7 @@ The runs that chose some of the cases
 
 ## What the run graph would have done
 
-Each run asks the project's run graph what it would have answered, beside the kept passes, which alone decide unless `run-graph: decide` (`04_reuse.md` § The run graph). `fastgate analyze graph` adds these comparisons up. It takes the filters of `fastgate analyze` but `--target`. Each run keeps its comparisons for as long as the run itself is kept, and an export carries them.
+Each run compares the project's run graph against the kept passes; by default `run-graph: decide` lets the graph decide what runs, while `run-graph: beside` lets the passes decide (`04_reuse.md` § The run graph). `fastgate analyze graph` adds these comparisons up. It takes the filters of `fastgate analyze` but `--target`. Each run keeps its comparisons for as long as the run itself is kept, and an export carries them.
 
 | Answer | What it means |
 |---|---|

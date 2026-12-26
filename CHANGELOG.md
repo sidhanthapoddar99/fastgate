@@ -7,6 +7,13 @@ Added
 - **fastgate names the recipe that made checks run again, and the line that stops it.** `why`, the reports, `analyze reuse` and `improve` say `recipe <name>` instead of `toolchain`. On Linux they also say when no check opened any of the files that changed, how much time that cost, and which `reads:` line to try for each group. A run that lost more than 10 s this way says so at its end.
 - `alone: true` on `lint`, `format`, `typecheck` and `also` entries runs that check in a tool call of its own instead of sharing one with other boundaries (for example when another crate in the same call would switch on features this crate must not see). Normal value: `false`.
 
+Changed
+
+- **The run graph now decides reuse by default (`run-graph: decide`).** Kept passes are still written beside it. `run-graph: beside` and `run-graph: off` in `~/.fastgate/fastgate.yaml` stay as the way back.
+- **Projects already on 0.9.1 reuse their graph at once.** Tests, lint, format, type checks, and `custom` checks do not run again after the update. Only checks that 0.9.1 did not record in the graph run once more: always-run checks in a whole gate, and projects that had `run-graph: off` or came straight from 0.9.0.
+- **A check runs again while another run of the same work, on the same files, is open.** Once the first run ends green, later runs reuse it.
+- **Every command asks the run graph when it decides.** That covers `fastgate plan`, `fastgate why`, `--cache-shadow`, lint, format, type check, `custom` checks, narrowed `reuse: whole` checks, and a whole gate's 24-hour reuse of always-run checks.
+
 Fixed
 
 - **An unchanged run of a project with many files is faster:** it no longer looks at each tracked file to find its own output, and no longer sorts all names for test settings that no check of the project has.
@@ -30,9 +37,13 @@ Fixed
 - `fastgate plan --explain` now accepts multiple paths and reports the checks triggered by `.fastgate/` config files and scripts instead of marking them ignored.
 - **A gate that started with few cores on a busy machine takes more as other work ends**, and more memory with them, by the same rule as `fastgate run`. Runs that wait still start first. `queue`, `status` and the report show the width it reached.
 - `fastgate queue exec` goes on with a warning when a boundary that it doesn't use has a config fault. `fastgate run` and `fastgate gate` still stop.
-- A group asking a `background: true` service for `refresh` is now refused when the config is read (`FG2013`) with what to write instead, rather than failing at run time with exit 3.
-- `FG6036` now names non-secret external changed files instead of labeling them protected, carries the changed file into last-round warnings, and names the recipe, target, or service that declared `writes` for it when known.
-- Interrupted `--events` runs now get 5 s (instead of 500 ms) to finish writing their final `summary` line without dropping it under CPU load, and `fastgate check --reads` now marks the audit incomplete (`FG2056`) and keeps the run's diagnostics when the audited run produces no readable report.
+- `fastgate check` refuses a group that asks a service with `background: true` for `refresh`, and says what to write instead (`FG2013`). Before, the run ended with exit 3.
+- `FG6036` names the file that changed while the run went on, and the recipe, check or service that writes it. It names files outside the project too, but never a secret one.
+- A run with `--events` that is stopped with Ctrl-C has 5 s instead of 0.5 s to write its last line, so a busy machine no longer loses it.
+- `fastgate check --reads` says so when the run gave no report, and shows that run's own errors.
+- A narrowed run of a check with `reuse: whole` now finds an earlier green of the whole check. It still keeps no pass for a part.
+- `fastgate why --changed` gives the same answer as `fastgate plan --changed` for checks with services.
+- A process that is killed while old passes are taken back, for example on a full disk, can no longer leave an old green behind.
 
 ## 0.9.1
 

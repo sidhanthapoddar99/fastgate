@@ -73,7 +73,7 @@ impl Run<'_> {
         (extras, proved): (Option<&Extras>, Option<&Proved>),
     ) -> Result<Row, &'static str> {
         let name = target.name.as_str();
-        if self.always_runs(name) {
+        if self.always_runs(name) && self.always == super::super::Always::Runs {
             return Err("nothing vouches for what the target reads");
         }
         let (end, found, complete) = match proved {
@@ -101,6 +101,7 @@ impl Run<'_> {
             work,
             evidence,
             marks: choice.marks_in(self.store.era_at_first()),
+            checkout: None,
         };
         let built = built(target, choice);
         let pass = compared::key_of(&built, (&choice.key, choice.grouped.as_ref()));

@@ -31,8 +31,7 @@ pub(in crate::verdict_cache) struct ByGraph {
 impl Run<'_> {
     /// Whether the graph decides what this run starts.
     pub(in crate::verdict_cache) fn graph_decides(&self) -> bool {
-        let passes_alone = self.shadow.is_some() || self.audit || self.selecting;
-        !passes_alone && self.graph.rule() == RunGraph::Decide
+        !self.audit && self.graph.rule() == RunGraph::Decide
     }
 
     /// The decision on the target of `looked`: what the graph says where it decides, and else `found`,
@@ -44,7 +43,7 @@ impl Run<'_> {
         whole: Option<&Builds>,
         (stamps, sample): (&Arc<Stamps>, SampleRate),
     ) -> (Lookup<VerdictPass>, Place) {
-        if !self.graph_decides() || self.always_runs(&looked.target) {
+        if !self.graph_decides() || self.only_keeps(&looked.target) {
             return found;
         }
         let answer = self.graph_answer(looked, whole, stamps);
@@ -106,8 +105,11 @@ impl Run<'_> {
         let own = self.asked(target);
         let is_part = own != Asked::All;
         let keeps_parts = self.target_reuse(target) != Reuse::Whole;
+        // Shadow mode runs the target to compare it with the pass, so a whole-target green can
+        // only answer a narrowed run when a filter recalls the chosen cases.
+        let whole_checkable = self.shadow.is_none() || self.filters.on(target).is_some();
         let asked = [
-            (Asked::All, true, is_part),
+            (Asked::All, true, is_part && whole_checkable),
             (own, false, !is_part || keeps_parts),
         ];
         let (mut unsaid, mut none) = (None, None);
@@ -159,6 +161,10 @@ impl Run<'_> {
                 true => Purpose::Confirms,
                 false => Purpose::Decides,
             },
+            here_only: self.selecting,
+            max_age: self
+                .always_runs(&looked.target)
+                .then_some(super::super::always::DAY),
         }
     }
 
@@ -211,7 +217,7 @@ impl Run<'_> {
 
     /// Keeps the stamps of the files that the graph's results rest on, for the next run.
     pub(in crate::verdict_cache) fn graph_learned(&self) {
-        if self.graph_decides() {
+        if self.graph_decides() && !self.selecting {
             self.graph.read.store(&self.store, self.graph_root());
         }
     }

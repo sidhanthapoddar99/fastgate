@@ -17,8 +17,8 @@
       "default": true
     },
     "run-graph": {
-      "default": "beside",
-      "description": "Whether each run writes down what its checks read and gave: `off`, `beside` the passes, or so\nthat this record can `decide` what runs. Normal: `beside`.",
+      "default": "decide",
+      "description": "Whether each run writes down what its checks read and gave: `off`, `beside` the passes, or so\nthat this record can `decide` what runs. Normal: `decide`.",
       "$ref": "#/$defs/RunGraph"
     },
     "reserve": {

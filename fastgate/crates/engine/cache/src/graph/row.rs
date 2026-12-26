@@ -160,6 +160,9 @@ pub struct Origin {
     /// [`VerdictKey::marks_in`] says. A failure that nobody told the graph moves it, such as one of
     /// an older version or of a run that kept no graph.
     pub marks: Option<u64>,
+    /// The checkout where this run ran, for checkout-bound queries such as `plan --changed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<[u8; 16]>,
 }
 
 /// What a run tells of a green that answers it, beside the list of what that found.
@@ -293,6 +296,7 @@ impl Row {
     /// The run looked at these files before the work ran.
     #[must_use]
     pub fn over(mut self, over: Over) -> Self {
+        self.origin.checkout = Some(over.checkout.0);
         self.over = Some(over);
         self
     }

@@ -27,6 +27,10 @@ pub struct Question {
     pub marks: Option<u64>,
     pub files: Files,
     pub purpose: Purpose,
+    /// Only accept a result made in this checkout.
+    pub here_only: bool,
+    /// Stricter maximum age than the 30-day store lifetime, when required.
+    pub max_age: Option<std::time::Duration>,
 }
 
 /// What a run does with an answer.

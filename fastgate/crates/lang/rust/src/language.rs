@@ -126,6 +126,10 @@ impl Language for Rust<'_> {
             (&self.builds, self.placement.as_ref()),
         ))
     }
+
+    fn refresh_builds(&self) {
+        self.builds.refresh();
+    }
 }
 
 impl Builds for Rust<'_> {
