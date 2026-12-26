@@ -147,7 +147,9 @@ impl Work<'_, '_> {
             }
             found.push(Found {
                 own,
-                commands: commands.as_ref().map(|picked| (picked, Answered::default())),
+                commands: commands
+                    .as_ref()
+                    .map(|picked| (picked, Answered::default())),
                 took: start.elapsed(),
             });
         }

@@ -73,12 +73,12 @@ fn check_calls(sample: &Sample) {
     assert_eq!(statuses(&doc), ["passed"; 4]);
     let (git, mise) = (tools.read("git"), tools.read("mise"));
     assert_eq!(tools.count("mise", "which"), 0, "{mise}");
-    // The gate looks at its tests and its worker at the commands of three rungs. A second look
+    // The gate looks at the tests, then all command rungs together. A second look
     // confirms each of them, and asks no version manager again.
-    let looks = 4;
+    let looks = 2;
     assert!(tools.count("mise", "bin-paths") <= looks, "{mise}");
     for (words, most) in [
-        // The gate and its worker each select once, and each first look starts from a listing
+        // The gate selects once and confirms the tree at the end. Each look starts from a list
         // made before it.
         ("--stage --cached --others", 2 + looks),
         // A look that starts from the look before it takes what that one read as well.
@@ -97,7 +97,7 @@ fn check_calls(sample: &Sample) {
     assert!(!git.lines().any(|call| call.ends_with("ls-files -z")));
 }
 
-/// The gate looks at its tests and at the commands of three rungs, and each look asks mise which
+/// The gate looks at its tests and then at all its commands. Each look asks mise which
 /// tools there are. What it sets for them is asked once, while each file that decides it stays.
 #[test]
 fn an_unchanged_gate_asks_mise_once_what_it_sets() {
@@ -116,9 +116,9 @@ fn an_unchanged_gate_asks_mise_once_what_it_sets() {
         assert_eq!(statuses(&doc), ["passed"; 4]);
         ["config ls", "env --json"].map(|words| tools.count("mise", words))
     };
-    assert_eq!(asks(), [4, 1], "{}", tools.read("mise"));
+    assert_eq!(asks(), [2, 1], "{}", tools.read("mise"));
     tools.grows(variables);
-    assert_eq!(asks(), [4, 4], "{}", tools.read("mise"));
+    assert_eq!(asks(), [2, 2], "{}", tools.read("mise"));
 }
 
 /// Runs the gate until every pass is stored, then once more with a test that runs `act`, and wants
