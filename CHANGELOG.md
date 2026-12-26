@@ -20,6 +20,7 @@ Added
 
 Fixed
 
+- On Linux, fastgate names the temporary filesystem and stops before testing when it has no free space or inodes.
 - A green gate says how many tests ran and how many answers it reused, including passes of individual test programs.
 - The live view says when Rust tests wait for their build. A build lock no longer makes the tests look slow.
 - FG2063 now names only files seen with the check’s current settings. Older reads still select tests across worktrees.

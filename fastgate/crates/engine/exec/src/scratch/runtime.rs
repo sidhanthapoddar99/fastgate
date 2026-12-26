@@ -61,14 +61,21 @@ impl Places {
     /// The root for this run, made when missing: in the runtime folder when that is private and in
     /// RAM, or else on the memory disk. What is wrong below a good runtime folder stays an error.
     pub(super) fn root(&self) -> io::Result<PathBuf> {
-        let Err(no_runtime) = in_memory(&self.runtime) else {
-            return runtime_root(&self.runtime);
+        let no_runtime = match in_memory(&self.runtime) {
+            Ok(disk) => {
+                memory::scratch_space(&self.runtime, &disk)?;
+                return runtime_root(&self.runtime);
+            }
+            Err(error) => error,
         };
         let Some(disk) = &self.memory else {
             return Err(no_runtime);
         };
         memory::account_folder(disk, true)
-            .and_then(|(folder, _)| runtime_root(&folder))
+            .and_then(|(folder, _)| {
+                in_memory(&folder)?;
+                runtime_root(&folder)
+            })
             .map_err(|why| {
                 io::Error::other(format!(
                     "no private folder in RAM: {no_runtime}, and on the memory disk: {why}"
@@ -149,7 +156,7 @@ pub(super) fn check_private(path: &Path) -> io::Result<()> {
 }
 
 /// An error unless `path` is a private folder on tmpfs.
-pub(super) fn in_memory(path: &Path) -> io::Result<()> {
+pub(super) fn in_memory(path: &Path) -> io::Result<rustix::fs::StatFs> {
     check_private(path)?;
     use rustix::fs::{Mode, OFlags, open};
     let fd = open(
@@ -157,17 +164,18 @@ pub(super) fn in_memory(path: &Path) -> io::Result<()> {
         OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    if !memory::is_tmpfs(&fd)? {
+    let disk = rustix::fs::fstatfs(&fd)?;
+    if !memory::is_tmpfs_stat(&disk) {
         return Err(io::Error::other(format!(
             "{} is not RAM-backed tmpfs",
             path.display()
         )));
     }
-    Ok(())
+    Ok(disk)
 }
 
-pub(super) fn runtime_root(path: &Path) -> io::Result<PathBuf> {
-    in_memory(path)?;
+/// The caller already checked the private parent on tmpfs.
+fn runtime_root(path: &Path) -> io::Result<PathBuf> {
     let root = private(&path.join("fastgate"))?;
     in_memory(&root)?;
     let scratch = private(&root.join("scratch"))?;

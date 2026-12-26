@@ -21,6 +21,25 @@ pub fn is_tmpfs_stat(fs: &StatFs) -> bool {
     fs.f_type == TMPFS_MAGIC
 }
 
+/// Reuse the check of the temporary filesystem. A zero total on tmpfs means
+/// that resource has no limit, even when the free count is zero too.
+pub fn scratch_space(path: &Path, disk: &StatFs) -> io::Result<()> {
+    let missing = if disk.f_files != 0 && disk.f_ffree == 0 {
+        "inodes"
+    } else if disk.f_blocks != 0 && disk.f_bavail == 0 {
+        "space"
+    } else {
+        return Ok(());
+    };
+    Err(io::Error::new(
+        io::ErrorKind::StorageFull,
+        format!(
+            "temporary folder `{}` has no free {missing}",
+            path.display()
+        ),
+    ))
+}
+
 /// Whether the open file or folder `fd` lies on tmpfs.
 pub fn is_tmpfs(fd: impl AsFd) -> io::Result<bool> {
     Ok(is_tmpfs_stat(&fs::fstatfs(fd)?))
@@ -76,11 +95,13 @@ pub fn account_folder(base: &Path, create: bool) -> io::Result<(PathBuf, OwnedFd
     )?;
     let info = fs::fstat(&parent)?;
     let private = info.st_uid == uid() && info.st_mode & 0o022 == 0;
-    if !is_tmpfs(&parent)? || !(private || info.st_mode & 0o1000 != 0) {
+    let disk = fs::fstatfs(&parent)?;
+    if !is_tmpfs_stat(&disk) || !(private || info.st_mode & 0o1000 != 0) {
         return Err(invalid());
     }
     let name = account_name();
     if create {
+        scratch_space(base, &disk)?;
         match fs::mkdirat(&parent, name.as_str(), Mode::RWXU) {
             Ok(()) | Err(rustix::io::Errno::EXIST) => {}
             Err(error) => return Err(error.into()),
@@ -117,6 +138,31 @@ mod tests {
         // Set afterwards, because the umask takes bits away from a folder that is made with them.
         std::fs::set_permissions(folder.path(), PermissionsExt::from_mode(mode)).expect("mode");
         folder
+    }
+
+    #[test]
+    fn scratch_needs_free_blocks_and_inodes_where_they_are_limited() {
+        let path = Path::new("/dev/shm");
+        let mut disk = fs::statfs(path).unwrap();
+        disk.f_blocks = 100;
+        disk.f_bavail = 1;
+        disk.f_files = 100;
+        disk.f_ffree = 0;
+        let error = scratch_space(path, &disk).unwrap_err().to_string();
+        assert!(
+            error.contains("/dev/shm") && error.contains("inodes"),
+            "{error}"
+        );
+        disk.f_files = 0;
+        scratch_space(path, &disk).expect("no inode limit");
+        disk.f_bavail = 0;
+        let error = scratch_space(path, &disk).unwrap_err().to_string();
+        assert!(
+            error.contains("/dev/shm") && error.contains("space"),
+            "{error}"
+        );
+        disk.f_blocks = 0;
+        scratch_space(path, &disk).expect("no block limit");
     }
 
     #[test]

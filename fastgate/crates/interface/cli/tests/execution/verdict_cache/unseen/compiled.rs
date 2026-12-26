@@ -111,7 +111,10 @@ fn check_warns_only_for_builds_with_the_current_settings() {
     assert!(check().concat().contains("loose/data.txt"));
     let changed = app(OWN, "    env: { MODE: other }\n");
     project.config(&[("boundaries/app.yaml", &changed), AWAY]);
-    assert!(check().is_empty(), "only the previous build read those files");
+    assert!(
+        check().is_empty(),
+        "only the previous build read those files"
+    );
     let next = project.fresh_once("the new build");
     assert!(said(&next).concat().contains("loose/data.txt"), "{next}");
     assert!(check().concat().contains("loose/data.txt"));

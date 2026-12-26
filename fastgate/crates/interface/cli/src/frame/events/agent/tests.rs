@@ -236,7 +236,10 @@ fn a_build_wait_is_not_time_spent_testing() {
     model.build("app", false, at(129));
     assert!(model.late(at(130)).is_empty());
     let testing = heartbeat(&model.snapshot(at(156)));
-    assert!(testing.contains("app has run 27s, usually 13s"), "{testing}");
+    assert!(
+        testing.contains("app has run 27s, usually 13s"),
+        "{testing}"
+    );
 }
 
 /// While a start waits for room, each line of the progress says what the machine lacks, and the
