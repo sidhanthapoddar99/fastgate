@@ -33,6 +33,8 @@ The commands do not share one default:
 - `fastgate gate --all` checks everything, also `when: change`, but never a check with `when: asked`. It names those that it left out.
 - A new file that Git would add counts as changed, so you need no `git add` for it.
 - `--changed` can miss an edit or a new file behind a tracked link to a file or folder that Git ignores. Name the destination in the check’s `reads`, for example `reads: [generated/input]` for a file or `reads: [generated/**]` for a folder.
+- If a link is untracked or filtered out, name the file it points to in `reads` too. A link to a document such as `guide.md` can otherwise miss an edit even in a plain run.
+- In a fresh worktree, run the group once before relying on `--changed` for ignored inputs learned in another worktree. Declare those inputs in `reads` to cover the first run.
 - The file that this command's own output goes to is no change, as in `fastgate run --changed HEAD > out.txt`, when Git does not track it and it was empty. Put the file of `| tee out.txt` outside the project, because fastgate can't tell who writes it.
 
 ## `fastgate plan`
