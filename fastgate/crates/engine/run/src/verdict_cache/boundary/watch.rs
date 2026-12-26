@@ -175,16 +175,14 @@ impl Watch {
         uncovered: &[PathBuf],
         (outputs, makes): (&Arc<Outputs>, Makes),
         reach: &Reach,
-        clients: Vec<PathBuf>,
     ) -> Self {
-        if !observe::AVAILABLE || (uncovered.is_empty() && clients.is_empty()) {
+        if !observe::AVAILABLE || uncovered.is_empty() {
             return Self::Idle;
         }
         let near = uncovered.iter().filter(|entry| reach.holds(entry));
         let entries = near.map(|entry| root.join(entry));
         let entries: Vec<PathBuf> = entries
             .filter(|path| makes(&path.join(ANY)) || !outputs.prune_ignored(path))
-            .chain(clients)
             .collect();
         if entries.is_empty() {
             return Self::Idle;

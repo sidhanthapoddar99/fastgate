@@ -155,9 +155,9 @@ custom:
     container-images: []
 ```
 
-On Linux, fastgate watches installed container clients on the check's search path while it runs. An open by any process costs the pass. An absolute client path or a known engine socket in the command words can also stop reuse. Other systems keep running checks that name an engine. Leaving out the key keeps that same rule everywhere.
+For this check alone fastgate points `DOCKER_HOST`, `CONTAINER_HOST` and `CONTAINERD_ADDRESS` at a missing socket and clears `DOCKER_CONTEXT` and `CONTAINER_CONNECTION`. This overrides the shell even with `variables.keep`. If the config sets any of these variables, its setting wins and `why` explains why the check keeps no pass.
 
-The empty list is a promise. A connection made inside a program, a client installed during the test or a changed search path can escape the watch. Split real calls into another group, even if only one test makes them.
+Local client commands such as `docker compose config` still work. The client paths, sizes and change times count for reuse. A Podman or other client that runs containers without a daemon can bypass this guard, as can a script that chooses another connection. Split real calls into another group, even if only one test makes them.
 
 ## A gate with nothing else to run
 

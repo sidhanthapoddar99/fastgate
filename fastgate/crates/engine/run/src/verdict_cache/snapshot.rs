@@ -467,6 +467,11 @@ impl Reader<'_> {
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
+        if let Some(name) = definition.and_then(|def| def.value.container_override.as_ref()) {
+            return Err(Unkeyable::new(format!(
+                "the check sets `{name}`, which overrides `container-images: []`, so it always runs"
+            )));
+        }
         let fake = definition.is_some_and(|target| target.value.fake_containers);
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
@@ -492,7 +497,7 @@ impl Reader<'_> {
         let inspect = super::behind::inspected(run);
         let everything = check.is_none() && super::always_runs(loaded, target);
         let allowed = Allowed {
-            containers: !images.is_empty() || (fake && fastgate_reuse::observe::AVAILABLE),
+            containers: !images.is_empty() || fake,
             everything,
         };
         let reach = if inspect && check.is_none() {
@@ -500,10 +505,6 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
-        if fake {
-            containers::check_fake(&reach.words)?;
-            facts.push(("container-images".into(), "fake".into()));
-        }
         if let Some(why) = super::behind::forgotten(loaded, target, &reach.words) {
             return Err(Unkeyable::new(why));
         }
@@ -532,7 +533,10 @@ impl Reader<'_> {
                     .programs
                     .iter()
                     .map(String::as_str)
-                    .filter(|name| !name.is_empty() && !name.contains(['$', '\0'])),
+                    .filter(|name| !name.is_empty() && !name.contains(['$', '\0']))
+                    .filter(|name| {
+                        !fake || name.contains('/') || containers::engine(name).is_none()
+                    }),
             );
         }
         let request = declared::Request {
@@ -564,6 +568,9 @@ impl Reader<'_> {
                 Ignored::OwnPackages => Sees::Folders,
             },
         };
+        if fake {
+            facts.push(containers::clients(cwd, request.search, listing.paths())?);
+        }
         let derived = Derived {
             folders: &folders,
             files: &files,

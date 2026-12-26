@@ -131,22 +131,98 @@ fn a_command_that_names_no_engine_still_rests_on_the_images_it_names() {
     engine.runs();
 }
 
-#[cfg(target_os = "linux")]
+fn with_shell_hosts(engine: &Engine) -> Output {
+    let mut command = engine.f.command("one");
+    command.args(["run", "--cache", "--json", CHECK]);
+    for key in [
+        "DOCKER_HOST",
+        "DOCKER_CONTEXT",
+        "CONTAINER_HOST",
+        "CONTAINERD_ADDRESS",
+        "CONTAINER_CONNECTION",
+    ] {
+        command.env(key, "inherited");
+    }
+    command.output().unwrap()
+}
+
+const EMPTY: &str = "    container-images: []\n";
+
 #[test]
-fn an_empty_image_list_allows_a_fake_but_not_the_engine_on_the_search_path() {
-    let engine = Engine::new("    container-images: []\n");
+fn an_empty_image_list_disables_connections_but_allows_local_client_commands() {
+    let engine = Engine::new(EMPTY);
+    let client = engine.bin.path().join("docker");
+    write_script(
+        &client,
+        r#"#!/bin/sh
+set -eu
+test "$DOCKER_HOST" = unix:///fastgate-container-images-is-empty
+test "$CONTAINER_HOST" = "$DOCKER_HOST"
+test "$CONTAINERD_ADDRESS" = "$DOCKER_HOST"
+test -z "${DOCKER_CONTEXT:-}${CONTAINER_CONNECTION:-}"
+test "$*" = 'compose config'
+"#,
+    );
+    let config = CONFIG.replace("[./reporter]", "[./suite.sh]");
+    engine.f.settings(
+        "checks: { variables: { keep: [DOCKER_HOST, DOCKER_CONTEXT, CONTAINER_HOST, CONTAINERD_ADDRESS, CONTAINER_CONNECTION] } }\n",
+        &format!("{config}{EMPTY}"),
+    );
     let suite = engine.f.root().join("suite.sh");
+    let run = || with_shell_hosts(&engine);
     write_script(
         &suite,
+        "#!/bin/sh\nset -e\necho docker.sock\ndocker compose config\n./reporter\n",
+    );
+    passed(run());
+    assert_reused(&passed(run()), &[CHECK]);
+    write_script(&suite, "#!/bin/sh\nset -e\ndocker run db\n./reporter\n");
+    assert_ne!(code(&run()), 0);
+    assert_eq!(engine.f.count(), 1);
+}
+
+#[test]
+fn an_empty_image_list_counts_installed_clients_even_when_a_fake_handles_the_call() {
+    let engine = Engine::new(EMPTY);
+    write_script(
+        &engine.f.root().join("suite.sh"),
         "#!/bin/sh\nset -e\ndocker() { :; }\ndocker compose up\n./reporter\n",
     );
     engine.f.prime();
+    let client = engine.bin.path().join("podman");
+    write_script(&client, "#!/bin/sh\nexit 1\n");
+    engine.runs();
+    engine.f.assert_reused();
+    write_script(&client, "#!/bin/sh\nexit 2\n");
+    engine.runs();
     engine.f.assert_reused();
     assert!(!engine.bin.path().join("calls").exists());
+}
 
-    write_script(&suite, "#!/bin/sh\nset -e\ndocker compose up\n./reporter\n");
+#[test]
+fn an_empty_image_list_yields_to_configured_hosts_and_explains_why() {
+    let engine = Engine::new(EMPTY);
+    let config = CONFIG.replace("[./reporter]", "[./suite.sh]").replace(
+        "VARIANT: fixture",
+        "VARIANT: fixture, DOCKER_HOST: configured",
+    );
+    engine.f.configure(&format!("{config}{EMPTY}"));
+    write_script(
+        &engine.bin.path().join("docker"),
+        "#!/bin/sh\ntest \"$DOCKER_HOST\" = configured\n",
+    );
     for _ in 0..2 {
         let why = engine.runs();
-        assert!(why.contains("container-images: []"), "{why}");
+        assert!(
+            why.contains("DOCKER_HOST") && why.contains("container-images: []"),
+            "{why}"
+        );
     }
+    let out = engine.f.invoke(&["why", CHECK, "--json"], "one");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let why = doc["explanation"]["cache"]["why"].as_str().unwrap();
+    assert!(
+        why.contains("DOCKER_HOST") && why.contains("overrides"),
+        "{why}"
+    );
 }

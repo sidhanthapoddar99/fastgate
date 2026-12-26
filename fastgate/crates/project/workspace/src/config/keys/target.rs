@@ -127,6 +127,10 @@ definitions! {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub fake_containers: bool,
+    /// A configured connection takes precedence over the empty list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub container_override: Option<String>,
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,

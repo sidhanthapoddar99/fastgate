@@ -255,30 +255,8 @@ impl Run<'_> {
         let reach = self.watch_reach(target, pending);
         let root = start.files.root();
         let makes = Arc::new(self.step_makes(target));
-        let clients = if self.fake_containers(target) {
-            let run = &self.loaded.config.runs[target];
-            let cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
-            let search = fastgate_cache::declared::search(&pending.environment);
-            super::containers::clients(root, cwd, &search)
-        } else {
-            Vec::new()
-        };
-        let watch = Watch::plan(
-            root,
-            whole.uncovered(),
-            (&start.outputs, makes),
-            &reach,
-            clients,
-        );
+        let watch = Watch::plan(root, whole.uncovered(), (&start.outputs, makes), &reach);
         pending.watch = watch;
-    }
-
-    fn fake_containers(&self, target: &str) -> bool {
-        self.loaded
-            .project
-            .target
-            .get(target)
-            .is_some_and(|def| def.value.fake_containers)
     }
 
     /// Whether a recipe before `target` says that it makes the file at an absolute path.
@@ -458,15 +436,6 @@ impl Run<'_> {
     /// passing target can store a pass, so only its watch costs a stamp or a warning.
     fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
         let mut observed = std::mem::take(&mut pending.watch).observed()?;
-        if self.fake_containers(&target.name) {
-            let opened = observed.stable.iter().chain(&observed.changed);
-            let top = pending.start().files.root();
-            if !observed.gaps.is_empty() || opened.into_iter().any(|file| !file.starts_with(top)) {
-                return Some(Withheld::new(
-                    "an installed container client was opened or its watch was incomplete despite `container-images: []`",
-                ));
-            }
-        }
         self.leave_to_others(&target.name, pending, &mut observed);
         // A recipe output is already counted by the recipe's fact when read unchanged;
         // if modified during the test itself, it stays in `observed.changed` so FG6038 names it.
