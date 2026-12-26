@@ -78,6 +78,8 @@ const BUILTIN: &[&str] = &[
     "CODEX_MANAGED_BY_PNPM",
     "CODEX_SANDBOX_NETWORK_DISABLED",
     "CODEX_SHELL",
+    "CODEX_SESSION_ID",
+    "CODEX_TOOL_CALL_ID",
     // Desktop and login sessions
     "DBUS_SESSION_BUS_ADDRESS",
     "DESKTOP_SESSION",

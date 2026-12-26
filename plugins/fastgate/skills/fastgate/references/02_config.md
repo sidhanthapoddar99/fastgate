@@ -265,6 +265,7 @@ fastgate takes away the variables of one terminal or login session, because they
 | hand on only what is named and what the tools need | `variables: { mode: strict }`; normal: `inherit` |
 | set one | `env`, here or in a boundary or a group. It wins over your shell, and the nearest one wins. What a service exports stands between the boundary and the group (`18_resources.md` § Values and variables) |
 
+- To share passes between shells, use `checks: { variables: { mode: strict, keep: [BUILD_MODE] } }`. Tests, custom checks and native lint, format and type checks all get `BUILD_MODE`. They only get other shell settings such as `CODEX_HOME` or `GIT_PAGER` if you list them too. In `inherit` mode these settings reach checks and count for reuse. Agent session and tool call IDs go away in either mode unless explicitly kept.
 - A name in `keep` counts for a pass, so another value runs the check again. `keep` does not take `PWD`, `SHLVL`, `FASTGATE_*` and the like, and `remove` not `PATH`, `HOME`, `GIT_*` and what a run needs.
 - **Recipes and services see less:** `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`, `TZ`, the names in `checks.variables.keep`, and their own `env`. So no `DATABASE_URL` of your shell can lead them to a real database.
 - Leave Cargo's `[env]` table where it is. Rust tests get it as from `cargo test`.

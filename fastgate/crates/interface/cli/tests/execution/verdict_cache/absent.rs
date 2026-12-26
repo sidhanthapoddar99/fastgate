@@ -111,3 +111,37 @@ fn a_search_folder_that_opens_during_the_run_stores_no_pass() {
     let next = f.run("one");
     assert_eq!(f.count(), 2, "{next}");
 }
+
+#[test]
+fn agents_share_passes_until_their_folder_supplies_a_known_program() {
+    let mut f = Fixture::new();
+    f.prime();
+    let bin = f.sample.home.path().join(".claude/guard");
+    fs::create_dir_all(&bin).unwrap();
+    write_script(&bin.join("rm"), "#!/bin/sh\nexit 1\n");
+    search_behind(&mut f, &bin);
+    f.assert_reused();
+    let sh = bin.join("sh");
+    for version in ["one", "two"] {
+        write_script(
+            &sh,
+            &format!("#!/bin/sh\n# {version}\nexec /bin/sh \"$@\"\n"),
+        );
+        fresh_then_reused(&f);
+    }
+    // A shim keeps its own path while the program it selects changes.
+    for version in ["first", "second"] {
+        fs::remove_file(&sh).unwrap();
+        let tool = bin.join(version);
+        write_script(&tool, "#!/bin/sh\nexec /bin/sh \"$@\"\n");
+        std::os::unix::fs::symlink(&tool, &sh).unwrap();
+        fresh_then_reused(&f);
+    }
+}
+
+fn fresh_then_reused(f: &Fixture) {
+    let before = f.count();
+    let report = f.run("one");
+    assert_eq!(f.count(), before + 1, "{report}");
+    f.assert_reused();
+}

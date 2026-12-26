@@ -70,6 +70,8 @@ pub(super) const NOISE_NAMES: &[&str] = &[
     "AGY_CLI_DISABLE_AUTO_UPDATE",
     "GEMINI_CLI",
     "CODEX_THREAD_ID",
+    "CODEX_TOOL_CALL_ID",
+    "CODEX_SESSION_ID",
     "CODEX_SHELL",
     "CSWAP_ACCOUNT",
     "CSWAP_GUARD",

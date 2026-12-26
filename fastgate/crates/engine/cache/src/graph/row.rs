@@ -86,10 +86,13 @@ impl Things {
             .iter()
             .map(|config| config.strip_prefix(root).unwrap_or(config))
             .collect();
-        let files = inputs.iter().map(|input| {
-            let (path, kind) = input.key();
-            (input_role(path, kind, &configs), Kind::File, bytes(path))
-        });
+        let files = inputs
+            .iter()
+            .filter(|input| !input.absent_in_session(root))
+            .map(|input| {
+                let (path, kind) = input.key();
+                (input_role(path, kind, &configs), Kind::File, bytes(path))
+            });
         let counted = |part: &&String| {
             matches!(
                 part.as_str(),

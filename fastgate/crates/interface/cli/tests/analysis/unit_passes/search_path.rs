@@ -2,7 +2,7 @@
 //! agent session, and what it does to the passes.
 
 use super::{MYPY, Project, TSC, TY, check_of, languages};
-use crate::common::{commit, write_script};
+use crate::common::{commit, git, write_script};
 use std::path::{Path, PathBuf};
 
 /// Variables that each command of a project gets.
@@ -210,4 +210,37 @@ fn a_private_folder_or_link_in_the_checkout_neither_stops_a_check_nor_costs_its_
         project.all(&project.units(), "an environment and a link");
         project.all(&[], "nothing changed");
     }
+}
+
+#[test]
+fn agents_share_passes_only_for_variables_the_tool_receives() {
+    let probe = r#"test -z "$CODEX_HOME$GIT_PAGER$CODEX_TOOL_CALL_ID" && test -n "$SETTING" || exit 8
+printf '%s\n' "$PATH" > ../.git/tool-path"#;
+    let [mut project, _] = projects(probe);
+    project.write(
+        ".fastgate/fastgate.yaml",
+        "checks: { variables: { mode: strict, keep: [SETTING] } }\n",
+    );
+    git(project.root(), &["add", ".fastgate/fastgate.yaml"]);
+    git(project.root(), &["commit", "-qm", "strict checks"]);
+    let guard = project.sample.home.path().join(".claude/guard");
+    std::fs::create_dir_all(&guard).unwrap();
+    write_script(&guard.join("rm"), "#!/bin/sh\nexit 1\n");
+    let host = std::env::var_os("PATH").unwrap();
+    let path = std::iter::once(guard.clone()).chain(std::env::split_paths(&host));
+    project.env = vec![
+        ("PATH", std::env::join_paths(path).unwrap().into()),
+        ("CLAUDE_CONFIG_DIR", guard.parent().unwrap().to_owned()),
+        ("CODEX_HOME", "/unused".into()),
+        ("GIT_PAGER", "cat".into()),
+        ("CODEX_TOOL_CALL_ID", "session".into()),
+        ("SETTING", "first".into()),
+    ];
+    project.green("ts", true, "the tool gets only the setting");
+    let seen = std::fs::read_to_string(project.root().join(".git/tool-path")).unwrap();
+    assert_eq!(std::env::split_paths(&seen).next(), Some(guard));
+    project.env = vec![("SETTING", "first".into())];
+    project.green("ts", false, "same setting");
+    project.env = vec![("SETTING", "second".into())];
+    project.green("ts", true, "different setting");
 }

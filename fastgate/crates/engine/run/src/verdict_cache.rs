@@ -600,8 +600,18 @@ impl<'a> Run<'a> {
         {
             let (key, last) = (&pending.choice.key, note.ignored_pass.as_ref());
             let ignored = pending.before.ignored();
-            note.changed_ignored =
-                (self.store).ignored_changes(&self.loaded.root, name, key, ignored, last);
+            let other = note.compared_with.as_ref().map(|top| {
+                let mut root = std::path::PathBuf::from(top);
+                root.extend(std::path::Path::new(&self.place.repo.prefix).components());
+                root
+            });
+            let root = other.as_deref().unwrap_or(&self.loaded.root);
+            note.changed_ignored = self.store.ignored_changes(root, name, key, ignored, last);
+            // A pass stored here still needs its own evidence even if the other
+            // checkout counted the very same ignored files.
+            if other.is_some() {
+                note.ignored_pass = None;
+            }
         }
     }
 

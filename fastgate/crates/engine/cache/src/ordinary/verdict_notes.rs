@@ -202,7 +202,7 @@ fn refine_toolchain(
             if previous.get("toolchain") == key.facts.get("toolchain") {
                 key.facts
                     .keys()
-                    .filter(|name| name.starts_with("recipe "))
+                    .filter(|name| name.as_str() != "toolchain")
                     .cloned()
                     .collect()
             } else {

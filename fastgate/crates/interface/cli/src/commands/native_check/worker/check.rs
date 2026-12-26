@@ -190,12 +190,14 @@ pub(in crate::commands::native_check) fn check(
         jobs.iter().map(|job| job.unit),
         loaded.config.runs.values(),
     );
+    let strict = super::reuse::strict(loaded)?;
     let ctx = check_context(
         loaded,
         pick,
         observed,
         threads,
         Control {
+            strict: strict.as_ref(),
             home: Some(home),
             project: Some(project),
             session: Some(&session),

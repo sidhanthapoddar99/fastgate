@@ -48,8 +48,8 @@ pub struct VerdictKey {
     pub parts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub environment: BTreeMap<String, String>,
-    /// Per-recipe digests and non-recipe toolchain digest, carried beside `parts` so recipe
-    /// changes name the recipe without altering pass keys. Empty when no recipe fact is present.
+    /// Digests of each recipe, the wrapper and the remaining toolchain, when a recipe or
+    /// wrapper is present. A miss can name which changed without altering pass keys.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub facts: BTreeMap<String, String>,
 }
@@ -372,7 +372,7 @@ fn input_parts(
         .map(|config| config.strip_prefix(root).unwrap_or(config))
         .collect();
     let mut stamps = BTreeMap::<_, Sha256>::new();
-    for input in inputs {
+    for input in inputs.iter().filter(|input| !input.absent_in_session(root)) {
         let (path, kind) = input.key();
         let part = input_role(path, kind, &configs).part();
         let hash = stamps.entry(part).or_default();
@@ -394,8 +394,7 @@ impl Results {
 }
 
 /// Keep service changes visible by name without changing other targets' key bytes.
-/// When any recipe fact is present, also returns per-recipe hashes plus the non-recipe
-/// toolchain hash beside `parts` so diffs name each recipe without moving pass keys.
+/// Name each recipe and the wrapper beside the remaining toolchain without moving pass keys.
 fn fact_parts(
     parts: &mut BTreeMap<String, String>,
     keys: &CaseKeys,
@@ -404,7 +403,8 @@ fn fact_parts(
 ) -> BTreeMap<String, String> {
     let mut tools = Sha256::new();
     let mut any = false;
-    let has_recipe = facts.iter().any(|(name, _)| name.starts_with("recipe "));
+    let separate = |name: &str| name.starts_with("recipe ") || name == super::WRAP_FACT;
+    let detailed = facts.iter().any(|(name, _)| separate(name));
     let mut plain_tools = Sha256::new();
     let mut any_plain = false;
     let mut named = BTreeMap::new();
@@ -415,8 +415,8 @@ fn fact_parts(
             any = true;
             feed(&mut tools, b"fact", name.as_bytes());
             recipe::value(&mut tools, b"value", std::ffi::OsStr::new(value), root);
-            if has_recipe {
-                if name.starts_with("recipe ") {
+            if detailed {
+                if separate(name) {
                     named.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
                 } else {
                     any_plain = true;
@@ -434,7 +434,7 @@ fn fact_parts(
     if any {
         parts.insert("toolchain".into(), part_hex(keys, tools));
     }
-    if has_recipe && any_plain {
+    if detailed && any_plain {
         named.insert("toolchain".into(), part_hex(keys, plain_tools));
     }
     named

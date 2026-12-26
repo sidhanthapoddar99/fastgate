@@ -145,3 +145,23 @@ fn a_first_run_with_no_other_worktree_says_only_that() {
     assert!(note.get("compared_with").is_none(), "{note}");
     assert_eq!(most_lists(&log), 0, "a repository with one worktree");
 }
+
+#[test]
+fn agents_share_passes_only_for_the_same_ignored_content() {
+    let f = Fixture::new();
+    f.write(".gitignore", "/generated/\n/.worktrees/\n");
+    f.write("generated/table.txt", "one");
+    f.configure(&CONFIG.replace("paths: [reporter", "paths: ['generated/**', reporter"));
+    f.commit_inputs();
+    f.prime();
+    let tree = worktree(&f, "other");
+    let file = tree.join("generated/table.txt");
+    fs::create_dir(file.parent().unwrap()).unwrap();
+    fs::write(&file, "two").unwrap();
+    let note = ran(&f, &tree, &f.search);
+    assert_eq!(note["state"], "fresh", "{note}");
+    let said = stdout(&invoke(&f, &tree, &f.search, &["why", CHECK]));
+    assert!(said.contains("generated/table.txt"), "{said}");
+    fs::write(&file, "one").unwrap();
+    assert_eq!(ran(&f, &tree, &f.search)["state"], "reused");
+}

@@ -125,6 +125,17 @@ impl InputStamp {
         &self.digest
     }
 
+    /// Keep failed lookups for rechecking within a run. Across sessions a missing
+    /// candidate in an agent's folder adds nothing to the programs actually found.
+    pub(crate) fn absent_in_session(&self, root: &Path) -> bool {
+        self.kind == InputKind::Metadata
+            && self
+                .path
+                .parent()
+                .is_some_and(|dir| fastgate_base::search_path::agent_folder(root, dir))
+            && self.digest == fingerprint::missing_digest()
+    }
+
     /// Whether both looks of one run met the same entry on disk, with the same times and size.
     pub fn same_observation(&self, other: &Self) -> bool {
         self.observed == other.observed

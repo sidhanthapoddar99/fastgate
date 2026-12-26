@@ -319,3 +319,71 @@ fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
         }
     }
 }
+
+fn agent_project() -> Sample {
+    use crate::common::cargo::{generate_lockfile, write_workspace};
+    let sample = Sample::with_config(&[
+        ("fastgate.yaml", "checks: { variables: { mode: strict } }\n"),
+        (
+            "boundaries/all.yaml",
+            concat!(
+                "language: rust\npaths: ['alpha/**', Cargo.toml, Cargo.lock]\n",
+                "format: false\ntest:\n  unit: { programs: [lib] }\n",
+                "custom:\n",
+                "  types: { type: typecheck, run: [sh, -c, 'cat alpha/src/lib.rs >/dev/null'], reads: ['alpha/**'] }\n",
+                "  layout: { type: check, run: [sh, -c, 'test -f alpha/src/lib.rs'], reads: ['alpha/**'], wrap: [sh, -c, 'export PATH=/usr/bin:$PATH; exec \"$0\" \"$@\"'] }\n",
+            ),
+        ),
+    ]);
+    sample.write(".gitignore", "target\n");
+    write_workspace(sample.dir.path(), &[("alpha", "", "#[test]\nfn ok() {}\n")]);
+    generate_lockfile(sample.dir.path());
+    fs::remove_dir_all(sample.dir.path().join(".fastgate-settings")).unwrap();
+    commit(sample.dir.path(), "agent project");
+    sample
+}
+
+#[test]
+fn agents_share_passes_with_a_plain_shell_and_a_second_worktree() {
+    use crate::common::{git, write_script};
+    let sample = agent_project();
+    let home = sample.home.path();
+    let codex = home.join("custom/tmp/session");
+    let guard = home.join("custom-guard/bin");
+    fs::create_dir_all(&codex).unwrap();
+    fs::create_dir_all(&guard).unwrap();
+    write_script(&guard.join("rm"), "#!/bin/sh\nexit 1\n");
+    let gate = |tree: &std::path::Path, agent: Option<&std::path::Path>| {
+        let mut command = sample.kept_command();
+        command
+            .current_dir(tree)
+            .env("FG_TEST_COLD_MEMORY_MIB", "4096");
+        if let Some(folder) = agent {
+            let path = std::env::var_os("PATH").unwrap();
+            let entries = std::iter::once(folder.to_owned()).chain(std::env::split_paths(&path));
+            command.env("PATH", std::env::join_paths(entries).unwrap());
+            if folder == codex {
+                command
+                    .env("CODEX_HOME", home.join("custom"))
+                    .env("CODEX_TOOL_CALL_ID", "call");
+                command.env("GIT_PAGER", "cat").env("NO_COLOR", "1");
+            } else {
+                command
+                    .env("CLAUDE_CODE_SESSION_ID", "session")
+                    .env("CLAUDE_CONFIG_DIR", home.join("custom-guard"));
+            }
+        }
+        let out = command.args(["gate", "--all", "--json"]).output().unwrap();
+        assert_json_exit(&out, 0)
+    };
+    let root = sample.dir.path();
+    gate(root, Some(&codex));
+    assert_gate_all_reused(&gate(root, Some(&guard)), 4);
+    assert_gate_all_reused(&gate(root, None), 4);
+    let other = home.join("other");
+    git(
+        root,
+        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+    );
+    assert_gate_all_reused(&gate(&other, None), 4);
+}
