@@ -6,6 +6,7 @@ Fixed
 
 - **Rust doc attributes that only assemble text no longer make an unrelated edit run the whole test group.** For example, `concat!("Needs ", stringify!($name))` reads no file. An unknown macro still makes every listed file in reach count.
 - **Rust file macros with a known folder and ending count matching files.** With `include_str!(concat!("fixtures/", $name, ".json"))`, adding or editing a JSON file below `fixtures/` counts. The macro no longer makes an unrelated README count.
+- **Rust boundaries pick a package when its manifest or a Rust source matches.** A pattern that matches only data in another package no longer adds that package to Clippy or the default test group. A pattern such as `crates/*/src/*.rs` now finds each package with a matching source.
 
 ## 0.9.2
 

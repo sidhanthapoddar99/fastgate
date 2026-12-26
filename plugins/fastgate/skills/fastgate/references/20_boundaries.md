@@ -73,6 +73,7 @@ language: typescript
 - **They come when the project has the tool:** its settings (`ruff.toml`, `[tool.ruff]`, `.oxlintrc.json`, `[tool.mypy]`, `tsconfig.json`), an entry in its packages, or a name under `tools` in the language's file. Rust always has them. `fastgate check` names the ones that are missing. fastgate installs nothing.
 - **The rules stay in the tool's own settings**, such as `ruff.toml`. fastgate has no key for them.
 - **A tool is looked for** in `node_modules/.bin` and `.venv/bin` at the code's root and above it, then on `PATH`.
+- **Rust packages follow the manifest or a matching `.rs` file.** With `paths: [crates/a/**, crates/b/limits.json]`, an edit to the JSON file selects the boundary and counts when the build reads it. Only `a` joins Clippy and the default test group. Rustfmt checks Rust files. Add `crates/b/Cargo.toml` or a matching Rust source to include `b` too.
 - **Boundaries share one run.** Those of one language with the same root, `flags` and `platform` are checked in one call, which names the packages of these boundaries. It is then called `lint.<root>`, such as `lint.backend`; `lint.rust` when the root is the main folder; `lint.web-python` when two languages share a root. `api.lint` finds it all the same.
 - Lint and format wait for nothing, so they take no `recipes`. Only Rust's Clippy, which is lint and type check in one run, waits for `typecheck.recipes` (unless `typecheck: false`).
 - Before the first gate, format the whole project once with the tool itself. No check edits a file.
@@ -134,7 +135,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 | Python: a file `test_*.py` or `*_test.py`, or one that `python_files` of pytest names | `unit` runs it with pytest, also when the project names pytest nowhere. Without pytest the run fails and says how to install it |
 | TypeScript, JavaScript: a test file (`.test.`, `.spec.`, `_test`, `_spec`, `__tests__/`, or a name from `include` of Vitest or `testMatch` of Jest), and the project shows no test tool | FG2013. Name the tool in the language's file: `tools: { test: vitest }` |
 | Python, TypeScript, JavaScript: a test file outside the folders of its projects | FG2013. Name the folder where it runs in `root`, beside the others |
-| Rust: `.rs` files, and no `Cargo.toml` of a package | FG2013. Add the package's `Cargo.toml` to `paths` |
+| Rust: `.rs` files that belong to no package fastgate can find | FG2013. Check the workspace members and the boundary's `root` |
 
 - `test: false` says that fastgate should not run them, as `lint: false` does for lint. A gate still needs one test somewhere in the project, and a `custom` with `type: test` is one.
 - A `custom` with `type: test` in the boundary is an answer too, and so is a group of another boundary that runs the file.
