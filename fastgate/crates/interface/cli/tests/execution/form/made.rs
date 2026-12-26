@@ -246,3 +246,8 @@ fn a_copied_source_in_a_coverage_folder_changes_the_pass() {
 fn a_vite_build_manifest_in_the_copy_changes_the_pass() {
     copied_input("dist/.vite/manifest.json");
 }
+
+#[test]
+fn a_projects_own_vitest_folder_in_the_copy_changes_the_pass() {
+    copied_input("web/.vitest/setup.ts");
+}

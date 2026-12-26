@@ -3,7 +3,7 @@
 use super::record::Files;
 use fastgate_base::fs::file;
 use fastgate_base::hex;
-use fastgate_base::ignored::{CACHE_TAG, TOOL_CACHES, ctest_note};
+use fastgate_base::ignored::{CACHE_TAG, NODE_CACHES, TOOL_CACHES, ctest_note};
 use fastgate_cache::outputs::{cache_name, tagged};
 use fastgate_workspace::select::Pattern;
 use fastgate_workspace::select::chosen::{Chosen, taken};
@@ -196,8 +196,9 @@ impl<'a> Walk<'a> {
                 Caches::Pass => cache(name),
                 Caches::Count => {
                     kind.is_some_and(|kind| kind.is_dir())
-                        && TOOL_CACHES.contains(&name)
-                        && (name != ".vite" || path.ends_with("node_modules/.vite"))
+                        && (TOOL_CACHES.contains(&name)
+                            || NODE_CACHES.contains(&name)
+                                && path.parent().is_some_and(|it| it.ends_with("node_modules")))
                 }
             }
     }

@@ -4,14 +4,17 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 
-/// State that tools keep between runs. In a copy, only the `.vite` directly
-/// below `node_modules` is a cache. A build can put its manifest in another.
+/// State that a tool keeps between runs, wherever the folder lies.
 #[rustfmt::skip]
 pub const TOOL_CACHES: &[&str] = &[
     "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".benchmarks",
-    ".nyc_output", ".tox", ".nox", ".eggs", ".cache", ".parcel-cache", ".turbo", ".vite",
-    ".vite-temp", ".vitest", ".nx", ".angular", ".sass-cache", ".gradle",
+    ".nyc_output", ".tox", ".nox", ".eggs", ".cache", ".parcel-cache", ".turbo", ".nx",
+    ".angular", ".sass-cache", ".gradle",
 ];
+
+/// State that Vite and Vitest keep directly below `node_modules`. In another place a folder with
+/// such a name can hold what a build made, as `dist/.vite/manifest.json`, or a project's own code.
+pub const NODE_CACHES: &[&str] = &[".vite", ".vite-temp", ".vitest"];
 
 const REPORTS: &[&str] = &["coverage", "htmlcov", "test-results", "playwright-report"];
 
@@ -22,8 +25,8 @@ const LOCAL_SETTINGS: &[&str] = &[
 ];
 
 /// Folders skipped by name where Git ignores the files. A recipe's copy can
-/// also hold sources and settings under those names, so it uses only `TOOL_CACHES`.
-pub const CACHES: &[&[&str]] = &[TOOL_CACHES, REPORTS, LOCAL_SETTINGS];
+/// also hold sources and settings under those names, so it skips fewer.
+pub const CACHES: &[&[&str]] = &[TOOL_CACHES, &[".vite"], REPORTS, LOCAL_SETTINGS];
 
 /// The file Cargo writes at the top of the folder it compiles in: what it knows of the compiler.
 /// [`cargo_builds_in`] says which folders are Cargo's, because not all of them have one.
