@@ -307,7 +307,7 @@ impl Shell<'_> {
                     self.parse(body);
                     let range = piece.start_index..piece.end_index;
                     if value.get(range.clone()).is_some() {
-                        let hole = match names_folder(value, &range) {
+                        let hole = match names_folder(value, &range, body) {
                             true => String::new(),
                             false => HOLE.to_string(),
                         };
@@ -338,11 +338,22 @@ impl Shell<'_> {
     }
 }
 
-/// Whether the output of the command at `range` may supply the directory of a sourced file. Then the
-/// literal suffix is kept for resolution beside this script. A word of nothing else is empty.
-fn names_folder(word: &str, range: &Range<usize>) -> bool {
+/// Only the script's own directory lets us follow the literal suffix beside the script.
+/// An arbitrary substitution before a slash can put that file anywhere.
+fn names_folder(word: &str, range: &Range<usize>, body: &str) -> bool {
     let quote = |part: char| part == '"';
     let before = word[..range.start].trim_matches(quote);
     let after = word[range.end..].trim_matches(quote);
-    before.is_empty() && (after.is_empty() || after.starts_with('/'))
+    if !before.is_empty() || !after.starts_with('/') {
+        return false;
+    }
+    let mut words = body.split_ascii_whitespace();
+    matches!(
+        (words.next(), words.next(), words.next()),
+        (
+            Some("dirname"),
+            Some("$0" | "\"$0\"" | "${0}" | "\"${0}\""),
+            None
+        )
+    )
 }

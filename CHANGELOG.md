@@ -8,6 +8,7 @@ Added
 
 Fixed
 
+- **A command that builds a script's folder can no longer hide edits to the script.** With `sh "$(cat dir)/x.sh"` in a test wrapper, an edit to the chosen script now ends the pass even outside the boundary.
 - **Ruff must report files it cannot read.** fastgate refuses lint flags that explicitly ignore `E902`, including `--ignore E902` and per-file ignores. Otherwise an unreadable file could pass.
 
 ## 0.9.3

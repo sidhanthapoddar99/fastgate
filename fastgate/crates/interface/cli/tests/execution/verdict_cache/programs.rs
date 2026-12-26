@@ -425,3 +425,28 @@ fn declared_data_in_a_literal_child_cwd_is_stamped() {
     project.write("fixtures/schema.json", "2");
     project.fresh_once("the declared file in the child's folder changed");
 }
+
+#[test]
+fn a_script_in_a_computed_folder_cannot_keep_a_stale_pass() {
+    let project = wrapped("sh \"$(cat dir)/x.sh\" \"$@\"\n");
+    project.write("dir", "data\n");
+    project.write("data/x.sh", "exec \"$@\"\n");
+    commit(project.root(), "a wrapper reads its script folder");
+    project.fresh_once("the wrapper and its script have not changed");
+    project.write(
+        "data/x.sh",
+        "case \"$*\" in *--exact*) exit 1 ;; esac\nexec \"$@\"\n",
+    );
+    let run = |fresh: bool| {
+        let mut command = project.sample.kept_command();
+        command.args(["run", CHECK, "--json"]);
+        if fresh {
+            command.arg("--no-cache");
+        }
+        command.output().unwrap().status.code()
+    };
+    let kept = run(false);
+    let fresh = run(true);
+    assert_eq!(fresh, Some(3));
+    assert_eq!(kept, fresh);
+}
