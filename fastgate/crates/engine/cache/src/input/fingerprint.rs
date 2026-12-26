@@ -123,17 +123,7 @@ impl Snapshot {
 
 #[cfg(test)]
 fn capture(root: &Path, path: &Path, kind: InputKind) -> io::Result<Snapshot> {
-    capture_with_memo(root, path, kind, None)
-}
-
-#[cfg(test)]
-fn capture_with_memo(
-    root: &Path,
-    path: &Path,
-    kind: InputKind,
-    hint: Option<(&Memo, [u8; 32])>,
-) -> io::Result<Snapshot> {
-    capture_at(root, path, kind, hint, SystemTime::now())
+    capture_at(root, path, kind, None, SystemTime::now())
 }
 
 pub(super) fn capture_at(
@@ -406,14 +396,15 @@ mod tests {
         let root = fixture.path().canonicalize().unwrap();
         let path = root.join("input");
         fs::write(&path, "green\n").unwrap();
-        let fresh = capture(&root, &path, InputKind::Content).unwrap();
+        let at = fs::metadata(&path).unwrap().modified().unwrap();
+        let fresh = capture_at(&root, &path, InputKind::Content, None, at).unwrap();
         assert_eq!(fresh.memo, None);
         assert_eq!(fresh.hint(), None);
 
         // A memo of this exact revision, as an aged check would keep it, with a stale digest.
         let aged = capture_at(&root, &path, InputKind::Content, None, later()).unwrap();
         let hint = Some((aged.memo.as_ref().unwrap(), [42; 32]));
-        let now = capture_with_memo(&root, &path, InputKind::Content, hint).unwrap();
+        let now = capture_at(&root, &path, InputKind::Content, hint, at).unwrap();
         assert_eq!(now.digest, fresh.digest);
         assert_eq!(now.memo, None);
     }
@@ -443,7 +434,7 @@ mod tests {
         // in the same timestamp tick; only the quiet window stops the stale digest.
         let racy = capture_at(&root, &path, InputKind::Content, None, later()).unwrap();
         let hint = Some((racy.memo.as_ref().unwrap(), before.digest));
-        let after = capture_with_memo(&root, &path, InputKind::Content, hint).unwrap();
+        let after = capture_at(&root, &path, InputKind::Content, hint, modified).unwrap();
         assert_ne!(after.digest, before.digest);
         assert_eq!(after.digest, racy.digest);
         assert!(!before.same_input(&after));
@@ -455,14 +446,15 @@ mod tests {
         let root = fixture.path().canonicalize().unwrap();
         let path = root.join("input");
         fs::write(&path, "future").unwrap();
-        let ahead = later() + file::QUIET * 100;
+        let at = later();
+        let ahead = at + file::QUIET * 100;
         File::options()
             .write(true)
             .open(&path)
             .unwrap()
             .set_times(fs::FileTimes::new().set_modified(ahead))
             .unwrap();
-        let stamp = capture_at(&root, &path, InputKind::Content, None, later()).unwrap();
+        let stamp = capture_at(&root, &path, InputKind::Content, None, at).unwrap();
         assert_eq!(stamp.memo, None);
     }
 
@@ -475,7 +467,8 @@ mod tests {
         let root = fixture.path().canonicalize().unwrap();
         let path = root.join("input");
         fs::write(&path, "steady").unwrap();
-        let fresh = capture(&root, &path, InputKind::Content).unwrap();
+        let at = fs::metadata(&path).unwrap().modified().unwrap();
+        let fresh = capture_at(&root, &path, InputKind::Content, None, at).unwrap();
         let aged = capture_at(&root, &path, InputKind::Content, None, later()).unwrap();
         assert_ne!(fresh.memo, aged.memo);
         assert!(fresh.same_input(&aged));
@@ -491,7 +484,7 @@ mod tests {
         let fresh = capture(&root, &path, InputKind::Content).unwrap();
         let aged = capture_at(&root, &path, InputKind::Content, None, later()).unwrap();
         assert_eq!((fresh.hint(), aged.hint()), (None, None));
-        let again = capture_with_memo(&root, &path, InputKind::Content, None).unwrap();
+        let again = capture(&root, &path, InputKind::Content).unwrap();
         assert!(fresh.same_input(&aged) && aged.same_input(&again));
     }
 

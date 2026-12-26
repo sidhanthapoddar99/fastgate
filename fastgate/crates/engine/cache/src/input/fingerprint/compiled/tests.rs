@@ -169,6 +169,6 @@ fn a_memo_stands_for_the_bytes_until_an_entry_changes() {
     assert_ne!(file_look.digest, hint);
 
     // A file this new may change again within one timestamp, so it keeps no memo.
-    let fresh = read_dir(&root, &watched, SystemTime::now()).unwrap();
+    let fresh = read_dir(&root, &watched, before).unwrap();
     assert_eq!(fresh.memo, None);
 }
