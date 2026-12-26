@@ -52,7 +52,6 @@ impl Case {
             files: files(self.root(), Arc::new(Stamps::default())),
             max_age: None,
             marks: Some(marks),
-            evidence: None,
             purpose: Purpose::Decides,
             here_only: false,
         }

@@ -11,7 +11,6 @@ mod sealed;
 pub use sealed::{Handed, SealedFile};
 
 use super::decide::{Decided, Looked};
-use super::graph::Passes;
 use super::inside::Launch;
 use super::key::{Built, action, effective_environment, settings};
 use super::snapshot::{Own, Snapshot, SnapshotHandoff};
@@ -343,12 +342,6 @@ impl Run<'_> {
                 &mut decided.snapshots,
             );
             let sampled = looked.pending.choice.sampled.take();
-            let passes = match (&sampled, looked.pending.choice.matched) {
-                (Some(_), _) | (None, true) => Passes::Match(None),
-                (None, false) => Passes::Run,
-            };
-            // The coordinator's look at the files beside the keys is not handed over.
-            self.graph_ask(&looked, passes, &Arc::default());
             if sampled.is_some() {
                 decided.sampled.insert(looked.target.clone());
             }

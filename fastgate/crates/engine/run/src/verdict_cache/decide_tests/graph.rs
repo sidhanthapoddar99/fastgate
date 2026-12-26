@@ -4,19 +4,12 @@ use super::told::{Asks, Case};
 use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::Mark;
-use fastgate_base::config_files::MAIN;
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{TARGET_FAILED, UNJUDGED};
 use fastgate_graph::{Entry, Graph, NameSet, Print, Proof, RunGraph, State};
 use fastgate_store::run_graphs;
 use fastgate_workspace::config::keys::target::CacheInputs;
-
-/// Lets the machine of `case` keep no run graphs.
-fn off(case: &Case) {
-    let config = case.checkout.home.root().join(MAIN);
-    fs::write(config, "run-graph: \"off\"\n").unwrap();
-}
 
 /// Lets `t.unit` start and end as `report` says, in a run that `asks`. Gives what became of its row.
 fn ran(case: &Case, asks: Asks, report: impl FnOnce() -> TargetReport) -> Result<(), String> {
@@ -85,34 +78,6 @@ fn answers(case: &Case) -> Vec<Proof> {
     let found = Held::of(case).unwrap().graph.find(&[work]).unwrap();
     let work = found.into_iter().next().unwrap();
     work.map_or_else(Vec::new, |work| work.answers(None).to_vec())
-}
-
-#[test]
-fn a_machine_that_keeps_no_graphs_gets_none() {
-    let case = Case::new();
-    off(&case);
-    let start = |run: &mut Run<'_>| {
-        run.mark("t.unit", Mark::Start);
-    };
-    let (_, told) = case.told(Asks::All, || case.green(), start);
-    assert_eq!(told.graph, None);
-    assert!(Held::of(&case).is_none());
-}
-
-#[test]
-fn a_run_that_its_passes_answer_makes_no_graph() {
-    // Tests that beside mode creates no graph folder when old passes already answer the run.
-    let case = Case::new();
-    off(&case);
-    let _ = case.ended(Asks::All, case.green());
-    fs::write(
-        case.checkout.home.root().join(MAIN),
-        "run-graph: \"beside\"\n",
-    )
-    .unwrap();
-    let (state, told) = case.ended(Asks::All, case.green());
-    assert_eq!((state, told.graph), (VerdictState::Reused, None));
-    assert!(Held::of(&case).is_none());
 }
 
 #[test]
@@ -278,10 +243,8 @@ fn a_target_that_always_runs_has_no_row_and_no_green_from_before() {
 /// The run ends as it would without a graph, and one line in its folder says what went wrong.
 #[test]
 fn a_graph_that_can_not_be_made_costs_one_line() {
-    // Tests that beside mode still reuses old passes and logs once when the graph folder cannot be created.
     let case = Case::new();
     let home = case.checkout.home.root();
-    fs::write(home.join(MAIN), "run-graph: \"beside\"\n").unwrap();
     fs::write(
         case.checkout.home.path(fastgate_store::Area::RunGraphs),
         "a file",
@@ -289,7 +252,7 @@ fn a_graph_that_can_not_be_made_costs_one_line() {
     .unwrap();
     let why = ran(&case, Asks::All, || case.green()).unwrap_err();
     let (state, _) = case.ended(Asks::All, case.green());
-    assert_eq!(state, VerdictState::Reused, "the pass was stored");
+    assert_eq!(state, VerdictState::Fresh, "no graph could answer");
     let logs: Vec<_> = logs(case.checkout.dir.path());
     let [log] = &logs[..] else {
         panic!("one log: {logs:?} beside {}", home.display());

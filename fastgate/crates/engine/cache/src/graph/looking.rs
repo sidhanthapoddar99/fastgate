@@ -5,17 +5,15 @@ use super::files::{Candidate, Seen};
 use super::held::Held;
 use super::keeper::{Keeper, VERSION};
 use super::numbers::{Role, Says};
-use super::question::{List, PassSide, Proved, Purpose, Question, Reply};
+use super::question::{List, Proved, Purpose, Question, Reply};
 use super::row::{Built, Origin, Verdict, checkout};
 use super::work::Work;
 use crate::ordinary::may_answer;
 use fastgate_base::secret::MASK;
 use fastgate_graph::{
-    Answer, Attempt, Chosen, End, How, Outcome, Piece, Print, Proof, RunGraph, Seq, State,
-    Work as Known,
+    Answer, Attempt, Chosen, End, How, Outcome, Piece, Print, RunGraph, Seq, State, Work as Known,
 };
 use serde::de::DeserializeOwned;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,13 +27,6 @@ pub(super) enum Looked {
     Said(Reply),
     /// The answer rests on files that nobody has compared yet.
     IfStill(Vec<Candidate>),
-}
-
-/// A result that fits the question, as far as the graph itself can tell.
-struct Fits {
-    proved: Proved,
-    /// What the history calls all that it rests on beside its work.
-    evidence: Option<i64>,
 }
 
 /// What the graph knew of a work before the run wrote of it.
@@ -137,11 +128,7 @@ impl Keeper {
         }
         let mut why = None;
         let mut candidates = Vec::new();
-        // The newest first. What this run proved itself says nothing of what it could have reused.
-        let run = self.run;
-        let proofs = known.proofs.iter().rev();
-        let counts = |proof: &&Proof| purpose != Purpose::Compares || proof.outcome.run != run;
-        for proof in proofs.filter(counts) {
+        for proof in known.proofs.iter().rev() {
             let outcome = &proof.outcome;
             let fits = match self.fits(question, outcome)? {
                 Ok(fits) => fits,
@@ -150,19 +137,12 @@ impl Keeper {
                     continue;
                 }
             };
-            // The passes have just looked at the very same files.
-            if question.evidence.is_some() && question.evidence == fits.evidence {
-                return Ok(Looked::Said(Reply::Proved(Box::new(fits.proved))));
-            }
-            let verdict = match purpose {
-                Purpose::Compares => None,
-                _ => self.said::<Verdict>(outcome, Says::Verdict)?,
-            };
-            if verdict.is_none() && purpose != Purpose::Compares {
+            let verdict = self.said::<Verdict>(outcome, Says::Verdict)?;
+            if verdict.is_none() {
                 why.get_or_insert(TOLD_LESS);
                 continue;
             }
-            let candidate = self.candidate(question, outcome, fits.proved)?;
+            let candidate = self.candidate(question, outcome, fits)?;
             candidates.push(Candidate {
                 verdict,
                 ..candidate
@@ -179,7 +159,7 @@ impl Keeper {
         &mut self,
         question: &Question,
         outcome: &Outcome,
-    ) -> Answer<Result<Fits, &'static str>> {
+    ) -> Answer<Result<Proved, &'static str>> {
         let root = &question.files.root;
         if !question.asked.iter().any(|it| it.print() == outcome.asked) {
             return Ok(Err("its result is of other packages or cases"));
@@ -219,15 +199,10 @@ impl Keeper {
             names: found.names,
             life: self.life,
         };
-        Ok(Ok(Fits {
-            proved: Proved {
-                run: origin.run,
-                built,
-                parts: BTreeMap::new(),
-                pass: None,
-                list,
-            },
-            evidence: origin.evidence,
+        Ok(Ok(Proved {
+            run: origin.run,
+            built,
+            list,
         }))
     }
 
@@ -269,10 +244,8 @@ impl Keeper {
         &mut self,
         question: &Question,
         outcome: &Outcome,
-        mut proved: Proved,
+        proved: Proved,
     ) -> Answer<Candidate> {
-        proved.parts = self.said(outcome, Says::Key)?.unwrap_or_default();
-        proved.pass = self.said::<PassSide>(outcome, Says::Pass)?;
         let rests = self.bytes(outcome, Says::Rests)?.unwrap_or_default();
         let rests = self.seen(&rests)?;
         Ok(Candidate {

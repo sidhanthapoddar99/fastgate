@@ -134,6 +134,14 @@ impl Case {
             found,
             origin,
         )
+        .with_verdict(Verdict {
+            counts: crate::ordinary::PassCounts {
+                passed: std::num::NonZeroUsize::new(2).unwrap(),
+                skipped: 1,
+            },
+            cases: Some(self.fixture.store.verdict_cases(["a", "b"])),
+            left_over: Vec::new(),
+        })
     }
 
     /// Runs the work over `text` alone, as the run with this number.

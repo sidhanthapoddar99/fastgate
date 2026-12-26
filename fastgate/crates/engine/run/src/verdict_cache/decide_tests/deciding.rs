@@ -1,30 +1,53 @@
 //! What a run starts where the machine lets the run graph decide.
 
 mod covers;
-mod order;
 
-use super::compared::{alarms, lose_the_passes, run};
 use super::told::{Asks, Case};
 use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::check::Checks;
 use fastgate_cache::ordinary::Results;
-use fastgate_cache::ordinary::compared::Together;
+use fastgate_cache::ordinary::VerdictNote;
 use fastgate_store::run_graphs;
 
-/// Says what the graph may do on the machine of `case`.
-fn switch(case: &Case, rule: &str) {
-    let config = case.checkout.home.root().join("fastgate.yaml");
-    fs::write(config, format!("run-graph: {rule}\n")).unwrap();
+/// The note of a run of `t.unit` that starts it, unless a pass answers it.
+pub(super) fn run(case: &Case, asks: Asks, report: impl FnOnce() -> TargetReport) -> VerdictNote {
+    let start = |run: &mut Run<'_>| {
+        if run.pending.contains_key("t.unit") {
+            run.mark("t.unit", Mark::Start);
+        }
+    };
+    case.note(asks, report, start)
 }
 
-/// A machine whose graph decides, and which holds a green of `t.unit` that no pass knows.
+/// Each file of the only graph with its bytes, and each folder with the time of its last change.
+fn bytes(case: &Case) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let kept = run_graphs::all(&case.checkout.home).unwrap().remove(0);
+    let files = fs::read_dir(kept.folder).unwrap();
+    let paths = files.map(|file| file.unwrap().path());
+    let bytes = |path: &std::path::Path| match path.is_dir() {
+        true => format!("{:?}", path.metadata().unwrap().modified()).into_bytes(),
+        false => fs::read(path).unwrap(),
+    };
+    let mut files: Vec<_> = paths.map(|path| (path.clone(), bytes(&path))).collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn an_unchanged_run_reads_the_graph_and_writes_nothing() {
+    let case = Case::new();
+    run(&case, Asks::All, || case.green());
+    let before = bytes(&case);
+    let note = run(&case, Asks::All, || case.green());
+    assert_eq!(note.state, VerdictState::Reused);
+    assert_eq!(bytes(&case), before);
+}
+
 fn only_the_graph() -> Case {
     let case = Case::new();
-    switch(&case, "decide");
     let first = run(&case, Asks::All, || case.green());
     assert_eq!(first.state, VerdictState::Fresh);
-    lose_the_passes(&case);
     case
 }
 
@@ -48,38 +71,14 @@ fn a_green_in_the_graph_answers_where_no_pass_does() {
         let note = run(&case, Asks::All, || case.red());
         assert_eq!(note.state, VerdictState::Reused, "{}", note.why);
         assert_eq!(note.origin.as_deref(), Some("test-run"));
-        let compared = note.graph.expect("a comparison");
-        assert_eq!(compared.result, Together::OnlyGraphReuses);
-        assert_eq!(compared.afterwards, None, "nothing ran");
     }
-    // The switch alone is the way back.
-    switch(&case, "beside");
-    let back = run(&case, Asks::All, || case.green());
-    assert_eq!(back.state, VerdictState::Fresh);
-}
-
-#[test]
-fn a_pass_that_the_graph_does_not_know_answers_nothing() {
-    let case = Case::new();
-    switch(&case, "off");
-    run(&case, Asks::All, || case.green());
-    switch(&case, "decide");
-    let note = run(&case, Asks::All, || case.green());
-    assert_eq!(note.state, VerdictState::Fresh);
-    let why = "the run graph decides, and there is no run graph yet";
-    assert!(note.why.starts_with(why), "{}", note.why);
-    let compared = note.graph.expect("a comparison");
-    assert_eq!(compared.result, Together::OnlyPassesReuse);
-    let next = run(&case, Asks::All, || case.red());
-    assert_eq!(next.state, VerdictState::Reused);
-    assert_eq!(next.graph.unwrap().result, Together::BothReuse);
 }
 
 /// Each of these alone ends the green, also what the graph was not told itself.
 #[test]
 fn a_green_answers_only_while_nothing_changed() {
     type Change = fn(&Case);
-    let changes: [(&str, Change); 7] = [
+    let changes: [(&str, Change); 6] = [
         ("a file of its key", |case| {
             case.checkout.write("read.txt", "after\n");
         }),
@@ -91,11 +90,6 @@ fn a_green_answers_only_while_nothing_changed() {
         }),
         ("a failure of the same work", |case| {
             red_run(case);
-        }),
-        ("a failure that no graph was told", |case| {
-            switch(case, "off");
-            red_run(case);
-            switch(case, "decide");
         }),
         ("an end of all passes", |case| {
             store(case).end_all("t.unit", "another").unwrap();
@@ -177,7 +171,6 @@ fn an_answer_that_was_refused_is_no_wrong_green() {
         .remove("t.unit")
         .unwrap();
     assert_eq!(note.state, VerdictState::Fresh);
-    assert_eq!(alarms(&case), [""; 0]);
 }
 
 #[test]
@@ -187,10 +180,8 @@ fn a_green_that_a_fresh_run_contradicts_is_taken_back() {
     let same = every(Case::green);
     assert_eq!(same.state, VerdictState::Sampled);
     assert_eq!(same.origin.as_deref(), Some("test-run"));
-    lose_the_passes(&case);
     let wrong = every(Case::red);
     assert_eq!(wrong.state, VerdictState::Sampled);
-    assert_eq!(alarms(&case).len(), 1);
     let after = run(&case, Asks::All, || case.green());
     assert_eq!(after.state, VerdictState::Fresh);
     // The second time ends all reuse of the target.

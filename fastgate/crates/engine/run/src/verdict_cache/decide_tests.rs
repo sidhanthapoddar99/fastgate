@@ -11,7 +11,6 @@ use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Fact, Ignored, Language, Languages, PassInputs, TestsFrom, ToolQuery};
 use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_base::{fs::claimed::Claimed as Folder, test_git::git};
-use fastgate_cache::graph::Reply;
 use fastgate_cache::ordinary::{
     KeyedRun, SampleRate, VerdictKey, VerdictNote, VerdictScope, VerdictState,
 };
@@ -422,11 +421,6 @@ fn a_whole_build_creating_a_declared_file_does_not_answer_an_own_build() {
         git(&root, &["add", ".gitignore", ".fastgate/boundaries/t.yaml"]);
         git(&root, &["commit", "-qm", "declare ignored gen/made.txt"]);
         checkout.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
-        fs::write(
-            checkout.home.root().join("fastgate.yaml"),
-            format!("run-graph: {mode}\n"),
-        )
-        .unwrap();
         share_a_build(&mut checkout.loaded);
         let one = &checkout.names[..1];
         let lang = StubRust {
@@ -531,15 +525,12 @@ fn a_pass_answers_only_a_run_that_makes_its_build() {
                 let reused = run.decide_all(&checkout.asked(one)).reused;
                 let expected = answered.contains(&from);
                 let graph = expected && (made == "alone" || from.is_some());
-                let want_reused = if run.graph_decides() { graph } else { expected };
+                let want_reused = graph;
                 assert_eq!(
                     reused.contains_key("t.unit"),
                     want_reused,
                     "{made} {from:?}"
                 );
-                let reply = run.graph_replies().remove("t.unit").expect("a reply");
-                let proved = matches!(reply, Reply::Proved(_));
-                assert_eq!(proved, graph, "{made} {from:?}: {reply:?}");
                 if let (false, Some(from)) = (expected, from) {
                     let why = &run.decisions["t.unit"].1.why;
                     let says = match from {
@@ -928,21 +919,17 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
 #[cfg(all(test, unix))]
 mod always;
 #[cfg(all(test, unix))]
+mod ask_once;
+#[cfg(all(test, unix))]
 mod beside_mise;
 mod build_folders;
 mod cargo_advice;
-mod compared;
 mod deciding;
 mod graph;
 mod graph_checks;
 mod graph_fields;
 #[cfg(all(test, unix))]
 mod ignored_script;
-#[cfg(all(test, unix))]
-mod legacy;
-
-#[cfg(all(test, unix))]
-mod ask_once;
 mod refused;
 mod replaced;
 mod told;

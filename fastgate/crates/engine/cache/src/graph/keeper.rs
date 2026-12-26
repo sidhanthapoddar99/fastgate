@@ -262,15 +262,6 @@ impl Keeper {
             }
             outcomes => outcomes?,
         };
-        let mut others = Vec::new();
-        for (row, outcome) in judged.iter().zip(&outcomes) {
-            let old = row.expects.filter(|list| list.life == self.life);
-            let of = old.map(|list| list.names).zip(outcome.found);
-            others.push(
-                of.map(|(old, new)| self.others(old, new.names))
-                    .transpose()?,
-            );
-        }
         let mut waiting = Vec::new();
         let ends = attempts.iter().zip(&judged).zip(outcomes);
         let ends = ends.map(|((attempt, row), outcome)| {
@@ -287,14 +278,13 @@ impl Keeper {
         });
         let ends = ends.collect();
         let added = self.end_open(ends)?;
-        let judged = judged.into_iter().zip(others).zip(waiting).zip(&attempts);
-        written.extend(judged.map(|(((row, others), waiting), attempt)| Written {
+        let judged = judged.into_iter().zip(waiting).zip(&attempts);
+        written.extend(judged.map(|((row, waiting), attempt)| Written {
             name: row.work.scope.name,
             kept: match waiting {
                 Some(_) => Err(WAITS.to_owned()),
                 None => became(&added, attempt),
             },
-            others,
             waiting,
         }));
         Ok(written)
@@ -474,7 +464,6 @@ fn details(row: &Row) -> Vec<(u8, NewDetail)> {
         all.push((Says::Facts, json(&row.facts)));
     }
     all.extend(row.built.words().map(|words| (Says::Built, words)));
-    all.extend(row.pass.iter().map(|pass| (Says::Pass, json(pass))));
     let verdict = row.verdict.iter();
     all.extend(verdict.map(|verdict| (Says::Verdict, json(verdict))));
     all.extend(row.held.iter().map(|held| (Says::Held, json(held))));

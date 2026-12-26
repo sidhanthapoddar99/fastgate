@@ -11,7 +11,8 @@ use std::path::PathBuf;
 
 /// The variables this crate reads: `FASTGATE_CONFIG` and one per option.
 pub fn env_vars() -> Vec<&'static str> {
-    [CONFIG_ENV, GRAPH_ENV].into_iter()
+    [CONFIG_ENV, GRAPH_ENV]
+        .into_iter()
         .chain(OPTIONS.iter().map(|option| option.env))
         .collect()
 }

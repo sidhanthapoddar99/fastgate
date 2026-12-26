@@ -56,10 +56,7 @@ fn run() {
     r.both(&["run", "app.fail", "--no-cache"], &[LIGHT_JOBS]);
     r.both(&["run", "--no-fail-fast", "--no-cache"], &[LIGHT_JOBS]);
     // The first run stores the pass that answers the two of the case.
-    sample.run_env(
-        &["run", "app.pass"],
-        &[LIGHT_JOBS, super::FIXED],
-    );
+    sample.run_env(&["run", "app.pass"], &[LIGHT_JOBS, super::FIXED]);
     r.both(&["run", "app.pass"], &[LIGHT_JOBS]);
     r.both(&["run", "missing"], &[]);
     r.both(&["run", "app.pass"], &[("FASTGATE_GUARD", "bogus")]);
@@ -95,10 +92,7 @@ fn status() {
     let sample = targets();
     let mut r = Recorder::new(&sample);
     r.both(&["status"], &[]);
-    sample.run_env(
-        &["run", "--no-fail-fast"],
-        &[LIGHT_JOBS, super::FIXED],
-    );
+    sample.run_env(&["run", "--no-fail-fast"], &[LIGHT_JOBS, super::FIXED]);
     r.both(&["status"], &[]);
     check("status", &r);
 }
@@ -109,10 +103,7 @@ fn gate() {
     let mut r = Recorder::new(&sample);
     r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
     // The first gate stores the pass that answers the two of the case.
-    sample.run_env(
-        &["gate", "--all"],
-        &[LIGHT_JOBS, super::FIXED],
-    );
+    sample.run_env(&["gate", "--all"], &[LIGHT_JOBS, super::FIXED]);
     r.both(&["gate", "--all"], &[LIGHT_JOBS]);
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").expect("break the test");
     r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
@@ -214,10 +205,7 @@ fn machine_status() {
     // The recorded status describes a checkout on tmpfs, with no disk to list.
     let sample = with_targets(Sample::in_target_folder(std::path::Path::new("/dev/shm")));
     let mut r = Recorder::new(&sample);
-    sample.run_env(
-        &["run", "app.pass"],
-        &[LIGHT_JOBS, super::FIXED],
-    );
+    sample.run_env(&["run", "app.pass"], &[LIGHT_JOBS, super::FIXED]);
     r.host();
     r.on(IoHost::new(State::Off));
     r.text(&["status", "--machine", "--json"], &[]);
@@ -230,10 +218,7 @@ fn the_write_counters_row_in_each_state() {
     let sample = Sample::new();
     let rows = State::ALL.map(|state| {
         let io = IoHost::new(state);
-        let (doc, out) = sample.json_env(
-            &["status", "--machine"],
-            &[io.env()],
-        );
+        let (doc, out) = sample.json_env(&["status", "--machine"], &[io.env()]);
         assert_eq!(out.status.code(), Some(0), "{doc}");
         let rows = doc["status"]["capabilities"].as_array().expect("rows");
         let row = rows.iter().find(|row| row["name"] == "io-accounting");
@@ -271,10 +256,7 @@ fn explain() {
 #[test]
 fn machine_activity() {
     let sample = targets();
-    sample.run_env(
-        &["run", "app.pass"],
-        &[LIGHT_JOBS, super::FIXED],
-    );
+    sample.run_env(&["run", "app.pass"], &[LIGHT_JOBS, super::FIXED]);
     let (plain, _) = sample.json(&["status", "--machine"]);
     assert!(
         plain["status"].get("activity").is_none(),

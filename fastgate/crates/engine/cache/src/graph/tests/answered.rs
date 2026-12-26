@@ -82,15 +82,12 @@ fn the_newest_green_answers_from_a_graph_that_was_made_anew() {
 #[test]
 fn a_green_of_an_older_version_answers_nothing() {
     let case = Case::new();
-    case.keep(1, case.row("one", End::Green));
+    let mut row = case.row("one", End::Green);
+    row.verdict = None;
+    case.keep(1, row);
     let why = "an older version wrote its result, which says too little to answer a run";
     let answer = case.answer(case.acts(Purpose::Decides), &ReadFiles::default());
     assert_eq!(no(answer), unproved(why));
-    let compared = case.reply(case.question("one"));
-    assert!(
-        matches!(compared, Reply::Proved(_)),
-        "it is one all the same"
-    );
 }
 
 /// It can have seen a failure that it has not told yet. A run that took the answer before is told of

@@ -121,7 +121,6 @@ impl ProgramGraph {
             files: Files::new(&self.root, Arc::clone(&self.stamps)),
             max_age: self.max_age,
             marks: Some(self.marks),
-            evidence: None,
             purpose: Purpose::Decides,
             here_only: false,
         }

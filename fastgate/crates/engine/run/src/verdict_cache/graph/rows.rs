@@ -7,13 +7,10 @@ use super::super::created::CreatedKeys;
 use super::super::filtered::places;
 use super::super::proof::Proved;
 use super::super::{Choice, Pending, Run, Snapshot};
-use super::compared;
 use crate::CaseResult;
 use crate::session::TargetReport;
 use crate::verdict::{CaseStatus, TargetStatus};
-use fastgate_cache::graph::{
-    Built, End, Facts, Origin, Over, PassSide, Row, RunFact, Things, Verdict,
-};
+use fastgate_cache::graph::{Built, End, Facts, Origin, Over, Row, RunFact, Things, Verdict};
 use fastgate_cache::ordinary::{CaseNames, VerdictKey};
 use std::path::PathBuf;
 
@@ -104,8 +101,6 @@ impl Run<'_> {
             checkout: None,
         };
         let built = built(target, choice);
-        let pass = compared::key_of(&built, (&choice.key, choice.grouped.as_ref()));
-        let pass = PassSide::new(pass, key);
         let row = Row::new(
             (self.graph_work(name, choice), key),
             end,
@@ -116,9 +111,7 @@ impl Run<'_> {
         let files = Over::new(self.graph_root(), &ran.files.files);
         let row = row.with_facts(facts).over(files);
         let row = match proved {
-            Some(proved) => row
-                .with_pass(pass)
-                .with_verdict(self.verdict(target, proved)),
+            Some(proved) => row.with_verdict(self.verdict(target, proved)),
             None => row,
         };
         // A failure counts at once. A green may rest on a service that breaks before its end.

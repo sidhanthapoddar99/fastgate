@@ -2,26 +2,18 @@
 //! the run's questions when the run waits for nothing.
 
 use super::beside::{Folder, Opens};
-use super::files::{Candidate, Checker};
 use super::keeper::{Keeper, anew};
 use super::looking::{Before, Looked};
-use super::numbers::{Kind, Role};
+use super::numbers::Role;
 use super::question::{List, Question, Reply, Written};
 use super::row::{Over, Row};
 use super::work::{Scope, Work};
 use fastgate_graph::{Answer, Chosen, Trouble};
-use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{self, TryRecvError};
-use std::time::Instant;
+use std::sync::mpsc;
 
 pub(super) enum Step {
     Open,
-    Look(Box<Question>),
-    /// The replies to every question so far, as far as they are known by then.
-    Replies(Instant),
     /// What the graph says to a question whose answer the run waits for and acts on.
     Answer(Box<Question>),
     /// Batch lookup of many questions (e.g. per-program passes) in one graph read.
@@ -47,8 +39,6 @@ pub(super) enum Step {
 
 /// What a step gives back.
 pub(super) enum Said {
-    Nothing,
-    Replies(Vec<(Scope, Await)>),
     Looked(Looked),
     LookedMany(Vec<Looked>),
     Accepted(Vec<bool>),
@@ -56,115 +46,31 @@ pub(super) enum Said {
     Written(Vec<Written>),
 }
 
-/// A reply that is here, or that comes once the files were compared.
-pub(super) enum Await {
-    Here(Reply),
-    Later(mpsc::Receiver<Reply>),
-}
-
 pub(super) type Job = (Step, mpsc::SyncSender<Said>);
 
 /// The thread of one graph with all that it keeps.
 pub(super) struct Desk {
     state: State,
-    questions: Questions,
     say: Box<dyn Fn(&str) + Send>,
 }
 
-/// What the run asked and what the graph said to it.
-struct Questions {
-    /// Those that nobody has looked at, in their order. Of a work that the run has written of, the
-    /// graph's words from before that lie beside its question.
-    open: VecDeque<(Question, Option<Before>)>,
-    replies: HashMap<Scope, Await>,
-    /// What the run has started. The graph knows of that by now, so a later question would find it.
-    begun: HashSet<Scope>,
-    started: Arc<AtomicBool>,
-    checker: Option<Checker>,
-}
-
 impl Desk {
-    pub(super) fn new(
-        opens: Opens,
-        started: Arc<AtomicBool>,
-        say: Box<dyn Fn(&str) + Send>,
-    ) -> Self {
+    pub(super) fn new(opens: Opens, say: Box<dyn Fn(&str) + Send>) -> Self {
         Self {
             state: State::Closed(opens),
-            questions: Questions {
-                open: VecDeque::new(),
-                replies: HashMap::new(),
-                begun: HashSet::new(),
-                started,
-                checker: None,
-            },
             say,
         }
     }
 
-    /// Does each step as it comes. A question waits for a moment without one, because no step of the
-    /// run shall wait for it.
     pub(super) fn work(&mut self, todo: &mpsc::Receiver<Job>) {
-        loop {
-            let job = match self.questions.open.is_empty() {
-                true => todo.recv().map_err(|_| TryRecvError::Disconnected),
-                false => todo.try_recv(),
-            };
-            match job {
-                Ok((step, done)) => {
-                    // A run that no longer listens still wants its failures on the disk.
-                    let _ = done.send(self.step(step));
-                }
-                Err(TryRecvError::Empty) => self.look_once(),
-                Err(TryRecvError::Disconnected) => return,
-            }
+        for (step, done) in todo {
+            // A run that no longer listens still wants its failures on the disk.
+            let _ = done.send(self.step(step));
         }
     }
 
     fn step(&mut self, step: Step) -> Said {
-        match &step {
-            Step::Look(_)
-            | Step::Replies(_)
-            | Step::Answer(_)
-            | Step::Answers(_)
-            | Step::Accept(_)
-            | Step::Names(_)
-            | Step::Open
-            | Step::Stopped
-            | Step::Word(_)
-            | Step::Here(..) => {}
-            Step::Start(work) => {
-                self.questions.begun.insert(work.scope.clone());
-                self.find_before(|scope| *scope == work.scope);
-            }
-            Step::Starts(works) => {
-                let scopes: HashSet<_> = works.iter().map(|w| w.scope.clone()).collect();
-                self.questions.begun.extend(scopes.iter().cloned());
-                self.find_before(|scope| scopes.contains(scope));
-            }
-            Step::Red(red) => self.find_before(|scope| scope == red),
-            Step::Reds(reds) => {
-                let scopes: HashSet<_> = reds.iter().cloned().collect();
-                self.find_before(|scope| scopes.contains(scope));
-            }
-            Step::Withdraw { check, name } => {
-                let kind = Kind::of(*check);
-                self.find_before(|scope| (scope.kind, &scope.name) == (kind, name));
-            }
-            // The run has its replies by now.
-            Step::Finish(_) => self.questions.open.clear(),
-        }
         match step {
-            Step::Look(question) => {
-                self.questions.add(*question);
-                Said::Nothing
-            }
-            Step::Replies(until) => {
-                while !self.questions.open.is_empty() && Instant::now() < until {
-                    self.look_once();
-                }
-                Said::Replies(self.questions.all())
-            }
             Step::Answer(question) => Said::Looked(self.state.look(&question, None, &self.say)),
             Step::Answers(questions) => {
                 Said::LookedMany(self.state.look_many(&questions, &self.say))
@@ -184,64 +90,6 @@ impl Desk {
                 let written = self.state.take(step, &self.say);
                 Said::Written(written.unwrap_or_else(|why| Written::lost(names, &why)))
             }
-        }
-    }
-
-    /// Lets the graph say what it knows of each work of `these`, which the run is about to write of.
-    /// That is one look into its map. All that takes longer comes when the run waits for nothing.
-    fn find_before(&mut self, these: impl Fn(&Scope) -> bool) {
-        let open = self.questions.open.iter_mut();
-        let of = open.filter(|(question, before)| before.is_none() && these(&question.work.scope));
-        for (question, before) in of {
-            *before = Some(self.state.before(&question.work, &self.say));
-        }
-    }
-
-    fn look_once(&mut self) {
-        let Some((question, before)) = self.questions.open.pop_front() else {
-            return;
-        };
-        let reply = match self.state.look(&question, before, &self.say) {
-            Looked::Said(reply) => Await::Here(reply),
-            Looked::IfStill(candidates) => self.questions.compare(&question, candidates),
-        };
-        let scope = question.work.scope;
-        self.questions.replies.insert(scope, reply);
-    }
-}
-
-impl Questions {
-    /// The last question about a target counts, such as that of a look after a recipe, whose
-    /// files and scope may be others.
-    fn add(&mut self, question: Question) {
-        let scope = &question.work.scope;
-        if self.begun.contains(scope) {
-            return;
-        }
-        let of_same = |it: &Scope| (it.kind, &it.name) == (scope.kind, &scope.name);
-        self.open.retain(|(it, _)| !of_same(&it.work.scope));
-        self.replies.retain(|it, _| !of_same(it));
-        self.open.push_back((question, None));
-    }
-
-    /// Hands every reply over. Where nobody came to a question, nobody can tell.
-    fn all(&mut self) -> Vec<(Scope, Await)> {
-        let open = self.open.drain(..);
-        let late = open.map(|(question, _)| {
-            let why = "the run ended before the run graph was asked".to_owned();
-            (question.work.scope, Await::Here(Reply::Unknown(why)))
-        });
-        self.replies.drain().chain(late).collect()
-    }
-
-    /// Lets the files behind `candidates` be compared beside this thread.
-    fn compare(&mut self, question: &Question, candidates: Vec<Candidate>) -> Await {
-        if self.checker.is_none() {
-            self.checker = Checker::new(Arc::clone(&self.started));
-        }
-        match &self.checker {
-            Some(checker) => Await::Later(checker.ask(question, candidates)),
-            None => Await::Here(Reply::Unknown("no thread could compare its files".into())),
         }
     }
 }
@@ -402,13 +250,9 @@ impl Step {
         let none = |()| Vec::new();
         match self {
             // To have it open is all.
-            Self::Open
-            | Self::Look(_)
-            | Self::Replies(_)
-            | Self::Answer(_)
-            | Self::Answers(_)
-            | Self::Accept(_)
-            | Self::Names(_) => Ok(Vec::new()),
+            Self::Open | Self::Answer(_) | Self::Answers(_) | Self::Accept(_) | Self::Names(_) => {
+                Ok(Vec::new())
+            }
             Self::Start(work) => keeper.start(&work).map(none),
             Self::Starts(works) => keeper.starts(&works).map(none),
             Self::Red(scope) => keeper.red(&scope).map(none),

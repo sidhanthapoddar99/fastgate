@@ -6,7 +6,6 @@ pub use facts::{Facts, RunFact};
 
 use super::held::Held;
 use super::numbers::{Kind, Role};
-use super::question::{List, PassSide};
 use super::work::{Work, first_half, print_of};
 use crate::files::Files;
 use crate::input::InputStamp;
@@ -243,15 +242,12 @@ pub struct Row {
     pub(super) parts: BTreeMap<String, String>,
     pub(super) origin: Origin,
     pub(super) facts: Facts,
-    pub(super) pass: Option<PassSide>,
     pub(super) verdict: Option<Verdict>,
     pub(super) held: Option<Held>,
     /// What the files were that it ran over.
     pub(super) over: Option<Over>,
     /// Whether another process says later that it counts.
     pub(super) waits: bool,
-    /// What the result found that would have answered.
-    pub(super) expects: Option<List>,
 }
 
 impl Row {
@@ -294,12 +290,10 @@ impl Row {
             parts,
             origin,
             facts: Facts::default(),
-            pass: None,
             verdict: None,
             held: None,
             over: None,
             waits: false,
-            expects: None,
         }
     }
 
@@ -323,13 +317,6 @@ impl Row {
     #[must_use]
     pub fn waits(mut self) -> Self {
         self.waits = true;
-        self
-    }
-
-    /// The same run may keep a pass under a key of its own, of which `pass` says the rest.
-    #[must_use]
-    pub fn with_pass(mut self, pass: PassSide) -> Self {
-        self.pass = Some(pass);
         self
     }
 

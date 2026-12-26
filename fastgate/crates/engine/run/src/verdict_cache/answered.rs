@@ -116,7 +116,6 @@ impl Run<'_> {
     ) -> Answered {
         let at = unix_now();
         self.draw_test_samples();
-        self.graph_leaves_misses();
         let decided = self.decide_all(asked);
         if let Some(files) = self.files.as_deref() {
             inspected(files);
@@ -423,7 +422,6 @@ mod tests {
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
                 protected_unwatched: 0,
-                graph: None,
                 rerun_cause: None,
                 programs: Vec::new(),
                 told: Told::default(),

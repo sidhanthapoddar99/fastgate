@@ -1,15 +1,15 @@
 //! The way from a run to its graph: a thread of its own, which no run waits for long.
 
-use super::desk::{Await, Desk, Job, Said, Step};
-use super::question::{Question, Reply, Written};
+use super::desk::{Desk, Job, Said, Step};
+use super::question::Written;
 use super::row::{Over, Row};
 use super::work::{RunNumbers, Scope, Work};
 use fastgate_store::{Home, ProjectId, run_graphs};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A step takes a millisecond or two, and one that reaches the disk some more. A run that waited
 /// this long once goes on without its graph.
@@ -49,8 +49,6 @@ pub struct Beside {
     jobs: mpsc::Sender<Job>,
     /// Whether the run gave the graph up, because it took too long.
     given_up: Arc<AtomicBool>,
-    /// Whether the run has started anything.
-    started: Arc<AtomicBool>,
     says: Arc<Mutex<Says>>,
     patience: Duration,
 }
@@ -69,16 +67,14 @@ impl Beside {
     pub(super) fn within(patience: Duration, opens: Opens, says: Says) -> Option<Self> {
         let (jobs, todo) = mpsc::channel::<Job>();
         let says = Arc::new(Mutex::new(says));
-        let started = Arc::new(AtomicBool::new(false));
         let told = Arc::clone(&says);
         let say_so = Box::new(move |line: &str| say(&told, line));
-        let mut desk = Desk::new(opens, Arc::clone(&started), say_so);
+        let mut desk = Desk::new(opens, say_so);
         let thread = std::thread::Builder::new().name("run-graph".into());
         thread.spawn(move || desk.work(&todo)).ok()?;
         Some(Self {
             jobs,
             given_up: Arc::default(),
-            started,
             says,
             patience,
         })
@@ -89,34 +85,8 @@ impl Beside {
         self.send(Step::Open);
     }
 
-    /// Asks what the graph would have done about a work. No run waits for the reply before
-    /// [`Self::replies`].
-    pub fn look(&self, question: Question) {
-        self.send(Step::Look(Box::new(question)));
-    }
-
-    /// The reply to the last question about each work, by the name of its target or check.
-    pub fn replies(&self) -> BTreeMap<String, Reply> {
-        // The thread needs a moment to hand over what it has.
-        let until = Instant::now() + self.patience / 2;
-        let Some(Said::Replies(replies)) = self.ask(Step::Replies(until)) else {
-            return BTreeMap::new();
-        };
-        let wait = |reply| match reply {
-            Await::Here(reply) => reply,
-            Await::Later(comes) => {
-                let left = until.saturating_duration_since(Instant::now());
-                let late = |_| Reply::Unknown("its files were not all compared in time".into());
-                comes.recv_timeout(left).unwrap_or_else(late)
-            }
-        };
-        let replies = replies.into_iter();
-        replies.map(|(scope, it)| (scope.name, wait(it))).collect()
-    }
-
     /// Says that `work` is about to run. It is written before the first process starts.
     pub fn start(&self, work: &Work) {
-        self.started.store(true, Ordering::SeqCst);
         self.ask(Step::Start(work.clone()));
     }
 
@@ -125,7 +95,6 @@ impl Beside {
         if works.is_empty() {
             return;
         }
-        self.started.store(true, Ordering::SeqCst);
         self.ask(Step::Starts(works.to_vec()));
     }
 

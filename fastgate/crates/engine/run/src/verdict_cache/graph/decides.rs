@@ -1,18 +1,8 @@
-//! The run graph as what decides, when the machine lets it. Only a green in the graph answers a
-//! target then. Where anything is in doubt, such as a graph that does not answer, the target runs.
-//!
-//! The passes are looked up all the same and stored as ever. Their look says whether the target may
-//! reuse anything at all, their marks end the results in the graph too, and the notes say what they
-//! would have done. So a machine can go back to them at any time.
-//!
-//! A target that always runs records its green in the graph too, for a whole gate's 24-hour
-//! reuse of it. The passes still decide in a run that checks the passes themselves (`--cache-shadow`
-//! audit) or that starts nothing.
+//! A check runs unless the graph can prove its result over the same inputs.
 
 use super::super::decide::{Looked, run_parallel};
 use super::super::narrowed::{Builds, Place};
 use super::super::{Pending, Run};
-use super::compared::key_of;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Stamps;
 use fastgate_cache::graph::{Answer, Asked, Beside, Files, Purpose, Question, ReadFiles, Reply};
@@ -48,7 +38,6 @@ impl Run<'_> {
         }
         let answer = self.graph_answer(looked, whole, stamps);
         let matched = looked.pending.choice.matched;
-        self.graph_replied(looked, matched, &answer);
         let (_, own) = found;
         match answer {
             // A run repeats only what it can compare.
@@ -66,29 +55,6 @@ impl Run<'_> {
             }
             Err(Reply::Proved(_)) => (Lookup::Miss(NOT_LOOKED_AT.to_owned()), own),
         }
-    }
-
-    /// Keeps what the graph said, beside whether a pass `matched`, for the note of the target.
-    fn graph_replied(
-        &mut self,
-        looked: &Looked,
-        matched: bool,
-        answer: &Result<(VerdictPass, Place), Reply>,
-    ) {
-        let reply = match answer {
-            Ok((_, place)) => {
-                let by = place.by_graph.as_ref().expect("the graph gave this place");
-                Reply::Proved(Box::new(by.answer.proved.clone()))
-            }
-            Err(reply) => reply.clone(),
-        };
-        let is_another_ones = self.graph.leaves_misses && answer.is_err();
-        if self.confirms || is_another_ones {
-            return;
-        }
-        let side = self.side(looked, matched);
-        self.graph.asked.insert(looked.target.clone(), side);
-        self.graph.replied.insert(looked.target.clone(), reply);
     }
 
     /// Looks for a green of the target of `looked`: of the whole target, which may answer a part, and
@@ -154,7 +120,6 @@ impl Run<'_> {
             work: self.graph_work(&looked.target, choice),
             asked: vec![asked],
             builds: choice.builds.clone(),
-            evidence: None,
             marks: choice.marks_in(era.as_deref()),
             files: Files::new(self.graph_root(), Arc::clone(stamps)),
             purpose: match self.confirms {
@@ -293,5 +258,19 @@ impl Confirms<'_> {
             let last = passes.may_answer(&pending.attempt, keys);
             last.map_err(|why| Unkeyable::new(why.to_owned()))
         })
+    }
+}
+
+/// The key of the pass that a build as `built` stores.
+fn key_of<'k>(
+    built: &fastgate_cache::graph::Built,
+    (alone, grouped): (
+        &'k fastgate_cache::ordinary::VerdictKey,
+        Option<&'k fastgate_cache::ordinary::VerdictKey>,
+    ),
+) -> &'k fastgate_cache::ordinary::VerdictKey {
+    match built {
+        fastgate_cache::graph::Built::Group(_) => grouped.unwrap_or(alone),
+        fastgate_cache::graph::Built::OneWay | fastgate_cache::graph::Built::Alone => alone,
     }
 }
