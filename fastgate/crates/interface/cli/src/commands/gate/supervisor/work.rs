@@ -241,7 +241,7 @@ impl Work<'_, '_> {
                     ladder.ground.runs(picked);
                     ladder.stage = Some(Stage::Tests);
                 }
-                let outcome = match self.test(ladder.lease, picked, memory) {
+                let outcome = match self.test(ladder.lease, picked, &mut ladder.ground, memory) {
                     Ok(run::GateRun::Done(outcome)) => Ok(*outcome),
                     Ok(run::GateRun::ReserveServices) => return Ok(None),
                     Err(failure) => Err(failure),
@@ -358,6 +358,9 @@ impl Work<'_, '_> {
             };
             let looked = Mark::now();
             let answered = tests.look(self.queue, self.drawn);
+            ladder
+                .ground
+                .remember(&inputs.loaded, &inputs.repo, &answered.glob_reads);
             tests.run(self.ctx, (self.queue, ladder.lease), (&answered, looked))
         }) {
             Ok(run::GateRun::Done(outcome)) => Ok(*outcome),
@@ -473,6 +476,7 @@ impl Work<'_, '_> {
         &self,
         lease: &Lease,
         picked: Result<Picked, Failure>,
+        ground: &mut Ground,
         memory: &mut Vec<fastgate_analytics::insights::MemorySample>,
     ) -> Result<run::GateRun, Failure> {
         let picked = picked?;
@@ -483,6 +487,9 @@ impl Work<'_, '_> {
             let looked = Mark::now();
             let again =
                 (!self.answers_hold).then(|| tests.look(self.queue, &self.answered.sampled));
+            if let Some(answered) = &again {
+                ground.remember(&self.inputs.loaded, &self.inputs.repo, &answered.glob_reads);
+            }
             let given = match &again {
                 Some(answered) => (answered, looked),
                 None => (self.answered, self.inputs.mark),

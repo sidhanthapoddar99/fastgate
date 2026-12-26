@@ -308,3 +308,67 @@ fn why_speaks_of_what_the_graph_decided() {
     );
     assert!(!alone.contains("would have"), "{alone}");
 }
+
+fn expect_fresh_failure(project: &Project) {
+    let run = |extra: &[&str]| run_targets(&project.sample, extra, &[CHECK], &[]);
+    let (exit, report) = run(&[]);
+    let (actual, fresh) = run(&["--no-cache"]);
+    assert_eq!(actual, 1, "{fresh:#}");
+    assert_eq!(exit, actual, "{report:#}");
+}
+
+#[test]
+fn an_upgrade_of_an_explicit_tool_after_sh_c_can_fail_a_check() {
+    let tools = tempfile::tempdir().unwrap();
+    let path = tools.path().join("shellcheck");
+    crate::common::write_script(&path, "#!/bin/sh\nexit 0\n");
+    let command = format!("[sh, -c, '\"{}\" note']", path.display());
+    let config = CUSTOM
+        .replace("[sh, note]", &command)
+        .replace("reads: []", "reads: [note]");
+    let p = decided(Project::custom(&config));
+    let (exit, report) = run_targets(&p.sample, &[], &[CHECK], &[]);
+    assert_eq!(exit, 0, "{report:#}");
+    crate::common::write_script(&path, "#!/bin/sh\nexit 1\n");
+    expect_fresh_failure(&p);
+}
+
+#[test]
+fn an_upgrade_of_a_tool_on_path_in_a_project_script_can_fail_a_check() {
+    let tools = tempfile::tempdir().unwrap();
+    let tool = tools.path().join("custom-lint");
+    crate::common::write_script(&tool, "#!/bin/sh\nexit 0\n");
+    let path_env = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let p = decided(Project::custom(CUSTOM));
+    p.write("note", "custom-lint\n");
+    commit(p.root(), "script calls custom-lint on PATH");
+    let env = [("PATH", path_env.as_str())];
+    let (exit, report) = run_targets(&p.sample, &[], &[CHECK], &env);
+    assert_eq!(exit, 0, "{report:#}");
+    crate::common::write_script(&tool, "#!/bin/sh\nexit 1\n");
+    let (exit, report) = run_targets(&p.sample, &[], &[CHECK], &env);
+    let (actual, fresh) = run_targets(&p.sample, &["--no-cache"], &[CHECK], &env);
+    assert_eq!(actual, 1, "{fresh:#}");
+    assert_eq!(exit, actual, "{report:#}");
+}
+
+#[test]
+fn a_detached_head_changes_the_symbolic_full_name() {
+    for script in [
+        "test \"$(git rev-parse --symbolic-full-name HEAD)\" != HEAD\n",
+        "git log -1 --format=%D | grep -q 'HEAD -> '\n",
+        "git status --branch --porcelain | grep -qv '^## HEAD'\n",
+    ] {
+        let p = decided(Project::custom(CUSTOM));
+        p.write("note", script);
+        commit(p.root(), "require an attached branch");
+        let (exit, report) = run_targets(&p.sample, &[], &[CHECK], &[]);
+        assert_eq!(exit, 0, "{script}: {report:#}");
+        crate::common::git(p.root(), &["switch", "--detach", "HEAD"]);
+        expect_fresh_failure(&p);
+    }
+}

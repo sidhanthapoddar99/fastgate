@@ -116,9 +116,10 @@ impl Judge<'_> {
     /// What the move of a file that `unit` reads means for the gate.
     fn meets(&self, unit: &str, named: &Named<'_>) -> Result<Meets, Failure> {
         let parts = self.parts_for(unit);
-        // What the config spells out for the unit is an input, unless the gate makes the file.
-        let spelled = self.ground.spelled.by(unit, &named.name);
-        let input = spelled && !(self.own && self.made(named)?);
+        // What the config names in `reads` for the unit is an input, unless the gate makes it.
+        let declared =
+            self.ground.spelled.by(unit, &named.name) || self.declared_read(unit, named)?;
+        let input = declared && !(self.own && self.made(named)?);
         if !named.listed && !input {
             return Ok(Meets::Nothing);
         }
@@ -150,6 +151,17 @@ impl Judge<'_> {
             return Ok(Meets::Nothing);
         }
         Ok(Meets::Unless(parts))
+    }
+
+    /// Whether `named` matches a glob in `unit`'s own `reads`.
+    fn declared_read(&self, unit: &str, named: &Named<'_>) -> Result<bool, Failure> {
+        let Some(target) = self.whose.inputs.loaded.config.model.targets.get(unit) else {
+            return Ok(false);
+        };
+        if target.reads.is_empty() {
+            return Ok(false);
+        }
+        Ok(self.within(&target.reads)?(&self.path(named)))
     }
 
     /// The parts of the gate that do the work of `unit`: itself, or the target that it is a part of.

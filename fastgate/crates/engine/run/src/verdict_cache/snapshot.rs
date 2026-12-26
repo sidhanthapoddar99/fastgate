@@ -470,6 +470,16 @@ impl Reader<'_> {
         let listing = wide.as_deref().unwrap_or(listing);
         facts.extend(super::always::facts(everything, listing)?);
         let asks = places.own.asks(self.answers);
+        let mut programs: Vec<&str> = beside.programs.to_vec();
+        if check.is_none() {
+            programs.extend(
+                reach
+                    .programs
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| !name.is_empty() && !name.contains(['$', '\0'])),
+            );
+        }
         let request = declared::Request {
             root: &loaded.root,
             cwd,
@@ -480,7 +490,7 @@ impl Reader<'_> {
             search: &declared::search(environment),
             project: &loaded.project,
             around: Around {
-                programs: beside.programs,
+                programs: &programs,
                 reads: &beside.reads,
                 made: &beside.made,
                 made_beside: &around::made_beside(loaded, target),

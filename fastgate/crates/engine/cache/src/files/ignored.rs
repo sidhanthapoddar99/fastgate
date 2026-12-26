@@ -340,6 +340,20 @@ impl Ignored {
             |(path, stamp): (&String, &[u8; 32])| (path.clone(), fastgate_base::hex::encode(stamp));
         self.read_parents.iter().map(row).collect()
     }
+
+    /// Ignored files counted in this look that match the target's declared `reads`, as paths
+    /// relative to the project folder.
+    pub fn read_files(&self) -> Vec<String> {
+        let Some((project, scope)) = &self.reads else {
+            return Vec::new();
+        };
+        self.files
+            .keys()
+            .filter_map(|path| Path::new(path).strip_prefix(project).ok())
+            .filter(|rel| scope.includes(rel))
+            .filter_map(|rel| rel.to_str().map(str::to_owned))
+            .collect()
+    }
 }
 
 fn digest<'d>(digests: impl IntoIterator<Item = (&'d String, &'d [u8; 32])>) -> [u8; 32] {

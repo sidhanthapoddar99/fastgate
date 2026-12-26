@@ -213,6 +213,8 @@ fn work(
         drawn: &worker.drawn(),
         waited: &waited,
     };
+    let mut ground = ground;
+    ground.remember(&inputs.loaded, &inputs.repo, &answered.glob_reads);
     let ran = work.run(&lease, tests, ground, report);
     report.pending_timings = std::mem::take(&mut *lock(&times));
     ran.map(|()| machine.warnings)

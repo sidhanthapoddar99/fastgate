@@ -141,7 +141,7 @@ fn edited_during_the_last_rung(ignored: bool) {
 }
 
 /// The gate's own programs may write such a file where the config says so, and may write the bytes
-/// again that it had. Where only a glob reaches the file it is a report.
+/// again that it had. A glob in `reads` counts as an input too unless `writes` names the file.
 #[test]
 fn a_file_that_the_gate_makes_is_no_edit() {
     if guard_off() {
@@ -159,7 +159,14 @@ fn a_file_that_the_gate_makes_is_no_edit() {
             let doc = gate(&sample, &["--all"], 0);
             assert_eq!(statuses(&doc), ["passed"; 4], "{more}: {doc:#}");
         }
-        let sample = sample_in(fixture(), (SETTINGS, glob), (&other, ""), "true", ignored);
+        let written = format!("    writes: [{SETTINGS}]\n");
+        let sample = sample_in(
+            fixture(),
+            (SETTINGS, glob),
+            (&other, &written),
+            "true",
+            ignored,
+        );
         let doc = gate(&sample, &["--all"], 0);
         assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
     }
@@ -260,5 +267,30 @@ fn an_edit_behind_a_link_during_the_tests_is_never_green() {
             let (doc, _) = sample.json(&["run", "app.tests"]);
             assert_eq!(doc["ok"], false, "{what}: {doc:#}");
         }
+    }
+}
+
+#[test]
+fn a_gate_must_recheck_an_untracked_input_named_by_a_glob() {
+    if guard_off() {
+        return;
+    }
+    for ignored in [false, true] {
+        let check = format!("{WAITS} {}", holds("other"));
+        let sample = sample_in(
+            fixture(),
+            (SETTINGS, "notes/*.json"),
+            (&holds("ok"), ""),
+            &check,
+            ignored,
+        );
+        let (warm, _) = sample.json(&["run", "app.tests"]);
+        assert_eq!(warm["ok"], true, "{warm:#}");
+        let doc = paused(&sample, &["--all"], edit);
+        assert!(
+            doc["rungs"][2]["details"]["targets"][0]["reused"].is_object(),
+            "ignored={ignored}: {doc:#}"
+        );
+        refused(&doc, SETTINGS, "checks after the tests");
     }
 }

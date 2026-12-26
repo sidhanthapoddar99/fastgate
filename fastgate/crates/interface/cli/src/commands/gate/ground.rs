@@ -232,6 +232,18 @@ impl Ground {
         self.commands.push(picked.clone());
     }
 
+    /// Records unlisted files matched by targets' `reads` globs from a key look.
+    pub(super) fn remember(
+        &mut self,
+        loaded: &Loaded,
+        repo: &Repo,
+        reads: &BTreeMap<String, Vec<String>>,
+    ) {
+        if let Ok(files) = &self.files {
+            self.spelled.remember(loaded, repo, files, reads);
+        }
+    }
+
     /// Looks again at the end of `stage`, and says what the parts did not all read alike.
     pub(super) fn mixture(
         &mut self,

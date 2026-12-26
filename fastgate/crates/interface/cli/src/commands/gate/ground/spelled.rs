@@ -1,6 +1,6 @@
-//! The files that a target's `reads` spell out. Each is an input by the project's own word, also
-//! where Git does not know it, as for a settings file that it ignores. What a glob or a folder takes
-//! in says less, because tests write their reports there.
+//! The files that a target's `reads` name (spelled out, or matched by a glob during the key
+//! look). Each is an input by the project's own word, also where Git does not know it, as for a
+//! settings file that it ignores.
 
 use fastgate_base::forbidden;
 use fastgate_base::fs::{inspect::Identity, regular};
@@ -54,6 +54,32 @@ impl Spelled {
         Self {
             unlisted: unlisted.collect(),
             readers,
+        }
+    }
+
+    /// Records unlisted files matched by a target's `reads` globs from the key look, without
+    /// walking directories again.
+    pub(super) fn remember(
+        &mut self,
+        loaded: &Loaded,
+        repo: &Repo,
+        files: &Files,
+        reads: &BTreeMap<String, Vec<String>>,
+    ) {
+        for (unit, paths) in reads {
+            for name in paths {
+                let top = super::from_top(loaded, repo, name);
+                if top.is_some_and(|path| files.lists(Path::new(&path))) {
+                    continue;
+                }
+                self.readers
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(unit.clone());
+                self.unlisted
+                    .entry(name.clone())
+                    .or_insert_with(|| Seen::at(&loaded.root.join(name), None));
+            }
         }
     }
 

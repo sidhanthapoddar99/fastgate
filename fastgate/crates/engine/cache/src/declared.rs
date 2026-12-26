@@ -338,11 +338,11 @@ pub fn collect_shared_verdict(
     let paths = listing.paths();
     let content = configs().map(|path| (path, InputKind::Content));
     let mut tools = verdict_tools::paths(request, paths, until)?;
-    let mut programs = programs::tools(request, paths)?;
+    let mut programs = programs::tools(request, listing)?;
     for elsewhere in request.around.elsewhere {
         let request = request.elsewhere(elsewhere);
         tools.extend(verdict_tools::paths(&request, paths, until)?);
-        programs.extend(programs::tools(&request, paths)?);
+        programs.extend(programs::tools(&request, listing)?);
     }
     let exact = configs()
         .chain(derived.files.iter().cloned())

@@ -283,6 +283,7 @@ impl<'a> Listing<'a> {
             let observed = Arc::clone(&self.observed);
             Ok(Arc::new(Self {
                 paths: Arc::clone(&self.paths),
+                resolved_programs: Arc::clone(&self.resolved_programs),
                 ..Self::of(Arc::clone(&self.place), files, moved, observed)
             }))
         };

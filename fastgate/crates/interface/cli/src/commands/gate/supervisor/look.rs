@@ -134,7 +134,7 @@ impl Work<'_, '_> {
                 }
                 let commands = commands.as_ref().map(|picked| {
                     ground.runs(picked);
-                    self.answers(picked)
+                    self.answers(picked, ground)
                 });
                 Ok(Found {
                     own,
@@ -145,10 +145,15 @@ impl Work<'_, '_> {
             .collect()
     }
 
-    fn answers<'s>(&self, picked: &'s Picked) -> Result<(&'s Picked, Answered), Left> {
+    fn answers<'s>(
+        &self,
+        picked: &'s Picked,
+        ground: &mut Ground,
+    ) -> Result<(&'s Picked, Answered), Left> {
         let tests = self.tests(self.inputs, picked);
         self.inputs.repo.offer_listing();
         let answered = tests.look_at_all(self.queue, self.drawn);
+        ground.remember(&self.inputs.loaded, &self.inputs.repo, &answered.glob_reads);
         let left = tests.left(&answered).targets;
         if left.is_empty() {
             Ok((picked, answered))
@@ -264,6 +269,7 @@ impl Coordinator<'_, '_> {
             waited: tests.waited,
         };
         ground.runs(tests.picked);
+        ground.remember(&self.inputs.loaded, &self.inputs.repo, &answered.glob_reads);
         let found = match selected
             .as_ref()
             .map(|selected| work.found(selected, ground))
