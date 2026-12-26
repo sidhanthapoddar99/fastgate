@@ -179,7 +179,7 @@ impl<'a> Run<'a> {
         });
         let others: Vec<_> = others.collect();
         if self.shadow.is_none()
-            && let Some(place) = self.checks.draw(matched.len())
+            && let Some(place) = self.draw_match(&matched)
         {
             let Matched { looked, pass, .. } = matched.remove(place);
             self.verify(looked, pass);
@@ -201,6 +201,28 @@ impl<'a> Run<'a> {
         self.graph_learned();
         self.settle_programs(asked, &decided);
         decided
+    }
+
+    /// A gate asks about command units in rung order. Each rung still has its own
+    /// chance of a verification run, up to the first one that needs it.
+    fn draw_match(&mut self, matches: &[Matched]) -> Option<usize> {
+        if self.always != super::Always::Answers {
+            return self.checks.draw(matches.len());
+        }
+        let turn = |m: &Matched| {
+            let targets = &self.loaded.config.model.targets;
+            targets.get(&m.looked.target).map(|t| t.rung.turn())
+        };
+        let checks = self.checks;
+        let mut offset = 0;
+        for group in matches.chunk_by(|a, b| turn(a) == turn(b)) {
+            self.checks = checks;
+            if let Some(at) = self.checks.draw(group.len()) {
+                return Some(offset + at);
+            }
+            offset += group.len();
+        }
+        None
     }
 
     /// Takes only the starting snapshot digest of each target in `asked`, sharing one listing and

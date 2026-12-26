@@ -80,7 +80,9 @@ A pass over `case-limit` warns with FG6011 and can be reused. Exit 1 means that 
 
 Keep the checkout stable until the gate ends. A file edited and restored during a test can escape the gate’s before and after checks. Rerun the gate if that happens.
 
-Runs four rungs in order, under one share of the machine:
+Before asking for a share of the machine, the gate looks up the saved passes of custom commands together. For example, a formatter and a layout check share one file list and one fresh list to confirm it. This shared time counts toward getting ready. If a command must run, the worker checks the rungs in order and looks again at the files, including ignored inputs.
+
+The four rungs run in order under one share of the machine.
 
 | Rung | What it runs |
 |---|---|
