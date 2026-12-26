@@ -5,6 +5,7 @@
 Fixed
 
 - When both home settings files exist, the warning tells you to keep the old file while older versions still use it.
+- In the same run, CTest commands wait for CMake and Ninja builds in the same directory, and builds wait for CTest to finish loading its libraries.
 
 ## 0.9.3
 

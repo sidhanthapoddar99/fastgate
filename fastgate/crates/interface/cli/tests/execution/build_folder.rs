@@ -19,7 +19,7 @@ const NARROW: &str = "until grep -q '\"remaining_threads\":1[,}]' \"$FASTGATE_RU
 /// Runs targets of these names and shell lines on eight threads, and gives the folder and report.
 fn run(tool: &str, parallel: bool, targets: &[(&str, &str)]) -> (Sample, Value) {
     let s = crate::queue::sample();
-    for name in ["bin/cmake", "bin/ninja"] {
+    for name in ["bin/cmake", "bin/ninja", "bin/ctest"] {
         s.write(name, tool);
         fs::set_permissions(s.dir.path().join(name), Permissions::from_mode(0o755))
             .expect("a mode");
@@ -74,6 +74,28 @@ fn commands_that_build_in_one_folder_take_turns_with_all_threads() {
     let log = fs::read_to_string(doc["log"]["path"].as_str().expect("a log")).expect("a log");
     let told = log.contains("longest in-run queue") && log.contains(" for another build)");
     assert!(told, "{log}");
+}
+
+#[test]
+fn ctest_waits_for_a_build_in_its_test_directory() {
+    let lines = [
+        ("compile", "bin/cmake --build build"),
+        ("tests", "bin/ctest --test-dir link"),
+    ];
+    let (_, doc) = run(ALONE, true, &lines);
+    assert_eq!(reasons(&doc), ["builds", "setup"], "{doc}");
+}
+
+#[test]
+fn two_ctest_readers_can_start_together() {
+    let tool =
+        "#!/bin/sh\ntouch \"$2/$3\"\nuntil [ -e build/a ] && [ -e build/b ]; do sleep 0.02; done\n";
+    let lines = [
+        ("one", "bin/ctest --test-dir build a"),
+        ("two", "bin/ctest --test-dir build b"),
+    ];
+    let (_, doc) = run(tool, true, &lines);
+    assert_eq!(reasons(&doc), ["setup", "setup"], "{doc}");
 }
 
 #[test]

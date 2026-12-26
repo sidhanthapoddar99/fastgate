@@ -349,6 +349,7 @@ A JavaScript boundary takes these too. `javascript.yaml` holds only what differs
 | `share-compiles` | worktrees share compiled files. Normal `true`. `false` when a test opens files through `__FILE__` in a header |
 
 - The tests run with CTest, in a build folder of fastgate's own. `flags` in a group are words for CTest: `[-LE, slow]`.
+- In one run, a `custom` command such as `ctest --test-dir build` takes turns with `cmake --build build` or `ninja -C build`. Two CTest readers can run together. Use an explicit folder that fastgate can resolve from the command. A script or a preset can hide the folder.
 - A project that lists no test is red. Mostly an option turns them on: `configure: { flags: [-DSHOP_BUILD_TESTS=ON] }`.
 - Tests run side by side. Give one that can't `RUN_SERIAL` or `RESOURCE_LOCK` in CMake.
 
