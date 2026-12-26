@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.9.5
 
 Changed
 
