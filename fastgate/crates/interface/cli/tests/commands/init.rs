@@ -40,16 +40,21 @@ fn config(sample: &Sample) -> Option<String> {
     fs::read_to_string(sample.dir.path().join(PROJECT)).ok()
 }
 
-const WRITTEN: &str = "\
+fn written() -> String {
+    let oldest = fastgate_workspace::config::OLDEST_CONFIG;
+    format!(
+        "\
 # The settings of the whole project. Each part of the code has a file of its own in boundaries/.
 # `fastgate check` measures them.
 #
 # Not covered: Game: a Unity project; a `custom` check can hold its batch-mode line.
 
-min-version: 0.9.0
+min-version: {oldest}
 gate:
   without: [lint, typecheck]  # no check runs for it yet. Remove the word when you add one
-";
+"
+    )
+}
 
 const GO: &str = "paths: [\"*\", Game/**]\nlanguage: go\n";
 const JS: &str = "\
@@ -75,7 +80,7 @@ fn init_writes_the_smallest_config_and_checks_it_clean() {
     let sample = shop();
     let out = sample.run(&["init"]);
     assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
-    assert_eq!(config(&sample), Some(WRITTEN.to_owned()));
+    assert_eq!(config(&sample), Some(written()));
     assert_eq!(held(&sample, GO_FILE), GO);
     assert_eq!(held(&sample, JS_FILE), JS);
     let said = stdout(&out);
@@ -122,7 +127,7 @@ fn the_document_holds_what_was_left_out() {
     ]);
     assert_eq!(doc["found"], found);
     assert_eq!(doc["left_out"][0]["at"], "Game");
-    assert_eq!(doc["config"], WRITTEN);
+    assert_eq!(doc["config"], written());
     let files = json!([{"path": GO_FILE, "text": GO}, {"path": JS_FILE, "text": JS}]);
     assert_eq!(doc["boundaries"], files);
     assert!(doc["path"].as_str().unwrap().ends_with(PROJECT));
@@ -137,7 +142,7 @@ fn print_shows_the_same_text_and_writes_no_file() {
     let sample = shop();
     let out = sample.run(&["init", "--print"]);
     let files = [(IGNORE, "local/\n"), (GO_FILE, GO), (JS_FILE, JS)];
-    let mut shown = format!("# ===== {PROJECT} =====\n{WRITTEN}");
+    let mut shown = format!("# ===== {PROJECT} =====\n{}", written());
     for (path, text) in files {
         shown.push_str(&format!("\n# ===== {path} =====\n{text}"));
     }
@@ -148,7 +153,7 @@ fn print_shows_the_same_text_and_writes_no_file() {
     conforms(&sample, &["init"], &doc);
     assert_eq!(
         (&doc["path"], &doc["config"]),
-        (&Value::Null, &json!(WRITTEN))
+        (&Value::Null, &json!(written()))
     );
 }
 
@@ -241,7 +246,7 @@ fn two_init_invocations_allow_exactly_one_writer() {
     let mut codes = [one, two].map(|child| code(&child.wait_with_output().unwrap()));
     codes.sort_unstable();
     assert_eq!(codes, [0, 2]);
-    assert_eq!(config(&sample), Some(WRITTEN.to_owned()));
+    assert_eq!(config(&sample), Some(written()));
 }
 
 /// A boundary's file that is there without its `fastgate.yaml` is somebody's work, so init leaves
@@ -271,7 +276,7 @@ fn init_gives_the_project_folder_to_no_boundary_whatever_it_holds() {
         }
         let out = sample.run(&["init"]);
         assert_eq!(code(&out), 0, "{tracked}: {}", stderr(&out));
-        assert_eq!(config(&sample), Some(WRITTEN.to_owned()), "{tracked}");
+        assert_eq!(config(&sample), Some(written()), "{tracked}");
     }
 }
 
@@ -384,4 +389,70 @@ fn check_names_a_module_that_came_after_the_config() {
     );
     // The Go boundary at the root is taken to speak for the module below it.
     assert!(!hints.contains("tools/lint"), "{hints}");
+}
+
+/// A nested project splits the Jest boundary's paths. Its testRegex gives no glob and there
+/// is no tsconfig. Exercise the generated files together, through the public reader.
+fn all_languages() -> Sample {
+    let sample = fresh();
+    for (path, text) in [
+        ("package.json", r#"{"scripts":{"test":"jest"}}"#),
+        (
+            "jest.config.js",
+            r#"module.exports = {roots: ['./tests'], testRegex: '\\.test\\.ts$'};"#,
+        ),
+        ("tests/unit.test.ts", ""),
+        ("web/package.json", r#"{"scripts":{"test":"vitest"}}"#),
+        ("web/unit.test.js", ""),
+        ("cli/package.json", r#"{"scripts":{"test":"bun test"}}"#),
+        ("cli/unit.test.js", ""),
+        (
+            "native/Cargo.toml",
+            "[package]\nname = 'native'\nversion = '0.1.0'\n",
+        ),
+        ("native/src/lib.rs", "#[test]\nfn ok() {}\n"),
+        ("server/go.mod", "module example.test/server\n\ngo 1.24\n"),
+        ("server/unit_test.go", "package server\n"),
+        ("tools/pytest.ini", "[pytest]\n"),
+        ("tools/test_example.py", "def test_ok(): pass\n"),
+        ("lib/CMakeLists.txt", "project(lib)\nenable_testing()\n"),
+        (
+            "app/App.slnx",
+            r#"<Solution><Project Path="Tests.csproj" /></Solution>"#,
+        ),
+        (
+            "app/Tests.csproj",
+            "<Project><IsTestProject>true</IsTestProject></Project>",
+        ),
+    ] {
+        sample.write(path, text);
+    }
+    sample
+}
+
+#[test]
+fn every_language_starts_with_a_config_this_release_reads() {
+    use fastgate_workspace::config::form::keys::words::Language;
+
+    let sample = all_languages();
+    let (init, out) = sample.json(&["init"]);
+    assert_eq!(code(&out), 0, "{init:#}");
+    let parts = init["found"].as_array().unwrap();
+    for language in Language::ALL {
+        assert!(
+            parts.iter().any(|p| p["language"] == language.word()),
+            "{init:#}"
+        );
+    }
+    let (check, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "{check:#}");
+    let versions = &check["versions"];
+    assert_eq!(versions["written_for"], versions["reads_from"], "{check:#}");
+    let plain = sample.run(&["check"]);
+    assert_eq!(code(&plain), 0, "{}", stderr(&plain));
+    assert!(
+        !stdout(&plain).contains("reads configs from"),
+        "{}",
+        stdout(&plain)
+    );
 }

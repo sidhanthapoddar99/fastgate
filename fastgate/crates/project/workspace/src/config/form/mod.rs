@@ -5,9 +5,6 @@
 //! into one tree, [`typed`] reads that tree, and [`lower`] makes the model from it, with what
 //! [`facts`] says about the code. [`yaml`] writes the files.
 
-/// The release that brought this form, and the oldest one that reads it.
-pub const SINCE: &str = "0.9.0";
-
 pub(crate) mod facts;
 pub(crate) mod files;
 mod folders;
