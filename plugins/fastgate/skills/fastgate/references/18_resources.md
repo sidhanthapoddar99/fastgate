@@ -83,7 +83,7 @@ A service with `run` stays on between runs, so the next run does not wait for it
 - Find what you end by the `name` of `request`. A fixed name such as `test-db` can belong to somebody else.
 - `fastgate resources status` lists what is on, `fastgate resources gc` ends what nobody uses.
 - Services need Linux with systemd. On macOS only a service whose program has `background: true` works. On Windows none does.
-- A service with `background: true` is one for the whole run and gives no fresh copies, on any system. A group that asks it for `refresh` ends with exit 3 (`FG6024`).
+- A service with `background: true` is one for the whole run and gives no fresh copies, on any system. A group that asks it for `refresh` is refused when the config is read (`FG2013`); take `refresh` off the group, or start the service with `run` and `cleanup` instead of `background: true`.
 
 ## What a group of tests asks for: `refresh`
 

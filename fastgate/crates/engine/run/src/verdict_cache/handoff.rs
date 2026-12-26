@@ -341,9 +341,9 @@ impl Run<'_> {
                 &mut decided.snapshots,
             );
             let sampled = looked.pending.choice.sampled.take();
-            let passes = match &sampled {
-                Some(_) => Passes::Match(None),
-                None => Passes::Run,
+            let passes = match (&sampled, looked.pending.choice.matched) {
+                (Some(_), _) | (None, true) => Passes::Match(None),
+                (None, false) => Passes::Run,
             };
             // The coordinator's look at the files beside the keys is not handed over.
             self.graph_ask(&looked, passes, &Arc::default());

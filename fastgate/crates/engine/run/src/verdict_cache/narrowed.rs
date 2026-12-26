@@ -23,6 +23,9 @@ use fastgate_workspace::config::{Reuse, RunKind};
 /// The most packages that a note names.
 const NAMED: usize = 8;
 
+/// Why a narrowed run of a `reuse: whole` target stores no pass of its part.
+pub(super) const NO_PART: &str = "`reuse` is `whole`, so no part keeps a pass";
+
 /// The keys of one pass, by the build that made it.
 pub(super) struct Builds {
     pub(super) alone: VerdictKey,
@@ -159,6 +162,12 @@ impl Run<'_> {
         own.map_or(self.loaded.config.reuse, |at| at.value)
     }
 
+    /// Whether `target` is narrowed in this run and configured to keep passes of the whole only.
+    pub(super) fn refuses_part(&self, target: &str) -> bool {
+        let narrowed = self.filters.on(target).is_some() || self.scoped.contains_key(target);
+        narrowed && self.target_reuse(target) == Reuse::Whole
+    }
+
     /// Looks for a pass of `target`: that of the whole target, which may answer a part, and then
     /// that of what the run makes. Of each, one that the target built alone comes before one that
     /// this checkout made with the target's group, whose build its folder holds, but where the run's
@@ -173,13 +182,27 @@ impl Run<'_> {
     ) -> Result<Found, String> {
         let passes = self.passes();
         let filtered = self.filters.on(target).is_some();
-        let narrowed = filtered || self.scoped.contains_key(target);
+        let refuses_part = self.refuses_part(target);
         let (mut refused, mut own) = (None, None);
-        let reuse = self.target_reuse(target);
         let whole = keys.whole.iter().map(|builds| (builds, true));
         for (builds, whole) in whole.chain([(&keys.own, false)]) {
-            if !whole && narrowed && reuse == Reuse::Whole {
-                return Err("`reuse` is `whole`, so no part keeps a pass".into());
+            if !whole && refuses_part {
+                if !self.graph_decides() {
+                    return Err(NO_PART.into());
+                }
+                let found =
+                    passes.look_up(&keys.own.alone, Within::Project, stamps, SampleRate::NEVER);
+                let place = Place {
+                    key: keys.own.alone.clone(),
+                    whole: false,
+                    checkable: false,
+                    by_graph: None,
+                };
+                return Ok(Found {
+                    attempt: found.into_attempt()?.0,
+                    decision: Lookup::Miss(NO_PART.to_owned()),
+                    place,
+                });
             }
             for (key, grouped) in builds.each().zip([false, true]) {
                 let stands = keys.stands(builds, grouped);

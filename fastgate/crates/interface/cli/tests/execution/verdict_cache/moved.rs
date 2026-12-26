@@ -183,3 +183,45 @@ fn an_interrupt_withholds_a_pass_the_writer_could_have_invalidated() {
     assert_eq!(target(&report, "app.other")["status"], "passed", "{report}");
     assert_eq!(report["cases"]["passed"], 1, "{report}");
 }
+
+#[test]
+fn fg6036_names_the_changed_file_and_its_known_writer() {
+    // 1. Writer declares `writes: ['out/**']` and `reuse: false` -> FG6036 error names both file and writer.
+    let app = format!("{}    writes: ['out/**']\n", checks(""));
+    let project = project(&app, "echo x > out/made\n");
+    project.fresh_once("warm reader");
+    let (report, exit) = both(&project);
+    assert_eq!(exit, 3, "{report}");
+    let said = report["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .find(|d| d["code"] == "FG6036")
+        .and_then(|d| d["cause"].as_str())
+        .expect("FG6036 cause");
+    assert!(said.contains("`out/made`"), "{said}");
+    assert!(said.contains("written by `app.writer`"), "{said}");
+
+    // 2. Cacheable writer runs fresh once and triggers a last round -> FG6036 warning ALSO names file and writer.
+    let cacheable = format!(
+        "{}  writer:\n    type: test\n    run: [sh, write]\n    reads: [write]\n    writes: ['out/**']\n",
+        CUSTOM.replace("reads: []", "reads: ['out/**']")
+    );
+    let project2 = super::whole::Project::custom(&cacheable);
+    project2.write(".gitignore", "out/\n");
+    project2.write("out/kept", "one");
+    project2.write("write", "echo once > out/made\n");
+    crate::common::commit(project2.root(), "cacheable writer");
+    project2.fresh_once("warm reader");
+    let (report2, exit2) = both(&project2);
+    assert_eq!(exit2, 0, "{report2}");
+    let warn = report2["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .find(|d| d["code"] == "FG6036" && d["severity"] == "warning")
+        .and_then(|d| d["cause"].as_str())
+        .expect("FG6036 warning");
+    assert!(warn.contains("`out/made`"), "{warn}");
+    assert!(warn.contains("written by `app.writer`"), "{warn}");
+}

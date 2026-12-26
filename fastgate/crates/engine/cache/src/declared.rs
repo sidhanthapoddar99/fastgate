@@ -273,6 +273,20 @@ impl RunInputs {
                 .any(|stamp| stamp.changed_since(boundary))
     }
 
+    /// Like [`Self::written_since`], skipping project-relative paths for which `skip` is true.
+    pub fn written_since_except(
+        &self,
+        boundary: (i64, i64),
+        root: &Path,
+        skip: impl Fn(&Path) -> bool,
+    ) -> bool {
+        self.whole.written_since_except(boundary, &skip)
+            || self.stamps.iter().any(|stamp| {
+                let own = stamp.key().0.strip_prefix(root).unwrap_or(stamp.key().0);
+                !skip(own) && stamp.changed_since(boundary)
+            })
+    }
+
     /// Up to `limit` stamped paths whose observed change or modification time is at or after
     /// `boundary` (`(unix_secs, subsec_nanos)`).
     pub fn changed_since(&self, boundary: (i64, i64), limit: usize) -> Vec<PathBuf> {

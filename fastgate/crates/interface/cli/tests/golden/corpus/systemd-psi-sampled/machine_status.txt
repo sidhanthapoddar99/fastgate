@@ -574,7 +574,7 @@ exit: Some(0)
         },
         {
           "key": "run-graph",
-          "value": "beside",
+          "value": "decide",
           "source": "built-in default",
           "overrides": 0
         },

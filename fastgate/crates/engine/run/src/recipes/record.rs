@@ -131,6 +131,38 @@ impl Blocks<'_> {
             .and_then(|record| record.last_diff.clone())
     }
 
+    /// Project-relative paths written by recipes behind `target` whose recorded digest from the
+    /// recipe's last good end matches both `before_snap` and a fresh read at `after_moment`.
+    pub(crate) fn unchanged_made(
+        &self,
+        target: &str,
+        before_snap: &BTreeMap<String, Result<Files, String>>,
+        after_moment: &Moment,
+    ) -> BTreeSet<String> {
+        let mut same = BTreeSet::new();
+        for name in self.config.recipes.needed([target]) {
+            let Some(record) = self
+                .record(name, after_moment)
+                .filter(|r| r.failed.is_none())
+            else {
+                continue;
+            };
+            let Some(Ok(before)) = before_snap.get(name) else {
+                continue;
+            };
+            let Ok(after) = self.made(name, after_moment) else {
+                continue;
+            };
+            for (path, recorded) in &record.made.each {
+                if before.each.get(path) == Some(recorded) && after.each.get(path) == Some(recorded)
+                {
+                    same.insert(path.clone());
+                }
+            }
+        }
+        same
+    }
+
     /// A record that cannot be written has the block run again.
     pub(super) fn keep(&self, name: &str, record: Record, moment: &Moment) -> std::io::Result<()> {
         let kept = self.store.keep(&selector(name), &record);

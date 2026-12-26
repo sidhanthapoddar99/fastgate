@@ -281,7 +281,18 @@ fn a_server_without_memory_is_named_and_leaves_no_pass() {
     // A program inside the container outlives the test that started it, and would eat the next run's
     // memory too.
     until("no program eats memory any more", || {
-        let eats = |server: &String| docker(&["top", server]).contains("/dev/zero");
+        let eats = |server: &String| {
+            let out = Command::new("docker")
+                .args(["top", server])
+                .output()
+                .unwrap();
+            if out.status.success() {
+                return String::from_utf8_lossy(&out.stdout).contains("/dev/zero");
+            }
+            let running = docker(&["inspect", "--format", "{{.State.Running}}", server]);
+            assert_ne!(running, "true", "docker top {server}: {}", stderr(&out));
+            false
+        };
         !shop.servers().iter().any(eats)
     });
     let before = shop.seen();

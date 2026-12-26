@@ -159,6 +159,7 @@ fn selection_requires_the_same_seed_and_the_code_that_earned_the_pass() {
     let mut run = c.run(&c.home, &dir, &languages);
     let names = ["mail.t".to_owned()];
     assert!(run.decide_all(&c.asked(&names)).reused.is_empty());
+    run.mark("mail.t", Mark::Start);
     run.finish(&passing_report(&names), Ok(()));
     assert!(proved(&c, "local").contains("mail.t"));
     c.write("note", "before\n");

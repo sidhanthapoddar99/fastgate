@@ -170,7 +170,7 @@ pub(crate) fn group_is_held(
         Some(rustc),
     );
     let (Some(version), Some(wrappers)) = (compiler.version, compiler.wrappers) else {
-        return Some(false);
+        return None;
     };
     let inc = incremental_env(build, run.env.contains_key("CARGO_INCREMENTAL"));
     let extra_env = shared::incremental_env_pair(inc);
@@ -180,6 +180,7 @@ pub(crate) fn group_is_held(
             .rev()
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
+            .or_else(|| env.get(name).map(String::as_str))
             .or_else(|| run.env.get(name).map(String::as_str))
     });
     variables.remove(OsStr::new("PATH"));
@@ -216,4 +217,127 @@ fn incremental_env(build: &RustBuild, configured: bool) -> Option<&'static str> 
         .profile
         .incremental
         .map(|on| if on { "1" } else { "0" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_workspace::config::{
+        BuildSettings, DEFAULT_TIMEOUT, RunKind, RustShare, RustTargets, RustTest,
+    };
+
+    #[test]
+    fn group_is_held_returns_none_when_compiler_cannot_be_resolved() {
+        let dir = tempfile::tempdir().expect("checkout");
+        let home = tempfile::tempdir().expect("home");
+        let target_dir = dir.path().join("target");
+        std::fs::create_dir_all(target_dir.join("debug")).expect("target dir");
+        let share_dir = home.path().join("builds");
+        let share = move || Ok(share_dir.clone());
+        let builds = Builds::new(&share);
+
+        let metadata: Metadata = serde_json::from_value(serde_json::json!({
+            "packages": [{
+                "id": "alpha-id",
+                "name": "alpha",
+                "version": "0.1.0",
+                "manifest_path": dir.path().join("alpha/Cargo.toml"),
+                "targets": [{ "name": "alpha", "kind": ["lib"], "test": true }]
+            }],
+            "workspace_default_members": [],
+            "workspace_root": dir.path(),
+            "target_directory": target_dir
+        }))
+        .expect("metadata");
+        let build = RustBuild {
+            manifest: "Cargo.toml".into(),
+            manifest_declared: PathBuf::from("Cargo.toml"),
+            packages: vec!["alpha".into()],
+            features: Vec::new(),
+            target_dir: None,
+            profile: None,
+            targets: RustTargets {
+                lib: true,
+                ..RustTargets::default()
+            },
+            group: None,
+            settings: BuildSettings::default(),
+        };
+        let group = RustGroup {
+            members: vec!["all.unit".into()],
+            packages: vec!["alpha".into()],
+            features: Vec::new(),
+            targets: RustTargets {
+                lib: true,
+                ..RustTargets::default()
+            },
+            shares: vec![RustShare {
+                name: "all.unit".into(),
+                packages: vec!["alpha".into()],
+                features: Vec::new(),
+                targets: RustTargets {
+                    lib: true,
+                    ..RustTargets::default()
+                },
+            }],
+            guests: Vec::new(),
+            build_settings: BuildSettings::default(),
+            only_held: true,
+            guest: false,
+        };
+        let run = Run {
+            skips: Vec::new(),
+            resources: Vec::new(),
+            requests: Default::default(),
+            resource_env: Default::default(),
+            kind: RunKind::Rust(RustTest {
+                build: build.clone(),
+                doc_only: false,
+                case_prefixes: Vec::new(),
+                names: Default::default(),
+                flags: Vec::new(),
+                run_ignored: Default::default(),
+                parallel: true,
+            }),
+            cwd: None,
+            wrap: Vec::new(),
+            env: BTreeMap::new(),
+            pass_env: Vec::new(),
+            strip_session_env: Vec::new(),
+            budget: None,
+            needs: Vec::new(),
+            timeout: DEFAULT_TIMEOUT,
+            settings: Default::default(),
+            strict_profile_packages: Default::default(),
+            explicit_profile_debug: false,
+            rust_manifests: Default::default(),
+        };
+        let placement = Placement::Disk("test".into());
+        let placed = crate::builds::placement(dir.path(), &run, &placement, &|d| {
+            d.is_dir().then_some(()).ok_or_else(String::new)
+        });
+        let (_, build_dir) =
+            crate::stale_guard::output_dirs_for(dir.path(), Some(&placed), &build, &metadata);
+        std::fs::create_dir_all(&build_dir).expect("build dir");
+        // Create the build folder's generation token so `builds.found(&build_dir)` returns `Some`.
+        let _ = builds.made(&build_dir).expect("token created");
+        // A bare RUSTC_WRAPPER with a relative PATH entry forces `format_wrappers` to return None.
+        let env = BTreeMap::from([
+            ("RUSTC_WRAPPER".into(), "sccache".into()),
+            ("PATH".into(), "./bin".into()),
+        ]);
+        assert_eq!(
+            group_is_held(
+                &builds,
+                dir.path(),
+                &run,
+                (&build, &group),
+                (&metadata, "rustc 1.88.0"),
+                &env,
+                Some(&placement),
+            ),
+            None,
+            "unresolvable compiler must fail closed to HeldBuild (None), not OwnBuild (Some(false))"
+        );
+    }
 }

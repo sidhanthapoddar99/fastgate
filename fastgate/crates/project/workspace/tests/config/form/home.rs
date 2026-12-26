@@ -46,14 +46,14 @@ fn the_look_for_a_newer_version_is_on_until_the_file_turns_it_off_or_does_not_lo
 }
 
 #[test]
-fn the_run_graph_stands_beside_the_passes_until_the_file_turns_it_off_or_does_not_load() {
+fn the_run_graph_decides_until_the_file_turns_it_off_or_does_not_load() {
     assert_eq!(
         run_graph(project().home.path()),
-        RunGraph::Beside,
+        RunGraph::Decide,
         "no file"
     );
     for (text, graph) in [
-        ("show-insights: false\n", RunGraph::Beside),
+        ("show-insights: false\n", RunGraph::Decide),
         ("run-graph: beside\n", RunGraph::Beside),
         ("run-graph: decide\n", RunGraph::Decide),
         ("run-graph: \"off\"\n", RunGraph::Off),

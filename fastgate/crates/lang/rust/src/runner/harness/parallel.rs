@@ -128,11 +128,13 @@ mod tests {
 
     #[test]
     fn a_panic_is_kept_for_the_caller() {
+        let started = Flag::default();
         let ran = in_order(2, 2, |index, _| {
             if index == 0 {
-                std::thread::sleep(Duration::from_millis(50));
+                assert!(started.wait(), "call 1 never started");
                 panic!("listing call panicked");
             }
+            started.raise();
             (index, false)
         });
         assert_eq!(ran.done, [None, Some(1)]);

@@ -74,20 +74,25 @@ fn watchable(available: bool) -> Result<(), Failure> {
     }
 }
 
-/// Keep the run's exit and verdict. Cleanup failures warn the reader of a completed audit.
+/// Keep the run's exit and verdict. Cleanup and retirement failures warn on a completed audit.
 fn ran(mut outcome: Outcome, loaded: &Loaded, diagnostics: &mut Vec<Diagnostic>) -> Value {
-    let Some(printed) = outcome.supervised_output() else {
-        return Value::Null;
-    };
-    let run = serde_json::from_str(&printed.stdout).unwrap_or(Value::Null);
-    let mut cleanup = outcome.all_diagnostics(true);
-    if !cleanup.is_empty() {
+    let run = outcome
+        .supervised_output()
+        .and_then(|printed| {
+            serde_json::from_str::<Value>(&printed.stdout)
+                .ok()
+                .filter(Value::is_object)
+                .or_else(|| printed.run_document.take().filter(Value::is_object))
+        })
+        .unwrap_or(Value::Null);
+    let mut notes = outcome.all_diagnostics(true);
+    if !notes.is_empty() {
         let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
-        for d in &mut cleanup {
+        for d in &mut notes {
             d.severity = fastgate_diag::Severity::Warning;
             fastgate_run::judge::mask::mask_diagnostic(d, &|s| redactor.apply(s));
         }
-        diagnostics.extend(cleanup);
+        diagnostics.extend(notes);
     }
     run
 }
@@ -105,6 +110,17 @@ fn report(
     let mut files = Vec::new();
     let mut unclassified = Vec::new();
     let mut gaps = missing_parts(loaded, target, &audits);
+    if run.is_null() {
+        gaps.push(
+            match diagnostics
+                .iter()
+                .find(|d| d.code.id != code::READS_PARTIAL.id)
+            {
+                Some(d) => format!("the run gave no report: {}", d.cause),
+                None => "the run gave no report".to_owned(),
+            },
+        );
+    }
     let mut roots = BTreeMap::<String, Folders>::new();
     let mut folders = Folders::default();
     for audit in &audits {
@@ -187,7 +203,13 @@ fn unwatched(
     let said = run["diagnostics"].as_array().into_iter().flatten();
     let cause = said
         .filter(|d| d["severity"] == "error")
-        .find_map(|d| d["cause"].as_str());
+        .find_map(|d| d["cause"].as_str())
+        .or_else(|| {
+            diagnostics
+                .iter()
+                .find(|d| d.code.id != code::READS_PARTIAL.id)
+                .map(|d| d.cause.as_str())
+        });
     let why = match (audits.iter().find_map(|a| a.unwatched.as_deref()), cause) {
         (Some(why), _) | (None, Some(why)) => why.to_owned(),
         (None, None) => "the run reported no check it watched".to_owned(),

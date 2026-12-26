@@ -133,8 +133,8 @@ custom:
         assert!(!text.contains(SECRET) && !place.path("marks").exists());
     }
 
-    /// A program in the background belongs to the whole run, so it gives no fresh copy. The run
-    /// says so and starts no test, because a test that got the shared one could be wrong.
+    /// A program in the background belongs to the whole run, so it gives no fresh copy. Config
+    /// loading refuses `refresh` on it with one line saying what to write instead, and starts no test.
     #[test]
     fn a_fresh_copy_of_a_program_in_the_background_is_refused() {
         let resource = format!(
@@ -142,19 +142,13 @@ custom:
         );
         let files = [("test.sh", "touch 'MARKS'\n"), ("cases/one.txt", "one")];
         let place = Place::of(&resource, EACH_BOUNDARY, &files);
-        for (check, why) in [
-            (
-                "api.a",
-                "a service in the background belongs to the whole run",
-            ),
-            (
-                "api.b",
-                "a program in the background has no copy for each test",
-            ),
-        ] {
+        for check in ["api.a", "api.b"] {
             let (code, doc) = place.run(&[check], &[]);
-            assert_eq!(code, Some(3), "{doc:#}");
-            assert!(doc.to_string().contains(why), "{doc:#}");
+            assert_eq!(code, Some(2), "{doc:#}");
+            let text = doc.to_string();
+            assert!(text.contains("FG2013"), "{doc:#}");
+            assert!(text.contains("background: true"), "{doc:#}");
+            assert!(text.contains("`run` and `cleanup`"), "{doc:#}");
             assert!(place.marks().is_empty() && !place.path("marks").exists());
         }
     }
