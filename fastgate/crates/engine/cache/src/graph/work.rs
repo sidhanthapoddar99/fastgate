@@ -25,10 +25,22 @@ pub struct Work {
     pub(super) print: Print,
 }
 
+impl Scope {
+    /// Whether this scope belongs to a single test program rather than a whole target or check.
+    pub fn is_program(&self) -> bool {
+        self.kind == Kind::Program
+    }
+}
+
 impl Work {
     /// What the graph finds the work by.
     pub fn print(&self) -> Print {
         self.print
+    }
+
+    /// What a failure of this work counts for.
+    pub fn scope(&self) -> &Scope {
+        &self.scope
     }
 }
 
@@ -51,6 +63,36 @@ impl Results {
             kind,
             name: failed.target().to_owned(),
             print: self.graph_key(b"scope", kind, failed),
+        }
+    }
+
+    /// The work of one test program under `target`, whose key is `digest` and whose failures count
+    /// for `(target, case_id)`.
+    pub fn graph_program_work(&self, target: &str, case_id: &str, digest: &[u8; 32]) -> Work {
+        let scope = self.graph_program_scope(target, case_id);
+        let mut hash = Sha256::new();
+        feed(&mut hash, b"program work", &VERSION.to_le_bytes());
+        feed(&mut hash, b"kind", &[Kind::Program as u8]);
+        feed(&mut hash, b"target", target.as_bytes());
+        feed(&mut hash, b"case", case_id.as_bytes());
+        feed(&mut hash, b"digest", digest);
+        Work {
+            print: first_half(&self.keys.for_graph(&hash.finalize().into())),
+            scope,
+        }
+    }
+
+    /// What a failure of the test program `case_id` under `target` counts for.
+    pub fn graph_program_scope(&self, target: &str, case_id: &str) -> Scope {
+        let mut hash = Sha256::new();
+        feed(&mut hash, b"program scope", &VERSION.to_le_bytes());
+        feed(&mut hash, b"kind", &[Kind::Program as u8]);
+        feed(&mut hash, b"target", target.as_bytes());
+        feed(&mut hash, b"case", case_id.as_bytes());
+        Scope {
+            kind: Kind::Program,
+            name: format!("{target}\0{case_id}"),
+            print: first_half(&self.keys.for_graph(&hash.finalize().into())),
         }
     }
 

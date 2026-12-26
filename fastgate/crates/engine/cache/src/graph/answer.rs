@@ -114,20 +114,36 @@ impl Beside {
         (store, known): (&Results, &ReadFiles),
     ) -> Result<Answer, Reply> {
         let files = question.files.clone();
-        let candidates = match self.ask(Step::Answer(Box::new(question))) {
-            Some(Said::Looked(Looked::IfStill(candidates))) => candidates,
-            Some(Said::Looked(Looked::Said(reply))) => return Err(reply),
+        let looked = match self.ask(Step::Answer(Box::new(question))) {
+            Some(Said::Looked(looked)) => looked,
             _ => return Err(Reply::Unknown("the run graph did not answer".into())),
         };
-        let mut why = None;
-        for candidate in candidates {
-            match stands(candidate, &files, (store, known)) {
-                Ok(answer) => return Ok(answer),
-                Err(not) => _ = why.get_or_insert(not),
-            }
+        resolve_looked(looked, &files, (store, known))
+    }
+
+    /// Batch version of [`Self::answer`] for many questions in one graph lookup.
+    pub fn answers(
+        &self,
+        questions: Vec<Question>,
+        (store, known): (&Results, &ReadFiles),
+    ) -> Vec<Result<Answer, Reply>> {
+        if questions.is_empty() {
+            return Vec::new();
         }
-        let why = why.unwrap_or_else(|| "it holds no result of this work".to_owned());
-        Err(Reply::Unproved(why))
+        let files: Vec<_> = questions.iter().map(|q| q.files.clone()).collect();
+        let looked = match self.ask(Step::Answers(questions)) {
+            Some(Said::LookedMany(many)) if many.len() == files.len() => many,
+            _ => {
+                return (0..files.len())
+                    .map(|_| Err(Reply::Unknown("the run graph did not answer".into())))
+                    .collect();
+            }
+        };
+        looked
+            .into_iter()
+            .zip(&files)
+            .map(|(entry, f)| resolve_looked(entry, f, (store, known)))
+            .collect()
     }
 
     /// Whether each of `answers` still counts, all from one moment in which nobody writes. So no
@@ -166,6 +182,27 @@ impl Beside {
             _ => None,
         }
     }
+}
+
+/// Resolves one [`Looked`] graph response by verifying the files each candidate rests on.
+fn resolve_looked(
+    looked: Looked,
+    files: &Files,
+    (store, known): (&Results, &ReadFiles),
+) -> Result<Answer, Reply> {
+    let candidates = match looked {
+        Looked::IfStill(candidates) => candidates,
+        Looked::Said(reply) => return Err(reply),
+    };
+    let mut why = None;
+    for candidate in candidates {
+        match stands(candidate, files, (store, known)) {
+            Ok(answer) => return Ok(answer),
+            Err(not) => _ = why.get_or_insert(not),
+        }
+    }
+    let why = why.unwrap_or_else(|| "it holds no result of this work".to_owned());
+    Err(Reply::Unproved(why))
 }
 
 /// `candidate` as the answer, when each file that it rests on is as it saw it.

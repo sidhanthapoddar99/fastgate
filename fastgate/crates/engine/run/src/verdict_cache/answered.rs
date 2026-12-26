@@ -334,6 +334,7 @@ mod tests {
                 protected_unwatched: 0,
                 graph: None,
                 rerun_cause: None,
+                programs: Vec::new(),
                 told: Told::default(),
             },
             told: Told {

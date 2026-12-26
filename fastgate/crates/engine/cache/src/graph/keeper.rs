@@ -121,7 +121,17 @@ impl Keeper {
     /// Says that `work` is about to run. A target can start once for each of its parents, and that
     /// is one attempt, because the run judges it once.
     pub(super) fn start(&mut self, work: &Work) -> Answer<()> {
-        if self.open.contains_key(&work.scope) {
+        self.starts(std::slice::from_ref(work))
+    }
+
+    /// Says that each of `works` is about to run, in one write to the graph.
+    pub(super) fn starts(&mut self, works: &[Work]) -> Answer<()> {
+        let mut seen = HashSet::new();
+        let pending: Vec<&Work> = works
+            .iter()
+            .filter(|w| !self.open.contains_key(&w.scope) && seen.insert(&w.scope))
+            .collect();
+        if pending.is_empty() {
             return Ok(());
         }
         self.end_lost()?;
@@ -130,31 +140,51 @@ impl Keeper {
             what: "given a sign of this run",
             why,
         })?;
-        let name = self.name_of(&work.scope)?;
-        let start = Start {
-            work: work.print,
-            name,
-            scope: work.scope.print,
-            run: self.holder,
-        };
+        let new_names: Vec<_> = pending
+            .iter()
+            .map(|w| new_name(w.scope.kind, w.scope.name.as_bytes()))
+            .collect();
+        let names = self.numbers(new_names)?;
+        let starts: Vec<_> = pending
+            .iter()
+            .zip(names)
+            .map(|(work, name)| Start {
+                work: work.print,
+                name,
+                scope: work.scope.print,
+                run: self.holder,
+            })
+            .collect();
         let added = self.graph.add(&Piece {
-            starts: vec![start],
+            starts,
             ..Piece::default()
         })?;
-        let attempt = added.attempts.first().copied();
-        let attempt = attempt.ok_or(Trouble::Unknown("start"))?;
-        self.open.insert(work.scope.clone(), attempt);
+        if added.attempts.len() != pending.len() {
+            return Err(Trouble::Unknown("start"));
+        }
+        for (work, attempt) in pending.into_iter().zip(added.attempts) {
+            self.open.insert(work.scope.clone(), attempt);
+        }
         Ok(())
     }
 
     /// A failure counts from the moment it is seen, also when a later try is green. It is on the
     /// disk on return.
     pub(super) fn red(&mut self, scope: &Scope) -> Answer<()> {
+        self.reds(std::slice::from_ref(scope))
+    }
+
+    /// Records failures for all of `scopes` in one write to the graph.
+    pub(super) fn reds(&mut self, scopes: &[Scope]) -> Answer<()> {
+        if scopes.is_empty() {
+            return Ok(());
+        }
+        let reds: Vec<_> = scopes.iter().map(|s| s.print).collect();
         self.graph.add(&Piece {
-            reds: vec![scope.print],
+            reds,
             ..Piece::default()
         })?;
-        self.failed.insert(scope.print);
+        self.failed.extend(scopes.iter().map(|s| s.print));
         Ok(())
     }
 
@@ -372,10 +402,6 @@ impl Keeper {
                     .collect(),
             })
             .collect())
-    }
-
-    fn name_of(&mut self, scope: &Scope) -> Answer<Name> {
-        self.number(new_name(scope.kind, scope.name.as_bytes()))
     }
 
     /// The number of one name, which the graph gets when it does not know it.

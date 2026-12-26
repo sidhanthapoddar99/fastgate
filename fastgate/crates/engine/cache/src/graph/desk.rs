@@ -24,12 +24,16 @@ pub(super) enum Step {
     Replies(Instant),
     /// What the graph says to a question whose answer the run waits for and acts on.
     Answer(Box<Question>),
+    /// Batch lookup of many questions (e.g. per-program passes) in one graph read.
+    Answers(Vec<Question>),
     /// Whether the results that the run was given still count, all from one moment.
     Accept(Vec<Chosen>),
     /// What a result found.
     Names(List),
     Start(Work),
+    Starts(Vec<Work>),
     Red(Scope),
+    Reds(Vec<Scope>),
     Withdraw {
         check: bool,
         name: String,
@@ -46,6 +50,7 @@ pub(super) enum Said {
     Nothing,
     Replies(Vec<(Scope, Await)>),
     Looked(Looked),
+    LookedMany(Vec<Looked>),
     Accepted(Vec<bool>),
     Names(Option<Vec<(Role, String)>>),
     Written(Vec<Written>),
@@ -121,6 +126,7 @@ impl Desk {
             Step::Look(_)
             | Step::Replies(_)
             | Step::Answer(_)
+            | Step::Answers(_)
             | Step::Accept(_)
             | Step::Names(_)
             | Step::Open
@@ -131,7 +137,16 @@ impl Desk {
                 self.questions.begun.insert(work.scope.clone());
                 self.find_before(|scope| *scope == work.scope);
             }
+            Step::Starts(works) => {
+                let scopes: HashSet<_> = works.iter().map(|w| w.scope.clone()).collect();
+                self.questions.begun.extend(scopes.iter().cloned());
+                self.find_before(|scope| scopes.contains(scope));
+            }
             Step::Red(red) => self.find_before(|scope| scope == red),
+            Step::Reds(reds) => {
+                let scopes: HashSet<_> = reds.iter().cloned().collect();
+                self.find_before(|scope| scopes.contains(scope));
+            }
             Step::Withdraw { check, name } => {
                 let kind = Kind::of(*check);
                 self.find_before(|scope| (scope.kind, &scope.name) == (kind, name));
@@ -151,6 +166,9 @@ impl Desk {
                 Said::Replies(self.questions.all())
             }
             Step::Answer(question) => Said::Looked(self.state.look(&question, None, &self.say)),
+            Step::Answers(questions) => {
+                Said::LookedMany(self.state.look_many(&questions, &self.say))
+            }
             Step::Accept(chosen) => {
                 let accept = |keeper: &mut Keeper| keeper.accept(&chosen);
                 let accepted = self.state.with(Folder::IfThere, &self.say, accept);
@@ -286,6 +304,32 @@ impl State {
         looked.unwrap_or_else(|why| Looked::Said(Reply::Unknown(why)))
     }
 
+    /// Batch version of [`Self::look`] for many questions in one graph lookup.
+    fn look_many(&mut self, questions: &[Question], say: &dyn Fn(&str)) -> Vec<Looked> {
+        if questions.is_empty() {
+            return Vec::new();
+        }
+        let works: Vec<_> = questions.iter().map(|q| q.work.clone()).collect();
+        let looked = self.with(Folder::IfThere, say, |keeper| {
+            let known = keeper.before_many(&works)?;
+            let life = keeper.life;
+            questions
+                .iter()
+                .zip(known)
+                .map(|(q, k)| keeper.look(q, k.map(Box::new), life))
+                .collect::<Answer<Vec<_>>>()
+        });
+        match looked {
+            None => (0..questions.len())
+                .map(|_| Looked::Said(Reply::Unproved("there is no run graph yet".into())))
+                .collect(),
+            Some(Ok(results)) => results,
+            Some(Err(why)) => (0..questions.len())
+                .map(|_| Looked::Said(Reply::Unknown(why.clone())))
+                .collect(),
+        }
+    }
+
     /// Runs `step` with the graph, which it opens before. After trouble it is begun anew, and then
     /// `step` has not been done. `None` when there is no graph and `folder` lets nobody make it.
     fn with<T>(
@@ -362,10 +406,13 @@ impl Step {
             | Self::Look(_)
             | Self::Replies(_)
             | Self::Answer(_)
+            | Self::Answers(_)
             | Self::Accept(_)
             | Self::Names(_) => Ok(Vec::new()),
             Self::Start(work) => keeper.start(&work).map(none),
+            Self::Starts(works) => keeper.starts(&works).map(none),
             Self::Red(scope) => keeper.red(&scope).map(none),
+            Self::Reds(scopes) => keeper.reds(&scopes).map(none),
             Self::Withdraw { check, name } => keeper.withdraw(check, &name).map(none),
             Self::Finish(rows) => keeper.finish(rows),
             Self::Stopped => keeper.stopped().map(none),
@@ -378,7 +425,9 @@ impl Step {
     fn once_more(&self) -> Option<Self> {
         match self {
             Self::Start(work) => Some(Self::Start(work.clone())),
+            Self::Starts(works) => Some(Self::Starts(works.clone())),
             Self::Red(scope) => Some(Self::Red(scope.clone())),
+            Self::Reds(scopes) => Some(Self::Reds(scopes.clone())),
             Self::Withdraw { check, name } => Some(Self::Withdraw {
                 check: *check,
                 name: name.clone(),

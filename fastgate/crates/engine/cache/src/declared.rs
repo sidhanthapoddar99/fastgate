@@ -264,6 +264,31 @@ impl RunInputs {
         self.whole.folder_stamp_rows()
     }
 
+    /// Every file this target's group counts (listed, counted ignored, and project-relative
+    /// content stamps such as linked folders and explicit reads), keyed by project-relative slash
+    /// path with its digest. Returns `None` if any counted file lacks a digest.
+    pub fn counted_files(&self) -> Option<std::collections::BTreeMap<String, [u8; 32]>> {
+        let mut out = self.whole.counted_files()?;
+        for stamp in &self.stamps {
+            let (path, kind) = stamp.key();
+            if path.is_absolute()
+                || !matches!(
+                    kind,
+                    InputKind::Content
+                        | InputKind::NativeContent
+                        | InputKind::Named
+                        | InputKind::CompiledBytes
+                )
+            {
+                continue;
+            }
+            if let Some(name) = fastgate_base::path::slashes(path) {
+                out.entry(name).or_insert(*stamp.digest());
+            }
+        }
+        Some(out)
+    }
+
     /// Whether an input was written at or after `boundary`, with whatever content.
     pub fn written_since(&self, boundary: (i64, i64)) -> bool {
         self.whole.written_since(boundary)

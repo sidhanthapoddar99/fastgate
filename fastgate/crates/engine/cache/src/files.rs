@@ -348,6 +348,31 @@ impl Files {
         })
     }
 
+    /// Each listed file kept by `keep` (on its checkout-relative path), mapped to its
+    /// project-relative slash path and sealed digest. Returns `None` if any kept file lacks a
+    /// digest in this look.
+    pub(crate) fn counted_rows(
+        &self,
+        keep: impl Fn(&Path) -> bool,
+    ) -> Option<BTreeMap<String, [u8; 32]>> {
+        let prefix = self.prefix();
+        let mut out = BTreeMap::new();
+        for (path, seen) in self.table.rows() {
+            if !keep(Path::new(path)) {
+                continue;
+            }
+            let seen = seen?;
+            let digest = match seen.kind {
+                Kind::Absent => [0; 32],
+                _ => seen.sealed(),
+            };
+            let rel = from_project(Path::new(path), prefix);
+            let name = fastgate_base::path::slashes(&rel)?;
+            out.insert(name, digest);
+        }
+        Some(out)
+    }
+
     /// Every listed path, relative to the checkout's top, sorted.
     pub(crate) fn listed(&self) -> &[String] {
         &self.table.paths

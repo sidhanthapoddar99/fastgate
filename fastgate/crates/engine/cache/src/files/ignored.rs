@@ -199,6 +199,11 @@ impl Ignored {
             ends: handoff.ends,
         }
     }
+
+    /// Counted ignored files, keyed by checkout-relative slash path.
+    pub(crate) fn counted_files(&self) -> &BTreeMap<String, [u8; 32]> {
+        &self.files
+    }
 }
 
 type Digests = BTreeMap<String, [u8; 32]>;
