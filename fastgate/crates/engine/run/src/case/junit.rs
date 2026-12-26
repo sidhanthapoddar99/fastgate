@@ -103,6 +103,7 @@ struct Totals {
     wraps_suites: bool,
     name: String,
     declared_tests: Option<usize>,
+    summary_tests: Option<usize>,
     declared_failed: Option<usize>,
     declared_errors: Option<usize>,
     declared_skipped: Option<usize>,
@@ -134,7 +135,9 @@ impl Doc {
         if self.by_suite {
             let suites = self.suites.iter().filter(|suite| !suite.wraps_suites);
             let mut names = suites.map(|suite| suite.name.clone());
-            let file = names.next().unwrap_or_default();
+            let Some(file) = names.next() else {
+                return Ok(case);
+            };
             let names: Vec<_> = names.chain(attr(e, "name")?).collect();
             case.id = CaseId(format!("{file} {}", names.join(" > ")));
         }
@@ -157,6 +160,16 @@ impl Doc {
                 }
                 if self.depth == 0 {
                     self.closed = true;
+                }
+            }
+            // Node writes its total in the footer instead of a tests attribute.
+            // A lost top-level case would otherwise leave no mismatch in a named suite.
+            Event::Comment(t) if self.depth == 1 => {
+                if let Some(root) = self.suites.last_mut().filter(|s| s.wraps_suites)
+                    && let Some(number) = t.as_ref().trim().strip_prefix("tests ")
+                    && let Ok(count) = number.parse()
+                {
+                    root.summary_tests = Some(count);
                 }
             }
             Event::Text(t) => self.text(&t.xml10_content())?,
@@ -217,7 +230,7 @@ impl Doc {
         }
         match name {
             "testsuite" | "testsuites" => {
-                if depth != 1 && !self.in_suite(depth, false) {
+                if depth != 1 && !self.in_suite(depth) {
                     return Err(format!("a <{name}> lies outside the suite tree"));
                 }
                 self.suites.push(Totals {
@@ -230,8 +243,10 @@ impl Doc {
                 if self.open.is_some() {
                     return Err("a <testcase> starts inside another <testcase>".into());
                 }
-                if !self.in_suite(depth, true) {
-                    return Err("a <testcase> must be a direct child of a <testsuite>".into());
+                if !self.in_suite(depth) {
+                    return Err(
+                        "a <testcase> must be a direct child of <testsuite> or <testsuites>".into(),
+                    );
                 }
                 let case = self.testcase(e)?;
                 self.parts.clear();
@@ -422,6 +437,7 @@ impl Doc {
         };
         for (what, declared, held) in [
             ("cases", t.declared_tests, t.tests),
+            ("cases", t.summary_tests, t.tests),
             ("failed cases", t.declared_failed, t.failed),
             ("errored cases", t.declared_errors, t.errors),
             ("skipped cases", t.declared_skipped, t.skipped),
@@ -439,10 +455,10 @@ impl Doc {
         Ok(())
     }
 
-    fn in_suite(&self, depth: usize, testcase: bool) -> bool {
+    fn in_suite(&self, depth: usize) -> bool {
         self.suites
             .last()
-            .is_some_and(|suite| suite.depth + 1 == depth && (!testcase || !suite.wraps_suites))
+            .is_some_and(|suite| suite.depth + 1 == depth)
     }
 
     fn require_case_child(&self, element: &str, depth: usize) -> Result<(), String> {

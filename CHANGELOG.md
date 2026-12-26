@@ -10,6 +10,7 @@ Changed
 
 Fixed
 
+- JUnit reports from `node --test` can mix top-level tests with named suites. A top-level test used to stop the run even when it passed.
 - On Linux, a custom check with 4 GiB of memory can now build up to 2 GiB of test programs in `TMPDIR`. A Go benchmark could stop at 1 GiB with exit 3.
 - `fastgate check --reads` can finish when a check removes and rebuilds a folder declared in `writes`. Losing a watch outside that output still gives FG2056.
 - `fastgate init` sets `min-version` to the oldest config version this release reads unchanged. When they match, `fastgate check` no longer repeats that version.
