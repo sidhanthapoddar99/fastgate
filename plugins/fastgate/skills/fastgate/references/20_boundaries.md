@@ -311,6 +311,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 | `mypy-incremental` | mypy keeps a cache of its own. Normal `false`; leave it off where a tool writes files with old times |
 | `split` | the test files run in several groups side by side. Normal `true`. `false`: one process, for tests that share something |
 
+- Keep Ruff's `E902` enabled so an unreadable file fails the check. To ignore a style rule use `lint: { flags: ["--ignore=E501"] }`. Adding `E902` to an ignore list in `flags`, even for one file, stops the check.
 - **fastgate has no format check for Python yet.** A `custom` runs it: `ruff-format: { type: format, run: [uv, run, --no-sync, ruff, format, --check, src, tests], reads: [] }`.
 - fastgate finds `.venv` from the code's root up. A folder named `.env` is never opened, so do not name a virtual environment so.
 - Each group of files keeps the project's order. A test that fails only beside others is run again with the files it passed with.

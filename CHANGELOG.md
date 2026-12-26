@@ -6,6 +6,10 @@ Added
 
 - **Tests that fake every container command can reuse a pass.** Write `container-images: []` on the group or custom check. fastgate redirects the check's container connections to a missing socket. Local commands such as `docker compose config` still work, and a client update ends the pass. Leave the key out to keep running checks that name an engine, or list the images for real containers.
 
+Fixed
+
+- **Ruff must report files it cannot read.** fastgate refuses lint flags that explicitly ignore `E902`, including `--ignore E902` and per-file ignores. Otherwise an unreadable file could pass.
+
 ## 0.9.3
 
 Fixed
