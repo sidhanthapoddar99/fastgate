@@ -5,8 +5,6 @@ use super::question::{Question, Reply, Written};
 use super::row::{Over, Row};
 use super::work::{RunNumbers, Scope, Work};
 use fastgate_store::{Home, ProjectId, run_graphs};
-use fastgate_workspace::config::keys::global::RunGraph;
-use fastgate_workspace::config::run_graph;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -200,11 +198,10 @@ impl Beside {
 
 /// Whether any graph of `project` may answer a run on this machine.
 pub(crate) fn may_answer(home: &Home, project: &ProjectId) -> bool {
-    run_graph(home.root()) == RunGraph::Decide
-        && run_graphs::all(home)
-            .unwrap_or_default()
-            .iter()
-            .any(|graph| graph.project.as_ref().is_none_or(|it| it == project))
+    run_graphs::all(home)
+        .unwrap_or_default()
+        .iter()
+        .any(|graph| graph.project.as_ref().is_none_or(|it| it == project))
 }
 
 /// Takes back every result of the targets and checks `names` in each graph of `project`, for a
@@ -235,9 +232,6 @@ pub fn stopped_everywhere(home: &Home, project: &ProjectId, holder: &str) {
 }
 
 fn in_each_graph((home, project): (&Home, &ProjectId), holder: &str, tell: impl Fn(&Beside)) {
-    if run_graph(home.root()) == RunGraph::Off {
-        return;
-    }
     // A graph that can not be listed or read answers nobody either.
     let graphs = run_graphs::all(home).unwrap_or_default().into_iter();
     for graph in graphs.filter(|graph| graph.project.as_ref().is_none_or(|it| it == project)) {

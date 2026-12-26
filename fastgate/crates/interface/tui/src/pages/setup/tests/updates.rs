@@ -61,7 +61,7 @@ fn the_rows_stand_last_in_general_under_their_heading() {
     let shown = stage(story(), "", SIZE.0, SIZE.1).screen(SIZE.0, SIZE.1);
     let order = [
         "╭ General ",
-        "│ run-graph ",
+        "│ Tips after a run ",
         "│ Updates ",
         DAILY,
         LOOK,

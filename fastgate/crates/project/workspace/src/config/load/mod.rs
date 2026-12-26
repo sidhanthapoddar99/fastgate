@@ -28,7 +28,7 @@ pub use folder::{
     is_home as folder_is_home, is_private_file,
 };
 pub(in crate::config) use found::read_regular;
-pub use global::{LoadedGlobal, check_updates, load_global, load_global_given, run_graph};
+pub use global::{LoadedGlobal, check_updates, load_global, load_global_given};
 pub use loaded::{ConfigFile, Layer, LayerKind, Loaded};
 pub use machine::MachineFolder;
 pub use options::{Find, LoadOptions};

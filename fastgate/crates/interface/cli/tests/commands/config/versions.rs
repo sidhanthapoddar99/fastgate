@@ -14,7 +14,7 @@ fn a_config_of_the_old_form_stops_with_the_last_version_that_converts_it() {
         let err = stderr(&out);
         assert_eq!(out.status.code(), Some(2), "{command}: {err}");
         assert!(err.contains("error[FG2057]"), "{command}: {err}");
-        assert!(err.contains(OLDEST_CONFIG), "{command}: {err}");
+        assert!(err.contains("0.9.0"), "{command}: {err}");
         assert!(err.contains("fastgate config migrate"), "{command}: {err}");
     }
 }
@@ -23,7 +23,7 @@ fn a_config_of_the_old_form_stops_with_the_last_version_that_converts_it() {
 fn check_shows_what_the_config_was_written_for_and_what_this_fastgate_reads() {
     let this = product_version();
     let boundary = "paths: [api/**]\ncustom:\n  words: { type: test, run: [\"true\"] }\n";
-    for written in [Some(OLDEST_CONFIG), Some("0.8.0"), None] {
+    for written in [Some(this.as_str()), Some("0.8.0"), None] {
         let main = written.map_or(String::new(), |v| format!("min-version: {v}\n"));
         let p = Project::new(&[
             (".fastgate/fastgate.yaml", &main),

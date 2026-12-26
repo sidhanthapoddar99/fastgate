@@ -16,11 +16,6 @@
       "description": "Show hints after a run, such as a test that got slower. Normal: `true`.",
       "default": true
     },
-    "run-graph": {
-      "default": "decide",
-      "description": "Whether each run writes down what its checks read and gave: `off`, `beside` the passes, or so\nthat this record can `decide` what runs. Normal: `decide`.",
-      "$ref": "#/$defs/RunGraph"
-    },
     "reserve": {
       "$ref": "#/$defs/Reserve",
       "description": "What stays free for other programs, and how the runs share the rest.",
@@ -107,26 +102,6 @@
         }
       },
       "description": "Normal values for every check of every project. A limit can stop a check and never makes it\ngreen, so it may stand here."
-    },
-    "RunGraph": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "off",
-          "description": "Nothing is written and nothing is asked."
-        },
-        {
-          "type": "string",
-          "const": "beside",
-          "description": "It is written and asked beside the kept passes, and decides nothing. `fastgate analyze` shows\nwhere the two do not agree."
-        },
-        {
-          "type": "string",
-          "const": "decide",
-          "description": "It decides which targets run. The passes are still kept beside it, so the way back to them is\nthis key alone."
-        }
-      ],
-      "description": "What the run graph of a project is for."
     },
     "Reserve": {
       "type": "object",

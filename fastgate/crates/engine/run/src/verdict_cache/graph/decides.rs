@@ -19,7 +19,6 @@ use fastgate_cache::graph::{Answer, Asked, Beside, Files, Purpose, Question, Rea
 use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{Cases, Lookup, PassKeys, Passes, Results, SampleRate, VerdictPass};
 use fastgate_workspace::config::Reuse;
-use fastgate_workspace::config::keys::global::RunGraph;
 use std::sync::Arc;
 
 /// The result in the graph that answers a target, and what it was asked with.
@@ -32,7 +31,7 @@ pub(in crate::verdict_cache) struct ByGraph {
 impl Run<'_> {
     /// Whether the graph decides what this run starts.
     pub(in crate::verdict_cache) fn graph_decides(&self) -> bool {
-        !self.audit && self.graph.rule() == RunGraph::Decide
+        !self.audit
     }
 
     /// The decision on the target of `looked`: what the graph says where it decides, and else `found`,

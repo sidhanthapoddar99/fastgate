@@ -482,9 +482,6 @@ fn command(program: &Path, home: &Path, runtime: &Path) -> Command {
         .env("FG_TEST_RUNTIME", scratch_runtime(runtime))
         .envs(guard_env())
         .envs(NO_NETWORK);
-    if let Some(mode) = std::env::var_os("FG_TEST_RUN_GRAPH") {
-        cmd.env("FG_TEST_RUN_GRAPH", mode);
-    }
     fixture_admission(&mut cmd);
     cmd
 }

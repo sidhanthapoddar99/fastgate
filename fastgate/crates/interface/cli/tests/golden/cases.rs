@@ -58,7 +58,7 @@ fn run() {
     // The first run stores the pass that answers the two of the case.
     sample.run_env(
         &["run", "app.pass"],
-        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+        &[LIGHT_JOBS, super::FIXED],
     );
     r.both(&["run", "app.pass"], &[LIGHT_JOBS]);
     r.both(&["run", "missing"], &[]);
@@ -79,7 +79,7 @@ fn run_write_cap() {
     // The recorded command already has a case count and a duration estimate.
     let warm = sample.run_env(
         &["run", "app.pass", "--no-cache"],
-        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+        &[LIGHT_JOBS, super::FIXED],
     );
     assert!(warm.status.success(), "{warm:?}");
     let mut r = Recorder::new(&sample);
@@ -97,7 +97,7 @@ fn status() {
     r.both(&["status"], &[]);
     sample.run_env(
         &["run", "--no-fail-fast"],
-        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+        &[LIGHT_JOBS, super::FIXED],
     );
     r.both(&["status"], &[]);
     check("status", &r);
@@ -111,7 +111,7 @@ fn gate() {
     // The first gate stores the pass that answers the two of the case.
     sample.run_env(
         &["gate", "--all"],
-        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+        &[LIGHT_JOBS, super::FIXED],
     );
     r.both(&["gate", "--all"], &[LIGHT_JOBS]);
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").expect("break the test");
@@ -155,12 +155,10 @@ fn exec(sample: &Sample, run: &str, threads: &str, command: &[&str]) -> std::pro
         "--",
     ];
     args.extend_from_slice(command);
-    let graph = super::default_run_graph();
     sample
         .command()
         .args(&args)
         .env(super::FIXED.0, super::FIXED.1)
-        .env(graph.0, graph.1)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -218,7 +216,7 @@ fn machine_status() {
     let mut r = Recorder::new(&sample);
     sample.run_env(
         &["run", "app.pass"],
-        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+        &[LIGHT_JOBS, super::FIXED],
     );
     r.host();
     r.on(IoHost::new(State::Off));
@@ -234,7 +232,7 @@ fn the_write_counters_row_in_each_state() {
         let io = IoHost::new(state);
         let (doc, out) = sample.json_env(
             &["status", "--machine"],
-            &[io.env(), super::default_run_graph()],
+            &[io.env()],
         );
         assert_eq!(out.status.code(), Some(0), "{doc}");
         let rows = doc["status"]["capabilities"].as_array().expect("rows");
@@ -275,7 +273,7 @@ fn machine_activity() {
     let sample = targets();
     sample.run_env(
         &["run", "app.pass"],
-        &[LIGHT_JOBS, super::FIXED, super::default_run_graph()],
+        &[LIGHT_JOBS, super::FIXED],
     );
     let (plain, _) = sample.json(&["status", "--machine"]);
     assert!(

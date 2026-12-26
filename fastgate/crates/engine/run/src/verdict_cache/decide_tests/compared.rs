@@ -77,8 +77,7 @@ fn an_unchanged_run_reads_the_graph_and_writes_nothing() {
     let note = run(&case, Asks::All, || case.green());
     assert_eq!(note.state, VerdictState::Reused);
     let origin = note.origin.clone();
-    let decided = fastgate_workspace::config::run_graph(case.checkout.home.root())
-        == fastgate_workspace::config::keys::global::RunGraph::Decide;
+    let decided = true;
     let expected = Compared {
         origin,
         decided,

@@ -203,20 +203,9 @@ All worktrees of one repository are one project. Two clones are two, also with t
 
 ## The run graph
 
-fastgate writes down what each check read, found and gave: the run graph, in its home at `run-graphs/`. All worktrees of a project share one. By default the run graph decides what runs and what is reused; the kept passes are still written beside it so you can fall back at any time. `run-graph` in `~/.fastgate/fastgate.yaml` holds for all projects: `decide` is normal, `beside` lets the kept passes decide and compares the graph beside them, and `off` writes and asks nothing.
+The run graph records what each check read and proved in `run-graphs/` in fastgate's home. Worktrees share it. Only a verified green answers a check. If a file has changed, the graph is missing or another run is still testing the same inputs, the check runs.
 
-- It keeps names of files and digests, no content and no value of a variable.
-- `run_graph` in `--json` and one line of `fastgate why` say what the graph decided (or, under `beside`, would have done). `fastgate analyze graph` adds up many runs (`19_analyze.md`).
-- `WRONG GREEN` in `run-graph.log` means that the graph called (or, under `beside`, would have called) something green that was red over the same files. Report it: it is a fault in fastgate.
-- Trouble with the graph never makes a run red. A graph that no run used for 31 days goes by itself.
-
-### How the graph decides
-
-With `run-graph: decide` (the default), only a green in the graph answers a check — including `fastgate plan`, `fastgate why`, `--cache-shadow`, lint, format, type check, `custom` checks, and a whole gate's 24-hour reuse of checks that always run. `cache.why` says "the run graph decides, and …" where a kept pass would have answered and the graph did not.
-
-- The passes are still written, so `run-graph: beside` is the way back. Moving from 0.9.1 (where `beside` already wrote the graph) reuses existing test, lint, format, type check, and `custom` greens at once. Only checks that 0.9.1 did not record in the graph run once more: checks with `reuse: false` (or `custom` without `reads`) in a whole gate, and projects that had `run-graph: off` or came straight from 0.9.0. A red that a run saw before the move still counts after it.
-- It answers more: the graph keeps older greens too, so files that were green within 30 days answer at once.
-- It runs more in three cases, which cost time and never give a wrong answer. A check also runs while another run of the same work, on the same files, is still open. A Rust check that you run alone takes the green of its group's build only while the build folder still holds that build. All checks run once when the graph was damaged.
+When upgrading, delete the entire `run-graph: off` or `run-graph: beside` line in the home file. Remove `FASTGATE_RUN_GRAPH` and `--set run-graph=off` too. The old value `decide` gives a warning. Use `fastgate run --no-cache` for a fresh run. Do not share the home with 0.9.1 or earlier.
 
 ## Cleaning up
 

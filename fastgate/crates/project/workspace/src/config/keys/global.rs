@@ -6,22 +6,6 @@ use crate::config::de::Sourced;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// What the run graph of a project is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum RunGraph {
-    /// Nothing is written and nothing is asked.
-    Off,
-    /// It is written and asked beside the kept passes, and decides nothing. `fastgate analyze` shows
-    /// where the two do not agree.
-    Beside,
-    /// It decides which targets run. The passes are still kept beside it, so the way back to them is
-    /// this key alone.
-    #[default]
-    Decide,
-}
-
 /// `retention`: retention in the fastgate home. Sizes are in bytes.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

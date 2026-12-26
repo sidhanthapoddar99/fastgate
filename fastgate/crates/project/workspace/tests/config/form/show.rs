@@ -41,7 +41,7 @@ fn project() -> Project {
     ])
     .home(&[(
         "fastgate.yaml",
-        "run-graph: \"off\"\nreserve: { cpu: 4 }\nresources: { container-memory: 512MiB }\n",
+        "check-updates: false\nreserve: { cpu: 4 }\nresources: { container-memory: 512MiB }\n",
     )])
 }
 
@@ -74,7 +74,7 @@ fn each_value_has_the_name_and_the_place_that_its_file_has() {
         "skip[0] = {\"case\":\"a\",\"check\":\"api.unit\",\"reason\":\"slow\",\"until\":\"2999-01-01\"} \
          .fastgate/skip.yaml:1:3"
             .to_owned(),
-        format!("run-graph = \"off\" {home}:1:12"),
+        format!("check-updates = false {home}:1:16"),
         format!("reserve.cpu = 4 {home}:2:17"),
         format!("resources.container-memory = \"512MiB\" {home}:3:32"),
     ];
@@ -131,7 +131,7 @@ fn effective_adds_the_normal_values_and_the_ones_from_wider_keys() {
         "api.unit.reuse = true from checks.reuse, built-in default",
         "recipes.types.limit = \"60m\" built-in default",
         "recipes.types.reuse = true built-in default",
-        "check-updates = true built-in default",
+        "show-insights = true built-in default",
     ] {
         assert!(
             shown.contains(&row.to_owned()),

@@ -1,13 +1,12 @@
 //! Which configs this fastgate reads: `min-version` names the release a config was written for, and a
 //! release reads the configs written for itself and for releases back to [`OLDEST_CONFIG`].
 
-use crate::config::form::SINCE;
 use crate::config::tree::{Node, Value};
 use fastgate_base::version::parse_semver;
 use fastgate_diag::{Diagnostic, codes};
 
 /// The oldest `min-version` this release reads unchanged.
-pub const OLDEST_CONFIG: &str = SINCE;
+pub const OLDEST_CONFIG: &str = "0.9.4";
 
 /// Checks `min-version` against `current`, the running release, before any other validation runs on
 /// the project's files. A config with no min-version, or one that is not a version, passes here and

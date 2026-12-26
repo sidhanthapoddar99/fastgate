@@ -131,12 +131,7 @@ fn each_key_has_its_kind_its_group_and_its_name() {
         ("checks.env.MODE", "text", "checks", "env.MODE"),
         ("min-version", "text 0.9.0", "top level", "min-version"),
         ("quiet", "list", "top level", "quiet"),
-        (
-            "run-graph",
-            "one of off beside decide",
-            "top level",
-            "run-graph",
-        ),
+        ("check-updates", "flag", "top level", "check-updates"),
         (
             "vulnerabilities.accept",
             "other",

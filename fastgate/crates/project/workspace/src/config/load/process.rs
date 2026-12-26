@@ -1,5 +1,6 @@
 //! Load options from this process: its `FASTGATE_*` variables, `--config` and the flags.
 
+use super::global::GRAPH_ENV;
 use super::{Find, LoadOptions};
 use crate::config::keys::options::{FlagValue, OPTIONS, OptionDef};
 use fastgate_base::env::CONFIG_ENV;
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 
 /// The variables this crate reads: `FASTGATE_CONFIG` and one per option.
 pub fn env_vars() -> Vec<&'static str> {
-    std::iter::once(CONFIG_ENV)
+    [CONFIG_ENV, GRAPH_ENV].into_iter()
         .chain(OPTIONS.iter().map(|option| option.env))
         .collect()
 }
@@ -42,6 +43,9 @@ impl LoadOptions {
                 )),
                 None => {}
             }
+        }
+        if let Some(value) = std::env::var_os(GRAPH_ENV) {
+            env.insert(GRAPH_ENV.into(), value.to_string_lossy().into_owned());
         }
         if !faults.is_empty() {
             return Err(faults);

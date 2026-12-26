@@ -27,6 +27,14 @@ pub(super) struct Found {
 }
 
 impl Found {
+    pub(super) fn report(&mut self, diagnostic: Diagnostic) {
+        if diagnostic.severity == fastgate_diag::Severity::Warning {
+            self.warnings.push(diagnostic);
+        } else {
+            self.faults.push(diagnostic);
+        }
+    }
+
     /// A load that reads each file's text in `given` in place of the disk's.
     pub(super) fn given_texts(given: Vec<(PathBuf, String)>) -> Self {
         Self {

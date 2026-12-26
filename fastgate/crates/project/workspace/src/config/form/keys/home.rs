@@ -3,7 +3,7 @@
 
 use super::words::Text;
 use crate::config::de::Sourced;
-use crate::config::keys::global::{RamSection, Reserve, RetentionSection, RunGraph};
+use crate::config::keys::global::{RamSection, Reserve, RetentionSection};
 use crate::config::keys::project::LogSection;
 use crate::config::keys::resource::Limits;
 use crate::config::keys::share_builds::ShareBuilds;
@@ -26,9 +26,6 @@ pub struct Home {
     pub check_updates: Option<Sourced<bool>>,
     /// Show hints after a run, such as a test that got slower. Normal: `true`.
     pub show_insights: Option<Sourced<bool>>,
-    /// Whether each run writes down what its checks read and gave: `off`, `beside` the passes, or so
-    /// that this record can `decide` what runs. Normal: `decide`.
-    pub run_graph: Option<Sourced<RunGraph>>,
     /// What stays free for other programs, and how the runs share the rest.
     pub reserve: Reserve,
     /// Builds in memory.

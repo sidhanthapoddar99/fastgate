@@ -211,7 +211,7 @@ fn of_home() -> Samples {
         vec![
             json!({"reserve": {"cpu": "25%", "memory": "16GiB"}}),
             json!({"reserve": {"cpu": 4}}),
-            json!({"check-updates": false, "run-graph": "off"}),
+            json!({"check-updates": false}),
             json!({"checks": {"limit": "40m"}}),
         ],
         vec![

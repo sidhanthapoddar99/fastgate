@@ -80,6 +80,10 @@ pub(in crate::config::load) fn read(folder: &Path, wanted: Wanted, found: &mut F
     let Some(mut tree) = is_there.then(|| file_tree(&file, found)).flatten() else {
         return home;
     };
+    if let Some(entry) = tree.take(&["run-graph"]) {
+        let diag = super::super::global::retired_graph("the run-graph line", entry.node.text());
+        found.report(entry.key_source.place(diag, "run-graph"));
+    }
     refuse(&mut tree, "", OF_A_PROJECT, MAIN, found);
     let mut tree = known::<Home>(tree, "", found);
     let kind = match wanted {

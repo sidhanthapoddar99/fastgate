@@ -3,8 +3,7 @@
 
 use super::{Project, texts};
 use fastgate_diag::Severity;
-use fastgate_workspace::config::global::RunGraph;
-use fastgate_workspace::config::{Loaded, check_updates, load_global, run_graph};
+use fastgate_workspace::config::{Loaded, check_updates, load_global};
 
 const HOME: &str = "fastgate.yaml";
 const OLD: &str = "fastgate.toml";
@@ -46,22 +45,20 @@ fn the_look_for_a_newer_version_is_on_until_the_file_turns_it_off_or_does_not_lo
 }
 
 #[test]
-fn the_run_graph_decides_until_the_file_turns_it_off_or_does_not_load() {
-    assert_eq!(
-        run_graph(project().home.path()),
-        RunGraph::Decide,
-        "no file"
-    );
-    for (text, graph) in [
-        ("show-insights: false\n", RunGraph::Decide),
-        ("run-graph: beside\n", RunGraph::Beside),
-        ("run-graph: decide\n", RunGraph::Decide),
-        ("run-graph: \"off\"\n", RunGraph::Off),
-        ("run-graph: later\n", RunGraph::Off),
-        ("run-graph: [\n", RunGraph::Off),
-    ] {
-        let kept = run_graph(with_home(text).home.path());
-        assert_eq!(kept, graph, "{text:?}");
+fn the_retired_run_graph_setting_says_how_to_upgrade() {
+    for mode in ["off", "beside", "decide", "unknown"] {
+        let project = project();
+        let file = with_home(&format!("run-graph: {mode}\n"));
+        let home = load_global(file.home.path()).map(|state| state.warnings);
+        let overrides = project.with(&[("FASTGATE_RUN_GRAPH", mode)], &[]);
+        let set = project.set(&[&format!("run-graph={mode}")]);
+        let loaded = [file.load(), overrides, set].map(|r| r.map(|state| state.warnings));
+        for result in [home].into_iter().chain(loaded) {
+            assert_eq!(result.is_ok(), mode == "decide", "{mode}: {result:?}");
+            let messages = result.unwrap_or_else(|errors| errors);
+            assert_eq!(messages.len(), 1, "{mode}: {messages:?}");
+            assert!(messages[0].cause.contains("remove"), "{messages:?}");
+        }
     }
 }
 
@@ -69,7 +66,6 @@ fn the_run_graph_decides_until_the_file_turns_it_off_or_does_not_load() {
 fn a_project_is_told_where_a_key_of_the_computer_goes() {
     for (key, line) in [
         ("check-updates", "check-updates: false\n"),
-        ("run-graph", "run-graph: \"off\"\n"),
         ("retention", "retention: { max-pass-bytes: 1 }\n"),
     ] {
         for file in ["fastgate.yaml", "local/fastgate.yaml"] {
@@ -95,7 +91,6 @@ fn what_the_computer_alone_decides_changes_nothing_of_a_project() {
     assert!(!without.config.show_insights, "the shared key arrives");
     for more in [
         "check-updates: false\n",
-        "run-graph: \"off\"\n",
         "reserve: { cpu: 4 }\nram: { budget: 1GiB }\nretention: { cache-days: 3 }\n",
     ] {
         let text = format!("show-insights: false\n{more}");
@@ -198,8 +193,6 @@ fn a_pass_counts_what_projects_take_from_the_machine_s_file_and_nothing_else() {
         "",
         "# a word\n",
         "check-updates: false\nshow-insights: false\n",
-        "run-graph: decide\n",
-        "run-graph: off\n",
         "retention: { history-days: 9, max-pass-bytes: 9000000 }\n",
         "reserve: { cpu: '10%' }\n",
         "ram: { budget: 8GiB }\n",

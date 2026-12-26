@@ -15,7 +15,7 @@ use fastgate_cache::graph::{Beside, Folder, Found, RunNumbers};
 use fastgate_cache::ordinary::{KeyedRun, Results};
 use fastgate_reuse::program::Mode;
 use fastgate_store::{Home, ProjectId, run_graphs::Place};
-use fastgate_workspace::config::{RunKind, SuiteTool, keys::global::RunGraph, run_graph};
+use fastgate_workspace::config::{RunKind, SuiteTool};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -295,9 +295,6 @@ pub fn lazy_program_reds(
     target: String,
 ) -> ProgramReds {
     let open = move || -> Option<(Beside, Results)> {
-        if run_graph(home.root()) == RunGraph::Off {
-            return None;
-        }
         let store = Results::open_verdict(&home, &project).ok()?;
         let holder = std::env::var(LEASE_ENV);
         let numbers = RunNumbers::new(&invocation, holder.as_deref().unwrap_or(&invocation));

@@ -7,7 +7,6 @@ use super::{add_new, form, with_warnings};
 use crate::config::build::check;
 use crate::config::de::{Sink, read};
 use crate::config::form::keys::home::Home;
-use crate::config::keys::global::RunGraph;
 use crate::config::tree::Node;
 use fastgate_diag::Diagnostic;
 use std::path::{Path, PathBuf};
@@ -48,28 +47,17 @@ pub fn check_updates(home: &Path) -> bool {
     set.is_ok_and(|set| set.is_none_or(|set| set.value))
 }
 
-/// What this machine keeps run graphs for, as `run-graph` says. A file that does not load turns
-/// them off, because it may hold the key that does.
-pub fn run_graph(home: &Path) -> RunGraph {
-    load_global(home).map_or(RunGraph::Off, |loaded| {
-        let set = loaded.global.run_graph;
-        set.map_or_else(default_run_graph, |set| set.value)
-    })
-}
+pub(super) const GRAPH_ENV: &str = "FASTGATE_RUN_GRAPH";
 
-fn default_run_graph() -> RunGraph {
-    #[cfg(feature = "test-project")]
-    if std::env::var_os("FG_TEST_RUNTIME").is_some()
-        && let Ok(mode) = std::env::var("FG_TEST_RUN_GRAPH")
-    {
-        return match mode.as_str() {
-            "off" => RunGraph::Off,
-            "beside" => RunGraph::Beside,
-            "decide" => RunGraph::Decide,
-            other => panic!("unknown FG_TEST_RUN_GRAPH mode `{other}`"),
-        };
+/// An explicit fallback cannot silently turn into graph reuse.
+pub(super) fn retired_graph(setting: &str, value: Option<&str>) -> Diagnostic {
+    let why = format!("the run graph always decides reuse now, remove {setting}");
+    let code = &fastgate_diag::codes::config::OLD_CONFIG;
+    if value == Some("decide") {
+        Diagnostic::warning(code, why)
+    } else {
+        Diagnostic::error(code, why)
     }
-    RunGraph::default()
 }
 
 fn load_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {

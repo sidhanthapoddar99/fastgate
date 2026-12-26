@@ -23,7 +23,7 @@ use fastgate_cache::graph::{
 use fastgate_cache::ordinary::{VerdictKey, VerdictState};
 use fastgate_store::run_graphs::Place;
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::{RunKind, keys::global::RunGraph, run_graph};
+use fastgate_workspace::config::RunKind;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -37,8 +37,6 @@ const LOG: &str = "run-graph.log";
 pub(super) struct Graph<'a> {
     home: &'a Home,
     project: &'a ProjectId,
-    /// What the machine lets the graph do.
-    rule: OnceCell<RunGraph>,
     /// `None` once the machine is known to keep none.
     beside: OnceLock<Option<Beside>>,
     /// What the run has proved so far. It is written in one go at the end.
@@ -64,7 +62,6 @@ impl<'a> Graph<'a> {
         Self {
             home,
             project,
-            rule: OnceCell::new(),
             beside: OnceLock::new(),
             rows: Vec::new(),
             root: OnceLock::new(),
@@ -78,9 +75,6 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn rule(&self) -> RunGraph {
-        *self.rule.get_or_init(|| run_graph(self.home.root()))
-    }
 }
 
 impl Choice {
@@ -102,18 +96,13 @@ impl TellsRed {
 impl Run<'_> {
     /// The way to the graph, for a run that may write into it.
     pub(super) fn graph_beside(&self) -> Option<&Beside> {
-        if self.audit || (self.selecting && self.graph.rule() != RunGraph::Decide) {
+        if self.audit {
             return None;
         }
         self.graph.beside.get_or_init(|| self.open_graph()).as_ref()
     }
 
     fn open_graph(&self) -> Option<Beside> {
-        let open = match self.graph.rule() {
-            RunGraph::Off => return None,
-            RunGraph::Beside => Beside::new,
-            RunGraph::Decide => Beside::deciding,
-        };
         let (home, project) = (self.graph.home.clone(), self.graph.project.clone());
         let common_git_dir = self.common_git_dir.clone();
         let prefix = self.place.repo.prefix.clone();
@@ -145,7 +134,7 @@ impl Run<'_> {
             }))
         };
         let log = self.dir.path().join(LOG);
-        open(Box::new(opens), Box::new(move |line| say(&log, line)))
+        Beside::deciding(Box::new(opens), Box::new(move |line| say(&log, line)))
     }
 
     pub(super) fn graph_root(&self) -> &Path {
