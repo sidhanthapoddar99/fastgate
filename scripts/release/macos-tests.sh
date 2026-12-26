@@ -4,7 +4,8 @@
 #   bash scripts/release/macos-tests.sh
 #
 # The test shards run on Linux, which never builds the macOS backend or the CLI's macOS tests, and
-# where resources work another way. This runs those tests, and the unit tests of resources. It names
+# where resources work another way. This runs those tests, and the unit tests of
+# resources and of the run graph, whose files, locks and file times are the system's own. It names
 # groups instead of whole crates, because publish waits for it: a group joins once it has passed on a
 # Mac. Every filter must run at least one test, because Cargo passes when a filter matches none, and
 # a renamed module would then leave its tests unrun. It runs every group, then exits 1 if one failed.
@@ -33,6 +34,8 @@ group() {
 
 group fastgate-exec --lib isolation::darwin::macos_tests process::native_case::unix process::capture scratch::tests
 group fastgate-queue --lib lease::external machine::procs machine::other::tests clock::tests admit::pending::window
+group fastgate-graph --lib
+group fastgate-cache --lib graph::
 group fastgate-run --lib session::resources verdict_cache::decide_tests::resources
 group fastgate-workspace --lib form::lower::resource
 group fastgate --bin fastgate commands::resources
