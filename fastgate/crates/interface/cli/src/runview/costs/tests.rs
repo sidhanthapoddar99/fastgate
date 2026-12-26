@@ -647,3 +647,70 @@ fn a_gate_names_the_units_of_its_steps_and_the_commands_it_ran_for_them() {
     assert_eq!(told, known);
     assert!(units.iter().all(|u| u.step == "lint"), "{units:?}");
 }
+
+/// The last queue observation is timed from startup. Only the measured wait belongs
+/// in the result, including when setup took longer than a short wait.
+fn after_queue(command: &str, ms: u64, kind: &str) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let run = json!({"run_id": "r1", "targets": [target("api", "passed")]});
+    let rungs = [Rung {
+        name: "test",
+        status: "passed",
+        elapsed: Duration::from_millis(100),
+        details: &run,
+        writes: Ok((0, "getrusage".into())),
+    }];
+    let mut doc = if command == "gate" {
+        json!({"lease": "l"})
+    } else {
+        run.clone()
+    };
+    doc["admission_waits"] = json!({"l": {"last": {
+        "elapsed_ms": ms + 20_000, "reason": {"kind": kind}
+    }}});
+    let whole = ms + 20_100;
+    let stage = ("queue_admission", None, 20_010.0, 20_010.0 + ms as f64);
+    let spans = stages(whole, &[stage]);
+    let costs = of(
+        command,
+        origin(dir.path()),
+        &doc,
+        if command == "gate" { &rungs } else { &[] },
+        (&spans, Duration::from_millis(whole), 0),
+    )
+    .unwrap();
+    let mut report = json!({"command": command});
+    costs.describe(&mut report);
+    report
+}
+
+#[test]
+fn long_admission_waits_reach_the_gate_summary_agent_and_run_log() {
+    use crate::frame::events::{agent_result, report_text};
+    for (kind, why) in [
+        ("floor", "for memory"),
+        ("narrow", "for threads"),
+        ("lane", "for a build folder"),
+        ("behind-starved", "in line"),
+        ("unknown", "in line"),
+    ] {
+        let expected = format!("waited 1m35s {why}");
+        let mut gate = after_queue("gate", 95_816, kind);
+        assert_eq!(run_end_line(&gate).as_ref(), Some(&expected));
+        gate["end_set_by"] = json!({"text":"work set the end"});
+        assert_eq!(
+            run_end_line(&gate).unwrap(),
+            format!("work set the end\n{expected}")
+        );
+        let run = after_queue("run", 95_816, kind);
+        for text in [agent_result(&run, 30, (None, false)), report_text(&run)] {
+            assert_eq!(text.lines().filter(|l| *l == expected).count(), 1, "{text}");
+        }
+    }
+    for name in ["run", "gate"] {
+        let short = after_queue(name, 4_999, "memory");
+        assert!(run_end_line(&short).is_none());
+        assert!(short.get("queue_wait").is_none());
+        assert!(!report_text(&short).contains("waited"));
+    }
+}

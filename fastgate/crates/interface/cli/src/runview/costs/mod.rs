@@ -17,7 +17,9 @@ mod why_ran;
 
 pub(crate) use asked::own_args;
 pub(crate) use proofs::{Leaf, leaves};
-pub(crate) use run_end::{line as run_end_line, unopened_lines as run_unopened_lines};
+pub(crate) use run_end::{
+    chain_line, line as run_end_line, queue_wait_line, unopened_lines as run_unopened_lines,
+};
 pub(crate) use rungs::Rung;
 pub(crate) use saved::LastSave;
 
@@ -138,6 +140,9 @@ impl Costs {
         doc["short_id"] = json!(self.command.short_id);
         doc["fastgate"] = json!(self.command.fastgate);
         doc["widths"] = json!(self.command.widths);
+        if let Some(wait) = self.queue_wait() {
+            doc["queue_wait"] = wait;
+        }
         if let Some(end) = self.end_set_by() {
             doc["end_set_by"] = end;
         }
