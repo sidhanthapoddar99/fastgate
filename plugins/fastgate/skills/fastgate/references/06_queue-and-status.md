@@ -88,6 +88,7 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 `fastgate queue cancel <run>` ends a waiting or running run, and `--project <id>` every run of one project. Cancel only runs that you started.
 
 - Ctrl-C and `queue cancel` let the run clean up: each process gets one `SIGTERM`, then up to 10 seconds. Do not kill it meanwhile. A second Ctrl-C kills at once. On Windows a stopped run is killed.
+- On Linux, fastgate signals parents before their children. If a cleanup script starts a shell and exits, fastgate signals that shell before the program it is waiting for, so its `TERM` trap can run.
 - When the fastgate command dies, such as when a tool's time limit kills it, its tests and builds are killed at once. You need not cancel it.
 - After the first failure fastgate stops the checks beside it in the same way.
 - When a run stays in the queue although it ended, the next waiting run settles it. `fastgate queue` names the command that does it now (FG8015: try again later).

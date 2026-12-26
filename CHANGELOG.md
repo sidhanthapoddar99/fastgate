@@ -10,6 +10,10 @@ Changed
 - Rust groups with `features` build all their declared packages together. For mapped Rust source edits, `--changed` and `gate` run the tests of just the packages the edit reaches. That includes doctests when fastgate can identify each package through its rustdoc stand-in. The log names the suites that did not run. A custom rustdoc keeps the full doctest set.
 - When a recipe writes the same files with the same content as in the last verified whole pass, Rust tests can still narrow to the packages a source edit reaches. Changed or unknown output keeps the group whole.
 
+Fixed
+
+- On Linux, stopping a run could end a shell's child first if another process exited during cleanup. The shell now gets its turn to handle `SIGTERM` before its child.
+
 ## 0.9.4
 
 Changed
