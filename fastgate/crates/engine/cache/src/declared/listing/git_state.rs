@@ -6,53 +6,85 @@ use crate::Unkeyable;
 use crate::declared::refusal;
 use crate::files::{Files, everything};
 use crate::key::feed;
-use fastgate_workspace::git::Repo;
 use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
 use std::time::Instant;
 
-/// The commit of HEAD, and the tags.
-pub(super) type Refs = (String, Vec<u8>);
+type Answer<T> = OnceLock<Result<T, Unkeyable>>;
 
-fn refs(repo: &Repo) -> Result<Refs, Unkeyable> {
-    let failed = || refusal("Git could not say which commit HEAD is");
-    let head = repo.head().map_err(|_| failed())?.unwrap_or_default();
-    let tags = [
-        "for-each-ref",
-        "--format=%(objectname) %(refname)",
-        "refs/tags",
-    ];
-    Ok((head, repo.read(&tags).map_err(|_| failed())?))
+#[derive(Default)]
+pub(super) struct Refs {
+    head: Answer<String>,
+    branch: Answer<Vec<u8>>,
+    tags: Answer<Vec<u8>>,
+    selection: Answer<[u8; 32]>,
 }
 
-fn state(files: &Files, (head, tags): &Refs, branch: bool) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    feed(&mut hash, b"head", head.as_bytes());
-    feed(&mut hash, b"tags", tags);
-    feed(&mut hash, b"staged", &files.staged());
-    if branch {
-        let name = std::fs::read(files.repo().git_dir.join("HEAD"));
-        feed(&mut hash, b"branch", &name.unwrap_or_default());
+impl Refs {
+    fn state(&self, files: &Files, branch: bool, all: bool) -> Result<[u8; 32], Unkeyable> {
+        let repo = files.repo();
+        let head = self.head.get_or_init(|| {
+            repo.head()
+                .map(Option::unwrap_or_default)
+                .map_err(|_| refusal("Git could not say which commit HEAD is"))
+        });
+        let mut hash = Sha256::new();
+        feed(
+            &mut hash,
+            b"head",
+            head.as_ref().map_err(Clone::clone)?.as_bytes(),
+        );
+        if all {
+            let args = [
+                "for-each-ref",
+                "--format=%(objectname) %(refname) %(symref)",
+            ];
+            let refs = repo
+                .read(&args)
+                .map_err(|_| refusal("Git could not list its refs"))?;
+            feed(&mut hash, b"refs", &refs);
+        } else {
+            let tags = self.tags.get_or_init(|| {
+                repo.read(&[
+                    "for-each-ref",
+                    "--format=%(objectname) %(refname)",
+                    "refs/tags",
+                ])
+                .map_err(|_| refusal("Git could not list its tags"))
+            });
+            feed(&mut hash, b"tags", tags.as_ref().map_err(Clone::clone)?);
+        }
+        feed(&mut hash, b"staged", &files.staged());
+        if branch {
+            let name = self.branch.get_or_init(|| {
+                std::fs::read(repo.git_dir.join("HEAD"))
+                    .map_err(|_| refusal("Git's HEAD could not be read"))
+            });
+            feed(&mut hash, b"branch", name.as_ref().map_err(Clone::clone)?);
+        }
+        Ok(hash.finalize().into())
     }
-    hash.finalize().into()
 }
 
 impl Files {
     /// [`Listing::git_state`], for a look that no target asked for.
     pub fn git_state(&self, branch: bool) -> Result<[u8; 32], Unkeyable> {
-        Ok(state(self, &refs(self.repo())?, branch))
+        Refs::default().state(self, branch, false)
     }
 }
 
 impl Listing<'_> {
-    /// What Git says of this checkout beside its files: the commit of HEAD, the tags, what is
-    /// staged, and with `branch` the name of the branch. Every answer about the state of the tree
-    /// follows from these and the files, so Git is not asked to compare them again.
+    /// The commit, tags, index and, when asked, current branch.
     pub fn git_state(&self, branch: bool) -> Result<[u8; 32], Unkeyable> {
-        // The target key already includes its own working files. Git
-        // history, refs and the index are separate inputs of Git commands.
-        let refs = self.refs.get_or_init(|| refs(&self.place.repo));
-        let refs = refs.as_ref().map_err(Clone::clone)?;
-        Ok(state(&self.files, refs, branch))
+        self.refs.state(&self.files, branch, false)
+    }
+
+    /// A comparison can use any local ref, even one named only at run time.
+    pub fn git_selection(&self) -> Result<[u8; 32], Unkeyable> {
+        self.refs
+            .selection
+            .get_or_init(|| self.refs.state(&self.files, true, true))
+            .clone()
     }
 
     /// Everything of this checkout that a command could read, as facts of a key: the listed files

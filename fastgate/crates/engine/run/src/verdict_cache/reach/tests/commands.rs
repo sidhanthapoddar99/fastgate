@@ -206,12 +206,12 @@ fn a_computed_program_keeps_literal_selection_reasons() {
         ("const tool='docker'; spawnSync(tool,['ps'])", "docker"),
     ] {
         let dir = checkout(&[("main.ts", code)]);
-        assert!(
-            from(dir.path(), "", &["bun", "main.ts"])
-                .unwrap_err()
-                .contains(why),
-            "{code}"
-        );
+        let seen = from(dir.path(), "", &["bun", "main.ts"]);
+        if matches!(why, "git diff" | "--onlyChanged") {
+            assert!(seen.unwrap().git_selection, "{code}");
+        } else {
+            assert!(seen.unwrap_err().contains(why), "{code}");
+        }
     }
 }
 
@@ -280,7 +280,7 @@ fn indirect_options_do_not_erase_shell_or_daemon_evidence() {
 }
 
 #[test]
-fn a_selector_in_an_array_or_spread_still_vetoes() {
+fn a_selector_in_an_array_or_spread_still_counts() {
     for code in [
         "const args=['diff','--name-only','comparison'];spawnSync('git',args)",
         "const options=['--name-only'];spawnSync('git',['diff',...options,'comparison'])",
@@ -288,10 +288,12 @@ fn a_selector_in_an_array_or_spread_still_vetoes() {
         "const options={shell:true};spawnSync('git diff --name-only base',options)",
     ] {
         let dir = checkout(&[("entry.js", code)]);
-        assert!(
-            from(dir.path(), "", &["node", "entry.js"]).is_err(),
-            "{code}"
-        );
+        let seen = from(dir.path(), "", &["node", "entry.js"]);
+        if code.contains("--lf") {
+            assert!(seen.unwrap_err().contains("--lf"));
+        } else {
+            assert!(seen.unwrap().git_selection, "{code}");
+        }
     }
 }
 
@@ -567,4 +569,39 @@ echo hi > "$(logs)/out"
     let seen = from(dir.path(), "", &["bash", "tools/sub/task.sh"]).unwrap();
     assert!(seen.computed.is_empty(), "{seen:?}");
     assert_eq!(seen.sources.len(), 1, "{seen:?}");
+}
+
+#[test]
+fn remote_and_time_dependent_git_queries_keep_no_pass() {
+    let dir = checkout(&[]);
+    for body in [
+        "git fetch origin",
+        "git -C . pull",
+        "git ls-remote origin",
+        "git log --since=yesterday",
+        "git log --until now",
+        "git show --format=%ar",
+        "git log --date=relative",
+        "git diff HEAD@{yesterday}",
+    ] {
+        let why = from(dir.path(), "", &["sh", "-c", body]).unwrap_err();
+        assert!(why.contains("git"), "{body}: {why}");
+    }
+}
+
+#[test]
+fn git_options_belong_to_the_command_that_uses_them() {
+    let dir = checkout(&[(
+        "ask.sh",
+        "git rev-parse HEAD\ntest -g file\necho 'try git fetch first'\ngit diff -- x\n",
+    )]);
+    for args in [
+        &["sh", "ask.sh"][..],
+        &["vitest", "--changed", "main"],
+        &["nx", "affected"],
+        &["pre-commit"],
+    ] {
+        let seen = from(dir.path(), "", args).unwrap().limited(true);
+        assert!(seen.git_selection, "{args:?}");
+    }
 }

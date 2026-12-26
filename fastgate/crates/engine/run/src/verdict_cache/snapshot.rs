@@ -34,6 +34,7 @@ use std::{
 type Facts = Vec<(String, String)>;
 /// The name of the fact that holds the state of Git, which each edit and each commit can move.
 const GIT: &str = "git";
+const SELECTION: &str = "Git refs, HEAD and index";
 type AskTool<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + 'a;
 
 /// How long one look at the inputs may take. The first one of a large checkout reads every file.
@@ -201,7 +202,9 @@ impl Snapshot {
         if let Some((name, _)) = self
             .facts
             .iter()
-            .filter(|(name, _)| name.starts_with("resource ") || name.starts_with("recipe "))
+            .filter(|(name, _)| {
+                name == SELECTION || name.starts_with("resource ") || name.starts_with("recipe ")
+            })
             .find(|fact| !after.facts.contains(fact))
         {
             return Err(Unkeyable::new(format!("{name} changed during the command")));
@@ -509,7 +512,6 @@ impl Reader<'_> {
             return Err(Unkeyable::new(why));
         }
         facts.extend(ignore_rules(loaded));
-        let data_note = reach.data_note();
         facts.extend(
             reach
                 .declarations
@@ -520,7 +522,7 @@ impl Reader<'_> {
         let computed = !reach.computed.is_empty() || !behind.computed.is_empty();
         let roots = (listing.files().root(), &*loaded.root);
         beside.count_scripts(roots, &reach.unlisted)?;
-        let checkout = computed || everything;
+        let checkout = computed || everything || reach.git_selection;
         let all = checkout || reach.needs_checkout;
         let wide = widened(listing, loaded, target, (all, whole_reach))?;
         let listing = wide.as_deref().unwrap_or(listing);
@@ -563,7 +565,7 @@ impl Reader<'_> {
                 elsewhere: &elsewhere,
             },
             over: match ignored {
-                _ if computed || everything => Sees::Everything,
+                _ if checkout => Sees::Everything,
                 Ignored::Everything => Sees::Everything,
                 Ignored::OwnPackages => Sees::Folders,
             },
@@ -610,7 +612,7 @@ impl Reader<'_> {
         facts.extend(self.image_facts(run, (&images, cwd), &engines, launch)?);
         let outputs = listing.outputs(&request)?;
         let inputs = if check.is_none() {
-            let sources = (!computed).then_some(&reach.sources);
+            let sources = (!computed && !reach.git_selection).then_some(&reach.sources);
             scope(inputs, &request, target, listing, &outputs, sources)?
         } else {
             fastgate_base::trace::record_input_snapshot();
@@ -618,7 +620,7 @@ impl Reader<'_> {
         };
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
         snapshot.looked = listing.began();
-        snapshot.data_note = data_note;
+        snapshot.data_note = reach.pass_note();
         snapshot.draft = draft;
         snapshot.computed = reach.computed.iter().map(super::behind::hidden).collect();
         snapshot.computed.extend(hidden);
@@ -776,7 +778,14 @@ impl Reader<'_> {
     ) -> Result<Facts, Unkeyable> {
         let python = !matches!(run.kind, RunKind::Suite(_));
         let mut facts = found_in(place, (required, reach), ask, python)?;
-        if reach.git || !reach.computed.is_empty() {
+        if reach.git_selection {
+            let state = listing.git_selection()?;
+            facts.push((SELECTION.into(), fastgate_base::hex::encode(state)));
+            facts.push((
+                "Git comparison files".into(),
+                fastgate_base::hex::encode(listing.files().whole()),
+            ));
+        } else if reach.git || !reach.computed.is_empty() {
             let state = listing.git_state(reach.asks_branch() || !reach.computed.is_empty())?;
             facts.push((GIT.into(), fastgate_base::hex::encode(state)));
         }

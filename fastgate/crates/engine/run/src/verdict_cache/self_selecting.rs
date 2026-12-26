@@ -1,6 +1,4 @@
-//! Commands that choose their own tests from Git's history or an earlier run. Such a command can
-//! pass because it ran nothing, and the next one over the same files can choose other tests, so a
-//! pass of it answers for no files.
+//! Which commands choose work by Git's local state and which need answers no checkout can give.
 
 /// Options that make a test tool choose by change, whichever tool it is.
 const CHANGE: [&str; 9] = [
@@ -34,11 +32,13 @@ const LAST_RUN: [&str; 14] = [
 ];
 
 /// Git commands whose answer follows a commit, a branch or the index instead of the files.
-const HISTORY: [&str; 10] = [
+const HISTORY: [&str; 12] = [
     "describe",
     "diff",
     "diff-index",
     "diff-tree",
+    "for-each-ref",
+    "show-ref",
     "log",
     "merge-base",
     "rev-list",
@@ -125,6 +125,9 @@ pub(super) fn possible_comparison(words: &[&str]) -> Option<String> {
 /// The Git command among `words` that reads history. Only a few words after `git` are looked at,
 /// because its own options and their values come first.
 fn reads_history<'w>(words: &[&'w str]) -> Option<&'w str> {
+    if words.first().is_some_and(|w| base(w) == "git") {
+        return command(&words[1..]).filter(|w| HISTORY.contains(w));
+    }
     let starts = words
         .iter()
         .enumerate()
@@ -133,6 +136,71 @@ fn reads_history<'w>(words: &[&'w str]) -> Option<&'w str> {
         .flat_map(|(at, _)| words[at + 1..].iter().take(4))
         .copied()
         .find(|word| HISTORY.contains(word))
+}
+
+/// The part of a Git invocation after the global options, which can take arguments.
+fn command<'a>(mut args: &[&'a str]) -> Option<&'a str> {
+    while let Some((first, rest)) = args.split_first() {
+        if !first.starts_with('-') {
+            return Some(first);
+        }
+        args = match *first {
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => {
+                rest.get(1..)?
+            }
+            _ => rest,
+        };
+    }
+    None
+}
+
+/// Remote and time-dependent answers, and Git records that can move independently of refs.
+pub(super) fn outside(args: &[&str]) -> Option<String> {
+    let cmd = command(args)?;
+    if matches!(
+        cmd,
+        "pull" | "fetch" | "ls-remote" | "clone" | "push" | "reflog"
+    ) {
+        return Some(format!("git {cmd}"));
+    }
+    if HISTORY.contains(&cmd) || matches!(cmd, "rev-parse" | "for-each-ref" | "branch") {
+        let before_paths = args.iter().take_while(|arg| **arg != "--");
+        if let Some(arg) = before_paths.into_iter().find(|arg| unstable(arg)) {
+            return Some(format!("git {cmd} {arg}"));
+        }
+    }
+    None
+}
+
+fn unstable(word: &str) -> bool {
+    matches!(
+        name(word),
+        "--since"
+            | "--since-as-filter"
+            | "--after"
+            | "--before"
+            | "--until"
+            | "--max-age"
+            | "--min-age"
+            | "--relative-date"
+            | "--walk-reflogs"
+            | "-g"
+            | "--reflog"
+            | "--is-shallow-repository"
+    ) || matches!(
+        word,
+        "--date=relative" | "--date=human" | "--date=local" | "--date=auto"
+    ) || [
+        "%ar",
+        "%cr",
+        "@{",
+        "FETCH_HEAD",
+        "ORIG_HEAD",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+    ]
+    .iter()
+    .any(|s| word.contains(s))
 }
 
 /// A program's own name, without its folder.

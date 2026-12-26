@@ -9,6 +9,7 @@ Added
 
 Changed
 
+- **Checks that choose tests from local Git changes can reuse a pass.** For commands such as `git diff --name-only main`, `jest -o` or `nx affected`, fastgate counts the whole checkout, the current commit and branch, all local refs and the index. Remote and time-dependent Git queries and options such as `pytest --lf` still need a fresh run.
 - **Status, queue, analysis, last run and the live view use the same names as the config.** Look for checks and test groups. The command flags and JSON keys stay the same.
 - **Checks can reuse a pass before you commit the shared config.** A change to the settings a check uses counts at once. Uncommitted `.fastignore` rules and private boundary overrides still hold back reuse.
 

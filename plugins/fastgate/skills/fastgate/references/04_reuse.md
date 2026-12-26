@@ -33,6 +33,9 @@ fastgate keeps the pass of each test and each check, with everything that it rea
    | files were written during the command and hold what they held before | `writes` in the group, when these tests alone write them. Else keep the other program away |
    | the check always runs, because `docker` has a state that no file shows | § Containers |
    | it always runs, because `ssh` or `kubectl` has a state that no file shows | leave it |
+   | this check chooses work from Git | an edit anywhere, staging a file or moving a ref ends the pass |
+   | asks for more than the local files and Git refs can show | a remote or a time range can change the answer even when all files match |
+   | chooses its tests by an earlier run | run the whole suite to keep a pass |
    | the images in `container-images` are not all known | start Docker, or pull the image |
    | it has no `reads` (a `custom`) | name what it opens in `reads`, or write `reads: []` |
    | it sets `reuse: false` | take that out, when files alone decide the result |
@@ -45,6 +48,7 @@ A check that writes into a shared folder makes every check that reads the folder
 ## What a check counts
 
 - **The files** of its boundary and of all boundaries in `uses`, at any distance, and its own `reads`, by their content. Of `looks` it counts only whether something is there. `02_config.md` § What counts for a pass, and `.fastignore` says what fastgate leaves out by itself.
+- **Git selections.** When a command or one of its scripts chooses work with `git diff --name-only main`, `vitest --changed main`, `jest -o`, `nx affected` or `pre-commit`, the whole checkout counts, including untracked inputs. So do HEAD, the branch name, the index and all local refs, including tags, remote-tracking branches and the stash. Even `git add` without a file edit can end that pass. An explicit `reads` does not narrow the comparison. The user's Git settings and `.git/config` stay outside it.
 - **What the build read,** for Rust, Go, C and C++: each file that the compiler or a build script opened, also outside the boundary.
 - **The settings of its test tool,** also above the boundary: `conftest.py` and pytest's config, the configs of Vitest, Jest and Bun with the files they name, `Directory.Build.props`, `go.work`, `CMakeLists.txt`.
 - **Its recipes and services:** what they read, their commands, `env` and `args`, and every file that a recipe made, or only those that the check's `reads` names. The values of `request` never count.
@@ -126,7 +130,8 @@ A red test ends every pass over the same files, that of the whole group and that
 
 - it is a `custom` without `reads`, or has `reuse: false`, or uses a service with `reuse: false`;
 - a command, or a script that it starts, names `ssh`, `scp` or `kubectl`, or `docker`, `podman` or `nerdctl` without `container-images`;
-- it picks its tests from a cache or from Git, such as `pytest --lf` or `jest -o`;
+- it picks its tests from an earlier run, such as `pytest --lf` or `--failed`;
+- it asks a remote with `git fetch`, `git pull` or `git ls-remote`, or relies on time or the reflog, as in `git log --since=yesterday`;
 - an installed package is a link to a folder outside the project, or `PYTHONPATH` or `NODE_PATH` names one;
 - the checkout holds another Git repository that is no submodule. Name its path in `.fastignore`;
 - a file that counts can't be read;
