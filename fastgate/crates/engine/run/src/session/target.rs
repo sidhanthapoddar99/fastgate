@@ -143,7 +143,7 @@ pub(super) enum Outcome {
     Failed(StopReason),
 }
 
-enum Build {
+pub(super) enum Build {
     Judged,
     Failed,
 }
@@ -195,15 +195,17 @@ pub(super) fn in_part<'a>(event: Event<'a>, part: Option<Part<'a>>) -> Event<'a>
     }
 }
 
-fn outcome(pass: &Pass) -> Outcome {
-    match &pass.verdict {
-        v if v.filter_missed => Outcome::Filtered,
-        v if v.status == TargetStatus::Passed => Outcome::Passed,
-        v if v.status == TargetStatus::Failed => Outcome::Failed(match pass.build {
-            Build::Judged => StopReason::CaseFailure,
-            Build::Failed => StopReason::BuildFailure,
-        }),
-        _ => Outcome::Failed(StopReason::CouldNotRun),
+/// Finding no cases is a test failure. It says nothing about the build
+/// or the ability to run the other groups.
+pub(super) fn outcome(verdict: &verdict::Verdict, build: Build) -> Outcome {
+    match verdict.status {
+        _ if verdict.filter_missed => Outcome::Filtered,
+        TargetStatus::Passed => Outcome::Passed,
+        TargetStatus::Failed if matches!(build, Build::Failed) => {
+            Outcome::Failed(StopReason::BuildFailure)
+        }
+        TargetStatus::Failed | TargetStatus::NoTests => Outcome::Failed(StopReason::CaseFailure),
+        TargetStatus::NotRun => Outcome::Failed(StopReason::CouldNotRun),
     }
 }
 
@@ -347,7 +349,7 @@ pub(super) fn run(
         Some(_) => (req.case_key)(&super::parts::case_name(t.name, raw)),
         None => (req.case_key)(raw),
     };
-    let outcome = outcome(&pass);
+    let outcome = outcome(&pass.verdict, pass.build);
     if scoped.is_none() && whole(req, t, &pass.verdict) {
         let missing = pass.skip_list.warnings(t.name);
         pass.verdict.diagnostics.extend(missing);

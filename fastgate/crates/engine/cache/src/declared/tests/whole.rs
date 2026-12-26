@@ -190,12 +190,14 @@ fn a_link_to_a_folder_does_not_push_loose_files_past_the_bound_they_count_by_con
     checkout.write("app/one/x.txt", "one");
     fs::create_dir_all(app.join("src/gen")).unwrap();
     fastgate_base::fs::link::symlink(&app.join("one"), &app.join("src/gen/.cache")).unwrap();
-    let first = parts();
+    // Keep even the first file young, so only the loose-file limit can skip its bytes.
     let edited = app.join("src/f0.dat");
-    let written = fs::metadata(&edited).unwrap().modified().unwrap();
+    let written = crate::files::tests::just_written(&edited);
+    let first = parts();
     fs::write(&edited, "two").unwrap();
     let file = fs::File::options().write(true).open(&edited).unwrap();
     file.set_modified(written).unwrap();
+    drop(file);
     assert_ne!(parts(), first);
 }
 

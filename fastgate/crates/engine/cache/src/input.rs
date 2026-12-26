@@ -291,6 +291,9 @@ pub fn recheck_input(
     kind: InputKind,
     prior: Option<&InputStamp>,
 ) -> io::Result<InputStamp> {
+    #[cfg(test)]
+    return recheck_input_at(root, path, kind, prior, crate::files::tests::now());
+    #[cfg(not(test))]
     recheck_input_at(root, path, kind, prior, SystemTime::now())
 }
 

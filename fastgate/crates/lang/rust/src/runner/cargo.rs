@@ -6,7 +6,7 @@ mod loader;
 use super::ids::rust_binary_id;
 use super::shared::turn::Funded;
 use super::{DocPackage, incomplete, remaining};
-use crate::cargo_files::is_library;
+use crate::cargo_files::doctestable;
 use crate::jobs::Funding;
 use crate::metadata::Query;
 use crate::metadata::runner::{Metadata, Package};
@@ -100,7 +100,7 @@ impl Metadata {
             .into_values()
             .filter(|package| {
                 let mut targets = package.targets.iter();
-                targets.any(|target| target.doctest || doc_only && is_library(&target.kind))
+                targets.any(|target| target.doctest || doc_only && doctestable(&target.kind))
             })
             .map(|package| DocPackage {
                 spec: package.id.clone(),

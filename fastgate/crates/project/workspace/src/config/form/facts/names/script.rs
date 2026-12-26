@@ -1,9 +1,10 @@
 //! The names in the settings of Vitest and Jest. Both leave out by themselves what is no test for
 //! them, so a glob may take more than theirs does.
 
-use super::literal::{Found, find};
+use super::literal::{Found, find, roots};
 use super::{Facts, Said, Unread, ending};
-use crate::init::tree::join;
+use crate::config::keys::target::Runner;
+use crate::init::tree::{folder, join, resolve, within};
 use globset::GlobMatcher;
 
 impl Facts<'_> {
@@ -16,6 +17,18 @@ impl Facts<'_> {
     pub(super) fn jest_names(&self, at: &str) -> Option<Said> {
         let heads = ["jest.", "package.json"];
         self.script_names(at, &heads, &["testMatch", "testRegex"], &|_| true)
+    }
+
+    /// For Jest's regular expressions, only Jest can choose the files. An empty list
+    /// leaves it the entire project when the settings do not prove every folder.
+    pub(crate) fn jest_roots(&self, at: &str) -> Option<Vec<String>> {
+        let names = self.names(Runner::Jest, at);
+        let unread = names.unread.as_ref().filter(|u| u.key == "testRegex")?;
+        let text = self.text(&unread.file)?;
+        let roots = (folder(&unread.file) == at)
+            .then(|| literal_roots(at, &text))
+            .flatten();
+        Some(roots.unwrap_or_default())
     }
 
     fn script_names(
@@ -66,6 +79,17 @@ impl Facts<'_> {
         };
         listing.files.iter().filter(is_one).cloned().collect()
     }
+}
+
+/// Take the list as a whole. A partial list would silently narrow the suite.
+fn literal_roots(at: &str, text: &str) -> Option<Vec<String>> {
+    let folder = |word: &String| {
+        let path = word.strip_prefix("<rootDir>/").unwrap_or(word);
+        let path = resolve(at, path)?;
+        let plain = |c: char| c.is_alphanumeric() || "/_-".contains(c);
+        (within(&path, at) && path != at && path.chars().all(plain)).then_some(path)
+    };
+    roots(text)?.iter().map(folder).collect()
 }
 
 /// The globs that take files in, or `None` when one can't be read. A line that leaves files out

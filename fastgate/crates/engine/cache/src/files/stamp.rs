@@ -156,6 +156,7 @@ fn times(meta: &Metadata) -> (Time, Time) {
 #[cfg(windows)]
 fn times(meta: &Metadata) -> (Time, Time) {
     use std::os::windows::fs::MetadataExt;
+    // Creation time cannot reveal a same-size edit in place when the old write time is restored.
     // Windows counts ticks of 100 ns since 1601.
     let unix = |ticks: u64| {
         let secs = (ticks / 10_000_000).cast_signed() - 11_644_473_600;

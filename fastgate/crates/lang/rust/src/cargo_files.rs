@@ -27,6 +27,15 @@ pub(crate) fn is_library(kinds: &[String]) -> bool {
     kinds.iter().any(|kind| library_kind(kind))
 }
 
+/// Cargo can run examples only for a library with at least one of these
+/// crate types. An explicit doctest run overrides a disabled suite, but
+/// cannot make a foreign library support doctests.
+pub(crate) fn doctestable(kinds: &[String]) -> bool {
+    kinds
+        .iter()
+        .any(|kind| matches!(kind.as_str(), "lib" | "rlib" | "proc-macro"))
+}
+
 /// Every dependency of a manifest, those of its platforms included, under the name its table gives
 /// it.
 pub(crate) fn dependencies(manifest: &Value) -> impl Iterator<Item = (&String, &Value)> {

@@ -22,7 +22,28 @@ enum Token {
 
 /// Every place in `text` that sets `key`.
 pub(super) fn find(text: &str, key: &str) -> Vec<Found> {
+    find_in(&tokens(text), key)
+}
+
+/// Only a literal list in Jest's own settings. Another project, a changed
+/// base folder or a spread can give the same list a different meaning.
+pub(super) fn roots(text: &str) -> Option<Vec<String>> {
+    if text.contains("...") {
+        return None;
+    }
     let tokens = tokens(text);
+    if !find_in(&tokens, "projects").is_empty() || !find_in(&tokens, "rootDir").is_empty() {
+        return None;
+    }
+    let mut found = find_in(&tokens, "roots");
+    let root = found.pop()?;
+    if !found.is_empty() || !matches!(root.inside.as_str(), "" | "exports" | "jest") {
+        return None;
+    }
+    root.words
+}
+
+fn find_in(tokens: &[Token], key: &str) -> Vec<Found> {
     let mut found = Vec::new();
     let mut blocks: Vec<&str> = Vec::new();
     let mut named = "";

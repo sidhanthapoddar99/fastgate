@@ -48,7 +48,7 @@ const WRITTEN: &str = "\
 
 min-version: 0.9.0
 gate:
-  without: [lint, typecheck]  # the project has no tool for it; take a word out once it has one
+  without: [lint, typecheck]  # no check runs for it yet. Remove the word when you add one
 ";
 
 const GO: &str = "paths: [\"*\", Game/**]\nlanguage: go\n";

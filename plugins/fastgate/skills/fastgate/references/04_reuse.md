@@ -191,6 +191,8 @@ A reused pass can be wrong when one of these decides the result. Write `reuse: f
 - an installed package that a person edited by hand, including one in the `.tox` or `.nox` cache. If a check depends on such edits, name the files it reads, for example `reads: [.tox/py/pkg.py, .nox/py/pkg.py]`;
 - an image behind a tag, when a service starts it. Pin the tag (`18_resources.md` § Docker and Compose).
 
+On Windows, if you edit an ignored file in place without changing its size, keep the new write time or run `fastgate run --no-cache` to avoid reusing a stale pass.
+
 ## How fastgate checks itself
 
 In about one run in a hundred it runs one reused check again and compares. When the two differ, it deletes every stored pass of the check, and after a second time within 30 days the check reuses nothing for 30 days. `fastgate run --cache-shadow` runs everything fresh and says for each check whether its pass would have been right. Use it before you trust reuse on a new project.

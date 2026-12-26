@@ -53,6 +53,7 @@ pub struct Part {
     /// What runs its tests, or `None` for code whose tests nothing proves.
     pub runner: Option<Runner>,
     tests: Tests,
+    typecheck_off: Option<&'static str>,
 }
 
 impl Part {
@@ -132,13 +133,24 @@ struct Scan<'a> {
 impl Scan<'_> {
     /// Adds a part in the folder of `source`, which gives it its name.
     fn add(&mut self, language: Language, source: &str, runner: Option<Runner>, tests: Tests) {
-        let name = self.name(language, folder(source));
+        let at = folder(source);
+        let name = self.name(language, at);
+        let typecheck_off = (language == Language::TypeScript
+            && Kind::Typecheck.comes(&self.facts, language, at)
+            && self.facts.tsconfig(at).is_none())
+        .then_some(
+            "no tsconfig.json here or above. Add the project's typecheck command as a custom check",
+        );
+        if let Some(why) = typecheck_off {
+            self.leave(source, why);
+        }
         self.parts.push(Part {
             name,
             source: source.to_owned(),
             language,
             runner,
             tests,
+            typecheck_off,
         });
     }
 

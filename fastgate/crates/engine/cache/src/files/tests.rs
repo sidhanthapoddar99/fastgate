@@ -21,8 +21,8 @@ mod walk;
 type Hook = Box<dyn FnOnce()>;
 
 thread_local! {
-    /// How far this thread's looks are ahead of the clock, so a fixture's new files are quiet.
-    pub(super) static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    /// Each test can hold the clock still while Git and the file system do their work.
+    static FIXED: Cell<Option<SystemTime>> = const { Cell::new(None) };
     /// The caller and its parallel readers share a counter for this test alone.
     pub(super) static HASHED: Arc<AtomicU64> = Arc::default();
     static IGNORED_LISTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -215,9 +215,20 @@ impl Fixture {
     }
 }
 
-/// Looks from now on treat every stamp so far as old enough to vouch.
+pub(crate) fn now() -> SystemTime {
+    FIXED.get().unwrap_or_else(SystemTime::now)
+}
+
+/// Make every look see this file at its write time.
+pub(crate) fn just_written(path: &Path) -> SystemTime {
+    let at = fs::metadata(path).unwrap().modified().unwrap();
+    FIXED.set(Some(at));
+    at
+}
+
+/// Put the look beyond the quiet window, including writes during fixture setup.
 pub(crate) fn later() {
-    AHEAD.set(Duration::from_secs(10));
+    FIXED.set(Some(SystemTime::now() + Duration::from_secs(60)));
 }
 
 fn names(files: &[&str]) -> Vec<PathBuf> {

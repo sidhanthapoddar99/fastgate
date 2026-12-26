@@ -82,12 +82,7 @@ pub(super) fn execute(
         verdict.diagnostics.extend(list.warnings(target.name));
     }
     stop(req, target, &mut verdict, &batch, phase);
-    let outcome = match verdict.status {
-        _ if verdict.filter_missed => target::Outcome::Filtered,
-        TargetStatus::Passed => target::Outcome::Passed,
-        TargetStatus::Failed => target::Outcome::Failed(super::StopReason::CaseFailure),
-        _ => target::Outcome::Failed(super::StopReason::CouldNotRun),
-    };
+    let outcome = target::outcome(&verdict, target::Build::Judged);
     let samples = Samples {
         peak,
         used,

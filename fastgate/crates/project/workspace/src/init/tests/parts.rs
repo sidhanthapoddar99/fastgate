@@ -96,3 +96,24 @@ fn each_tool_of_the_project_gives_its_check() {
         assert_eq!(checks(&checked(dir.path(), &found, files)), want);
     }
 }
+
+#[test]
+fn typescript_without_a_project_above_the_code_needs_its_own_command() {
+    let manifest = r#"{"scripts":{"test":"jest"},"devDependencies":{"typescript":"5"}}"#;
+    let files = [
+        ("web/package.json", manifest),
+        ("web/src/tsconfig.json", "{}"),
+        ("web/tests/tsconfig.json", "{}"),
+        ("web/tests/a.test.ts", ""),
+    ];
+    let found = given(&files);
+    let text = boundaries(&found);
+    assert!(text.contains("typecheck: false"), "{text}");
+    assert!(text.contains("tsconfig.json") && text.contains("custom"));
+    assert!(found.project.contains("without: [lint, typecheck]"));
+    assert!(super::left(&found).iter().any(|s| s.contains("typecheck")));
+
+    let inherited = given(&[&files[..], &[("tsconfig.json", "{}")]].concat());
+    assert!(!boundaries(&inherited).contains("typecheck: false"));
+    assert!(inherited.project.contains("without: [lint]"));
+}

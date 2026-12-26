@@ -113,7 +113,7 @@ pub(super) fn look(
 
 fn now() -> SystemTime {
     #[cfg(test)]
-    return SystemTime::now() + super::tests::AHEAD.get();
+    return super::tests::now();
     #[cfg(not(test))]
     SystemTime::now()
 }

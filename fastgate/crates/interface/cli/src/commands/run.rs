@@ -17,6 +17,7 @@ use fastgate_base::env::{GUARD_ENV, PYTEST_PRELOAD_ENV};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::Guard;
+use fastgate_run::TargetStatus;
 use fastgate_run::contract::{Filter, Slots};
 use fastgate_run::recipes::{Blocks, Moment};
 use fastgate_store::{Area, Home, ProjectId};
@@ -521,6 +522,11 @@ fn leaf_evidence(
     };
     let reason = match target.parts.as_slice() {
         [session::PartReport::Result { reason, .. }] => *reason,
+        // No failed case row exists for an empty suite. Without the reason
+        // the coordinator would infer a build failure and stop its peers.
+        [] if target.status == TargetStatus::NoTests && !target.filter_missed => {
+            Some(session::StopReason::CaseFailure)
+        }
         _ => None,
     };
     outcome.job_evidence(LeafEvidence {

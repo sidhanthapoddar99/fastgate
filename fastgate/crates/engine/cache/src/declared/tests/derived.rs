@@ -383,7 +383,7 @@ fn a_second_link_that_leaves_the_checkout_is_refused() {
 #[test]
 fn hints_are_written_once_and_read_by_the_next_run() {
     use crate::declared::Hints;
-    use fastgate_base::test_wait::once;
+    use crate::files::tests::{just_written, later};
 
     let fixture = Fixture::new();
     let (store, root) = (fixture.store(), &fixture.main.root);
@@ -402,8 +402,10 @@ fn hints_are_written_once_and_read_by_the_next_run() {
     assert!(none.is_empty());
     let keep = |known: &Hints| store.keep_hints(root, known, std::iter::once(&collect()));
     // A file that was written a moment ago gives no hint, because its time can hide the next edit.
+    just_written(&tool);
     assert!(keep(&none).is_none());
-    let kept = once(|| keep(&none).ok_or("a hint for the compiler"));
+    later();
+    let kept = keep(&none).expect("a hint for the compiler");
     let known = store.hints(root);
     assert_eq!(known.len(), kept.len());
     assert!(keep(&known).is_none());

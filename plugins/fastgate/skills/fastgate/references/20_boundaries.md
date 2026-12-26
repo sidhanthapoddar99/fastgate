@@ -189,6 +189,8 @@ test:
   smoke: { root: apps/api, packages: [server], programs: [lib] }
 ```
 
+A Rust group such as `docs: { programs: [doc], packages: [core, bridge] }` expects suites only from libraries Cargo can doctest. A `cdylib` alone has none. A library that also builds an `rlib` still runs. A group with no cases fails with FG6013.
+
 With no boundary `root`, Rust looks for `Cargo.toml` in the group's folder and its parents. A working folder outside the Cargo project can still use the boundary's manifest. Go package paths start at the group's folder. Lint, format and type checks still follow the boundary. Keep the code in `paths` or `uses` so edits count for the pass.
 
 ## Files that a test reads

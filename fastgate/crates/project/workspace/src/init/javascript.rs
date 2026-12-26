@@ -5,8 +5,8 @@ use super::links::Project;
 use super::script::{Call, call};
 use super::tools::usual_tests;
 use super::tree::{Tree, folder, upward, within};
-use super::{Scan, Tests};
-use crate::config::form::facts::is_test;
+use super::{Part, Scan, Tests};
+use crate::config::form::facts::{Facts, is_test};
 use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 use serde_json::Value;
@@ -173,4 +173,32 @@ fn project(at: &str, manifest: &Value) -> Project {
         names: needs().map(|(name, _)| name.clone()).collect(),
         paths: needs().filter_map(path).collect(),
     }
+}
+
+/// A folder list lets Jest apply its own regular expression, even when a nested
+/// project splits the boundary into globs that would require a list of files.
+pub(super) fn jest_files(part: &mut Part, facts: &Facts<'_>) -> Option<String> {
+    let at = folder(&part.source);
+    let Tests::Suite(suite) = &mut part.tests else {
+        return None;
+    };
+    if part.runner != Some(Runner::Jest) || !suite.files.is_empty() {
+        return None;
+    }
+    let roots = facts.jest_roots(at)?;
+    let overrides = suite.flags.iter().any(|flag| {
+        let key = flag.split('=').next().unwrap_or(flag);
+        matches!(
+            key,
+            "-c" | "--config" | "--projects" | "--rootDir" | "--roots"
+        )
+    });
+    if !roots.is_empty() && !overrides {
+        suite.files = roots;
+        return None;
+    }
+    suite.files.push("**".to_owned());
+    let hint = "Jest uses testRegex. To narrow test.unit.files, replace ** with every test folder \
+                from the repository root";
+    Some(hint.to_owned())
 }
