@@ -42,7 +42,11 @@ pub(super) enum Placement<'a> {
 pub(super) enum CaptureOutput<'a> {
     Bounded(ByteBudget),
     /// The caller owns the streams, and sees the workload's PID once it runs.
-    Redirected([Stdio; 2], &'a mut dyn FnMut(Option<u32>) -> bool),
+    Redirected(
+        [Stdio; 2],
+        &'a mut dyn FnMut(Option<u32>) -> bool,
+        Option<&'a mut Option<Duration>>,
+    ),
 }
 
 /// What one capture learned. A capture gives it as a whole, never as an error alone, so each way
@@ -224,13 +228,14 @@ impl Session {
     /// Observe a verified workload PID, or request retirement before one is available.
     /// The observer must return promptly so the supervisor can enforce its deadlines.
     /// The startup deadline covers authorization. The worker owns its workload deadlines.
-    pub fn run_redirected_observed(
+    pub fn run_counted(
         &self,
         command: &Command,
         startup_limit: Duration,
         sink: Sink,
         check: WorkCheck<'_>,
         observe: &mut dyn FnMut(Option<u32>) -> bool,
+        cpu: Option<&mut Option<Duration>>,
     ) -> ObservedRun {
         let streams = match streams(sink) {
             Ok(streams) => streams,
@@ -247,7 +252,7 @@ impl Session {
         let ran = self.run_with_gate(
             command,
             startup_limit,
-            CaptureOutput::Redirected(streams, observe),
+            CaptureOutput::Redirected(streams, observe, cpu),
             Some(check),
         );
         let run = ObservedRun {
@@ -292,10 +297,10 @@ impl Session {
         let index = self.index.fetch_add(1, Ordering::Relaxed);
         let slice = self.slice.as_ref().map(|scope| scope.target(index));
         let marker = self.scratch.path().join(format!("ready-{index}"));
-        let (bytes, streams, observer) = match output {
-            CaptureOutput::Bounded(bytes) => (bytes, None, None),
-            CaptureOutput::Redirected(streams, observe) => {
-                (ByteBudget::new(0), Some(streams), Some(observe))
+        let (bytes, streams, observer, cpu) = match output {
+            CaptureOutput::Bounded(bytes) => (bytes, None, None, None),
+            CaptureOutput::Redirected(streams, observe, cpu) => {
+                (ByteBudget::new(0), Some(streams), Some(observe), cpu)
             }
         };
         let redirected = streams.is_some();
@@ -377,6 +382,13 @@ impl Session {
             }
             seen
         });
+        // Each command owns a fresh slice. Retirement can remove its final counter.
+        if let Some(cpu) = cpu {
+            *cpu = slice
+                .as_ref()
+                .and_then(|s| s.cpu_usec().ok().flatten())
+                .map(Duration::from_micros);
+        }
         self.finish(captured, Placed { slice, kills }, &marker, limit)
     }
 

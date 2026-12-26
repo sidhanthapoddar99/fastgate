@@ -128,3 +128,47 @@ fn a_recipe_output_counts_execute_permission_but_not_its_other_mode_bits() {
         assert_eq!(got, want, "mode {mode}: {report:#}");
     }
 }
+
+/// A recipe can leave every byte in place yet make one program unusable.
+#[cfg(target_os = "linux")]
+#[test]
+fn changing_one_execute_bit_reruns_the_check_without_reading_other_settled_outputs() {
+    use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+    use std::mem::MaybeUninit;
+
+    let types = TYPES.replace("made/types", "'made/**'");
+    let config = [("boundaries/app.yaml", APP), ("recipes/types.yaml", &types)];
+    let project = Project::custom_with(&config);
+    project.write(".gitignore", "/made/\n");
+    project.write("seed/input.txt", "700");
+    project.write("note", "test -x made/tool\n");
+    project.write(
+        "seed/types",
+        "echo made >> GIT/made\nchmod $(cat seed/input.txt) made/tool\n",
+    );
+    for index in 0..64 {
+        project.write(&format!("made/other{index}"), "unchanged");
+    }
+    project.write("made/tool", "same bytes");
+    commit(project.root(), "a generator that changes permissions");
+    let run = || asked(&project, &["run"], &BOTH[..1]);
+    assert_eq!(run().0, (1, 0, 0));
+    // The next look must be past the filesystem's quiet window to save settled stamps.
+    std::thread::sleep(fastgate_base::fs::file::QUIET);
+    assert_eq!(run().0, (0, 1, 0));
+    let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).unwrap();
+    inotify::add_watch(&fd, project.root().join("made"), WatchFlags::ACCESS).unwrap();
+    project.write("seed/input.txt", "600");
+    let (got, report) = run();
+    let mut buffer = [MaybeUninit::uninit(); 4096];
+    let mut reader = inotify::Reader::new(fd, &mut buffer);
+    let mut reads = std::collections::BTreeSet::new();
+    while let Ok(event) = reader.next() {
+        assert!(!event.events().contains(ReadFlags::QUEUE_OVERFLOW));
+        if let Some(name) = event.file_name() {
+            reads.insert(name.to_bytes().to_vec());
+        }
+    }
+    assert_eq!(reads, std::collections::BTreeSet::from([b"tool".to_vec()]));
+    assert_eq!(got, (1, 0, 1), "{report:#}");
+}

@@ -1,17 +1,17 @@
 //! The files that globs name below the project, and what is in them.
 
+mod outputs;
+
 use super::record::Files;
-use fastgate_base::fs::file;
 use fastgate_base::hex;
 use fastgate_base::ignored::{CACHE_TAG, NODE_CACHES, TOOL_CACHES, ctest_note};
 use fastgate_cache::outputs::{cache_name, tagged};
 use fastgate_workspace::select::Pattern;
 use fastgate_workspace::select::chosen::{Chosen, taken};
+pub(super) use outputs::{Seen, look, seen};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::io::Read;
 use std::path::Path;
-use std::time::SystemTime;
 
 /// The most entries that one look goes over.
 const MOST: usize = 200_000;
@@ -214,9 +214,8 @@ fn cache(name: &str) -> bool {
     name == "node_modules" || cache_name(name)
 }
 
-/// The fewest items for which one more thread pays: files to read, and files to ask for their state.
+/// The fewest files to read for which one more thread pays.
 pub(super) const READ: usize = 32;
-const ASKED: usize = 1000;
 
 /// What `work` gives for each item, in their order, on as many threads as this process may use when
 /// each has `share` items.
@@ -233,67 +232,6 @@ pub(super) fn on_threads<T: Sync, R: Send>(
 
 fn told(path: &str, why: &std::io::Error) -> String {
     format!("`{path}` could not be read: {why}")
-}
-
-/// A short record can stand only for quiet files. Keep the execute bits in the same
-/// order as the names so the full look needs no second metadata call.
-pub(super) struct Seen {
-    pub digest: Option<String>,
-    executable: Vec<bool>,
-}
-
-pub(super) fn seen(root: &Path, files: &BTreeSet<String>) -> Result<Seen, String> {
-    let quiet = file::quiet_before(SystemTime::now());
-    let files: Vec<&String> = files.iter().collect();
-    let state = |path: &&String| {
-        let (mut hash, full) = (Sha256::new(), root.join(path));
-        let meta = full.symlink_metadata().map_err(|why| told(path, &why))?;
-        let mut steady = feed_state(&mut hash, path, &meta) < quiet;
-        let mut executable = executes(&meta);
-        if meta.is_symlink()
-            && let Ok(behind) = full.metadata()
-            && !behind.is_dir()
-        {
-            executable = executes(&behind);
-            steady &= feed_state(&mut hash, path, &behind) < quiet;
-        }
-        Ok((steady, hash.finalize(), executable))
-    };
-    let states = on_threads((&files, ASKED), state)?;
-    let mut hash = Sha256::new_with_prefix(b"recipe outputs with execute bits");
-    let mut steady = true;
-    let mut executable = Vec::with_capacity(states.len());
-    for (quiet, state, runs) in states {
-        hash.update(state);
-        steady &= quiet;
-        executable.push(runs);
-    }
-    let digest = steady.then(|| hex::encode(hash.finalize()));
-    Ok(Seen { digest, executable })
-}
-
-fn executes(meta: &std::fs::Metadata) -> bool {
-    meta.is_file() && file::executable(file::attributes(meta))
-}
-
-/// The content of `files`, whose state is `seen`, without reading one when `prior` saw the same.
-pub(super) fn look(
-    root: &Path,
-    (files, state): (&BTreeSet<String>, &Seen),
-    prior: Option<&Files>,
-) -> Result<Files, String> {
-    let seen = state.digest.clone();
-    if let Some(prior) = prior.filter(|prior| seen.is_some() && prior.seen == seen) {
-        return Ok(prior.clone());
-    }
-    let files: Vec<_> = files.iter().zip(&state.executable).collect();
-    let digest = |(path, runs): &(&String, &bool)| {
-        let mut hash = Sha256::new_with_prefix([u8::from(**runs)]);
-        feed_content(&mut hash, &root.join(path)).map_err(|why| told(path, &why))?;
-        Ok(((*path).clone(), hex::encode(hash.finalize())))
-    };
-    let each = on_threads((&files, READ), digest)?.into_iter().collect();
-    Ok(Files { each, seen })
 }
 
 impl Files {
@@ -332,39 +270,4 @@ fn holds(reads: &[Pattern]) -> impl Fn(&str) -> bool + use<> {
 fn feed(hash: &mut Sha256, part: &[u8]) {
     hash.update((part.len() as u64).to_le_bytes());
     hash.update(part);
-}
-
-fn feed_content(hash: &mut Sha256, path: &Path) -> std::io::Result<()> {
-    if path.symlink_metadata()?.is_symlink() {
-        let to = std::fs::read_link(path)?;
-        feed(hash, to.as_os_str().as_encoded_bytes());
-        if !path.exists() || path.is_dir() {
-            return Ok(());
-        }
-    }
-    let mut file = std::fs::File::open(path)?;
-    let mut own = Sha256::new();
-    let mut part = vec![0; 64 << 10];
-    loop {
-        match file.read(&mut part)? {
-            0 => break,
-            read => own.update(&part[..read]),
-        }
-    }
-    hash.update(own.finalize());
-    Ok(())
-}
-
-/// Adds what the file system says of a file, and gives the time of its last change of any kind. A
-/// system that keeps no such time says that the file changed just now.
-fn feed_state(hash: &mut Sha256, path: &str, meta: &std::fs::Metadata) -> (i64, i64) {
-    let (written, changed) = (file::modified(meta), file::changed(meta));
-    feed(hash, path.as_bytes());
-    hash.update(meta.len().to_le_bytes());
-    hash.update(file::attributes(meta).to_le_bytes());
-    for (seconds, rest) in [Some(written), changed].into_iter().flatten() {
-        hash.update(seconds.to_le_bytes());
-        hash.update(rest.to_le_bytes());
-    }
-    changed.map_or((i64::MAX, 0), |changed| changed.max(written))
 }

@@ -45,6 +45,10 @@ blocks:
 
 Blocks run side by side, unless one depends on another. A boundary names the whole recipe, `engine`, or one block, `engine.words`.
 
+When checks run beside recipes, ready blocks share up to half the run’s threads. A block asks for its highest average core use across successful runs with the same settings, rounded up. This keeps a busy run from permanently slowing a parallel build. Without a CPU measurement it asks for the full half. A waiting block needs none.
+
+For example, on eight threads, `words` can start with four while `wasm` waits. If `words` used one core, next time an independent check with `parallel: true` can take seven. A script that starts workers should respect `$FASTGATE_LEASE_THREADS`. The number can change between runs and stays fixed once the command starts. When all checks wait for recipes, the commands still get the run’s width.
+
 | Key | Meaning |
 |---|---|
 | `description` | what it makes |
@@ -74,6 +78,8 @@ At the top, `language`, `platform`, `args`, `env`, `limit` and `root` hold for a
 - a block or a recipe before it wrote something else. When that one wrote the same content again, this one stays.
 
 **It runs every time** without `reads`, `packages` and a `language`, because nobody knows what it opens, and without `writes`, because nobody can say that the files are still there. The second case also gives a warning.
+
+A recent output is read again even when its size and timestamp match. Settled outputs with unchanged metadata can reuse their saved digests.
 
 Keep inputs stable until the recipe finishes. A temporary file that appears and disappears inside an ignored input folder between the two file checks can go unnoticed.
 

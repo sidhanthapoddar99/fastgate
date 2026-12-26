@@ -4,6 +4,8 @@
 
 Changed
 
+- When recipes and checks run side by side, ready recipes ask for their highest measured average core use with the same settings, rounded up. Parallel checks can use the rest. Without a measurement, recipes still get up to half the threads.
+- A recent edit to one generated file no longer makes fastgate read every settled output of its recipe again.
 - `fastgate why api.lint --changed HEAD` shows which file selected a lint, format or type check. Its last cache decision still appears separately.
 - When Cargo cannot supply the dependency graph offline, FG4028 explains why a Rust group keeps its full package list.
 - When none of a Rust group's packages supports doctests, FG6013 suggests removing the doctest group.
