@@ -192,3 +192,49 @@ fn a_run_names_eight_changed_files_and_folders_and_counts_the_rest() {
         "2 more working folders changed since the last run"
     );
 }
+
+/// The middle name lies across two pieces, and the last one ends as another name does.
+#[test]
+fn a_name_is_found_wherever_it_stands_in_a_program() {
+    use super::bytes::{ByteScanner, PIECE};
+    let dir = tempfile::tempdir().expect("a folder");
+    let inputs = [
+        "data/first.txt",
+        "data/across.txt",
+        "data/n.txt",
+        "data/absent.txt",
+    ];
+    let helpers = [("column.txt".to_owned(), "bin/column.txt".to_owned())];
+    let mut bytes = b"first.txt".to_vec();
+    bytes.resize(PIECE - 4, b'-');
+    bytes.extend_from_slice(b"across.txt");
+    bytes.resize(PIECE * 2 + 9, b'-');
+    bytes.extend_from_slice(b"column.txt");
+    let (full, empty) = (dir.path().join("full"), dir.path().join("empty"));
+    std::fs::write(&full, bytes).expect("write");
+    std::fs::write(&empty, "").expect("write");
+    let gone = dir.path().join("gone");
+    let scanner = || ByteScanner::new(dir.path(), inputs.map(str::to_owned), &helpers);
+    let first = scanner();
+    first.look(
+        [([1; 32], &*full), ([2; 32], &*empty), ([3; 32], &*gone)],
+        2,
+    );
+    let of = |names: &[&str]| {
+        names
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let hits = Some((
+        of(&["data/across.txt", "data/first.txt", "data/n.txt"]),
+        of(&["bin/column.txt"]),
+    ));
+    assert_eq!(first.matched([1; 32]), hits);
+    assert_eq!(first.matched([2; 32]), Some((of(&[]), of(&[]))));
+    assert_eq!(first.matched([3; 32]), None, "it cannot be read");
+    first.save(dir.path());
+    let later = scanner();
+    later.look([([1; 32], &*gone)], 2);
+    assert_eq!(later.matched([1; 32]), hits, "known by its digest");
+}

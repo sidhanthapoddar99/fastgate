@@ -2,15 +2,20 @@
 //! executables, cached beside the hash index by `(program_digest, names_digest)`.
 
 use aho_corasick::AhoCorasick;
+use fastgate_base::parallel;
 use fastgate_reuse::program::Hash;
 use sha2::{Digest, Sha256};
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::Path;
 
 const CACHE_FILE: &str = "byte-names.json";
 const MAX_CACHE_ENTRIES: usize = 10_000;
+/// How much of a program is held at a time, because one with debug data can be larger than the
+/// memory of the run. A file name is far shorter.
+pub(super) const PIECE: usize = 256 << 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Candidate {
@@ -25,7 +30,6 @@ pub(super) struct ByteScanner {
     by_name: BTreeMap<String, Vec<Candidate>>,
     names: Vec<String>,
     names_hex: String,
-    ac: OnceCell<Option<AhoCorasick>>,
     cache: RefCell<BTreeMap<String, Vec<String>>>,
     dirty: Cell<bool>,
 }
@@ -65,7 +69,6 @@ impl ByteScanner {
                 by_name,
                 names,
                 names_hex: String::new(),
-                ac: OnceCell::new(),
                 cache: RefCell::new(BTreeMap::new()),
                 dirty: Cell::new(false),
             };
@@ -82,34 +85,53 @@ impl ByteScanner {
             by_name,
             names,
             names_hex,
-            ac: OnceCell::new(),
             cache: RefCell::new(cache),
             dirty: Cell::new(false),
         }
     }
 
-    /// Returns `(checkout_rels, build_exe_rels)` whose file name stands in `program`'s bytes.
-    pub(super) fn matched(
+    /// Reads each of `programs` that no earlier look knows by its digest, `width` at a time.
+    pub(super) fn look<'a>(
         &self,
-        program: &Path,
-        program_digest: Hash,
-    ) -> Option<(Vec<String>, Vec<String>)> {
+        programs: impl IntoIterator<Item = (Hash, &'a Path)>,
+        width: usize,
+    ) {
+        if self.names.is_empty() {
+            return;
+        }
+        let programs: BTreeMap<String, &Path> = programs
+            .into_iter()
+            .map(|(digest, path)| (self.key(digest), path))
+            .filter(|(key, _)| !self.cache.borrow().contains_key(key))
+            .collect();
+        if programs.is_empty() {
+            return;
+        }
+        let Ok(names) = AhoCorasick::new(&self.names) else {
+            return;
+        };
+        let programs: Vec<(String, &Path)> = programs.into_iter().collect();
+        let done = parallel::ordered(&programs, width, |(_, path)| names_in(&names, path).ok());
+        for ((key, _), done) in programs.into_iter().zip(done) {
+            if let Some(found) = done.flatten() {
+                let found = found.into_iter().map(|at| self.names[at].clone()).collect();
+                self.cache.borrow_mut().insert(key, found);
+                self.dirty.set(true);
+            }
+        }
+    }
+
+    fn key(&self, program: Hash) -> String {
+        format!("{}:{}", fastgate_base::hex::encode(program), self.names_hex)
+    }
+
+    /// Returns `(checkout_rels, build_exe_rels)` whose file name stands in the bytes of the program
+    /// with this digest. `None` when [`Self::look`] could not read it.
+    pub(super) fn matched(&self, program: Hash) -> Option<(Vec<String>, Vec<String>)> {
         if self.names.is_empty() {
             return Some((Vec::new(), Vec::new()));
         }
-        let key = format!(
-            "{}:{}",
-            fastgate_base::hex::encode(program_digest),
-            self.names_hex
-        );
-        let hits = if let Some(cached) = self.cache.borrow().get(&key) {
-            cached.clone()
-        } else {
-            let found = self.scan_file(program)?;
-            self.cache.borrow_mut().insert(key, found.clone());
-            self.dirty.set(true);
-            found
-        };
+        let hits = self.cache.borrow().get(&self.key(program))?.clone();
         let mut checkout = BTreeSet::new();
         let mut exes = BTreeSet::new();
         for name in hits {
@@ -129,19 +151,6 @@ impl ByteScanner {
         Some((checkout.into_iter().collect(), exes.into_iter().collect()))
     }
 
-    fn scan_file(&self, program: &Path) -> Option<Vec<String>> {
-        let bytes = fs::read(program).ok()?;
-        let ac = self
-            .ac
-            .get_or_init(|| AhoCorasick::new(&self.names).ok())
-            .as_ref()?;
-        let mut matched = BTreeSet::new();
-        for hit in ac.find_overlapping_iter(&bytes) {
-            matched.insert(hit.pattern().as_usize());
-        }
-        Some(matched.into_iter().map(|i| self.names[i].clone()).collect())
-    }
-
     /// Persists newly scanned entries beside the hash index. A lost cache only costs a rescan.
     pub(super) fn save(&self, hash_dir: &Path) {
         if !self.dirty.get() {
@@ -155,6 +164,25 @@ impl ByteScanner {
         if let Ok(text) = serde_json::to_vec(&*cache) {
             let _ = fastgate_base::fs::atomic::write_unflushed(&hash_dir.join(CACHE_FILE), &text);
         }
+    }
+}
+
+/// Which of `names`, by their place in the list, stand in the file at `path`. The end of each piece
+/// is looked at again with the next one, so a name that lies across both is found.
+fn names_in(names: &AhoCorasick, path: &Path) -> io::Result<BTreeSet<usize>> {
+    let mut file = File::open(path)?;
+    let mut piece = vec![0; PIECE];
+    let again = names.max_pattern_len().saturating_sub(1);
+    let (mut held, mut found) = (0, BTreeSet::new());
+    loop {
+        let end = match file.read(&mut piece[held..])? {
+            0 => return Ok(found),
+            read => held + read,
+        };
+        let hits = names.find_overlapping_iter(&piece[..end]);
+        found.extend(hits.map(|hit| hit.pattern().as_usize()));
+        held = again.min(end);
+        piece.copy_within(end - held..end, 0);
     }
 }
 

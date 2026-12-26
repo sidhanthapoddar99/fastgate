@@ -7,6 +7,7 @@
 //! record carries a check of its own bytes, so a torn or zeroed one is read as none.
 
 use super::clock::{Identity, Time};
+use fastgate_base::parallel;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -60,21 +61,44 @@ impl Index {
     /// `moment` on a local file system.
     pub(crate) fn hash(&mut self, path: &Path, moment: Time) -> io::Result<(Hash, Identity)> {
         let id = Identity::of(&fs::metadata(path)?);
-        if let Some((known, hash)) = self.known.get(&(id.dev, id.ino))
-            && *known == id
-        {
-            return Ok((*hash, id));
+        if let Some(hash) = self.known_as(&id) {
+            return Ok((hash, id));
         }
         let (hash, id) = read(path)?;
+        self.remember(path, &id, hash, moment);
+        Ok((hash, id))
+    }
+
+    /// Reads those of `paths` that the index does not know, `width` at a time, so that
+    /// [`Self::hash`] finds them. One that cannot be read is left to it, which says why.
+    #[cfg_attr(not(any(test, target_os = "linux")), expect(dead_code))]
+    pub(crate) fn learn(&mut self, paths: &[&Path], moment: Time, width: usize) {
+        let unknown = |path: &&Path| {
+            fs::metadata(path).is_ok_and(|meta| self.known_as(&Identity::of(&meta)).is_none())
+        };
+        let unknown: Vec<&Path> = paths.iter().copied().filter(unknown).collect();
+        let done = parallel::ordered(&unknown, width, |path| read(path).ok());
+        for (path, done) in unknown.iter().zip(done) {
+            if let Some((hash, id)) = done.flatten() {
+                self.remember(path, &id, hash, moment);
+            }
+        }
+    }
+
+    fn known_as(&self, id: &Identity) -> Option<Hash> {
+        let (known, hash) = self.known.get(&(id.dev, id.ino))?;
+        (known == id).then_some(*hash)
+    }
+
+    fn remember(&mut self, path: &Path, id: &Identity, hash: Hash, moment: Time) {
         let local = *self
             .local
             .entry(id.dev)
             .or_insert_with(|| super::local(path));
         if local && id.settled(moment) {
-            self.added.extend_from_slice(&encode(&id, &hash));
-            self.known.insert((id.dev, id.ino), (id, hash));
+            self.added.extend_from_slice(&encode(id, &hash));
+            self.known.insert((id.dev, id.ino), (*id, hash));
         }
-        Ok((hash, id))
     }
 
     /// Appends what this process hashed, for later ones, and gives how many bytes. A lost record
