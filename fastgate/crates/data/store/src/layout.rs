@@ -188,7 +188,7 @@ pub enum CacheShare {
     Results,
     /// Path-trimmed Go build artifacts owned and keyed by Go.
     Go,
-    /// Where Go links test programs, and what a killed run left there.
+    /// The former Go link folder, still swept for old programs after an upgrade.
     GoTemp,
     /// What Jest compiled, and its list of each checkout's files.
     Jest,

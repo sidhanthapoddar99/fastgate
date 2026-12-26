@@ -64,7 +64,12 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
     asked.sort();
     asked.dedup();
     assert!(asked[0].starts_with("list -deps -test "), "{asked:?}");
-    assert_eq!(asked[1..], ["test -json -trimpath ./..."]);
+    // The first run has no content record, so it starts a fresh set of saved answers.
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    let test =
+        regex::Regex::new(r"^test -json -trimpath -skip=\^fastgate:[0-9a-f]{16}\$ \./\.\.\.$")
+            .unwrap();
+    assert!(test.is_match(&asked[1]), "{asked:?}");
     fs::write(dir.join("include/limit.h"), "#define LIMIT 99\n").unwrap();
     let (exit, asked, doc) = go(&["--no-cache"]);
     assert_eq!(exit, 1, "{doc}");

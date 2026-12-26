@@ -8,6 +8,8 @@ Fixed
 - `fastgate init` turns off the automatic TypeScript check when it cannot find a `tsconfig.json` at the boundary root or above it. It explains how to add the project's own command.
 - Rust groups with `programs: [doc]` no longer expect doctest reports from libraries that Cargo cannot doctest, such as a `cdylib` on its own.
 - With `--no-fail-fast`, a group that selects no cases still fails with FG6013 and other groups can finish.
+- A Go test that calls `chmod` on a fixture no longer makes unrelated packages run again.
+- Go tests share a shorter temporary path across worktrees so Unix sockets in `t.TempDir()` have room for their names.
 
 ## 0.9.5
 

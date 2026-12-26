@@ -20,10 +20,10 @@ fn after(home: &Path, root: &Path, runs: Vec<Run>) -> AfterAnswer {
 }
 
 /// Builds of a check whose checkout is gone, in the home's `cache`.
-fn left_behind(cache: &Path, checkouts: &Path) -> PathBuf {
+fn left_behind(project: &Path, checkouts: &Path) -> PathBuf {
     let checkout = checkouts.join("gone");
     fs::create_dir(&checkout).expect("a checkout");
-    let lint = cache.join("demo/lint");
+    let lint = project.join("lint");
     fs::create_dir_all(&lint).expect("the lint folder");
     let builds = lint.join(format!("checkout-{}", "a".repeat(32)));
     drop(upkeep::share(&builds, &checkout).expect("a build folder"));
@@ -127,7 +127,10 @@ fn the_look_of_the_day_says_which_run_graphs_it_began_anew() {
 fn without_a_note_of_it_there_is_no_look() {
     let dir = tempfile::tempdir().expect("a folder");
     let after = after(&dir.path().join("home"), dir.path(), Vec::new());
-    let builds = left_behind(&after.home.path(Area::Cache), dir.path());
+    let cache = after.home.path(Area::Cache);
+    let go = after.home.go_temp_root(&after.project);
+    let unrelated = left_behind(&go, dir.path());
+    let builds = left_behind(&cache.join("demo"), dir.path());
     drop(Turn::take(&after.home, false).expect("the lock is there"));
     let notes = after.home.path(Area::Cleanup);
     let close = |mode| {
@@ -144,6 +147,7 @@ fn without_a_note_of_it_there_is_no_look() {
         assert_eq!(after.look().len(), 1);
     }
     assert!(!builds.exists());
+    assert!(unrelated.exists(), "Go temporary files are not a project");
     assert!(!Day::read(&after.home).is_over());
 }
 

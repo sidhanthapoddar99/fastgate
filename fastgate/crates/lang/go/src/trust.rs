@@ -6,17 +6,19 @@
 //!
 //! - A file changed while the tests ran. The pass is of the old content, saved under the new time.
 //! - A file changed and kept its size and modification time, as `cp -p` and `touch -r` leave it.
-//!   The time of its last status change still tells, where the platform gives one.
+//!   A changed status time calls for another read, because chmod alone changes that time.
 //!
 //! After either, the results saved before are never asked for again: every later run carries a new
 //! `-skip` pattern that no test can match, and Go keys each result by that pattern.
 
+mod files;
+
 use crate::lists::Lists;
-use fastgate_base::fs::{atomic, file, flock};
+use fastgate_base::fs::{atomic, flock};
 use fastgate_base::{hex, time::unique};
 use fastgate_workspace::git::Repo;
+use files::Files;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The folder inside Go's build cache that says which results of each module to leave alone. It
@@ -26,26 +28,17 @@ const FOLDER: &str = "fastgate";
 const MARK: &str = "mark";
 /// A run that goes on, or was killed, with the state of the files when it started in its name.
 const OPEN: &str = "open-";
-/// Go saves no result that read a file this young, so a status change this soon after the last
-/// write was there when a result was saved.
-const YOUNG: i64 = 2;
-
-type Time = (i64, i64);
-
-/// The files a test of the module could open, each as it is now.
-struct Files {
-    seen: BTreeMap<String, Option<(u64, Time, Option<Time>)>>,
-    /// The latest status change that a file's modification time does not show.
-    hidden: Option<Time>,
-}
 
 /// One run that lets Go answer from its saved results.
 pub(crate) struct Trust {
     cache: PathBuf,
+    /// Worktrees share the module key until one has inputs Go cannot distinguish.
     folder: PathBuf,
+    /// File stamps, in-flight runs and lists of opened files belong to one worktree.
+    local: PathBuf,
     root: PathBuf,
     before: Files,
-    word: Option<String>,
+    word: String,
     open: PathBuf,
     _lock: flock::FileLock,
 }
@@ -62,21 +55,29 @@ impl Trust {
         forget: bool,
     ) -> Result<Self, String> {
         let root = scope(cwd, packages)?;
-        let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
-        let folder = cache.join(FOLDER).join(&hex::encode(key)[..16]);
-        std::fs::create_dir_all(&folder).map_err(|why| at(&folder, &why))?;
-        let before = Files::read(&root)?;
+        let repo = Repo::open_kept(&root).map_err(|fault| fault.cause)?;
+        let local = place(cache, &root, "")?;
+        let known = local.join("lock").is_file();
+        // Publish a new baseline only after retiring the answers it supersedes. Another
+        // run may start here at the same time, but the tests never hold this lock.
+        let _guard = guard(&local)?;
+        let old = Files::load(&local);
+        let before = Files::read(&root, &repo, old.as_ref())?;
         let state = before.digest();
-        settle_left(&folder, &state)?;
-        if forget {
+        let mut folder = answers(cache, &repo, &local)?;
+        settle_left(&local, &folder, &state)?;
+        if forget || before.hidden || (known && old.is_none()) {
+            folder = local.clone();
             mark(&folder)?;
         }
-        let (open, lock) = open(&folder, &state)?;
-        let mark = read(&folder.join(MARK))?;
+        let mark = current(&folder)?;
+        before.keep(&local, old.as_ref())?;
+        let (open, lock) = open(&local, &state)?;
         Ok(Self {
-            word: word(mark.as_deref(), before.hidden),
+            word: hex::encode(Sha256::digest(mark))[..16].to_owned(),
             cache: cache.to_owned(),
             folder,
+            local,
             root,
             before,
             open,
@@ -86,25 +87,26 @@ impl Trust {
 
     /// Go's lists of opened files that this checkout keeps.
     pub(crate) fn lists(&self) -> Lists {
-        Lists::take(&self.cache, &self.folder)
+        Lists::take(&self.cache, &self.local)
     }
 
     /// The flag that keeps Go from results saved before the last change it could not see. A `:` is
     /// in no test's name, so the pattern skips nothing.
-    pub(crate) fn skip(&self) -> Option<String> {
-        let word = self.word.as_ref()?;
-        Some(format!("-skip=^fastgate:{word}$"))
+    pub(crate) fn skip(&self) -> String {
+        format!("-skip=^fastgate:{}$", self.word)
     }
 
     /// Reads the files again after the run. When one changed and Go `saved` results meanwhile, the
     /// next run leaves them alone, and this names the file.
     pub(crate) fn finish(self, saved: bool) -> Result<Option<String>, String> {
         let changed = if saved {
-            let after = Files::read(&self.root)?;
+            let repo = Repo::open_kept(&self.root).map_err(|fault| fault.cause)?;
+            let after = Files::read(&self.root, &repo, Some(&self.before))?;
             self.before.changed(&after)
         } else {
             None
         };
+        let _guard = guard(&self.local)?;
         if changed.is_some() {
             mark(&self.folder)?;
         }
@@ -114,59 +116,42 @@ impl Trust {
     }
 }
 
-impl Files {
-    /// Every file below `root` that Git tracks or would add. Git lists them now, and never from a
-    /// listing the process kept, because a file that came since must make the state differ from
-    /// the one a left run started with. A Go file outside a `testdata` folder is left out, because
-    /// Go keys it by content where a program is built from it.
-    fn read(root: &Path) -> Result<Self, String> {
-        let listed = Repo::open_kept(root).and_then(|repo| repo.file_candidates());
-        let listed = listed.map_err(|fault| fault.cause)?;
-        let mut files = Self {
-            seen: BTreeMap::new(),
-            hidden: None,
-        };
-        for name in listed {
-            if name.ends_with(".go") && !name.split('/').any(|part| part == "testdata") {
-                continue;
-            }
-            let path = root.join(&name);
-            let stamp = match std::fs::metadata(&path) {
-                Ok(meta) if meta.is_dir() => continue,
-                Ok(meta) => Some((meta.len(), file::modified(&meta), file::changed(&meta))),
-                Err(why) if file::is_absent(&why) => None,
-                Err(why) => return Err(at(&path, &why)),
-            };
-            if let Some((_, modified, Some(changed))) = stamp
-                && changed.0 - modified.0 >= YOUNG
-            {
-                files.hidden = files.hidden.max(Some(changed));
-            }
-            files.seen.insert(name, stamp);
-        }
-        Ok(files)
+/// A backdated replacement can differ between checkouts under the same Go key. Once
+/// that happens, keep that checkout's answers separate even after its next source edit.
+fn answers(cache: &Path, repo: &Repo, local: &Path) -> Result<PathBuf, String> {
+    let path = local.join(MARK);
+    if path.try_exists().map_err(|why| at(&path, &why))? {
+        return Ok(local.to_owned());
     }
+    let common = repo.common_dir().map_err(|fault| fault.cause)?;
+    place(cache, &common.join(&repo.prefix), "module-")
+}
 
-    fn digest(&self) -> String {
-        let mut hash = Sha256::new();
-        for (name, stamp) in &self.seen {
-            hash.update(format!("{name}\0{stamp:?}\0"));
-        }
-        hex::encode(hash.finalize())[..32].to_owned()
-    }
+fn place(cache: &Path, path: &Path, prefix: &str) -> Result<PathBuf, String> {
+    let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    let name = format!("{prefix}{}", &hex::encode(key)[..16]);
+    let folder = cache.join(FOLDER).join(name);
+    std::fs::create_dir_all(&folder).map_err(|why| at(&folder, &why))?;
+    Ok(folder)
+}
 
-    /// One file that is not in `after` as it is here.
-    fn changed(&self, after: &Self) -> Option<String> {
-        let gone = self
-            .seen
-            .iter()
-            .find(|(name, stamp)| after.seen.get(*name) != Some(stamp));
-        let new = || {
-            let mut names = after.seen.keys();
-            names.find(|name| !self.seen.contains_key(*name))
-        };
-        gone.map(|(name, _)| name).or_else(new).cloned()
+/// Start one new generation for the module, even if two worktrees are its first users.
+fn current(folder: &Path) -> Result<String, String> {
+    let path = folder.join(MARK);
+    match std::fs::read_to_string(&path) {
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
+            let _ = atomic::create_new(&path, unique().as_bytes()).map_err(|fault| fault.cause)?;
+            std::fs::read_to_string(&path).map_err(|why| at(&path, &why))
+        }
+        other => other.map_err(|why| at(&path, &why)),
     }
+}
+
+fn guard(folder: &Path) -> Result<flock::FileLock, String> {
+    let path = folder.join("lock");
+    flock::open_lock_file_nonblocking(&path)
+        .and_then(flock::FileLock::exclusive)
+        .map_err(|why| at(&path, &why))
 }
 
 /// The folder whose files the tests can open and Go checks again: the module's, or the whole
@@ -183,9 +168,9 @@ fn scope(cwd: &Path, packages: &[String]) -> Result<PathBuf, String> {
     }
 }
 
-/// Deals with runs that did not finish. Their results may be saved, so a change since one started
-/// counts as a change during it. A run that still goes on keeps its file and looks for itself too.
-fn settle_left(folder: &Path, state: &str) -> Result<(), String> {
+/// A killed run may have saved results without checking its inputs afterwards. Retire
+/// answers only if its inputs changed. A live neighbour keeps its file for its own check.
+fn settle_left(folder: &Path, module: &Path, state: &str) -> Result<(), String> {
     let entries = std::fs::read_dir(folder).map_err(|why| at(folder, &why))?;
     for entry in entries {
         let entry = entry.map_err(|why| at(folder, &why))?;
@@ -193,10 +178,11 @@ fn settle_left(folder: &Path, state: &str) -> Result<(), String> {
         let Some(started) = name.to_str().and_then(|name| name.strip_prefix(OPEN)) else {
             continue;
         };
+        let held = flock::held(&entry.path());
         if !started.starts_with(state) {
-            mark(folder)?;
+            mark(module)?;
         }
-        if flock::held(&entry.path()) == Some(false) {
+        if held == Some(false) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -216,21 +202,6 @@ fn mark(folder: &Path) -> Result<(), String> {
     atomic::write(&folder.join(MARK), unique().as_bytes())
         .map(drop)
         .map_err(|fault| fault.cause)
-}
-
-fn read(path: &Path) -> Result<Option<String>, String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(why) => Err(at(path, &why)),
-    }
-}
-
-fn word(mark: Option<&str>, hidden: Option<Time>) -> Option<String> {
-    (mark.is_some() || hidden.is_some()).then(|| {
-        let text = format!("{mark:?} {hidden:?}");
-        hex::encode(Sha256::digest(text))[..16].to_owned()
-    })
 }
 
 fn at(path: &Path, why: &std::io::Error) -> String {

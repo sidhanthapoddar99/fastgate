@@ -131,3 +131,25 @@ func TestIgnored(t *testing.T) {
     write(dir, "reader/data.txt", "wrong size");
     fails(&sample);
 }
+
+#[test]
+fn chmod_in_one_package_keeps_the_other_packages_result() {
+    let test = r#"package reader
+import ("os"; "testing")
+func TestMode(t *testing.T) {
+    if err := os.Chmod("testdata/file", 0o600); err != nil { t.Fatal(err) }
+}"#;
+    let sample = module(test);
+    let dir = sample.dir.path();
+    write(dir, "reader/testdata/file", "fixture");
+    let file = fs::File::open(dir.join("reader/testdata/file")).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    let edited = test.replace("TestMode", "TestModeAgain");
+    write(dir, "reader/reader_test.go", &edited);
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    assert_eq!(doc["targets"][0]["cached_by_go"]["packages"], 1, "{doc}");
+}

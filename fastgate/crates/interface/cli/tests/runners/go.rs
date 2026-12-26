@@ -155,7 +155,7 @@ fn cache_reason(doc: &Value) -> &str {
 fn project_cache(sample: &Sample) -> PathBuf {
     let cache = sample.home.path().join("fastgate/cache");
     let mut projects = fs::read_dir(cache).unwrap().flatten().map(|it| it.path());
-    let project = projects.find(|path| path.is_dir());
+    let project = projects.find(|path| path.join(fastgate_store::PROJECT_ID_FILE).is_file());
     project.expect("the project's cache").join("go")
 }
 

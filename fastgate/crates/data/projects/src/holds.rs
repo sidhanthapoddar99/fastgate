@@ -41,7 +41,11 @@ pub(crate) const fn holds(area: Area) -> Holds {
 /// The folders an entry keeps for `project`. One that belongs to the project alone may not be there.
 pub(crate) fn folders(home: &Home, area: Area, project: &ProjectId) -> io::Result<Vec<PathBuf>> {
     if holds(area) != Holds::Places {
-        return Ok(vec![folder(home, area, project)]);
+        let mut paths = vec![folder(home, area, project)];
+        if area == Area::Cache {
+            paths.extend(home.go_temp_of(project)?);
+        }
+        return Ok(paths);
     }
     let mut all = run_graphs::all(home)?;
     all.retain(|kept| kept.project.as_ref() == Some(project));
@@ -81,11 +85,24 @@ pub(crate) fn left_aside(home: &Home, project: &ProjectId) -> io::Result<Vec<Pat
             all => all?,
         };
         let before = format!("{}{}-", run_graphs::ASIDE, name.to_string_lossy());
+        let short = (area == Area::Cache).then(|| {
+            let root = home.go_temp_root(project);
+            format!(
+                "{}{}-",
+                run_graphs::ASIDE,
+                root.file_name().unwrap().to_string_lossy()
+            )
+        });
         for one in all {
             let path = one?.path();
             let name = path.file_name().and_then(|name| name.to_str());
-            let at = name.and_then(|name| name.strip_prefix(&before));
-            if at.is_some_and(|at| at.parse::<u32>().is_ok()) {
+            let matches = |prefix: &str| {
+                name.and_then(|name| name.strip_prefix(prefix))
+                    .is_some_and(|at| at.parse::<u32>().is_ok())
+            };
+            if matches(&before)
+                || (short.as_deref().is_some_and(matches) && Home::owns_go_temp(&path, project)?)
+            {
                 left.push(path);
             }
         }
@@ -124,7 +141,7 @@ impl Bytes {
         Self {
             logs: logs.try_fold(0u64, |sum, bytes| Some(sum.saturating_add(bytes?))),
             // Whatever is no pass counts here, also what a newer fastgate keeps beside them.
-            builds: taken(&cache)
+            builds: all_taken(folders(home, Area::Cache, project).ok())
                 .zip(passes)
                 .map(|(all, passes)| all.saturating_sub(passes)),
             passes,

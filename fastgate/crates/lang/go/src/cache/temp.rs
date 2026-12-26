@@ -26,7 +26,7 @@ pub(crate) fn apply(
         return Ok(());
     }
     let folder = shared()?;
-    sweep(&folder, SystemTime::now());
+    sweep(&folder);
     let path = folder.into_os_string().into_string().map_err(|_| {
         Diagnostic::error(
             &code::CANNOT_START,
@@ -38,13 +38,23 @@ pub(crate) fn apply(
     Ok(())
 }
 
-/// Removes what is older than a day at `now`. What cannot be read or removed stays for the next
+/// Removes what is older than a day. What cannot be read or removed stays for the next
 /// run: it takes disk space and can change no result.
-fn sweep(folder: &Path, now: SystemTime) {
+pub fn sweep(folder: &Path) {
+    if fastgate_base::fs::regular::open_plain_dir(folder).is_ok() {
+        sweep_at(folder, SystemTime::now());
+    }
+}
+
+fn sweep_at(folder: &Path, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
     for entry in entries.flatten() {
+        // Hidden files belong to the store, including the claim on this short name.
+        if entry.file_name().as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
         let Ok(meta) = entry.metadata() else {
             continue;
         };
@@ -72,11 +82,14 @@ mod tests {
         let left = folder.path().join("go-build1");
         std::fs::create_dir_all(left.join("b001")).expect("a leftover");
         std::fs::write(left.join("b001/a.test"), "program").expect("its program");
+        let owner = folder.path().join(".owner");
+        std::fs::write(&owner, "project").unwrap();
         let now = SystemTime::now();
-        sweep(folder.path(), now + LEFT - Duration::from_secs(60));
+        sweep_at(folder.path(), now + LEFT - Duration::from_secs(60));
         assert!(left.exists(), "it may be a run's that still goes on");
-        sweep(folder.path(), now + LEFT + Duration::from_secs(60));
+        sweep_at(folder.path(), now + LEFT + Duration::from_secs(60));
         assert!(!left.exists());
+        assert!(owner.exists(), "sweeping must preserve the project claim");
     }
 
     #[test]
