@@ -12,6 +12,7 @@ fn project(file: File, held: &Value) -> Project {
     let mut files = vec![
         ("Cargo.toml", cargo),
         ("src/lib.rs", ""),
+        ("lib/more.rs", ""),
         (
             ".fastgate/boundaries/base.yaml",
             "paths: [src/**]\ncustom: { one: { type: check, run: [a] } }\n",
