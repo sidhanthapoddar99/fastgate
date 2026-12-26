@@ -26,6 +26,16 @@ pub struct Work {
 }
 
 impl Scope {
+    /// A program has its own failure scope but shares its target's withdrawals.
+    pub(super) fn owner(&self) -> NewName {
+        if self.is_program() {
+            let (target, _) = self.name.split_once('\0').expect("a program has a target");
+            new_name(Kind::Test, target.as_bytes())
+        } else {
+            new_name(self.kind, self.name.as_bytes())
+        }
+    }
+
     /// Whether this scope belongs to a single test program rather than a whole target or check.
     pub fn is_program(&self) -> bool {
         self.kind == Kind::Program
@@ -71,7 +81,7 @@ impl Results {
     pub fn graph_program_work(&self, target: &str, case_id: &str, digest: &[u8; 32]) -> Work {
         let scope = self.graph_program_scope(target, case_id);
         let mut hash = Sha256::new();
-        feed(&mut hash, b"program work", &VERSION.to_le_bytes());
+        feed(&mut hash, b"program work by target", &VERSION.to_le_bytes());
         feed(&mut hash, b"kind", &[Kind::Program as u8]);
         feed(&mut hash, b"target", target.as_bytes());
         feed(&mut hash, b"case", case_id.as_bytes());

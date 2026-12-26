@@ -103,9 +103,10 @@ fn program_passes_round_trip_in_batch_and_isolate_reds_by_program() {
     assert!(answers[0].is_err());
     assert!(answers[1].is_ok());
 
-    // A marks bump (e.g., cache clear or target withdrawal) invalidates `b` too.
+    // Withdrawing the target must also invalidate the remaining program.
+    run3.withdraw(false, "c.unit");
     let stale = run3.answers(
-        vec![case.program_question(b, 8)],
+        vec![case.program_question(b, 7)],
         (&case.fixture.store, &ReadFiles::default()),
     );
     assert!(stale[0].is_err());

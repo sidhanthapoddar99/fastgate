@@ -142,7 +142,7 @@ impl Keeper {
         })?;
         let new_names: Vec<_> = pending
             .iter()
-            .map(|w| new_name(w.scope.kind, w.scope.name.as_bytes()))
+            .map(|w| w.scope.owner())
             .collect();
         let names = self.numbers(new_names)?;
         let starts: Vec<_> = pending
