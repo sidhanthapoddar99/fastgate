@@ -314,9 +314,7 @@ impl Built {
     /// A project file the runner loaded, checked and saved like a compiler input.
     pub fn loaded_file(&mut self, root: &Path, path: &Path, digest: [u8; 32]) {
         use std::path::Component;
-        if !path.components().all(|p| matches!(p, Component::Normal(_)))
-            || fastgate_base::forbidden(path)
-        {
+        if !path.components().all(|p| matches!(p, Component::Normal(_))) {
             return;
         }
         let mut read = CompiledInputs::default();

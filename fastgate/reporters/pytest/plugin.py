@@ -82,9 +82,7 @@ class Plugin:
         source = real(path)
         if not source.startswith(self.root) or source.startswith(self.prefix):
             return
-        if not source.endswith(".py") or any(
-            part.lower().startswith((".env", ".cswap")) for part in source.split(os.sep)
-        ):
+        if not source.endswith(".py"):
             return
         if os.path.basename(source) == "conftest.py":
             return  # Already counted as a setting of the suite.

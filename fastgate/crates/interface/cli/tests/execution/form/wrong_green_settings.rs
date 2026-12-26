@@ -72,9 +72,10 @@ fn edits_to_project_plugins_loaded_by_pytest_bring_the_group_back() {
              typecheck: false\ntest: { unit: { flags: [-p, by_flag] } }\n",
         ),
         (".gitignore", ".venv\n__pycache__\n.pytest_cache\n"),
+        ("pytest.ini", "[pytest]\npythonpath = .environment .cswap_tools\n"),
         ("conftest.py", "pytest_plugins = ['by_name']\n"),
-        ("by_flag.py", "def pytest_runtest_setup(item): pass\n"),
-        ("by_name.py", "def pytest_runtest_setup(item): pass\n"),
+        (".environment/by_flag.py", "def pytest_runtest_setup(item): pass\n"),
+        (".cswap_tools/by_name.py", "def pytest_runtest_setup(item): pass\n"),
         ("api/test_a.py", "def test_a(): pass\n"),
     ]);
     link_python(&project);
@@ -88,16 +89,19 @@ fn edits_to_project_plugins_loaded_by_pytest_bring_the_group_back() {
     assert_eq!(exit, 0, "{again:#}");
     assert_eq!(again["targets"][0]["cache"]["state"], "reused", "{again:#}");
     let bad = "def pytest_runtest_setup(item): raise AssertionError\n";
-    project.write("by_flag.py", bad);
+    project.write(".environment/by_flag.py", bad);
     let (broken, exit) = project.ask(&["run"]);
     assert_eq!(exit, 1, "{broken:#}");
-    project.write("by_flag.py", "def pytest_runtest_setup(item): pass\n");
+    project.write(
+        ".environment/by_flag.py",
+        "def pytest_runtest_setup(item): pass\n",
+    );
     let red: &[&str] = &["api.unit"];
     each_edit_is_seen(
         &project,
         &[
-            ("pytest_plugins", "by_name.py", bad, red),
-            ("-p", "by_flag.py", bad, red),
+            ("pytest_plugins", ".cswap_tools/by_name.py", bad, red),
+            ("-p", ".environment/by_flag.py", bad, red),
         ],
     );
 }
