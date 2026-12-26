@@ -173,6 +173,32 @@ fn rustdoc_literals_and_comments_add_the_files_the_examples_read() {
 }
 
 #[test]
+fn a_bare_doc_macro_leaves_the_scan_to_its_definition() {
+    for call in ["guide!()", "crate::guide!()"] {
+        let attr = format!("#[doc = {call}]");
+        assert_eq!(read(&attr), Named::default(), "{attr}");
+        assert!(!mentions(&attr), "{attr}");
+
+        let source = format!(
+            r#"macro_rules! guide {{ () => {{ include_str!("guide.md") }} }}
+{attr} pub struct Guide;"#
+        );
+        let found = read(&source);
+        assert_eq!(found.unnamed, None, "{source}");
+        assert_eq!(
+            found.files,
+            [(Macro::Text, Base::Source, "guide.md".into())]
+        );
+
+        let joined = format!(r#"#[doc = concat!("See ", {call})]"#);
+        assert!(
+            mentions(&joined) && read(&joined).unnamed.is_some(),
+            "{joined}"
+        );
+    }
+}
+
+#[test]
 fn built_in_doc_macros_leave_only_the_files_they_read() {
     let source = r#"macro_rules! needs { ($($name:ident),*) => {$(
         #[doc = concat!("Needs the `", stringify!($name), "` permission.", line!(), env!("TAG"))]
@@ -185,7 +211,6 @@ fn built_in_doc_macros_leave_only_the_files_they_read() {
         [(Macro::Text, Base::Source, "guide.md".into())]
     );
     for custom in [
-        r#"#[doc = guide!()]"#,
         r#"#[doc = concat!("See ", guide!())]"#,
         r#"#[doc = concat!("See ", other::stringify!($name))]"#,
         r#"#[doc = concat!("See ", include_str!(env!("FILE")))]"#,

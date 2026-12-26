@@ -141,7 +141,7 @@ pub fn mentions(source: &str) -> bool {
     ["include", "path", "$", "\\x", "\\u{"]
         .iter()
         .any(|it| source.contains(it))
-        || (source.contains("doc") && source.contains('!') && source.contains('='))
+        || (source.contains("doc") && source.contains("concat"))
 }
 
 /// Whether `text` names a file macro: `include_str` or `include_bytes` as a word, or `include`
@@ -231,13 +231,15 @@ impl Code<'_> {
                         None => named.uncertain(MADE, line()),
                     }
                 }
-                Some("doc")
+                Some("concat")
                     if let Some(docs) = docs.as_deref_mut()
-                        && self.punct(at + 1, '=')
-                        && attributes.iter().any(|range| range.contains(&at))
-                        && !self.attribute(at + 2, docs) =>
+                        && self.in_doc(at, &attributes) =>
                 {
-                    named.uncertain(IN_TEXT, line());
+                    if let Some((end, text)) = self.doc_text(at, 0) {
+                        docs.insert(self.tokens[at].start, (self.tokens[end].end, text));
+                    } else {
+                        named.uncertain(IN_TEXT, line());
+                    }
                 }
                 Some("path") if attributes.iter().any(|range| range.contains(&at)) => {
                     let module = self.path(at + 2).filter(|_| self.punct(at + 1, '='));
@@ -247,6 +249,24 @@ impl Code<'_> {
             }
         }
         named
+    }
+
+    fn in_doc(&self, at: usize, attributes: &[Range<usize>]) -> bool {
+        self.called(at)
+            && !self.file_argument(at)
+            && attributes.iter().any(|range| {
+                range.contains(&at)
+                    && (range.start..at)
+                        .any(|i| self.ident(i) == Some("doc") && self.punct(i + 1, '='))
+            })
+    }
+
+    // A file macro already checks its own argument in place(). That
+    // argument builds a path, not the document returned by the macro.
+    fn file_argument(&self, at: usize) -> bool {
+        at.checked_sub(3).is_some_and(|i| {
+            self.called(i) && self.ident(i).is_some_and(|name| MACROS.contains(&name))
+        })
     }
 
     /// The places of each attribute's brackets, `#[..]` or `#![..]`.

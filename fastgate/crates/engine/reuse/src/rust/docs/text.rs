@@ -263,25 +263,6 @@ fn unbalanced(tokens: &[Token]) -> Option<usize> {
 }
 
 impl Code<'_> {
-    /// Whether the expression after `doc =` is free of unknown macro calls.
-    pub(super) fn attribute(&self, at: usize, docs: &mut Assembled) -> bool {
-        let Some(call) = self.invocation(at) else {
-            return true;
-        };
-        if !self.standard(at, call) {
-            return false;
-        }
-        let name = self.ident(call).unwrap_or_default();
-        if MACROS.contains(&name) {
-            return true;
-        }
-        let Some((end, text)) = self.doc_text(call, 0) else {
-            return false;
-        };
-        docs.insert(self.tokens[at].start, (self.tokens[end].end, text));
-        true
-    }
-
     fn invocation(&self, mut at: usize) -> Option<usize> {
         if self.punct(at, ':') && self.punct(at + 1, ':') {
             at += 2;
@@ -299,7 +280,7 @@ impl Code<'_> {
 
     /// A nonliteral fragment can finish a file macro's name or supply its argument.
     /// Keep that uncertainty, even when the fragment itself reads nothing.
-    fn doc_text(&self, call: usize, depth: usize) -> Option<(usize, String)> {
+    pub(super) fn doc_text(&self, call: usize, depth: usize) -> Option<(usize, String)> {
         if depth > 64 {
             return None;
         }
