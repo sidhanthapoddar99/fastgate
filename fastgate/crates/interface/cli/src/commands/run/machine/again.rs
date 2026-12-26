@@ -306,6 +306,9 @@ custom:
             let mut first = decisions();
             let one = first.decide_leaves(&on(1));
             assert!(one.reused.is_empty(), "nothing is stored yet");
+            for name in names.iter().filter(|name| *name != "all.crate") {
+                first.mark(name, verdict_cache::Mark::Start);
+            }
             let targets = names
                 .iter()
                 .filter(|name| *name != "all.crate")
