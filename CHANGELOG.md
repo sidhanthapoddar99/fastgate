@@ -4,6 +4,7 @@
 
 Fixed
 
+- A Rust group with short tests can now start while another group still has long tests queued.
 - When both home settings files exist, the warning tells you to keep the old file while older versions still use it.
 - Edits to an installed editable Python package now reach checks that name the package in `requirements.txt` or `setup.py`, as they already did for `pyproject.toml`.
 - `fastgate why` names changed recipe outputs when the run recorded them. It reports additions and removals together as a count.

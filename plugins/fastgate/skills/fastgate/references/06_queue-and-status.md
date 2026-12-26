@@ -23,6 +23,8 @@ A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thre
 
 ## Threads and memory
 
+When Rust groups share threads, listing tests, rerunning failures and trying untimed tests come first. Among timed tests, a group with no test running gets a free thread before another group gets an extra one, if the test fits in memory. Otherwise the longest test goes first.
+
 **A project's config has no number of threads and no memory**, because a number that fits one machine is wrong on the next. fastgate divides the machine between the runs, and a run's threads between its checks: each gets as many as it can use, by what it needed before.
 
 | To | Do |
