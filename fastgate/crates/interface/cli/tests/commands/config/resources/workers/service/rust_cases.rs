@@ -34,6 +34,42 @@ fn a_build_and_a_list_of_tests_see_no_variable_of_the_service() {
     });
 }
 
+/// Keep the build open until the first copy starts, so no test can be waiting for it yet.
+#[test]
+fn a_copy_made_ahead_of_the_tests_runs_at_low_priority() {
+    rust_project(SOURCE, |p, state, env| {
+        let path = state.join("build");
+        let hold = fs::File::create(&path).unwrap();
+        hold.lock().unwrap();
+        let build =
+            format!("fn main() {{ std::fs::File::open({path:?}).unwrap().lock().unwrap(); }}\n");
+        common::write(p.dir.path(), "build.rs", &build);
+        edit(p, API, "[src/**, ", "[src/**, build.rs, ");
+        let barrier = Barrier::new();
+        let copy = format!(
+            "copy)\n    if mkdir \"$EVENTS/first\"; then\n        \
+             say \"ahead $(nice)\"\n        {}\n    fi\n",
+            barrier.line
+        );
+        edit(
+            p,
+            "service.sh",
+            "start)\n",
+            "start)\n    say \"base $(nice)\"\n",
+        );
+        edit(p, "service.sh", "copy)\n", &copy);
+        std::thread::scope(|scope| {
+            let run = scope.spawn(|| barrier.beside(|| p.json(RUN, env)));
+            go_on(barrier.reached());
+            drop(hold);
+            let (doc, out) = run.join().unwrap();
+            assert!(out.status.success(), "{doc:#}");
+        });
+        let priority = |key| said(state, key)[0].parse::<i32>().unwrap();
+        assert_eq!(priority("ahead"), (priority("base") + 10).min(19));
+    });
+}
+
 /// How long the other build holds the run's turn, past the limit of the group that waits.
 const HELD: u32 = 17;
 
