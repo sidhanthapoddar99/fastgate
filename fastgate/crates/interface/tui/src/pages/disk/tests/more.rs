@@ -112,7 +112,7 @@ fn each_key_number_says_what_is_missing() {
 #[test]
 fn help_gives_the_reason_of_every_unknown_of_the_row() {
     let says = at(&story(), "5 ?", (120, 40));
-    assert!(says.contains("target runs were not measured"), "{says}");
+    assert!(says.contains("check runs were not measured"), "{says}");
     let says = at(&sample(), "5 end up ?", (120, 40));
     assert!(
         says.contains("this machine uses more than one disk"),

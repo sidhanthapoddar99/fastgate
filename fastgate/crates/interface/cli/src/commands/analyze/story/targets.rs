@@ -33,7 +33,7 @@ fn ran_again(page: &mut Page, story: &Story, kept: &Kept) {
 
 fn that_ran(page: &mut Page, story: &Story) {
     let columns = [
-        Column::Words("target"),
+        Column::Words("check"),
         Column::Words("kind"),
         Column::Words("result"),
         Column::Number("started"),
@@ -70,13 +70,13 @@ fn that_ran(page: &mut Page, story: &Story) {
         ]
     };
     let rows: Vec<_> = story.targets.iter().map(row).collect();
-    page.table("The targets that ran", &columns, &rows);
+    page.table("The checks that ran", &columns, &rows);
 }
 
 fn units(page: &mut Page, story: &Story) {
     let columns = [
         Column::Words("unit"),
-        Column::Words("step"),
+        Column::Words("rung"),
         Column::Words("result"),
         Column::Number("time"),
         Column::Words(""),
@@ -101,7 +101,7 @@ fn units(page: &mut Page, story: &Story) {
         ]
     };
     let rows: Vec<_> = story.units.iter().map(row).collect();
-    page.table("The units of its other steps", &columns, &rows);
+    page.table("The units of its other rungs", &columns, &rows);
 }
 
 fn reused(page: &mut Page, story: &Story) {
@@ -113,7 +113,7 @@ fn reused(page: &mut Page, story: &Story) {
         })
         .collect();
     let columns = [
-        Column::Words("target"),
+        Column::Words("check"),
         Column::Words("from the run"),
         Column::Number("time there"),
     ];

@@ -49,7 +49,7 @@
  │ Project          · │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing else still ran                ▐
  │ Project local    · │ │                                                                                             ▐
  │ Export           · │ │ Project   fastgate                                                                          ▐
- │                    │ │ Target    fastgate                                                                          ▐
+ │                    │ │ Check     fastgate                                                                          ▐
  │ Help             ? │ │ Kind      test                                                                              │
  │ Integrations     · │ │                                                                                             │
  │                    │ │ Time      1h 03m                                                                            │
@@ -78,7 +78,7 @@
  │ Remote CI        · │ │▌▸  fastgate: set the end of 21 of 21 runs              ● fastgate  at most      1h 03m │ │ still ran                                                              ▐
  │                    │ │    api: set the end of 21 of 21 runs                   ● harbor    at most     33m 55s │ │                                                                        ▐
  │ Analytics          │ │    7 commands ran though already green                 ● fastgate  likely      24m 09s │ │ Project   fastgate                                                     ▐
- │ Analytics        · │ │    fastgate: 7 runs though already green               ● fastgate  likely      21m 00s │ │ Target    fastgate                                                     ▐
+ │ Analytics        · │ │    fastgate: 7 runs though already green               ● fastgate  likely      21m 00s │ │ Check     fastgate                                                     ▐
  │▌Improve          7 │ │    memory: 21 runs waited in line                      ● fastgate  measured    19m 01s │ │ Kind      test                                                         ▐
  │ Vulnerable    !2 · │ │ !  api: slower since day 10 in fastgate run            ● harbor    likely       5m 50s │ │                                                                        ▐
  │ AI slop guard    · │ │    rust: set the end of 7 of 7 runs                    ● notebook  at most      3m 44s │ │ Time      1h 03m                                                       ▐

@@ -226,7 +226,7 @@ fn fourteen_targets_leave_the_failed_one_and_the_log_in_sight() {
     let log = text(rows(100, Some(50)));
     let mut stage = opened(friday(fourteen), SMALL, Some(log));
     let screen = stage.screen(80, 24);
-    says(&screen, &["▌ api", "14 targets", "whole run", "row 00050"]);
+    says(&screen, &["▌ api", "14 checks", "whole run", "row 00050"]);
     stage.press("tab tab tab");
     let screen = stage.screen(80, 24);
     assert!(screen.contains("▌ part-"), "{screen}");

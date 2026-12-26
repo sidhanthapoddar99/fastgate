@@ -154,3 +154,33 @@ fn a_group_that_runs_all_of_a_folder_needs_no_look_at_its_files() {
         assert_eq!(loaded.unchanged(), !looks, "{group}");
     }
 }
+
+#[test]
+fn a_rust_package_left_out_of_every_group_is_named_once() {
+    let all = "language: rust\npaths: ['**']\ntest: { unit: { packages: [a] } }\n";
+    let root = "[workspace]\nmembers = ['a', 'b']\nresolver = '2'\n";
+    let warnings = |other: &str| {
+        let files = [
+            ("Cargo.toml", root),
+            ("a/Cargo.toml", "[package]\nname = 'a'\nversion = '0.1.0'\n"),
+            ("b/Cargo.toml", "[package]\nname = 'b'\nversion = '0.1.0'\n"),
+            ("a/src/lib.rs", "#[test] fn one() {}\n"),
+            ("b/src/lib.rs", "#[test] fn two() {}\n"),
+            (".fastgate/boundaries/all.yaml", all),
+            (".fastgate/boundaries/other.yaml", other),
+        ];
+        Project::new(&files)
+            .loaded()
+            .warnings
+            .into_iter()
+            .filter(|warning| warning.code.id == "FG2069")
+            .map(|warning| warning.cause)
+            .collect::<Vec<_>>()
+    };
+    let left = warnings("paths: [docs/**]\n");
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].contains("package `b`"), "{left:?}");
+    let other = "language: rust\npaths: [b/**]\ntest: { slow: { packages: [b], when: asked } }\n";
+    assert!(warnings(other).is_empty());
+    assert!(warnings("language: rust\npaths: [b/**]\ntest: false\n").is_empty());
+}

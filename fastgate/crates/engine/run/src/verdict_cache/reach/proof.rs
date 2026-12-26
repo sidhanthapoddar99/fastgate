@@ -114,6 +114,7 @@ impl Uses {
             comments
                 .chain(messages)
                 .map(|(span, terminal)| (span.start as usize..span.end as usize, terminal)),
+            [],
         );
     }
 }
@@ -122,9 +123,13 @@ fn partition(
     commands: &mut super::Commands,
     text: &str,
     spans: impl IntoIterator<Item = (std::ops::Range<usize>, bool)>,
+    resolved: impl IntoIterator<Item = std::ops::Range<usize>>,
 ) {
     let mut possible = text.as_bytes().to_vec();
     if !commands.unknown {
+        for range in resolved {
+            possible[range].fill(b' ');
+        }
         for (range, terminal) in spans {
             let words = super::script(&text[range.clone()]);
             if !words.is_empty() {

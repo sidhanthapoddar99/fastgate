@@ -27,12 +27,15 @@ fastgate keeps the pass of each test and each check, with everything that it rea
 
    | The `cache:` line says | Do this |
    |---|---|
-   | commit `x` before relying on its boundaries | read the file, then commit it. The pass of this run answers after the commit |
+   | commit `x` before relying on its boundaries | move the declaration from a private override to the shared boundary |
    | `x` appeared or changed during the command | write `x` to a temporary folder. When no test reads it, name it in `.gitignore` and `.fastignore` |
    | the ignored `x` was read and changed during the command (FG6038) | when these tests alone write it, name it in `writes` of the group. When it is a cache, name it in `.fastignore`. When a recipe makes it, name it in the recipe's `writes` |
    | files were written during the command and hold what they held before | `writes` in the group, when these tests alone write them. Else keep the other program away |
    | the check always runs, because `docker` has a state that no file shows | § Containers |
    | it always runs, because `ssh` or `kubectl` has a state that no file shows | leave it |
+   | this check chooses work from Git | an edit anywhere, staging a file or moving a ref ends the pass |
+   | asks for more than the local files and Git refs can show | a remote or a time range can change the answer even when all files match |
+   | chooses its tests by an earlier run | run the whole suite to keep a pass |
    | the images in `container-images` are not all known | start Docker, or pull the image |
    | it has no `reads` (a `custom`) | name what it opens in `reads`, or write `reads: []` |
    | it sets `reuse: false` | take that out, when files alone decide the result |
@@ -45,10 +48,12 @@ A check that writes into a shared folder makes every check that reads the folder
 ## What a check counts
 
 - **The files** of its boundary and of all boundaries in `uses`, at any distance, and its own `reads`, by their content. Of `looks` it counts only whether something is there. `02_config.md` § What counts for a pass, and `.fastignore` says what fastgate leaves out by itself.
+- **Git selections.** When a command or one of its scripts chooses work with `git diff --name-only main`, `vitest --changed main`, `jest -o`, `nx affected` or `pre-commit`, the whole checkout counts, including untracked inputs. So do HEAD, the branch name, the index and all local refs, including tags, remote-tracking branches and the stash. Even `git add` without a file edit can end that pass. An explicit `reads` does not narrow the comparison. The user's Git settings and `.git/config` stay outside it.
 - **What the build read,** for Rust, Go, C and C++: each file that the compiler or a build script opened, also outside the boundary.
 - **The settings of its test tool,** also above the boundary: `conftest.py` and pytest's config, the configs of Vitest, Jest and Bun with the files they name, `Directory.Build.props`, `go.work`, `CMakeLists.txt`.
 - **Its recipes and services:** what they read, their commands, `env` and `args`, and every file that a recipe made, or only those that the check's `reads` names. The values of `request` never count.
 - **The settings that it uses,** by their value and not by their file. So a new `merge.into` or another boundary runs nothing again. `description`, `limit`, `case-limit`, `parallel`, `fail-fast` and `quiet` never count.
+- A command can choose a script's folder when it runs, as in `sh "$(cat dir)/x.sh"`. In a test wrapper this makes the whole checkout count. A folder used only as an argument to `mkdir` or as a redirection does not. Use a literal path when the folder is fixed. Fastgate can also follow `"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/x.sh"` beside the script and `"$(git rev-parse --show-toplevel)/scripts/x.sh"` from the checkout root. In a custom check that declares `reads`, include the file that selects the folder and every script it can pick.
 - **The tools:** the version of the runner, of each program that a command names (including inside `sh -c` and scripts that it starts), and what a version manager such as mise picks. On Windows, fastgate also looks for the manager's `.exe` in its own `bin` and `libexec` folders. A file, folder or script that a command names counts by its content. A data file that Git ignores doesn't count by its name in a command, because most such files are output: for `run: [grep, -q, ok, made/word]` write `reads: [made/word]` too.
 - **The packages:** `node_modules`, `vendor` and a Python environment by the record of the package manager. In a Python package's `file://` URL, fastgate replaces the checkout path with the same marker in every worktree, including on Windows.
 - For editable Python installs, fastgate looks for the installed package name in `pyproject.toml`, `requirements.txt` and `setup.py`. If a script builds that name at runtime or the folder has a different name, list the library’s boundary in `uses`, for example `uses: [shared]`.
@@ -57,7 +62,7 @@ A check that writes into a shared folder makes every check that reads the folder
 
 A lint, format or type check counts all files that its tool may open: its code, its settings files, and the name of every other file, because an import may lead to a new one. A warning is a finding, so a check that always prints one keeps no pass.
 
-Commit the config. While a file that a check's settings came from differs from `HEAD`, the check runs, and its pass answers after exactly that text is committed.
+Shared settings count by value before and after a commit. For example, after `fastgate init`, a second unchanged `fastgate run` can use the first pass. Adding a path to `reads` changes the key at once. A check that reads the YAML itself as an input still counts its contents. Commit changes to `.fastignore` before relying on them. Private overrides under `.fastgate/local/` that change a boundary can still prevent reuse.
 
 ## Files that a test reads and nobody named
 
@@ -126,7 +131,8 @@ A red test ends every pass over the same files, that of the whole group and that
 
 - it is a `custom` without `reads`, or has `reuse: false`, or uses a service with `reuse: false`;
 - a command, or a script that it starts, names `ssh`, `scp` or `kubectl`, or `docker`, `podman` or `nerdctl` without `container-images`;
-- it picks its tests from a cache or from Git, such as `pytest --lf` or `jest -o`;
+- it picks its tests from an earlier run, such as `pytest --lf` or `--failed`;
+- it asks a remote with `git fetch`, `git pull` or `git ls-remote`, or relies on time or the reflog, as in `git log --since=yesterday`;
 - an installed package is a link to a folder outside the project, or `PYTHONPATH` or `NODE_PATH` names one;
 - the checkout holds another Git repository that is no submodule. Name its path in `.fastignore`;
 - a file that counts can't be read;
@@ -143,6 +149,22 @@ Write it only when this holds:
 - the list is complete.
 
 fastgate asks `docker image inspect`, for 5 seconds at most. It pulls nothing.
+
+When **every** call uses a fake, write an empty list on that group or command. For example, this script defines a shell function in place of Podman.
+
+```yaml
+paths: [tests/**]
+custom:
+  wrapper:
+    type: test
+    run: [sh, tests/wrapper.sh]
+    reads: [tests/**]
+    container-images: []
+```
+
+For this check alone fastgate points `DOCKER_HOST`, `CONTAINER_HOST` and `CONTAINERD_ADDRESS` at a missing socket and clears `DOCKER_CONTEXT` and `CONTAINER_CONNECTION`. This overrides the shell even with `variables.keep`. If the config sets any of these variables, its setting wins and `why` explains why the check keeps no pass.
+
+Local client commands such as `docker compose config` still work. The client paths, sizes and change times count for reuse. A Podman or other client that runs containers without a daemon can bypass this guard, as can a script that chooses another connection. Split real calls into another group, even if only one test makes them.
 
 ## A gate with nothing else to run
 

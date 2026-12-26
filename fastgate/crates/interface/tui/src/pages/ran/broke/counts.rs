@@ -44,17 +44,17 @@ impl<'a> Counts<'a> {
     fn tip(&self, reused: usize) -> Tip {
         let tests = |n| fmt::count(n, "test", "tests");
         let of_reused = |n| {
-            let targets = fmt::count(n, "reused target", "reused targets");
+            let targets = fmt::count(n, "reused check", "reused checks");
             format!("the tests of {targets}, which did not run again")
         };
         let twice = (self.twice > 0).then(|| {
             let ran = tests(self.twice);
-            format!("{ran} ran in two targets and count twice")
+            format!("{ran} ran in two checks and count twice")
         });
         Tip::new("The tests of this run")
             .fact(
                 "In all",
-                format!("{} in the targets that ran", tests(self.all())),
+                format!("{} in the checks that ran", tests(self.all())),
             )
             .maybe("Overlap", twice)
             .maybe("Left out", (reused > 0).then(|| of_reused(reused as u64)))
@@ -77,7 +77,7 @@ impl Maker<'_> {
         let not_run = match (tests(counts.not_run), late.is_empty()) {
             (tests, true) => tests,
             (tests, false) => {
-                let targets = fmt::count(late.len() as u64, "target", "targets");
+                let targets = fmt::count(late.len() as u64, "check", "checks");
                 let targets = format!("{targets}: {}", say::list(&late));
                 Some(tests.map_or(targets.clone(), |tests| format!("{tests}, and {targets}")))
             }
@@ -96,7 +96,7 @@ impl Maker<'_> {
         // Without any count there is nothing that these are missing from.
         row("Not counted", counts.unknown().filter(|_| counts.all() > 0));
         let reused = run.reused.len() as u64;
-        let reused = (reused > 0).then(|| fmt::count(reused, "target", "targets"));
+        let reused = (reused > 0).then(|| fmt::count(reused, "check", "checks"));
         row("Reused", reused);
         rows
     }

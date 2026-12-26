@@ -47,14 +47,14 @@ fn one(page: &mut Page, name: &str, one: &One) {
 
 fn alike(unlike: &[Unlike]) -> String {
     if unlike.is_empty() {
-        return "They are alike: the same words, targets and reused passes, and both green.".into();
+        return "They are alike: the same words, checks and reused passes, and both green.".into();
     }
     let why = |unlike: &Unlike| match unlike {
         Unlike::Project => "they belong to two projects",
         Unlike::Words => "they were asked for in other words",
         Unlike::UnknownWords => "the words of one are not kept",
         Unlike::Result => "not both were green, so one can have stopped early",
-        Unlike::Work => "they did not run and reuse the same targets",
+        Unlike::Work => "they did not run and reuse the same checks",
     };
     let why: Vec<&str> = unlike.iter().map(why).collect();
     format!(
@@ -135,7 +135,7 @@ fn targets(page: &mut Page, found: &TwoRuns) {
             rows([&pair.target, &kind], &pair.numbers)
         })
         .collect();
-    let title = "The targets that ran in both, the largest difference in time first";
+    let title = "The checks that ran in both, the largest difference in time first";
     page.table(title, &COLUMNS, &rows);
 }
 
@@ -152,9 +152,9 @@ fn only_in(page: &mut Page, found: &TwoRuns) {
         })
         .collect();
     let columns = [
-        Column::Words("target"),
+        Column::Words("check"),
         Column::Words("before"),
         Column::Words("after"),
     ];
-    page.table("The targets that did not do the same", &columns, &rows);
+    page.table("The checks that did not do the same", &columns, &rows);
 }

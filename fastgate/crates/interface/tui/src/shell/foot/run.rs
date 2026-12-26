@@ -21,7 +21,7 @@ pub(super) fn keys((app, run): (&App, &Opened), at: impl Fn(Act, &str, u8) -> Hi
         hints.push(at(Act::Move(By::Rows(1)), "log", 4));
     }
     if run.targets().len() > 1 {
-        hints.push(at(Act::Target(1), "target", 3));
+        hints.push(at(Act::Target(1), "check", 3));
     }
     if whole && let What::Run(of) = &run.what {
         hints.push(at(Act::Shape, name_of(app.turns_to()), 6));

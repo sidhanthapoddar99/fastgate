@@ -183,24 +183,20 @@ fn a_file_named_like_fastgates_own_counts_like_any_other() {
 /// A pass from before the commit rests on the same promise as one from after it, and on no other:
 /// taking the edit back finds only the pass of the declaration that is committed.
 #[test]
-fn a_draft_boundary_stores_a_pass_that_only_its_own_commit_reuses() {
+fn a_boundary_reuses_its_own_pass_before_and_after_commit() {
     let sample = project("web/input");
     let original = std::fs::read_to_string(sample.dir.path().join(FRONT)).unwrap();
     let narrowed = original.replace("'web/**', 'admin/**'", "'web/**'");
     assert_ne!(narrowed, original);
     sample.write(FRONT, &narrowed);
-    let doc = run(&sample, "fresh");
-    let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
-    assert!(
-        why.contains("commit") && why.contains("was stored"),
-        "{doc}"
-    );
+    run(&sample, "fresh");
+    run(&sample, "reused");
     sample.write(FRONT, &original);
     // `admin/input` counts here and did not count in the draft, so the draft's pass is no match.
     run(&sample, "fresh");
     run(&sample, "reused");
     sample.write(FRONT, &narrowed);
-    run(&sample, "fresh");
+    run(&sample, "reused");
     commit(sample.dir.path(), "a reviewed narrower boundary");
     run(&sample, "reused");
 }
@@ -428,7 +424,7 @@ fn a_changed_tracked_file_under_an_ignored_folder_name_selects_its_lane() {
 }
 
 #[test]
-fn committed_converted_declarations_reuse_until_the_loaded_bytes_change() {
+fn converted_declarations_still_reuse_after_a_comment_edit() {
     use crate::common::git;
     for filter in ["text eol=crlf", "filter=declaration"] {
         let sample = project("web/input");
@@ -464,15 +460,6 @@ fn committed_converted_declarations_reuse_until_the_loaded_bytes_change() {
         run(&sample, "reused");
         sample.write(FRONT, &format!("{checked}# changed\n"));
         git(root, &["add", ".fastgate"]);
-        for _ in 0..2 {
-            let report = run(&sample, "fresh");
-            assert!(
-                report["targets"][0]["cache"]["why"]
-                    .as_str()
-                    .unwrap()
-                    .contains("commit"),
-                "{report}"
-            );
-        }
+        run(&sample, "reused");
     }
 }

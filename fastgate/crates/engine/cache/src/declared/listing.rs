@@ -52,8 +52,8 @@ pub struct Listing<'a> {
     /// The project's folder, resolved.
     root: PathBuf,
     inventory: OnceLock<Vec<String>>,
-    /// The commit of HEAD and the tags.
-    refs: OnceLock<Result<git_state::Refs, Unkeyable>>,
+    /// Git's answers, shared with wider looks at the same moment.
+    refs: Arc<git_state::Refs>,
     /// What a command that may read anything could read beside the listed files.
     everything: OnceLock<Result<Vec<(String, String)>, Unkeyable>>,
     /// This moment's look extended to the whole reach of each target that may read any file there.
@@ -121,7 +121,7 @@ impl<'a> Listing<'a> {
             files,
             moved: Arc::new(moved),
             inventory: OnceLock::new(),
-            refs: OnceLock::new(),
+            refs: Arc::default(),
             everything: OnceLock::new(),
             wide: Mutex::default(),
             earlier: None,

@@ -166,6 +166,7 @@ impl Merge {
 fn runs_fresh(target: &TargetDef) -> bool {
     let services = target.resources.as_ref();
     target.cache_inputs == CacheInputs::Never
+        || target.fake_containers
         || !target.container_images.is_empty()
         || services.is_some_and(|list| !list.is_empty())
 }

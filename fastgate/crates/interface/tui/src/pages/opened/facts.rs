@@ -53,7 +53,7 @@ fn tests(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     let some = counted.iter().any(|c| cases_of(c) > 0);
     match () {
         () if ran.is_empty() && !run.reused.is_empty() => {
-            return told("—", "every target was reused");
+            return told("—", "every check was reused");
         }
         () if !some && ran.iter().all(|t| t.status == outcome::NOT_RUN) => {
             return told("—", "no test ran");
@@ -76,18 +76,14 @@ fn tests(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
         (
             broke as u64,
             "✗ ",
-            targets(broke, ["failed", "target failed", "targets failed"], cells),
+            targets(broke, ["failed", "check failed", "checks failed"], cells),
             Role::Bad,
         ),
         (sum(|c| c.not_run), "! ", "not run", Role::Warn),
         (
             idle as u64,
             "! ",
-            targets(
-                idle,
-                ["not run", "target not run", "targets not run"],
-                cells,
-            ),
+            targets(idle, ["not run", "check not run", "checks not run"], cells),
             Role::Warn,
         ),
         (sum(|c| c.skipped), "", "skipped", Role::Dim),
@@ -145,7 +141,7 @@ fn others_in_words(cx: &Cx<'_>, others: &[(u64, &str, &str, Role)]) -> Vec<Span<
 
 fn written(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     if run.targets.is_empty() {
-        return told("—", "no target ran");
+        return told("—", "no check ran");
     }
     say::sum(cx.theme, &run_written(run), fmt::disk, cells, || {
         let like: Vec<u64> = runs_like(run, cx)
@@ -168,7 +164,7 @@ fn busy(cx: &Cx<'_>, run: &CommandRun, _: usize) -> Told {
     }
     let missing = spent::processor(run).filter(Option::is_none);
     match missing.count() {
-        _ if run.targets.is_empty() => told("—", "no target ran"),
+        _ if run.targets.is_empty() => told("—", "no check ran"),
         0 => told(value, "on average"),
         n => told(value, format!("{n} not measured")),
     }
@@ -177,7 +173,7 @@ fn busy(cx: &Cx<'_>, run: &CommandRun, _: usize) -> Told {
 fn memory(_: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     let Some((bytes, by)) = peak(run) else {
         return match run.targets.is_empty() {
-            true => told("—", "no target ran"),
+            true => told("—", "no check ran"),
             false => told(UNKNOWN, "not measured"),
         };
     };
@@ -189,7 +185,7 @@ fn memory(_: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
         Some(whole) => [fmt::gib_of(bytes, whole), peak],
         None => [peak.clone(), peak],
     };
-    let by = [format!("by one target: {by}"), format!("by {by}")];
+    let by = [format!("by one check: {by}"), format!("by {by}")];
     told(fitting(&value, cells), fitting(&by, cells))
 }
 
@@ -213,7 +209,7 @@ pub(super) fn tiles(cx: &Cx<'_>, run: &CommandRun) -> Vec<Tile> {
     let facts = FACTS.iter().take(usize::from(count)).enumerate();
     let told = facts.map(|(at, (_, tell))| match silent(run) {
         // A run that was stopped too early tells only its time.
-        Some(Silent::BeforeWork) if at > 0 => told("—", "no target ran"),
+        Some(Silent::BeforeWork) if at > 0 => told("—", "no check ran"),
         Some(_) if at > 0 => told(UNKNOWN, "not recorded"),
         _ => tell(cx, run, room),
     });

@@ -193,8 +193,8 @@ fn led_to<'c>(
     let data = std::mem::take(&mut reach.data_files);
     let data: BTreeSet<PathBuf> = data.iter().map(|path| look.whole(path)).collect();
     let words = std::mem::take(&mut reach.words);
+    let hidden = reach.git_selection || !reach.computed.is_empty();
     let behind = Behind::of(reach, |path| look.whole(path));
-    let hidden = !behind.computed.is_empty();
     changed.iter().find(|path| {
         hidden
             || behind.scripts.contains(*path)

@@ -31,7 +31,7 @@ pub(in super::super) fn tab(here: &Here<'_>, read: &Read, reuse: &Reuse) -> Tab 
         numbers: numbers(reuse),
         bars: has_some.then_some(bars),
         lists: vec![reasons(here, reuse), targets(here, several, reuse)],
-        nothing: "No test target ran, and no pass answered for one.".into(),
+        nothing: "No test group ran, and no pass answered for one.".into(),
     }
 }
 
@@ -56,12 +56,12 @@ fn numbers(reuse: &Reuse) -> Vec<Number> {
         Number::new(
             "Time they ran",
             &[short(&reuse.ran.time)],
-            &["of every target".into(), "added up".into()],
+            &["of every check".into(), "added up".into()],
         ),
         Number::new(
             "Their core time",
             &[short(&reuse.ran.core)],
-            &["test targets alone".into(), "of tests".into()],
+            &["test groups alone".into(), "of tests".into()],
         ),
     ]
 }
@@ -227,7 +227,7 @@ fn targets(here: &Here<'_>, several: bool, reuse: &Reuse) -> List {
         }
     };
     let mut columns = vec![
-        Head::rest("Target"),
+        Head::rest("Check"),
         Head::words("Kind", 9, 4),
         Head::words("Why", 26, 3),
         Head::number("Reused", 6, 1),
@@ -239,7 +239,7 @@ fn targets(here: &Here<'_>, several: bool, reuse: &Reuse) -> List {
     }
     List {
         title: format!(
-            "Targets that ran the longest, {} of {}",
+            "Checks that ran the longest, {} of {}",
             reuse.targets.len(),
             count(reuse.targets_in_all)
         ),

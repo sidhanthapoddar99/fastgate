@@ -80,7 +80,7 @@ impl Table<'_> {
         let dim = |text: &str| Line::from(self.t.span(Role::Dim, text.to_owned()));
         let numbers = heads(self.t, c.busy, self.average);
         let note = c.note.map(|_| dim(NOTE));
-        self.line(Span::raw("  "), dim("Targets"), numbers, note)
+        self.line(Span::raw("  "), dim("Checks"), numbers, note)
     }
 
     fn row(&self, spot: Spot) -> Line<'static> {

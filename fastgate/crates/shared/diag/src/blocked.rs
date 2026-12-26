@@ -99,11 +99,11 @@ impl<'a> Step<'a> {
         steps
     }
 
-    /// `` `gen` failed, so 4 targets did not run``.
+    /// `` `gen` failed, so 4 checks did not run``.
     pub fn said(&self) -> String {
         let targets = match self.targets.len() {
-            1 => "1 target".to_owned(),
-            n => format!("{n} targets"),
+            1 => "1 check".to_owned(),
+            n => format!("{n} checks"),
         };
         format!("`{}` failed, so {targets} did not run", self.by.step)
     }
@@ -167,8 +167,8 @@ mod tests {
         assert_eq!(
             said,
             [
-                "`gen` failed, so 2 targets did not run; see /a.log",
-                "`bundle` failed, so 1 target did not run; see /c.log",
+                "`gen` failed, so 2 checks did not run; see /a.log",
+                "`bundle` failed, so 1 check did not run; see /c.log",
             ]
         );
         assert_eq!(steps[0].targets, ["api", "web"]);

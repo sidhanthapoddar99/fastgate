@@ -6,6 +6,7 @@ use super::self_selecting::base;
 use crate::language::ToolQuery;
 use fastgate_cache::Unkeyable;
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::time::Duration;
 
 /// How long an engine may take to name the images of one target.
@@ -21,6 +22,48 @@ const ENGINES: [(&str, &str); 5] = [
 ];
 const DOCKER: &str = "docker";
 
+/// A local command such as compose config can change its answer when the client changes.
+/// Count the clients in search order without starting them or reading their contents.
+pub(super) fn clients(
+    cwd: &Path,
+    search: &std::ffi::OsStr,
+    paths: &fastgate_base::path::AskedPaths,
+) -> Result<(String, String), Unkeyable> {
+    use fastgate_base::fs::file;
+    use fastgate_base::path::GuardedPath;
+    use sha2::{Digest, Sha256};
+
+    let mut hash = Sha256::new();
+    for (name, _) in ENGINES {
+        for path in fastgate_base::executable::candidates(cwd, search, name) {
+            let resolved = match paths.inspect_guarded(&path) {
+                GuardedPath::Safe(resolved) => resolved,
+                GuardedPath::Unsearchable => continue,
+                GuardedPath::Blocked if fastgate_base::executable::passed_by(&path) => continue,
+                GuardedPath::Blocked => {
+                    return Err(Unkeyable::new(format!("cannot resolve `{name}` on PATH")));
+                }
+            };
+            let meta = match std::fs::metadata(resolved) {
+                Ok(meta) if meta.is_file() => meta,
+                Ok(_) => continue,
+                Err(e) if fastgate_base::executable::passed_over(e.kind()) => continue,
+                Err(_) => return Err(Unkeyable::new(format!("cannot inspect `{name}` on PATH"))),
+            };
+            let changed = file::changed(&meta).unwrap_or_else(|| file::modified(&meta));
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update([0]);
+            hash.update(meta.len().to_le_bytes());
+            hash.update(changed.0.to_le_bytes());
+            hash.update(changed.1.to_le_bytes());
+        }
+    }
+    Ok((
+        "container clients".into(),
+        fastgate_base::hex::encode(hash.finalize()),
+    ))
+}
+
 /// The options before a command's name, and the variables, that choose another engine than the one
 /// that a plain call reaches.
 const OPTIONS: [&str; 8] = [
@@ -33,7 +76,8 @@ const OPTIONS: [&str; 8] = [
     "-H",
     "-c",
 ];
-const VARIABLES: [&str; 4] = [
+const VARIABLES: [&str; 5] = [
+    "CONTAINERD_ADDRESS",
     "CONTAINER_CONNECTION",
     "CONTAINER_HOST",
     "DOCKER_CONTEXT",

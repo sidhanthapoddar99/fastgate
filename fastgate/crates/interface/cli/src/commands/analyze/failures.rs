@@ -15,11 +15,11 @@ pub(super) const DOC: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate analyze failures",
-            does: "What went red in this project in the last 7 days: each cause once, with its runs, their time, when it was met first and last, and the targets that were red and green in one state",
+            does: "What went red in this project in the last 7 days: each cause once, with its runs, their time, when it was met first and last, and the checks that were red and green in one state",
         },
         Example {
             run: "fastgate analyze failures --from export.zip --since 92d --until 1h --project shop --in-worktree main --target t --command run --result failed --starter person --fastgate 0.7.0 --full --top 5",
-            does: "The same from another machine's export, for one target",
+            does: "The same from another machine's export, for one check",
         },
         Example {
             run: "fastgate analyze failures --all-projects --filtered",
@@ -47,7 +47,7 @@ pub(super) fn command() -> Command {
         .about("Show what went red: each cause once, and what was red and green in one state")
         .long_about(
             "Show each cause that made a run red once, with how many runs met it, what they took, \
-             when it was met first and last and in how many worktrees. Then the targets that were \
+             when it was met first and last and in how many worktrees. Then the checks that were \
              red and green for the same command in the same worktree at the same commit, with no \
              newer uncommitted file. The records do not say whether a file was reverted or \
              deleted in between, so that is a hint at an unsteady test and no proof. It reads \
@@ -102,7 +102,7 @@ fn page(told: &Told, asked: &Asked, read: &Read, failures: &Failures) -> String 
 
 fn causes(page: &mut Page, failures: &Failures, several: bool) {
     let columns = [
-        Column::Words("target"),
+        Column::Words("check"),
         Column::Number("runs"),
         Column::Number("time"),
         Column::Number("cases"),
@@ -116,7 +116,7 @@ fn causes(page: &mut Page, failures: &Failures, several: bool) {
         let line = met.cause.iter().find(|line| !line.is_empty());
         vec![
             match met.target.as_str() {
-                "" => "before any target".to_owned(),
+                "" => "before any check".to_owned(),
                 target => target.to_owned(),
             },
             met.runs.to_string(),
@@ -149,7 +149,7 @@ fn causes(page: &mut Page, failures: &Failures, several: bool) {
 
 fn both_ways(page: &mut Page, failures: &Failures, several: bool) {
     let columns = [
-        Column::Words("target"),
+        Column::Words("check"),
         Column::Words("kind"),
         Column::Number("states"),
         Column::Number("red"),
@@ -178,7 +178,7 @@ fn both_ways(page: &mut Page, failures: &Failures, several: bool) {
     let projects = failures.both_ways.iter().map(|both| &both.project);
     let (columns, rows) = of_project(several, &columns, rows, projects);
     let title = format!(
-        "Red and green in one state, {} of {}. The time is the target's own, from its start to its end",
+        "Red and green in one state, {} of {}. The time is the check's own, from its start to its end",
         failures.both_ways.len(),
         failures.both_ways_in_all
     );
@@ -189,7 +189,7 @@ fn both_ways(page: &mut Page, failures: &Failures, several: bool) {
     });
     if failures.without_state > 0 {
         page.line(format!(
-            "  {} of {} runs with targets do not say in what state they ran, so more targets can have been both",
+            "  {} of {} runs with checks do not say in what state they ran, so more checks can have been both",
             failures.without_state, failures.with_targets
         ));
     }

@@ -18,7 +18,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "902 GB+",
-        "At least this much: some target runs could not be measured.",
+        "At least this much: some check runs could not be measured.",
     ),
     (
         "~3,468 GB",
@@ -96,7 +96,7 @@ fn of_bytes(cx: &Cx<'_>, row: &Row, say: &mut impl FnMut(&str, String)) {
             say("Wrote", format!("At least this much. {why}"));
         }
         Amount::Of(sum) if !sum.exact() => {
-            let of = fmt::count(sum.of, "target run", "target runs");
+            let of = fmt::count(sum.of, "check run", "check runs");
             let missing = fmt::number(sum.missing);
             say(
                 "Wrote",

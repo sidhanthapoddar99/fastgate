@@ -16,7 +16,7 @@ pub(in super::super) const DOC: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate analyze trend t",
-            does: "The target t over the last 30 days: the middle of its times per day and per version of fastgate, and the days it changed",
+            does: "The check t over the last 30 days: the middle of its times per day and per version of fastgate, and the days it changed",
         },
         Example {
             run: "fastgate analyze trend t --from export.zip --project shop --since 92d --until 1h --in-worktree main --command run --starter person --fastgate 0.7.0 --top 20",
@@ -24,7 +24,7 @@ pub(in super::super) const DOC: Doc = Doc {
         },
         Example {
             run: "fastgate analyze trend t --all-projects",
-            does: "Every project's target t, each on its own",
+            does: "Every project's check t, each on its own",
         },
     ],
     failing: &[Example {
@@ -35,7 +35,7 @@ pub(in super::super) const DOC: Doc = Doc {
     exit_codes: &[
         (
             0,
-            "the runs were read; a target that never ran is not an error",
+            "the runs were read; a check that never ran is not an error",
         ),
         (2, "a wrong filter, or a zip that is no export"),
         (3, "the store could not be read"),
@@ -56,10 +56,10 @@ pub(in super::super) fn command() -> Command {
     Command::new("trend")
         .about("Follow one check over time, and find the day it got slower or faster")
         .long_about(format!(
-            "Show the middle of one target's times on each day and with each version of fastgate, \
+            "Show the middle of one check's times on each day and with each version of fastgate, \
              and the days from which it was clearly another one than before. Only the times count \
              in which it ran whole and green, for each command and project on its own. The time is \
-             without what the target waited for others, where the run recorded it. The time, \
+             without what the check waited for others, where the run recorded it. The time, \
              the core time and the threads used each have their own days, because less core time is \
              less work and more threads used is better scheduling. {} Of the days that part the \
              runs so, the one that parts them best is named, and each part is looked at again. It reads the records only and \
@@ -68,16 +68,16 @@ pub(in super::super) fn command() -> Command {
         ))
         .arg(
             Arg::new("of")
-                .value_name("TARGET")
+                .value_name("CHECK")
                 .required(true)
-                .help("The target's name, as `fastgate analyze` lists it"),
+                .help("The check's name, as `fastgate analyze` lists it"),
         )
         .arg(source::from_arg())
         .args(filters)
 }
 
 pub(in super::super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let target = m.get_one::<String>("of").expect("the target is required");
+    let target = m.get_one::<String>("of").expect("the check is required");
     let source = Source::open(m)?;
     let mut asked = Asked::read(&source, m)?;
     asked.filter.target = Some(target.clone());
@@ -103,7 +103,7 @@ fn page(told: &Told, asked: &Asked, read: &Read, trends: &[Trend]) -> String {
     }
     page.line("");
     page.line(match trends.is_empty() {
-        true => "The target did not run in them. `fastgate analyze` lists the targets that did, --since reads further back, and --all-projects reads more.".to_owned(),
+        true => "The check did not run in them. `fastgate analyze` lists the checks that did, --since reads further back, and --all-projects reads more.".to_owned(),
         false => rule(),
     });
     if !trends.is_empty() {
@@ -146,7 +146,7 @@ fn one(page: &mut Page, trend: &Trend, top: usize) {
     match unknown.sum::<usize>() {
         0 => {}
         unknown => page.line(format!(
-            "  {unknown} of the {} do not say what the target waited for others, so their time may include waiting",
+            "  {unknown} of the {} do not say what the check waited for others, so their time may include waiting",
             count(trend.runs, "run")
         )),
     }

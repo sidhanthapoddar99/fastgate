@@ -108,7 +108,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2063 | the build or the type check reads a file that the boundary does not have, such as one that `include_str!` names or a type of another boundary | Add it to `reads`, or its boundary to `uses`. Until then a new machine checks nothing for an edit to it |
 | FG2068 | a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or of none | Write the line that the message names, `uses` or `reads`. Until then an edit to that file leaves the old pass standing. Only `fastgate check` looks for it, not the gate |
 | FG2064 | a `custom` calls `ctest`, so its pass counts no header | Give the boundary `language: c` |
-| FG2069 | the boundary has groups of tests, and none takes this test file, so it never runs | Add its folder to `files` of a group. `when: asked` for one that runs only by name |
+| FG2069 | no group selects a test file or Rust package | Add the folder to `files` or the crate name to `packages`. `when: asked` for one that runs only by name |
 | FG4024 | a script computes the name of a program, so the whole checkout counts | Say in `reads` what it opens (a recipe, a service, a `custom`), or write the name as it is |
 | FG4025 | a name in `checks.data-names` is gone | Remove it |
 | FG4026 | a tool or mise did not say its version, so no pass is stored | Repair what the message quotes. For a new clone that is often `mise trust <file>`: read the file first, because mise then runs commands that it holds |

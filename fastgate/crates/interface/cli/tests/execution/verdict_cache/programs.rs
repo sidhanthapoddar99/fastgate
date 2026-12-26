@@ -231,11 +231,56 @@ fn shell_positional_parameters_can_name_a_moving_comparison() {
     comparison_changes_selection(project);
 }
 
+#[test]
+fn a_git_choice_counts_the_checkout_index_and_other_refs() {
+    use crate::common::git;
+    let project = Project::custom(&narrow("note"));
+    project.write("input.txt", "one");
+    project.write(
+        "note",
+        &format!(
+            "{NOTE}if git diff --name-only main | grep -qx input.txt; then grep -q ok test-input; fi\n"
+        ),
+    );
+    project.write("test-input", "ok");
+    commit(project.root(), "the choice");
+    let change = |args: &[&str]| git(project.root(), args);
+    change(&["branch", "-M", "main"]);
+    change(&["switch", "-qc", "work"]);
+    project.fresh_once("the same checkout and history");
+    project.write("input.txt", "two");
+    project.fresh_once("a tracked file outside the boundary");
+    change(&["add", "input.txt"]);
+    project.fresh_once("only the index changed");
+    commit(project.root(), "edit input.txt");
+    project.fresh_once("commit");
+    change(&["branch", "other", "HEAD~1"]);
+    project.fresh_once("a new branch on another commit");
+    change(&["branch", "-f", "main", "HEAD"]);
+    project.fresh_once("only main moved");
+    change(&["switch", "-q", "main"]);
+    project.fresh_once("only the current branch changed");
+    project.write("untracked", "new");
+    project.fresh_once("an untracked file outside the boundary");
+}
+
+#[test]
+fn a_moved_comparison_can_select_a_failing_test() {
+    let project = Project::custom(&narrow("note"));
+    project.write("input.txt", "red");
+    project.write(
+        "note",
+        &format!(
+            "{NOTE}if git diff --name-only comparison | grep -qx input.txt; then grep -q green input.txt; fi\n"
+        ),
+    );
+    comparison_changes_selection(project);
+}
+
 fn comparison_changes_selection(project: Project) {
     commit(project.root(), "a comparison ref");
     crate::common::git(project.root(), &["branch", "comparison"]);
-    let doc = project.fresh("the reference points at the current revision");
-    assert!(super::whole::why(&doc).contains("git diff"), "{doc}");
+    project.fresh_once("the reference points at the current revision");
     crate::common::git(project.root(), &["branch", "-f", "comparison", "HEAD~1"]);
     let out = project
         .sample
@@ -424,4 +469,29 @@ fn declared_data_in_a_literal_child_cwd_is_stamped() {
     project.reused("the declaration names only schema.json");
     project.write("fixtures/schema.json", "2");
     project.fresh_once("the declared file in the child's folder changed");
+}
+
+#[test]
+fn a_script_in_a_computed_folder_cannot_keep_a_stale_pass() {
+    let project = wrapped("sh \"$(cat dir)/x.sh\" \"$@\"\n");
+    project.write("dir", "data\n");
+    project.write("data/x.sh", "exec \"$@\"\n");
+    commit(project.root(), "a wrapper reads its script folder");
+    project.fresh_once("the wrapper and its script have not changed");
+    project.write(
+        "data/x.sh",
+        "case \"$*\" in *--exact*) exit 1 ;; esac\nexec \"$@\"\n",
+    );
+    let run = |fresh: bool| {
+        let mut command = project.sample.kept_command();
+        command.args(["run", CHECK, "--json"]);
+        if fresh {
+            command.arg("--no-cache");
+        }
+        command.output().unwrap().status.code()
+    };
+    let kept = run(false);
+    let fresh = run(true);
+    assert_eq!(fresh, Some(3));
+    assert_eq!(kept, fresh);
 }

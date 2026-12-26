@@ -76,7 +76,8 @@ fn suggestions_are_worked_out_when_somebody_asks_and_never_for_a_runs_document()
     assert_eq!(suggested(&sample), viewed, "both looked at the same run");
 
     // Every reader names the runs that showed it, and the version of fastgate they ran.
-    let (gate, out) = sample.json(&["gate", "--test-all"]);
+    // Reusing the first pass would produce no new output to measure.
+    let (gate, out) = sample.json(&["gate", "--test-all", "--no-cache"]);
     assert_eq!(code(&out), 0, "{gate}");
     assert!(gate.get("insights").is_none(), "{gate}");
     let (improve, _) = sample.json(&["improve"]);
@@ -160,8 +161,8 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
     let shown = crate::common::stdout(&sample.run(&["improve", "--all"]));
     // Written before fastgate kept which run found it.
     let lines = format!(
-        " unknown  cli-tests: split it into smaller targets
-          {SPLIT_ID}  not-started    split it into smaller targets
+        " unknown  cli-tests: split it into smaller checks
+          {SPLIT_ID}  not-started    split it into smaller checks
                     seen 3 times, first by an unknown run, last by an unknown run
                     see more: fastgate plan --json\n"
     );

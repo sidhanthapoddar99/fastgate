@@ -94,7 +94,7 @@ fn runs(side: &Side) -> String {
 
 /// What a target's time holds, and what `can be a wait` beside a difference says.
 const WAITS: &str = "\
-    A target's time is without what it waited for others and ran nothing itself, such as a build of \
+    A check's time is without what it waited for others and ran nothing itself, such as a build of \
     the run that serves it too, a test slot or memory. fastgate records that since 0.7.1, so the \
     time of an older run can hold such waits. A difference that `can be a wait` is no proof that \
-    the target changed: some runs of the slower side do not say what they waited.";
+    the check changed: some runs of the slower side do not say what they waited.";

@@ -62,9 +62,9 @@ impl PageModel for Speed {
         let kept = cx.commands().is_ok_and(|c| !c.targets.is_empty());
         let text = if kept {
             let during = say::during(cx.scope.range);
-            format!("No target ran {during}.")
+            format!("No check ran {during}.")
         } else {
-            "No target has run 3 times yet, so there is no usual time to compare with. \
+            "No check has run 3 times yet, so there is no usual time to compare with. \
              `fastgate run` in a project adds a run."
                 .to_owned()
         };

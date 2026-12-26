@@ -89,8 +89,8 @@ fn a_target_without_a_case_that_is_not_green_is_counted_beside_the_tests_that_pa
     };
     for cases in [None, Some(none)] {
         for (status, whole) in [
-            ("not_run", "! 1 target not run"),
-            ("failed", "✗ 1 target failed"),
+            ("not_run", "! 1 check not run"),
+            ("failed", "✗ 1 check failed"),
         ] {
             let doc = friday(beside_a_pass(status, cases));
             for size in SIZES {

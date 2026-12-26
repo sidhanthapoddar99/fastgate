@@ -13,7 +13,7 @@
  │ · !2  │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
- │ 8     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
+ │ 8     │ │    PROJECT      CHECK           WHERE   BY          TOOK    WHEN │
  │ 9 !1  │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────── ○ first in line ─╮
@@ -33,7 +33,7 @@
  │ Resources          │ │ ! 1 over its time  │ │ earliest start ~28s  │ │ ✓ 43  ✗ 5  ! 1  │ │ by 70 passes reused     │
  │ Speed            4 │ ╰────────────────────╯ ╰──────────────────────╯ ╰─────────────────╯ ╰─────────────────────────╯
  │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │    PROJECT      TARGET    WORKTREE  BY          PROGRESS OF ITS USUAL TIME             LEFT │
+ │ Activity         6 │ │    PROJECT      CHECK     WORKTREE  BY          PROGRESS OF ITS USUAL TIME             LEFT │
  │ Remote CI        · │ │ ⠦  ● notebook   rust      main        you       ━━━━━━━━━━!  41s of ~30s         ! 11s over │
  │                    │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━━━━──  1m 52s of ~2m 20s         ~28s │
  │ Analytics          │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━━─────────  34s of ~3m 10s         ~2m 36s │
@@ -44,7 +44,7 @@
  │ Code quality     · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Settings           │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ Details ──────────────── ○ first in line ─╮
- │ In force         8 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ harbor · web in slot-2 is first in line   ▐
+ │ In force         8 │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ harbor · web in slot-2 is first in line   ▐
  │ Global        !1 9 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ started by Claude Code                    ▐
  │ Project          · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Why          it needs 12.0 GiB and 8.1    ▐
  │ Project local    · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              GiB of fastgate's budget is  ▐
@@ -74,7 +74,7 @@
  │ Resources          │ │ ! 1 over its time            │ │ earliest start ~28s            │ │ ✓ 43  ✗ 5  ! 1            │ │ by 70 passes reused               │
  │ Speed            4 │ ╰──────────────────────────────╯ ╰────────────────────────────────╯ ╰───────────────────────────╯ ╰───────────────────────────────────╯
  │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │    PROJECT      TARGET    WORKTREE  BY          PROGRESS OF ITS USUAL TIME         LEFT  CORES  SHARE              MEMORY   STARTED │
+ │ Activity         6 │ │    PROJECT      CHECK     WORKTREE  BY          PROGRESS OF ITS USUAL TIME         LEFT  CORES  SHARE              MEMORY   STARTED │
  │ Remote CI        · │ │ ⠦  ● notebook   rust      main        you       ━━━━━━━! 41s of ~30s         ! 11s over    2.9      3      1.4 of 3.9 GiB  14:31:25 │
  │                    │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━╸─ 1m 52s of ~2m 20s         ~28s    9.6     10    11.2 of 24.0 GiB  14:30:14 │
  │ Analytics          │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━╸────── 34s of ~3m 10s         ~2m 36s    6.3      7     6.0 of 12.0 GiB  14:31:32 │
@@ -85,7 +85,7 @@
  │ Code quality     · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads                ~2m 36s         12s       8-16, 6.0 GiB  14:31:54 │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Settings           │ ╭ Last finished ─────────────────────────────────────────────────────╮ ╭ Details ─────────────────────────────────── ○ first in line ─╮
- │ In force         8 │ │    PROJECT      TARGET          WORKTREE  BY          TOOK    WHEN │ │ harbor · web in slot-2 is first in line                      │
+ │ In force         8 │ │    PROJECT      CHECK           WORKTREE  BY          TOOK    WHEN │ │ harbor · web in slot-2 is first in line                      │
  │ Global        !1 9 │ │ ✓  ● harbor     gate            slot-2    ● Claude  2m 41s   14:29 │ │ started by Claude Code                                       │
  │ Project          · │ │ ✗  ● harbor     web             slot-3    ● Agy        58s   14:24 │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's     │
  │ Project local    · │ │ ✓  ● fastgate   gate            slot-4    ● Claude  3m 12s   14:22 │ │              budget is free                                  │
@@ -123,7 +123,7 @@
  │ Resources          │ │ ! 1 over its time  │ │ earliest start ~28s  │ │ ✓ 43  ✗ 5  ! 1  │ │ by 70 passes reused     │
  │ Speed            4 │ ╰────────────────────╯ ╰──────────────────────╯ ╰─────────────────╯ ╰─────────────────────────╯
  │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │    PROJECT      TARGET    WORKTREE  BY          PROGRESS OF ITS USUAL TIME             LEFT │
+ │ Activity         6 │ │    PROJECT      CHECK     WORKTREE  BY          PROGRESS OF ITS USUAL TIME             LEFT │
  │ Remote CI        · │ │▌⠦  ● notebook   rust      main        you       ━━━━━━━━━━!  41s of ~30s         ! 11s over │
  │                    │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━━━━──  1m 52s of ~2m 20s         ~28s │
  │ Analytics          │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━━─────────  34s of ~3m 10s         ~2m 36s │
@@ -134,7 +134,7 @@
  │ Code quality     · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Settings           │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ Details ── ! 41s, 11s over the usual 30s ─╮
- │ In force         8 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project ID   notebook-5e6f7a8b9c0d        ▐
+ │ In force         8 │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   notebook-5e6f7a8b9c0d        ▐
  │ Global        !1 9 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
  │ Project          · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by you                ▐
  │ Project local    · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │                                           ▐
@@ -164,12 +164,12 @@
  │ 5     │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
  │ 6     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
  │ ·     │ ╭ Running ──────────────────────────────────────────────── 2 of 3 ─╮
- │ ·     │ │    PROJECT      TARGET    WHERE   PROGRESS                  LEFT │
+ │ ·     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
  │ 7     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
  │ · !2  │ │ ⠦  ● harbor     api       slot-3   1m 52s of ~2m 20s        ~28s │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
- │ 8     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
+ │ 8     │ │    PROJECT      CHECK           WHERE   BY          TOOK    WHEN │
  │ 9 !1  │ │▌✗  ● harbor     api             slot-2  ● Claude  2m 31s   13:14 │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
@@ -189,7 +189,7 @@
  │ Resources          │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
  │ Speed            4 │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
  │ Disk             5 │ ╭ Nothing is running. These finished last ──────╮ ╭ Details ──────────────────────────────────╮
- │ Activity         6 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
+ │ Activity         6 │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
  │ Remote CI        · │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
  │                    │ │▌✗ ● harbor    web      ● Agy       58s  14:24 │ │ Run ID       df3b3ede94d5  ⧉ i            ▐
  │ Analytics          │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Started      14:24, by Antigravity        ▐
@@ -230,7 +230,7 @@
  │ Resources          │ │               │ │ first waits 48s      │ │ ✓ 43  ✗ 5  ! 1      │ │ by 70 passes reused      │
  │ Speed            4 │ ╰───────────────╯ ╰──────────────────────╯ ╰─────────────────────╯ ╰──────────────────────────╯
  │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │    PROJECT      TARGET    WORKTREE  BY          PROGRESS OF ITS USUAL TIME             LEFT │
+ │ Activity         6 │ │    PROJECT      CHECK     WORKTREE  BY          PROGRESS OF ITS USUAL TIME             LEFT │
  │ Remote CI        · │ │ ⠦  ● harbor     long      slot-1    ● Agy       1m 52s, no usual time yet                 — │
  │                    │ │ ⠦  ● harbor     long      slot-2    ● Claude    34s, no usual time yet                    — │
  │ Analytics          │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -239,7 +239,7 @@
  │ Vulnerable    !2 · │ │▌○  ● harbor     web       slot-2    ● Claude    it needs 4 threads        unknown       48s │
  │ AI slop guard    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Code quality     · │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────── ○ first in line ─╮
- │                    │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ harbor · web in slot-2 is first in line   ▐
+ │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ harbor · web in slot-2 is first in line   ▐
  │ Settings           │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ started by Claude Code                    ▐
  │ In force         8 │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Why          it needs 4 threads and 0 are ▐
  │ Global        !1 9 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              free                         ▐

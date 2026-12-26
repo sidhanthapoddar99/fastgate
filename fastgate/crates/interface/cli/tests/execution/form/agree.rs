@@ -65,27 +65,21 @@ const FILES: [(&str, &[&str]); 20] = [
 /// After an edit of these the recipe runs again and writes the same, so an earlier pass answers.
 const SAME: [&str; 3] = ["tools/make.sh", "tools/part.sh", "made/proto"];
 
-/// One edit of a value in each kind of config file, with the checks that it starts. No pass answers by
-/// the line of one check in a boundary file that is not committed.
+/// Edits of settings start only the checks whose inputs change, even before a commit.
 const CONFIG: [(&str, &str, &str, &[&str]); 4] = [
     (
         ".fastgate/boundaries/base.yaml",
         "reads: []",
         "reads: [], env: { A: b }",
-        &["app.data", "app.t", "base.t"],
+        &["base.t"],
     ),
     (
         ".fastgate/boundaries/app.yaml",
         "data/*.json",
         "data/*",
-        IN_APP,
+        &["app.data"],
     ),
-    (
-        ".fastgate/recipes/gen.yaml",
-        "proto/**",
-        "proto/*",
-        &["api.recipe"],
-    ),
+    (".fastgate/recipes/gen.yaml", "proto/**", "proto/*", &[]),
     (
         ".fastgate/resources/db.yaml",
         "cleanup: ['true']",

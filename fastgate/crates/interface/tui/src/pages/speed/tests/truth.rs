@@ -260,5 +260,5 @@ fn the_time_of_reused_passes_is_not_called_a_shorter_run() {
     }
     let why = super::super::explain::WORDS.iter();
     let why = why.copied().find(|w| w.0 == "Tests not repeated");
-    assert!(why.is_some_and(|w| w.1.contains("several targets gets shorter by less")));
+    assert!(why.is_some_and(|w| w.1.contains("several checks gets shorter by less")));
 }

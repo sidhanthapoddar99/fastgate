@@ -364,7 +364,7 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
     rows(doc, "targets")
         .filter_map(|target| {
             let guard = target.get("stale_build_guard")?.as_object()?;
-            let name = target["name"].as_str().unwrap_or("target");
+            let name = target["name"].as_str().unwrap_or("check");
             let units = guard
                 .get("units")?
                 .as_array()?
@@ -549,7 +549,7 @@ fn file_lock(lock: &Value) -> Option<String> {
     let holder = lock["holder_pid"].as_u64()?;
     let target = single_line(lock["holder_target"].as_str().unwrap_or("unknown"));
     Some(format!(
-        " · file lock {file} (waiter PID {waiter}, holder PID {holder}, target {target})"
+        " · file lock {file} (waiter PID {waiter}, holder PID {holder}, check {target})"
     ))
 }
 

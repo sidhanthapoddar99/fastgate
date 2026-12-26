@@ -9,6 +9,14 @@ Changed
 - Sharing a home with fastgate 0.9.1 or earlier is unsupported.
 - If a graph log or pack denies access, fastgate puts the graph aside when it can and starts fresh. Restoring access cannot bring a failed check’s earlier pass back.
 - The comparison report and `fastgate analyze graph` are gone. Use `fastgate why <check>` for a check's decision.
+- **Checks that choose tests from local Git changes can reuse a pass.** For commands such as `git diff --name-only main`, `jest -o` or `nx affected`, fastgate counts the whole checkout, the current commit and branch, all local refs and the index. Remote and time-dependent Git queries and options such as `pytest --lf` still need a fresh run.
+- **Status, queue, analysis, last run and the live view use the same names as the config.** Look for checks and test groups. The command flags and JSON keys stay the same.
+- **Checks can reuse a pass before you commit the shared config.** A change to the settings a check uses counts at once. Uncommitted `.fastignore` rules and private boundary overrides still hold back reuse.
+
+Added
+
+- **FG2069 names Rust packages that no test group selects.** A package included by another boundary or a group that runs by name counts as covered.
+- **Tests that fake every container command can reuse a pass.** Write `container-images: []` on the group or custom check. fastgate redirects the check's container connections to a missing socket. Local commands such as `docker compose config` still work, and a client update ends the pass. Leave the key out to keep running checks that name an engine, or list the images for real containers.
 
 Fixed
 
@@ -18,6 +26,9 @@ Fixed
 - Edits to an installed editable Python package now reach checks that name the package in `requirements.txt` or `setup.py`, as they already did for `pyproject.toml`.
 - `fastgate why` names changed recipe outputs when the run recorded them. It reports additions and removals together as a count.
 - In the same run, CTest commands wait for CMake and Ninja builds in the same directory, and builds wait for CTest to finish loading its libraries.
+- **`fastgate resources gc` can use a moved cleanup program with the saved service files.** If the installed program is gone, fastgate looks up its original command name on the saved search path. An explicit path stays pinned.
+- **A command that builds a script's folder can no longer hide edits to the script.** With `sh "$(cat dir)/x.sh"` in a test wrapper, an edit to the chosen script now ends the pass even outside the boundary. Paths built from the script’s own folder or the Git checkout root still count just the file they name. An assignment that climbs to a parent folder adds no search path for filenames in messages.
+- **Ruff must report files it cannot read.** fastgate refuses lint flags that explicitly ignore `E902`, including `--ignore E902` and per-file ignores. Otherwise an unreadable file could pass.
 
 ## 0.9.3
 

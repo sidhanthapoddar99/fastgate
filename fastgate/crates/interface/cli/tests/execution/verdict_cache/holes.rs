@@ -229,14 +229,14 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
 }
 
 #[test]
-fn a_script_that_picks_its_tests_runs_fresh_and_one_that_asks_git_follows_its_answer() {
+fn a_git_choice_follows_history_and_a_choice_by_an_earlier_run_stays_fresh() {
     let project = Project::custom(&words("[make, unit]"));
     project.write("Makefile", "unit:\n\t@sh note\n");
     project.write(
         "note",
         &format!("{NOTE}git diff --name-only HEAD~1 > /dev/null\ntrue\n"),
     );
-    never_kept(&project, "git diff");
+    project.fresh_once("a stable comparison");
 
     project.write(
         "note",

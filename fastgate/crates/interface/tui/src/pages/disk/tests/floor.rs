@@ -137,7 +137,7 @@ fn what_was_not_measured_is_not_added_up_as_0() {
         builds(&mut doc).worktrees.push(more);
     }
     let screen = at(&doc, "5 / harbor enter", WIDE);
-    let targets = line(&screen, "│ By target  ");
+    let targets = line(&screen, "│ By check  ");
     assert!(targets.contains("more, unknown together"), "{screen}");
     // One folder that was measured makes the others' sum a floor.
     let folders = line(&screen, "│ Folders  ");
@@ -146,6 +146,6 @@ fn what_was_not_measured_is_not_added_up_as_0() {
     some.filter(|d| d.target.starts_with("suite-"))
         .for_each(|d| (d.write_bytes, d.write_unknown) = (3_000_000_000, 1));
     let screen = at(&doc, "5 / harbor enter", WIDE);
-    let targets = line(&screen, "│ By target  ");
+    let targets = line(&screen, "│ By check  ");
     assert!(targets.contains(" GB+ together"), "{screen}");
 }

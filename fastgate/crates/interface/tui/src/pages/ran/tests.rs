@@ -33,7 +33,7 @@ pub(crate) fn several() -> Status {
     queue.waiting.clear();
     queue.running.truncate(1);
     let run = &mut queue.running[0];
-    run.target = "5 targets".into();
+    run.target = "5 checks".into();
     run.usual_ms = None;
     run.targets = Some(vec![
         target("schema", State::Passed, None, Some(110), Some(9)),
@@ -102,8 +102,8 @@ fn a_running_run_lists_what_each_of_its_targets_does() {
         &screen,
         &[
             "│ [What runs now]  Graph  v ",
-            "Targets      5: 1 running, 1 building, 1 queued, 2 passed",
-            "▌⠦  ● harbor     5 targets",
+            "Groups       5: 1 running, 1 building, 1 queued, 2 passed",
+            "▌⠦  ● harbor     5 checks",
         ],
     );
     in_order(
@@ -141,7 +141,7 @@ fn a_running_gate_lists_the_units_of_its_rungs_and_counts_them_apart() {
     has(
         &screen,
         &[
-            "Targets      3: 1 running, 1 queued, 1 passed",
+            "Groups       3: 1 running, 1 queued, 1 passed",
             "Checks       2: 1 running, 1 passed",
         ],
     );
@@ -222,7 +222,7 @@ fn a_running_run_of_one_target_has_its_line_too() {
         &screen,
         &[
             "│ [What runs now]  Graph  v ",
-            "Targets      1: 1 running",
+            "Groups       1: 1 running",
             "▶ api ",
             "running 1m 10s of ~2m 20s",
         ],
@@ -237,7 +237,7 @@ fn a_running_run_of_one_target_has_its_line_too() {
 fn a_small_box_still_says_what_the_targets_do() {
     for size in [(120, 40), (80, 24)] {
         let screen = stage(several(), size).screen(size.0, size.1);
-        has(&screen, &["5 targets", "▶ api"]);
+        has(&screen, &["5 checks", "▶ api"]);
     }
 }
 
@@ -246,11 +246,11 @@ fn a_run_that_does_not_tell_its_targets_says_so() {
     let mut doc = several();
     if let Part::Read(queue) = &mut doc.queue {
         queue.running[0].targets = None;
-        queue.running[0].target = "several targets".into();
+        queue.running[0].target = "several checks".into();
     }
     has(
         &stage(doc, SIZE).screen(SIZE.0, SIZE.1),
-        &["Targets      not told by the fastgate of this run"],
+        &["Checks       not told by the fastgate of this run"],
     );
 }
 
@@ -295,17 +295,17 @@ fn a_finished_run_tells_its_use_and_then_its_time_with_its_targets() {
             "6.9 GiB on average, 11.6 GiB at most",
             "8.4 GB to disk",
             "│ [Time line]  Graph  v ",
-            "2 targets",
+            "2 checks",
             "whole run",
             "2m 41s  ✓ passed",
             "reused, saved 1m 44s",
-            "Targets ",
+            "Checks ",
             "· Wait",
         ],
     );
     runs.press("J J J J J J");
     let end = runs.screen(SIZE.0, SIZE.1);
-    in_order(&end, &["Targets ", "whole run", "goes back up"]);
+    in_order(&end, &["Checks ", "whole run", "goes back up"]);
 }
 
 #[test]
@@ -480,9 +480,9 @@ fn a_run_of_one_target_has_the_time_line_and_its_table_as_one_of_many() {
             let lines = time_line(change, width);
             let mut names = names(&lines);
             names.retain(|name| !name.starts_with('─'));
-            let all = ["1 target", "whole run", name, "Targets", name, "whole run"];
+            let all = ["1 check", "whole run", name, "Checks", name, "whole run"];
             assert_eq!(names[..3], all[..3], "{lines:#?}");
-            assert!(names[3].starts_with("Targets"), "{lines:#?}");
+            assert!(names[3].starts_with("Checks"), "{lines:#?}");
             assert!(
                 names[4..]
                     .iter()
@@ -501,12 +501,12 @@ fn a_run_of_one_target_has_the_time_line_and_its_table_as_one_of_many() {
                 "│ What it used ",
                 "│ Why it failed ",
                 "│ [Time line] ",
-                "1 target ",
+                "1 check ",
             ],
         );
     }
     let many = time_line(|_| (), 74);
-    let rows = ["3 targets", "whole run", "api", "web", "lint", "vector"];
+    let rows = ["3 checks", "whole run", "api", "web", "lint", "vector"];
     assert_eq!(names(&many)[..6], rows, "{many:#?}");
 }
 
@@ -580,7 +580,7 @@ fn a_stopped_run_shows_how_far_it_got_on_its_bar() {
     assert_eq!(lines[2].trim_start(), parts, "{lines:#?}");
     assert_eq!(lines.len(), 3);
     let lines = time_line(newer, 74);
-    assert_eq!(names(&lines), ["1 target", "whole run", "long"]);
+    assert_eq!(names(&lines), ["1 check", "whole run", "long"]);
 }
 
 /// Every column that gives way does it in one order, the bars keep their least, and no line is
@@ -598,7 +598,7 @@ fn a_narrow_box_gives_up_the_total_then_what_was_written() {
     let mut before = 0;
     for width in (41..=140).rev() {
         let lines = time_line(twelve, width);
-        let head = lines.iter().find(|l| l.contains("Targets"));
+        let head = lines.iter().find(|l| l.contains("Checks"));
         let head = head.unwrap_or_else(|| panic!("no table: {lines:#?}"));
         let there = |name: &&str| head.contains(*name);
         let gone = order.iter().take_while(|name| !there(name)).count();
@@ -634,7 +634,7 @@ fn what_a_target_wrote_and_nobody_counted_says_why() {
         runs.press("2");
         let screen = over_row(&mut runs, "│   api ");
         assert!(!screen.contains("launcher"), "{screen}");
-        has(&screen, &["other targets ran beside it", "one runs alone."]);
+        has(&screen, &["other checks ran beside it", "one runs alone."]);
         screen.contains("page Global, f.")
     };
     assert!(told(fastgate_status::Switch::Off));

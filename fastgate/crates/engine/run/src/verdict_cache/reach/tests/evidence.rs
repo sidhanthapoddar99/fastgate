@@ -7,7 +7,8 @@ fn forwarded_options_still_select_tests_and_reach_services() {
         r#"{"scripts":{"verify":"vitest run","second":"ssh prod"}}"#,
     )]);
     let run = |arg| from(dir.path(), "", &["npm", "run", "verify", "--", arg]);
-    for arg in ["--changed=comparison", "--last-failed", "docker"] {
+    assert!(run("--changed=comparison").unwrap().git_selection);
+    for arg in ["--last-failed", "docker"] {
         let why = run(arg).unwrap_err();
         assert!(why.contains(arg), "{why}");
     }
@@ -17,7 +18,7 @@ fn forwarded_options_still_select_tests_and_reach_services() {
 #[test]
 fn shell_positionals_can_select_from_history() {
     let dir = checkout(&[]);
-    let why = from(
+    let seen = from(
         dir.path(),
         "",
         &[
@@ -31,8 +32,8 @@ fn shell_positionals_can_select_from_history() {
             "comparison",
         ],
     )
-    .unwrap_err();
-    assert!(why.contains("git diff"), "{why}");
+    .unwrap();
+    assert!(seen.git_selection);
 }
 
 #[test]
@@ -126,7 +127,7 @@ fn every_refusal_route_requires_an_inert_occurrence_to_suppress_it() {
     let dir = checkout(&[
         (
             "helper",
-            "ssh host; docker info; pytest --lf; git diff --name-only base",
+            "ssh host; docker info; pytest --lf; git fetch origin",
         ),
         (
             "call.ts",
@@ -165,7 +166,7 @@ fn every_refusal_route_requires_an_inert_occurrence_to_suppress_it() {
             )],
         )
     };
-    let vetoes = ["ssh", "docker", "--lf", "git diff"];
+    let vetoes = ["ssh", "docker", "--lf", "git fetch"];
     for args in [
         &["helper"][..],
         &["sh", "-c", "helper"],

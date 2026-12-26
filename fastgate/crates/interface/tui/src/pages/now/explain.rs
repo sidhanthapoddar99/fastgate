@@ -14,7 +14,7 @@ pub(super) const ABOUT: &str = "What runs on this machine right now, from every 
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "Usual time",
-        "The middle of the target's last full runs, or of those with the same filter for a run \
+        "The middle of the check's last full runs, or of those with the same filter for a run \
          that has one. The bar fills as the run comes near it.",
     ),
     (
@@ -77,19 +77,19 @@ fn running(q: &QueueView, r: &Running, said: &mut Said) {
         // The queue keeps the time of one target at a time.
         (Left::Unknown, None) if live::is_several(r) => add(
             "Left",
-            "It has several targets, so no usual time is kept for it. Details has the usual time \
-             of each target."
+            "It has several checks, so no usual time is kept for it. Details has the usual time \
+             of each check."
                 .into(),
         ),
         (Left::Unknown, None) if r.filter.is_some() => add(
             "Left",
             "No run with the same filter has ended here yet, so its usual time is not known. The \
-             time of the whole target would say nothing of it."
+             time of the whole check would say nothing of it."
                 .into(),
         ),
         (Left::Unknown, None) => add(
             "Left",
-            "This target has not finished often enough here to have a usual time.".into(),
+            "This check has not finished often enough here to have a usual time.".into(),
         ),
         (Left::For(ms), Some(usual)) => add(
             "Left",

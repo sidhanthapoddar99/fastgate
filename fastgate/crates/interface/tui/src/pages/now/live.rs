@@ -25,7 +25,7 @@ pub(super) enum Left {
 }
 
 /// What a run of more than one target is called when its fastgate does not say which they are.
-const UNTOLD: &str = "several targets";
+const UNTOLD: &str = "several checks";
 
 /// Whether the run has more than one target, so that its label is no name of one.
 pub(super) fn is_several(r: &Running) -> bool {

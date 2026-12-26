@@ -55,7 +55,7 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
     let last = match &names {
         Some(names) => {
             let of = super::history::same((&r.project, r.filter.as_deref()), names);
-            super::history::lines(cx, "the same targets", &of, room.width, left)
+            super::history::lines(cx, "the same checks", &of, room.width, left)
         }
         None => {
             let of = super::history::target((&r.project, r.filter.as_deref()), &r.target);
@@ -144,7 +144,7 @@ fn asked(r: &Running) -> Fact {
 fn does(r: &Running, room: Room) -> Fact {
     if live::is_untold(r) {
         let text = "not told by the fastgate of this run, or on this system";
-        return Some(("Targets", text.to_owned()));
+        return Some(("Checks", text.to_owned()));
     }
     let [target] = r.targets.as_deref().filter(|_| !room.scrolls())? else {
         return None;

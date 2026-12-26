@@ -318,12 +318,12 @@ fn observed_file_lock_names_verified_processes_and_never_guesses_a_duration() {
     }});
     assert_eq!(
         busy_text(&target, None),
-        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, target api)"
+        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, check api)"
     );
     target["file_lock"]["holder_target"] = Value::Null;
     assert_eq!(
         busy_text(&target, None),
-        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, target unknown)"
+        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, check unknown)"
     );
 }
 

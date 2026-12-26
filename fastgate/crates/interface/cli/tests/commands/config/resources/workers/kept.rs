@@ -163,3 +163,38 @@ fn a_forbidden_folder_of_the_search_path_reaches_no_command() {
         assert_eq!(said(state, "remove").len(), 1);
     });
 }
+
+/// The saved script still runs when the installed client moved to another folder on PATH.
+/// Running the edited project script instead would use the wrong cleanup.
+#[test]
+fn gc_finds_a_moved_client_for_the_kept_cleanup() {
+    fixture(|p, state, env| {
+        let old = tempfile::tempdir().unwrap();
+        let new = tempfile::tempdir().unwrap();
+        let search = format!(
+            "{}:{}:/usr/local/bin:/usr/bin:/bin",
+            old.path().display(),
+            new.path().display()
+        );
+        let env = [env, &[("PATH", search.as_str())]].concat();
+        let client = old.path().join("db-client");
+        common::write_script(&client, "#!/bin/sh\nexec sh \"$@\"\n");
+        edit(
+            p,
+            ".fastgate/resources/database.yaml",
+            "[sh, service.sh, remove]",
+            "[db-client, service.sh, remove]",
+        );
+        passed(p, RUN, &env);
+        assert_eq!(said(state, "start").len(), 1);
+        let aside = old.path().join("aside");
+        fs::rename(client, &aside).unwrap();
+        common::write(p.dir.path(), "service.sh", "exit 1\n");
+        failed(p, GC, &env);
+        assert_eq!(kept(p, &env), 1);
+        fs::rename(aside, new.path().join("db-client")).unwrap();
+        passed(p, GC, &env);
+        assert_eq!(said(state, "remove").len(), 1);
+        assert_eq!(kept(p, &env), 0);
+    });
+}

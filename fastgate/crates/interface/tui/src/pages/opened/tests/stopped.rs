@@ -51,8 +51,8 @@ pub(super) fn never(screen: &str, words: &[&str]) {
 
 /// Words that blame the run or the log for what nobody recorded.
 const WRONG: [&str; 7] = [
-    "no target ran",
-    "started no target",
+    "no check ran",
+    "started no check",
     "kept no log",
     "finished up",
     "▒",
@@ -182,7 +182,7 @@ fn a_run_stopped_in_line_says_that_nothing_ran() {
         says(
             &screen,
             &[
-                "It was stopped before any target ran",
+                "It was stopped before any check ran",
                 "It was stopped before it had a log.",
             ],
         );
@@ -224,6 +224,6 @@ fn a_run_that_reused_everything_says_why_it_has_no_log() {
     let screen = opened(doc, SMALL, None).screen(80, 24);
     says(
         &screen,
-        &["Every target was reused, so there is no new log."],
+        &["Every check was reused, so there is no new log."],
     );
 }

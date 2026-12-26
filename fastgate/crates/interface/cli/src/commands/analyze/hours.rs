@@ -33,7 +33,7 @@ pub(super) const DOC: Doc = Doc {
         },
         Example {
             run: "fastgate analyze time --by target --all-projects --since 24h --full --top 20",
-            does: "The 20 targets that ran the longest since yesterday in runs that chose no cases: how often each ran, was reused and failed, and what one run of it takes",
+            does: "The 20 checks that ran the longest since yesterday in runs that chose no cases: how often each ran, was reused and failed, and what one run of it takes",
         },
         Example {
             run: "fastgate analyze time --by hour --from export.zip --project shop --until 1h --in-worktree main --target t --command run --result failed --starter person --fastgate 0.7.0 --filtered",
@@ -72,7 +72,7 @@ pub(super) fn command() -> Command {
              worktree, starter, one session of an agent, day, or hour of the day. Each row tells \
              how many runs there were and how many failed, their time from command to verdict and \
              what of it was waited, built and tested, the core time, how much of the granted \
-             threads was used, and the bytes written. By target the time is the target's own, \
+             threads was used, and the bytes written. With --by target the time is the check's own, \
              from its start to its end, and a second table tells what one run of it takes. It \
              reads the records only and changes nothing.",
         )
@@ -233,12 +233,12 @@ fn of_targets(page: &mut Page, hours: &Hours, several: bool) {
         .map(|target| trend::row(&target.target, target.whole.runs, &target.whole.sides))
         .collect();
     let projects = whole().map(|target| &target.project);
-    let columns = trend::columns("target");
+    let columns = trend::columns("check");
     let (columns, rows) = summary::of_project(several, &columns, rows, projects);
-    let title = "What one run takes, over the runs of all the target's cases that were green";
+    let title = "What one run takes, over the runs of all the check's cases that were green";
     page.table(title, &columns, &rows);
     if !rows.is_empty() {
-        page.line(format!("  {ONE_RUN} The time is without what the target waited for others and ran nothing itself, where the run recorded it"));
-        page.line("  `fastgate analyze trend <TARGET>` shows one of them over the days");
+        page.line(format!("  {ONE_RUN} The time is without what the check waited for others and ran nothing itself, where the run recorded it"));
+        page.line("  `fastgate analyze trend <CHECK>` shows one of them over the days");
     }
 }

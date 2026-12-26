@@ -104,7 +104,7 @@ fn about(cx: &Cx<'_>, one: &Advice, way: Option<&Stored<'_>>) -> Group {
     let part = way.and_then(|way| way.tracked.about()?.2);
     let facts = [
         Some(Fact::new("Project", cx.facts.names.project(&one.project))),
-        Fact::maybe("Target", one.target.as_ref()),
+        Fact::maybe("Check", one.target.as_ref()),
         Fact::maybe("Kind", one.kind.as_ref()),
         Fact::maybe("Part", part),
     ];
@@ -130,7 +130,7 @@ pub(in crate::pages) fn facts(cx: &Cx<'_>, finding: &Finding) -> Vec<Group> {
             "Project",
             cx.facts.names.project(&finding.project),
         )),
-        Fact::maybe("Target", finding.target.as_ref()),
+        Fact::maybe("Check", finding.target.as_ref()),
         Fact::maybe("Kind", finding.kind.as_ref()),
     ];
     let twice = (finding.counted_before_ms > 0).then(|| {
@@ -206,15 +206,13 @@ fn way_facts(cx: &Cx<'_>, way: &Stored<'_>, is_chosen: bool) -> Vec<Group> {
 /// What it can win, or why nothing says so.
 fn time(wins: Wins) -> Fact {
     let says = match wins {
-        Wins::Time(0) => "nothing: no run of the last 7 days waited for its target alone".into(),
+        Wins::Time(0) => "nothing: no run of the last 7 days waited for its check alone".into(),
         Wins::Time(ms) => fmt::took(ms),
         Wins::Bytes(bytes) => fmt::disk(bytes),
         Wins::Reading => "being read".into(),
         Wins::Unread => "not known: the runs could not be read".into(),
         Wins::Unknown(NoTime::Closed) => "none, because it is closed".into(),
-        Wins::Unknown(NoTime::Older) => {
-            "older: its target got slower before the last 7 days".into()
-        }
+        Wins::Unknown(NoTime::Older) => "older: its check got slower before the last 7 days".into(),
         Wins::Unknown(NoTime::Unknown) => "unknown: the kept runs do not say it".into(),
     };
     Fact::new("Time", says)

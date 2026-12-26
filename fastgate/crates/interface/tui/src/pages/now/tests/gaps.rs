@@ -170,8 +170,8 @@ fn a_run_of_several_targets_is_not_said_to_need_more_runs() {
         stage.press("up up ?");
         stage.screen(120, 40)
     };
-    let several = help("several targets");
-    let why = "It has several targets, so no usual time is kept for it.";
+    let several = help("several checks");
+    let why = "It has several checks, so no usual time is kept for it.";
     assert!(several.contains(why), "{several}");
     assert!(!several.contains("not finished often enough"), "{several}");
     assert!(help("long").contains("not finished often enough"));

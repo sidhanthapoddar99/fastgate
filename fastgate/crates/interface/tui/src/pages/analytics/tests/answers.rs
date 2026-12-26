@@ -95,7 +95,7 @@ fn the_other_tabs_show_the_numbers_of_theirs() {
     let less = format!("{} less, {} more", core.less, core.more);
     line(&screen, &[&faster, &less]);
     let faster = format!("{} faster  {} slower", time.less, time.more);
-    line(&screen, &["Targets, time ", &faster]);
+    line(&screen, &["Checks, time ", &faster]);
     // The words stand there on a small screen too, and give way only to a longer row.
     let small = on("tab").screen(120, 40);
     line(&small, &["56 runs", "1 faster, 0 slower", "1 less, 0 more"]);
@@ -209,8 +209,8 @@ fn a_page_has_one_number_for_the_core_time_that_nobody_measured() {
         let before = line.split(after).next().unwrap_or_default();
         before.split_whitespace().next_back().map(str::to_owned)
     };
-    let below = number("No core time", " targets").expect("a number");
-    let of_the_sum = number("unknown", " targets unknown").expect("a number");
+    let below = number("No core time", " checks").expect("a number");
+    let of_the_sum = number("unknown", " checks unknown").expect("a number");
     assert_eq!(of_the_sum, below, "{screen}");
     let runs = stage.analyses.example().read().lacking.core;
     assert_ne!(below, runs.to_string(), "it counts targets, not runs");
