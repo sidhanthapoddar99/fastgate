@@ -339,6 +339,7 @@ A JavaScript boundary takes these too. `javascript.yaml` holds only what differs
 
 `go.yaml` has `trimpath`: leave the folder's path out of the build, so that worktrees share it. Normal `true`. Write `false` when tests find their files through `runtime.Caller`.
 
+- Go links test programs in a short, private folder on disk for each checkout. This leaves room for Unix socket names in `t.TempDir()`. If a long home path still puts a socket over the system limit, set `env: { GOTMPDIR: /work/go-tmp }` to a short, private directory you created for that checkout. A nonempty value in the project or the shell wins. You clean that folder yourself.
 - Go's flags go in `env`: `GOFLAGS: "-race -tags=integration"`. A group takes `packages`, and no `flags`, `only` or `except` yet; `-run` and `-skip` in `GOFLAGS` do nothing. To run some tests by name, write a `custom`.
 - For lint write a `custom` with `go vet`, as the template `go` does.
 

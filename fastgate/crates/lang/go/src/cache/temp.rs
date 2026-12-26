@@ -26,7 +26,7 @@ pub(crate) fn apply(
         return Ok(());
     }
     let folder = shared()?;
-    sweep(&folder, SystemTime::now());
+    sweep(&folder);
     let path = folder.into_os_string().into_string().map_err(|_| {
         Diagnostic::error(
             &code::CANNOT_START,
@@ -38,9 +38,15 @@ pub(crate) fn apply(
     Ok(())
 }
 
-/// Removes what is older than a day at `now`. What cannot be read or removed stays for the next
+/// Removes what is older than a day. What cannot be read or removed stays for the next
 /// run: it takes disk space and can change no result.
-fn sweep(folder: &Path, now: SystemTime) {
+pub fn sweep(folder: &Path) {
+    if fastgate_base::fs::regular::open_plain_dir(folder).is_ok() {
+        sweep_at(folder, SystemTime::now());
+    }
+}
+
+fn sweep_at(folder: &Path, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
@@ -73,9 +79,9 @@ mod tests {
         std::fs::create_dir_all(left.join("b001")).expect("a leftover");
         std::fs::write(left.join("b001/a.test"), "program").expect("its program");
         let now = SystemTime::now();
-        sweep(folder.path(), now + LEFT - Duration::from_secs(60));
+        sweep_at(folder.path(), now + LEFT - Duration::from_secs(60));
         assert!(left.exists(), "it may be a run's that still goes on");
-        sweep(folder.path(), now + LEFT + Duration::from_secs(60));
+        sweep_at(folder.path(), now + LEFT + Duration::from_secs(60));
         assert!(!left.exists());
     }
 
