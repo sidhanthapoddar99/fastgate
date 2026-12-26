@@ -54,7 +54,7 @@ pub(crate) struct Failure {
 
 /// Every failing or unjudged case of these targets, with repeated causes collapsed: the same
 /// target, place, kind and text. `run` is how the run was started, such as `fastgate run
-/// --config x.toml`, so each rerun reads the same config.
+/// --config .fastgate/fastgate.yaml`, so each rerun reads the same config.
 pub(crate) fn collect<'a>(
     targets: &[TargetReport],
     folders: &dyn Fn(&str) -> Folders<'a>,

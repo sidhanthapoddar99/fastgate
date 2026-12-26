@@ -5,7 +5,6 @@
 //! stamp with its own.
 
 use crate::layout::{Area, VERSION_FILE};
-use fastgate_base::config_files::{OLD_ASIDE, OLD_MAIN};
 use fastgate_base::fs::atomic::TEMP_PREFIX;
 use fastgate_base::fs::io_fault;
 use fastgate_diag::{Diagnostic, Location, Result, codes::home as code};
@@ -41,8 +40,6 @@ pub fn scan(root: &Path) -> Result<Scan> {
             .map_err(|e| io_fault(&entry.path(), "read", &e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let may_hold = name == Area::Config.name()
-            || name == OLD_MAIN
-            || name == OLD_ASIDE
             || name == Area::Tui.name()
             || name == VERSION_FILE
             || name.starts_with(TEMP_PREFIX);
@@ -94,8 +91,6 @@ mod tests {
         let root = dir.path();
         assert!(scan(root).expect("scan").is_clean());
         std::fs::write(root.join(MAIN), "").expect("write");
-        std::fs::write(root.join(OLD_MAIN), "").expect("write");
-        std::fs::write(root.join(OLD_ASIDE), "").expect("write");
         std::fs::write(root.join(format!("{TEMP_PREFIX}1-x")), "").expect("write");
         assert!(scan(root).expect("scan").is_clean());
         std::fs::create_dir(root.join(format!("{TEMP_PREFIX}2-y"))).expect("mkdir");
@@ -118,9 +113,7 @@ mod tests {
     #[test]
     fn a_new_home_may_hold_settings_that_a_person_wrote() {
         let dir = tempfile::tempdir().expect("temp");
-        for file in [Area::Config.name(), OLD_MAIN] {
-            std::fs::write(dir.path().join(file), "").expect("write");
-        }
+        std::fs::write(dir.path().join(Area::Config.name()), "").expect("write");
         std::fs::create_dir(dir.path().join(LANGUAGES)).expect("mkdir");
         assert!(scan(dir.path()).expect("scan").is_clean());
     }

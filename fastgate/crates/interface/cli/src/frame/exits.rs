@@ -69,15 +69,18 @@ mod tests {
     /// until it is listed here and in the table.
     fn listed(class: ExitClass) -> bool {
         match class {
-            ExitClass::Failed | ExitClass::Usage | ExitClass::CouldNotRun | ExitClass::Crashed => {
-                EXIT_CODES.iter().any(|e| e.code == class.code())
-            }
+            ExitClass::Warning
+            | ExitClass::Failed
+            | ExitClass::Usage
+            | ExitClass::CouldNotRun
+            | ExitClass::Crashed => EXIT_CODES.iter().any(|e| e.code == class.code()),
         }
     }
 
     #[test]
     fn the_table_lists_every_exit_class_and_passed() {
         for class in [
+            ExitClass::Warning,
             ExitClass::Failed,
             ExitClass::Usage,
             ExitClass::CouldNotRun,

@@ -137,7 +137,7 @@ fn the_page_at_each_size() {
         ("a printed value", story(), ROOMY, "t / unix_wait"),
         ("two lists compared", story(), ROOMY, "/ spelled"),
         ("a JSON document", story(), FULL, "/ contract"),
-        ("an error value", story(), FULL, "t / FG2060"),
+        ("an error value", story(), FULL, "t / FG2013"),
     ] {
         screens.push((format!("{name}, {}", size(at)), page(doc, at, keys)));
     }

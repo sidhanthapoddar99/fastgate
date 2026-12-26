@@ -12,7 +12,7 @@ const EMPTY: &str =
 fn scan<'a>(lines: &[&str], selection: &'a [String], policy: RunIgnored) -> scan::Scan<'a> {
     static GROUP: std::sync::LazyLock<[String; 1]> =
         std::sync::LazyLock::new(|| ["rustdoc/example".to_owned()]);
-    let mut scan = scan::Scan::new(&*GROUP, false, selection, policy);
+    let mut scan = scan::Scan::new(&*GROUP, None, selection, policy);
     for line in lines {
         scan.line(line);
     }
@@ -149,7 +149,8 @@ fn filters_and_ignored_policy_are_checked_against_the_rows() {
 /// What one call over the packages `a` and `b` proves from `lines`.
 fn placed(lines: &[&str], exit: i32) -> scan::Evidence {
     let groups = ["rustdoc/a".to_owned(), "rustdoc/b".to_owned()];
-    let mut scan = scan::Scan::new(&groups, true, &[], RunIgnored::Default);
+    let omitted = BTreeSet::new();
+    let mut scan = scan::Scan::new(&groups, Some(&omitted), &[], RunIgnored::Default);
     for line in lines {
         scan.line(line);
     }

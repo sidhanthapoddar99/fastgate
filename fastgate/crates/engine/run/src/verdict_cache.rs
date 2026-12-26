@@ -140,7 +140,7 @@ pub type TellsTools<'a> = Box<dyn Fn(String) + 'a>;
 
 pub struct Run<'a> {
     loaded: &'a Loaded,
-    scoped: &'a BTreeMap<String, TargetRun>,
+    scoped: std::borrow::Cow<'a, BTreeMap<String, TargetRun>>,
     filters: Filters,
     languages: &'a Languages<'a>,
     answers: tools::Answers,
@@ -396,7 +396,7 @@ impl<'a> Run<'a> {
         let checkout_id = CheckoutIdentity::of(&run.loaded.root, &place.repo.top, &common_git_dir)?;
         Some(Self {
             loaded: run.loaded,
-            scoped: run.scoped,
+            scoped: std::borrow::Cow::Borrowed(run.scoped),
             filters: run.filters,
             languages: run.languages,
             answers: {
@@ -972,9 +972,11 @@ impl<'a> Run<'a> {
                 .as_ref()
                 .map_or(before, |created| (&created.pass, &after));
             let named = Baseline::of(named, at.ignored(), &pass.origin);
-            let of = (target.name.as_str(), &after);
-            let record =
-                (!some_cases).then(|| self.record(of, (&artifacts, learned.opened), since, named));
+            let of = (target.name.as_str(), &after, &pending.choice.failed);
+            let record = (!some_cases).then(|| {
+                let known = self.store.counted(&self.loaded.root, &target.name);
+                self.record(of, (&artifacts, learned.opened), since, named, known)
+            });
             if borrows {
                 self.defer(&pending, record);
                 return Ok("pass awaits shared resource retirement");

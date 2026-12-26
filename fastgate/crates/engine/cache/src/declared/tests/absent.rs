@@ -19,7 +19,7 @@ impl Absent {
         let fixture = Fixture::new("", "always", Some("test.sh"));
         let configs = [
             fixture.project.file.clone(),
-            fixture.project.root.join("fastgate.local.toml"),
+            fixture.project.root.join(".fastgate/skip.yaml"),
         ];
         let bin = tempfile::tempdir().unwrap();
         let folders = [bin.path(), Path::new("/usr/bin"), Path::new("/bin")];
@@ -50,7 +50,7 @@ impl Absent {
         };
         let inputs = keyed(&request, &Derived::default()).unwrap();
         let candidate = self.bin.path().join("sh");
-        for absent in [Path::new("fastgate.local.toml"), &candidate] {
+        for absent in [Path::new(".fastgate/skip.yaml"), &candidate] {
             assert!(
                 inputs.stamps().iter().any(|stamp| stamp.key().0 == absent),
                 "{absent:?} is not an input"
@@ -78,7 +78,7 @@ fn a_folder_made_beside_absent_inputs_keeps_both_snapshots_equal() {
 fn an_absent_config_that_appears_is_a_change() {
     let absent = Absent::new();
     let before = absent.snapshot();
-    fs::write(absent.root().join("fastgate.local.toml"), "").unwrap();
+    fs::write(absent.root().join(".fastgate/skip.yaml"), "").unwrap();
     assert!(verified(&before, &absent.snapshot(), None).is_err());
 }
 

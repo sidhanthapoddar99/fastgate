@@ -62,10 +62,14 @@ fn an_unchanged_gate_asks_git_and_mise_once_for_each_answer() {
     if guard_off() {
         return;
     }
-    let (sample, tools) = (quiet_sample(), Tools::new());
-    gate(&tools, &sample, 0);
+    check_calls(&quiet_sample());
+}
+
+fn check_calls(sample: &Sample) {
+    let tools = Tools::new();
+    gate(&tools, sample, 0);
     tools.start_count();
-    let doc = gate(&tools, &sample, 0);
+    let doc = gate(&tools, sample, 0);
     assert_eq!(statuses(&doc), ["passed"; 4]);
     let (git, mise) = (tools.read("git"), tools.read("mise"));
     assert_eq!(tools.count("mise", "which"), 0, "{mise}");
@@ -200,17 +204,15 @@ fn a_switch_of_the_tool_before_a_look_at_its_command_reuses_no_pass() {
     }
 }
 
-/// Task E2 (new form): an unchanged new-form gate asks Git once for its listing per look, with
-/// no extra `ls-files` or `rev-parse` from `behind::look`.
+/// Each check has its own boundary and the project sets its fail-fast policy.
 #[test]
-fn an_unchanged_new_form_gate_asks_git_and_mise_once_for_each_answer() {
+fn a_gate_with_four_boundaries_asks_git_and_mise_once_per_answer() {
     if guard_off() {
         return;
     }
     let sample = Sample::new();
     let root = sample.dir.path();
     let _ = fs::remove_dir_all(root.join(".fastgate"));
-    let _ = fs::remove_file(root.join("fastgate.toml"));
     sample.write(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
     sample.write(
         ".fastgate/boundaries/app.yaml",
@@ -238,27 +240,6 @@ fn an_unchanged_new_form_gate_asks_git_and_mise_once_for_each_answer() {
     sample.write("app/s", "ok\n");
     sample.write("app/t", "ok\n");
     sample.write("app/contract", "ok\n");
-    commit(root, "new-form quiet gate");
-    let tools = Tools::new();
-    gate(&tools, &sample, 0);
-    tools.start_count();
-    let doc = gate(&tools, &sample, 0);
-    assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
-    let (git, mise) = (tools.read("git"), tools.read("mise"));
-    assert_eq!(tools.count("mise", "which"), 0, "{mise}");
-    let looks = 4;
-    assert!(tools.count("mise", "bin-paths") <= looks, "{mise}");
-    for (words, most) in [
-        ("--stage --cached --others", 2 + looks),
-        ("--directory --ignored", 2 * looks),
-        ("--verify --quiet HEAD", 2),
-        ("diff --raw", 4),
-        ("rev-parse --is-inside-work-tree", 2 + 2 * looks),
-        ("ls-files -z --cached --others", 0),
-        ("ls-files --stage", 0),
-    ] {
-        let calls = tools.count("git", words);
-        assert!(calls <= most, "{words}: {calls} calls, over {most}:\n{git}");
-    }
-    assert!(!git.lines().any(|call| call.ends_with("ls-files -z")));
+    commit(root, "quiet gate with four boundaries");
+    check_calls(&sample);
 }

@@ -125,7 +125,6 @@ pub(crate) fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
 /// [`command`] with its queue and scratch in `runtime`.
 pub(crate) fn command_in(dir: &Path, home: &Path, runtime: &Path) -> Command {
     configure_home(home);
-    super::form::home_beside(dir, home);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastgate"));
     cmd.current_dir(dir);
     for (k, _) in std::env::vars_os() {
@@ -144,7 +143,7 @@ pub(crate) fn command_in(dir: &Path, home: &Path, runtime: &Path) -> Command {
         .env("FASTGATE_HOME", home)
         .env("FASTGATE_PRIVATE_QUEUE", runtime)
         .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime))
-        .envs(super::boundaries::machine_of(dir));
+        .envs(super::form::machine(dir));
     if let Ok(me) = fastgate_base::process::Identity::this() {
         cmd.env("FG_TEST_OWNER", format!("{}:{}", me.pid, me.birth.number()));
     }

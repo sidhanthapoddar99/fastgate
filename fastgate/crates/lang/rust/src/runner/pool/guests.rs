@@ -28,7 +28,7 @@ impl Desk<'_> {
     ) -> fastgate_diag::Result<Option<Completed>> {
         let (ctx, guest) = (self.pool.ctx, launch.is_guest());
         let done = self.ran(case, launch)?;
-        if !guest || !done.missed(ctx.run.budget) {
+        if !guest || !done.failed() {
             return Ok(Some(done));
         }
         ctx.launcher.note(&format!(
@@ -42,7 +42,7 @@ impl Desk<'_> {
             return remaining(ctx, self.pool.deadline).map(|_| None);
         };
         let done = self.ran(case, own)?;
-        if done.row.is_some() && !done.missed(ctx.run.budget) {
+        if done.row.is_some() && !done.failed() {
             lock(&self.counts.passed_alone).insert(case.id.clone());
         }
         Ok(Some(done))

@@ -74,8 +74,6 @@ fn holds_only(doc: &Value, want: &[&str]) {
 fn missing_project_stops_project_work_before_opening_the_home_and_names_init() {
     let sample = Sample::without_home();
     let root = sample.dir.path();
-    // The template has its config in one of the two places.
-    let _ = fs::remove_file(root.join("fastgate.toml"));
     let _ = fs::remove_dir_all(root.join(".fastgate"));
     for args in [
         &["run"][..],

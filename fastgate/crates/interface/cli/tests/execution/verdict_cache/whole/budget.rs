@@ -107,3 +107,27 @@ fn a_computed_launch_respects_root_and_nested_fastignore_rules() {
     commit(p.root(), "count this nested directory again");
     p.fresh_once("removed rules");
 }
+
+#[test]
+fn a_late_pass_warns_on_the_fresh_run_and_can_be_reused() {
+    let project = Project::custom(&format!("{CUSTOM}    report: junit\n    case-limit: 1s\n"));
+    let script = r#"echo '<testsuite><testcase name="late" time="1.25"><properties><property name="fastgate.retries" value="0"/></properties></testcase></testsuite>' > "$FASTGATE_JUNIT""#;
+    project.write("note", &format!("{}{script}\n", super::NOTE));
+    commit(project.root(), "a passing report above its case limit");
+    let report = project.fresh_once("a late pass");
+    assert!(
+        report["diagnostics"].to_string().contains("FG6011"),
+        "{report}"
+    );
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "--no-cache", "--agent", CHECK])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("warning[FG6011]") && text.contains("late"),
+        "{text}"
+    );
+}

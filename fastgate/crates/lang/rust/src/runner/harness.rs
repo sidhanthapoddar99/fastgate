@@ -304,13 +304,6 @@ impl Completed {
         }
     }
 
-    /// Whether the case ran and did not pass within `limit`.
-    pub(super) fn missed(&self, limit: Option<Duration>) -> bool {
-        let time = self.row.as_ref().and_then(CaseResult::time_or_bound);
-        let over = time.zip(limit).is_some_and(|(time, limit)| time > limit);
-        self.failed() || over && self.faults.is_empty()
-    }
-
     pub(super) fn failed(&self) -> bool {
         self.faults.is_empty()
             && self

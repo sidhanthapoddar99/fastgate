@@ -52,7 +52,7 @@ lint:
 
 ## Keep `unit` plain
 
-Within a group of Rust tests only the packages run that an edit reaches. That holds for a group without `features`, `programs`, `only` and `except`. So leave the group with most tests plain, and put the few special ones in a group of their own (`03_split-by-what-tests-need.md`).
+Within a group of Rust tests only the packages run that an edit reaches. That holds for a group without `programs`, `only` and `except`. With `features: [store/test-util]`, Cargo builds all declared packages together to keep the same features. For a Rust source edit that reaches only `store`, fastgate runs its native tests and doctests and names the other doctest suites it left out in the check log. A custom rustdoc or an unidentified package keeps the full doctest set. Run the whole group by name when you want every suite.
 
 These start the whole group, whatever they change:
 

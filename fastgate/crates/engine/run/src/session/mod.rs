@@ -839,11 +839,15 @@ fn start(
         true => Some(true),
         false => looked.and_then(|cache| cache.leads_back(t.name)),
     };
+    let scoped = req.scoped.get(t.name).filter(|_| {
+        !req.config.has_prerequisites(t.name)
+            || looked.is_some_and(|cache| cache.recipe_scope(t.name))
+    });
     let started = target::In { compiler, ..*t };
     let leaf = resources::beside(req, &started, workers.as_mut(), |workers| {
         target::run(
             req,
-            &started,
+            (&started, scoped),
             workers,
             watch,
             stage.progress,

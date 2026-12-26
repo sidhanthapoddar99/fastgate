@@ -24,7 +24,7 @@ pub enum CaseStatus {
     Failed,
     /// Selected, but no result says it ran.
     NotRun,
-    /// Over budget while the machine was over-full, so neither passed nor failed.
+    /// Stopped under overload, or missing the timing needed to judge it.
     Unjudged,
 }
 
@@ -53,7 +53,7 @@ pub enum Why {
     Flaky,
     /// The runner stopped it at its time cap.
     TimedOut,
-    /// It passed, but its own time was over its budget.
+    /// An older report failed a pass whose time exceeded its budget.
     OverBudget,
     /// No result for it.
     NoResult,
@@ -167,6 +167,7 @@ pub fn decide(e: &Evidence) -> Verdict {
     end_faults(e, &cases, &mut diags);
     let status = status(e, &cases, &mut diags);
     let filter_missed = matches!(e.selection, Listing::Missed(_)) && errors(&diags) == 1;
+    faults::slow_passes(e, &cases, &mut diags);
     diags.extend(e.warnings.iter().cloned());
     Verdict {
         cases,

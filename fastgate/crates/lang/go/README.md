@@ -15,13 +15,12 @@ Holds everything fastgate knows about Go, behind the run crate's `Language` hook
 
 One `go test -json` runs the whole target. The cases are the ones that Go's stream says it ran. Each package that started needs one final event, a case with no end in a passed package is a fault, and a failed package needs a failed case or a failed build. A target in which no case ran cannot pass.
 
-Go answers an unchanged package from its saved result. Three parts decide whether the answer stands:
+Go answers an unchanged package from its saved result. Two parts decide whether the answer stands:
 
 | Part | What it finds |
 |---|---|
 | `wide` | packages whose tests can read a file that Go does not see them read, from `go list -deps -test` and their own source. The question runs beside the tests. A saved result of such a package is dropped, and the package runs in a second `go test -count=1` after the first |
 | `trust` | a file that changed while the tests ran, and a file that changed with its size and time kept, from the files Git lists before and after. Later runs then carry a `-skip` pattern that matches no test, so Go finds none of the earlier results |
-| `runner` | a saved time over the budget, which is measured again |
 
 Go finds a result by the list of files that the test program opened when it last ran, and worktrees that build the same program with `-trimpath` share the one place of that list. The list of another run rarely leads to a result, so `lists` keeps a copy of the index entries that lead to the lists of a checkout's own runs, beside its mark in Go's cache. It puts them back before the next run where another checkout replaced them. Go still compares every file on the list.
 

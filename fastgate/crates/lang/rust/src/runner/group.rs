@@ -62,7 +62,7 @@ pub(super) fn build(
     let argv = super::args::test_command(ctx, words.clone(), planned.profile_config);
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
     // Alone in this run, the target has nobody to leave Cargo's answer to.
-    let shared_out = if group.only_held && group.guests.is_empty() {
+    let shared_out = if !group.is_shared() || group.only_held && group.guests.is_empty() {
         let made = cargo::guarded_build(
             ctx,
             &argv,
@@ -90,6 +90,14 @@ pub(super) fn build(
         )?
     };
     let (mut parsed, finished) = cargo::judged(ctx, &shared_out.made.captured)?;
+    // This is the declared build itself. A failure in an unselected member is
+    // still a failed build, and rebuilding fewer packages could hide it.
+    if !finished && !group.is_shared() && !group.only_held {
+        return Ok(Some(BuiltTarget {
+            build: cargo::failed_build(ctx, &parsed, &shared_out.made.captured),
+            built: Built::default(),
+        }));
+    }
     let mut held_by = Vec::new();
     if finished && let Some(held) = held() {
         if shared_out.shared_build.is_none() {

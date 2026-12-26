@@ -23,6 +23,8 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExitClass {
+    /// A code that can only warn.
+    Warning,
     /// A check ran and failed.
     Failed,
     /// The command line or a config file is wrong.
@@ -37,6 +39,7 @@ impl ExitClass {
     /// The process exit code for this class.
     pub const fn code(self) -> u8 {
         match self {
+            Self::Warning => 0,
             Self::Failed => 1,
             Self::Usage => 2,
             Self::CouldNotRun => 3,
@@ -195,6 +198,10 @@ impl Diagnostic {
     /// The exit code a command takes for this diagnostic, or 0 for a warning.
     pub fn exit_code(&self) -> u8 {
         match self.severity {
+            // An error carrying a warning-only code is an internal inconsistency.
+            Severity::Error if self.code.exit == ExitClass::Warning => {
+                ExitClass::CouldNotRun.code()
+            }
             Severity::Error => self.code.exit.code(),
             Severity::Warning => 0,
         }
@@ -255,6 +262,13 @@ pub struct StaleBuildGuard {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn a_slow_pass_explains_itself_as_a_warning_but_no_error_can_exit_zero() {
+        let code = &codes::run::OVER_BUDGET;
+        assert_eq!(code.exit.code(), 0);
+        assert_eq!(Diagnostic::error(code, "wrong severity").exit_code(), 3);
+    }
 
     #[test]
     fn worst_error_wins_and_warnings_do_not_count() {

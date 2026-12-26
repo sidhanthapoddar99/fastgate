@@ -29,7 +29,7 @@ pub(crate) const SPEC: Spec = Spec {
             },
         ],
         failing: &[Example {
-            run: "fastgate last --config missing.toml",
+            run: "fastgate last --config missing/.fastgate/fastgate.yaml",
             does: "Exit 2: the named project config does not exist",
         }],
         related: &["status", "run"],

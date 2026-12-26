@@ -15,6 +15,8 @@ A project's config is a folder of YAML files, `.fastgate/`, in its main folder. 
 | `.fastignore` | paths that count for no check. It stands in the main folder or below it, not in `.fastgate/` | this one |
 | `~/.fastgate/fastgate.yaml` | the settings of this computer | this one |
 
+If `fastgate run` stops with FG2043, check the folder first. For a project in `apps/shop`, run `fastgate --dir apps/shop check`. For a new project, preview the files with `fastgate init --print` in its main folder. The search for `.fastgate/fastgate.yaml` stops at the checkout root. A file in the computer's home cannot supply a missing project.
+
 Most projects need `fastgate.yaml` and one or two boundaries. `fastgate init` writes them:
 
 ```yaml
@@ -68,10 +70,10 @@ That is enough for lint, format, type check and all tests of `services/api`. `20
 
 | Word | Limits | Normal | Past it |
 |---|---|---|---|
-| `case-limit` | one single test | `30s` | the test is red with FG6011. Its program is stopped at three times the limit |
+| `case-limit` | one single test | `30s` | a pass warns with FG6011 and can be reused. An individual case timeout still stops the program at three times the limit |
 | `limit` | one whole check, one block of a recipe, or the commands of a service | `60m` | it is stopped, exit 3, because it has no result |
 
-A time is whole numbers with `h`, `m`, `s` and `ms`, such as `1m30s`. `case-limit` may also stand in the file of a language, because Rust tests may need minutes where Python needs seconds. The order is `checks`, language, boundary, group. A `custom` command has a `case-limit` only with `report`, `each` or a `case-limit` of its own. Tell the user when you raise one, because a slow test fails on purpose.
+A time is whole numbers with `h`, `m`, `s` and `ms`, such as `1m30s`. `case-limit` may also stand in the file of a language, because Rust tests may need minutes where Python needs seconds. The order is `checks`, language, boundary, group. A `custom` command has a `case-limit` only with `report`, `each` or a `case-limit` of its own. Tell the user when you raise one, because a higher limit lets a hanging test run longer.
 
 ### `reuse`
 

@@ -26,7 +26,7 @@ pub(in crate::runner) struct Doctests<'p, 'c> {
     settings: &'p RustTest,
     ctx: &'p RunCtx<'c>,
     planned: &'p Planned<'p>,
-    stand_in: [(String, String); 2],
+    stand_in: stand_in::StandIn,
     /// How long the call takes on one thread.
     pub alone: Duration,
     begun: Mutex<Option<Begun>>,
@@ -56,7 +56,7 @@ impl<'p, 'c> Doctests<'p, 'c> {
             settings,
             ctx,
             planned,
-            stand_in: stand_in::environment(ctx, packages).filter(|_| in_budget)?,
+            stand_in: stand_in::environment(ctx, planned).filter(|_| in_budget)?,
             alone: cost.alone,
             begun: Mutex::default(),
         })
@@ -105,11 +105,7 @@ impl<'p, 'c> Doctests<'p, 'c> {
         }
         let verified = begun.verify();
         let text = String::from_utf8_lossy(&begun.captured.stdout);
-        let late = |suite: pretty::Summary| {
-            let budget = self.ctx.run.budget;
-            budget.is_some_and(|budget| suite.elapsed_upper > budget)
-        };
-        let whole = text.contains(stand_in::OPENS) && !suites(&text).any(late);
+        let whole = text.contains(stand_in::OPENS) || text.contains(stand_in::SKIPS);
         (verified && whole && !stop()).then_some(begun)
     }
 

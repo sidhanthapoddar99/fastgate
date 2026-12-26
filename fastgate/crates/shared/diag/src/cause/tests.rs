@@ -81,7 +81,7 @@ fn a_json_document_is_folded_in_the_gist_and_pretty_in_the_message() {
 #[test]
 fn the_kind_comes_from_the_verdict_and_then_from_the_words() {
     let kind = |line: &str, status, why| read(&[line.to_owned()], status, why).kind;
-    let unwrap = r#"called `Result::unwrap()` on an `Err` value: [Diagnostic { code: "FG2060" }]"#;
+    let unwrap = r#"called `Result::unwrap()` on an `Err` value: [Diagnostic { code: "FG2013" }]"#;
     assert_eq!(kind(unwrap, Some("failed"), None), Kind::Panic);
     assert_eq!(
         kind(

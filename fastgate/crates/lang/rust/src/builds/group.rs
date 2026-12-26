@@ -176,8 +176,7 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
 }
 
 /// The build of all that the target `name` declares, for a run that narrows it to a part of that:
-/// the one it plans with its group, or else its own, where the build folder holds that. Only a
-/// target that sets no features is narrowed, so its words say the same in the group's call.
+/// the one it plans with its group, or its own when features require it or the folder holds it.
 pub(crate) fn whole(name: &str, build: &RustBuild) -> RustGroup {
     if let Some(planned) = &build.group {
         return RustGroup::clone(planned);
@@ -189,7 +188,9 @@ pub(crate) fn whole(name: &str, build: &RustBuild) -> RustGroup {
         targets: build.targets.clone(),
     };
     let mut group = group(vec![share], build.settings.clone());
-    group.only_held = true;
+    // Fewer package roots can change both the meaning of --features and the
+    // features of a common dependency, even on a cold build.
+    group.only_held = build.features.is_empty();
     group
 }
 

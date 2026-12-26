@@ -53,7 +53,8 @@ A lucky green is worse when an agent acts on it and a tool remembers it. So fast
 |---|---|---|
 | passes only because another test ran first | green | **red**, and names the test |
 | crashes the whole process | red, and the program's other tests give no result | **red for only that test**, with the reason, such as `SIGSEGV`. The others still run |
-| never ends | waits until you stop it | **red**, and stopped at 90 seconds by default (three times the 30-second case limit) |
+| passes after its case limit | green | **green with FG6011**, which names the test, its time and the limit. The pass can be reused |
+| never ends | waits until you stop it | stopped at 90 seconds by default (three times the 30-second case limit). **Red** unless the machine was overloaded, when the case is unjudged (exit 3) |
 | leaves a program running behind it | green, and the program keeps running | **red**, and the program is stopped |
 | is misspelled on the command line | green, with 0 tests run | **an error**: no test matches |
 

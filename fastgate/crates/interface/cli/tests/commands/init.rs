@@ -4,7 +4,7 @@
 mod works;
 
 use crate::common::{Sample, code, conforms, git, stderr, stdout, write};
-use fastgate_base::config_files::{OLD_MAIN as OLD, PROJECT};
+use fastgate_base::config_files::PROJECT;
 use rustix::fs::{CWD, Mode, mkfifoat};
 use serde_json::{Value, json};
 use std::fs;
@@ -33,7 +33,6 @@ fn fresh() -> Sample {
 
 /// Takes away the config that every fixture starts with.
 fn without_config(sample: &Sample) {
-    let _ = fs::remove_file(sample.dir.path().join(OLD));
     let _ = fs::remove_dir_all(sample.dir.path().join(".fastgate"));
 }
 
@@ -190,27 +189,6 @@ fn init_adds_what_the_folder_lacks_and_never_replaces_a_file() {
     );
     assert!(said.contains("Wrote .fastgate/.gitignore"), "{said}");
     assert_eq!(config(&sample).as_deref(), Some("strict: true\n"));
-}
-
-/// A second config beside the one of an older fastgate would leave out what that one says.
-#[test]
-fn init_over_an_older_config_writes_nothing_and_names_the_version_that_converts_it() {
-    let boundary = ".fastgate/boundaries/api.toml";
-    for file in [OLD, "fastgate.local.toml", boundary] {
-        let sample = shop();
-        fs::create_dir_all(sample.dir.path().join(".fastgate/boundaries")).unwrap();
-        fs::write(sample.dir.path().join(file), "# mine\n").unwrap();
-        for args in [&["init"][..], &["init", "--print"]] {
-            let (doc, out) = sample.json(args);
-            assert_eq!(code(&out), 2, "{file}: {doc:#}");
-            let said = &doc["diagnostics"][0];
-            let why = said["cause"].as_str().unwrap();
-            assert!(why.contains(file) && why.contains("0.9.0"), "{why}");
-        }
-        assert_eq!(config(&sample), None);
-        assert_eq!(held(&sample, IGNORE), "");
-        assert_eq!(held(&sample, file), "# mine\n");
-    }
 }
 
 /// The folder that `init` makes keeps one person's files out of Git, and `check` is silent.

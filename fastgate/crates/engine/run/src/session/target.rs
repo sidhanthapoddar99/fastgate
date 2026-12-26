@@ -211,7 +211,7 @@ fn outcome(pass: &Pass) -> Outcome {
 /// retired.
 pub(super) fn run(
     req: &Request<'_>,
-    t: &In<'_>,
+    (t, scoped): (&In<'_>, Option<&Run>),
     workers: Option<&mut super::resources::Workers>,
     (watch, replay): (&LoadWatch, ToolReplay),
     progress: &mut dyn FnMut(Event<'_>),
@@ -223,7 +223,7 @@ pub(super) fn run(
     ),
 ) -> Leaf {
     let scoped_target = In {
-        run: req.scoped.get(t.name).unwrap_or(t.run),
+        run: scoped.unwrap_or(t.run),
         ..*t
     };
     let t = &scoped_target;
@@ -348,7 +348,7 @@ pub(super) fn run(
         None => (req.case_key)(raw),
     };
     let outcome = outcome(&pass);
-    if whole(req, t, &pass.verdict) {
+    if scoped.is_none() && whole(req, t, &pass.verdict) {
         let missing = pass.skip_list.warnings(t.name);
         pass.verdict.diagnostics.extend(missing);
     }
@@ -425,7 +425,6 @@ fn whole(req: &Request<'_>, t: &In<'_>, verdict: &verdict::Verdict) -> bool {
     matches!(verdict.status, TargetStatus::Passed | TargetStatus::Failed)
         && !stopped
         && t.filter.is_none()
-        && !req.scoped.contains_key(t.name)
         && !verdict.cases.iter().any(|case| case.result.rested)
 }
 

@@ -9,17 +9,43 @@ use std::path::Path;
 
 pub(super) type Inputs = BTreeMap<String, BTreeSet<String>>;
 
+/// All inputs select the target. The recipe outputs can still be compared
+/// before deciding which Rust packages to run.
+pub(crate) struct Unverified {
+    pub all: Vec<UnverifiedInput>,
+    before_recipes: usize,
+}
+
+impl Unverified {
+    pub(crate) fn without_recipes(&self) -> &[UnverifiedInput] {
+        &self.all[..self.before_recipes]
+    }
+}
+
 pub(crate) fn unverified_with_tracked(
     loaded: &Loaded,
     tracked: Option<&[String]>,
     changes: &Changes,
     candidates: &Candidates<'_>,
-) -> Vec<UnverifiedInput> {
+) -> Unverified {
     let mut inputs = Inputs::new();
     runners(loaded, tracked, changes, &mut inputs);
-    super::counted::add(loaded, candidates.repo(), (changes, tracked), &mut inputs);
+    let mut recipes = Inputs::new();
+    super::counted::add(
+        loaded,
+        candidates.repo(),
+        (changes, tracked),
+        &mut inputs,
+        Some(&mut recipes),
+    );
     config_files(loaded, tracked, changes, &mut inputs);
-    to_unverified(inputs)
+    let mut all = to_unverified(inputs);
+    let before_recipes = all.len();
+    all.extend(to_unverified(recipes));
+    Unverified {
+        all,
+        before_recipes,
+    }
 }
 
 /// Inputs triggered by the explicit paths passed to `fastgate plan --explain`, without pulling in
@@ -31,7 +57,7 @@ pub(crate) fn for_explained(
 ) -> Vec<UnverifiedInput> {
     let mut inputs = Inputs::new();
     if let Some(repo) = repo {
-        super::counted::add(loaded, repo, (changes, None), &mut inputs);
+        super::counted::add(loaded, repo, (changes, None), &mut inputs, None);
     } else {
         super::counted::searching(loaded, changes, &mut inputs);
     }

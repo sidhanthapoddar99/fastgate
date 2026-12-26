@@ -29,17 +29,14 @@ fn only_a_first_attempt_keeps_a_pass() {
     use fastgate_run::{CaseId, CaseResult, Reported};
     let mut row = CaseResult::new(CaseId("t".into()), Reported::Passed, None);
     row.retries = Some(0);
-    assert!(super::passed_within(&row, None));
+    assert!(super::reusable(&row, None));
     row.retries = Some(1);
     assert!(
-        !super::passed_within(&row, None),
+        !super::reusable(&row, None),
         "the second attempt that a clash brings"
     );
     row.retries = None;
-    assert!(
-        !super::passed_within(&row, None),
-        "a runner that cannot say"
-    );
+    assert!(!super::reusable(&row, None), "a runner that cannot say");
 }
 
 #[test]

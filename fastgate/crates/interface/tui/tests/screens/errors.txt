@@ -530,13 +530,13 @@
  │ Integrations     · │ │ Why                                                                                         ▐
  │                    │ │ │ called `Result::unwrap()` on an `Err` value: [                                            ▐
  │                    │ │ │   Diagnostic {                                                                            ▐
- │ Machine            │ │ │     code: Code { id: "FG2060", exit: Usage },                                             │
- │ Processor      72% │ │ │     cause: "this config is older than 0.4.0"                                              │
+ │ Machine            │ │ │     code: Code { id: "FG2013", exit: Usage },                                             │
+ │ Processor      72% │ │ │     cause: "the check limit must be positive"                                             │
  │ Memory         65% │ │ │   }                                                                                       │
  │ Writes    212 MB/s │ │ │ ]                                                                                         │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │ Where     src/config/own_boundaries.rs:77:41 · rust                                         │
  │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 14 below, J or the wheel ─╯
- find: FG2060▏   1 of 18 match
+ find: FG2013▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear

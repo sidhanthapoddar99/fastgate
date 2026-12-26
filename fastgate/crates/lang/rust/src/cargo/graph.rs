@@ -10,7 +10,7 @@ use crate::metadata::graph::{Metadata, Package};
 use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
 use fastgate_workspace::config::DataReaders;
 use fastgate_workspace::select::{Reason, Why};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(super) struct Graph {
@@ -28,25 +28,22 @@ impl Graph {
         inventory: Metadata,
         manifest: &Path,
         changes: &[ChangedPath<'_>],
+        narrow: bool,
     ) -> Option<Self> {
         let mut inventory = inventory;
         normalize_paths(&mut inventory);
         let root_manifest = inventory.workspace_root.join("Cargo.toml");
-        let members: BTreeSet<_> = inventory.packages.iter().map(|p| p.id.clone()).collect();
-        if inventory.workspace_members.is_empty()
-            || members.len() != inventory.packages.len()
-            || !inventory.workspace_members.is_subset(&members)
-            || inventory
-                .packages
-                .iter()
-                .any(|p| !p.manifest_path.is_absolute())
-        {
-            return None;
-        }
         let dependencies = Dependencies::new(&inventory)?;
-        let resolved = inventory.resolve.is_some();
-        let sources = resolved.then(|| part::Sources::new(&dependencies, &inventory, changes));
-        let reached = dependencies.affected(&inventory, changes);
+        // Tests need the consumers of each source separately. Only Clippy uses their union.
+        let (sources, reached) = if narrow {
+            let sources = inventory
+                .resolve
+                .as_ref()
+                .map(|_| part::Sources::new(&dependencies, &inventory, changes));
+            (sources, BTreeMap::new())
+        } else {
+            (None, dependencies.affected(&inventory, changes))
+        };
         let queried_root = manifest == root_manifest;
         let has_root_defaults = queried_root
             && !inventory.workspace_default_members.is_empty()
@@ -202,9 +199,12 @@ fn normalize_paths(inventory: &mut Metadata) {
             continue;
         }
         canonicalize(&mut package.manifest_path);
-        for dependency in &mut package.dependencies {
-            if let Some(path) = &mut dependency.path {
-                canonicalize(path);
+        // Resolved edges use the package IDs alone, even for a path dependency.
+        if inventory.resolve.is_none() {
+            for dependency in &mut package.dependencies {
+                if let Some(path) = &mut dependency.path {
+                    canonicalize(path);
+                }
             }
         }
         for target in &mut package.targets {

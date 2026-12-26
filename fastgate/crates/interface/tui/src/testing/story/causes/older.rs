@@ -153,5 +153,5 @@ const CONTRACT: &[&str] = &[
     r#"the committed contract names no change: {"schema_version":1,"command":"run","ok":true,"exit_code":0,"run_id":"1797757765804"}"#,
 ];
 const UNWRAPPED: &[&str] = &[
-    r#"called `Result::unwrap()` on an `Err` value: [Diagnostic { code: Code { id: "FG2060", exit: Usage }, cause: "this config is older than 0.4.0" }]"#,
+    r#"called `Result::unwrap()` on an `Err` value: [Diagnostic { code: Code { id: "FG2013", exit: Usage }, cause: "the check limit must be positive" }]"#,
 ];

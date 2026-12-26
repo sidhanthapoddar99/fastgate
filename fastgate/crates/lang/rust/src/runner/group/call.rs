@@ -232,6 +232,11 @@ pub(super) fn left_off<'c>(
     own: &BTreeSet<String>,
     artifacts: &[Artifact],
 ) -> Option<&'c str> {
+    // Only a single-package share has its features rewritten as package/feature.
+    // For several packages or Cargo defaults the original flags went to Cargo intact.
+    if call.share.packages.len() != 1 {
+        return None;
+    }
     let tests: Vec<&Artifact> = artifacts
         .iter()
         .filter(|artifact| artifact.is_test() && own.contains(&artifact.package_id))

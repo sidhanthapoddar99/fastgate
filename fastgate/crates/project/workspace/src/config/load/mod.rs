@@ -97,10 +97,7 @@ fn load_found(
     let (root, file) = place(options, &mut found)?;
     let user_home = std::env::home_dir();
     let user_home = user_home.as_deref();
-    let gathered = match form::is_main(&file) {
-        true => form::gather((options, enter), (&root, &file), user_home, &mut found),
-        false => Err(vec![form::old_form(&file)]),
-    };
+    let gathered = form::gather((options, enter), (&root, &file), user_home, &mut found);
     let gathered = gathered.map_err(|d| with_warnings(with_root(d, &root), &found.warnings))?;
     let Gathered {
         layers,

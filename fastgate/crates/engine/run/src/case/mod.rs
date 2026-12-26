@@ -134,6 +134,11 @@ impl CaseResult {
         self.duration.or(self.at_most)
     }
 
+    /// Only a fresh result needs timing evidence. Per-program passes carry no old time.
+    pub fn has_timing(&self, budget: Option<Duration>) -> bool {
+        budget.is_none() || self.time_or_bound().is_some() || self.replayed == Replay::Program
+    }
+
     pub fn retried(&self) -> bool {
         self.retry_count_unknown || !self.earlier.is_empty()
     }

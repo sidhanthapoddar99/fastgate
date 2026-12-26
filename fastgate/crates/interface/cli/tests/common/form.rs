@@ -28,13 +28,12 @@ fn set_machine(root: &Path, machine: &str) {
 }
 
 /// The machine of the project that has the folder `dir`.
-pub(super) fn machine(dir: &Path) -> Option<String> {
+pub(super) fn machine(dir: &Path) -> Option<(&'static str, String)> {
     let machines = MACHINES.lock().unwrap();
-    dir.ancestors().find_map(|dir| machines.get(dir)).cloned()
+    let machine = dir.ancestors().find_map(|dir| machines.get(dir))?;
+    Some((fastgate_queue::TEST_MACHINE_ENV, machine.clone()))
 }
 
-/// No-op: every fixture home already uses `fastgate.yaml`.
-pub(super) fn home_beside(_dir: &Path, _home: &Path) {}
 impl Sample {
     /// A sample with these files as its config, which are not committed yet.
     #[track_caller]

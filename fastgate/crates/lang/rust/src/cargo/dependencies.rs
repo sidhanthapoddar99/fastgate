@@ -36,13 +36,24 @@ pub(super) struct Dependencies<'a> {
     package_roots: BTreeSet<&'a Path>,
 }
 
+/// Use the same package IDs to validate workspace membership and to connect dependencies.
+fn package_paths(inventory: &Metadata) -> Option<BTreeMap<&str, &Path>> {
+    let mut paths = BTreeMap::new();
+    for package in &inventory.packages {
+        let manifest = &package.manifest_path;
+        let dir = manifest.parent()?;
+        if !manifest.is_absolute() || paths.insert(package.id.as_str(), dir).is_some() {
+            return None;
+        }
+    }
+    let members = &inventory.workspace_members;
+    (!members.is_empty() && members.iter().all(|id| paths.contains_key(id.as_str())))
+        .then_some(paths)
+}
+
 impl<'a> Dependencies<'a> {
     pub(super) fn new(inventory: &'a Metadata) -> Option<Self> {
-        let paths: BTreeMap<_, _> = inventory
-            .packages
-            .iter()
-            .map(|p| Some((p.id.as_str(), p.manifest_path.parent()?)))
-            .collect::<Option<_>>()?;
+        let paths = package_paths(inventory)?;
         let mut graph = Self::default();
         for package in inventory
             .packages

@@ -101,17 +101,29 @@ fn a_failing_exit_with_every_case_passed_is_exit_3() {
 }
 
 #[test]
-fn over_budget_fails_and_on_an_over_full_machine_is_unjudged() {
-    let sel = [id("a")];
-    let e = end(0, Some(vec![r("a", Reported::Passed, 150)]));
-    let v = judge(&inputs(&sel, &e, false));
-    assert_eq!(v.status, TargetStatus::Failed);
-    assert_eq!(v.cases[0].why, Some(Why::OverBudget));
-    assert_eq!(codes(&v), ["FG6011"]);
-    let v = judge(&inputs(&sel, &e, true));
-    assert_eq!(v.cases[0].status, CaseStatus::Unjudged);
-    assert_eq!(codes(&v), ["FG6023"]);
-    assert_eq!(fastgate_diag::exit_code(&v.diagnostics), 3);
+fn a_slow_pass_warns_with_the_test_time_and_limit_whatever_the_load() {
+    let sel = [id("close"), id("late")];
+    let rows = vec![
+        r("close", Reported::Passed, 100),
+        r("late", Reported::Passed, 150),
+    ];
+    let e = end(0, Some(rows));
+    for full in [false, true] {
+        let v = judge(&inputs(&sel, &e, full));
+        assert_eq!(v.status, TargetStatus::Passed);
+        assert!(
+            v.cases
+                .iter()
+                .all(|c| c.status == CaseStatus::Passed && c.why.is_none())
+        );
+        assert_eq!(codes(&v), ["FG6011"]);
+        let warning = &v.diagnostics[0];
+        assert_eq!(warning.severity, Severity::Warning);
+        for word in ["late", "150ms", "100ms"] {
+            assert!(warning.cause.contains(word), "{warning:?}");
+        }
+        assert_eq!(fastgate_diag::exit_code(&v.diagnostics), 0);
+    }
 }
 
 /// A passed case whose report gives no time of its own, such as one whose libtest summary another
@@ -128,12 +140,12 @@ fn a_passed_case_with_no_time_is_held_to_its_bound_like_a_time() {
     let v = judge(&inputs(&sel, &bounded(Some(80)), false));
     assert_eq!(v.status, TargetStatus::Passed, "{:?}", v.diagnostics);
     let over = bounded(Some(150));
-    let v = judge(&inputs(&sel, &over, false));
-    assert_eq!(v.status, TargetStatus::Failed);
-    assert_eq!(v.cases[0].why, Some(Why::OverBudget));
-    let v = judge(&inputs(&sel, &over, true));
-    assert_eq!(v.cases[0].status, CaseStatus::Unjudged);
-    assert_eq!(v.cases[0].why, Some(Why::OverBudget));
+    for full in [false, true] {
+        let v = judge(&inputs(&sel, &over, full));
+        assert_eq!(v.status, TargetStatus::Passed);
+        assert_eq!(codes(&v), ["FG6011"]);
+        assert!(v.diagnostics[0].cause.contains("upper bound"));
+    }
     let v = judge(&inputs(&sel, &bounded(None), false));
     assert_eq!(v.cases[0].why, Some(Why::NoTime));
 }

@@ -361,7 +361,11 @@ pub(super) fn changed_from(
         }
         (
             fastgate_workspace::select::for_rung_with_inputs_and_configs(
-                compiled, plan, rung, &inputs, configs,
+                compiled,
+                plan,
+                rung,
+                &inputs.all,
+                configs,
             )?,
             (rung == Rung::Test).then_some(inputs),
         )
@@ -372,7 +376,9 @@ pub(super) fn changed_from(
         plan = fastgate_workspace::select::among(compiled, plan, names);
     }
     let unverified = unverified.filter(|_| !plan.run.is_empty());
-    let only_go_source = unverified.as_ref().is_some_and(Vec::is_empty)
+    let only_go_source = unverified
+        .as_ref()
+        .is_some_and(|inputs| inputs.all.is_empty())
         && changed.skipped_untracked == 0
         && fastgate_lang_go::changes_are_only_source(&changes);
     let (plan, mut rust_scopes) = match unverified {
@@ -380,7 +386,7 @@ pub(super) fn changed_from(
             loaded,
             &changes,
             &repo.top,
-            &unverified,
+            unverified.without_recipes(),
             tracked,
             plan,
         )?,

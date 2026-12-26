@@ -22,14 +22,6 @@ const SHOWN: &[&str] = &[
     "cpu",
     "budget",
     "theme",
-    // The words of the older form.
-    "runner",
-    "selection",
-    "cache-inputs",
-    "timeout",
-    "threads",
-    "reserve",
-    "ram-budget",
 ];
 
 /// The set values, or the config's errors when it did not load.
@@ -102,21 +94,15 @@ mod tests {
 
     #[test]
     fn only_plain_settings_show_their_value() {
-        assert_eq!(shown("target.t.runner", &json!("command")), "\"command\"");
-        assert_eq!(shown("target.t.budget", &json!("45s")), "\"45s\"");
-        assert_eq!(shown("target.t.threads", &json!(2)), "2");
+        assert_eq!(shown("api.language", &json!("rust")), "\"rust\"");
+        assert_eq!(shown("checks.limit", &json!("45s")), "\"45s\"");
+        assert_eq!(shown("api.unit.parallel", &json!(2)), "2");
         assert_eq!(shown("api.unit.when", &json!("asked")), "\"asked\"");
         assert_eq!(shown("checks.case-limit", &json!("45s")), "\"45s\"");
+        assert_eq!(shown("api.unit.run[0]", &json!("curl")), "(text, left out)");
+        assert_eq!(shown("api.language", &json!("sh -c x")), "(text, left out)");
         assert_eq!(
-            shown("target.t.command[0]", &json!("curl")),
-            "(text, left out)"
-        );
-        assert_eq!(
-            shown("target.t.runner", &json!("sh -c x")),
-            "(text, left out)"
-        );
-        assert_eq!(
-            shown("target.t.reads", &json!(["a", "b"])),
+            shown("api.unit.reads", &json!(["a", "b"])),
             "(2 values, left out)"
         );
     }

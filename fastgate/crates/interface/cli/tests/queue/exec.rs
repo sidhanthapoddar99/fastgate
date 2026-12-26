@@ -10,28 +10,6 @@ use fastgate_workspace::config::test_project::write as write_config;
 use serde_json::Value;
 use std::time::Duration;
 
-#[test]
-fn queue_exec_refuses_a_config_that_nothing_reads_before_admission() {
-    let s = sample();
-    let root = s.dir.path();
-    // Only the file of an older fastgate is left.
-    let _ = std::fs::remove_dir_all(root.join(".fastgate"));
-    write(root, "fastgate.toml", "[general]\nid = \"old\"\n");
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--no-wait",
-        "--memory",
-        "64MiB",
-        "--",
-        "touch",
-        "payload-ran",
-    ]);
-    assert_eq!(code(&out), 2, "{}", stderr(&out));
-    assert!(stderr(&out).contains("error[FG2057]"), "{}", stderr(&out));
-    assert!(!root.join("payload-ran").exists());
-}
-
 fn read_log(doc: &Value, output: &Value) -> String {
     let path = output
         .as_str()

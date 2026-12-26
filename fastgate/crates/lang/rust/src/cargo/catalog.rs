@@ -136,7 +136,7 @@ impl<'a> Catalog<'a> {
             .then(|| Question::new(from, &words, remaining))
             .flatten();
         if let Some(inventory) = question.as_ref().and_then(Question::known) {
-            return Ok(Graph::new(inventory, manifest, &self.changes));
+            return Ok(Graph::new(inventory, manifest, &self.changes, self.resolve));
         }
         let mut command = Command::new("cargo");
         command
@@ -158,7 +158,7 @@ impl<'a> Catalog<'a> {
         if let Some(question) = question {
             question.keep(&inventory);
         }
-        Ok(Graph::new(inventory, manifest, &self.changes))
+        Ok(Graph::new(inventory, manifest, &self.changes, self.resolve))
     }
 }
 

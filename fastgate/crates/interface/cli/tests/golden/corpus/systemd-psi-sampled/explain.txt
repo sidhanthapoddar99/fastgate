@@ -141,10 +141,8 @@ Every error code, its exit code and its title:
   FG2054  2  a .fastignore file cannot be read
   FG2055  3  the files a target reads could not be watched
   FG2056  3  the read audit is incomplete
-  FG2057  2  the config has the form of fastgate 0.8 or older
   FG2058  2  a local file changes what a commit's gate runs
   FG2059  2  Git ignores a project configuration file
-  FG2060  2  this config was written for a fastgate older than the oldest this one reads
   FG2061  2  no test uses this resource
   FG2062  2  a resource command needs clearer file inputs
   FG2063  2  a build reads a file that no boundary counts for its target
@@ -213,7 +211,7 @@ Every error code, its exit code and its title:
   FG6001  2  a target needs a recipe that is not there
   FG6002  2  a key is set that this target's runner does not read
   FG6010  1  a test case failed
-  FG6011  1  a test case took longer than its `case-limit`
+  FG6011  0  a test passed over its `case-limit`
   FG6012  1  a target's command failed
   FG6013  1  a target found no test cases
   FG6015  3  the selection uses the serial run

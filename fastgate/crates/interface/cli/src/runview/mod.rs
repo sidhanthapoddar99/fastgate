@@ -534,7 +534,8 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
         };
         let runs = picked.targets.iter().filter(|target| contains(target));
         (picked.targets.contains(leaf) || runs.clone().next().is_some())
-            && !loaded.config.has_prerequisites(leaf)
+            // A direct recipe is checked against the whole pass at lookup. A
+            // parent can add recipes that the leaf does not account for.
             && runs
                 .into_iter()
                 .all(|target| !loaded.config.has_prerequisites_for_leaf(leaf, Some(target)))

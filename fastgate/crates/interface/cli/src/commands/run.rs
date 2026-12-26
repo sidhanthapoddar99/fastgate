@@ -104,12 +104,9 @@ pub(crate) const SPEC: Spec = Spec {
         exit_codes: &[
             (
                 0,
-                "every selected case passed within its `case-limit`, or every changed path is ignored",
+                "every selected case passed, possibly with a warning, or every changed path is ignored",
             ),
-            (
-                1,
-                "a case failed, ran over its `case-limit`, or the build of a check failed",
-            ),
+            (1, "a case failed, timed out or the build of a check failed"),
             (
                 2,
                 "a config error, an unknown check or ref, or a --filter or --case that matches no case",
@@ -150,9 +147,9 @@ fn command() -> Command {
         .about("Run the selected tests and judge every case")
         .long_about(
             "Run the named boundaries or checks, the ones that the changes since a ref reach, or \
-             every test but those with `when: change` or `when: asked`. Every case is judged on \
-             its own time against the `case-limit` of its check, and \
-             the results are reconciled with the cases the runner listed, so a case with no result \
+             every test but those with `when: change` or `when: asked`. A pass over `case-limit` warns with FG6011 and can be \
+             reused. An individual case timeout still stops a test at three times that limit. \
+             The results are reconciled with the cases the runner listed, so a case with no result \
              is never a pass. Each case's time goes into the home's store for `plan`, `times` and \
              slowest-first order. By default a failure stops new work and fastgate runs the unrun \
              cases in its module. The full output of each check is in its log.",

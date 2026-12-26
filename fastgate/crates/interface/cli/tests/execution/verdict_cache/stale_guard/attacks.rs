@@ -259,7 +259,7 @@ fn two_worktrees_on_one_cargo_target_dir_and_moved_checkout_are_caught() {
 }
 
 #[test]
-fn build_folder_set_in_fastgate_toml_and_cargo_config_build_dir_is_guarded() {
+fn build_folder_set_in_fastgate_and_cargo_config_build_dir_is_guarded() {
     let project = Sample::new();
     let root = project.dir.path();
     let group = format!("{LEAF_TESTS}, target-dir: target/fg");

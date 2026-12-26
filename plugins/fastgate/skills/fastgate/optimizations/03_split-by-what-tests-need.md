@@ -78,7 +78,7 @@ test:
 ## Don't split without a reason
 
 - Each group has a start of its own. Ten groups with the same needs are slower than one.
-- A Rust or Go group already runs only the packages that a change reaches, as long as it has no `features`, `programs`, `only` or `except`. So split the few special tests off, and leave the large group plain (`08_rust-builds.md`).
+- A Rust or Go group already runs only the packages that a change reaches, as long as it has no `programs`, `only` or `except`. So split the few special tests off, and leave the large group plain (`08_rust-builds.md`).
 
 ## Prove it
 

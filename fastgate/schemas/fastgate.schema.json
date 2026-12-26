@@ -70,7 +70,7 @@
         },
         "case-limit": {
           "type": "string",
-          "description": "How long one single test may take. Past it, the test is red. Normal: `30s`.",
+          "description": "How long a test may take before a pass warns with FG6011. Normal: `30s`.",
           "minLength": 1,
           "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
           "default": "30s"

@@ -391,10 +391,15 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The warnings of what a pass counts, which each run tells a person and an agent alike.
-pub(super) const OF_A_PASS: [&str; 3] = {
+/// The warnings of a pass, which each run tells a person and an agent alike.
+pub(super) const OF_A_PASS: [&str; 4] = {
     use fastgate_diag::codes::select::{COMPUTED_PROGRAM, TOOL_UNANSWERED, WRAPPER_UNSEEN};
-    [COMPUTED_PROGRAM.id, TOOL_UNANSWERED.id, WRAPPER_UNSEEN.id]
+    [
+        COMPUTED_PROGRAM.id,
+        TOOL_UNANSWERED.id,
+        WRAPPER_UNSEEN.id,
+        fastgate_diag::codes::run::OVER_BUDGET.id,
+    ]
 };
 
 /// Run-level warnings that must appear in the compact plain-text report even when a log is kept.

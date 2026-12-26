@@ -16,7 +16,7 @@ mod sources;
 
 use super::call::Place;
 use super::leftovers::Before;
-use super::reds::passed_within;
+use super::reds::reusable;
 use fastgate_reuse::program::{Facts, Files, Key, Look, Mode, storable};
 use fastgate_run::contract::ProgramWork;
 use fastgate_run::{CaseId, CaseResult, Replay, Reported};
@@ -84,7 +84,7 @@ pub(super) fn decide(
         }
         lines.push(format!("no test kept its pass: {why}"));
     }
-    let (works, rows, before, starts) = partition(place, chosen, ready, looked_up);
+    let (works, rows, before, starts) = partition(chosen, ready, looked_up);
     programs.starts(&starts);
     let checked = works.values().filter(|(_, check)| *check).count();
     let run = works
@@ -108,7 +108,6 @@ pub(super) fn decide(
 
 #[expect(clippy::type_complexity)]
 fn partition(
-    place: &Place<'_>,
     chosen: &mut BTreeSet<&CaseId>,
     ready: Vec<(CaseId, Facts, Key)>,
     looked_up: Vec<(Look, Option<ProgramWork>)>,
@@ -124,7 +123,7 @@ fn partition(
         match look {
             Look::Kept => {
                 chosen.remove(&id);
-                rows.push(kept(id, place.ctx.run.budget));
+                rows.push(kept(id));
             }
             look => {
                 if let Some(work) = work {
@@ -161,7 +160,7 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], b
         let Some((_, checked)) = works.get(&row.id) else {
             continue;
         };
-        if passed_within(row, place.ctx.run.budget) {
+        if reusable(row, place.ctx.run.budget) {
             if !ran_again(row) {
                 passed.push(row.id.clone());
             }
@@ -267,11 +266,10 @@ fn ran_again(row: &CaseResult) -> bool {
 }
 
 /// The row of a test that its program's kept pass answers. The pass it keeps passed on its first
-/// attempt, within the budget its key holds.
-fn kept(id: CaseId, budget: Option<std::time::Duration>) -> CaseResult {
+/// attempt. The stored pass carries no measurement.
+fn kept(id: CaseId) -> CaseResult {
     let mut row = CaseResult::new(id, Reported::Passed, None);
     row.replayed = Replay::Program;
-    row.at_most = budget;
     // It was kept from a first attempt.
     row.retries = Some(0);
     row

@@ -13,12 +13,12 @@
 use super::ignored::Baseline;
 use super::{Retained, VerdictNote};
 use crate::files::ignored::Counted;
-use crate::ordinary::{MAX_ENTRY, Results, Stored, checkout_id, read};
+use crate::ordinary::{MAX_ENTRY, Results, Stored, VerdictKey, checkout_id, read};
 use fastgate_base::fs::flock;
 use fastgate_base::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -39,6 +39,9 @@ pub struct Record {
     /// makes the record new then, also the same pass, because the key may count that file as
     /// before.
     stale: bool,
+    /// Recipe outputs of a verified whole pass in this checkout, bound to its declaration.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    recipes: BTreeMap<String, String>,
 }
 
 impl Record {
@@ -48,13 +51,44 @@ impl Record {
             stale: counted.is_none(),
             counted,
             opened,
+            recipes: BTreeMap::new(),
         }
+    }
+
+    /// A partial pass can carry forward the same evidence, never establish new outputs.
+    pub fn with_recipes(mut self, key: &VerdictKey, scoped: bool, known: Option<&Self>) -> Self {
+        let facts = recipe_facts(key);
+        if !scoped || known.is_some_and(|record| !record.stale && record.recipes == facts) {
+            self.recipes = facts;
+        }
+        self
+    }
+
+    pub fn same_recipes(&self, key: &VerdictKey) -> bool {
+        !self.stale && !self.recipes.is_empty() && self.recipes == recipe_facts(key)
     }
 
     /// Whether it says all there is to say of `pass`.
     pub fn speaks_for(&self, pass: Option<&Baseline>) -> bool {
         pass.is_some() && self.pass.as_ref() == pass && !self.stale
     }
+}
+
+fn recipe_facts(key: &VerdictKey) -> BTreeMap<String, String> {
+    let mut facts: BTreeMap<_, _> = key
+        .facts
+        .iter()
+        .filter(|(name, _)| name.starts_with("recipe "))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    if !facts.is_empty() {
+        for part in ["settings", "action"] {
+            if let Some(value) = key.parts.get(part) {
+                facts.insert(part.into(), value.clone());
+            }
+        }
+    }
+    facts
 }
 
 impl Results {
