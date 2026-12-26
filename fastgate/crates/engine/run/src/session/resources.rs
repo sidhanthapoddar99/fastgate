@@ -98,6 +98,11 @@ pub trait ResourceGrant: Journal + Sync {
         self.probe_check()
     }
     fn cancelled(&self) -> bool;
+    /// Records that service `_name` was killed for memory at `_had` bytes, returning the bytes its
+    /// next start gets when persisted.
+    fn record_kill(&self, _name: &str, _had: u64) -> Option<u64> {
+        None
+    }
     fn scratch(&self, _path: &std::path::Path) -> Result<(), String> {
         Ok(())
     }
@@ -187,9 +192,9 @@ impl Workers {
     }
 
     /// Why a server that ended by itself no longer serves, when there is one.
-    fn lost(&self) -> Option<ResourceFault> {
+    fn lost(&self, grant: Option<&dyn ResourceGrant>) -> Option<ResourceFault> {
         let ended = self.servers.iter().find(|server| server.ended())?;
-        Some(self.protect(ended.fault()))
+        Some(self.protect(ended.fault(grant)))
     }
 
     fn finish(
@@ -215,7 +220,7 @@ impl Workers {
         let mut faults = state.faults;
         let mut kills = Vec::new();
         // A server can exit early and still prove its tree gone.
-        let server_faults = self.stop_servers();
+        let server_faults = self.stop_servers(grant);
         let settled = case.then(crate::process::finish_case_group);
         let unknown = settled.as_ref().is_some_and(|settled| !settled.reaped);
         if let Some(why) = settled.and_then(|settled| settled.fault("a resource worker")) {
@@ -417,7 +422,7 @@ impl<'a> Batch<'a> {
         if Instant::now() >= workers.until {
             return Err("resource setup exceeded the test deadline".into());
         }
-        if let Some(fault) = workers.lost() {
+        if let Some(fault) = workers.lost(Some(self.grant)) {
             return Err(fault);
         }
         if self.grant.cancelled()

@@ -1,5 +1,6 @@
-//! What a gate says of the checks that it left out because they run only when somebody asks. They
-//! are slow or reach a real service, so no gate starts one by itself, and none is silent about it.
+//! What a run or gate says of the checks that it left out because they run only when somebody
+//! asks. They are slow or reach a real service, so neither starts one by itself, and neither is
+//! silent about it.
 
 use crate::frame::folder;
 use crate::runview::verdict;
@@ -9,15 +10,15 @@ use serde_json::{Value, json};
 const SHOWN: usize = 8;
 
 /// The names of the checks, as the config has them.
-pub(in crate::commands::gate) struct NotAsked(Vec<String>);
+pub(crate) struct NotAsked(Vec<String>);
 
 impl NotAsked {
     /// `None` when there are none.
-    pub(in crate::commands::gate) fn of(names: Vec<String>) -> Option<Self> {
+    pub(crate) fn of(names: Vec<String>) -> Option<Self> {
         (!names.is_empty()).then_some(Self(names))
     }
 
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let shown = &self.0[..self.0.len().min(SHOWN)];
         let more = match self.0.len() - shown.len() {
             0 => String::new(),
@@ -31,7 +32,7 @@ impl NotAsked {
         ))
     }
 
-    pub(super) fn document(&self) -> Value {
+    pub(crate) fn document(&self) -> Value {
         json!({"targets": self.0, "line": self.text()})
     }
 }

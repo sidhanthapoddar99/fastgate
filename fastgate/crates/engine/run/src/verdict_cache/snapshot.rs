@@ -715,7 +715,7 @@ impl Reader<'_> {
         let start = self.languages.tool_start(run);
         let (effective, env) = start.around((environment, launched));
         let outer = Launch { effective, env };
-        let inside = self.inside((&run.wrap, cwd), &outer)?;
+        let inside = self.inside((&run.wrap, cwd), &outer, &run.pass_env)?;
         Ok(Own {
             launch: inside.launch(outer.clone()),
             fact: inside.digest(self.answers.keys(), &self.loaded.root),
@@ -751,7 +751,7 @@ impl Reader<'_> {
         };
         let missing = (&start, run.timeout);
         let note = |query: &ToolQuery, answer: &Result<String, String>| {
-            let steady = |name: &str| self.steady(name);
+            let steady = |name: &str| self.steady(&run.pass_env, name);
             let under = Under {
                 wrap: &run.wrap,
                 says: inside::Says::Itself,

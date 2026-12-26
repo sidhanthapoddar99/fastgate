@@ -6,6 +6,7 @@ mod ending;
 mod events;
 mod form;
 mod frame;
+mod gate_growth;
 mod gate_memory;
 mod grant_pressure;
 mod graph_queue;

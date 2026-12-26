@@ -68,13 +68,20 @@ checks:
   variables: { keep: [SSH_AUTH_SOCK, SESSION_ID, CI_JOB_ID] }
 ```
 
-Drop from `keep` every variable that tests don't truly need (any `keep`, even inside a boundary file, counts for every check), and strip noisy shell variables with `remove` (or use `mode: strict`):
+Drop from `checks.variables.keep` every variable that tests don't truly need, move a variable that only one boundary reads into that boundary's own `variables: { keep: [...] }` so other boundaries keep their passes when it changes, and strip noisy shell variables with `remove` (in `fastgate.yaml` or in one boundary) or `mode: strict`:
 
 ```yaml
 # .fastgate/fastgate.yaml
 checks:
   variables:
     remove: [SESSION_ID, CI_JOB_ID]
+```
+
+```yaml
+# .fastgate/boundaries/deploy.yaml
+paths: [deploy/**]
+variables:
+  keep: [SSH_AUTH_SOCK]          # only deploy's tests and custom see and count it
 ```
 
 Two terminals with a different `PATH` do the same. Start both from the same shell setup.

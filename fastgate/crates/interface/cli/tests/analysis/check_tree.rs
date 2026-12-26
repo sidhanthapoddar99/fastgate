@@ -191,3 +191,115 @@ fn check_suggests_consolidating_tracked_integration_binaries() {
         [format!("hint: {hint}")]
     );
 }
+
+#[test]
+fn check_names_a_missing_bunfig_relative_to_its_run_folder() {
+    let sample = Sample::new();
+    sample.write("web/package.json", "{\"private\":true}\n");
+    sample.write("web/bunfig.toml", "[test]\n");
+    sample.write("web/a.test.ts", "test('ok', () => {});\n");
+    sample.config(&[(
+        "boundaries/web.yaml",
+        "language: typescript\npaths: [web/**]\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  unit:\n    tool: bun\n    root: web\n    bunfig: web/bunfig.toml\n",
+    )]);
+    common::git(sample.dir.path(), &["add", "-A"]);
+
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 2, "{doc:#}");
+    assert!(codes(&doc).iter().any(|c| c == "FG2013"), "{doc:#}");
+    let rendered = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["rendered"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("web/bunfig.toml") && rendered.contains("bunfig: bunfig.toml"),
+        "{rendered}"
+    );
+
+    sample.config(&[(
+        "boundaries/web.yaml",
+        "language: typescript\npaths: [web/**]\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  unit:\n    tool: bun\n    root: web\n    bunfig: bunfig.toml\n",
+    )]);
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert!(!codes(&doc).iter().any(|c| c == "FG2013"), "{doc:#}");
+
+    sample.config(&[
+        (
+            "recipes/make-bunfig.yaml",
+            "run: [sh, -c, 'echo > web/gen.toml']\nreads: []\nwrites: [web/gen.toml]\n",
+        ),
+        (
+            "boundaries/web.yaml",
+            "language: typescript\npaths: [web/**]\nlint: false\nformat: false\ntypecheck: false\n\
+             recipes: [make-bunfig]\n\
+             test:\n  unit:\n    tool: bun\n    root: web\n    bunfig: gen.toml\n",
+        ),
+    ]);
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert!(!codes(&doc).iter().any(|c| c == "FG2013"), "{doc:#}");
+}
+
+#[test]
+fn check_hints_for_custom_without_reads_and_boundary_recipes() {
+    let sample = Sample::new();
+    sample.write("app/a.py", "def f() -> int:\n    return 1\n");
+    sample.write("app/test_a.py", "def test_ok() -> None:\n    assert True\n");
+    sample.config(&[
+        (
+            "recipes/prep.yaml",
+            "run: [sh, -c, 'echo ok > app/built.txt']\nreads: [app/a.py]\nwrites: [app/built.txt]\n",
+        ),
+        (
+            "boundaries/app.yaml",
+            "language: python\npaths: [app/**]\nlint: false\nformat: false\ntypecheck: false\n\
+             recipes: [prep]\n\
+             test:\n  unit: { tool: pytest }\n\
+             custom:\n  \
+               no-reads: { type: check, run: [sh, -c, 'true'] }\n  \
+               always: { type: check, run: [sh, -c, 'true'], reuse: false }\n  \
+               declared: { type: check, run: [sh, -c, 'true'], reads: [], recipes: [prep] }\n",
+        ),
+    ]);
+    common::git(sample.dir.path(), &["add", "-A"]);
+
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let hints: Vec<_> = hint_text(&doc).collect();
+    assert!(
+        hints
+            .iter()
+            .any(|h| h.contains("app.no-reads") && h.contains("names no `reads`")),
+        "expected missing-reads hint for app.no-reads: {hints:#?}"
+    );
+    assert!(
+        !hints
+            .iter()
+            .any(|h| h.contains("app.always") && h.contains("names no `reads`")),
+        "reuse: false should not get missing-reads hint: {hints:#?}"
+    );
+    assert!(
+        !hints
+            .iter()
+            .any(|h| h.contains("app.declared") && h.contains("names no `reads`")),
+        "explicit reads: [] should not get missing-reads hint: {hints:#?}"
+    );
+    assert!(
+        hints
+            .iter()
+            .any(|h| h.contains("prep") && h.contains("app.no-reads") && h.contains("app.always")),
+        "expected boundary-recipes hint for customs missing prep: {hints:#?}"
+    );
+    assert!(
+        !hints
+            .iter()
+            .any(|h| h.contains("prep") && h.contains("app.declared")),
+        "custom listing prep itself should not be named in boundary-recipes hint: {hints:#?}"
+    );
+}

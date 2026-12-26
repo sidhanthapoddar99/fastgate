@@ -106,7 +106,14 @@ pub(super) fn render_selection(
     }
     let overlap = reports.overlap();
     let timing = timings(driver.work, batch.peak_width, reports.take_timings());
-    let mut outcome = reports.finish(dir.path(), warnings, steps, stop, &overlap)?;
+    let mut outcome = reports.finish(
+        dir.path(),
+        warnings,
+        steps,
+        stop,
+        &overlap,
+        batch.peak_width,
+    )?;
     if batch.interrupted {
         let printed = outcome.supervised_output().expect("the combined report");
         printed.exit = 130;

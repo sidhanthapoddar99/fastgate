@@ -81,6 +81,10 @@ pub struct Control<'a> {
     /// Where a tool that is a build may build inside the checkout, by the folder of the workspace
     /// it checks. A scan of the checkout passes these folders by.
     pub build_folders: Option<&'a BTreeMap<PathBuf, BuildFolder>>,
+    /// Project-level `variables.keep`, so native checks strip any variable kept only for a boundary.
+    pub pass_env: &'a [String],
+    /// Project-level `variables.remove`.
+    pub strip_session_env: &'a [String],
 }
 
 /// A folder that a tool shares with the tests of the workspace it checks.

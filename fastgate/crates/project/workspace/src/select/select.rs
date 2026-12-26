@@ -77,7 +77,12 @@ fn traces(compiled: &Compiled, changes: &Changes) -> Result<Vec<PathTrace>, Vec<
     let mut traces = Vec::new();
     let mut faults = Vec::new();
     for path in &changes.paths {
-        match trace(compiled, path, changes.tracking(path)) {
+        match trace_with(
+            compiled,
+            path,
+            changes.tracking(path),
+            !changes.is_content_only(path),
+        ) {
             Ok(t) => traces.push(t),
             Err(d) => faults.push(*d),
         }
@@ -146,10 +151,27 @@ pub fn trace(
     path: &str,
     tracking: Tracking,
 ) -> fastgate_diag::Result<PathTrace> {
-    let readers = compiled
+    trace_with(compiled, path, tracking, true)
+}
+
+fn trace_with(
+    compiled: &Compiled,
+    path: &str,
+    tracking: Tracking,
+    structural: bool,
+) -> fastgate_diag::Result<PathTrace> {
+    let mut readers: Vec<_> = compiled
         .readers(path)
         .map(|(name, p)| (name.to_string(), p.clone()))
         .collect();
+    if structural {
+        for (name, p) in compiled.looks(path) {
+            if !readers.iter().any(|(known, _)| known == name) {
+                readers.push((name.to_string(), p.clone()));
+            }
+        }
+        readers.sort_by(|a, b| a.0.cmp(&b.0));
+    }
     let hits = compiled.rules().hits(path);
     let counted = match compiled.ignores(path, tracking) {
         true => &[][..],
@@ -159,12 +181,16 @@ pub fn trace(
         let owner = &compiled.model().rules[hit.rule].boundary;
         (rule_ref(hit), owner.clone())
     });
-    let fate = match (owners.next(), hits.first()) {
-        (Some((rule, owner)), _) => Fate::Owned { rule, owner },
-        (None, Some(hit)) => Fate::Ignored {
-            rule: rule_ref(hit),
-        },
-        (None, None) => Fate::Unowned,
+    let fate = if crate::config::is_config_file(std::path::Path::new(path)) {
+        Fate::Config
+    } else {
+        match (owners.next(), hits.first()) {
+            (Some((rule, owner)), _) => Fate::Owned { rule, owner },
+            (None, Some(hit)) => Fate::Ignored {
+                rule: rule_ref(hit),
+            },
+            (None, None) => Fate::Unowned,
+        }
     };
     Ok(PathTrace {
         path: path.to_string(),

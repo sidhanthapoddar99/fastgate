@@ -290,6 +290,10 @@ fn ran_text(details: &Value) -> String {
 
 /// The test step's result as `run` prints it.
 fn test_result(details: &mut Value, exit: u8, elapsed: Duration) -> String {
+    if let Some(object) = details.as_object_mut() {
+        // The gate prints `only_when_asked` once for the whole gate.
+        object.remove("only_when_asked");
+    }
     let mut printed = Printed::new(exit, String::new(), String::new());
     let elapsed_ms = fastgate_base::time::millis(elapsed);
     verdict::add(&mut printed, details, elapsed_ms, None, events::Mode::Agent);

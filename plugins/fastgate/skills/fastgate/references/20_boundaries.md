@@ -57,7 +57,7 @@ language: typescript
 | `env` | variables for all its tests and `custom`. A group's own win, name by name |
 | `when`, `limit`, `case-limit`, `parallel`, `reuse`, `wrap` | the normal value for its tests and `custom`. `wrap: []` drops `checks.wrap` here. A `custom` without `report` and `each` has no single tests, so `case-limit` is not for it |
 | `target-dir` | Rust: Cargo's build folder for its tests |
-| `variables` | `{ keep: [NAME] }`: names of your shell that its tests and `custom` get, added to those of `checks` |
+| `variables` | `{ keep: [NAME], remove: [NAME] }`: names of your shell that its tests and `custom` keep or take away, beside those of `checks` (this boundary wins over `checks` for its own checks) |
 | `lint`, `format`, `typecheck`, `test`, `custom` | the checks, below |
 
 ## Lint, format and type check
@@ -90,9 +90,10 @@ typecheck:
 | Key | In | Meaning |
 |---|---|---|
 | `false` | all three | this check is off for the boundary |
-| `except` | all three | files that are not checked. An edit to one still runs the tests. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
+| `except` | all three | files that are not checked. An edit to one still runs the tests. In Rust, excluding a whole Cargo package takes that package out of Clippy's call and of the type check. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
 | `flags` | all three | more words for the tool. Only options, no paths, and not those that fastgate sets: edits, report, exit code, threads. See below what each tool takes |
-| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform` and `features`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
+| `alone` | all three, and `also` | run this check in a tool call of its own instead of sharing one with other boundaries; use it when another crate in the same call would switch on features that this one must not see. Normal `false` |
+| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform`, `features` and `alone`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
 | `platform`, `features`, `all-targets`, `no-deps` | `lint`, `typecheck` | Rust only |
 | `project` | `typecheck` | the project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Normal: the `tsconfig.json` at the root of the code or above it |
 | `recipes` | `typecheck` | its own recipes. The ones at the top are for tests only. When it reads a file that a recipe makes and does not name the recipe, it gives no pass and says which one is missing |
@@ -171,14 +172,14 @@ fastgate does not leave a test out of one group because another one has it, so s
 |---|---|
 | `always` | in every run and gate that a change reaches, and in a run of everything |
 | `change` | only when a file that it reads changed |
-| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. No gate starts it. A gate that its change reaches says `not run: web.browser (when: asked)` |
+| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. Neither `fastgate gate` nor `fastgate run <boundary>` starts it, and both say `not run: web.browser (when: asked)`; a boundary with only `when: asked` groups is an error naming them |
 
 ## Files that a test reads
 
 fastgate sees by itself the files of the boundary and of `uses`, what a Rust or C build read, and on Linux many files that a test opens. Name the rest, because an edit to a file that nobody counts leaves an old pass standing:
 
 - `reads: [docs/**, testdata/orders.json]`: the content of these files counts. **A doc counts only here, never through `paths`,** also when it lies in the own boundary. `02_config.md` § What counts for a pass, and `.fastignore` says what a doc is. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing.
-- `looks: [.insta.yaml]`: only whether something is there counts.
+- `looks: [.insta.yaml]`: plain paths (files or folders) where only whether something is there and its kind count, not its content.
 - `writes: [api/snapshots/**]`: files of the project that the tests write again. Without it a test that changes a counted file loses its pass (FG6038).
 
 What a recipe made counts for every group that names it, and so does what the recipes before it made. The group needs no `reads` for that. When `reads` names files below its `writes`, only those count: for a recipe that makes a large copy, of which one group needs a part. A group may also run in such a copy: `root` and `files` below the `writes` of its recipe are looked up after the recipe has run.
@@ -290,7 +291,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 |---|---|
 | `tools` | `lint`: oxlint. `format`: oxfmt. `typecheck`: `bun` or `tsc`. `test`: `vitest`, `jest` or `bun` |
 | `runtime` | what runs Vitest: `node` (normal) or `bun` |
-| `bunfig`, `isolate` | for `bun test`: its settings file, and globals of its own for each file (normal `true`) |
+| `bunfig`, `isolate` | for `bun test`: its settings file (from the folder where the tests run), and globals of its own for each file (normal `true`) |
 
 A JavaScript boundary takes these too. `javascript.yaml` holds only what differs there. JavaScript has no type check.
 

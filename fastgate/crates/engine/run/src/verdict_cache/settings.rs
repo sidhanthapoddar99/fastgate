@@ -2,8 +2,11 @@
 //! the files that say how they run, such as the `pyproject.toml` of the main folder. The key counts
 //! these files, and the gate asks for a check by the same answer.
 
+mod filter;
 mod listed;
 mod texts;
+
+pub use filter::no_settings;
 
 use super::behind::{FOLLOWERS, Look};
 use crate::language::{Fact, Language, Languages, Outside, Setting};
@@ -14,7 +17,7 @@ use fastgate_workspace::boundary::{Scope, Tracking};
 use fastgate_workspace::config::{Loaded, Run, RunKind};
 pub(super) use listed::Seen;
 use listed::{Listed, Searched};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use texts::Own;
 pub(super) use texts::Texts;
@@ -197,71 +200,5 @@ fn alike<'l>(loaded: &'l Loaded, (target, run): (&'l String, &'l Run)) -> Option
     Some((boundary, run.cwd.as_ref(), tool, kind))
 }
 
-/// `paths` without those that a test tool of the project takes its settings from, and without those
-/// that such settings name. All paths are from the project's folder.
-pub fn no_settings<'p>(
-    languages: &Languages<'_>,
-    (loaded, look): (&Loaded, &Look),
-    mut paths: Vec<&'p str>,
-) -> Vec<&'p str> {
-    let files = Searched::of(look.checkout());
-    let mut asked = HashSet::new();
-    let places: Vec<_> = loaded
-        .config
-        .runs
-        .iter()
-        .filter_map(|(target, run)| {
-            let new = asked.insert(alike(loaded, (target, run))?);
-            new.then(|| Place::of(languages, (loaded, ""), target))?
-        })
-        .collect();
-    for place in &places {
-        paths.retain(|path| !place.takes(path));
-        if paths.is_empty() {
-            return paths;
-        }
-    }
-    let with_tool: Vec<_> = places.iter().filter(|place| place.has_tool()).collect();
-    let whole: Vec<PathBuf> = paths.iter().map(|path| files.root().join(path)).collect();
-    let mut keep = vec![true; paths.len()];
-    for place in with_tool {
-        let counted = place.counted(&files, &BTreeSet::new());
-        for (i, path) in whole.iter().enumerate() {
-            if keep[i] && counted.contains(path) {
-                keep[i] = false;
-            }
-        }
-        if !keep.iter().any(|&k| k) {
-            return Vec::new();
-        }
-    }
-    paths
-        .into_iter()
-        .zip(keep)
-        .filter_map(|(path, kept)| kept.then_some(path))
-        .collect()
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
-
-    /// Cargo and Go name no tool, and a `custom` has none. It takes no settings, so its answer must
-    /// not stand for the tests beside it.
-    #[test]
-    fn checks_of_one_boundary_share_the_answer_only_when_they_are_of_one_kind() {
-        let dir = tempfile::tempdir().expect("a folder");
-        let api = "language: rust\nroot: .\npaths: ['api/**']\n\
-                   lint: false\nformat: false\ntypecheck: false\n\
-                   test: { unit: { packages: [api] } }\ncustom:\n  \
-                   one: { type: test, run: ['true'] }\n  two: { type: test, run: ['true'] }\n";
-        test_project::write(dir.path(), &[("boundaries/api.yaml", api)]);
-        let loaded = load(&LoadOptions::files_only(Find::Upward(dir.path().into())));
-        let loaded = loaded.unwrap_or_else(|faults| panic!("{faults:#?}"));
-        let runs = &loaded.config.runs;
-        let of = |name: &str| alike(&loaded, runs.get_key_value(name).expect(name)).expect(name);
-        assert_eq!(of("api.one"), of("api.two"));
-        assert_ne!(of("api.one"), of("api.unit"));
-    }
-}
+mod tests;

@@ -8,6 +8,9 @@ fn folder(path: &Path) -> Folder {
         came: None,
         path: path.to_owned(),
         files: Default::default(),
+        dirs: Default::default(),
+        listed: false,
+        listed_children: Default::default(),
     }
 }
 

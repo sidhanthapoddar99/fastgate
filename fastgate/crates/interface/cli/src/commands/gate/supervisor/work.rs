@@ -88,6 +88,7 @@ impl Work<'_, '_> {
             run: self.run,
             command: self.run,
             lease: self.lease,
+            limits: self.lease.map(|_| self.queue.limits),
             home: self.home,
             project: self.project,
             drawn: self.drawn,
@@ -303,6 +304,7 @@ impl Work<'_, '_> {
         let (outcome, reached) = self
             .native(kind, prepared, given)
             .map_err(|_| fault("a gate rung under a grant left units to run"))?;
+        let _ = ladder.lease.end_loans(self.queue);
         ladder.stage = Some(Stage::Native);
         let configs = reached.as_ref().map(|reached| &reached.configs);
         let commands = self.inputs.commands(self.mode, step.units(), configs);

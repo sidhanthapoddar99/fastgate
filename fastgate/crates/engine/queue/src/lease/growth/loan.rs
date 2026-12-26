@@ -27,19 +27,100 @@ impl Lease {
         lock(&self.raises).loan
     }
 
-    /// Takes back what a worker borrowed on this lease, the memory and the threads beyond the grant,
-    /// because the worker has ended and the lease goes on. The worker gives them back itself where it
-    /// can, but nobody can rely on one that was killed.
-    pub fn end_loans(&self) -> Result<()> {
+    /// Takes back what a worker borrowed on this lease — promised memory and threads beyond the
+    /// usual budget or confirmed memory — while keeping usual-budget growth for the steps that
+    /// follow, unless a waiting run can start with what the gate grew by. The worker gives loans
+    /// back itself where it can, but nobody can rely on one that was killed.
+    pub fn end_loans(&self, queue: &crate::Queue) -> Result<()> {
         let admission = self.store.admission()?;
         let mut record = self.store.registered_launch(&self.registration())?;
-        let loans = (record.promised_memory.take(), record.expanded_threads);
-        let held = (self.threads(), self.runner_memory());
-        record.set_width((None, record.remaining_threads), held, None);
-        match loans {
-            (None, None) => Ok(()),
-            _ => self.store.write_launch(&admission, self.run(), &record),
+        let promised = record.promised_memory.take();
+        let grew = record.expanded_threads.is_some() || record.expanded_memory.is_some();
+        if grew && self.waiter_can_start(queue, &admission) {
+            let runner = self
+                .record
+                .grant
+                .memory
+                .saturating_sub(self.external_memory);
+            self.runner_memory.store(runner, Ordering::Release);
+            record.expanded_memory = None;
+            let held = (self.granted_threads, self.record.grant.memory);
+            record.set_width((None, record.remaining_threads), held, None);
+            return self.store.write_launch(&admission, self.run(), &record);
         }
+        let runner = if record.expanded_memory.is_some() {
+            let runner = record
+                .total_memory(&self.record)?
+                .saturating_sub(self.external_memory);
+            self.runner_memory.store(runner, Ordering::Release);
+            runner
+        } else {
+            self.runner_memory()
+        };
+        let usual = queue.machine().map_or(self.granted_threads, |machine| {
+            self.record.ticket.policy.budget(&machine).threads
+        });
+        let most = usual.min(self.record.width_limit(runner));
+        let kept = record
+            .expanded_threads
+            .map(|width| width.min(most))
+            .filter(|width| *width > self.granted_threads);
+        let changed = kept != record.expanded_threads;
+        if changed {
+            let total = runner.saturating_add(self.external_memory);
+            let held = (self.granted_threads, total);
+            record.set_width((kept, record.remaining_threads), held, None);
+        }
+        if promised.is_some() || changed {
+            self.store.write_launch(&admission, self.run(), &record)?;
+        }
+        Ok(())
+    }
+
+    /// Whether reverting this lease's live growth lets at least one more waiting run start now.
+    fn waiter_can_start(&self, queue: &crate::Queue, admission: &Admission) -> bool {
+        let Ok(mut scan) = self.store.scan() else {
+            return false;
+        };
+        if !scan.damaged.is_empty() {
+            return false;
+        }
+        if scan.returned_tickets().next().is_some() {
+            return true;
+        }
+        if scan.tickets.is_empty() {
+            return false;
+        }
+        let _ = self.store.reclaim(admission, &scan.dead);
+        let Ok(machine) = queue.measured(admission, &mut scan) else {
+            return false;
+        };
+        let mut tickets = scan.tickets.clone();
+        tickets.iter_mut().for_each(|ticket| ticket.disk = None);
+        self.store.sample_child_rooms(&mut scan, &tickets);
+        let disk = crate::disk::ProbeSet::default();
+        let admitted = |scan: &crate::store::Scan| {
+            crate::admit::plan_observed(&queue.limits, &machine, scan, tickets.clone(), &disk)
+                .map(|plan| {
+                    plan.entries
+                        .iter()
+                        .filter(|(_, verdict)| matches!(verdict, schedule::Verdict::Granted { .. }))
+                        .count()
+                })
+                .unwrap_or(0)
+        };
+        let before = admitted(&scan);
+        let registration = self.registration();
+        if let Some(own) = scan
+            .leases
+            .iter_mut()
+            .find(|live| live.lease.ticket.registration() == registration)
+        {
+            own.lease.grant.threads = self.granted_threads;
+            own.lease.grant.memory = self.record.grant.memory;
+            own.promised = None;
+        }
+        admitted(&scan) > before
     }
 }
 
@@ -87,7 +168,8 @@ impl CapacityEvents {
                 settle(left)?.clamp(left, had)
             };
             let next = Raises { loan, ..*raises };
-            let promise = next.promise(own);
+            let ext = lease.external_memory();
+            let promise = next.promise(own).map(|r| r.saturating_add(ext));
             if record.promised_memory != promise {
                 record.promised_memory = promise;
                 lease.store.write_launch(admission, lease.run(), record)?;

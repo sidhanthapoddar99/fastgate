@@ -60,6 +60,7 @@ fn target((kind, name, (start, end), built, busy): Ran<'_>) -> TargetCost {
         },
         held: Held::default(),
         why_ran: None,
+        rerun_cause: None,
         placement: None,
         peak_bytes: Some(3 << 30),
         average_bytes: Some(2 << 30),

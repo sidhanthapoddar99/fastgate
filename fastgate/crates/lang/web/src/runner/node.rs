@@ -19,6 +19,7 @@ const VITEST: &str = include_str!("../../../../../reporters/vitest.mjs");
 const JEST: &str = include_str!("../../../../../reporters/jest.cjs");
 const NEAR: &str = include_str!("../../../../../reporters/near.cjs");
 const SEQUENCER: &str = include_str!("../../../../../reporters/jest-sequencer.cjs");
+const FILES_ENV: &str = "FASTGATE_FILES";
 /// How often new results are read while the tool prints.
 const PAUSE: Duration = Duration::from_millis(50);
 
@@ -48,6 +49,18 @@ pub(super) fn run(
     if fresh {
         env.push(("VITEST_FS_MODULE_CACHE".to_owned(), "false".to_owned()));
     }
+    let selected = start.selected_paths();
+    let files = match &cache {
+        None => {
+            if !selected.is_empty() {
+                let body = super::exact::vitest_json(start.cwd, &selected);
+                let exact = reporter(start, "files.json", &body)?;
+                env.push((FILES_ENV.to_owned(), exact));
+            }
+            selected
+        }
+        Some(_) => super::exact::jest(start, &selected, &mut ours),
+    };
     // The scan of the change ends with this start, before its folder goes.
     let _near = near(start, &mut env, &mut ours)?;
     let seen = RefCell::new(Seen {
@@ -57,7 +70,7 @@ pub(super) fn run(
         now: None,
     });
     let ended = ctx.launcher.run_observed(
-        &start.argv(&program, ours),
+        &start.argv(&program, files, ours),
         &env,
         ctx.target_cap(),
         &mut |_| {

@@ -345,6 +345,7 @@
         "fate": {
           "enum": [
             "owned",
+            "config",
             "ignored",
             "unowned",
             "outside-root"

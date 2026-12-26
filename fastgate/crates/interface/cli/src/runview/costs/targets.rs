@@ -6,6 +6,7 @@ use fastgate_analytics::commands::{
     Busy, Cases, Held, Measured, Parts, Phases, Reused, TargetCost, Waits,
 };
 use fastgate_analytics::outcome;
+use fastgate_base::rerun_cause::RerunCause;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -39,6 +40,7 @@ pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<Target
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        rerun_cause: None,
         placement: None,
         peak_bytes: None,
         average_bytes: None,
@@ -104,6 +106,7 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
             false => builds::held(target),
         },
         why_ran: started.then(|| why_ran::of(target)).flatten(),
+        rerun_cause: started.then(|| rerun_cause_of(target)).flatten(),
         placement: target["build_placement"].as_str().map(|name| {
             let reason = target["build_placement_reason"].as_str();
             (name.to_owned(), reason.map(str::to_owned))
@@ -190,4 +193,20 @@ fn text(value: &Value) -> Option<String> {
         .as_str()
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
+}
+
+fn rerun_cause_of(target: &Value) -> Option<RerunCause> {
+    if let Some(raw) = target["cache"].get("rerun_cause") {
+        let parsed: RerunCause = serde_json::from_value(raw.clone()).ok()?;
+        return (!parsed.is_empty()).then_some(parsed);
+    }
+    let mut recipes = Vec::new();
+    for part in rows(target, "parts") {
+        if let Some(raw) = part["cache"].get("rerun_cause")
+            && let Ok(parsed) = serde_json::from_value::<RerunCause>(raw.clone())
+        {
+            recipes.extend(parsed.recipes);
+        }
+    }
+    (!recipes.is_empty()).then_some(RerunCause { recipes })
 }

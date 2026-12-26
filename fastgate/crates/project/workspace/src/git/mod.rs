@@ -83,6 +83,9 @@ pub struct Changed {
     pub skipped_untracked: usize,
     /// Those of `paths` that Git does not track.
     pub untracked: BTreeSet<String>,
+    /// Those of `paths` whose every diff record was a regular content edit with the same path and
+    /// file mode (not added, removed, renamed, type-changed, mode-changed or untracked).
+    pub content_only: BTreeSet<String>,
     /// Untracked files, relative to the top level, left out because this process's own output
     /// leads to them: a run's report is no change of the project, but a caller that commits what
     /// it finds must count it.
@@ -318,12 +321,29 @@ impl Repo {
         let mut inside = BTreeSet::new();
         let mut outside = BTreeSet::new();
         let mut loose = BTreeSet::new();
+        let mut content_only = BTreeSet::new();
+        let mut structural = BTreeSet::new();
         let mut skipped_untracked = 0;
         let mut links = diff::tracked_links(&tracked_records)?;
-        for diff::Change { path, .. } in tracked {
+        for diff::Change {
+            path,
+            content_only: bytes_only,
+            ..
+        } in tracked
+        {
             match self.relative(&path) {
-                Some(rel) => inside.insert(rel.to_string()),
-                None => outside.insert(path),
+                Some(rel) => {
+                    let rel = rel.to_string();
+                    if bytes_only {
+                        content_only.insert(rel.clone());
+                    } else {
+                        structural.insert(rel.clone());
+                    }
+                    inside.insert(rel);
+                }
+                None => {
+                    outside.insert(path);
+                }
             };
         }
         for path in &untracked {
@@ -335,8 +355,10 @@ impl Repo {
                 // A path that is also a tracked change, such as one just taken out of the index,
                 // counts as tracked.
                 Some(rel) => {
-                    if inside.insert(rel.to_string()) {
-                        loose.insert(rel.to_string());
+                    let rel = rel.to_string();
+                    structural.insert(rel.clone());
+                    if inside.insert(rel.clone()) {
+                        loose.insert(rel);
                     }
                 }
                 None => {
@@ -344,6 +366,7 @@ impl Repo {
                 }
             }
         }
+        content_only.retain(|path| !structural.contains(path));
         Ok(Compared {
             changed: Changed {
                 base,
@@ -354,6 +377,7 @@ impl Repo {
                 hidden,
                 skipped_untracked,
                 untracked: loose,
+                content_only,
                 own_output,
             },
             tracked_records,
@@ -487,6 +511,7 @@ impl Repo {
         let args = [
             "ls-files",
             "-z",
+            "-t",
             "--cached",
             "--others",
             "--exclude-standard",
@@ -494,8 +519,13 @@ impl Repo {
         let all = nul_paths(&self.git(&args, &[])?.stdout)?;
         let mut paths: Vec<String> = all
             .iter()
-            .filter(|path| !own_output::is_at(&self.top, path))
-            .filter_map(|p| self.relative(p).map(String::from))
+            .filter_map(|entry| {
+                let (tag, path) = entry.split_once(' ')?;
+                let untracked = tag == "?";
+                (!untracked || !own_output::is_at(&self.top, path))
+                    .then(|| self.relative(path).map(String::from))
+                    .flatten()
+            })
             .collect();
         paths.sort();
         paths.dedup();

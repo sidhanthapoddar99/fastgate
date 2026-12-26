@@ -38,6 +38,7 @@ impl From<Lint> for Settings {
                 flags: lint.flags,
                 platform: lint.platform,
                 features: lint.features,
+                alone: lint.alone,
             },
             all_targets: lint.all_targets,
             no_deps: lint.no_deps,
@@ -53,6 +54,7 @@ impl From<Format> for Settings {
             except: format.except,
             more: More {
                 flags: format.flags,
+                alone: format.alone,
                 ..More::default()
             },
             ..Self::default()
@@ -68,6 +70,7 @@ impl From<Typecheck> for Settings {
                 flags: check.flags,
                 platform: check.platform,
                 features: check.features,
+                alone: check.alone,
             },
             all_targets: check.all_targets,
             no_deps: check.no_deps,
@@ -108,6 +111,7 @@ pub(super) fn settings<T: Default + Clone + Into<Settings>>(
         made.recipes = own.recipes;
     }
     made.more.platform = own.more.platform.or(made.more.platform);
+    made.more.alone = own.more.alone.or(made.more.alone);
     made.all_targets = own.all_targets.or(made.all_targets);
     made.no_deps = own.no_deps.or(made.no_deps);
     made.also.extend(own.also);

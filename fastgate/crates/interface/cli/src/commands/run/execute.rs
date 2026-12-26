@@ -27,6 +27,7 @@ pub(super) fn execute(
     ctx: &Ctx,
     args: &ArgMatches,
     (guard, loaded): &Prepared,
+    worker_command: Option<&[std::ffi::OsString]>,
 ) -> Result<Outcome, Failure> {
     let write_cap = args.get_one::<u64>("write-cap").copied();
     if write_cap.is_some() {
@@ -55,7 +56,7 @@ pub(super) fn execute(
             &begun,
             &selection,
             answered.as_ref(),
-            (args, write_cap),
+            (args, write_cap, worker_command),
         ),
     };
     match plan.open_machine(nothing, tracked)? {
@@ -223,7 +224,11 @@ impl Selected<'_> {
         begun: &'a Begun,
         selection: &'a [String],
         answered: Option<&'a Answered>,
-        (args, write_cap): (&'a ArgMatches, Option<u64>),
+        (args, write_cap, worker_command): (
+            &'a ArgMatches,
+            Option<u64>,
+            Option<&'a [std::ffi::OsString]>,
+        ),
     ) -> machine::Work<'a> {
         machine::Work {
             loaded,
@@ -238,7 +243,7 @@ impl Selected<'_> {
             rerun: &self.rerun,
             fail_fast: self.fail_fast,
             explain_cache: args.get_flag("why"),
-            worker_command: None,
+            worker_command,
             write_cap,
             checkout,
             args: Some(args),

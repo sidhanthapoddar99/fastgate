@@ -31,6 +31,13 @@ const ENV: [(&str, &str); 8] = [
 ];
 /// How many processors a .NET program sees, so it starts no more threads than the run was granted.
 const PROCESSORS: &str = "DOTNET_PROCESSOR_COUNT";
+/// NuGet's lock over the shared package cache lies in its scratch folder, normally under `TMPDIR`.
+/// Each fastgate run gets its own `TMPDIR`, so runs that share the package cache need a shared
+/// scratch folder unless the project or user chose one.
+const NUGET_SCRATCH: &str = "NUGET_SCRATCH";
+const NUGET_PACKAGES: &str = "NUGET_PACKAGES";
+/// How many trailing non-empty lines of a failed `dotnet restore` stay on the diagnostic.
+const RESTORE_TAIL: usize = 20;
 
 /// What MSBuild reads into each project, so that its module gets a report folder of its own.
 const REPORTER: &str = include_str!("../../../../../reporters/dotnet.targets");
@@ -64,6 +71,11 @@ impl<'a> Start<'a> {
         let mut env: Vec<_> = ENV.map(|(name, value)| (name.into(), value.into())).into();
         if !ctx.run.env.contains_key(PROCESSORS) {
             env.push((PROCESSORS.into(), width.to_string()));
+        }
+        if !has_env(ctx, NUGET_SCRATCH)
+            && let Some(scratch) = shared_nuget_scratch(ctx)
+        {
+            env.push((NUGET_SCRATCH.into(), scratch));
         }
         Self {
             ctx,
@@ -139,9 +151,9 @@ impl<'a> Start<'a> {
             return Ok(None);
         }
         let unbuilt = report::unbuilt(self.ctx, &heard);
-        Ok(Some(unbuilt.ok_or_else(|| {
-            stopped(self.ctx, "`dotnet restore` failed and named no error")
-        })?))
+        Ok(Some(
+            unbuilt.ok_or_else(|| restore_stopped(self.ctx, &heard.last))?,
+        ))
     }
 
     /// Runs the tests, and ends the compiler server that the build started.
@@ -198,4 +210,62 @@ impl<'a> Start<'a> {
 
 fn words(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+fn has_env(ctx: &RunCtx<'_>, name: &str) -> bool {
+    ctx.run.env.get(name).is_some_and(|v| !v.is_empty())
+        || ctx.launcher.variable(name).is_some_and(|v| !v.is_empty())
+}
+
+/// A user-shared scratch folder beside the NuGet package cache, so concurrent runs lock the same
+/// place instead of separate per-run `TMPDIR` folders.
+fn shared_nuget_scratch(ctx: &RunCtx<'_>) -> Option<String> {
+    let packages = ctx
+        .run
+        .env
+        .get(NUGET_PACKAGES)
+        .filter(|v| !v.is_empty())
+        .cloned()
+        .or_else(|| {
+            ctx.launcher
+                .variable(NUGET_PACKAGES)
+                .filter(|v| !v.is_empty())
+        });
+    let path = match packages {
+        Some(packages) => {
+            let dir = PathBuf::from(packages);
+            if dir.file_name().is_some_and(|name| name == "packages")
+                && let Some(parent) = dir.parent()
+            {
+                parent.join("scratch")
+            } else {
+                dir.join(".scratch")
+            }
+        }
+        None => {
+            let home = ctx
+                .launcher
+                .variable("HOME")
+                .or_else(|| ctx.launcher.variable("USERPROFILE"))
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(std::env::home_dir)?;
+            home.join(".nuget").join("scratch")
+        }
+    };
+    Some(path.display().to_string())
+}
+
+/// A `dotnet restore` failure with no structured MSBuild error, carrying its last non-empty lines.
+fn restore_stopped(ctx: &RunCtx<'_>, last: &VecDeque<String>) -> Box<fastgate_diag::Diagnostic> {
+    let lines: Vec<&str> = last
+        .iter()
+        .map(|line| line.trim_end())
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let tail = &lines[lines.len().saturating_sub(RESTORE_TAIL)..];
+    let fault = ctx.cannot_start("`dotnet restore` failed and named no error");
+    tail.iter()
+        .fold(fault, |fault, line| fault.note(*line))
+        .boxed()
 }

@@ -6,7 +6,8 @@ use crate::process::Launcher;
 use fastgate_base::env::{fixed_locale, fold_name, is_locale_name};
 use fastgate_base::search_path;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_workspace::config::Config;
+use fastgate_workspace::config::session_environment::Filtered;
+use fastgate_workspace::config::{Config, Run};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -33,15 +34,18 @@ fn hides_locale<'a>(
 }
 
 /// The variables fastgate sets for a workload over its own: the lease's, the configured ones, the
-/// run's folder and the tidied `PATH`. They are the same whether the run reuses passes or not.
+/// run's folder, the fixed locale when fastgate's process kept another for a different boundary,
+/// and the tidied `PATH`. They are the same whether the run reuses passes or not.
 pub(super) fn run(
     root: &Path,
     staging: &Path,
-    configured: &BTreeMap<String, String>,
+    run: &Run,
     share: &dyn Share,
 ) -> BTreeMap<String, String> {
     let mut env: BTreeMap<_, _> = share.lease_env().iter().cloned().collect();
-    env.extend(configured.clone());
+    let filtered = Filtered::of(&run.pass_env, &run.strip_session_env);
+    apply_fixed_locale(&mut env, &run.env, &run.pass_env, &filtered);
+    env.extend(run.env.clone());
     env.insert(
         fastgate_base::env::RUN_DIR_ENV.into(),
         staging.to_string_lossy().into_owned(),
@@ -49,6 +53,22 @@ pub(super) fn run(
     // A path that cannot be tidied stays as it is inherited, and then no key can hold it.
     let _ = tidy_path(root, &mut env);
     env
+}
+
+/// Sets fastgate's fixed `LC_ALL` when the process kept another locale for a different boundary
+/// and this workload does not choose a locale of its own.
+fn apply_fixed_locale(
+    env: &mut BTreeMap<String, String>,
+    own: &BTreeMap<String, String>,
+    pass_env: &[String],
+    filtered: &Filtered,
+) {
+    if let Some(want) = filtered.locale
+        && !drops_fixed_locale(own, pass_env)
+        && !own.keys().any(|name| fold_name(name.clone()) == "LC_ALL")
+    {
+        env.insert("LC_ALL".to_owned(), want.to_owned());
+    }
 }
 
 /// One warning for the folders of fastgate's own `PATH` inside the checkout that every workload
@@ -107,9 +127,9 @@ pub(super) fn kept(
     root: &Path,
     configured: BTreeMap<String, String>,
     own: &BTreeMap<String, String>,
-    pass_env: &[String],
+    (pass_env, strip_session_env): (&[String], &[String]),
 ) -> Result<BTreeMap<String, String>, String> {
-    kept_for(root, (configured, own), pass_env, None)
+    kept_for(root, (configured, own), (pass_env, strip_session_env), None)
 }
 
 /// [`kept`] for a question to a tool that reads only the variables `reads` names, or every one
@@ -119,14 +139,18 @@ pub(super) fn kept(
 pub(super) fn kept_for(
     root: &Path,
     (configured, own): (BTreeMap<String, String>, &BTreeMap<String, String>),
-    pass_env: &[String],
+    (pass_env, strip_session_env): (&[String], &[String]),
     reads: Option<&dyn Fn(&str) -> bool>,
 ) -> Result<BTreeMap<String, String>, String> {
+    let filtered = Filtered::of(pass_env, strip_session_env);
     let drop_lc_all = drops_fixed_locale(own, pass_env);
     let git = git_local().map_err(|d| d.cause.clone())?;
     let mut env = BTreeMap::new();
-    for (name, value) in std::env::vars_os() {
-        let Ok(name) = name.into_string().map(fold_name) else {
+    for (raw_name, value) in std::env::vars_os() {
+        if filtered.gone.iter().any(|gone| gone == &raw_name) {
+            continue;
+        }
+        let Ok(name) = raw_name.into_string().map(fold_name) else {
             if reads.is_some() {
                 continue;
             }
@@ -143,6 +167,7 @@ pub(super) fn kept_for(
             Err(_) => return Err(format!("the variable `{name}` is not valid UTF-8")),
         }
     }
+    apply_fixed_locale(&mut env, own, pass_env, &filtered);
     env.extend(
         configured
             .into_iter()
@@ -157,14 +182,14 @@ pub(super) fn kept_for(
 /// a language names, with a tidied `PATH`. Everything else is absent from the test and its pass
 /// key. `own` is the workload's own `env`, which `configured` holds.
 pub(crate) fn strict(
-    config: &Config,
     languages: &Languages<'_>,
     root: &Path,
     own: &BTreeMap<String, String>,
+    (pass_env, strip_session_env): (&[String], &[String]),
     configured: BTreeMap<String, String>,
 ) -> fastgate_diag::Result<BTreeMap<String, String>> {
     let keeps = fastgate_base::env::is_strict_tool_name;
-    let pass_env = &config.pass_env;
+    let filtered = Filtered::of(pass_env, strip_session_env);
     let drop_lc_all =
         drops_fixed_locale(own, pass_env) || hides_locale(&configured, pass_env, pass_env.iter());
     let named: BTreeSet<String> = languages
@@ -175,8 +200,11 @@ pub(crate) fn strict(
         .collect();
     let git = git_local()?;
     let mut env = BTreeMap::new();
-    for (name, value) in std::env::vars_os() {
-        let Ok(name) = name.into_string().map(fold_name) else {
+    for (raw_name, value) in std::env::vars_os() {
+        if filtered.gone.iter().any(|gone| gone == &raw_name) {
+            continue;
+        }
+        let Ok(name) = raw_name.into_string().map(fold_name) else {
             continue;
         };
         let dropped = (drop_lc_all && name == "LC_ALL") || is_git_local(git, &name);
@@ -188,6 +216,7 @@ pub(crate) fn strict(
         })?;
         env.insert(name, value);
     }
+    apply_fixed_locale(&mut env, own, pass_env, &filtered);
     env.extend(
         configured
             .into_iter()
@@ -202,16 +231,25 @@ pub(crate) fn strict(
     Ok(env)
 }
 
-/// fastgate's own variables that a workload whose own `env` is `own` does not inherit: the fixed
-/// `LC_ALL` its own locale replaces, and git's local variables. A value the workload's own `env`
-/// sets still reaches it, because only the inherited one is removed.
+/// fastgate's own variables that a workload whose own `env` is `own` does not inherit: session
+/// variables kept for another boundary or removed for this one, the fixed `LC_ALL` its own locale
+/// replaces, and git's local variables. A value the workload's own `env` sets still reaches it,
+/// because only the inherited one is removed.
 pub(super) fn removed(
     own: &BTreeMap<String, String>,
-    config: &Config,
-) -> fastgate_diag::Result<Vec<&'static str>> {
-    let locale = drops_fixed_locale(own, &config.pass_env).then_some("LC_ALL");
-    let git = git_local()?.iter().map(String::as_str);
-    Ok(locale.into_iter().chain(git).collect())
+    (pass_env, strip_session_env): (&[String], &[String]),
+) -> fastgate_diag::Result<Vec<String>> {
+    let filtered = Filtered::of(pass_env, strip_session_env);
+    let mut names: BTreeSet<String> = filtered
+        .gone
+        .into_iter()
+        .filter_map(|name| name.into_string().ok())
+        .collect();
+    if drops_fixed_locale(own, pass_env) {
+        names.insert("LC_ALL".to_owned());
+    }
+    names.extend(git_local()?.iter().cloned());
+    Ok(names.into_iter().collect())
 }
 
 /// git's local variables, as the installed git lists them: `GIT_DIR`, `GIT_WORK_TREE`,
@@ -226,20 +264,19 @@ fn is_git_local(git: &[String], name: &str) -> bool {
     git.iter().any(|local| *local == name)
 }
 
-/// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`,
-/// and `limit` its time limit.
+/// Gives `launcher` what every workload of the run starts with.
 pub(super) fn equipped(
     launcher: Launcher,
     (config, languages): (&Config, &Languages<'_>),
     share: &dyn Share,
-    (own, limit): (&BTreeMap<String, String>, std::time::Duration),
+    run: &Run,
 ) -> fastgate_diag::Result<Launcher> {
     Ok(launcher
         .with_unexported_env(languages.unexported_env())
-        .with_removed_env(removed(own, config)?)
-        .with_own_env(own)
+        .with_removed_env(removed(&run.env, (&run.pass_env, &run.strip_session_env))?)
+        .with_own_env(&run.env)
         .with_isolated_environment(config.strict_env)
-        .with_share(share, limit)
+        .with_share(share, run.timeout)
         .with_unit_evidence(share.unit()))
 }
 

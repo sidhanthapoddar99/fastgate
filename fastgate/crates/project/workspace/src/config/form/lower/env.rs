@@ -76,6 +76,9 @@ pub(crate) fn lower(model: &mut Model<'_>, out: &mut Out, asked: &Asked<'_>) {
     let request = asked.request.iter();
     let request = request.map(|(name, at)| (name.clone(), placed(at, at.value.name().to_owned())));
     out.map(&["request"], &request.collect());
+    let variables = &asked.lane.boundary().variables;
+    out.list(&["pass-env"], &variables.keep);
+    out.list(&["strip-session-env"], &variables.remove);
 }
 
 /// A fault for each name in `request` that the check cannot get that way.

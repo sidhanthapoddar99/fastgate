@@ -54,6 +54,17 @@ pub(super) fn execute(
     if report.exit_code(ctx.json) == 0 {
         warnings.extend(measured.and_then(super::history::Pending::record));
     }
-    let report = worker::warnings(report, ctx.json, warnings)?;
+    let mut report = worker::warnings(report, ctx.json, warnings)?;
+    if !pick.commands.is_empty() && !matches!(report.exit_code(ctx.json), 2 | 130) {
+        report = super::commands::run_and_merge(
+            ctx,
+            m,
+            loaded,
+            (kind, reference, &pick.base),
+            no_work,
+            &pick.commands,
+            report,
+        )?;
+    }
     Ok((report, receipt))
 }

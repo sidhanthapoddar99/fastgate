@@ -413,7 +413,7 @@ fn a_run_takes_back_what_its_worker_borrowed() {
         (record.expanded_threads, record.promised_memory) = (Some(2), Some(8 * GIB));
     });
     assert_eq!(run.stands(), (4, 8, 4));
-    run.lease.end_loans().unwrap();
+    run.lease.end_loans(&scoped(&run.lease.store)).unwrap();
     assert_eq!(run.stands(), (4, 4, 4));
     let after = run.record();
     assert!(after.width_since_ms.is_some(), "it has its own width again");

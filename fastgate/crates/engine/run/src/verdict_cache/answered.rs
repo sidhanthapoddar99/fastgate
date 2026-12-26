@@ -333,6 +333,7 @@ mod tests {
                 unwatched: Vec::new(),
                 protected_unwatched: 0,
                 graph: None,
+                rerun_cause: None,
                 told: Told::default(),
             },
             told: Told {

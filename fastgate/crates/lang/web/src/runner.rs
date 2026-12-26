@@ -3,6 +3,7 @@
 
 pub(crate) mod bun;
 mod chosen;
+mod exact;
 mod node;
 mod report;
 
@@ -123,16 +124,20 @@ impl WebRunner<'_> {
 }
 
 impl Start<'_> {
-    /// The whole command line: what starts the tool, the files, `ours` and then the target's own
-    /// words. The files come first, because a flag of Jest takes every word after it.
-    fn argv(&self, program: &[String], ours: Vec<String>) -> Vec<String> {
-        let files: Vec<_> = match self.chosen.files.as_slice() {
+    /// The chosen files when a `--case` filter narrowed the run, or the target's configured paths.
+    fn selected_paths(&self) -> Vec<String> {
+        match self.chosen.files.as_slice() {
             [] => self.paths.to_vec(),
             files => files
                 .iter()
                 .map(|file| file.to_string_lossy().into_owned())
                 .collect(),
-        };
+        }
+    }
+
+    /// The whole command line: what starts the tool, the `files`, `ours` and then the target's own
+    /// words. The files come first, because a flag of Jest takes every word after it.
+    fn argv(&self, program: &[String], files: Vec<String>, ours: Vec<String>) -> Vec<String> {
         let pattern = (self.chosen.pattern.iter()).map(|one| format!("--testNamePattern={one}"));
         let launcher = self.suite.launcher.iter().chain(program).cloned();
         launcher

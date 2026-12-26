@@ -1,6 +1,6 @@
 //! The packages of a Cargo workspace, read from the manifests, as `cargo metadata` would name them.
 
-use super::{Base, Facts, Globs, Package};
+use super::{Facts, Globs, Package};
 use crate::init::tree::{join, resolve, upward, within};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -22,14 +22,31 @@ impl Facts<'_> {
         upward(folder).find(holds).unwrap_or(folder).to_owned()
     }
 
-    /// The names of the workspace's packages that `paths` hold: those whose manifest they take, and the one
-    /// around a glob that starts inside it.
+    /// The names of the workspace's packages that `paths` hold: those whose manifest they take,
+    /// and the one around a glob that starts inside it and can hold Rust code.
     pub(crate) fn cargo_packages(&self, workspace: &str, paths: &Globs) -> Vec<String> {
+        let (_, held) = self.held_packages(workspace, paths);
+        held.into_iter().map(|package| package.name).collect()
+    }
+
+    /// As [`Self::cargo_packages`], leaving out any package whose whole code `except` excludes.
+    pub(crate) fn cargo_packages_except(
+        &self,
+        workspace: &str,
+        paths: &Globs,
+        except: &Globs,
+    ) -> Vec<String> {
+        let (all, held) = self.held_packages(workspace, paths);
+        held.into_iter()
+            .filter(|package| !self.package_excluded(package, &all, paths, except))
+            .map(|package| package.name)
+            .collect()
+    }
+
+    fn held_packages(&self, workspace: &str, paths: &Globs) -> (Arc<Vec<Package>>, Vec<Package>) {
         let all = self.members(workspace);
-        let around = |base: &Base| {
-            let mut around = all
-                .iter()
-                .filter(|package| within(&base.path, &package.folder));
+        let around = |path: &str| {
+            let mut around = all.iter().filter(|package| within(path, &package.folder));
             let first = around.next()?;
             let nearest = around.fold(first, |a, b| match b.folder.len() > a.folder.len() {
                 true => b,
@@ -37,12 +54,47 @@ impl Facts<'_> {
             });
             Some(nearest.folder.clone())
         };
-        let around: BTreeSet<_> = paths.bases.iter().filter_map(around).collect();
-        let held = |package: &&Package| {
-            paths.holds(&join(&package.folder, MANIFEST)) || around.contains(&package.folder)
+        let around: BTreeSet<_> = paths
+            .rust_bases(self)
+            .into_iter()
+            .filter_map(|path| around(&path))
+            .collect();
+        let held = all
+            .iter()
+            .filter(|package| {
+                paths.holds(&join(&package.folder, MANIFEST)) || around.contains(&package.folder)
+            })
+            .map(|package| Package {
+                name: package.name.clone(),
+                folder: package.folder.clone(),
+            })
+            .collect();
+        (all, held)
+    }
+
+    fn package_excluded(
+        &self,
+        package: &Package,
+        all: &[Package],
+        paths: &Globs,
+        except: &Globs,
+    ) -> bool {
+        if !except.holds(&join(&package.folder, MANIFEST)) {
+            return false;
+        }
+        let deeper: Vec<&str> = all
+            .iter()
+            .filter(|other| {
+                other.folder != package.folder && within(&other.folder, &package.folder)
+            })
+            .map(|other| other.folder.as_str())
+            .collect();
+        let own_rs = |path: &str| {
+            path.ends_with(".rs")
+                && !deeper.iter().any(|sub| within(path, sub))
+                && paths.holds(path)
         };
-        let held = all.iter().filter(held);
-        held.map(|package| package.name.clone()).collect()
+        !self.any_file(&package.folder, &|path| own_rs(path) && !except.holds(path))
     }
 
     /// Every member: the ones that the workspace names, and each package inside it that one of
@@ -200,5 +252,36 @@ mod tests {
         );
         let facts = Facts::new(dir.path());
         assert_eq!(facts.cargo_packages("", &Globs::all()), vec!["kept"]);
+    }
+
+    #[test]
+    fn a_data_file_inside_another_crate_does_not_pull_that_crate_in() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write");
+        };
+        write("Cargo.toml", "[workspace]\nmembers = ['crates/*']\n");
+        for name in ["a", "b", "c", "d", "e"] {
+            write(
+                &format!("crates/{name}/Cargo.toml"),
+                &format!("[package]\nname = '{name}'\nversion = '0.1.0'\n"),
+            );
+        }
+        let facts = Facts::new(dir.path());
+        let globs = Globs::new(
+            [
+                "crates/a/**",
+                "crates/b/data/schema.json",
+                "crates/b/assets/*.json",
+                "crates/b/docs/**/*.md",
+                "crates/c/src/lib.rs",
+                "crates/d/src/*.{rs,toml}",
+                "crates/e/src/**",
+            ]
+            .into_iter(),
+        );
+        assert_eq!(facts.cargo_packages("", &globs), vec!["a", "c", "d", "e"]);
     }
 }

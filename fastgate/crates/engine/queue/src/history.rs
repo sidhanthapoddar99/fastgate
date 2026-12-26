@@ -215,6 +215,84 @@ impl Store {
         project_folder(&self.dir("peaks"), project)
             .join(format!("{}.{class}{kind}.json", safe(target)))
     }
+
+    fn service_peaks_file(&self, project: &str, service: &str) -> PathBuf {
+        service_peaks_path(&self.dir("peaks"), project, service)
+    }
+
+    /// What a service of `project` should get from earlier kills for memory, when any was recorded.
+    pub fn service_memory(
+        &self,
+        project: &str,
+        service: &str,
+        machine_memory: u64,
+    ) -> fastgate_diag::Result<Option<u64>> {
+        service_memory_at(&self.service_peaks_file(project, service), machine_memory)
+    }
+
+    /// Records that `service` of `project` was killed for memory with `had` bytes, and returns what
+    /// its next start gets: twice the largest kill recorded, at most a quarter of `machine_memory`.
+    pub fn record_service_kill(
+        &self,
+        project: &str,
+        service: &str,
+        had: u64,
+        machine_memory: u64,
+    ) -> fastgate_diag::Result<u64> {
+        let path = self.service_peaks_file(project, service);
+        let mut best = had;
+        update_peaks(&path, |peaks| {
+            best = peaks.stopped_at.unwrap_or(0).max(had);
+            peaks.stopped_at = Some(best);
+            peaks.was_stopped = true;
+        })?;
+        Ok(next_service_memory(best, machine_memory))
+    }
+}
+
+/// The most memory a service can grow to automatically after kills: a quarter of `machine_memory`,
+/// rounded down to whole MiB when at least 1 MiB so queue step sizes stay clean.
+pub fn service_memory_cap(machine_memory: u64) -> u64 {
+    let quarter = machine_memory / 4;
+    let mib = 1u64 << 20;
+    if quarter >= mib {
+        quarter - quarter % mib
+    } else {
+        quarter
+    }
+}
+
+fn next_service_memory(stopped_at: u64, machine_memory: u64) -> u64 {
+    stopped_at
+        .saturating_mul(2)
+        .min(service_memory_cap(machine_memory))
+}
+
+fn service_peaks_path(peaks: &Path, project: &str, service: &str) -> PathBuf {
+    project_folder(peaks, project).join(format!("service.{}.json", safe(service)))
+}
+
+fn service_memory_at(path: &Path, machine_memory: u64) -> fastgate_diag::Result<Option<u64>> {
+    let Some(peaks) = read(path)? else {
+        return Ok(None);
+    };
+    Ok(peaks
+        .stopped_at
+        .map(|stopped| next_service_memory(stopped, machine_memory)))
+}
+
+/// What a service of `project` should get from earlier kills recorded under the queue folder `kept`.
+pub fn service_memory_in(
+    kept: &Path,
+    project: &str,
+    service: &str,
+    machine_memory: u64,
+) -> fastgate_diag::Result<Option<u64>> {
+    let peaks = crate::store::kept_folder(kept, "peaks");
+    service_memory_at(
+        &service_peaks_path(&peaks, project, service),
+        machine_memory,
+    )
 }
 
 fn push_sample(peaks: &mut Peaks, sample: Sample) {
@@ -565,5 +643,52 @@ mod tests {
                 "target t{t} holds only its own runs"
             );
         }
+    }
+
+    #[test]
+    fn a_killed_service_doubles_until_a_quarter_of_the_machine() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        let machine = 2u64 << 30;
+        let mib = 1u64 << 20;
+        assert_eq!(
+            store.service_memory("p", "database.pg", machine).unwrap(),
+            None
+        );
+        // Same kill reported twice is idempotent (e.g. multiple drops on one dead server).
+        assert_eq!(
+            store
+                .record_service_kill("p", "database.pg", 128 * mib, machine)
+                .unwrap(),
+            256 * mib
+        );
+        assert_eq!(
+            store
+                .record_service_kill("p", "database.pg", 128 * mib, machine)
+                .unwrap(),
+            256 * mib
+        );
+        assert_eq!(
+            store.service_memory("p", "database.pg", machine).unwrap(),
+            Some(256 * mib)
+        );
+        // Second kill at 256 MiB doubles to 512 MiB (the quarter-machine cap of 2 GiB).
+        assert_eq!(
+            store
+                .record_service_kill("p", "database.pg", 256 * mib, machine)
+                .unwrap(),
+            512 * mib
+        );
+        // Third kill at 512 MiB stays capped at 512 MiB.
+        assert_eq!(
+            store
+                .record_service_kill("p", "database.pg", 512 * mib, machine)
+                .unwrap(),
+            512 * mib
+        );
+        assert_eq!(
+            service_memory_in(dir.path(), "p", "database.pg", machine).unwrap(),
+            Some(512 * mib)
+        );
     }
 }

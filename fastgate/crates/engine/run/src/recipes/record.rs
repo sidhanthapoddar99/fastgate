@@ -5,6 +5,7 @@ pub(super) mod texts;
 use super::code::Code;
 use super::moment::Moment;
 use super::{Blocks, files};
+use fastgate_base::rerun_cause::MAX_CHANGED_NAMES;
 use fastgate_cache::input::InputStamp;
 use fastgate_workspace::select::chosen::taken;
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,63 @@ pub(super) struct Record {
     /// The values that a run has now, or had when it was gone before its cleanup.
     #[serde(default)]
     pub(super) open: Option<BTreeMap<String, String>>,
+    /// What changed in `made` compared to the previous good end, if anything changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) last_diff: Option<MadeDiff>,
+}
+
+/// Bounded summary of what changed in a block's outputs between two consecutive good ends.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct MadeDiff {
+    /// Content digest (`Files::content(&[])`) of the previous good end's outputs.
+    pub(crate) from: String,
+    /// Content digest (`Files::content(&[])`) of this good end's outputs.
+    pub(crate) to: String,
+    /// Relative paths modified in place (existed in both with different digests), capped at 20.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) modified: Vec<String>,
+    /// Total count of files modified in place.
+    #[serde(default)]
+    pub(crate) modified_count: u32,
+    /// Total count of files added or removed.
+    #[serde(default)]
+    pub(crate) added_or_removed: u32,
+}
+
+impl MadeDiff {
+    /// Computes the diff between `prior` and `now` in memory. Returns `None` when nothing changed.
+    pub(crate) fn between(prior: &Files, now: &Files) -> Option<Self> {
+        if prior.each == now.each {
+            return None;
+        }
+        let mut modified = Vec::new();
+        let mut modified_count: u32 = 0;
+        let mut added_or_removed: u32 = 0;
+        for (path, digest) in &now.each {
+            match prior.each.get(path) {
+                Some(old) if old != digest => {
+                    modified_count = modified_count.saturating_add(1);
+                    if modified.len() < MAX_CHANGED_NAMES {
+                        modified.push(path.clone());
+                    }
+                }
+                Some(_) => {}
+                None => added_or_removed = added_or_removed.saturating_add(1),
+            }
+        }
+        for path in prior.each.keys() {
+            if !now.each.contains_key(path) {
+                added_or_removed = added_or_removed.saturating_add(1);
+            }
+        }
+        Some(Self {
+            from: prior.content(&[]),
+            to: now.content(&[]),
+            modified,
+            modified_count,
+            added_or_removed,
+        })
+    }
 }
 
 /// What a run of a block starts with.
@@ -50,9 +108,9 @@ pub(super) struct Open {
 pub(crate) struct Files {
     /// The digest of each one's content, by its path.
     #[serde(with = "texts::digests")]
-    pub(super) each: BTreeMap<String, String>,
+    pub(crate) each: BTreeMap<String, String>,
     /// The digest of their names, sizes and times, unless one is too new to rest on them.
-    pub(super) seen: Option<String>,
+    pub(crate) seen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +123,12 @@ pub(super) struct Failure {
 impl Blocks<'_> {
     pub(super) fn record(&self, name: &str, moment: &Moment) -> Option<Arc<Record>> {
         moment.record(name, || self.store.get(&selector(name)))
+    }
+
+    /// What changed in the block's outputs on its last good run, if recorded.
+    pub(crate) fn last_diff(&self, name: &str, moment: &Moment) -> Option<MadeDiff> {
+        self.record(name, moment)
+            .and_then(|record| record.last_diff.clone())
     }
 
     /// A record that cannot be written has the block run again.
@@ -149,4 +213,55 @@ impl Blocks<'_> {
 
 fn selector(name: &str) -> String {
     format!("recipe v1 {name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(entries: &[(&str, &str)]) -> Files {
+        Files {
+            each: entries
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            seen: None,
+        }
+    }
+
+    #[test]
+    fn made_diff_records_in_place_edits_adds_removes_and_caps_names() {
+        let a = files(&[("c/a.txt", "1"), ("c/b.txt", "2")]);
+        assert_eq!(MadeDiff::between(&a, &a), None);
+
+        let edited = files(&[("c/a.txt", "1"), ("c/b.txt", "9")]);
+        let diff = MadeDiff::between(&a, &edited).expect("diff");
+        assert_eq!(diff.from, a.content(&[]));
+        assert_eq!(diff.to, edited.content(&[]));
+        assert_eq!(diff.modified, vec!["c/b.txt"]);
+        assert_eq!(diff.modified_count, 1);
+        assert_eq!(diff.added_or_removed, 0);
+
+        let added = files(&[("c/a.txt", "1"), ("c/b.txt", "2"), ("c/c.txt", "3")]);
+        let diff = MadeDiff::between(&a, &added).expect("diff");
+        assert_eq!(diff.modified_count, 0);
+        assert_eq!(diff.added_or_removed, 1);
+
+        let before: Files = Files {
+            each: (0..25)
+                .map(|i| (format!("c/f{i:02}.txt"), "old".into()))
+                .collect(),
+            seen: None,
+        };
+        let after: Files = Files {
+            each: (0..25)
+                .map(|i| (format!("c/f{i:02}.txt"), "new".into()))
+                .collect(),
+            seen: None,
+        };
+        let diff = MadeDiff::between(&before, &after).expect("diff");
+        assert_eq!(diff.modified.len(), MAX_CHANGED_NAMES);
+        assert_eq!(diff.modified_count, 25);
+        assert_eq!(diff.added_or_removed, 0);
+    }
 }

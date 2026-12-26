@@ -10,6 +10,7 @@ mod again;
 mod cause;
 mod ends;
 mod slower;
+pub(crate) mod unopened;
 mod waits;
 
 use crate::numbers::millis;
@@ -75,6 +76,7 @@ pub enum Rule {
     RedAndGreen,
     GotSlower,
     Repeated,
+    UnopenedRecipe,
 }
 
 /// How sure the time of a finding is.
@@ -183,6 +185,7 @@ pub fn findings(runs: &[&Command], days: &[Day], most: usize) -> Findings {
             again::found(&runs),
             cause::found(&runs),
             slower::found(&runs, days),
+            unopened::found(&runs),
         ];
         let found = found.into_iter().flatten();
         all.extend(found.map(|found| (project.clone(), found)));
@@ -193,7 +196,7 @@ pub fn findings(runs: &[&Command], days: &[Day], most: usize) -> Findings {
         let about = found
             .about
             .map(|a| (a.kind.to_owned(), a.target.to_owned()));
-        let what = (project.clone(), found.rule, about);
+        let what = (project.clone(), found.rule, about, found.title.clone());
         (Reverse(found.time()), what)
     });
     let more = all.len().saturating_sub(most);

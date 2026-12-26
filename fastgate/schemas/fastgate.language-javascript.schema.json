@@ -189,6 +189,10 @@
           "type": "boolean",
           "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
         },
+        "alone": {
+          "type": "boolean",
+          "description": "Run this check in a tool call of its own instead of sharing one with other boundaries.\nNormal: false."
+        },
         "also": {
           "type": "object",
           "additionalProperties": {
@@ -233,6 +237,10 @@
             ]
           },
           "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        },
+        "alone": {
+          "type": "boolean",
+          "description": "Run this check in a tool call of its own instead of sharing one with other boundaries.\nNormal: false."
         }
       },
       "description": "One more run of a lint or a type check. It takes nothing from the first run."
@@ -276,6 +284,10 @@
           },
           "description": "More words for the tool. Normal: none.",
           "default": []
+        },
+        "alone": {
+          "type": "boolean",
+          "description": "Run this check in a tool call of its own instead of sharing one with other boundaries.\nNormal: false."
         }
       },
       "description": "The format check of the code. It waits for nothing."

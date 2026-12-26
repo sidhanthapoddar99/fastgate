@@ -22,6 +22,8 @@ impl crate::git::Repo {
 pub(super) struct Change {
     pub path: String,
     pub symlink: bool,
+    /// True when the entry stayed at the same path and file mode (`M`), with only its bytes edited.
+    pub content_only: bool,
 }
 
 fn records<'a>(bytes: &'a [u8], command: &str) -> Result<impl Iterator<Item = &'a [u8]> + use<'a>> {
@@ -69,6 +71,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Change>> {
         out.push(Change {
             path: path_string(path)?,
             symlink: old == b":120000" || new == b"120000",
+            content_only: status == b"M" && old.get(1..) == Some(new),
         });
     }
     Ok(out)

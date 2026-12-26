@@ -42,7 +42,7 @@ fn the_file_cache_of_a_run_is_not_counted_as_free_twice() {
     );
     std::fs::write(slice.join("memory.stat"), stat).unwrap();
     let admission = store.admission().unwrap();
-    let offer = events.offer(&store, &admission, (1, 8), (4 * GIB, true));
+    let offer = events.offer(&store, &admission, (1, 8), (4 * GIB, 0, true));
     // Eight of sixteen free threads get half of the 22 GiB that are free and the 2 it holds.
     assert_eq!(offer.unwrap().memory, 12 * GIB);
 }
@@ -64,7 +64,7 @@ fn a_run_that_grows_below_a_limit_is_not_kept_from_its_own_memory() {
     let limit = store.root().join("memory.max");
     std::fs::write(limit, (24 * GIB).to_string()).unwrap();
     let admission = store.admission().unwrap();
-    let offer = events.offer(&store, &admission, (1, 8), (4 * GIB, true));
+    let offer = events.offer(&store, &admission, (1, 8), (4 * GIB, 0, true));
     // Eight of sixteen free threads get half of the 24 GiB.
     assert_eq!(offer.unwrap().memory, 12 * GIB);
 }

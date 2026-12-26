@@ -278,7 +278,18 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .expect("the frame prepared the run")
         .as_ref()
         .map_err(|failure| Failure(failure.0.clone()))?;
-    execute::execute(ctx, m, prepared)
+    execute::execute(ctx, m, prepared, None)
+}
+
+/// Runs `fastgate run` from another command using an explicit worker command line instead of
+/// replaying the outer process's arguments.
+pub(super) fn run_with_command(
+    ctx: &Ctx,
+    m: &ArgMatches,
+    prepared: &Prepared,
+    worker_command: &[std::ffi::OsString],
+) -> Result<Outcome, Failure> {
+    execute::execute(ctx, m, prepared, Some(worker_command))
 }
 
 /// Refuses a write cap on a host that has no way to hold one.

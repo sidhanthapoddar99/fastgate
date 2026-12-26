@@ -512,7 +512,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 2 checks · about 2 cases · about <dur>
-fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · width <share> of 1 · idle <share>% · in .<project-name> (main)
+fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · width <share> of 2 · idle <share>% · in .<project-name> (main)
 ✗ app.fail app.fail the command exited 1
   out
   err
@@ -716,7 +716,7 @@ exit: Some(1)
   "next": [
     "fastgate run app.fail"
   ],
-  "width": 1,
+  "width": 2,
   "machine": {
     "load_max": <live>,
     "over_full": <live>

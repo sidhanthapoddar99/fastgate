@@ -2,6 +2,7 @@
 //! the others ran, and what the runs that chose some of the cases repeated.
 
 use crate::findings::repeats;
+use crate::findings::unopened::{self, UnopenedCause};
 use crate::numbers::{Time, core_time, own_time, past_wait};
 use fastgate_analytics::commands::{Command, TargetCost, UnitCost, WhyRan};
 use serde::Serialize;
@@ -33,6 +34,9 @@ pub struct Reuse {
     pub targets: Vec<ReusedOf>,
     /// How many there are, listed or not.
     pub targets_in_all: usize,
+    /// Recipes proven to have triggered reruns on files that the groups never opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unopened_recipes: Vec<UnopenedCause>,
 }
 
 /// How often targets and units ran and what that took.
@@ -155,6 +159,10 @@ pub fn reuse(runs: &[&Command], only: Option<&str>, top: usize) -> Reuse {
     targets.sort_by_key(|of| Reverse(of.ran.time.total()));
     let targets_in_all = targets.len();
     targets.truncate(top);
+    let mut unopened_recipes = unopened::causes(runs);
+    if let Some(only) = only {
+        unopened_recipes.retain(|c| c.targets.iter().any(|t| t.target == only));
+    }
     Reuse {
         reused: whole.reused,
         saved,
@@ -164,6 +172,7 @@ pub fn reuse(runs: &[&Command], only: Option<&str>, top: usize) -> Reuse {
         gates_unstated,
         targets,
         targets_in_all,
+        unopened_recipes,
     }
 }
 

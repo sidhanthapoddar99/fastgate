@@ -71,13 +71,14 @@ impl Report {
             costs.tell_end(exit);
         }
         let end = runview::costs::run_end_line(&document);
-        let mut text = self.text(exit, false, end.as_deref());
+        let unopened = runview::costs::run_unopened_lines(&document);
+        let mut text = self.text(exit, false, end.as_deref(), &unopened);
         let kept = self.kept.take().map(|kept| {
             let tests = self.rungs[Step::Test]
                 .details
                 .as_ref()
                 .unwrap_or(&Value::Null);
-            let whole = self.text(exit, true, end.as_deref());
+            let whole = self.text(exit, true, end.as_deref(), &unopened);
             kept.save(whole, document.clone(), tests)
         });
         let mut warned = None;
@@ -161,7 +162,7 @@ impl Report {
 
     /// With `whole`, the test step shows every failure, as the log of a run does. `end` says what
     /// set the end of the gate.
-    fn text(&self, exit: u8, whole: bool, end: Option<&str>) -> String {
+    fn text(&self, exit: u8, whole: bool, end: Option<&str>, unopened: &[String]) -> String {
         let mut text = String::new();
         let own = |rung: &Row| match &rung.details {
             Some(tests) if whole && tests["verdict"].is_object() => events::report_text(tests),
@@ -188,6 +189,9 @@ impl Report {
             let _ = writeln!(text, "{}", again.text());
         }
         if let Some(line) = end {
+            let _ = writeln!(text, "{line}");
+        }
+        for line in unopened {
             let _ = writeln!(text, "{line}");
         }
         let verdict = match exit {
@@ -332,7 +336,7 @@ mod tests {
                 let row = Row::new(step, status, none, details, String::new());
                 report.rungs.tell(row);
             }
-            let text = report.text(exit, false, None);
+            let text = report.text(exit, false, None, &[]);
             let line = format!("fastgate gate {said}");
             assert!(text.contains(&line), "{line} in {text}");
         }

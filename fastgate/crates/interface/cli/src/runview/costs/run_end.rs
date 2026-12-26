@@ -10,11 +10,50 @@ use serde_json::{Value, json};
 /// Work that took less than this together is not worth a look.
 const WORTH_MS: u64 = 5_000;
 
+/// Critical-path time lost to unopened recipe changes before printing a hint at run end.
+const LOST_UNOPENED_MS: u64 = 10_000;
+
 impl Costs {
     /// The work that set the end, and the same in words. `None` where it was short, where only one
     /// work ran, which the verdict tells whole, and for a run that was stopped.
     pub(super) fn end_set_by(&self) -> Option<Value> {
         of(&self.command, &self.records)
+    }
+
+    /// Recipes whose unopened file changes cost this run strictly more than 10 s on the critical
+    /// path. Returns `None` immediately when no target recorded a recipe rerun cause.
+    pub(super) fn unopened_recipes(&self) -> Option<Value> {
+        unopened_of(&self.command)
+    }
+}
+
+fn unopened_of(command: &Command) -> Option<Value> {
+    if !command.targets.iter().any(|t| t.rerun_cause.is_some()) {
+        return None;
+    }
+    let causes: Vec<_> = fastgate_analyze::unopened_causes(&[command])
+        .into_iter()
+        .filter(|c| c.wall_ms > LOST_UNOPENED_MS)
+        .collect();
+    if causes.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = causes.iter().map(format_unopened_line).collect();
+    Some(json!({"causes": causes, "lines": lines}))
+}
+
+fn format_unopened_line(cause: &fastgate_analyze::UnopenedCause) -> String {
+    let groups: Vec<&str> = cause.targets.iter().map(|t| t.target.as_str()).collect();
+    let lost = duration(cause.wall_ms);
+    let base = format!(
+        "recipe `{}` made {} run again ({lost}) without opening the changed files",
+        cause.recipe,
+        groups.join(", ")
+    );
+    if cause.recommendation.is_empty() {
+        base
+    } else {
+        format!("{base}. {}", cause.recommendation)
     }
 }
 
@@ -53,6 +92,17 @@ pub(crate) fn line(doc: &Value) -> Option<String> {
     Some(crate::runview::verdict::single_line(said))
 }
 
+/// Unopened-recipe rerun hints attached to a run that lost over 10 s this way.
+pub(crate) fn unopened_lines(doc: &Value) -> Vec<String> {
+    doc["unopened_recipes"]["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(crate::runview::verdict::single_line)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,5 +128,93 @@ mod tests {
         ]);
         assert_eq!(doc["end_set_by"]["works"], works);
         assert_eq!(line(&json!({})), None);
+    }
+
+    fn sample_unopened_command(ms: u64) -> Command {
+        use fastgate_analytics::commands::{Busy, Cases, Held, Parts, Phases, TargetCost, Waits};
+        use fastgate_base::rerun_cause::{RecipeCause, RerunCause};
+        use fastgate_base::starter::Starter;
+        use std::time::Duration;
+        let whole = Duration::from_millis(ms);
+        let rc = RecipeCause {
+            recipe: "sync".into(),
+            changed: vec!["copy/other/a.txt".into()],
+            changed_count: 1,
+            opened_dirs: vec!["copy/used".into()],
+            unopened_proven: true,
+            build_known: true,
+            only_recipe_changed: true,
+            ..RecipeCause::default()
+        };
+        let target = TargetCost {
+            kind: "test".into(),
+            target: "web.tests".into(),
+            status: outcome::PASSED.into(),
+            span: Some((Duration::ZERO, whole)),
+            wall: whole,
+            cases: Some(Cases::default()),
+            writes: Err("not measured".into()),
+            cpu: Ok(Busy {
+                cpu: whole,
+                waiting: None,
+            }),
+            phases: Ok(Phases::default()),
+            waits: Waits {
+                others: Some(Duration::ZERO),
+            },
+            held: Held::default(),
+            why_ran: None,
+            rerun_cause: Some(RerunCause { recipes: vec![rc] }),
+            placement: None,
+            peak_bytes: None,
+            average_bytes: None,
+            log: None,
+        };
+        Command {
+            id: "r1".into(),
+            short_id: Some("s1".into()),
+            project: "p".into(),
+            started_ms: 1_000,
+            saved_ms: None,
+            uncommitted: None,
+            command: "run".into(),
+            args: None,
+            started_by: Starter::Unknown,
+            worktree: "/w".into(),
+            commit: None,
+            filter: None,
+            fastgate: "0.9.2".into(),
+            report: None,
+            exit: 0,
+            whole,
+            parts: Ok(Parts {
+                waited: Duration::ZERO,
+                ready: Duration::ZERO,
+                built: Duration::ZERO,
+                tested: whole,
+                finished: Duration::ZERO,
+            }),
+            wait_reason: None,
+            wait_kind: None,
+            edited: None,
+            grant_bytes: None,
+            grant_threads: Some(4),
+            widths: None,
+            targets: vec![target],
+            reused: Vec::new(),
+            units: Vec::new(),
+            failures: Vec::new(),
+            graph: None,
+        }
+    }
+
+    #[test]
+    fn unopened_recipe_hint_appears_only_above_ten_seconds() {
+        assert_eq!(unopened_of(&sample_unopened_command(10_000)), None);
+        let doc = json!({"unopened_recipes": unopened_of(&sample_unopened_command(10_001))});
+        let lines = unopened_lines(&doc);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("recipe `sync`"), "{}", lines[0]);
+        assert!(lines[0].contains("reads: ['copy/used/**']"), "{}", lines[0]);
     }
 }

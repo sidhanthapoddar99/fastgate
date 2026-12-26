@@ -311,8 +311,12 @@ pub(crate) fn result(doc: &Value, max: usize, (kept, noted): (Option<&str>, bool
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));
     lines.extend(crate::runview::costs::run_end_line(doc));
+    lines.extend(crate::runview::costs::run_unopened_lines(doc));
     lines.extend(crate::runview::waited::lines(doc));
     lines.extend(not_run_line(doc));
+    if let Some(line) = doc["only_when_asked"]["line"].as_str() {
+        lines.push(line.to_owned());
+    }
     let packages = doc["vulnerabilities"]["line"].as_str();
     lines.extend(packages.map(str::to_owned));
     let before = lines.len();

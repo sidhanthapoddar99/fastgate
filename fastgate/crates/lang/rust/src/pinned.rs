@@ -38,10 +38,11 @@ pub struct Pinned {
 }
 
 /// Whether the project's own config chooses the compiler of `run`: a variable of the target's, or
-/// the shell's, when the project passes it on.
-pub fn project_chooses(config: &Config, run: &Run) -> bool {
+/// the shell's, when the project or its boundary passes it on.
+pub fn project_chooses(_config: &Config, run: &Run) -> bool {
     let names = [VARIABLE, "RUSTC", "CARGO_BUILD_RUSTC"];
-    passes(config) || names.iter().any(|name| run.env.contains_key(*name))
+    run.pass_env.iter().any(|name| name == VARIABLE)
+        || names.iter().any(|name| run.env.contains_key(*name))
 }
 
 /// The toolchain that the words of a target's `wrap` name for the Cargo under it: with the variable,
@@ -91,7 +92,7 @@ pub fn can_differ(pinned: Option<&Pinned>, cwd: &Path, run: &Run) -> bool {
 }
 
 fn passes(config: &Config) -> bool {
-    config.pass_env.iter().any(|name| name == VARIABLE)
+    config.all_pass_env().iter().any(|name| name == VARIABLE)
 }
 
 /// Whether [`settle`] can change what this shell says of Rust, as far as the main folder tells

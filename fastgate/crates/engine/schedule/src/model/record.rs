@@ -151,7 +151,8 @@ pub struct Growth {
     pub known: u64,
     #[serde(default)]
     pub known_ms: u64,
-    /// Fixed overhead in addition to the per-thread allowance.
+    /// Fixed overhead on top of the per-thread allowance, including any service memory reserved
+    /// beside the runner (`funding::Budget::require` adds the services' bytes here).
     #[serde(default)]
     pub base: u64,
     pub per_thread: u64,

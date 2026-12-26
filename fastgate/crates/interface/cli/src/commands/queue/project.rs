@@ -4,10 +4,9 @@
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
-use fastgate_diag::Diagnostic;
-use fastgate_diag::codes::config as config_code;
+use fastgate_diag::{Diagnostic, Severity, codes::config as config_code};
 use fastgate_store::ProjectId;
-use fastgate_workspace::config::{Find, Loaded, load};
+use fastgate_workspace::config::{Find, Loaded, find, load, project_id_hint};
 use fastgate_workspace::git::Repo;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -30,7 +29,7 @@ pub(crate) fn project(
         Err(faults) => {
             return match &options.find {
                 Find::Upward(cwd) if no_config(&faults) => bare(cwd),
-                _ => Err(Failure(faults)),
+                _ => faulty(&options.find, faults, warnings),
             };
         }
     };
@@ -75,10 +74,15 @@ impl Checkout {
 
     /// The checkout's top folder, or the project root itself when it is outside Git.
     pub(crate) fn folder(&self, loaded: &Loaded) -> Result<PathBuf, Failure> {
+        self.folder_at(&loaded.root)
+    }
+
+    /// The checkout's top folder, or `root` itself when it is outside Git.
+    pub(crate) fn folder_at(&self, root: &Path) -> Result<PathBuf, Failure> {
         Ok(match self.repo() {
             Ok(repo) => repo.top.clone(),
             Err(error) if error.code.id == fastgate_diag::codes::git::NOT_A_REPO.id => {
-                loaded.root.canonicalize().map_err(|error| {
+                root.canonicalize().map_err(|error| {
                     Diagnostic::error(
                         &config_code::UNREADABLE,
                         format!("the project root could not be resolved: {error}"),
@@ -88,6 +92,38 @@ impl Checkout {
             Err(error) => return Err(Failure::from(error)),
         })
     }
+}
+
+/// A project whose config exists in the current form, but failed to load (for example a faulty
+/// boundary): `queue exec` only needs the project's identity and folder, so it warns and goes on.
+/// A missing explicit `--config` or an old-form `fastgate.toml` still stops.
+fn faulty(
+    how: &Find,
+    faults: Vec<Diagnostic>,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<Project, Failure> {
+    if no_config(&faults)
+        || faults
+            .iter()
+            .any(|d| d.code.id == config_code::OLD_LAYOUT.id)
+    {
+        return Err(Failure(faults));
+    }
+    let Ok((root, file)) = find(how) else {
+        return Err(Failure(faults));
+    };
+    let checkout = Checkout::new(&root);
+    let named = project_id_hint(&root, &file);
+    let id = match named.as_deref().and_then(|id| ProjectId::explicit(id).ok()) {
+        Some(id) => id,
+        None => ProjectId::from_git_common_dir(&checkout.repo()?.common_dir()?),
+    };
+    let root = checkout.folder_at(&root)?;
+    warnings.extend(faults.into_iter().map(|d| Diagnostic {
+        severity: Severity::Warning,
+        ..d
+    }));
+    Ok(Project { id, root })
 }
 
 /// Whether loading failed only because the folder has no config.

@@ -46,6 +46,7 @@ pub use why_ran::WhyRan;
 pub use write::{Ended, record_ended};
 
 use crate::outcome;
+use fastgate_base::rerun_cause::RerunCause;
 use fastgate_base::starter::Starter;
 use fastgate_base::widths::Widths;
 use std::time::Duration;
@@ -190,6 +191,8 @@ pub struct TargetCost {
     /// What its own look for a pass said. `None`: not recorded, as before 0.7.1, or it did not
     /// look. [`Command::why_ran`] has the whole answer.
     pub why_ran: Option<WhyRan>,
+    /// Compact record of recipe output changes vs opened files when a recipe made this target run.
+    pub rerun_cause: Option<RerunCause>,
     /// Where its build outputs went and why, when it keeps any.
     pub placement: Option<(String, Option<String>)>,
     pub peak_bytes: Option<u64>,

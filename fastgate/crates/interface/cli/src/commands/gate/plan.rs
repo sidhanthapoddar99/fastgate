@@ -145,7 +145,7 @@ impl Inputs {
     }
 
     fn config_again(&self, args: &ArgMatches) -> Result<Loaded, Failure> {
-        let loaded = crate::selection::load(args)?;
+        let mut loaded = crate::selection::load(args)?;
         let (now, then) = (&loaded, &self.loaded);
         if now.root != then.root
             || now.project != then.project
@@ -155,6 +155,7 @@ impl Inputs {
                 "the gate config changed while the ladder ran",
             ));
         }
+        loaded.service_memory = self.loaded.service_memory.clone();
         Ok(loaded)
     }
 

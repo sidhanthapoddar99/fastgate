@@ -1,7 +1,7 @@
 //! Runs the blocks that must run: each behind what it waits for, and side by side otherwise.
 
 use super::evidence::Evidence;
-use super::record::{Failure, Files, Open, Record};
+use super::record::{Failure, Files, MadeDiff, Open, Record};
 use super::run::{Ended, Runner};
 use super::{Blocks, Moment};
 use crate::process::redact::Redactor;
@@ -61,10 +61,19 @@ impl Progress {
     }
 }
 
+/// One block's run as it starts, with what it depends on.
+struct Starting {
+    before: Result<Arc<Evidence>, String>,
+    /// The record of its last good end, which says what it made then.
+    prior: Option<Arc<Record>>,
+    open: Open,
+}
+
 /// One block's run as it ended, with what it depended on before.
 struct Done {
     name: String,
     before: Result<Arc<Evidence>, String>,
+    prior: Option<Arc<Record>>,
     ended: Ended,
 }
 
@@ -104,7 +113,11 @@ impl Blocks<'_> {
                     && let Some(name) = self.next(&progress)
                 {
                     progress.waiting.remove(&name);
-                    let Some((before, open)) = self.start(&name, (making, moment), &mut progress)
+                    let Some(Starting {
+                        before,
+                        prior,
+                        open,
+                    }) = self.start(&name, (making, moment), &mut progress)
                     else {
                         tells(&name, Told::Stays);
                         continue;
@@ -118,6 +131,7 @@ impl Blocks<'_> {
                         let done = Done {
                             name,
                             before,
+                            prior,
                             ended,
                         };
                         self.end(done, (making, moment), &mut progress);
@@ -132,6 +146,7 @@ impl Blocks<'_> {
                         let done = Done {
                             name,
                             before,
+                            prior,
                             ended,
                         };
                         let _ = send.send(done);
@@ -158,7 +173,7 @@ impl Blocks<'_> {
         name: &str,
         (making, moment): (&Making<'_>, &Moment),
         progress: &mut Progress,
-    ) -> Option<(Result<Arc<Evidence>, String>, Open)> {
+    ) -> Option<Starting> {
         let record = self.record(name, moment);
         let failed = self.behind(name, progress);
         if let Some(failure) = failed.or_else(|| self.failed(record.as_deref())) {
@@ -167,8 +182,13 @@ impl Blocks<'_> {
         }
         self.why_due(name, (making.fresh, moment))?;
         let before = self.before(name, record.as_deref(), moment);
+        let prior = record.filter(|rec| rec.failed.is_none() && !rec.made.each.is_empty());
         let open = self.begin(name, making.dir.path(), moment);
-        Some((before, open))
+        Some(Starting {
+            before,
+            prior,
+            open,
+        })
     }
 
     /// A block that waits for nothing that is still to come.
@@ -204,6 +224,7 @@ impl Blocks<'_> {
         let Done {
             name,
             before,
+            prior,
             ended,
         } = done;
         let made = match ended.why {
@@ -221,7 +242,7 @@ impl Blocks<'_> {
             start_wait: None,
         };
         match made {
-            Ok(made) => report.unkept = self.good(&name, before, (made, moment)),
+            Ok(made) => report.unkept = self.good(&name, before, prior, (made, moment)),
             Err(why) => {
                 let why = why.map(|why| making.redactor.apply(&why));
                 report.why = why.clone();
@@ -244,10 +265,13 @@ impl Blocks<'_> {
         &self,
         name: &str,
         before: Result<Arc<Evidence>, String>,
+        prior: Option<Arc<Record>>,
         (made, moment): (Files, &Moment),
     ) -> Option<String> {
+        let last_diff = prior.and_then(|prior| MadeDiff::between(&prior.made, &made));
         let mut record = Record {
             made,
+            last_diff,
             grant: self.grant.clone(),
             ..Record::default()
         };

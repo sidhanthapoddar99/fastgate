@@ -202,6 +202,7 @@ mod tests {
                 rung: Rung::Test,
                 selection: SelectionKind::Default,
                 reads,
+                looks: Vec::new(),
                 rewrites: Vec::new(),
                 follows: Vec::new(),
                 made_from: Vec::new(),

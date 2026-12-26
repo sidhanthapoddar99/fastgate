@@ -111,7 +111,7 @@ pub struct Group {
     pub project: Option<Text>,
     /// For Vitest: the program that runs it. Normal: the language's file.
     pub runtime: Option<Sourced<WebRuntime>>,
-    /// For Bun: its settings file. Normal: the language's file.
+    /// For Bun: its settings file, from the folder where the tests run. Normal: the language's file.
     pub bunfig: Option<Text>,
     /// For Bun: each test file has its own globals. Normal: the language's file.
     pub isolate: Option<Sourced<bool>>,

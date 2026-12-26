@@ -91,6 +91,8 @@ create role tests login password '$password';
 grant set on parameter session_replication_role, deadlock_timeout, track_functions to tests;
 create table killed (seen int);
 insert into killed values (0);
+create table full_data (seen int);
+insert into full_data values (0);
 SQL
   # It stops by itself after half an hour or more in which nobody used it, for a project that is gone.
   docker exec --detach "$DB_NAME" sh -c 'last=; while sleep 1800; do
@@ -193,8 +195,32 @@ killed() {
   esac
 }
 
+# Says it when the data folder has no space left, or had none. A fill that was told already is not
+# told again, and a server that stopped by itself was not stopped for space.
+full() {
+  n=$(docker logs "$DB_NAME" 2>&1 | sed -n '/No space left on device/p' | sed -n '$=')
+  n=${n:-0}
+  say="pg.sh: the data folder /data (${PG_DATA_SIZE:-2g}) is full; raise PG_DATA_SIZE or lower at-once"
+  case $(docker inspect --format '{{.State.Running}} {{.State.ExitCode}}' "$DB_NAME" 2> /dev/null) in
+    true*)
+      left=$(docker exec "$DB_NAME" sh -c 'set -- $(df -Pk /data | sed -n 2p); printf %s "${4:-1}"' 2> /dev/null || echo 1)
+      if [ "${left:-1}" -eq 0 ]; then
+        echo "$say"
+        [ "$n" -eq 0 ] || echo "update full_data set seen = $n where seen < $n;" | sql postgres > /dev/null 2>&1 || true
+      elif [ "$n" -gt 0 ]; then
+        answers && {
+          hit=$(echo "update full_data set seen = $n where seen < $n returning 1;" | sql postgres 2> /dev/null) || hit=1
+          [ -z "$hit" ] || echo "$say"
+        }
+      fi
+      ;;
+    'false 0') ;;
+    false*) [ "$n" -eq 0 ] || echo "$say" ;;
+  esac
+}
+
 # A command that failed says so too when that is why.
-trap 'code=$?; [ "$code" = 0 ] || killed >&2 || true; exit "$code"' EXIT
+trap 'code=$?; if [ "$code" != 0 ]; then killed >&2 || true; full >&2 || true; fi; exit "$code"' EXIT
 
 # Each word stands here by its name, so that fastgate can see what this script starts.
 word=${1:-}; [ $# = 0 ] || shift

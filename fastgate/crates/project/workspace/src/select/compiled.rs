@@ -95,6 +95,35 @@ impl Compiled {
         self.data.reads.readers(path).into_iter()
     }
 
+    /// Targets whose `looks` (or those of a part they run) name `path` or a folder above it.
+    pub fn looks<'a>(&'a self, path: &'a str) -> Vec<(&'a str, &'a crate::select::model::Pattern)> {
+        let model = self.model();
+        let covers = |pattern: &crate::select::model::Pattern| {
+            pattern.glob == path
+                || path
+                    .strip_prefix(&pattern.glob)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        };
+        let mut found = Vec::new();
+        for (name, target) in &model.targets {
+            let parts = model
+                .parts
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter_map(|part| model.targets.get(part));
+            let hit = target
+                .looks
+                .iter()
+                .chain(parts.flat_map(|part| &part.looks))
+                .find(|pattern| covers(pattern));
+            if let Some(pattern) = hit {
+                found.push((name.as_str(), pattern));
+            }
+        }
+        found
+    }
+
     /// Every target `reads` glob or `rewrites` file that matches the path: the target and the
     /// index in its [`inputs`](crate::select::model::Target::inputs).
     pub fn read_hits<'a>(&'a self, path: &'a str) -> impl Iterator<Item = (&'a str, usize)> + 'a {

@@ -182,6 +182,7 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        rerun_cause: None,
         placement: placement
             .map(|name| Ok::<_, rusqlite::Error>((name, row.get(17)?)))
             .transpose()?,
