@@ -32,6 +32,7 @@ Fixed
 - `fastgate queue exec` goes on with a warning when a boundary that it doesn't use has a config fault. `fastgate run` and `fastgate gate` still stop.
 - A group asking a `background: true` service for `refresh` is now refused when the config is read (`FG2013`) with what to write instead, rather than failing at run time with exit 3.
 - `FG6036` now names non-secret external changed files instead of labeling them protected, carries the changed file into last-round warnings, and names the recipe, target, or service that declared `writes` for it when known.
+- Interrupted `--events` runs now get 5 s (instead of 500 ms) to finish writing their final `summary` line without dropping it under CPU load, and `fastgate check --reads` now marks the audit incomplete (`FG2056`) and keeps the run's diagnostics when the audited run produces no readable report.
 
 ## 0.9.1
 

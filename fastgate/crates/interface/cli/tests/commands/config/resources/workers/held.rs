@@ -73,6 +73,20 @@ fn a_broken_service_that_a_check_uses_is_replaced_after_that_check() {
     });
 }
 
+/// Waits until every killed run's launcher has retired its worker tree so the next command sees an
+/// abandoned registration instead of a still-running worker.
+fn retired(env: Env) {
+    let store = queue(env);
+    fastgate_base::test_wait::until("the killed run's worker retired", || {
+        store.registered_services().unwrap().iter().all(|(reg, _)| {
+            store.launch_record(&reg.run).unwrap().is_none_or(|launch| {
+                store.launch_presence(&launch)
+                    != fastgate_exec::isolation::handle::Presence::Present
+            })
+        })
+    });
+}
+
 /// What the commands made so far has its end, and nobody made a copy or ran a check.
 #[test]
 fn a_run_that_is_stopped_while_a_service_starts_leaves_nothing() {
@@ -95,6 +109,9 @@ fn a_run_that_is_stopped_while_a_service_starts_leaves_nothing() {
             }
             // The command of the killed run goes on waiting until the collection ends it.
             let killed = (!cancels).then(|| barrier.kills(p, OWN, env));
+            if !cancels {
+                retired(env);
+            }
             unmark(state, "held");
             passed(p, GC, env);
             drop(killed);
@@ -148,11 +165,13 @@ fn a_copy_of_a_killed_run_ends_though_the_run_that_ends_it_is_killed_too() {
         edit(p, "service.sh", "drop)\n", &waits);
         mark(state, "held");
         let first = barrier.kills(p, OWN, env);
+        retired(env);
         unmark(state, "held");
         let left = copies(state);
         assert_eq!(left.len(), 1, "the killed run left its copy");
         mark(state, "ending");
         let second = ending.kills(p, WHOLE, env);
+        retired(env);
         unmark(state, "ending");
         assert_eq!(copies(state), left);
 

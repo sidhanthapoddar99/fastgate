@@ -77,7 +77,15 @@ pub fn run_until(
         } else {
             Stdio::null()
         });
-    let mut child = spawn(command, end)?;
+    let child = spawn(command, end)?;
+    collect_until(child, capture, end)
+}
+
+fn collect_until(
+    mut child: Child,
+    capture: Capture,
+    end: Instant,
+) -> io::Result<(ExitStatus, Vec<u8>)> {
     let result = collect(&mut child, capture, end);
     if result.is_err() {
         stop(child);
@@ -330,8 +338,12 @@ mod tests {
 
     #[test]
     fn a_client_with_open_output_cannot_hold_the_join() {
-        let (mut cmd, holder) = fixture::pipe_holding_client();
-        let result = run(&mut cmd, Capture::Stdout, Duration::from_millis(100));
+        let (child, holder) = fixture::pipe_holding_client();
+        let result = collect_until(
+            child,
+            Capture::Stdout,
+            deadline_after(Duration::from_millis(100)).unwrap(),
+        );
         holder.release();
         let d = result.expect_err("open stdout");
         assert_eq!(d.kind(), io::ErrorKind::TimedOut);

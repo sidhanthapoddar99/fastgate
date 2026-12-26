@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const INTERRUPT_OUTPUT_BUDGET: Duration = Duration::from_millis(500);
+const INTERRUPT_OUTPUT_BUDGET: Duration = Duration::from_secs(5);
 
 pub(in crate::frame) struct Foreground {
     pub live: Live,
@@ -107,15 +107,7 @@ fn write_until(stream: Stream, printed: Printed, deadline: Instant) {
     let writer = std::thread::Builder::new().name("fastgate interrupted output".into());
     if writer
         .spawn(move || {
-            if Instant::now() < deadline {
-                stream.finish_with(printed, |printed| {
-                    if Instant::now() < deadline {
-                        emit::deliver(printed)
-                    } else {
-                        Ok(())
-                    }
-                });
-            }
+            finish_interrupted(stream, printed, emit::deliver);
             let _ = reported.send(());
         })
         .is_ok()
@@ -124,8 +116,48 @@ fn write_until(stream: Stream, printed: Printed, deadline: Instant) {
     }
 }
 
+fn finish_interrupted(
+    stream: Stream,
+    printed: Printed,
+    deliver: impl FnOnce(&Printed) -> fastgate_diag::Result<()>,
+) {
+    stream.finish_with(printed, deliver);
+}
+
 fn before(completion: &mpsc::Receiver<()>, deadline: Instant) -> bool {
     completion
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_exec::process::owned::StopReport;
+    use serde_json::Value;
+
+    #[test]
+    fn interrupted_events_keep_their_summary_under_load() {
+        assert!(
+            INTERRUPT_OUTPUT_BUDGET >= Duration::from_secs(5),
+            "500 ms is too tight for thread spawn and report flushing under load"
+        );
+        let stream = Stream::start(Mode::Events, 30);
+        let printed = interruption(
+            &stream,
+            StopReport {
+                retirement: Ok(()),
+                scratch_fault: None,
+            },
+        );
+        let mut delivered = None;
+        finish_interrupted(stream, printed, |printed| {
+            delivered = Some(printed.stdout.clone());
+            Ok(())
+        });
+        let line = delivered.expect("interrupted stream must still deliver its summary");
+        let summary: Value = serde_json::from_str(&line).expect("summary JSON");
+        assert_eq!(summary["event"], "summary");
+        assert_eq!(summary["report"]["exit_code"], INTERRUPTED);
+    }
 }
