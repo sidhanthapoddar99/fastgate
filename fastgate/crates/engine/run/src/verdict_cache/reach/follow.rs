@@ -150,6 +150,7 @@ impl Reader<'_> {
     }
 
     fn script_in(&mut self, folder: &Path, word: &str, line: &Line) {
+        let (folder, word) = super::shell::anchor(line, folder, word);
         // `$TOP/lib.sh` is `/lib.sh` here when only the run knows `TOP`.
         let path = joined(self.files, folder, word)
             .or_else(|| joined(self.files, folder, word.trim_start_matches('/')));

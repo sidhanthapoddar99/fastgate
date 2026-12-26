@@ -136,6 +136,8 @@ fn a_command_inside_the_name_of_a_script_hides_it() {
         ("./tools/$(cat word) --all", true),
         (". \"$(dirname \"$0\")/lib-$(uname).sh\"", true),
         ("$(cat word).sh", true),
+        (r#"sh "$(cd "$(cat dir)" && pwd)/unknown.sh""#, true),
+        (r#"sh "$(dirname "$(cat dir)")/unknown.sh""#, true),
         ("sh -c \"echo; tools/$(cat word).sh\"", true),
         ("sh \"$(dirname \"$0\")/lib.sh\"", false),
         (". \"$(dirname \"$0\")\"/lib.sh", false),
@@ -511,4 +513,38 @@ fn a_script_named_by_its_whole_path_is_followed_like_one_named_from_the_top() {
         from(dir.path(), "", &other).is_ok(),
         "another folder's file"
     );
+}
+
+#[test]
+fn path_commands_resolve_the_script_folder_and_checkout_root() {
+    for folder in [
+        r#"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"#,
+        r#"$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"#,
+        r#"$(dirname -- "${BASH_SOURCE[0]}")"#,
+        r#"$(dirname "$BASH_SOURCE")"#,
+        r#"$(dirname "$(readlink -f "$0")")"#,
+        r#"$(dirname "$(realpath -- "$0")")"#,
+        r#"$(dirname "$(realpath "$(readlink -f "$0")")")"#,
+        r#"$(dirname "$0")"#,
+        r#"$(git rev-parse --show-toplevel)/scripts"#,
+    ] {
+        let code = format!("sh \"{folder}/x.sh\"");
+        let root = folder.starts_with("$(git");
+        let dir = checkout(&[
+            ("tools/start.sh", &code),
+            ("tools/x.sh", "true"),
+            ("scripts/x.sh", "true"),
+            ("tools/scripts/x.sh", "false"),
+            ("x.sh", "false"),
+        ]);
+        let seen = from(dir.path(), "tools", &["bash", "start.sh"]).unwrap();
+        assert!(seen.computed.is_empty(), "{code}: {seen:?}");
+        let found = |name: &str| seen.sources.contains(std::path::Path::new(name));
+        assert_eq!(found("tools/x.sh"), !root, "{code}: {seen:?}");
+        assert_eq!(found("scripts/x.sh"), root, "{code}: {seen:?}");
+        assert!(
+            !found("tools/scripts/x.sh") && !found("x.sh"),
+            "{code}: {seen:?}"
+        );
+    }
 }
