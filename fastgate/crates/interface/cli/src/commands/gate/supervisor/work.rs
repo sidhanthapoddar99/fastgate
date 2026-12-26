@@ -176,7 +176,7 @@ impl Work<'_, '_> {
                 Row::new(step, status, none, None, String::new())
             } else {
                 if step == Step::Test {
-                    self.stands(&mut ladder)?;
+                    self.before_tests(&mut ladder)?;
                 }
                 match self.rung(&mut ladder, step, &mut report.leaf_insight_memory)? {
                     Some(row) => row,
@@ -202,6 +202,31 @@ impl Work<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The test rung may consist entirely of answers the gate already has. In that
+    /// case the look immediately after it covers the preceding read-only rungs too.
+    /// Keep the stricter, pre-test rules on edits and changes to the index.
+    fn before_tests(&self, ladder: &mut Ladder<'_, '_>) -> Result<(), Failure> {
+        let reused = |picked: &Picked| {
+            picked
+                .targets
+                .iter()
+                .all(|name| self.answered.passes.contains_key(name))
+        };
+        if ladder.stage == Some(Stage::Native)
+            && self.answers_hold
+            && self.inputs.mark.quiet()
+            && ladder
+                .tests
+                .as_ref()
+                .and_then(|t| t.as_ref().ok())
+                .is_some_and(reused)
+        {
+            ladder.stage = Some(Stage::Passes);
+            return Ok(());
+        }
+        self.stands(ladder)
     }
 
     /// One post-admission look covers the commands up to the first possible writer.
@@ -297,7 +322,7 @@ impl Work<'_, '_> {
                 let older = older_of(&picked);
                 if let Ok(picked) = &picked {
                     ladder.ground.runs(picked);
-                    ladder.stage = Some(Stage::Tests);
+                    ladder.stage.get_or_insert(Stage::Tests);
                 }
                 let outcome = match self.test(ladder.lease, picked, &mut ladder.ground, memory) {
                     Ok(run::GateRun::Done(outcome)) => Ok(*outcome),

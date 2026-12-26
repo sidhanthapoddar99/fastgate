@@ -255,6 +255,11 @@ fn one_fresh_command() -> Sample {
         ("contract", "check", "app/contract"),
         "test -s app/contract",
     );
+    sample.write("app/second", "ok\n");
+    unit(&sample, "second", "check", "second");
+    let path = super::command_units::boundary("contract");
+    let text = fs::read_to_string(sample.dir.path().join(&path)).unwrap();
+    sample.write(&path, &format!("{text}    reuse: false\n"));
     commit(sample.dir.path(), "a check apart from lint and tests");
     sample
 }
@@ -295,7 +300,7 @@ fn a_gate_with_one_fresh_command_shares_looks_and_sees_edits_through_the_last_on
         .filter(|line| line.contains("--directory --ignored"))
         .count();
     assert!(
-        tracked <= 10 && ignored <= 8,
+        tracked <= 10 && ignored <= 7,
         "{tracked} tracked, {ignored} ignored"
     );
 }
