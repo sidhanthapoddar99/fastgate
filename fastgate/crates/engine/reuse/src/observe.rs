@@ -180,6 +180,8 @@ impl Observer {
 }
 
 #[cfg(target_os = "linux")]
+pub use linux::with_output_folders;
+#[cfg(target_os = "linux")]
 mod drain;
 #[cfg(target_os = "linux")]
 mod linux;

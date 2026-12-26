@@ -5,6 +5,7 @@
 Fixed
 
 - On Linux, a custom check with 4 GiB of memory can now build up to 2 GiB of test programs in `TMPDIR`. A Go benchmark could stop at 1 GiB with exit 3.
+- `fastgate check --reads` can finish when a check removes and rebuilds a folder declared in `writes`. Losing a watch outside that output still gives FG2056.
 
 ## 0.9.6
 

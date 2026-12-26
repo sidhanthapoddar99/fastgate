@@ -1,5 +1,10 @@
 //! Arming and finishing on Linux: the bound in time, the watches and the reading thread.
 
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{CStr, OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::{
     sync::mpsc,
     thread::{self, JoinHandle},
@@ -8,7 +13,7 @@ use std::{
 use rustix::{
     event::{EventfdFlags, eventfd},
     fd::OwnedFd,
-    fs::inotify::{self, CreateFlags},
+    fs::inotify::{self, CreateFlags, ReadFlags},
     io::write,
 };
 
@@ -48,15 +53,16 @@ impl Armed {
             running,
             directories,
         } = self;
+        let mut cleanup = Cleanup::default();
         if let Some(mut running) = running {
             match running.halt() {
-                Some(table) => table.conclude(&mut observed),
+                Some(table) => cleanup = table.conclude(&mut observed),
                 None => observed
                     .gaps
                     .push(Gap::Lost("the event reader failed".to_owned())),
             }
         }
-        Directory::check(&directories, "during the audit", &mut observed);
+        Directory::verify(&directories, "during the audit", &mut observed, &cleanup);
         observed
     }
 }
@@ -143,5 +149,82 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.halt();
+    }
+}
+
+thread_local! {
+    static OUTPUTS: Cell<Vec<PathBuf>> = const { Cell::new(Vec::new()) };
+}
+
+/// Supply the target's whole output paths only while this thread arms its audit. An
+/// ordinary watch or a recipe armed separately never inherits them.
+pub fn with_output_folders(paths: Vec<PathBuf>, arm: impl FnOnce()) {
+    struct Restore(Vec<PathBuf>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OUTPUTS.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _restore = Restore(OUTPUTS.replace(paths));
+    arm();
+}
+
+/// An audit keeps watching the original files in a declared output. If the command cleans
+/// that tree, a watch on its parent must also see the removal by name. A change to any
+/// sibling still breaks coverage, even if the command puts it back before it exits.
+#[derive(Debug, Default)]
+pub(super) struct Cleanup {
+    outputs: BTreeMap<PathBuf, BTreeSet<OsString>>,
+    changed: BTreeSet<PathBuf>,
+    deleted: BTreeSet<PathBuf>,
+}
+
+impl Cleanup {
+    pub(super) fn take() -> Self {
+        let mut cleanup = Self::default();
+        for path in OUTPUTS.take() {
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                cleanup
+                    .outputs
+                    .entry(parent.to_owned())
+                    .or_default()
+                    .insert(name.to_owned());
+            }
+        }
+        cleanup
+    }
+
+    pub(super) fn parent(&self, path: &Path) -> bool {
+        self.outputs.contains_key(path)
+    }
+
+    /// Only the parents of declared outputs subscribe to name events.
+    pub(super) fn accepts(&mut self, parent: &Path, mask: ReadFlags, name: &CStr) -> bool {
+        if !mask.contains(ReadFlags::ISDIR)
+            || !mask.intersects(ReadFlags::DELETE | ReadFlags::CREATE)
+        {
+            return false;
+        }
+        let name = OsStr::from_bytes(name.to_bytes());
+        if !self
+            .outputs
+            .get(parent)
+            .is_some_and(|names| names.contains(name))
+        {
+            return false;
+        }
+        self.changed.insert(parent.to_owned());
+        if mask.contains(ReadFlags::DELETE) {
+            self.deleted.insert(parent.join(name));
+        }
+        true
+    }
+
+    pub(super) fn changed(&self, parent: &Path) -> bool {
+        self.changed.contains(parent)
+    }
+
+    pub(super) fn removed(&self, path: &Path) -> bool {
+        !self.deleted.is_empty() && path.ancestors().any(|p| self.deleted.contains(p))
     }
 }

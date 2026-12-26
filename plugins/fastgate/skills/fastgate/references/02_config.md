@@ -301,6 +301,7 @@ It runs the group once under a watch of the whole checkout, and prints the lines
 
 - Add the lines that you agree with, and commit them. The kernel does not say which program opened a file, so a file that another program read meanwhile may be in the list.
 - It needs Linux, and exits 3 with FG2055 elsewhere. FG2056 means that the watch missed something, which `reads.gaps` in `--json` names.
+- If a build cleans and recreates its output, declare the whole folder, for example `writes: [web/out/**]`. The audit can then verify the cleanup by name. A pattern such as `web/out/*.js` only covers some files. Removing the folder can still give FG2056.
 - For a file that a recipe or a service opens, add it to their own `reads`.
 
 ## `fastgate init`

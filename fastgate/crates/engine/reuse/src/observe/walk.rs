@@ -32,7 +32,7 @@ const EVENTS: WatchFlags = WatchFlags::OPEN
     .union(WatchFlags::ONLYDIR)
     .union(WatchFlags::DONT_FOLLOW);
 
-/// What tells that a name came or went. A walk of a whole checkout has no use for it.
+/// What tells that a name came or went. An audit needs this on output parents only.
 const NAMES: WatchFlags = WatchFlags::CREATE
     .union(WatchFlags::DELETE)
     .union(WatchFlags::MOVE);
@@ -194,7 +194,11 @@ fn visit(
 
 fn register(inotify: impl AsFd, folder: Folder, table: &mut Table, gaps: &mut Vec<Gap>) -> bool {
     let events = if table.wide {
-        EVENTS | WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF
+        let mut events = EVENTS | WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF;
+        if table.cleanup.parent(&folder.path) {
+            events |= NAMES;
+        }
+        events
     } else {
         EVENTS | NAMES
     };
