@@ -94,6 +94,8 @@ test:                               # `test: false`: fastgate runs none of its t
     reads: [docs/api/**]            # besides the ones at the top. Docs count here, but not in `paths`
     looks: [.insta.yaml]            # only whether it is there counts
     writes: [services/api/out.txt]  # files of the project that it writes again
+    data-readers:                   # Rust and C: which packages/tests read non-built files
+      "docs/api/**": [api]          # [] promises no test reads matched files while running
     request: { API_PORT: port }     # port, name, folder: each program gets its own
     args: { level: info }           # values for "{level}"
     env:                            # {NAME} may be a name that a service exports

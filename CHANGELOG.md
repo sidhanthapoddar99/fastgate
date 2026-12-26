@@ -6,6 +6,8 @@ Added
 
 - **fastgate names the recipe that made checks run again, and the line that stops it.** `why`, the reports, `analyze reuse` and `improve` say `recipe <name>` instead of `toolchain`. On Linux they also say when no check opened any of the files that changed, how much time that cost, and which `reads:` line to try for each group. A run that lost more than 10 s this way says so at its end.
 - `alone: true` on `lint`, `format`, `typecheck` and `also` entries runs that check in a tool call of its own instead of sharing one with other boundaries (for example when another crate in the same call would switch on features this crate must not see). Normal value: `false`.
+- **`data-readers` on Rust and C test groups:** maps file globs to the packages or tests that read them while running (`package`, `package::test` / `package/test` in Rust; raw CTest test names in C; `[]` for files no test reads at run time). Overlapping globs take the union, unmatched files keep counting for all tests, and unmatched globs or unknown readers stop with `FG4015` (exit 2).
+- **Per-program CMake test passes on Linux, stored on the run graph:** standalone C/C++ test programs keep their own passes when another program rebuilds, keyed by their bytes, loaded libraries, working folder, named files, non-built group files (narrowed by `data-readers` when present), CTest definition, and non-file target settings. Writing `reads: []` or omitting `reads` gives the same key, and ignored files opened while running are stamped onto each stored program row by content.
 
 Changed
 

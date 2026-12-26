@@ -160,7 +160,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 | `recipes` | recipes that must be done first: `types`, or one block, `engine.data` |
 | `resources` | services that must run: `database.postgres`, or `database` for all of the file. With options: `refresh`, `args`, `at-once` (`18_resources.md` § What a group of tests asks for: `refresh`) |
 | `after` | groups that run first when they are part of the run. Only the order: nothing is handed over, and a red one stops nobody unless `fail-fast` is on. A group of another boundary has its full name, `shared.unit` |
-| `reads`, `looks`, `writes` | § Files that a test reads |
+| `reads`, `looks`, `writes`, `data-readers` | § Files that a test reads |
 | `request` | a free `port`, a `name` that nobody else uses, or an empty `folder`, by the variable that gets it: `request: { API_PORT: port }`. Each program that fastgate starts gets its own. A Rust test is a program; pytest, Vitest and Jest run many tests in one |
 | `env`, `args` | variables, and values for `{name}`. `env: { TEST_DATABASE_URL: "{DATABASE_URL}" }` gives an exported variable another name, and `"{DATABASE_URL}?sslmode=disable"` adds to it. At the top of the boundary it holds for all groups |
 | `flags` | more words for the test program, but none that fastgate sets itself, such as `--nocapture` or `--test-threads`. Not for Go |
@@ -181,6 +181,7 @@ fastgate sees by itself the files of the boundary and of `uses`, what a Rust or 
 - `reads: [docs/**, testdata/orders.json]`: the content of these files counts. **A doc counts only here, never through `paths`,** also when it lies in the own boundary. `02_config.md` § What counts for a pass, and `.fastignore` says what a doc is. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing.
 - `looks: [.insta.yaml]`: plain paths (files or folders) where only whether something is there and its kind count, not its content.
 - `writes: [api/snapshots/**]`: files of the project that the tests write again. Without it a test that changes a counted file loses its pass (FG6038).
+- `data-readers` (Rust and C test groups only): narrows non-built files that the group counts, so editing a fixture runs only the tests that read it. Each entry is `"<glob>": [readers...]`. In Rust, a reader is `package` (that package and everything built from it) or `package::test` / `package/test` (only that integration test binary); in C, a reader is a raw CTest test name. An empty list `[]` promises that no test reads matched files while running. Overlapping globs take the union of their readers; unmatched files keep counting for every test. `reads` never narrows — it only adds files to the group. A glob that matches no file, or a reader that names no package or test, stops `run`, `plan` and `check` with FG4015 (exit 2).
 
 What a recipe made counts for every group that names it, and so does what the recipes before it made. The group needs no `reads` for that. When `reads` names files below its `writes`, only those count: for a recipe that makes a large copy, of which one group needs a part. A group may also run in such a copy: `root` and `files` below the `writes` of its recipe are looked up after the recipe has run.
 

@@ -31,6 +31,13 @@ fn groups() -> Vec<Row> {
         (
             "Group",
             "rust",
+            "data-readers",
+            json!({ "notes": ["api"] }),
+            COUNTS,
+        ),
+        (
+            "Group",
+            "rust",
             "request",
             json!({ "PORT": "port" }),
             COUNTS,
