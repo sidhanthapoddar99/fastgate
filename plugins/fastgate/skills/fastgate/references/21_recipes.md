@@ -83,6 +83,8 @@ When something that a block reads changes while the block runs, the checks go on
 
 Every file that it made, by its content, for each check and block that names it, and for each check behind a recipe that waits for it. So nobody needs `reads` for these files, also when Git ignores them. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count. A link into `node_modules` or another tool's cache counts by where it leads.
 
+A broad `writes: [target/view/**]` skips tool caches inside the copy, including `__pycache__`, `node_modules/.vite`, `node_modules/.vite-temp` and folders with a valid `CACHEDIR.TAG`. Only a `.vite` directly under `node_modules` is a cache, so `dist/.vite/manifest.json` still counts, as do copied sources in `src/coverage/`. To count an output inside a cache, name it directly, for example `writes: [web/node_modules/.vite/deps/**]`.
+
 When a recipe made a check run again, `fastgate why`, the reports, `fastgate analyze reuse` and `fastgate improve` name it: `recipe <name>`. On Linux fastgate also sees whether the check opened any of the files that changed. When it opened none, it says how much time was lost and which `reads:` line to try. It tried that line on the kept runs only, so it can miss a file: after you paste it, change a file that the tests need and see them run. When a check lists the top folder of the copy, no line can help, and the recipe should copy less.
 
 ## What you have to name in `reads`

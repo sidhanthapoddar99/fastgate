@@ -7,13 +7,21 @@ use crate::config::form::lower::Model;
 use crate::config::form::lower::groups::first;
 use crate::config::form::lower::out::{Out, place, placed};
 use crate::config::keys::target::Runner;
-use crate::init::tree::join;
+use crate::init::tree::{join, resolve, upward};
+
+/// Cargo looks in the working folder and then its parents. A working folder
+/// outside the code can still use the boundary's project.
+pub(super) fn project(model: &Model<'_>, folder: &Text) -> Option<Text> {
+    let here = resolve("", &folder.value)?;
+    let root = upward(&here).find(|at| model.facts.is_file(&join(at, "Cargo.toml")))?;
+    Some(placed(folder, model.facts.cargo_workspace(root)))
+}
 
 /// Whether the project in `at.root` has a package for the group, with the group's settings in
 /// `out`.
-pub(crate) fn fill(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
+pub(super) fn fill(model: &mut Model<'_>, at: &At<'_>, out: &mut Out, single: bool) -> bool {
     let group = &at.group.value;
-    let packages = packages(model, at);
+    let packages = packages(model, at, single);
     if packages.is_empty() {
         return false;
     }
@@ -47,15 +55,15 @@ pub(crate) fn fill(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
 }
 
 /// The group's own packages, or each one of the boundary.
-fn packages(model: &Model<'_>, at: &At<'_>) -> Vec<Text> {
+fn packages(model: &Model<'_>, at: &At<'_>, single: bool) -> Vec<Text> {
     let own = &at.group.value.packages;
+    if single && !own.is_empty() {
+        return own.clone();
+    }
     let found = model.facts.cargo_packages(&at.root.value, &at.lane.globs);
     if own.is_empty() {
         let found = found.into_iter();
         return found.map(|name| placed(&at.place(), name)).collect();
-    }
-    if at.lane.roots.len() < 2 {
-        return own.clone();
     }
     let here = |name: &&Text| found.contains(&name.value);
     own.iter().filter(here).cloned().collect()

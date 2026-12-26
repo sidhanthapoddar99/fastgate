@@ -231,3 +231,26 @@ fn a_gate_asks_a_red_check_as_long_as_no_green_answers() {
         started_none(&project, path);
     }
 }
+
+#[test]
+fn plan_and_reuse_agree_when_reads_leaves_out_a_tracked_folder() {
+    let config = "paths: [src/**]\ncustom:\n  t:\n    type: test\n    run: ['true']\n    \
+                  reads: ['data/**', '!data/generated/**', 'data/generated/keep.json']\n";
+    let skip = "data/generated/x.json";
+    let keep = "data/generated/keep.json";
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", ""),
+        (".fastgate/boundaries/app.yaml", config),
+        ("src/code", ""),
+        (skip, "1"),
+        (keep, "1"),
+    ]);
+    let check = set(&["app.t"]);
+    assert_eq!(started(&project, 0), check);
+    project.write(skip, "2");
+    assert!(started(&project, 0).is_empty(), "the run counted {skip}");
+    assert_eq!(picked(&project), set(&[]), "the plan counted {skip}");
+    project.write(keep, "2");
+    assert_eq!(started(&project, 0), check);
+    assert_eq!(picked(&project), check);
+}

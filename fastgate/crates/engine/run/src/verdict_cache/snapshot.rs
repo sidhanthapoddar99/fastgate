@@ -871,7 +871,9 @@ impl Reader<'_> {
             answer
         };
         self.languages
-            .snapshot_inputs(&self.loaded.root, run, env, &ask, self.audit)
+            .snapshot_inputs(&self.loaded.root, run, env, &ask, self.audit, &|folder| {
+                listing.files().under(folder)
+            })
             .ok_or_else(|| Unkeyable::new("this runner does not name its toolchain yet".into()))?
             .map(Some)
             .map_err(Unkeyable::new)

@@ -78,6 +78,22 @@ fn any_other_path_a_macro_makes_or_a_string_that_does_not_decode_makes_the_sourc
 }
 
 #[test]
+fn a_fixture_with_a_folder_and_an_ending_is_bounded() {
+    let source = r#"macro_rules! fixture { ($name:literal) => {
+        include_str!(concat!("../../../fixtures/", $name, ".json"))
+    }; }"#;
+    assert_eq!(read(source).unnamed, None);
+    for path in [
+        r#"concat!("name-", $name, ".json")"#,
+        r#"concat!("fixtures/", read!(), ".json")"#,
+        r#"concat!("fixtures/", $name, "/../file")"#,
+    ] {
+        let file = format!("include_str!({path})");
+        assert!(read(&file).unnamed.is_some(), "{file}");
+    }
+}
+
+#[test]
 fn a_module_path_counts_only_in_an_attribute() {
     let source = "#[path = \"../shared/a.rs\"]\nmod a;\n#[cfg_attr(unix, path = r\"unix.rs\")]\nmod b;\n\
                   #![doc = \"x\"]\nfn f() { let path = \"/elsewhere.rs\"; g(path = \"x\"); }";
@@ -153,6 +169,56 @@ fn rustdoc_literals_and_comments_add_the_files_the_examples_read() {
         assert_eq!(found.files, [(kind, Base::Source, path.into())], "{source}");
         assert_eq!(found.unsure, None, "{source}");
         assert_eq!(found.line, None);
+    }
+}
+
+#[test]
+fn a_bare_doc_macro_leaves_the_scan_to_its_definition() {
+    for call in ["guide!()", "crate::guide!()"] {
+        let attr = format!("#[doc = {call}]");
+        assert_eq!(read(&attr), Named::default(), "{attr}");
+        assert!(!mentions(&attr), "{attr}");
+
+        let source = format!(
+            r#"macro_rules! guide {{ () => {{ include_str!("guide.md") }} }}
+{attr} pub struct Guide;"#
+        );
+        let found = read(&source);
+        assert_eq!(found.unnamed, None, "{source}");
+        assert_eq!(
+            found.files,
+            [(Macro::Text, Base::Source, "guide.md".into())]
+        );
+
+        let joined = format!(r#"#[doc = concat!("See ", {call})]"#);
+        assert!(
+            mentions(&joined) && read(&joined).unnamed.is_some(),
+            "{joined}"
+        );
+    }
+}
+
+#[test]
+fn built_in_doc_macros_leave_only_the_files_they_read() {
+    let source = r#"macro_rules! needs { ($($name:ident),*) => {$(
+        #[doc = concat!("Needs the `", stringify!($name), "` permission.", line!(), env!("TAG"))]
+        pub struct $name;
+    )*}; }"#;
+    assert_eq!(read(source), Named::default());
+    let guide = read(r#"#[doc = concat!("See ", include_str!("guide.md"))]"#);
+    assert_eq!(
+        guide.files,
+        [(Macro::Text, Base::Source, "guide.md".into())]
+    );
+    for custom in [
+        r#"#[doc = concat!("See ", guide!())]"#,
+        r#"#[doc = concat!("See ", other::stringify!($name))]"#,
+        r#"#[doc = concat!("See ", include_str!(env!("FILE")))]"#,
+    ] {
+        assert!(
+            mentions(custom) && read(custom).unnamed.is_some(),
+            "{custom}"
+        );
     }
 }
 

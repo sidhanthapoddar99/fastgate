@@ -1,5 +1,5 @@
 //! The threads that make copies for a shelf and end the used ones, beside the tests.
-use super::{Fresh, Open, Ready, Shelf, Work};
+use super::{Fresh, Open, Shelf, StockPlace, Work};
 use crate::session::resources::{
     Batch, Claimed, ResourceFault, Workers, fault,
     service::{self, place::Places},
@@ -18,7 +18,7 @@ const HANDS: u32 = 6;
 
 /// One of the threads that work for a shelf.
 pub(super) struct Hand<'a> {
-    batch: &'a Batch<'a>,
+    pub(super) batch: &'a Batch<'a>,
     shelf: &'a Shelf,
     spec: &'a ResourceDef,
     pub(super) service: &'a ServiceDef,
@@ -50,13 +50,6 @@ impl<'a> Hand<'a> {
             if over && state.done() {
                 return;
             }
-            if over && !state.ready.is_empty() {
-                let unused = std::mem::take(&mut state.ready);
-                state
-                    .used
-                    .extend(unused.into_iter().map(|ready| ready.copy));
-                continue;
-            }
             state = shelf.wait(state);
         }
     }
@@ -67,17 +60,20 @@ impl<'a> Hand<'a> {
             Work::Open => {
                 let _span = fastgate_base::trace::span("service");
                 let opened = self.open(&mut own);
-                lock(&self.shelf.state).opening = false;
-                opened.map(|open| lock(&self.shelf.state).open = Some(Arc::new(open)))
+                let mut state = lock(&self.shelf.state);
+                state.opening = false;
+                opened.map(|open| state.open = Some(Arc::new(open)))
             }
             Work::Make(count, missing) => {
                 let made = self.stocked(count, missing, &mut own);
-                lock(&self.shelf.state).making -= count;
-                made
+                let mut state = lock(&self.shelf.state);
+                state.making -= count;
+                state.direct -= missing;
+                made.map(|(copies, stock)| state.made(copies, stock, missing))
             }
             Work::End(copy) => {
                 let _span = fastgate_base::trace::span("service_copy_end");
-                let ended = self.end(&copy, &mut own);
+                let ended = self.end(&copy.copy, &mut own);
                 if let Some(why) = ended.unwrap_or_else(Some) {
                     // Every copy of a killed service tells of the same kill.
                     let why = own.protect(why);
@@ -132,29 +128,33 @@ impl<'a> Hand<'a> {
 
     /// Makes the copies for the `missing` tests that wait already, and of the others of `count` as
     /// many as the service's stock still takes.
-    fn stocked(&self, count: u32, missing: u32, own: &mut Workers) -> Result<(), ResourceFault> {
+    fn stocked(
+        &self,
+        count: u32,
+        missing: u32,
+        own: &mut Workers,
+    ) -> Result<(Vec<Fresh>, Vec<StockPlace>), ResourceFault> {
         let ahead = count - missing;
-        let mut stock = self.opened()?.stock.free_now(ahead)?;
+        let open = self.opened()?;
+        let stock = open.stock.free_now(ahead)?;
         let taken = u32::try_from(stock.len()).unwrap_or(ahead);
         if taken < ahead {
             lock(&self.shelf.state).full = Some(Instant::now() + super::FULL);
         }
         if missing + taken == 0 {
-            return Ok(());
+            return Ok((Vec::new(), stock));
         }
         let _span = fastgate_base::trace::span("service_copy");
-        let made = self.make(missing + taken, own)?;
-        let waited_for = made.len().saturating_sub(stock.len());
-        let ready = made.into_iter().enumerate().map(|(index, copy)| {
-            let _stock = (index >= waited_for).then(|| stock.pop()).flatten();
-            Ready { copy, _stock }
-        });
-        lock(&self.shelf.state).ready.extend(ready);
-        Ok(())
+        let made = self.make(&open, missing + taken, own)?;
+        Ok((made, stock))
     }
 
-    fn make(&self, count: u32, own: &mut Workers) -> Result<Vec<Fresh>, ResourceFault> {
-        let open = self.opened()?;
+    fn make(
+        &self,
+        open: &Open,
+        count: u32,
+        own: &mut Workers,
+    ) -> Result<Vec<Fresh>, ResourceFault> {
         let calm = lock(&self.shelf.state).waiting == 0;
         own.held.push(open.hold.entry.clone());
         let mut worker = self.worker(own, &open.hold.dir);

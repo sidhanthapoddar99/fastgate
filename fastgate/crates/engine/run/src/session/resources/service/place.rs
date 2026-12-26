@@ -1,10 +1,15 @@
-//! `at-once`: how many tests may use a service at the same time, counted over all groups and runs
-//! that share it, and how many unused copies of it there may be. A place is a locked file beside the service's data, so a killed run gives its
-//! places back.
-use fastgate_base::fs::flock::{FileLock, open_private_lock};
+//! Over all groups and runs, each test holds a service place before it asks for a copy.
+//! Copies made ahead and copies being cleaned up share the stock. In all, at most
+//! `at-once` + min(`at-once`, cores) copies can live at once, or twice the cores without
+//! `at-once`. A killed run gives its places back because each is a locked file.
+use fastgate_base::{
+    fs::flock::{FileLock, open_private_lock},
+    sync::lock,
+};
 use fastgate_workspace::config::keys::service::ServiceDef;
 use std::{
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -18,7 +23,7 @@ impl Places {
     pub(super) fn new(folder: &Path, service: &ServiceDef, target: &str) -> Result<Self, String> {
         let own = |number| (folder.join("places-of-each-group").join(target), number);
         let limits = [
-            service.at_once.map(|n| (folder.join("places"), n.get())),
+            Some((folder.join("places"), capacity(service))),
             service.group_at_once.map(|n| own(n.get())),
         ];
         let limits: Vec<_> = limits.into_iter().flatten().collect();
@@ -28,28 +33,15 @@ impl Places {
         Ok(Self(limits))
     }
 
-    /// The places in `folder` for copies that no test has taken yet. More of them than tests can start
-    /// at one moment on this computer only take the service's room.
-    pub(super) fn stock(folder: &Path, service: &ServiceDef) -> Result<Self, String> {
-        let threads = u32::try_from(fastgate_base::threads::own_or_one()).unwrap_or(u32::MAX);
-        let number = service.at_once.map_or(threads, |n| n.get().min(threads));
+    /// Copies waiting for a test or for cleanup share one stock.
+    pub(super) fn stock(folder: &Path, service: &ServiceDef) -> Result<Arc<Stock>, String> {
+        let number = capacity(service).min(cores());
         let folder = folder.join("places-of-unused-copies");
         std::fs::create_dir_all(&folder).map_err(|_| "cannot make the places of a service")?;
-        Ok(Self(vec![(folder, number)]))
-    }
-
-    /// The places that are free now, `most` of them at most.
-    pub(super) fn free_now(&self, most: u32) -> Result<Vec<FileLock>, String> {
-        let mut held = Vec::new();
-        for (folder, number) in &self.0 {
-            for place in 0..*number {
-                if held.len() >= most as usize {
-                    break;
-                }
-                held.extend(at(folder, place)?);
-            }
-        }
-        Ok(held)
+        Ok(Arc::new(Stock {
+            folder,
+            free: Mutex::new((0..number).rev().collect()),
+        }))
     }
 
     /// One place of each kind, or `None` when `over` says that nobody waits any more.
@@ -72,6 +64,73 @@ impl Places {
         }
         Ok(Some(held))
     }
+}
+
+/// Never probe files this shelf already holds. Try the place just returned first.
+/// The file lock still decides between groups and runs.
+pub(super) struct Stock {
+    folder: PathBuf,
+    free: Mutex<Vec<u32>>,
+}
+
+pub(super) struct StockPlace {
+    stock: Arc<Stock>,
+    number: u32,
+    held: Option<FileLock>,
+}
+
+impl Drop for StockPlace {
+    fn drop(&mut self) {
+        drop(self.held.take());
+        lock(&self.stock.free).push(self.number);
+    }
+}
+
+impl Stock {
+    pub(super) fn one_now(self: &Arc<Self>) -> Result<Option<StockPlace>, String> {
+        let mut place = None;
+        self.claim(1, |held| place = Some(held))?;
+        Ok(place)
+    }
+
+    pub(super) fn free_now(self: &Arc<Self>, most: u32) -> Result<Vec<StockPlace>, String> {
+        let mut held = Vec::new();
+        self.claim(most, |place| held.push(place))?;
+        Ok(held)
+    }
+
+    fn claim(
+        self: &Arc<Self>,
+        mut left: u32,
+        mut keep: impl FnMut(StockPlace),
+    ) -> Result<(), String> {
+        if left == 0 {
+            return Ok(());
+        }
+        let mut free = lock(&self.free);
+        for index in (0..free.len()).rev() {
+            if let Some(file) = at(&self.folder, free[index])? {
+                keep(StockPlace {
+                    stock: self.clone(),
+                    number: free.swap_remove(index),
+                    held: Some(file),
+                });
+                left -= 1;
+                if left == 0 {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn cores() -> u32 {
+    u32::try_from(fastgate_base::threads::own_or_one()).unwrap_or(u32::MAX)
+}
+
+fn capacity(service: &ServiceDef) -> u32 {
+    service.at_once.map_or_else(cores, |n| n.get())
 }
 
 fn free(folder: &Path, number: u32) -> Result<Option<FileLock>, String> {

@@ -49,3 +49,38 @@ fn an_edit_of_a_file_that_code_includes_brings_its_checks_back() {
     let red: &[&str] = &["a.unit", "api.t"];
     each_edit_is_seen(&project, &[("a file", "data/word", "bad\n", red)]);
 }
+
+#[test]
+fn each_group_builds_the_package_at_its_own_root() {
+    let groups = "language: rust\npaths: [scripts/check]\nuses: [code]\nwhen: asked\ntest:\n  \
+                  one: { root: apps/one, packages: [sample], programs: [lib] }\n  \
+                  two: { root: apps/two, packages: [sample], programs: [lib] }\n";
+    let mut project = Project::new(&[
+        (".fastgate/fastgate.yaml", ""),
+        (".fastgate/boundaries/soak.yaml", groups),
+        (".fastgate/boundaries/code.yaml", "paths: [apps/**]\n"),
+        ("scripts/check", ""),
+        ("apps/one/Cargo.toml", &super::package("sample")),
+        ("apps/two/Cargo.toml", &super::package("sample")),
+        ("apps/one/Cargo.lock", &super::lock("sample")),
+        ("apps/two/Cargo.lock", &super::lock("sample")),
+        ("apps/one/src/lib.rs", "#[test] fn first() {}\n"),
+        ("apps/two/src/lib.rs", "#[test] fn second() {}\n"),
+    ]);
+    project.env.push(RUN_MEMORY);
+    let (explain, exit) = project.ask(&["config", "explain", "soak.one.root"]);
+    assert_eq!(exit, 0, "{explain:#}");
+    assert_eq!(explain["value"], "apps/one", "{explain:#}");
+    let run = ["run", "soak.one", "soak.two"];
+    let (doc, exit) = project.ask(&run);
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc:#}");
+    let (doc, exit) = project.ask(&run);
+    assert_eq!(exit, 0, "{doc:#}");
+    crate::common::assert_reused(&doc, &run[1..]);
+    project.write("apps/two/src/lib.rs", "#[test] fn second() { panic!() }\n");
+    let (doc, exit) = project.ask(&run);
+    assert_eq!(exit, 1, "{doc:#}");
+    let second = crate::common::target(&doc, "soak.two");
+    assert_eq!(second["status"], "failed", "{doc:#}");
+}

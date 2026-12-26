@@ -37,6 +37,47 @@ fn a_link_into_a_tools_cache_counts_by_where_it_leads() {
     assert_eq!(project.due()[0].1, why);
 }
 
+/// Naming an output below a cache keeps it in the recipe beside the ordinary files.
+/// The surrounding copy must not pull in the tool's own files.
+#[test]
+fn a_copy_counts_an_explicit_output_below_a_cache_and_skips_its_neighbours() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let recipe = "run: [sh, -c, 'echo copy >> RAN; mkdir -p web/node_modules/.vite/deps; \
+                  cp in web/own; cp in web/node_modules/.vite/deps/out.js']\n\
+                  reads: [in]\nwrites: [web/**, web/node_modules/.vite/deps/**]\n";
+    let files = [("in", "one"), (".gitignore", "web/\n")];
+    let project = Project::new(&[("copy", recipe.into())], "copy", &files);
+    assert_eq!(project.make(), ["copy"]);
+    for dir in [
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".cache",
+        "node_modules/.vite/vitest",
+        "node_modules/.vite-temp",
+        "cargo",
+        "go",
+    ] {
+        let folder = project.path("web").join(dir);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("data"), "cache").unwrap();
+    }
+    let tag = fastgate_base::ignored::CARGO_TAG;
+    project.write("web/cargo/CACHEDIR.TAG", tag);
+    project.write("web/go/CACHEDIR.TAG", tag.lines().next().unwrap());
+    let made = project.with(None, |blocks| blocks.made_for("all.t", &Moment::default()));
+    let output = "web/node_modules/.vite/deps/out.js";
+    assert_eq!(Vec::from_iter(made), [output, "web/own"]);
+    assert_eq!(project.make(), NONE);
+    project.write(output, "two");
+    assert_eq!(project.make(), ["copy"]);
+    project.write("web/go/CACHEDIR.TAG", "invalid tag");
+    assert_eq!(project.make(), ["copy"]);
+}
+
 /// The recipe behind it still finds the files as they are, and not as an empty record has them.
 #[test]
 fn a_record_that_is_too_large_costs_only_its_own_recipe() {

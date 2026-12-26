@@ -4,17 +4,29 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 
-/// Folders that a tool or an editor keeps for itself. A test can be slower without one and never
-/// wrong. The first ones hold reports and state that a test run writes.
+/// State that a tool keeps between runs, wherever the folder lies.
 #[rustfmt::skip]
-pub const CACHES: &[&str] = &[
-    "coverage", "htmlcov", ".nyc_output", "test-results", "playwright-report", ".hypothesis",
-    ".benchmarks", ".pytest_cache", "__pycache__", ".mypy_cache", ".ruff_cache", ".tox", ".nox",
-    ".eggs",
-    ".cache", ".parcel-cache", ".turbo", ".vite", ".nx", ".angular", ".sass-cache", ".gradle",
+pub const TOOL_CACHES: &[&str] = &[
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".benchmarks",
+    ".nyc_output", ".tox", ".nox", ".eggs", ".cache", ".parcel-cache", ".turbo", ".nx",
+    ".angular", ".sass-cache", ".gradle",
+];
+
+/// State that Vite and Vitest keep directly below `node_modules`. In another place a folder with
+/// such a name can hold what a build made, as `dist/.vite/manifest.json`, or a project's own code.
+pub const NODE_CACHES: &[&str] = &[".vite", ".vite-temp", ".vitest"];
+
+const REPORTS: &[&str] = &["coverage", "htmlcov", "test-results", "playwright-report"];
+
+#[rustfmt::skip]
+const LOCAL_SETTINGS: &[&str] = &[
     ".git", ".idea", ".vscode", ".vs", ".zed", ".fleet", ".history", ".direnv",
     ".claude", ".codex", ".cursor", ".gemini", ".grok", ".playwright-mcp",
 ];
+
+/// Folders skipped by name where Git ignores the files. A recipe's copy can
+/// also hold sources and settings under those names, so it skips fewer.
+pub const CACHES: &[&[&str]] = &[TOOL_CACHES, &[".vite"], REPORTS, LOCAL_SETTINGS];
 
 /// The file Cargo writes at the top of the folder it compiles in: what it knows of the compiler.
 /// [`cargo_builds_in`] says which folders are Cargo's, because not all of them have one.

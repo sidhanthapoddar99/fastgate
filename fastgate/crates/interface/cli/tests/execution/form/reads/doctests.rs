@@ -173,3 +173,27 @@ fn a_doc_attribute_that_is_no_plain_text_leaves_the_boundary_counted() {
         counts_the_boundary(&doctested(|project| project.package("a", top, "")));
     }
 }
+
+#[test]
+fn a_partial_fixture_path_counts_new_matches_and_keeps_other_edits() {
+    let project = doctested(|project| {
+        let top = r#"#[cfg(doctest)]
+macro_rules! fixture { ($name:literal) => {
+    #[doc = include_str!(concat!("../../../docs/", $name, ".md"))]
+    pub fn guided() {}
+}; }
+#[cfg(doctest)]
+fixture!("nested/guide");"#;
+        project.write("docs/nested/guide.md", GUIDE);
+        project.package("a", top, "");
+    });
+    let report = ran(&project);
+    assert!(scan_warnings(&report).is_empty(), "{report:#}");
+    project.write("docs/example.txt", "other text");
+    kept(&project);
+    project.write("docs/another.md", "new match");
+    ran(&project);
+    kept(&project);
+    project.write("docs/nested/guide.md", BROKEN_GUIDE);
+    fails_with(&project, FALSE);
+}

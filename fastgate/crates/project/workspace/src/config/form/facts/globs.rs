@@ -1,9 +1,8 @@
 //! `paths` of a boundary as one question: the order counts, and the last glob that matches says
 //! whether a file belongs to it, as in a `.gitignore`.
 
-use super::Facts;
 use super::suffix::can_match_ext;
-use crate::init::tree::{join, within};
+use crate::init::tree::within;
 use crate::select::matcher::project_glob;
 use globset::{Glob, GlobMatcher};
 use std::cell::OnceCell;
@@ -153,49 +152,43 @@ impl Globs {
         last.next().is_some_and(|(takes, _)| *takes)
     }
 
-    /// The literal folders of positive globs that can match a `.rs` file.
-    pub(crate) fn rust_bases(&self, facts: &Facts<'_>) -> Vec<String> {
-        let mut folders = Vec::new();
-        for (i, (takes, one)) in self.globs.iter().enumerate() {
-            if !*takes {
+    /// Places where a positive glob can hold Rust source. A literal file needs no walk.
+    pub(super) fn rust_bases(&self) -> Vec<Base> {
+        let mut bases = Vec::new();
+        for (takes, one) in &self.globs {
+            if !takes {
                 continue;
             }
-            let folder = match &one.rest {
-                Rest::Nothing if one.head.ends_with(".rs") && self.holds(&one.head) => {
-                    Some(base(&one.head).path)
-                }
-                Rest::All
-                    if !self.is_file_below(i, &one.head, facts)
-                        && (self.holds(&join(&one.head, "__fg.rs"))
-                            || self.holds(&join(&one.head, "__fg/__fg.rs"))) =>
-                {
-                    Some(one.head.clone())
-                }
-                Rest::Pattern(glob, _) if can_match_ext(glob.glob(), ".rs") => {
-                    Some(base(glob.glob()).path)
-                }
-                _ => None,
+            let at = match &one.rest {
+                Rest::Nothing if one.head.ends_with(".rs") => Base {
+                    path: one.head.clone(),
+                    depth: 0,
+                },
+                Rest::All => Base {
+                    path: one.head.clone(),
+                    depth: usize::MAX,
+                },
+                Rest::Pattern(glob, _) if can_match_ext(glob.glob(), ".rs") => base(glob.glob()),
+                _ => continue,
             };
-            if let Some(folder) = folder
-                && !folders.contains(&folder)
-            {
-                folders.push(folder);
-            }
+            bases.push(at);
         }
-        folders
+        bases
     }
+}
 
-    /// Whether `self.globs[i]` is the synthetic `<file>/**` pair added after a literal file path.
-    fn is_file_below(&self, i: usize, head: &str, facts: &Facts<'_>) -> bool {
-        if facts.is_file(head) {
-            return true;
+impl Base {
+    /// Limit a search to the part of the glob that can lie in this package.
+    pub(super) fn inside<'a>(&'a self, folder: &'a str) -> Option<(&'a str, usize)> {
+        if within(&self.path, folder) {
+            return Some((&self.path, self.depth));
         }
-        i > 0
-            && matches!(
-                &self.globs[i - 1],
-                (true, One { head: prev, rest: Rest::Nothing }) if prev == head
-            )
-            && !facts.holds_any(head)
+        if !within(folder, &self.path) {
+            return None;
+        }
+        let below = folder[self.path.len()..].trim_start_matches('/');
+        let depth = self.depth.checked_sub(below.split('/').count())?;
+        Some((folder, depth))
     }
 }
 

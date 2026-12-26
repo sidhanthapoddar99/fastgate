@@ -300,7 +300,7 @@ pub fn tagged(folder: &Path) -> bool {
 
 /// Whether `name` is one of the shared list of caches.
 pub fn cache_name(name: &str) -> bool {
-    CACHES.contains(&name)
+    CACHES.iter().any(|group| group.contains(&name))
 }
 
 /// Whether the config takes out one of the path's names.
