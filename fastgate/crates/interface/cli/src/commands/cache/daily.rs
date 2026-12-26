@@ -295,6 +295,12 @@ fn whole_home(
         && by_days::clear(home, set, until, said)
 }
 
+fn project_folders(cache: &Path) -> Vec<PathBuf> {
+    let mut projects = upkeep::folders(cache);
+    projects.retain(|dir| dir.file_name().is_some_and(super::project_name));
+    projects
+}
+
 /// Removes the builds in the projects' `cache` that nobody needs: folders that nobody used for as long
 /// as `kept`, and old versions by the `rule`. Says whether that came to its end.
 fn every_project(
@@ -306,7 +312,7 @@ fn every_project(
 ) -> bool {
     let mut look = Look::new(cache, how, turn.notes(), (now_ms(), kept));
     let (mut all, mut shared) = (Pruned::default(), Vec::new());
-    let projects = upkeep::folders(cache);
+    let projects = project_folders(cache);
     for project in &projects {
         if how.is_over() {
             all.unfinished = true;
@@ -330,7 +336,7 @@ fn every_project(
 fn unused_longest(cache: &Path, low: &dyn Fn() -> bool) -> Option<String> {
     let now = now_ms();
     let mut unused = BTreeMap::<u64, Vec<PathBuf>>::new();
-    for project in upkeep::folders(cache) {
+    for project in project_folders(cache) {
         for dir in Builds::at(&project).owned() {
             let used = (upkeep::Rule::OWNED.used)(&dir).and_then(unix_ms);
             if let Some(used) = used {

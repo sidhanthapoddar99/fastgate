@@ -1,5 +1,12 @@
 # Changelog
 
+## Next
+
+Fixed
+
+- A Go test that calls `chmod` on a fixture no longer makes unrelated packages run again.
+- Go tests share a shorter temporary path across worktrees so Unix sockets in `t.TempDir()` have room for their names.
+
 ## 0.9.5
 
 Changed

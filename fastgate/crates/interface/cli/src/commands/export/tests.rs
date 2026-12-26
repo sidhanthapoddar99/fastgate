@@ -519,3 +519,15 @@ fn a_project_settings_file_under_an_environment_folder_is_left_out_by_its_own_pa
         ]
     );
 }
+
+#[test]
+fn a_go_link_folder_does_not_get_a_project_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fastgate_store::Home::fixture(dir.path().join("home"));
+    let project = fastgate_store::ProjectId::explicit("module").unwrap();
+    home.go_temp(&project).unwrap();
+    let held = files::Held::open(home.root()).unwrap();
+    let mut projects = files::Projects::read(&held);
+    assert_eq!(projects.plain("module"), "project-1");
+    assert_eq!(projects.plain("another"), "project-2");
+}

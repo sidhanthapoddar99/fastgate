@@ -5,6 +5,7 @@
 //! Nor does what one of fastgate's processes keeps for another.
 
 use super::Part;
+use crate::commands::cache;
 use crate::commands::report::redact;
 use fastgate_base::fs::beneath::Beneath;
 use fastgate_base::fs::regular;
@@ -92,6 +93,9 @@ impl Projects {
         let mut keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for area in [Area::Logs, Area::Runs, Area::Cache] {
             for folder in folders(home, Path::new(area.name())) {
+                if area == Area::Cache && !cache::project_name(folder.as_ref()) {
+                    continue;
+                }
                 if is_env_name(&folder) {
                     continue;
                 }

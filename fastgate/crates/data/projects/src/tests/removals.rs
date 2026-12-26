@@ -426,3 +426,21 @@ fn a_project_with_only_a_folder_is_listed_too() {
     );
     assert!(!found.contains_key(PROJECT_ID_FILE));
 }
+
+#[test]
+fn go_link_jobs_count_as_builds_and_leave_with_their_project() {
+    let f = Fixture::new();
+    let bytes = || Bytes::of(&f.home, &id(HERE)).builds.unwrap();
+    let before = bytes();
+    let jobs = |project| {
+        let (path, _) = f.home.go_temp(&id(project)).unwrap();
+        fs::write(path.join("program"), vec![1; 16384]).unwrap();
+        path
+    };
+    let own = jobs(HERE);
+    let other = jobs(THERE);
+    assert!(bytes() > before);
+    f.remove(HERE).unwrap();
+    assert!(!own.exists());
+    assert!(other.join("program").is_file());
+}

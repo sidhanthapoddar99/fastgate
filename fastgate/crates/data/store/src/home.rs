@@ -1,6 +1,8 @@
 //! An open home: located, in a format this build knows, with its folders created. Every write to the
 //! home goes through a path this type gives, so each entry's path is spelt once.
 
+mod go_temp;
+
 use crate::fault;
 use crate::first_use;
 use crate::layout::{Area, CacheShare, Kind, VERSION_FILE};
