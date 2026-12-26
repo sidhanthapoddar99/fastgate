@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.7
+
+Changed
+
+- A run alone in the queue can start up to a quarter of a second sooner when other programs fit in the CPU reserve.
+
 ## 0.9.6
 
 Fixed
