@@ -62,6 +62,8 @@ pub(super) struct Reach {
     pub(super) words: BTreeSet<String>,
     /// A command may ask Git something, so the state of the repository is an input.
     pub(super) git: bool,
+    /// A check can choose its work from any local ref and any file in this checkout.
+    pub(super) git_selection: bool,
     pub(super) computed: BTreeSet<String>,
     /// The first computed site encountered in traversal order (matches `followed_to_doubt`).
     pub(super) first_computed: Option<String>,
@@ -244,7 +246,7 @@ pub(super) fn followed_to_doubt<'a, 'e: 'a>(
 
 const FREE: Allowed = Allowed {
     containers: true,
-    everything: true,
+    everything: false,
 };
 
 fn walk<'a, 'e: 'a>(
@@ -520,6 +522,7 @@ impl Reader<'_> {
                 && cd == "cd"
             {
                 for folder in &parent.folders {
+                    let (folder, dir) = shell::anchor(parent, folder, dir);
                     if let Some(next) = follow::joined(self.files, folder, dir)
                         && !folders.iter().any(|known| known == next.as_ref())
                     {
@@ -550,6 +553,14 @@ impl Reader<'_> {
 }
 
 impl Reach {
+    pub(super) fn pass_note(&self) -> String {
+        let mut data_note = self.data_note();
+        if self.git_selection {
+            data_note.push_str(". This check chooses work from Git, so the whole checkout, HEAD, branch, refs and index count");
+        }
+        data_note
+    }
+
     pub(super) fn data_note(&self) -> String {
         self.declarations
             .iter()

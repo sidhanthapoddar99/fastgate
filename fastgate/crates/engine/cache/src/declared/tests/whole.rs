@@ -142,7 +142,8 @@ fn a_read_and_the_folder_behind_a_link_count_also_when_git_ignores_them() {
     assert_ne!(read, first);
     checkout.write("far/away/x.txt", "two");
     assert_eq!(parts(), read, "nothing leads there");
-    fastgate_base::fs::link::symlink("../far/away".as_ref(), &app.join("link")).unwrap();
+    let away = app.parent().unwrap().join("far/away");
+    fastgate_base::fs::link::symlink(&away, &app.join("link")).unwrap();
     let linked = parts();
     checkout.write("far/away/x.txt", "three");
     assert_ne!(parts(), linked);
@@ -163,11 +164,11 @@ fn a_link_named_like_a_cache_counts_by_its_text() {
     checkout.write("app/one/x.txt", "one");
     checkout.write("app/two/x.txt", "one");
     let link = app.join("src/gen/.cache");
-    fastgate_base::fs::link::symlink("../../one".as_ref(), &link).unwrap();
+    fastgate_base::fs::link::symlink(&app.join("one"), &link).unwrap();
     let first = parts();
     assert_eq!(parts(), first);
-    fs::remove_file(&link).unwrap();
-    fastgate_base::fs::link::symlink("../../two".as_ref(), &link).unwrap();
+    crate::test_temp::remove_folder_link(&link);
+    fastgate_base::fs::link::symlink(&app.join("two"), &link).unwrap();
     assert_ne!(parts(), first);
 }
 
@@ -188,7 +189,7 @@ fn a_link_to_a_folder_does_not_push_loose_files_past_the_bound_they_count_by_con
     }
     checkout.write("app/one/x.txt", "one");
     fs::create_dir_all(app.join("src/gen")).unwrap();
-    fastgate_base::fs::link::symlink("../../one".as_ref(), &app.join("src/gen/.cache")).unwrap();
+    fastgate_base::fs::link::symlink(&app.join("one"), &app.join("src/gen/.cache")).unwrap();
     let first = parts();
     let edited = app.join("src/f0.dat");
     let written = fs::metadata(&edited).unwrap().modified().unwrap();

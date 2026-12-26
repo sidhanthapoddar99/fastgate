@@ -6,33 +6,17 @@ use crate::config::de::Sourced;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// What the run graph of a project is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum RunGraph {
-    /// Nothing is written and nothing is asked.
-    Off,
-    /// It is written and asked beside the kept passes, and decides nothing. `fastgate analyze` shows
-    /// where the two do not agree.
-    Beside,
-    /// It decides which targets run. The passes are still kept beside it, so the way back to them is
-    /// this key alone.
-    #[default]
-    Decide,
-}
-
 /// `retention`: retention in the fastgate home. Sizes are in bytes.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RetentionSection {
-    /// Bytes of stored passing results to keep per project. Zero drops all passes.
+    /// Bytes of result files to keep per project on manual prune. Graph retention is independent.
     pub max_pass_bytes: u64,
     /// Bytes of old history and check memos to keep per project. Zero drops all history.
     pub max_trace_bytes: u64,
     /// How many days with commands the history keeps, for Analytics and the live view: every
-    /// command, what failed, the sums of each day and the comparisons of the run graph. A longer
+    /// command, what failed and the sums of each day. A longer
     /// history makes the store larger. The newest 50 runs of each target always stay, because the
     /// queue plans with them.
     #[cfg_attr(feature = "schema", schemars(range(min = 7, max = 365)))]

@@ -27,16 +27,19 @@ fastgate keeps the pass of each test and each check, with everything that it rea
 
    | The `cache:` line says | Do this |
    |---|---|
-   | commit `x` before relying on its boundaries | read the file, then commit it. The pass of this run answers after the commit |
+   | commit `x` before relying on its boundaries | move the declaration from a private override to the shared boundary |
    | `x` appeared or changed during the command | write `x` to a temporary folder. When no test reads it, name it in `.gitignore` and `.fastignore` |
    | the ignored `x` was read and changed during the command (FG6038) | when these tests alone write it, name it in `writes` of the group. When it is a cache, name it in `.fastignore`. When a recipe makes it, name it in the recipe's `writes` |
    | files were written during the command and hold what they held before | `writes` in the group, when these tests alone write them. Else keep the other program away |
    | the check always runs, because `docker` has a state that no file shows | § Containers |
    | it always runs, because `ssh` or `kubectl` has a state that no file shows | leave it |
+   | this check chooses work from Git | an edit anywhere, staging a file or moving a ref ends the pass |
+   | asks for more than the local files and Git refs can show | a remote or a time range can change the answer even when all files match |
+   | chooses its tests by an earlier run | run the whole suite to keep a pass |
    | the images in `container-images` are not all known | start Docker, or pull the image |
    | it has no `reads` (a `custom`) | name what it opens in `reads`, or write `reads: []` |
    | it sets `reuse: false` | take that out, when files alone decide the result |
-   | no earlier run in this checkout, and the last one in `x` differs in … | nothing, when files differ. When only `PATH` differs, start both worktrees from the same shell setup |
+   | no earlier run in this checkout, and the last one in `x` differs in … | run `fastgate why web.unit` for a check named `web.unit`. It names added or changed ignored inputs when the earlier checkout kept their names. Removed or protected files appear as counts |
 
 3. Run the same once more. A pass must answer now.
 
@@ -45,18 +48,22 @@ A check that writes into a shared folder makes every check that reads the folder
 ## What a check counts
 
 - **The files** of its boundary and of all boundaries in `uses`, at any distance, and its own `reads`, by their content. Of `looks` it counts only whether something is there. `02_config.md` § What counts for a pass, and `.fastignore` says what fastgate leaves out by itself.
+- **Git selections.** When a command or one of its scripts chooses work with `git diff --name-only main`, `vitest --changed main`, `jest -o`, `nx affected` or `pre-commit`, the whole checkout counts, including untracked inputs. So do HEAD, the branch name, the index and all local refs, including tags, remote-tracking branches and the stash. Even `git add` without a file edit can end that pass. An explicit `reads` does not narrow the comparison. The user's Git settings and `.git/config` stay outside it.
 - **What the build read,** for Rust, Go, C and C++: each file that the compiler or a build script opened, also outside the boundary.
 - **The settings of its test tool,** also above the boundary: `conftest.py` and pytest's config, the configs of Vitest, Jest and Bun with the files they name, `Directory.Build.props`, `go.work`, `CMakeLists.txt`.
 - **Its recipes and services:** what they read, their commands, `env` and `args`, and every file that a recipe made, or only those that the check's `reads` names. The values of `request` never count.
 - **The settings that it uses,** by their value and not by their file. So a new `merge.into` or another boundary runs nothing again. `description`, `limit`, `case-limit`, `parallel`, `fail-fast` and `quiet` never count.
-- **The tools:** the version of the runner, of each program that a command names (including inside `sh -c` and scripts that it starts), and what a version manager such as mise picks. A file, folder or script that a command names counts by its content. A data file that Git ignores doesn't count by its name in a command, because most such files are output: for `run: [grep, -q, ok, made/word]` write `reads: [made/word]` too.
-- **The packages:** `node_modules`, `vendor` and a Python environment by the record of the package manager.
+- A command can choose a script's folder when it runs, as in `sh "$(cat dir)/x.sh"`. In a test wrapper this makes the whole checkout count. A folder used only as an argument to `mkdir` or as a redirection does not. Use a literal path when the folder is fixed. Fastgate can also follow `"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/x.sh"` beside the script and `"$(git rev-parse --show-toplevel)/scripts/x.sh"` from the checkout root. In a custom check that declares `reads`, include the file that selects the folder and every script it can pick.
+- **The tools:** the version of the runner, of each program that a command names (including inside `sh -c` and scripts that it starts), and what a version manager such as mise picks. On Windows, fastgate also looks for the manager's `.exe` in its own `bin` and `libexec` folders. A file, folder or script that a command names counts by its content. A data file that Git ignores doesn't count by its name in a command, because most such files are output: for `run: [grep, -q, ok, made/word]` write `reads: [made/word]` too.
+- **The packages:** `node_modules`, `vendor` and a Python environment by the record of the package manager. In a Python package's `file://` URL, fastgate replaces the checkout path with the same marker in every worktree, including on Windows.
+- For editable Python installs, fastgate looks for the installed package name in `pyproject.toml`, `requirements.txt` and `setup.py`. If a script builds that name at runtime or the folder has a different name, list the library’s boundary in `uses`, for example `uses: [shared]`.
+- **The search path.** A guard in an agent's own folder stays on `PATH`. That folder alone costs no pass. A known program such as `node` found there still counts. Keep project tools in their own folders, because a command that builds a program name at runtime can hide that lookup. The order of ordinary search folders counts. When `why` names the variables set by a `wrap`, compare what it adds to `PATH` in each shell.
 - **The variables** that the check sees (`02_config.md` § The variables that a check sees).
 - **The files that count for every check,** such as lockfiles and tool pins: `02_config.md` § What counts for a pass, and `.fastignore`.
 
 A lint, format or type check counts all files that its tool may open: its code, its settings files, and the name of every other file, because an import may lead to a new one. A warning is a finding, so a check that always prints one keeps no pass.
 
-Commit the config. While a file that a check's settings came from differs from `HEAD`, the check runs, and its pass answers after exactly that text is committed.
+Shared settings count by value before and after a commit. For example, after `fastgate init`, a second unchanged `fastgate run` can use the first pass. Adding a path to `reads` changes the key at once. A check that reads the YAML itself as an input still counts its contents. Commit changes to `.fastignore` before relying on them. Private overrides under `.fastgate/local/` that change a boundary can still prevent reuse.
 
 ## Files that a test reads and nobody named
 
@@ -125,7 +132,8 @@ A red test ends every pass over the same files, that of the whole group and that
 
 - it is a `custom` without `reads`, or has `reuse: false`, or uses a service with `reuse: false`;
 - a command, or a script that it starts, names `ssh`, `scp` or `kubectl`, or `docker`, `podman` or `nerdctl` without `container-images`;
-- it picks its tests from a cache or from Git, such as `pytest --lf` or `jest -o`;
+- it picks its tests from an earlier run, such as `pytest --lf` or `--failed`;
+- it asks a remote with `git fetch`, `git pull` or `git ls-remote`, or relies on time or the reflog, as in `git log --since=yesterday`;
 - an installed package is a link to a folder outside the project, or `PYTHONPATH` or `NODE_PATH` names one;
 - the checkout holds another Git repository that is no submodule. Name its path in `.fastignore`;
 - a file that counts can't be read;
@@ -142,6 +150,22 @@ Write it only when this holds:
 - the list is complete.
 
 fastgate asks `docker image inspect`, for 5 seconds at most. It pulls nothing.
+
+When **every** call uses a fake, write an empty list on that group or command. For example, this script defines a shell function in place of Podman.
+
+```yaml
+paths: [tests/**]
+custom:
+  wrapper:
+    type: test
+    run: [sh, tests/wrapper.sh]
+    reads: [tests/**]
+    container-images: []
+```
+
+For this check alone fastgate points `DOCKER_HOST`, `CONTAINER_HOST` and `CONTAINERD_ADDRESS` at a missing socket and clears `DOCKER_CONTEXT` and `CONTAINER_CONNECTION`. This overrides the shell even with `variables.keep`. If the config sets any of these variables, its setting wins and `why` explains why the check keeps no pass.
+
+Local client commands such as `docker compose config` still work. The client paths, sizes and change times count for reuse. A Podman or other client that runs containers without a daemon can bypass this guard, as can a script that chooses another connection. Split real calls into another group, even if only one test makes them.
 
 ## A gate with nothing else to run
 
@@ -161,8 +185,8 @@ A reused pass can be wrong when one of these decides the result. Write `reuse: f
 - the path of the checkout, such as its length or a space in it, because worktrees share passes;
 - the time of a file;
 - another branch (unless a command or script asks Git for it, such as `git branch`, `symbolic-ref`, `rev-parse --symbolic-full-name` or `--abbrev-ref`, `status --branch` or `-sb`, `name-rev`, `describe --all`, or `--format=%D`), and the settings in `.git/config`;
-- a program that a test starts from Cargo's `target/`. Name it: `reads: [target/debug/app]`;
-- an installed package that a person edited by hand;
+- a helper program that a Rust test starts from another crate’s build output. Name it in the group’s `reads`, for example `reads: [target/debug/helper]`. Keep other builds out of that folder while tests run, since replacing a program mid-run can change what the test executes;
+- an installed package that a person edited by hand, including one in the `.tox` or `.nox` cache. If a check depends on such edits, name the files it reads, for example `reads: [.tox/py/pkg.py, .nox/py/pkg.py]`;
 - an image behind a tag, when a service starts it. Pin the tag (`18_resources.md` § Docker and Compose).
 
 ## How fastgate checks itself
@@ -178,6 +202,8 @@ In about one run in a hundred it runs one reused check again and compares. When 
 | FG2051 | some ignored files could not be watched | name the files that tests read in `reads`. The pass is stored all the same |
 
 ## Cargo's blind spots
+
+The Cargo query that picks packages for a change runs without the group’s `env` and `wrap`. If these change the dependency graph, run the whole group by name, for example `fastgate run api.unit`.
 
 Cargo decides by file times whether a crate is fresh. fastgate compares the contents too. These stay hidden from both:
 
@@ -203,29 +229,18 @@ All worktrees of one repository are one project. Two clones are two, also with t
 
 ## The run graph
 
-fastgate writes down what each check read, found and gave: the run graph, in its home at `run-graphs/`. All worktrees of a project share one. By default the run graph decides what runs and what is reused; the kept passes are still written beside it so you can fall back at any time. `run-graph` in `~/.fastgate/fastgate.yaml` holds for all projects: `decide` is normal, `beside` lets the kept passes decide and compares the graph beside them, and `off` writes and asks nothing.
+The run graph records what each check read and proved in `run-graphs/` in fastgate's home. Worktrees share it. Only a verified green answers a check. If a file has changed, the graph is missing or another run is still testing the same inputs, the check runs.
 
-- It keeps names of files and digests, no content and no value of a variable.
-- `run_graph` in `--json` and one line of `fastgate why` say what the graph decided (or, under `beside`, would have done). `fastgate analyze graph` adds up many runs (`19_analyze.md`).
-- `WRONG GREEN` in `run-graph.log` means that the graph called (or, under `beside`, would have called) something green that was red over the same files. Report it: it is a fault in fastgate.
-- Trouble with the graph never makes a run red. A graph that no run used for 31 days goes by itself.
-
-### How the graph decides
-
-With `run-graph: decide` (the default), only a green in the graph answers a check — including `fastgate plan`, `fastgate why`, `--cache-shadow`, lint, format, type check, `custom` checks, and a whole gate's 24-hour reuse of checks that always run. `cache.why` says "the run graph decides, and …" where a kept pass would have answered and the graph did not.
-
-- The passes are still written, so `run-graph: beside` is the way back. Moving from 0.9.1 (where `beside` already wrote the graph) reuses existing test, lint, format, type check, and `custom` greens at once. Only checks that 0.9.1 did not record in the graph run once more: checks with `reuse: false` (or `custom` without `reads`) in a whole gate, and projects that had `run-graph: off` or came straight from 0.9.0. A red that a run saw before the move still counts after it.
-- It answers more: the graph keeps older greens too, so files that were green within 30 days answer at once.
-- It runs more in three cases, which cost time and never give a wrong answer. A check also runs while another run of the same work, on the same files, is still open. A Rust check that you run alone takes the green of its group's build only while the build folder still holds that build. All checks run once when the graph was damaged.
+When upgrading, delete the entire `run-graph: off` or `run-graph: beside` line in the home file. Remove `FASTGATE_RUN_GRAPH` and `--set run-graph=off` too. The old value `decide` gives a warning. Results from before the upgrade need a fresh check. Use `fastgate run --no-cache` for a fresh run. Do not share the home with 0.9.1 or earlier.
 
 ## Cleaning up
 
-fastgate cleans up by itself, once a day after an answer: old passes, logs and reports, build folders in its home that nobody used, old incremental Rust builds, and the test databases that an older fastgate left running in Docker.
+fastgate cleans up by itself, once a day after an answer: unused graphs, logs and reports, build folders in its home that nobody used, old incremental Rust builds, and the test databases that an older fastgate left running in Docker.
 
 - `fastgate cache status` lists what each project stores. `fastgate cache prune` shows what a cleanup by hand would remove, and `--apply` does it. `--project <id>` limits both.
 - `fastgate projects` lists the projects, with what goes at the next cleanup. `fastgate projects remove` takes a whole one out (`03_commands.md`).
 - The settings stand under `retention` in `~/.fastgate/fastgate.yaml`, for all projects. Ask the user before you change them:
-  - `max-pass-bytes`: room for the passes of one project. Above it the oldest go;
+  - `max-pass-bytes`: the limit on result files for manual pruning. Graphs follow `cache-days` independently.
   - `cache-days` (`30`, 1 to 30): what a later run makes again, when nobody used it so long;
   - `history-days` (`90`, 7 to 365): runs and their failures, which `fastgate analyze` and the live view read;
   - `old-builds-after-days` (`2`) and `old-builds-keep` (`8`): old builds in `target/incremental`. `0` days switches this cleanup off.

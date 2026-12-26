@@ -80,7 +80,7 @@ fn without_a_finding_the_entry_says_its_best_way() {
     two[1].marked = true;
     two[1].wins = Some(Err(NoTime::Closed));
     let all = told(&[], &two);
-    assert_eq!(all[0].title, "api: split it into smaller targets");
+    assert_eq!(all[0].title, "api: split it into smaller checks");
     assert!(all[0].open && all[0].ways.len() == 2, "{all:?}");
 }
 
@@ -98,10 +98,10 @@ fn another_cause_kind_or_project_is_another_entry() {
     assert_eq!(
         titles,
         [
-            "api: split it into smaller targets",
-            "api (lint): split it into smaller targets",
+            "api: split it into smaller checks",
+            "api (lint): split it into smaller checks",
             "api: find what made it slower",
-            "api: split it into smaller targets",
+            "api: split it into smaller checks",
         ]
     );
 }

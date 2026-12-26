@@ -71,6 +71,9 @@ pub(crate) fn lower(model: &mut Model<'_>, out: &mut Out, asked: &Asked<'_>) {
             model.faults.push(fault);
         }
     }
+    if out.has(&["fake-containers"]) {
+        disconnect(out, asked, &all, &served);
+    }
     out.map(&["env"], &env);
     out.map(&["resource-env"], &later);
     let request = asked.request.iter();
@@ -79,6 +82,32 @@ pub(crate) fn lower(model: &mut Model<'_>, out: &mut Out, asked: &Asked<'_>) {
     let variables = &asked.lane.boundary().variables;
     out.list(&["pass-env"], &variables.keep);
     out.list(&["strip-session-env"], &variables.remove);
+}
+
+/// Only the check gets these values. They outrank the shell even when the project keeps its
+/// variables. An explicit setting at any level, including an export, wins as a unit.
+fn disconnect(out: &mut Out, asked: &Asked<'_>, all: &Env, served: &BTreeSet<&str>) {
+    const AWAY: &str = "unix:///fastgate-container-images-is-empty";
+    let settings = [
+        ("DOCKER_HOST", AWAY),
+        ("DOCKER_CONTEXT", ""),
+        ("CONTAINER_HOST", AWAY),
+        ("CONTAINER_CONNECTION", ""),
+        ("CONTAINERD_ADDRESS", AWAY),
+    ];
+    let at = asked.lane.place();
+    let mut names = all.keys().map(String::as_str).chain(served.iter().copied());
+    let configured = names.find(|name| {
+        let name = fastgate_base::env::fold_name(name.to_string());
+        settings.iter().any(|(key, _)| *key == name)
+    });
+    if let Some(name) = configured {
+        out.word(&["container-override"], &at, name);
+    } else {
+        for (key, value) in settings {
+            out.word(&["env", key], &at, value);
+        }
+    }
 }
 
 /// A fault for each name in `request` that the check cannot get that way.

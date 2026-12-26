@@ -214,7 +214,7 @@ fn text(s: &Status) -> String {
             "timings",
             part(&s.timings, |t| {
                 let timed = t.targets.as_ref();
-                known(timed.map(|targets| format!("{} targets timed", targets.len())))
+                known(timed.map(|targets| format!("{} checks timed", targets.len())))
             }),
         ),
         ("builds", builds),

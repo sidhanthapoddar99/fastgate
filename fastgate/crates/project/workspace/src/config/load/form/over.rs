@@ -2,6 +2,8 @@
 //! `--set` is the one that the files have, with dots, and a check has its own name:
 //! `api.unit.case-limit`.
 
+use super::super::found::Found;
+use super::super::global::retired_graph;
 use super::super::{Layer, LayerKind, LoadOptions};
 use crate::config::form::files::Shelf;
 use crate::config::form::typed;
@@ -9,6 +11,7 @@ use crate::config::keys::options::{CONFIG_DIR, FlagValue, env_layer, named};
 use crate::config::keys::set::{self, Set, bad_set};
 use crate::config::tree::Node;
 use crate::config::tree::merge::merge;
+use fastgate_base::env::GRAPH_ENV;
 use fastgate_diag::Diagnostic;
 
 /// The keys of the project's own file.
@@ -32,14 +35,23 @@ pub(super) struct Over {
 }
 
 impl Over {
-    pub(crate) fn new(options: &LoadOptions) -> Self {
+    pub(crate) fn new(options: &LoadOptions, found: &mut Found) -> Self {
+        if let Some(value) = options.env.get(GRAPH_ENV) {
+            found.report(retired_graph(GRAPH_ENV, Some(value)));
+        }
         let mut faults = Vec::new();
         let mut flags = Node::empty_table();
         let mut sets = Vec::new();
         for flag in &options.flags {
             let read = match flag {
                 FlagValue::Option { key, value } => named(&mut flags, key, value),
-                FlagValue::Set(raw) => Set::parse(raw).map(|set| sets.push(set)),
+                FlagValue::Set(raw) => Set::parse(raw).map(|set| {
+                    if set.key == "run-graph" {
+                        found.report(retired_graph("--set run-graph", set.node.text()));
+                    } else {
+                        sets.push(set);
+                    }
+                }),
             };
             faults.extend(read.err().map(|fault| *fault));
         }

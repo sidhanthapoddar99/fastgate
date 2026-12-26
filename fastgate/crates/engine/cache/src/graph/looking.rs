@@ -1,26 +1,20 @@
-//! What the graph would answer to a question, from what it holds before the run writes anything of
-//! that work.
+//! Find proofs whose work and build match, then check the files they read.
 
 use super::files::{Candidate, Seen};
 use super::held::Held;
 use super::keeper::{Keeper, VERSION};
 use super::numbers::{Role, Says};
-use super::question::{List, PassSide, Proved, Purpose, Question, Reply};
+use super::question::{List, Proved, Purpose, Question, Reply};
 use super::row::{Built, Origin, Verdict, checkout};
 use super::work::Work;
 use crate::ordinary::may_answer;
 use fastgate_base::secret::MASK;
 use fastgate_graph::{
-    Answer, Attempt, Chosen, End, How, Outcome, Piece, Print, Proof, RunGraph, Seq, State,
-    Work as Known,
+    Answer, Attempt, Chosen, End, How, Outcome, Piece, Print, RunGraph, Seq, State, Work as Known,
 };
 use serde::de::DeserializeOwned;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-const ENDED_SINCE: &str =
-    "a failure or a start since its result, or an end of all results of its target, is marked";
 
 const TOLD_LESS: &str = "an older version wrote its result, which says too little to answer a run";
 
@@ -31,31 +25,7 @@ pub(super) enum Looked {
     IfStill(Vec<Candidate>),
 }
 
-/// A result that fits the question, as far as the graph itself can tell.
-struct Fits {
-    proved: Proved,
-    /// What the history calls all that it rests on beside its work.
-    evidence: Option<i64>,
-}
-
-/// What the graph knew of a work before the run wrote of it.
-pub(super) enum Before {
-    NoGraph,
-    /// Nobody knows, for this reason.
-    Lost(String),
-    /// In the graph as it was begun for this many times.
-    Known(Option<Box<Known>>, u32),
-}
-
 impl Keeper {
-    pub(super) fn before(&mut self, work: &Work) -> Answer<Before> {
-        let mut found = self.before_many(std::slice::from_ref(work))?;
-        Ok(Before::Known(
-            found.pop().flatten().map(Box::new),
-            self.life,
-        ))
-    }
-
     /// Looks up all `works` in one batch, ending lost or unsigned open attempts once if any exist.
     pub(super) fn before_many(&mut self, works: &[Work]) -> Answer<Vec<Option<Known>>> {
         if works.is_empty() {
@@ -114,20 +84,9 @@ impl Keeper {
         self.graph.accept(chosen)
     }
 
-    /// What `known`, from the graph's life `life`, says to `question`.
-    pub(super) fn look(
-        &mut self,
-        question: &Question,
-        known: Option<Box<Known>>,
-        life: u32,
-    ) -> Answer<Looked> {
-        // The numbers in `known` say nothing in the graph that is there now.
-        if life != self.life {
-            let why = "the run graph was begun anew".to_owned();
-            return Ok(Looked::Said(Reply::Unknown(why)));
-        }
+    pub(super) fn look(&mut self, question: &Question, known: Option<Known>) -> Answer<Looked> {
         let Some(known) = known else {
-            return Ok(unproved("it holds no result of this work"));
+            return Ok(unproved(Reply::NO_RESULT));
         };
         // Those of lost runs were ended before.
         let purpose = question.purpose;
@@ -137,11 +96,7 @@ impl Keeper {
         }
         let mut why = None;
         let mut candidates = Vec::new();
-        // The newest first. What this run proved itself says nothing of what it could have reused.
-        let run = self.run;
-        let proofs = known.proofs.iter().rev();
-        let counts = |proof: &&Proof| purpose != Purpose::Compares || proof.outcome.run != run;
-        for proof in proofs.filter(counts) {
+        for proof in known.proofs.iter().rev() {
             let outcome = &proof.outcome;
             let fits = match self.fits(question, outcome)? {
                 Ok(fits) => fits,
@@ -150,23 +105,11 @@ impl Keeper {
                     continue;
                 }
             };
-            // The passes have just looked at the very same files.
-            if question.evidence.is_some() && question.evidence == fits.evidence {
-                return Ok(Looked::Said(Reply::Proved(Box::new(fits.proved))));
-            }
-            let verdict = match purpose {
-                Purpose::Compares => None,
-                _ => self.said::<Verdict>(outcome, Says::Verdict)?,
-            };
-            if verdict.is_none() && purpose != Purpose::Compares {
+            let Some(verdict) = self.said::<Verdict>(outcome, Says::Verdict)? else {
                 why.get_or_insert(TOLD_LESS);
                 continue;
-            }
-            let candidate = self.candidate(question, outcome, fits.proved)?;
-            candidates.push(Candidate {
-                verdict,
-                ..candidate
-            });
+            };
+            candidates.push(self.candidate(question, outcome, fits, verdict)?);
         }
         if candidates.is_empty() {
             return Ok(unproved(why.unwrap_or_else(|| ended(&known))));
@@ -179,23 +122,20 @@ impl Keeper {
         &mut self,
         question: &Question,
         outcome: &Outcome,
-    ) -> Answer<Result<Fits, &'static str>> {
+    ) -> Answer<Result<Proved, &'static str>> {
         let root = &question.files.root;
         if !question.asked.iter().any(|it| it.print() == outcome.asked) {
-            return Ok(Err("its result is of other packages or cases"));
+            return Ok(Err(Reply::OTHER_PART));
         }
         let Some(found) = outcome.found else {
             return Ok(Err("another version wrote its result"));
         };
-        // The clean-up of the passes forgets a mark once no pass from before it is this young.
         let saved = UNIX_EPOCH + Duration::from_millis(outcome.at);
         if !may_answer(saved) {
             return Ok(Err("its result is over 30 days old"));
         }
         if let Some(limit) = question.max_age
-            && !SystemTime::now()
-                .duration_since(saved)
-                .is_ok_and(|age| age <= limit)
+            && !within_age(saved, SystemTime::now(), limit)
         {
             return Ok(Err("its result is older than allowed"));
         }
@@ -208,9 +148,6 @@ impl Keeper {
         if question.here_only && origin.checkout != Some(checkout(root).0) {
             return Ok(Err("its result holds in another checkout"));
         }
-        if question.marks.is_none() || origin.marks != question.marks {
-            return Ok(Err(ENDED_SINCE));
-        }
         let built = match self.built(question, outcome)? {
             Ok(built) => built,
             Err(why) => return Ok(Err(why)),
@@ -219,15 +156,10 @@ impl Keeper {
             names: found.names,
             life: self.life,
         };
-        Ok(Ok(Fits {
-            proved: Proved {
-                run: origin.run,
-                built,
-                parts: BTreeMap::new(),
-                pass: None,
-                list,
-            },
-            evidence: origin.evidence,
+        Ok(Ok(Proved {
+            run: origin.run,
+            built,
+            list,
         }))
     }
 
@@ -252,7 +184,7 @@ impl Keeper {
             return Ok(Ok(built));
         }
         if !question.builds.if_held.contains(&built) {
-            return Ok(Err("its result is of another build of the tests"));
+            return Ok(Err(Reply::OTHER_BUILD));
         }
         let held = self.said::<Held>(outcome, Says::Held)?;
         Ok(match held.map(|held| held.stands(&question.files.root)) {
@@ -269,16 +201,15 @@ impl Keeper {
         &mut self,
         question: &Question,
         outcome: &Outcome,
-        mut proved: Proved,
+        proved: Proved,
+        verdict: Verdict,
     ) -> Answer<Candidate> {
-        proved.parts = self.said(outcome, Says::Key)?.unwrap_or_default();
-        proved.pass = self.said::<PassSide>(outcome, Says::Pass)?;
         let rests = self.bytes(outcome, Says::Rests)?.unwrap_or_default();
         let rests = self.seen(&rests)?;
         Ok(Candidate {
             proved,
             rests,
-            verdict: None,
+            verdict,
             chosen: Chosen {
                 work: question.work.print(),
                 proof: outcome.proof,
@@ -358,4 +289,28 @@ fn ended(known: &Known) -> &'static str {
 
 fn unproved(why: &str) -> Looked {
     Looked::Said(Reply::Unproved(why.to_owned()))
+}
+
+fn within_age(saved: SystemTime, now: SystemTime, limit: Duration) -> bool {
+    now.duration_since(saved).is_ok_and(|age| age <= limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_answers_for_a_day_to_the_second_and_never_from_the_future() {
+        let day = Duration::from_hours(24);
+        let saved = SystemTime::UNIX_EPOCH + Duration::from_hours(1_000);
+        let second = Duration::from_secs(1);
+        for (now, still) in [
+            (saved, true),
+            (saved + day, true),
+            (saved + day + second, false),
+            (saved - second, false),
+        ] {
+            assert_eq!(within_age(saved, now, day), still, "{now:?}");
+        }
+    }
 }

@@ -3,7 +3,7 @@
 use super::{Choice, Pending, Run, snapshot::Snapshot};
 use crate::session::TargetReport;
 use fastgate_cache::declared::Created;
-use fastgate_cache::ordinary::{PassKeys, VerdictKey};
+use fastgate_cache::ordinary::VerdictKey;
 
 /// The keys of a target over the files that its run left.
 pub(super) struct CreatedKeys {
@@ -12,13 +12,6 @@ pub(super) struct CreatedKeys {
 }
 
 impl CreatedKeys {
-    pub(super) fn keys(&self) -> PassKeys<'_> {
-        PassKeys {
-            pass: &self.pass,
-            failed: &self.failed,
-        }
-    }
-
     /// What the target would have been looked up with over the files that its run left. `found` is
     /// what it was looked up with.
     pub(super) fn choice(&self, found: &Choice) -> Choice {
@@ -46,11 +39,8 @@ impl Run<'_> {
             return None;
         }
         let keys = self.keys(&target.name, &pending.environment, after)?;
-        // Another run may have failed over the created files while this one ran.
-        let pass = keys.own.alone;
-        let known = pass.marks_stand_in(&pending.choice.key);
-        known.then_some(CreatedKeys {
-            pass,
+        Some(CreatedKeys {
+            pass: keys.own.alone,
             failed: keys.failed,
         })
     }

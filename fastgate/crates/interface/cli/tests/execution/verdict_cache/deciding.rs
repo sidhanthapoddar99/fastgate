@@ -1,4 +1,4 @@
-//! Runs on a machine whose config lets the run graph decide.
+//! The graph decides reuse.
 
 use super::compared::{BOTH, group_project, group_ran};
 use super::created::{MAKES, creates};
@@ -11,84 +11,38 @@ use crate::common::{Sample, assert_reused, commit, target};
 use std::fs;
 use std::path::Path;
 
-/// `project` on a machine where the graph decides.
-fn decided(project: Project) -> Project {
-    project.sample.lets_the_graph_decide();
-    project
-}
-
-/// Deletes every pass below `folder`, and says how many there were.
-fn delete_passes(folder: &Path) -> usize {
+/// No separate pass files should have been written.
+fn count_passes(folder: &Path) -> usize {
     let entries = fs::read_dir(folder).expect("a folder").flatten();
-    let deleted = entries.map(|entry| match entry.path() {
-        path if path.is_dir() => delete_passes(&path),
-        path if entry.file_name().to_string_lossy().starts_with("pass-") => {
-            fs::remove_file(path).expect("deleted");
-            1
-        }
+    let counts = entries.map(|entry| match entry.path() {
+        path if path.is_dir() => count_passes(&path),
+        _ if entry.file_name().to_string_lossy().starts_with("pass-") => 1,
         _ => 0,
     });
-    deleted.sum()
+    counts.sum()
 }
 
-/// No pass is left that could answer, and an edit still starts the test.
+/// Only the graph stores a result, and an edit still starts the test.
 #[test]
-fn the_graph_answers_by_itself_until_a_file_changes() {
-    let project = decided(Project::custom(CUSTOM));
+fn the_graph_alone_stores_results_until_a_file_changes() {
+    let project = Project::custom(CUSTOM);
     project.fresh("the first run");
     for text in ["two", "three"] {
-        let deleted = delete_passes(&home(&project).join("cache"));
-        assert!(deleted > 0, "the passes are kept beside the graph");
+        let files = count_passes(&home(&project).join("cache"));
+        assert_eq!(files, 0, "only the graph stores results");
         project.reused("the graph holds the green");
         project.write("data/input.txt", text);
         project.fresh_once("an edit");
     }
 }
 
-/// A red ends the greens of the graph and of the passes, whichever of them decides, so a machine can
-/// change over at any time.
+/// A run that bypasses reuse still invalidates the last green over these files.
 #[test]
-fn a_red_under_one_rule_ends_the_green_under_every_other() {
+fn a_no_cache_failure_ends_the_graph_green() {
     let project = red_ends::project(CUSTOM);
-    for (before, after) in [
-        ("decide", "beside"),
-        ("beside", "decide"),
-        ("decide", "off"),
-        ("off", "decide"),
-    ] {
-        project.sample.run_graph(before);
-        project.write("data/input.txt", &format!("{before}, then {after}"));
-        project.fresh_once(before);
-        red_ends::run(&project, &["--no-cache", CHECK], &["fail"], 1);
-        project.sample.run_graph(after);
-        project.fresh_once(&format!("red under {before}, then {after}"));
-    }
-}
-
-/// The rule is no part of a key, so a red that a run saw under another one still counts when the
-/// machine comes back to the first. The project has a service, whose keys take the machine's file
-/// apart.
-#[test]
-fn a_red_under_another_rule_still_counts_on_the_way_back() {
-    let project = red_ends::project(CUSTOM);
-    project.write(
-        ".fastgate/resources/mail.yaml",
-        "services:\n  serve: { run: [mail, serve], cleanup: ['true'], reads: [] }\n",
-    );
-    commit(project.root(), "a service");
-    let machine = home(&project).join("fastgate.yaml");
-    let before = fs::read_to_string(&machine).expect("the config");
-    let limit = format!("{before}resources:\n  container-memory: 64MiB\n");
-    fs::write(&machine, limit).expect("the config");
-    for between in ["off", "beside"] {
-        project.sample.run_graph("decide");
-        project.write("data/input.txt", &format!("red under {between}"));
-        project.fresh_once("decide");
-        project.sample.run_graph(between);
-        red_ends::run(&project, &["--no-cache", CHECK], &["fail"], 1);
-        project.sample.run_graph("decide");
-        project.fresh_once(&format!("red under {between}, then decide"));
-    }
+    project.fresh_once("before the failure");
+    red_ends::run(&project, &["--no-cache", CHECK], &["fail"], 1);
+    project.fresh_once("after a failure with the same inputs");
 }
 
 /// What the machine says about itself is no part of what a test proved, so an edit of it starts
@@ -104,8 +58,6 @@ fn an_edit_of_the_machine_s_file_starts_nothing() {
         "# a word\n",
         "check-updates: false\n",
         "retention:\n  history-days: 9\n",
-        "run-graph: off\n",
-        "run-graph: decide\n",
         "checks:\n  case-limit: 9s\n  fail-fast: false\n",
     ] {
         set(own);
@@ -116,7 +68,7 @@ fn an_edit_of_the_machine_s_file_starts_nothing() {
 /// The next run finds a file that was not there when this one looked.
 #[test]
 fn a_declared_file_that_the_run_creates_is_part_of_the_work_that_it_proved() {
-    let project = decided(creates(MAKES, "    writes: [gen/made.txt]\n"));
+    let project = creates(MAKES, "    writes: [gen/made.txt]\n");
     project.fresh("the first run");
     project.reused("the run after the one that created the file");
     project.write("gen/made.txt", "edited");
@@ -130,7 +82,6 @@ fn a_declared_file_that_the_run_creates_is_part_of_the_work_that_it_proved() {
 #[test]
 fn a_green_of_the_group_answers_one_target_while_the_folder_holds_its_build() {
     let project = group_project();
-    project.lets_the_graph_decide();
     group_ran(&project);
     let alone = || run_targets(&project, &[], &BOTH[..1], &[]);
     let (exit, held) = alone();
@@ -165,7 +116,6 @@ fn an_alone_green_does_not_answer_once_the_folder_holds_the_groups_build() {
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
     let project = Sample::with_config(&refs);
-    project.lets_the_graph_decide();
     project.write(".gitignore", "target\n");
     let root = project.dir.path();
     let extra = "pub fn extra() -> bool { cfg!(feature = \"extra\") }\n";
@@ -223,7 +173,6 @@ fn a_narrowed_whole_build_green_does_not_answer_once_the_build_folder_is_empty()
         "",
     );
     let project = Sample::with_config(&[(all.0.as_str(), all.1.as_str())]);
-    project.lets_the_graph_decide();
     project.write(".gitignore", "target\n");
     let root = project.dir.path();
     let extra = "pub fn extra() -> bool { cfg!(feature = \"extra\") }\n";
@@ -274,7 +223,7 @@ fn a_narrowed_whole_build_green_does_not_answer_once_the_build_folder_is_empty()
 /// `fastgate why` says what the graph decided, not what it "would have" done.
 #[test]
 fn why_speaks_of_what_the_graph_decided() {
-    let project = decided(Project::custom(CUSTOM));
+    let project = Project::custom(CUSTOM);
     let why = || {
         let out = project
             .sample
@@ -286,27 +235,16 @@ fn why_speaks_of_what_the_graph_decided() {
     };
     project.fresh("the first run");
     let first = why();
-    assert!(first.contains("run graph: ran it, because "), "{first}");
+    assert!(
+        first.contains("there is no matching verified pass"),
+        "{first}"
+    );
     assert!(!first.contains("would have"), "{first}");
 
     project.reused("second run");
     let reused = why();
-    assert!(
-        reused.contains("run graph: reused the result of run ")
-            && reused.contains("(the passes agreed)"),
-        "{reused}"
-    );
+    assert!(reused.contains("origin run "), "{reused}");
     assert!(!reused.contains("would have"), "{reused}");
-
-    delete_passes(&home(&project).join("cache"));
-    project.reused("graph alone");
-    let alone = why();
-    assert!(
-        alone.contains("run graph: reused the result of run ")
-            && alone.contains("(the passes saw: "),
-        "{alone}"
-    );
-    assert!(!alone.contains("would have"), "{alone}");
 }
 
 fn expect_fresh_failure(project: &Project) {
@@ -326,7 +264,7 @@ fn an_upgrade_of_an_explicit_tool_after_sh_c_can_fail_a_check() {
     let config = CUSTOM
         .replace("[sh, note]", &command)
         .replace("reads: []", "reads: [note]");
-    let p = decided(Project::custom(&config));
+    let p = Project::custom(&config);
     let (exit, report) = run_targets(&p.sample, &[], &[CHECK], &[]);
     assert_eq!(exit, 0, "{report:#}");
     crate::common::write_script(&path, "#!/bin/sh\nexit 1\n");
@@ -343,7 +281,7 @@ fn an_upgrade_of_a_tool_on_path_in_a_project_script_can_fail_a_check() {
         tools.path().display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let p = decided(Project::custom(CUSTOM));
+    let p = Project::custom(CUSTOM);
     p.write("note", "custom-lint\n");
     commit(p.root(), "script calls custom-lint on PATH");
     let env = [("PATH", path_env.as_str())];
@@ -364,7 +302,7 @@ fn a_detached_head_changes_the_symbolic_full_name() {
         "git status --branch --porcelain | grep -qv '^## HEAD'\n",
         "git status -sb | grep -qv '^## HEAD'\n",
     ] {
-        let p = decided(Project::custom(CUSTOM));
+        let p = Project::custom(CUSTOM);
         p.write("note", script);
         commit(p.root(), "require an attached branch");
         let (exit, report) = run_targets(&p.sample, &[], &[CHECK], &[]);
@@ -376,7 +314,7 @@ fn a_detached_head_changes_the_symbolic_full_name() {
 
 #[test]
 fn coverage_run_branch_does_not_ask_git_for_the_branch() {
-    let p = decided(Project::custom(CUSTOM));
+    let p = Project::custom(CUSTOM);
     p.write(
         "note",
         "git rev-parse HEAD >/dev/null\necho coverage run --branch >/dev/null\n",

@@ -68,8 +68,6 @@ pub(crate) struct Listed<'a> {
     pub target: &'a str,
     pub part: Option<&'a str>,
     pub row: &'a Value,
-    /// The row of the target that a part belongs to, or else the same row.
-    pub whole: &'a Value,
 }
 
 /// Those of the targets of one run's report. The parts of a target stand for it, without those that
@@ -85,7 +83,6 @@ pub(super) fn targets<'a>(kind: &'a str, doc: &'a Value) -> Vec<Listed<'a>> {
             target,
             part,
             row,
-            whole,
         };
         let mut parts = rows(whole, "parts").peekable();
         if parts.peek().is_none() {
@@ -108,7 +105,6 @@ pub(super) fn units<'a>(rungs: &'a [Rung<'a>]) -> Vec<Listed<'a>> {
                 target: row["name"].as_str()?,
                 part: None,
                 row,
-                whole: row,
             })
         });
         found.extend(units);

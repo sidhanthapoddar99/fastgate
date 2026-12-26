@@ -10,10 +10,10 @@ use fastgate_status::{CommandParts, CommandRun};
 fn means(phase: Phase) -> &'static str {
     match phase {
         Phase::Waited => "The run stood in line until the machine had room for it.",
-        Phase::Ready => "Before the first target: what changed, and which passes still count.",
-        Phase::Built => "Something was building. Tests of another target may have run too.",
+        Phase::Ready => "Before the first check: what changed, and which passes still count.",
+        Phase::Built => "Something was building. Tests of another check may have run too.",
         Phase::Tested => "Only tests and checks ran, and nothing was building.",
-        Phase::Finished => "After the last target: the report and what is kept of the run.",
+        Phase::Finished => "After the last check: the report and what is kept of the run.",
     }
 }
 

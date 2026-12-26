@@ -573,12 +573,6 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "run-graph",
-          "value": "decide",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
           "key": "show-insights",
           "value": "true",
           "source": "built-in default",

@@ -11,7 +11,12 @@ fn folders(words: &[&str], env: &[(&str, &str)]) -> Vec<String> {
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
-    let found = built_in(&words, Path::new("/none/here"), &env);
+    let found = built_in(
+        &words,
+        Path::new("/none/here"),
+        &env,
+        &mut Default::default(),
+    );
     let below = |path: PathBuf| match path.strip_prefix("/none/here") {
         Ok(below) => below.display().to_string(),
         Err(_) => path.display().to_string(),

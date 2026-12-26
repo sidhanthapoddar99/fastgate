@@ -97,7 +97,6 @@ fn write(
         return commands::record_ended(store, done);
     };
     let disks = disks([costs.origin.home.root(), &costs.origin.root]);
-    let beside = std::mem::take(&mut costs.beside);
     let records = costs.records(|project, worktree, before| {
         commands::started_before(store, (project, worktree), before).ok()
     });
@@ -105,7 +104,6 @@ fn write(
     let ended = Ended {
         command: Some(&command),
         records: Some(&records),
-        beside: &beside,
         disks: &disks,
         ..done
     };

@@ -9,7 +9,6 @@
 
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::graph::withdraw_everywhere;
-use fastgate_cache::ordinary::{Outlives, Results};
 use fastgate_exec::process::owned;
 use fastgate_store::{Area, Home, ProjectId};
 use serde::de::DeserializeOwned;
@@ -75,10 +74,10 @@ impl OpenEnds<'_> {
     /// that holds the lease can start the next command.
     pub(super) fn end_at_stop(&self) {
         let (home, project) = (self.home.clone(), self.project.clone());
-        let (notes, lease) = (self.name(""), self.lease.to_owned());
+        let notes = self.name("");
         // Without the watcher the stop is a kill, whose notes the holder of the lease settles.
         let _ = owned::install();
-        owned::at_stop(move || end((&home, &project), (&notes, &lease), true));
+        owned::at_stop(move || end((&home, &project), &notes, true));
     }
 }
 
@@ -104,23 +103,12 @@ impl Left {
 /// Ends every pass of what still ran under the lease `lease`, for a command that lost its worker.
 /// It knows neither the files nor the environment that each began with.
 pub(super) fn end_lost(place: (&Home, &ProjectId), lease: &str, stopped: bool) {
-    end(place, (&format!("{lease}."), lease), stopped);
+    end(place, &format!("{lease}."), stopped);
 }
 
-fn end((home, project): (&Home, &ProjectId), (notes, lease): (&str, &str), stopped: bool) {
+fn end((home, project): (&Home, &ProjectId), notes: &str, stopped: bool) {
     let left = left((home, project), notes, stopped);
-    let mut ended = true;
-    if !left.leaves.is_empty() {
-        let store = Results::open_verdict(home, project);
-        for leaf in &left.leaves {
-            // One that the disk did not confirm is ended all the same.
-            let end = |store: &Results| store.end_all(leaf, lease) != Err(Outlives::NothingWorked);
-            ended &= store.as_ref().is_ok_and(end);
-        }
-        // With the marks alone no result from before answers, also none in a graph.
-        withdraw_everywhere(home, project, &left.leaves);
-    }
-    if ended {
+    if withdraw_everywhere(home, project, &left.leaves) {
         left.settled();
     }
 }

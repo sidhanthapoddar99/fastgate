@@ -222,7 +222,7 @@ fn named_files(target: &Node) -> Option<&[Node]> {
     }
 }
 
-fn word<'a>(target: &'a Node, key: &str) -> &'a str {
+pub(super) fn word<'a>(target: &'a Node, key: &str) -> &'a str {
     match target.at(&[key]).map(|node| &node.value) {
         Some(Value::String(word)) => word,
         _ => "",

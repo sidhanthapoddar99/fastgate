@@ -110,7 +110,12 @@ fn a_choice_is_found_in_every_file_that_the_command_reaches() {
         ("py", &["pytest"], "py/pyproject.toml"),
         ("", &["python3", "tools/pick.py"], "tools/pick.py"),
     ] {
-        let why = from(dir.path(), cwd, argv).expect_err("it chooses");
+        let result = from(dir.path(), cwd, argv);
+        if matches!(place, "tools/unit" | "package.json" | "web/package.json") {
+            assert!(result.unwrap().git_selection, "{argv:?}");
+            continue;
+        }
+        let why = result.expect_err("it chooses");
         assert!(
             why.contains(&format!("` in `{place}` chooses")),
             "{argv:?}: {why}"

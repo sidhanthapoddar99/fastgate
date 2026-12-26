@@ -79,7 +79,7 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     let phases = phases(set.iter().map(|(_, target, _)| *target));
     let mut evidence = match by_itself {
         0 => phases,
-        _ => format!("it was the only target of {by_itself} of these runs. {phases}"),
+        _ => format!("it was the only check of {by_itself} of these runs. {phases}"),
     };
     if !repeated.is_zero() {
         let needed = total_alone.saturating_sub(repeated);

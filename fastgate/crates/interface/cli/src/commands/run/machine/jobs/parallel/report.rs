@@ -313,6 +313,13 @@ fn render(
         document["targets"][0]["reused"] = reused;
     }
     let workers = merged.packets.iter().map(|packet| &packet.worker.document);
+    let programs: u64 = workers
+        .clone()
+        .filter_map(|worker| worker["targets"][0]["reused_program_cases"].as_u64())
+        .sum();
+    if programs > 0 {
+        document["targets"][0]["reused_program_cases"] = json!(programs);
+    }
     let cached = workers.map(|worker| &worker["targets"][0]["cached_by_go"]);
     if let Some(cached) = crate::runview::cached::joined(cached) {
         document["targets"][0]["cached_by_go"] = cached;

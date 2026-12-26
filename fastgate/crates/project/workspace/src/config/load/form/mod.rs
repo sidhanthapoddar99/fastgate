@@ -97,7 +97,7 @@ pub(super) fn gather(
     user_home: Option<&Path>,
     found: &mut Found,
 ) -> Result<Gathered, Vec<Diagnostic>> {
-    let mut over = over::Over::new(options);
+    let mut over = over::Over::new(options, found);
     let home = options.home.as_deref();
     let folder = machine::choose(root, (home, user_home), &over.config_dirs(), found);
     let machine = machine::read(folder.as_ref(), home, found);

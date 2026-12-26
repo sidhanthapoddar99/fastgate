@@ -81,6 +81,8 @@ pub struct Control<'a> {
     /// Where a tool that is a build may build inside the checkout, by the folder of the workspace
     /// it checks. A scan of the checkout passes these folders by.
     pub build_folders: Option<&'a BTreeMap<PathBuf, BuildFolder>>,
+    /// In strict mode only these inherited variables reach the tool.
+    pub strict: Option<&'a BTreeMap<String, String>>,
     /// Project-level `variables.keep`, so native checks strip any variable kept only for a boundary.
     pub pass_env: &'a [String],
     /// Project-level `variables.remove`.

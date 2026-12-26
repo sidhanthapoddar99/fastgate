@@ -32,6 +32,7 @@ mod service_memory;
 mod service_words;
 mod settings;
 mod short_name;
+#[cfg(feature = "schema")]
 mod shown;
 #[cfg(unix)]
 mod starts;

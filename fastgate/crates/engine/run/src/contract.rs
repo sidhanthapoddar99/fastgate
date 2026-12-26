@@ -212,6 +212,9 @@ pub use judged::{SkipCounts, judged_cases, judged_rows};
 
 /// Where results go as each case ends, so a killed run keeps what finished and progress is live.
 pub trait ResultSink {
+    /// Whether the tests are waiting for their build, including any build lock.
+    fn building(&mut self, _active: bool) {}
+
     fn case(&mut self, result: CaseResult);
 }
 

@@ -1,6 +1,6 @@
 //! The launches of a run: its cases, their lists and what runs beside them, each on one slot.
 
-use super::{Answer, Busy, Lack, More, Next, Room, Table};
+use super::{Answer, Busy, Lack, More, Next, Room, Table, Takes};
 use std::cmp::Reverse;
 
 /// A whole core, in the unit of [`Busy`].
@@ -146,7 +146,18 @@ impl Table {
     /// Where a target stands among those that wait for a slot. The greatest is first.
     fn turn_of(&self, member: &str, place: u32, next: Next) -> impl Ord + use<> {
         let runs = self.cases.get(member).map_or(0, |room| room.slots);
-        (next, Reverse(runs), Reverse(place))
+        // A stream of long cases can reclaim every slot while a short group waits.
+        // Give each ready group a turn before adding parallelism to another one.
+        // Listings, previous failures and unknown times keep their priority.
+        let extra = runs > 0
+            && matches!(
+                next,
+                Next::Case {
+                    failed: false,
+                    takes: Takes::Millis(_)
+                }
+            );
+        (!extra, next, Reverse(runs), Reverse(place))
     }
 
     pub(super) fn case_ended(&mut self, member: &str, room: Room) -> Result<(), String> {

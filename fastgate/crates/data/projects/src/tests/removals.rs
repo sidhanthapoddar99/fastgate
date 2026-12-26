@@ -261,6 +261,10 @@ fn a_removal_that_is_stopped_at_any_folder_is_finished_as_far_as_it_came() {
         }
         f.remove(HERE).expect_err(area.name());
         mode(&parent, 0o700);
+        if area == Area::Cache {
+            let graphs = holds::folders(&f.home, Area::RunGraphs, &id(HERE)).expect("graphs");
+            assert!(graphs.is_empty(), "passes must go before their cache files");
+        }
         assert!(removal::began(&f.home, &id(HERE)).is_some());
         assert!(!f.rows(HERE).is_empty(), "the rows go after the folders");
         assert_eq!(f.all(THERE), other);

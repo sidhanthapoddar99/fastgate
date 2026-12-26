@@ -1,19 +1,14 @@
 //! The pass of a target that borrows a service, which its owner publishes once the service ended.
 
-use super::super::{Asked, Attempt, InputStamp, PassKeys, Pending, Run, VerdictKey, VerdictPass};
-
-use fastgate_cache::ordinary::{AttemptHandoff, counted::Record};
+use super::super::{Asked, Pending, Run};
+use fastgate_cache::ordinary::counted::Record;
 
 /// Only the owner can publish a borrowing worker's pass. Until retirement
 /// the proof travels in the private worker report, never in the store.
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct DeferredPass {
     snapshot: String,
-    attempt: AttemptHandoff,
-    key: VerdictKey,
-    failed: VerdictKey,
-    pass: VerdictPass,
-    artifacts: Vec<InputStamp>,
+    target: String,
     /// What the pass counts, for one of the whole target.
     record: Option<Box<Record>>,
     /// The same green for the run graph, in the graph's own bytes, when the machine keeps one.
@@ -24,7 +19,7 @@ pub struct DeferredPass {
 impl DeferredPass {
     /// Takes the row of `target` along that waits with its pass.
     pub(in crate::verdict_cache) fn waits_with(&mut self, target: &str, row: Option<Vec<u8>>) {
-        if self.failed.target() == target {
+        if self.target == target {
             self.row = row;
         }
     }
@@ -48,20 +43,10 @@ impl Run<'_> {
         })
     }
 
-    pub(in crate::verdict_cache) fn defer(
-        &mut self,
-        pending: &Pending,
-        key: &VerdictKey,
-        pass: VerdictPass,
-        (artifacts, record): (Vec<InputStamp>, Option<Record>),
-    ) {
+    pub(in crate::verdict_cache) fn defer(&mut self, pending: &Pending, record: Option<Record>) {
         self.resources.deferred = Some(DeferredPass {
             snapshot: pending.before.key().to_owned(),
-            attempt: pending.attempt.to_handoff(),
-            key: key.clone(),
-            failed: pending.choice.failed.clone(),
-            pass,
-            artifacts,
+            target: pending.choice.failed.target().to_owned(),
             record: record.map(Box::new),
             row: None,
         });
@@ -75,20 +60,15 @@ impl Run<'_> {
         }
         let asked: Vec<Asked> = jobs.iter().map(|(ask, _)| ask.clone()).collect();
         let snapshots = self.snapshots(&asked);
-        let passes = self.passes();
         for ((target, _), proof) in jobs {
-            let keys = PassKeys {
-                pass: &proof.key,
-                failed: &proof.failed,
-            };
-            if snapshots.get(&target) == Some(&proof.snapshot)
-                && let Some(attempt) = Attempt::from_handoff(proof.attempt, &self.store)
-                && passes.may_store(&attempt, keys).is_ok()
+            if proof.target == target
+                && snapshots.get(&target) == Some(&proof.snapshot)
+                && let Some(row) = proof.row
             {
-                self.graph_word(proof.row);
-                let (pass, artifacts) = (proof.pass, proof.artifacts);
-                let stored = || passes.store(&attempt, keys, pass, artifacts).ok();
-                let _ = self.keep_counted(&target, proof.record.as_deref(), stored);
+                let _ = self.keep_counted(&target, proof.record.as_deref(), || {
+                    self.graph_word(Some(row));
+                    Some(())
+                });
             }
         }
     }

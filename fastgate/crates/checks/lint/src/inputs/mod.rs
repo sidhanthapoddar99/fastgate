@@ -317,6 +317,27 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_globs_count_each_listed_file_once() {
+        use fastgate_diag::findings::finding::Place;
+
+        let (dir, files) = project(&["src/a.ts", "src/sub/b.ts"]);
+        let place = Place {
+            root: dir.path(),
+            cwd: dir.path(),
+        };
+        for tool in [Tool::Oxlint, Tool::Ruff] {
+            let unit = unit(tool, "", &["src/**/*.ts", "src/sub/*.ts"]);
+            let paths = paths(&unit, dir.path(), &files).unwrap();
+            let lines = "src/sub/b.ts\nsrc/a.ts\nsrc/sub/b.ts\n";
+            let got = listed_matching(tool, lines, place, |file| paths.includes(&unit, file));
+            let got = got.unwrap();
+            paths.ensure_covered(&unit, &got).unwrap();
+            assert_eq!(got, files);
+            assert!(listed(tool, "src/a.ts\nsrc/a.ts\n../bad", place).is_err());
+        }
+    }
+
+    #[test]
     fn native_discovery_resolves_globs_and_a_formatter_gets_every_git_candidate() {
         let (dir, files) = project(&["w/src/a.ts", "w/src/c.json", "w/tests/t.ts", "w2/x.ts"]);
         let p = paths(

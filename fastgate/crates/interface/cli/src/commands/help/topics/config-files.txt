@@ -148,10 +148,11 @@ tools read, the settings and the tools' versions. `reuse: false` runs a check ev
 gate that has nothing else to run then answers from its green result, for up to 24 hours, and says
 so. --no-cache does it for one run.
 
-`retention.max-pass-bytes` in ~/.fastgate/fastgate.yaml sets how many bytes of passes are kept for
-each project, over all its worktrees: 512 MiB unless changed. A run over the limit removes the
-oldest passes until 90% of it is in use. Zero keeps none. `fastgate cache prune` shows what a
-clean-up by hand would take.
+The graph keeps results for up to 30 days. An unused graph goes one day after
+the limit set by retention.cache-days. For manual cleanup, retention.max-pass-bytes
+limits separate result files to 512 MiB per project by default. Run
+`fastgate cache prune` to preview removals. Changing the byte limit leaves
+graph results alone.
 
 Related:
   fastgate help selection      how a change selects tests

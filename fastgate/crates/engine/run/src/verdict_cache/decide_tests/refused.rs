@@ -22,6 +22,7 @@ fn ran(c: &Checkout, scoped: &BTreeMap<String, TargetConfig>, folder: &str, file
     let mut run = c.run_of(scoped, &c.home, &dir, &languages);
     let decided = run.decide_all(&c.asked(&names));
     assert!(decided.reused.is_empty(), "the pass was used");
+    run.mark("t.unit", Mark::Start);
     let mut report = passing_report(&names);
     let read = CompiledDigest::File(Sha256::digest(fs::read(file).unwrap()).into());
     report.targets[0].compiled_inputs = Some(CompiledInputs {

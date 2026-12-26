@@ -136,7 +136,7 @@ impl PageModel for Integrations {
     fn sections(&self, _: &Cx<'_>) -> Vec<Section> {
         let does = self.does_cells();
         let section = |name: &&str| {
-            let columns = vec![Column::left("Step", does), Column::rest("Command")];
+            let columns = vec![Column::left("Stage", does), Column::rest("Command")];
             Section::new(Some((*name).to_owned()), false, columns)
         };
         self.groups().iter().map(section).collect()

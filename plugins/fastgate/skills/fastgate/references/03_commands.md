@@ -31,7 +31,10 @@ The commands do not share one default:
 - On `gate`, `--changed` takes no ref: `fastgate gate --changed main` is a usage error (FG1001, exit 2). Use `--delta main`. `run` takes both.
 - When nothing changed, `run --changed` exits 3 (FG6026), because it checked nothing. `gate`, `lint` and `typecheck` exit 0 and say so. A ref that does not exist makes `gate --delta` exit 3 and the other commands exit 2.
 - `fastgate gate --all` checks everything, also `when: change`, but never a check with `when: asked`. It names those that it left out.
-- A new file counts as changed, so you need no `git add` for it.
+- A new file that Git would add counts as changed, so you need no `git add` for it.
+- `--changed` can miss an edit or a new file behind a tracked link to a file or folder that Git ignores. Name the destination in the check’s `reads`, for example `reads: [generated/input]` for a file or `reads: [generated/**]` for a folder.
+- If a link is untracked or filtered out, name the file it points to in `reads` too. A link to a document such as `guide.md` can otherwise miss an edit even in a plain run.
+- In a fresh worktree, run the group once before relying on `--changed` for ignored inputs learned in another worktree. Declare those inputs in `reads` to cover the first run.
 - The file that this command's own output goes to is no change, as in `fastgate run --changed HEAD > out.txt`, when Git does not track it and it was empty. Put the file of `| tee out.txt` outside the project, because fastgate can't tell who writes it.
 
 ## `fastgate plan`
@@ -73,6 +76,8 @@ Exit 1 means that a test failed, crashed or ran over its limit, or that a build 
 
 ## `fastgate gate`
 
+Keep the checkout stable until the gate ends. A file edited and restored during a test can escape the gate’s before and after checks. Rerun the gate if that happens.
+
 Runs four rungs in order, under one share of the machine:
 
 | Rung | What it runs |
@@ -91,6 +96,7 @@ Runs four rungs in order, under one share of the machine:
 | `interrupted` | you stopped it | stops with exit 130 |
 | `not-run` | an earlier rung stopped the gate | |
 
+- `6 tests ran, 7 reused` counts only the test rung. Reused cases can come from a whole group, a part, a saved Go result or a per-program pass. Skipped tests stay separate.
 - **Code that no tool looked at has a line of its own**, such as `no tool in the project: lint of web; format of web`. The gate goes on, and the code is as good as unchecked. So tell the user, and propose the tool. When it is on purpose, write `lint: false`, `format: false` or `typecheck: false` in the boundary, or `gate: { without: [lint] }` for the project.
 - **Every changed source file needs a built-in tool that looked at it** (FG9016): Rust, Python and TypeScript files in lint and type check, JavaScript in lint, and in type check when the `tsconfig.json` checks JavaScript. That holds for a tool that the project has. A `custom` does not count for it, but it is enough in a boundary without such a tool. A passing Clippy counts for both rungs. A Rust file that no `mod` line reaches is never covered: delete it or wire it in. For a gap that the project accepts, use `lint.except` or `typecheck.except` in the boundary. The rung then says `intentionally unchecked` with each file.
 - **All parts must read the same files.** When a file that a part read changes before the end, the gate exits 3 with FG9013, and names the file, the part and the time. Stop the edits and run it again: what still holds is reused. A file that no part reads may change. What to do when a test writes the file: `04_reuse.md` § Files that a run writes.
@@ -138,6 +144,8 @@ Both exit 0 when no change needed a check.
 
 ## Reading results afterwards
 
+When a recipe made a check run again, `fastgate why api.unit` shows the modified output paths recorded for that check. It gives counts for additions, removals and modified paths it cannot show. A run without a recorded comparison has no list of names.
+
 | Command | Shows |
 |---|---|
 | `fastgate last` | the latest `run` or `gate` in this worktree, its failures and its log path |
@@ -149,7 +157,6 @@ Both exit 0 when no change needed a check.
 | `fastgate analyze compare` | whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |
 | `fastgate analyze trend <check>` | one check per day and per version, and the days on which it changed |
 | `fastgate analyze reuse` | how often an earlier pass answered for a group of tests or a check of a gate, and why the others ran (`19_analyze.md` § Why checks ran again) |
-| `fastgate analyze graph` | how the project's run graph compares with the kept passes, and every green of the graph that was red (`19_analyze.md` § How the run graph compares with the passes) |
 | `fastgate analyze time` | where the time went by day, or with `--by` by project, check, command, worktree, starter, session or hour (`19_analyze.md` § The time by one thing) |
 | `fastgate analyze machine` | what the runs waited for, how many were at work at once, and how much of their memory their checks held |
 | `fastgate analyze failures` | what went red, each cause once, and the checks that were red and green in one state |
@@ -185,7 +192,7 @@ Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history)
 - `gone` also fits a project on a disk that is not mounted. Check the folder's path before you apply `--gone`.
 - An active project is refused by name (FG1035). With a filter it stays, and the others go.
 - A temporary project goes by itself seven days after its last run, so leave the ones that are not yours.
-- After an interruption run the same `fastgate projects remove` with `--apply` again: it finishes the removal. One for another project deletes only what the stopped one had already taken away.
+- Once the cache moves, the old passes are already out of use. After an interruption, repeat the same `fastgate projects remove` command with `--apply` to finish the removal. Removing a different project clears only what the interrupted command had already moved aside.
 - To try fastgate itself, give it a home of its own: `FASTGATE_HOME=$(mktemp -d) fastgate run`. Then the trial leaves nothing in the user's history.
 
 A person can do the same in the live view, so point them there when they want to look through the list and choose:

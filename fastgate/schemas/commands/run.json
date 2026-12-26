@@ -25,7 +25,6 @@
           "type": "string"
         },
         "short_id": { "$ref": "envelope.json#/$defs/short_id" },
-        "run_graph": { "$ref": "envelope.json#/$defs/run_graph" },
         "fastgate": { "type": "string", "description": "The version of fastgate that ran it. Absent when nothing of the run was kept." },
         "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "base": {
@@ -751,6 +750,11 @@
           "description": "The packages that the change reaches, in a run over a change where none of them has a test to run. They built, so the target passed with no case. Such a pass is never stored. Absent otherwise.",
           "minItems": 1,
           "items": { "type": "string" }
+        },
+        "reused_program_cases": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Cases answered from per-program passes. Absent when no program reused its pass."
         },
         "cached_by_go": {
           "type": "object",

@@ -6,6 +6,7 @@ lint: passed (<secs> s)
 typecheck: passed (<secs> s)
 test: passed (<secs> s)
 check: passed (<secs> s)
+1 test ran
 fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
 
@@ -304,7 +305,7 @@ exit: Some(0)
         "versions": {
           "written_for": null,
           "running": "<version>",
-          "reads_from": "0.9.0"
+          "reads_from": "0.9.4"
         },
         "diagnostics": [],
         "next": [
@@ -333,6 +334,7 @@ typecheck: passed (<secs> s) · reused from the last pass, nothing ran, `--no-ca
 test: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
   app.tests reused from <gate-run>
 check: passed (<secs> s)
+0 tests ran, 1 reused
 fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
 
@@ -402,12 +404,7 @@ exit: Some(0)
             "cache": {
               "state": "reused",
               "why": "the action, tools, environment and inputs match a verified pass",
-              "origin": "<gate-run>",
-              "graph": {
-                "result": "both_reuse",
-                "decided": true,
-                "origin": "<gate-run>"
-              }
+              "origin": "<gate-run>"
             },
             "proof": {
               "work": "<hex>",
@@ -421,14 +418,6 @@ exit: Some(0)
           }
         ],
         "skipped_units": [],
-        "run_graph": {
-          "both_reuse": 1,
-          "both_run": 0,
-          "only_passes_reuse": 0,
-          "only_graph_reuses": 0,
-          "not_compared": 0,
-          "wrong_greens": 0
-        },
         "lease": null,
         "threads": null,
         "memory_bytes": null,
@@ -478,12 +467,7 @@ exit: Some(0)
             "cache": {
               "state": "reused",
               "why": "the action, tools, environment and inputs match a verified pass",
-              "origin": "<gate-run>",
-              "graph": {
-                "result": "both_reuse",
-                "decided": true,
-                "origin": "<gate-run>"
-              }
+              "origin": "<gate-run>"
             },
             "proof": {
               "work": "<hex>",
@@ -497,14 +481,6 @@ exit: Some(0)
           }
         ],
         "skipped_units": [],
-        "run_graph": {
-          "both_reuse": 1,
-          "both_run": 0,
-          "only_passes_reuse": 0,
-          "only_graph_reuses": 0,
-          "not_compared": 0,
-          "wrong_greens": 0
-        },
         "lease": null,
         "threads": null,
         "memory_bytes": null,
@@ -573,12 +549,7 @@ exit: Some(0)
             "cache": {
               "state": "reused",
               "why": "the action, tools, environment and inputs match a verified pass",
-              "origin": "<gate-run>",
-              "graph": {
-                "result": "both_reuse",
-                "decided": true,
-                "origin": "<gate-run>"
-              }
+              "origin": "<gate-run>"
             },
             "settings": {
               "build": {},
@@ -630,14 +601,6 @@ exit: Some(0)
         },
         "failures": [],
         "truncated": false,
-        "run_graph": {
-          "both_reuse": 1,
-          "both_run": 0,
-          "only_passes_reuse": 0,
-          "only_graph_reuses": 0,
-          "not_compared": 0,
-          "wrong_greens": 0
-        },
         "root": "<project>",
         "diagnostics": [],
         "next": [
@@ -664,7 +627,7 @@ exit: Some(0)
         "versions": {
           "written_for": null,
           "running": "<version>",
-          "reads_from": "0.9.0"
+          "reads_from": "0.9.4"
         },
         "diagnostics": [],
         "next": [

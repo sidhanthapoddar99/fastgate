@@ -15,13 +15,13 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "One row",
-        "One target and one cause are one row, with the most that one change of it wins. The \
+        "One check and one cause are one row, with the most that one change of it wins. The \
          details name each way to do it, and Tab goes to the next one.",
     ),
     ("measured", "So much time went there."),
     (
         "at most",
-        "No change to what it names wins more. A faster or a split target wins a part of it.",
+        "No change to what it names wins more. A faster or a split check wins a part of it.",
     ),
     (
         "likely",
@@ -30,7 +30,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "left out",
         "What the last gate did not find any more, and what has no measured gain, such as one \
-         case of a target. l shows them. One that a person marked stays in the list.",
+         case of a check. l shows them. One that a person marked stays in the list.",
     ),
     (
         "Status",

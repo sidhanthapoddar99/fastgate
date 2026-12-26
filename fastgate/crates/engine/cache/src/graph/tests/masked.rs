@@ -29,9 +29,8 @@ fn a_name_with_a_secret_is_masked_and_leaves_the_question_open() {
         match name {
             "a.h" => drop(proved(reply)),
             _ => {
-                let why = "a file with a name that is masked or no text may have changed since the \
-                           run looked at its passes";
-                assert_eq!(reply, Reply::Unknown(why.into()));
+                let why = "a file with a name that is masked or no text may have changed since";
+                assert_eq!(reply.unwrap_err(), Reply::Unproved(why.into()));
             }
         }
     }

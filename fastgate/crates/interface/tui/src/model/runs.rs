@@ -33,7 +33,7 @@ pub(crate) fn run_name(r: &CommandRun) -> String {
             _ => r.command.clone(),
         },
         [one] => (*one).to_owned(),
-        all => format!("{} targets", all.len()),
+        all => format!("{} checks", all.len()),
     }
 }
 

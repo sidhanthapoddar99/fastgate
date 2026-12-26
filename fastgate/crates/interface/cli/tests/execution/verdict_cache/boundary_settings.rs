@@ -1,5 +1,5 @@
 //! Boundary settings in complete runs: whether docs count, and a boundary's own file and the ignore
-//! list, which must be committed before a scoped pass is reused.
+//! list. Only the ignore list needs a commit before a scoped pass is reused.
 
 use crate::common::{Sample, commit, document, stdout};
 use serde_json::Value;
@@ -89,28 +89,23 @@ fn plain(sample: &Sample) -> String {
     stdout(&out)
 }
 
-/// A pass counts the values of the file, so the first run after another value has no pass to lose.
+/// A new project can reuse a pass before its first commit. Changing the paths must still count.
 #[test]
-fn an_uncommitted_config_is_told_only_where_a_pass_matches() {
+fn an_uncommitted_config_reuses_only_a_matching_pass() {
     let sample = project();
-    let note = format!("`{UI}` ran although its pass matches");
-    let told = |sample: &Sample| plain(sample).contains(&note);
-    commit(sample.dir.path(), "the config");
-    assert!(!told(&sample), "there is no pass yet");
     for paths in ["'web/**', 'one/**'", "'web/**', 'two/**'"] {
         sample.write(FRONT, &front(paths, ""));
-        assert!(!told(&sample), "{paths}: no pass is over these paths yet");
-        assert!(told(&sample), "{paths}: now one is");
+        run(&sample, "fresh");
+        run(&sample, "reused");
     }
-    commit(sample.dir.path(), "the edit");
-    assert!(!told(&sample), "the pass answers");
+    commit(sample.dir.path(), "the config");
     run(&sample, "reused");
 }
 
 /// `file` holding `first` does not count the generated file `made`, and holding `second` does.
-/// Uncommitted, it never authorizes a scoped pass; once committed, its lines decide what counts.
+/// Only a changed ignore list waits for a commit before the pass answers.
 #[track_caller]
-fn decides_once_committed(sample: &Sample, file: &str, made: &str, [first, second]: [&str; 2]) {
+fn changes_the_inputs(sample: &Sample, file: &str, made: &str, [first, second]: [&str; 2]) {
     sample.write(file, first);
     commit(sample.dir.path(), "leave the generated files out");
     run(sample, "fresh");
@@ -119,7 +114,12 @@ fn decides_once_committed(sample: &Sample, file: &str, made: &str, [first, secon
 
     sample.write(file, second);
     crate::common::git(sample.dir.path(), &["add", "--", file]);
-    draft(sample, file);
+    if file == FRONT {
+        run(sample, "fresh");
+        run(sample, "reused");
+    } else {
+        draft(sample, file);
+    }
     commit(sample.dir.path(), "count the generated file");
     run(sample, "reused");
     sample.write(made, "third");
@@ -127,13 +127,13 @@ fn decides_once_committed(sample: &Sample, file: &str, made: &str, [first, secon
 }
 
 #[test]
-fn a_boundarys_file_must_be_committed_before_its_lines_decide_a_pass() {
+fn a_staged_boundary_already_counts_the_files_it_adds() {
     let sample = project();
     let texts = [
         front("'web/**', '!web/gen/**'", ""),
         front("'web/**', '!web/gen/**', web/gen/out.txt", ""),
     ];
-    decides_once_committed(&sample, FRONT, MADE, [&texts[0], &texts[1]]);
+    changes_the_inputs(&sample, FRONT, MADE, [&texts[0], &texts[1]]);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn the_ignore_list_must_be_committed_before_its_lines_decide_a_pass() {
     commit(sample.dir.path(), "a reviewed ignore list");
     run(&sample, "reused");
     let texts = ["web/gen/*\n", "web/gen/*\n!/web/gen/out.txt\n"];
-    decides_once_committed(&sample, IGNORED, MADE, texts);
+    changes_the_inputs(&sample, IGNORED, MADE, texts);
 }
 
 /// A folder may have the name of a secret. Its ignore list counts like any other, and the project
@@ -157,7 +157,7 @@ fn an_ignore_list_in_a_folder_named_like_a_secret_decides_a_pass() {
     let made = "web/api-key/gen/out.txt";
     sample.write(made, "first");
     let texts = ["gen/*\n", "gen/*\n!/gen/out.txt\n"];
-    decides_once_committed(&sample, "web/api-key/.fastignore", made, texts);
+    changes_the_inputs(&sample, "web/api-key/.fastignore", made, texts);
 }
 
 #[test]

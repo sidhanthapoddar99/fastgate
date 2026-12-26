@@ -111,7 +111,7 @@ fn a_bar_is_as_long_as_its_time_when_the_target_waited_for_a_shared_build() {
         let place = super::row_of(&screen, "b ");
         stage.mouse(MouseEventKind::Moved, place);
         let over = stage.screen(size.0, size.1);
-        let told = match screen.contains("Targets  ") {
+        let told = match screen.contains("Checks  ") {
             true => " 1.1s ",
             false => "1.1s for a build it shares",
         };

@@ -127,12 +127,31 @@ fn a_pass_from_another_worktree_leaves_a_link_to_its_work() {
 
 #[cfg(all(test, unix))]
 mod images {
+    use std::os::unix::fs::PermissionsExt;
+    fn with_image() -> Checkout {
+        let mut checkout = Checkout::new(vec!["service".into(), "ordinary".into()], |_| "note");
+        let path = checkout
+            .loaded
+            .root
+            .join(".fastgate/boundaries/service.yaml");
+        let source = fs::read_to_string(&path).unwrap();
+        let text = source.replace("unit: {", "unit: { container-images: ['db:1'],");
+        assert_ne!(text, source);
+        fs::write(path, text).unwrap();
+        crate::verdict_cache::tests::committed_checkout(&checkout.loaded.root);
+        checkout.loaded = load(&checkout.loaded.options).unwrap();
+        let client = checkout.dir.path().join("bin/docker");
+        fs::write(&client, "#!/bin/sh\necho sha256:B\n").unwrap();
+        fs::set_permissions(client, fs::Permissions::from_mode(0o700)).unwrap();
+        checkout
+    }
+
     use super::*;
 
     /// Its ID may be read by anybody, and says which image it was.
     #[test]
     fn a_row_names_the_image_of_its_containers() {
-        let checkout = legacy::with_image();
+        let checkout = with_image();
         let lang = StubRust::default();
         let languages = Languages::new().with(&lang);
         let dir = checkout.claim("images");

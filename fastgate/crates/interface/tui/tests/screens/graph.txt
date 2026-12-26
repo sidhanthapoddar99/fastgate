@@ -1,4 +1,4 @@
-=== 13 targets, 110 cells, 24 lines ===
+=== 13 checks, 110 cells, 24 lines ===
  Scripts                 Tests
  ✓ gen-types   3s  ───┬─ ✓ parser         480 passed    28s
                       ├─ ✓ api            1,208 passed  47s
@@ -11,8 +11,8 @@
                          ✓ docs           12 passed      6s
  = 4 reused: queue, status, store, web  z shows each
 ◂ browser ended last, and it started once ui-bundle was done
-Builds are not recorded one by one: each is in the time of its target
-=== 13 targets, 56 cells, 16 lines ===
+Builds are not recorded one by one: each is in the time of its check
+=== 13 checks, 56 cells, 16 lines ===
  ✓ gen-types                                        3s
  ├ ✓ parser         480 passed                     28s
  ├ ✓ api            1,208 passed                   47s
@@ -28,8 +28,8 @@ Builds are not recorded one by one: each is in the time of its target
 ◂ browser ended last, and it started once ui-bundle was
 done
 Builds are not recorded one by one: each is in the time
-of its target
-=== 13 targets, a red script, 110 cells, 24 lines ===
+of its check
+=== 13 checks, a red script, 110 cells, 24 lines ===
  Scripts                           Tests
  ✓ gen-types             3s  ━━━┱─ ✓ parser         480 passed       28s
                                 ┡━ ✓ api            1,208 passed     47s ◂
@@ -42,8 +42,8 @@ of its target
                                    ✓ docs           12 passed         6s
  = 4 reused: queue, status, store, web  z shows each
 ◂ api ended last, and it started once gen-types was done
-Builds are not recorded one by one: each is in the time of its target
-=== 13 targets, a red script, 56 cells, 16 lines ===
+Builds are not recorded one by one: each is in the time of its check
+=== 13 checks, a red script, 56 cells, 16 lines ===
  ✓ gen-types                                        3s
  ┠ ✓ parser         480 passed                     28s
  ┡ ✓ api            1,208 passed                   47s ◂
@@ -58,8 +58,8 @@ Builds are not recorded one by one: each is in the time of its target
  = 4 reused: queue, status, store, web  z shows each
 ◂ api ended last, and it started once gen-types was done
 Builds are not recorded one by one: each is in the time
-of its target
-=== 13 targets at work, 110 cells, 24 lines ===
+of its check
+=== 13 checks at work, 110 cells, 24 lines ===
  Scripts                        Tests
  ✓ gen-types          3s  ───┬─ ▶ parser                  16s of ~28s
                              ├─ ▶ api                     16s of ~28s
@@ -74,7 +74,7 @@ of its target
                                 ▶ vector                  16s of ~28s
                                 · db-migrations  ready           ~28s
                                 ✓ docs                             6s
-=== 13 targets at work, 56 cells, 16 lines ===
+=== 13 checks at work, 56 cells, 16 lines ===
  ✓ gen-types                                        3s
  ├ ▶ parser                                16s of ~28s
  ├ ▶ api                                   16s of ~28s
@@ -90,7 +90,7 @@ of its target
  ▶ vector                                  16s of ~28s
  · db-migrations    ready                         ~28s
  ✓ docs                                             6s
-=== 13 targets at work, one red, 110 cells, 24 lines ===
+=== 13 checks at work, one red, 110 cells, 24 lines ===
  Scripts                        Tests
  ✓ gen-types          3s  ───┬─ ✗ parser                           6s
                              ├─ ▶ api                     16s of ~28s
@@ -105,7 +105,7 @@ of its target
                                 ▶ vector                  16s of ~28s
                                 · db-migrations  ready           ~28s
                                 ✓ docs                             6s
-=== 13 targets at work, one red, 56 cells, 16 lines ===
+=== 13 checks at work, one red, 56 cells, 16 lines ===
  ✓ gen-types                                        3s
  ├ ✗ parser                                         6s
  ├ ▶ api                                   16s of ~28s
@@ -128,7 +128,7 @@ of its target
  = 2 reused: web, typecheck  z shows each
 ◂ api ended last, and it started once gen-types was done
 It waited 4s for a free build folder before it queued
-Builds are not recorded one by one: each is in the time of its target
+Builds are not recorded one by one: each is in the time of its check
 === a gate, 56 cells, 16 lines ===
  ✓ fetch-rules                   2s
  └ ✓ lint         3 checks      10s
@@ -138,7 +138,7 @@ Builds are not recorded one by one: each is in the time of its target
 ◂ api ended last, and it started once gen-types was done
 It waited 4s for a free build folder before it queued
 Builds are not recorded one by one: each is in the time
-of its target
+of its check
 === one shared build, 110 cells, 24 lines ===
  Scripts              Builds               Tests
  ✓ gen-types  3s  ━━━ ✓ api, web  16s  ━┯━ ✓ api-tests  1,208 passed                   9s ◂
@@ -189,7 +189,7 @@ then core-cli 52s set the end
 core-http waited 41s for the build that core-api made
 core-queue waited 41s for the build that core-api made,
 and 5 more waited
-=== 100 targets, 110 cells, 24 lines ===
+=== 100 checks, 110 cells, 24 lines ===
  Scripts              Tests
  ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed    13s
                    ├─ ✓ crate-17  40 passed    12s
@@ -213,8 +213,8 @@ and 5 more waited
                       ✓ crate-72  40 passed    12s
                       ✓ 28 more   passed     ≤ 11s
 ◂ crate-97 ended last
-Builds are not recorded one by one: each is in the time of its target
-=== 100 targets, 56 cells, 16 lines ===
+Builds are not recorded one by one: each is in the time of its check
+=== 100 checks, 56 cells, 16 lines ===
  ✓ gen-types                  3s
  ├ ✓ crate-14   40 passed    13s
  ├ ✓ crate-25   40 passed    13s
@@ -230,8 +230,8 @@ Builds are not recorded one by one: each is in the time of its target
  ✓ 31 more      passed     ≤ 12s
 ◂ crate-97 ended last
 Builds are not recorded one by one: each is in the time
-of its target
-=== 100 targets, one red, 110 cells, 24 lines ===
+of its check
+=== 100 checks, one red, 110 cells, 24 lines ===
  Scripts              Tests
  ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed                                  13s
                    ├─ ✓ crate-17  40 passed                                  12s
@@ -255,8 +255,8 @@ of its target
                       ✓ crate-72  40 passed                                  12s
                       ! 27 more   4 not run, 23 passed                     ≤ 11s
 ◂ crate-80 ended last
-Builds are not recorded one by one: each is in the time of its target
-=== 100 targets, one red, 56 cells, 16 lines ===
+Builds are not recorded one by one: each is in the time of its check
+=== 100 checks, one red, 56 cells, 16 lines ===
  ✓ gen-types                                        3s
  ├ ✓ crate-14   40 passed                          13s
  ├ ✓ crate-25   40 passed                          13s
@@ -272,8 +272,8 @@ Builds are not recorded one by one: each is in the time of its target
  ! 30 more      4 not run, 26 passed             ≤ 12s
 ◂ crate-80 ended last
 Builds are not recorded one by one: each is in the time
-of its target
-=== 100 targets at work, 110 cells, 24 lines ===
+of its check
+=== 100 checks at work, 110 cells, 24 lines ===
  Scripts                      Tests
  ✓ gen-types          2s  ─┬─ ▶ crate-31          11s of ~28s
                            ├─ ▶ crate-32          11s of ~28s
@@ -298,7 +298,7 @@ of its target
                               · crate-45  ready          ~28s
                               · crate-48  ready          ~28s
                               · 27 more   17 ready, 10 passed
-=== 100 targets at work, 56 cells, 16 lines ===
+=== 100 checks at work, 56 cells, 16 lines ===
  ✓ gen-types                     2s
  ├ ▶ crate-31           11s of ~28s
  ├ ▶ crate-32           11s of ~28s
@@ -315,7 +315,7 @@ of its target
  ▷ crate-39             10s of ~28s
  · crate-42     ready          ~28s
  · 29 more      19 ready, 10 passed
-=== 100 targets at work, one red, 110 cells, 24 lines ===
+=== 100 checks at work, one red, 110 cells, 24 lines ===
  Scripts                      Tests
  ✓ gen-types          2s  ─┬─ ✓ crate-01                                  5.1s
                            ├─ ✓ crate-02                                  5.2s
@@ -340,7 +340,7 @@ of its target
                               ▷ crate-36                           10s of ~28s
                               ▷ crate-39                           10s of ~28s
                               ! 26 more   20 not run, 6 passed
-=== 100 targets at work, one red, 56 cells, 16 lines ===
+=== 100 checks at work, one red, 56 cells, 16 lines ===
  ✓ gen-types                                      2s
  ├ ✓ crate-01                                   5.1s
  ├ ✗ crate-07   60 not started after it           5s

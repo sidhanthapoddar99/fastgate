@@ -16,7 +16,7 @@ const HIGH: (u16, u16) = (160, 90);
 fn table(screen: &str) -> Vec<(u16, String)> {
     let lines = (0u16..).zip(screen.lines());
     let mut lines = lines.filter_map(|(y, line)| Some((y, inside(line)?.to_owned())));
-    let head = lines.by_ref().find(|(_, line)| line.contains("Targets  "));
+    let head = lines.by_ref().find(|(_, line)| line.contains("Checks  "));
     let mut found: Vec<_> = head.into_iter().collect();
     for (y, line) in lines {
         let last = line.contains("whole run");
@@ -90,7 +90,7 @@ fn the_heading_is_the_legend_and_every_row_adds_up() {
     let (_, screen) = at_size(|_| (), HIGH);
     let table = table(&screen);
     let row = |n: usize| words(&table[n].1);
-    let head = ["Targets", "Threads", "· Wait", "▓ Build", "█ Test"];
+    let head = ["Checks", "Threads", "· Wait", "▓ Build", "█ Test"];
     assert_eq!(row(0)[..5], head, "{screen}");
     let rest = ["░▒ Others", "Total", "Memory", "Written", "Note"];
     assert_eq!(row(0)[5..], rest, "{screen}");
@@ -184,7 +184,7 @@ fn what_is_out_of_view_is_counted_and_the_table_follows_the_chosen_target() {
     let (mut stage, screen) = at_size(fourteen, HIGH);
     // Fourteen targets, of which eight are in view.
     assert_eq!(names(&screen).len(), 8, "{screen}");
-    says(&screen, &["  6 more below  ", "14 targets"]);
+    says(&screen, &["  6 more below  ", "14 checks"]);
     assert!(!screen.contains("more above"), "{screen}");
     let ruled = |line: &&str| line.contains("more below") && line.contains('─');
     assert!(
@@ -198,7 +198,7 @@ fn what_is_out_of_view_is_counted_and_the_table_follows_the_chosen_target() {
         assert_eq!(marked.len(), 2, "its bar and its row\n{screen}");
         assert_eq!(marked[0], marked[1], "{screen}");
         assert_eq!(names(&screen).len(), 8, "{screen}");
-        says(&screen, &["Targets  ", "whole run"]);
+        says(&screen, &["Checks  ", "whole run"]);
     }
 }
 
@@ -206,7 +206,7 @@ fn what_is_out_of_view_is_counted_and_the_table_follows_the_chosen_target() {
 fn the_wheel_moves_the_rows_and_leaves_the_log_and_the_ends_alone() {
     let (mut stage, screen) = at_size(fourteen, HIGH);
     // Over the heading, where no box of the mouse covers a row.
-    let over = at(&screen, "Targets");
+    let over = at(&screen, "Checks");
     let log = |screen: &str| screen.split("╭ Log of").nth(1).map(str::to_owned);
     let first = names(&screen);
     stage.mouse(MouseEventKind::ScrollDown, over);
@@ -247,7 +247,7 @@ fn a_bar_whose_row_is_out_of_view_brings_it_there() {
     let bars = screen.lines().filter_map(inside).map(words);
     let bars = bars.filter_map(|words| words.first().map(|w| (*w).to_owned()));
     let hidden = bars
-        .take_while(|name| name != "Targets")
+        .take_while(|name| name != "Checks")
         .filter(|name| name.starts_with("part-") && !names(&screen).contains(name))
         .last();
     let hidden = hidden.expect("a bar without its row");

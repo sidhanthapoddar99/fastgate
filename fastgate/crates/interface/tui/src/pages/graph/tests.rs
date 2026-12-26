@@ -20,21 +20,21 @@ fn live(run: &Running) -> Graph {
 /// Every shape of run, by name.
 fn all() -> Vec<(&'static str, Graph)> {
     vec![
-        ("13 targets", graph(&graphs::thirteen(false))),
-        ("13 targets, a red script", graph(&graphs::thirteen(true))),
-        ("13 targets at work", live(&graphs::thirteen_now(false))),
+        ("13 checks", graph(&graphs::thirteen(false))),
+        ("13 checks, a red script", graph(&graphs::thirteen(true))),
+        ("13 checks at work", live(&graphs::thirteen_now(false))),
         (
-            "13 targets at work, one red",
+            "13 checks at work, one red",
             live(&graphs::thirteen_now(true)),
         ),
         ("a gate", graph(&graphs::checked())),
         ("one shared build", graph(&graphs::two_of_one_build())),
         ("three shared builds", graph(&graphs::three_builds())),
-        ("100 targets", graph(&graphs::hundred(false))),
-        ("100 targets, one red", graph(&graphs::hundred(true))),
-        ("100 targets at work", live(&graphs::hundred_now(false))),
+        ("100 checks", graph(&graphs::hundred(false))),
+        ("100 checks, one red", graph(&graphs::hundred(true))),
+        ("100 checks at work", live(&graphs::hundred_now(false))),
         (
-            "100 targets at work, one red",
+            "100 checks at work, one red",
             live(&graphs::hundred_now(true)),
         ),
     ]
@@ -367,15 +367,15 @@ fn the_longest_waits_for_a_build_are_named_and_the_others_counted() {
 fn shown() -> Vec<(&'static str, &'static str, Status)> {
     let (ended, line, now) = ("2 enter v", "2 enter", "1 v");
     vec![
-        ("13 targets", ended, with_run(graphs::thirteen(false))),
+        ("13 checks", ended, with_run(graphs::thirteen(false))),
         (
-            "13 targets, a red script",
+            "13 checks, a red script",
             ended,
             with_run(graphs::thirteen(true)),
         ),
-        ("100 targets", ended, with_run(graphs::hundred(false))),
+        ("100 checks", ended, with_run(graphs::hundred(false))),
         (
-            "100 targets, one red",
+            "100 checks, one red",
             ended,
             with_run(graphs::hundred(true)),
         ),

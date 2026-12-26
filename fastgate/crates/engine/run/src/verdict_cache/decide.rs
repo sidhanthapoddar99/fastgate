@@ -10,19 +10,18 @@
 //! every first look has ended: it asks Git and the disk again. Any target whose inputs moved
 //! between looks, or whose snapshot thread panicked, runs fresh.
 
-use super::graph::Passes;
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::miss::NO_MATCH;
-use super::narrowed::{Builds, Found, Keys, Place};
+use super::narrowed::{Builds, Keys, Place};
 use super::snapshot::{Snapshot, until};
 use super::{Choice, Pending, Run, Told, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
-use fastgate_cache::declared::{Listing, Stamps};
+use fastgate_cache::declared::Listing;
+use fastgate_cache::graph::Reply;
 use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
-    Lookup, PassKeys, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope,
-    VerdictState, Within,
+    SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -173,7 +172,6 @@ impl<'a> Run<'a> {
         };
         let looked = jobs.into_iter().zip(taken);
         let mut matched = self.look_up_all(looked, &lookups, &mut decided.snapshots);
-        self.tell_no_blocks();
         // Only a pass that a run can repeat is drawn, and none of a target that always runs,
         // because every other gate runs it anyway.
         let others = matched.extract_if(.., |found| {
@@ -184,7 +182,6 @@ impl<'a> Run<'a> {
             && let Some(place) = self.checks.draw(matched.len())
         {
             let Matched { looked, pass, .. } = matched.remove(place);
-            self.graph_ask(&looked, Passes::Match(None), lookups.stamps());
             self.verify(looked, pass);
         }
         for target in asked.iter().map(|(target, _)| target) {
@@ -393,45 +390,22 @@ impl<'a> Run<'a> {
         }
         // One config check after every second look covers each of them.
         let config = !confirmed.is_empty() && self.config_matches();
-        let passes = self.passes();
-        // A plan leaves a target out only for a pass that this checkout made itself.
-        let made = match self.selecting {
-            true => Within::Checkout,
-            false => Within::Project,
-        };
         let by_graph = self.graph_confirms(confirmations.stamps());
         let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
             if !config {
                 return Err(Unkeyable::new("the config changed during lookup".into()));
             }
-            let pending = &found.looked.pending;
-            if let Some(by) = &found.place.by_graph {
-                return by_graph.look(pending, by).map_err(Unkeyable::new);
-            }
-            let keys = PassKeys {
-                pass: &found.place.key,
-                failed: &pending.choice.failed,
-            };
-            passes
-                .accept(&pending.attempt, keys, made, confirmations.stamps())
-                .map_err(Unkeyable::new)
+            by_graph.look(&found.place.by_graph).map_err(Unkeyable::new)
         });
-        let taken = confirmed
+        let taken: Vec<_> = confirmed
             .iter()
             .zip(&outcomes)
-            .filter_map(|(found, outcome)| {
-                let by = found.place.by_graph.as_deref()?;
-                outcome.is_ok().then_some((&found.looked.pending, by))
-            });
-        let taken: Vec<_> = taken.collect();
-        let mut accepted = by_graph
-            .accept(passes, &taken, self.snapshot_width())
-            .into_iter();
+            .filter_map(|(found, outcome)| outcome.is_ok().then_some(found.place.by_graph.as_ref()))
+            .collect();
+        let mut accepted = by_graph.accept(&taken).into_iter();
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
-            let outcome = outcome.and_then(|artifacts| match found.place.by_graph {
-                Some(_) => accepted.next().expect("one for each").map(|()| artifacts),
-                None => Ok(artifacts),
-            });
+            let outcome = outcome
+                .and_then(|artifacts| accepted.next().expect("one for each").map(|()| artifacts));
             let artifacts = match outcome {
                 Ok(artifacts) => artifacts,
                 Err(why) => {
@@ -443,7 +417,7 @@ impl<'a> Run<'a> {
             let target = found.looked.target.clone();
             let cases = found.pass.cases.exact.clone();
             let glob_reads = found.looked.pending.before.ignored().read_files();
-            match self.settle(found, (&artifacts, since), confirmations.stamps()) {
+            match self.settle(found, (&artifacts, since)) {
                 Some(reused) => {
                     if !glob_reads.is_empty() {
                         decided.glob_reads.insert(target.clone(), glob_reads);
@@ -507,7 +481,7 @@ impl<'a> Run<'a> {
         };
         let chosen = self.filters.key(target);
         let narrowed = part.is_some() || !chosen.is_empty();
-        let mut keys = Keys {
+        let keys = Keys {
             own: builds(part.unwrap_or(run), &chosen)?,
             whole: narrowed.then(|| builds(run, &[])).flatten(),
             tests_from: before.tests_from,
@@ -519,8 +493,6 @@ impl<'a> Run<'a> {
                 }
             },
         };
-        let failed = keys.failed.clone();
-        self.passes().since_failure(keys.passes_mut(), &failed);
         Some(keys)
     }
 
@@ -549,7 +521,7 @@ impl<'a> Run<'a> {
         self.read.insert(target.clone());
         self.warn_computed(&target, &before.computed);
         self.warn_wrapped(&target, before.wrapped.as_ref());
-        let Some(mut keys) = self.keys(&target, &environment, &before) else {
+        let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
         self.note_start(&target, &before, snapshots);
@@ -557,35 +529,15 @@ impl<'a> Run<'a> {
             true => SampleRate::NEVER,
             false => self.checks.rate(self.drawn.contains(&target)),
         };
-        let Found {
-            attempt,
-            decision,
-            place,
-        } = match self.find(&target, &keys, listing.stamps(), sample) {
-            Ok(found) => found,
-            Err(why) => {
-                self.refuse_known(target, why, &keys.failed);
-                return Ok(None);
-            }
-        };
-        let of = self.part(&target).map(|part| format!(" of {part}"));
-        let of = of.unwrap_or_default();
-        let kept = self.only_keeps(&target) && matches!(decision, Lookup::Hit(_));
-        let refused = decision.refused();
-        let mut note = fresh(&match refused {
-            _ if kept => before.draft.clone().unwrap_or_else(|| {
-                if super::always::missing_reads(self.loaded, &target) {
-                    ONLY_KEPT_NO_READS.to_owned()
-                } else {
-                    ONLY_KEPT.to_owned()
-                }
-            }),
-            Some(why) => format!("the matching pass{of} was not used: {why}"),
-            None => format!("{NO_MATCH}{of}"),
-        });
-        let missed = matches!(decision, Lookup::Miss(_)) && refused.is_none();
-        let tried: Vec<_> = keys.passes().collect();
-        self.note_changes(&mut note, &target, &tried, missed);
+        if let Err(why) = self.store.reuse_allowed(&target) {
+            self.refuse_known(target, why, &keys.failed);
+            return Ok(None);
+        }
+        let of = self
+            .part(&target)
+            .map(|part| format!(" of {part}"))
+            .unwrap_or_default();
+        let mut note = fresh(format!("{NO_MATCH}{of}"));
         let unwatched = before.inputs().whole().unwatched();
         for path in unwatched.iter().take(UNWATCHED) {
             match self.visible_ignored(path) {
@@ -593,18 +545,17 @@ impl<'a> Run<'a> {
                 None => note.protected_unwatched += 1,
             }
         }
+        let build_reason = keys.build_reason();
         let builds = keys.answering();
-        let whole = keys.whole.take();
+        let whole = keys.whole;
         let mut looked = Looked {
             target,
             pending: Pending {
                 choice: Choice {
                     builds,
-                    missed: matches!(decision, Lookup::Miss(_)),
-                    matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
+                    matched: false,
                     key: keys.own.alone,
                     grouped: keys.own.grouped,
-                    taken_back: self.store.taken_back(keys.failed.target()),
                     failed: keys.failed,
                     sampled: None,
                 },
@@ -614,7 +565,6 @@ impl<'a> Run<'a> {
                 program_withheld: None,
                 learned: boundary::Recorded::default(),
                 unread: false,
-                attempt,
                 before,
                 later: None,
                 environment,
@@ -622,31 +572,63 @@ impl<'a> Run<'a> {
             },
             note,
         };
-        let look = (listing.stamps(), sample);
-        let (decision, place) =
-            self.graph_decision(&mut looked, (decision, place), whole.as_ref(), look);
-        if self.refuses_part(&looked.target) && matches!(decision, Lookup::Miss(_)) {
-            let why = match looked.pending.choice.matched {
-                true => format!("{}; {}", looked.note.why, super::narrowed::NO_PART),
-                false => super::narrowed::NO_PART.to_owned(),
-            };
-            self.refuse_known(looked.target, why, &looked.pending.choice.failed);
-            return Ok(None);
-        }
-        Ok(self.sort(looked, decision, (place, listing.stamps())))
+        let answer = if self.audit {
+            Err(Reply::Unknown("a read audit runs every target".into()))
+        } else {
+            self.graph_answer(&looked, whole.as_ref(), listing.stamps())
+        };
+        let choice = &mut looked.pending.choice;
+        choice.matched = answer.is_ok();
+        let tried: Vec<_> = std::iter::once(&choice.key)
+            .chain(&choice.grouped)
+            .chain(whole.iter().flat_map(Builds::each))
+            .collect();
+        self.note_changes(&mut looked.note, &looked.target, &tried, !choice.matched);
+        let (pass, place) = match answer {
+            Ok(hit) => hit,
+            Err(reply) => {
+                if self.refuses_part(&looked.target) {
+                    self.refuse_known(
+                        looked.target,
+                        super::narrowed::NO_PART.into(),
+                        &choice.failed,
+                    );
+                    return Ok(None);
+                }
+                if let Some(why) = reply.reason(build_reason) {
+                    if looked.note.compared_with.is_some() {
+                        looked.note.why.push_str(&format!(". {why}"));
+                    } else {
+                        looked.note.why = format!("the matching pass{of} was not used: {why}");
+                    }
+                }
+                if !self.confirms
+                    && let Some(why) = looked.pending.before.draft.take()
+                {
+                    looked.note.why = why;
+                }
+                self.wait(looked, None);
+                return Ok(None);
+            }
+        };
+        Ok(self.sort(looked, pass, place, sample))
     }
 
-    /// A first look's match, which waits for its second look, or else the decision kept: a miss,
-    /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
-    /// would, then runs fresh to compare.
     fn sort(
         &mut self,
         mut looked: Looked,
-        decision: Lookup<VerdictPass>,
-        (place, stamps): (Place, &Arc<Stamps>),
+        pass: VerdictPass,
+        place: Place,
+        sample: SampleRate,
     ) -> Option<Matched> {
-        // A read audit runs every target fresh, whatever the store holds.
-        if self.audit || self.only_keeps(&looked.target) {
+        if self.only_keeps(&looked.target) {
+            looked.note.why = looked.pending.before.draft.take().unwrap_or_else(|| {
+                if super::always::missing_reads(self.loaded, &looked.target) {
+                    ONLY_KEPT_NO_READS.to_owned()
+                } else {
+                    ONLY_KEPT.to_owned()
+                }
+            });
             self.wait(looked, None);
             return None;
         }
@@ -654,30 +636,26 @@ impl<'a> Run<'a> {
             && let Some(why) = looked.pending.before.draft.take()
         {
             looked.note.why = why;
-            // The pass that matches and answers nothing for this reason alone. A person hears of that.
-            if let Lookup::Hit(pass) | Lookup::Sample(pass) = &decision {
-                looked.note.origin = Some(pass.origin.clone());
-            }
-            self.graph_ask(&looked, Passes::Run, stamps);
+            looked.note.origin = Some(pass.origin.clone());
             self.wait(looked, None);
             return None;
         }
-        match decision {
-            Lookup::Sample(pass) if self.shadow.is_none() => {
-                self.graph_ask(&looked, Passes::Match(None), stamps);
+        if sample.draw(1).is_some() && self.shadow.is_none() {
+            if place.checkable {
                 self.verify(looked, pass);
-                None
+            } else {
+                looked.note.why =
+                    "the check runs to verify a result covering more than this run can repeat"
+                        .into();
+                self.wait(looked, None);
             }
-            Lookup::Hit(pass) | Lookup::Sample(pass) => Some(Matched {
+            None
+        } else {
+            Some(Matched {
                 looked,
                 pass,
                 place,
-            }),
-            _ => {
-                self.graph_ask(&looked, Passes::Run, stamps);
-                self.wait(looked, None);
-                None
-            }
+            })
         }
     }
 
@@ -778,7 +756,6 @@ impl<'a> Run<'a> {
         &mut self,
         found: Matched,
         (artifacts, since): (&[InputStamp], (i64, i64)),
-        stamps: &Arc<Stamps>,
     ) -> Option<Reused> {
         let Matched {
             mut looked,
@@ -787,7 +764,7 @@ impl<'a> Run<'a> {
         } = found;
         looked.note.origin = Some(pass.origin.clone());
         let evidence = self.store.evidence(&self.loaded.root, artifacts);
-        self.graph_ask(&looked, Passes::Match(Some(evidence)), stamps);
+        self.graph_matched(&looked.target, &looked.pending.choice);
         if let Some(ledger) = self.shadow.as_mut() {
             looked.note.state = VerdictState::Sampled;
             looked.note.why = "shadow mode: a matching verified pass was found, and the target \

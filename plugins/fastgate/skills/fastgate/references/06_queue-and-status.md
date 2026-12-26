@@ -18,10 +18,13 @@ A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thre
 - A run that holds its share can still wait before a command, while the machine is short of memory: `<check> waits for room to start a command: <what is lacking>`. This counts against no time limit of a test. Do not stop such a run.
 - The wait in the queue counts against `limit`. A run that is still waiting then ends with FG8011 and exit 3, because nothing started.
 - fastgate starts nothing new while a disk is almost full (`reserve.disk-floor`). Free some space then. FG8036 and FG8037 name the disk.
+- On Linux, a temporary folder with no free space or inodes stops the run with exit 3. Check the named folder with `df -h /tmp` and `df -i /tmp`, replacing `/tmp` with that path. `FASTGATE_TMPFS_DIR` can select a private or sticky tmpfs for the queue’s `TMPDIR`. Runner scratch prefers the account’s private runtime folder in RAM.
 - Once a run has waited for 10 minutes, no newer run may pass it (`reserve.starve-after`).
 - `<check>: <test> has run 2m03s, usually within 400ms` means that the run waits for that test and not for the machine. Read `07_flaky-and-slow.md` § A test that hangs.
 
 ## Threads and memory
+
+When Rust groups share threads, listing tests, rerunning failures and trying untimed tests come first. Among timed tests, a group with no test running gets a free thread before another group gets an extra one, if the test fits in memory. Otherwise the longest test goes first.
 
 **A project's config has no number of threads and no memory**, because a number that fits one machine is wrong on the next. fastgate divides the machine between the runs, and a run's threads between its checks: each gets as many as it can use, by what it needed before.
 

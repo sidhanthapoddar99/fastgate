@@ -234,14 +234,14 @@ const ABOUT_RUN: &str = "One run: where its time went, what failed, and its log.
 const RUN: &[(&str, &str)] = &[
     (
         "Time line",
-        "The run itself with its parts, then each target from its start to its end on the same \
+        "The run itself with its parts, then each check from its start to its end on the same \
          scale. A run's details show the same.",
     ),
     (
         "The graph",
         "What needed what, from left to right: scripts, checks, tests. v or a click on its name \
          shows it, also in a run's details. ◂ marks what ended last, so the run could not end \
-         before it, and a thick line leads there from the script it started after. Many targets \
+         before it, and a thick line leads there from the script it started after. Many checks \
          that need the same are one line with a count: a click on it shows each, and z shows all.",
     ),
     (
@@ -251,9 +251,9 @@ const RUN: &[(&str, &str)] = &[
     ),
     (
         "The table",
-        "What the time of each target went into, in the colours of the bars, the threads it kept \
+        "What the time of each check went into, in the colours of the bars, the threads it kept \
          busy, its memory and what it wrote. The mouse over a row says all that is known of it, a click chooses \
-         its target, and the wheel moves the rows.",
+         its check, and the wheel moves the rows.",
     ),
     (
         "Others",
@@ -262,16 +262,16 @@ const RUN: &[(&str, &str)] = &[
     (
         "whole run",
         "The run on its own clock, which counts each moment once: as built while anything \
-         builds, as tested while only tests run. Targets run side by side, so their rows do not \
+         builds, as tested while only tests run. Checks run side by side, so their rows do not \
          add up to it. Its busy threads are over the time it built and tested, without its wait.",
     ),
     (
         "The log",
-        "The output of the marked target. It opens at the first failure.",
+        "The output of the marked check. It opens at the first failure.",
     ),
     (
         "Reused",
-        "No input that the target declares has changed since it passed, so it did not run again.",
+        "No input that the check declares has changed since it passed, so it did not run again.",
     ),
 ];
 

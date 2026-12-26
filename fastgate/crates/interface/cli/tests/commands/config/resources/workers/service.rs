@@ -262,6 +262,25 @@ fn a_copy_that_cannot_be_shown_gone_is_told_with_its_reason() {
     });
 }
 
+/// The delay belongs to the service, so the log names it once for all the tests that waited.
+#[test]
+fn a_group_reports_its_wait_for_a_fresh_copy() {
+    fixture(|p, _, env| {
+        edit(p, "service.sh", "copy)\n", "copy)\n    sleep 1.3\n");
+        let doc = passed(p, &["run", "api.a", "--json"], env);
+        let log = log_of(&doc);
+        let waits: Vec<_> = log
+            .lines()
+            .filter(|line| line.contains("the tests waited "))
+            .collect();
+        assert_eq!(waits.len(), 1, "{log}");
+        assert!(
+            waits[0].contains("in all for a fresh `database.fake`"),
+            "{log}"
+        );
+    });
+}
+
 mod crash;
 mod groups;
 mod late;

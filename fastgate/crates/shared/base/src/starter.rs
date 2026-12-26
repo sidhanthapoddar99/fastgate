@@ -6,7 +6,7 @@
 
 mod agents;
 
-pub use agents::is_mark;
+pub use agents::{is_mark, is_shell_default};
 
 use crate::process::{self, Ancestor, Identity};
 use crate::terminal::{self, Typed};

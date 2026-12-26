@@ -7,7 +7,7 @@ use fastgate_graph::{NewName, Print};
 use sha2::{Digest, Sha256};
 
 /// Raise it when the same key says something else than before, or when a result is judged another
-/// way. The format of the passes goes in as well.
+/// way.
 const VERSION: u32 = 1;
 
 /// A target or a check, as the graph names it, with what a failure of it counts for.
@@ -26,6 +26,16 @@ pub struct Work {
 }
 
 impl Scope {
+    /// A program has its own failure scope but shares its target's withdrawals.
+    pub(super) fn owner(&self) -> NewName {
+        if self.is_program() {
+            let (target, _) = self.name.split_once('\0').expect("a program has a target");
+            new_name(Kind::Test, target.as_bytes())
+        } else {
+            new_name(self.kind, self.name.as_bytes())
+        }
+    }
+
     /// Whether this scope belongs to a single test program rather than a whole target or check.
     pub fn is_program(&self) -> bool {
         self.kind == Kind::Program
@@ -33,6 +43,15 @@ impl Scope {
 }
 
 impl Work {
+    /// Bind a checkout-specific result to the scope invalidated by its next start.
+    pub fn in_own_scope(mut self) -> Self {
+        let mut hash = Sha256::new();
+        feed(&mut hash, b"checkout scope", &self.scope.print.0);
+        feed(&mut hash, b"work", &self.print.0);
+        self.print = print_of(hash);
+        self
+    }
+
     /// What the graph finds the work by.
     pub fn print(&self) -> Print {
         self.print
@@ -71,7 +90,7 @@ impl Results {
     pub fn graph_program_work(&self, target: &str, case_id: &str, digest: &[u8; 32]) -> Work {
         let scope = self.graph_program_scope(target, case_id);
         let mut hash = Sha256::new();
-        feed(&mut hash, b"program work", &VERSION.to_le_bytes());
+        feed(&mut hash, b"program work by target", &VERSION.to_le_bytes());
         feed(&mut hash, b"kind", &[Kind::Program as u8]);
         feed(&mut hash, b"target", target.as_bytes());
         feed(&mut hash, b"case", case_id.as_bytes());

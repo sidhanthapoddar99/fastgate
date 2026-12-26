@@ -109,7 +109,7 @@ fn fewer_days_show_what_goes_and_the_next_answers_take_that_and_nothing_else() {
     looks::a_day_later(&home);
     let said = answer();
     assert!(
-        said.contains("removed 4 B of passes and logs older than 7 days"),
+        said.contains("removed 4 B of logs older than 7 days"),
         "{said}"
     );
     assert!(

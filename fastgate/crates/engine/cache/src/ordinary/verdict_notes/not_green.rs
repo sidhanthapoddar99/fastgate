@@ -129,11 +129,6 @@ impl NotGreen {
     }
 }
 
-/// Whether the file `name` of the store says that a check is not green.
-pub(in crate::ordinary) fn is_one(name: &str) -> bool {
-    name.starts_with(NOT_GREEN) && name.ends_with(".json")
-}
-
 fn written_ms(path: &Path) -> Option<i64> {
     let at = fs::symlink_metadata(path).ok()?.modified().ok()?;
     i64::try_from(at.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()

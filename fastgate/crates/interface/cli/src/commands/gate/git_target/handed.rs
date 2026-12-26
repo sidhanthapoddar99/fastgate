@@ -71,13 +71,17 @@ pub(crate) fn display_handoff_args(term: Option<&str>, colorterm: Option<&str>) 
 
 /// Who started the command, as the process that started or restarted this one found it.
 pub(crate) fn started_by() -> Option<Starter> {
-    serde_json::from_str(invocation().0.starter?.to_str()?).ok()
+    let (starter, folders) = serde_json::from_str(invocation().0.starter?.to_str()?).ok()?;
+    fastgate_base::search_path::take_agent_search(folders);
+    Some(starter)
 }
 
 /// Hidden arguments that tell who started the command. A restart loses the variables that an agent
 /// set, and a worker runs under a service manager on some hosts.
 pub(crate) fn starter_handoff_args() -> [OsString; 2] {
-    let starter = serde_json::to_string(Starter::of_this_process()).expect("it serializes");
+    let folders = fastgate_base::search_path::agent_search();
+    let starter =
+        serde_json::to_string(&(Starter::of_this_process(), folders)).expect("it serializes");
     [STARTER_HANDOFF.into(), starter.into()]
 }
 

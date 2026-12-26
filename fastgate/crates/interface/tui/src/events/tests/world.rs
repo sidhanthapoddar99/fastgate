@@ -141,7 +141,7 @@ impl Actions for Does {
         lock(&self.in_place).clone()
     }
     fn still_in_place(&self) -> bool {
-        !self.moved.load(Ordering::Relaxed)
+        !self.moved.load(Ordering::Relaxed) && lock(&self.in_place).is_some()
     }
     fn keep_place(&self, place: &str) {
         // As a slow disk does.

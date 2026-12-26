@@ -185,7 +185,6 @@ fn fields(
     let mut cases = json!(total);
     overlap::note(&mut targets, &mut cases, &overlapping(s));
     let (steps, left_out) = steps_and_left_out(s);
-    let run_graph = super::compared::of_targets(&targets);
     let mut fields = vec![
         ("run_id", json!(s.run_id)),
         ("run_dir", json!(s.run_dir)),
@@ -214,7 +213,6 @@ fn fields(
             json!(truncated || fails.len() > failures::MAX_FAILURES),
         ),
     ];
-    fields.extend(run_graph.map(|counts| ("run_graph", counts)));
     if let Some(not_asked) = super::not_asked::NotAsked::of(s.picked.asked.clone()) {
         fields.push(("only_when_asked", not_asked.document()));
     }
@@ -323,9 +321,7 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     if !t.untested.is_empty() {
         doc["untested"] = json!(t.untested);
     }
-    if let Some(cached) = super::cached::document(&t.cases) {
-        doc["cached_by_go"] = cached;
-    }
+    super::cached::write(&mut doc, &t.cases);
     if let Some(note) = shown.verdict_notes.get(&t.name) {
         doc["cache"] = json!(note);
     }

@@ -25,7 +25,7 @@ fn names(
     let names = &cx.facts.names;
     let room = usize::from(widths.get(2).copied().unwrap_or(0));
     let short = match target {
-        "several targets" => "several",
+        "several checks" => "several",
         "outputs of a run" => "outputs",
         _ => target,
     };

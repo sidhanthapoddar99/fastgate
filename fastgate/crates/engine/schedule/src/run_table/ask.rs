@@ -67,8 +67,7 @@ pub enum Grows {
     Surely,
 }
 
-/// What a target would start next. A free slot goes to the target with the greatest: a long test
-/// that starts last keeps the whole run waiting for it alone, whichever target it belongs to.
+/// What a target would start next. Longer cases rank first among targets on the same turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Next {

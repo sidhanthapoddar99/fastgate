@@ -11,7 +11,6 @@ use fastgate_base::env::{LAUNCHER_STRIPPED_NAMES, fold_name};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::search_path;
 use fastgate_cache::declared::Opens;
-use fastgate_cache::ordinary::Block;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::lint::TOOL_MISSING;
 use fastgate_diag::findings::{Status, UnitResult};
@@ -89,8 +88,6 @@ pub(super) struct Answers<'g> {
     /// The checks that a stored pass matches and that were drawn to run all the same.
     pub sampled: BTreeSet<String>,
     verdicts: verdict_cache::Run<'g>,
-    /// The block of each check that started and has no end yet.
-    blocks: BTreeMap<String, Block>,
 }
 
 /// What became of each pass, what a person must know of it, and which checks left a new one.
@@ -141,24 +138,16 @@ impl Answers<'_> {
     /// Remembers that the check `name` starts now, so a stored pass that it was drawn to check
     /// answers no more, whatever becomes of this command. `false` when nobody looked it up.
     pub(super) fn start(&mut self, name: &str) -> bool {
-        let block = self.verdicts.block(name);
-        self.blocks
-            .extend(block.map(|block| (name.to_owned(), block)));
         self.verdicts.mark(name, verdict_cache::Mark::Start)
     }
 
     /// Remembers the end of every check that started, of which the checks `red` did not end clean, and
     /// gives those of `red` that nobody looked up. Nobody was told of a red one before.
     pub(super) fn ended<'n>(&mut self, red: &BTreeSet<&'n str>) -> BTreeSet<&'n str> {
-        let unknown = red.iter().filter(|name| {
-            let block = self.blocks.remove(**name);
-            !self.verdicts.mark_red(name, block)
-        });
-        let unknown = unknown.copied().collect();
-        for block in std::mem::take(&mut self.blocks).into_values() {
-            block.lift();
-        }
-        unknown
+        red.iter()
+            .copied()
+            .filter(|name| !self.verdicts.mark_red(name))
+            .collect()
     }
 }
 
@@ -188,7 +177,7 @@ impl<'a> Ground<'a> {
     ) -> Option<Self> {
         let began = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
         let stands = scope.lease.map_or(Stands::Outside, |_| Stands::Inside);
-        let environment = environment(&loaded.root, &loaded.config, stands);
+        let environment = environment(loaded, stands);
         let keyable = environment.is_some();
         let mut ground = Self {
             loaded: loaded.clone(),
@@ -403,7 +392,6 @@ impl<'a> Ground<'a> {
             units,
             sampled: decided.sampled,
             verdicts,
-            blocks: BTreeMap::new(),
         })
     }
 
@@ -461,19 +449,35 @@ impl<'a> Ground<'a> {
     }
 }
 
+pub(super) fn strict(loaded: &Loaded) -> fastgate_diag::Result<Option<BTreeMap<String, String>>> {
+    if !loaded.config.strict_env {
+        return Ok(None);
+    }
+    crate::languages::known(|languages| {
+        fastgate_run::session::strict_check_environment(languages, &loaded.root, &loaded.config)
+    })
+    .map(Some)
+}
+
 /// Every variable a tool can see. `None` when one is not text, so nothing can be keyed. No tool
 /// sees what the caller's shell or systemd set for one process. The search path is the one the
 /// tools of the project at `root` get.
-fn environment(
-    root: &Path,
-    config: &fastgate_workspace::config::Config,
-    stands: Stands,
-) -> Option<BTreeMap<String, String>> {
+fn environment(loaded: &Loaded, stands: Stands) -> Option<BTreeMap<String, String>> {
+    let (root, config) = (&loaded.root, &loaded.config);
+    // Every native invocation supplies its own colour switches.
+    let unseen = |name: &str| {
+        matches!(name, "NO_COLOR" | "FORCE_COLOR")
+            || LAUNCHER_STRIPPED_NAMES.contains(&name)
+            || stands.hides(name)
+    };
+    if let Some(mut kept) = strict(loaded).ok()? {
+        kept.retain(|name, _| !unseen(name));
+        return Some(kept);
+    }
     let filtered = fastgate_workspace::config::session_environment::Filtered::of(
         &config.pass_env,
         &config.strip_session_env,
     );
-    let unseen = |name: &str| LAUNCHER_STRIPPED_NAMES.contains(&name) || stands.hides(name);
     let mut all = BTreeMap::new();
     for (raw_name, value) in std::env::vars_os() {
         if filtered.gone.iter().any(|gone| gone == &raw_name) {

@@ -80,14 +80,14 @@ fn facts(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
         false => Vec::new(),
     };
     if !row.targets.is_empty() {
-        lines.extend(told(t, "By target", &wrote(&row.targets), width, NAMES));
+        lines.extend(told(t, "By check", &wrote(&row.targets), width, NAMES));
         lines.extend(told(t, "By worktree", &wrote(&row.trees), width, NAMES));
     } else if row.what != What::Nobody {
         let why = match row.reused {
             0 => "nothing ran in these days",
             _ => "every pass was reused, so nothing was written",
         };
-        lines.push(label(t, "By target", NAMES, vec![t.span(Role::Dim, why)]));
+        lines.push(label(t, "By check", NAMES, vec![t.span(Role::Dim, why)]));
     }
     if !warns {
         lines.extend(folders);

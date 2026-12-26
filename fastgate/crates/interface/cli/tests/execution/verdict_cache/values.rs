@@ -107,26 +107,38 @@ fn a_changed_value_ends_the_passes_of_the_checks_that_use_it_and_of_no_other() {
         (SIDE, "paths", "env: { B: one }\npaths", side),
     ] {
         sample.write(file, &edited(file, old, new));
-        commit(sample.dir.path(), "an edit");
         let (names, doc) = ran(&sample);
         assert_eq!(names, expected, "{file} with {new:?}: {doc}");
+        commit(sample.dir.path(), "an edit");
+        if new != "reuse: false\npaths" {
+            assert!(ran(&sample).0.is_empty(), "commit of {file} with {new:?}");
+        }
         sample.write(file, &edited(file, old, old));
         commit(sample.dir.path(), "and back");
     }
 }
 
 #[test]
-fn an_edit_that_is_not_committed_holds_back_the_passes_of_its_own_boundary_alone() {
+fn a_check_that_reads_its_config_as_data_counts_the_actual_text() {
     let sample = project();
-    ran(&sample);
-    sample.write(
-        SIDE,
-        &edited(SIDE, "paths", "description: The side.\npaths"),
-    );
-    let (names, doc) = ran(&sample);
-    assert_eq!(names, ["side.ui"], "{doc}");
-    let said = doc.to_string();
-    assert!(said.contains(&format!("commit `{SIDE}`")), "{doc}");
+    let check = edited(FRONT, "reads: []", &format!("reads: [{FRONT}]"));
+    let check = check.replace("cat, web/input", &format!("grep, -q, '^# marker', {FRONT}"));
+    sample.write(FRONT, &format!("{check}# marker\n"));
+    assert_eq!(ran(&sample).0, ["front.ui", "side.ui"]);
+    assert!(ran(&sample).0.is_empty());
+    sample.write(FRONT, &check);
+    let exit = |args: &[&str]| {
+        sample
+            .kept_command()
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    let cached = exit(&["run", "front.ui"]);
+    assert_eq!(exit(&["run", "front.ui", "--no-cache"]), Some(1));
+    assert_eq!(cached, Some(1));
 }
 
 #[test]

@@ -149,8 +149,37 @@ fn reserved(tool: Tool) -> (&'static [&'static str], &'static [char]) {
     }
 }
 
+/// Ruff can exit cleanly with a warning when it cannot read a file. An explicit ignore of
+/// E902 defeats the rule added to every check, even when it comes before the selection.
+fn ignores_unreadable(args: &[String]) -> bool {
+    args.iter().enumerate().any(|(index, word)| {
+        let (flag, inline) = word
+            .split_once('=')
+            .map_or((word.as_str(), None), |(k, v)| (k, Some(v)));
+        let per_file = match flag {
+            "--ignore" | "--extend-ignore" => false,
+            "--per-file-ignores" | "--extend-per-file-ignores" => true,
+            _ => return false,
+        };
+        let value = inline.or_else(|| args.get(index + 1).map(String::as_str));
+        value.is_some_and(|value| {
+            value.split(',').any(|item| {
+                let code = if per_file {
+                    item.rsplit_once(':').map_or(item, |(_, code)| code)
+                } else {
+                    item
+                };
+                code.trim().eq_ignore_ascii_case("E902")
+            })
+        })
+    })
+}
+
 /// Why one of the project's `args` is refused, or `None` when none is fastgate's.
 pub fn refused(tool: Tool, args: &[String]) -> Option<String> {
+    if tool == Tool::Ruff && ignores_unreadable(args) {
+        return Some("leave E902 enabled so Ruff reports files it cannot read".into());
+    }
     let (long, short) = reserved(tool);
     args.iter().any(|a| {
         let name = a.split('=').next().unwrap_or(a);
@@ -322,6 +351,27 @@ mod tests {
         );
         assert!(refused(Tool::Tsc, &s(&["-p", "tsconfig.app.json"])).is_some());
         assert!(refused(Tool::Oxlint, &s(&["--max-warnings=0"])).is_none());
+    }
+
+    #[test]
+    fn ruff_cannot_ignore_unreadable_files() {
+        for args in [
+            &["--ignore", "E902"][..],
+            &["--ignore=F401,E902"],
+            &["--extend-ignore", "E902,F401"],
+            &["--per-file-ignores", "src/*.py:E902"],
+            &["--extend-per-file-ignores=*.py:E902"],
+        ] {
+            let why = refused_unit_args(Tool::Ruff, &s(args));
+            assert!(why.is_some_and(|text| text.contains("E902")), "{args:?}");
+        }
+        for args in [
+            &["--ignore", "F401,E501"][..],
+            &["--select=E902"],
+            &["--per-file-ignores=E902.py:F401"],
+        ] {
+            assert_eq!(refused_unit_args(Tool::Ruff, &s(args)), None, "{args:?}");
+        }
     }
 
     /// That mode skips the lint rules, so its count of checked files proves no lint ran.

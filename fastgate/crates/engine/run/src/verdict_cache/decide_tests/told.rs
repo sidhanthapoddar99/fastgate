@@ -181,7 +181,7 @@ fn a_target_that_always_runs_tells_nothing_of_its_work() {
     target.value.cache_inputs = CacheInputs::Never;
     let (_, told) = case.ended(Asks::All, case.green());
     assert_eq!(told.work, None);
-    assert_eq!(told.kept, Some(Ok(())));
+    assert!(told.kept.unwrap().is_err());
 }
 
 #[test]
@@ -284,12 +284,18 @@ fn a_green_run_tells_what_became_of_its_pass_and_why() {
 fn a_green_end_beside_a_red_one_of_the_same_run_says_why_it_kept_no_pass() {
     let case = Case::new();
     let part = case.red();
-    let beside = |run: &mut Run<'_>| run.part_ended(&part);
+    let beside = |run: &mut Run<'_>| {
+        run.mark("t.unit", Mark::Start);
+        run.part_ended(&part);
+    };
     let (_, told) = case.told(Asks::All, || case.green(), beside);
     let why = told.kept.unwrap().unwrap_err();
     assert!(why.contains("red once in this run"), "{why}");
     let part = case.green();
-    let beside = |run: &mut Run<'_>| run.part_ended(&part);
+    let beside = |run: &mut Run<'_>| {
+        run.mark("t.unit", Mark::Start);
+        run.part_ended(&part);
+    };
     let (_, told) = case.told(Asks::All, || case.green(), beside);
     assert_eq!(told.kept, Some(Ok(())));
 }

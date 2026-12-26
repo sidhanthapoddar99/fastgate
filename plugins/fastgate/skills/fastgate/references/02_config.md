@@ -53,7 +53,7 @@ That is enough for lint, format, type check and all tests of `services/api`. `20
 - **A command is a list of words**, the program first: `[bun, run, build]`. No shell reads it. For a pipe or a variable, call a script, or `[sh, -c, "…"]`.
 - **`run` takes one command, or a list of commands** that run in order. When one fails, the later ones do not run.
 - **`args` and `flags` are two things.** `flags` is a list of more words for a tool. `args` is a map of values for `{name}`.
-- **Commit the files.** No pass is reused while the config that a check uses differs from `HEAD`. FG2059 warns when Git ignores one of them.
+- **Commit shared files for the team.** Your own runs can reuse a pass before the commit. FG2059 warns when Git ignores one of them.
 
 ### `{name}` in a text
 
@@ -143,13 +143,14 @@ A `wrap` starts around each program, so it must be quick, stay in its folder and
 
 ## The computer's settings
 
+If fastgate warns about an old settings file beside `fastgate.yaml`, keep that file until every project uses a version that reads the YAML settings.
+
 `~/.fastgate/fastgate.yaml` (or `fastgate.yaml` in `$FASTGATE_HOME`) belongs to the user, so ask before you edit it. A key that this version does not know is only a warning there, because every installed version reads the file. A setting that can change a result, such as the version of a tool, is an error there: a check would be green on one computer and red on another.
 
 | Key | Meaning |
 |---|---|
 | `checks` | `limit`, `case-limit`, `parallel` and `fail-fast` for all projects. The project's own value wins |
 | `check-updates`, `show-insights` | look once a day for a newer fastgate; show hints after a run. Both `true` |
-| `run-graph` | `decide` (normal): let the run graph say what runs. `beside`: keep passes deciding and compare the graph beside them. `off`: write and ask nothing (`04_reuse.md` § The run graph) |
 | `reserve` | what stays free for other programs: `cpu`, `memory`, `memory-floor`, `disk-floor` (normal `5%`), `starve-after` (normal `10m`: who waited this long can't be overtaken), `idle-cores` (`keep`, or `lend` to a run that is alone), `priority` (`normal`, `low`). `06_queue-and-status.md` |
 | `ram` | `budget`: builds in memory may take this much. Normal: none |
 | `retention` | `max-pass-bytes` (512 MiB for each project), `max-trace-bytes`, `history-days` (`90`), `cache-days` (`30`), `old-builds-after-days` (`2`; `0` never), `old-builds-keep` (`8`), `listed-runs` (`1000`). `04_reuse.md` § Cleaning up |
@@ -264,6 +265,8 @@ fastgate takes away the variables of one terminal or login session, because they
 | hand on only what is named and what the tools need | `variables: { mode: strict }`; normal: `inherit` |
 | set one | `env`, here or in a boundary or a group. It wins over your shell, and the nearest one wins. What a service exports stands between the boundary and the group (`18_resources.md` § Values and variables) |
 
+- In both modes, fastgate removes session and tool call IDs and agent settings folders such as `CODEX_HOME`, `CODEX_SQLITE_HOME` and `CLAUDE_CONFIG_DIR`. A Codex upgrade or a change to `CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS` costs no pass because fastgate removes both `CODEX_VERSION` and that flag for any value. It also removes exact shell defaults when it recognises the agent that set them, such as Codex's `GIT_PAGER=cat` and Claude Code's `GIT_EDITOR=true`. With the normal `inherit` mode, a different value such as `GIT_EDITOR=vim` reaches the check and counts for its pass. A plain shell keeps its own editor and Git pager.
+- If a check depends on a setting that fastgate removes, use `checks: { variables: { keep: [GIT_PAGER, CODEX_HOME] } }`. To pass only named settings and the variables tools need, use `checks: { variables: { mode: strict, keep: [BUILD_MODE] } }`. Both examples apply to tests, custom checks and native lint, format and type checks.
 - A name in `keep` counts for a pass, so another value runs the check again. `keep` does not take `PWD`, `SHLVL`, `FASTGATE_*` and the like, and `remove` not `PATH`, `HOME`, `GIT_*` and what a run needs.
 - **Recipes and services see less:** `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`, `TZ`, the names in `checks.variables.keep`, and their own `env`. So no `DATABASE_URL` of your shell can lead them to a real database.
 - Leave Cargo's `[env]` table where it is. Rust tests get it as from `cargo test`.

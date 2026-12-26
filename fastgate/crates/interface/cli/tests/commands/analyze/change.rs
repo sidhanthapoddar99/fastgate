@@ -177,7 +177,7 @@ fn the_trend_names_the_day_and_the_version_of_a_change() {
     let text = stdout(&sample.run(&["analyze", "trend", "t"]));
     for said in [
         "on 50% less, can be a wait: 40s",
-        "5 of the 10 runs do not say what the target waited for others",
+        "5 of the 10 runs do not say what the check waited for others",
         "fastgate records that since 0.7.1",
     ] {
         assert!(text.contains(said), "{said}: {text}");
@@ -194,7 +194,7 @@ fn the_trend_names_the_day_and_the_version_of_a_change() {
         (&json!([]), &json!(0))
     );
     let text = stdout(&sample.run(&["analyze", "trend", "no-such-target"]));
-    assert!(text.contains("The target did not run in them."), "{text}");
+    assert!(text.contains("The check did not run in them."), "{text}");
 }
 
 #[test]

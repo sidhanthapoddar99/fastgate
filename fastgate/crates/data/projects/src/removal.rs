@@ -121,7 +121,10 @@ impl<'a> Removal<'a> {
         project: &ProjectId,
         until: Option<Instant>,
     ) -> Result<bool> {
-        for area in holds::areas() {
+        // Move every graph before its cache. A stop after the cache moves must not
+        // leave a pass in use without the marker that disabled it.
+        self.move_out(Area::RunGraphs, project)?;
+        for area in holds::areas().filter(|area| *area != Area::RunGraphs) {
             self.move_out(area, project)?;
         }
         self.end(store, project, until)

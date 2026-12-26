@@ -43,7 +43,7 @@ fn diagnostic_proof_depends_on_the_caller_even_with_a_warm_parse() {
                 .map(|file| (dir.path().into(), vec!["sh".into(), file.to_string()], &env)),
         )
     };
-    assert!(run(&["message.sh"]).is_ok());
+    assert!(!run(&["message.sh"]).unwrap().git_selection);
     for caller in [
         "parent.sh",
         "source.sh",
@@ -52,11 +52,10 @@ fn diagnostic_proof_depends_on_the_caller_even_with_a_warm_parse() {
         "generator.sh",
     ] {
         for order in [["message.sh", caller], [caller, "message.sh"]] {
-            let why = run(&order).unwrap_err().0;
-            assert!(why.contains("git diff"), "{order:?}: {why}");
+            assert!(run(&order).unwrap().git_selection, "{order:?}");
         }
     }
-    assert!(run(&["message.sh"]).is_ok());
+    assert!(!run(&["message.sh"]).unwrap().git_selection);
 }
 
 #[test]
@@ -70,10 +69,7 @@ fn forwarded_tasks_reach_the_actual_consumer() {
     assert!(run("show", "verify").is_ok());
     assert!(run("dispatch", "harmless").is_ok());
     for name in ["dispatch", "indirect", "wrapper"] {
-        assert!(
-            run(name, "verify").unwrap_err().contains("git diff"),
-            "{name}"
-        );
+        assert!(run(name, "verify").unwrap().git_selection, "{name}");
     }
     for names in [["harmless", "verify"], ["verify", "harmless"]] {
         let args = format!(
@@ -82,8 +78,8 @@ fn forwarded_tasks_reach_the_actual_consumer() {
         );
         assert!(
             from(dir.path(), "", &["sh", "-c", &args])
-                .unwrap_err()
-                .contains("git diff")
+                .unwrap()
+                .git_selection
         );
     }
 }

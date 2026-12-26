@@ -71,6 +71,7 @@ language: typescript
 | Go, C, C++, C# | none yet, use `custom` | none yet | none; the test build compiles the code |
 
 - **They come when the project has the tool:** its settings (`ruff.toml`, `[tool.ruff]`, `.oxlintrc.json`, `[tool.mypy]`, `tsconfig.json`), an entry in its packages, or a name under `tools` in the language's file. Rust always has them. `fastgate check` names the ones that are missing. fastgate installs nothing.
+- With `paths: [src/**, src/lib/**]`, a file listed under both paths counts once. Each path still needs a matching file.
 - **The rules stay in the tool's own settings**, such as `ruff.toml`. fastgate has no key for them.
 - **A tool is looked for** in `node_modules/.bin` and `.venv/bin` at the code's root and above it, then on `PATH`.
 - **Rust packages follow the manifest or a matching `.rs` file.** With `paths: [crates/a/**, crates/b/limits.json]`, an edit to the JSON file selects the boundary and counts when the build reads it. Only `a` joins Clippy and the default test group. Rustfmt checks Rust files. Add `crates/b/Cargo.toml` or a matching Rust source to include `b` too.
@@ -139,6 +140,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 
 - `test: false` says that fastgate should not run them, as `lint: false` does for lint. A gate still needs one test somewhere in the project, and a `custom` with `type: test` is one.
 - A `custom` with `type: test` in the boundary is an answer too, and so is a group of another boundary that runs the file.
+- **Rust packages left out of every group also get FG2069.** For a boundary with two crates, `test: { unit: { packages: [app, core] } }` includes both. The warning cannot tell which individual tests `only` or `except` leaves out.
 - **With groups under `test`, a test file that no group takes warns with FG2069** in `fastgate check`, `gate` and `run`. Add its folder to a group's `files` (with `when: asked` if it runs only by name), or set `test: false`.
 
 **Which tests:**
@@ -165,7 +167,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 | `request` | a free `port`, a `name` that nobody else uses, or an empty `folder`, by the variable that gets it: `request: { API_PORT: port }`. Each program that fastgate starts gets its own. A Rust test is a program; pytest, Vitest and Jest run many tests in one |
 | `env`, `args` | variables, and values for `{name}`. `env: { TEST_DATABASE_URL: "{DATABASE_URL}" }` gives an exported variable another name, and `"{DATABASE_URL}?sslmode=disable"` adds to it. At the top of the boundary it holds for all groups |
 | `flags` | more words for the test program, but none that fastgate sets itself, such as `--nocapture` or `--test-threads`. Not for Go |
-| `container-images` | images that the tests' own code starts, such as `["redis:8"]`. Without it such tests keep no pass (`04_reuse.md` § Containers) |
+| `container-images` | images that the tests' own code starts, such as `["redis:8"]`. Use `[]` only for fakes. Without the key a command that names an engine runs each time (`04_reuse.md` § Containers) |
 
 **Only for an exception:** `description`, `root` (where the tests run; `files` still starts at the main folder; not for C), `limit`, `case-limit`, `parallel`, `reuse`, `wrap` (`[]` drops an outer `wrap`), `build-type` (Rust, C, C#), `target-dir` (Rust), `runtime` (Vitest), `bunfig` and `isolate` (Bun), `split` (pytest), and `when`:
 
@@ -311,6 +313,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 | `mypy-incremental` | mypy keeps a cache of its own. Normal `false`; leave it off where a tool writes files with old times |
 | `split` | the test files run in several groups side by side. Normal `true`. `false`: one process, for tests that share something |
 
+- Keep Ruff's `E902` enabled so an unreadable file fails the check. To ignore a style rule use `lint: { flags: ["--ignore=E501"] }`. Adding `E902` to an ignore list in `flags`, even for one file, stops the check.
 - **fastgate has no format check for Python yet.** A `custom` runs it: `ruff-format: { type: format, run: [uv, run, --no-sync, ruff, format, --check, src, tests], reads: [] }`.
 - fastgate finds `.venv` from the code's root up. A folder named `.env` is never opened, so do not name a virtual environment so.
 - Each group of files keeps the project's order. A test that fails only beside others is run again with the files it passed with.
@@ -349,6 +352,7 @@ A JavaScript boundary takes these too. `javascript.yaml` holds only what differs
 | `share-compiles` | worktrees share compiled files. Normal `true`. `false` when a test opens files through `__FILE__` in a header |
 
 - The tests run with CTest, in a build folder of fastgate's own. `flags` in a group are words for CTest: `[-LE, slow]`.
+- In one run, a `custom` command such as `ctest --test-dir build` takes turns with `cmake --build build` or `ninja -C build`. Two CTest readers can run together. Use an explicit folder that fastgate can resolve from the command. A script or a preset can hide the folder.
 - A project that lists no test is red. Mostly an option turns them on: `configure: { flags: [-DSHOP_BUILD_TESTS=ON] }`.
 - Tests run side by side. Give one that can't `RUN_SERIAL` or `RESOURCE_LOCK` in CMake.
 

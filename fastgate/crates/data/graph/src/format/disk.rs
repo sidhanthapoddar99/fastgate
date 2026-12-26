@@ -42,6 +42,12 @@ impl Disk {
                 path: path.to_owned(),
             })),
             Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
+            // While this log or pack is inaccessible the graph cannot record a failure.
+            // Put it aside under the graph locks before an older green can answer again.
+            Err(why) if why.kind() == io::ErrorKind::PermissionDenied => Err(Trouble::Spoiled {
+                path: path.to_owned(),
+                what: "access was denied",
+            }),
             Err(why) => Err(trouble(path, "opened")(why)),
         }
     }

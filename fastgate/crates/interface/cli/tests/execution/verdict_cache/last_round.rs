@@ -133,14 +133,11 @@ fn a_target_that_is_red_at_the_end_makes_the_run_red() {
     assert_eq!(target(&report, CHECK)["status"], "failed", "{report}");
 }
 
-fn run_in_mode(project: &Project, mode: &str, exit: i32) -> Value {
+fn run_checks(project: &Project, exit: i32) -> Value {
     let mut command = project.sample.kept_command();
-    let out = command
-        .env("FG_TEST_RUN_GRAPH", mode)
-        .args(["run", "--json", "--no-fail-fast"])
-        .output();
+    let out = command.args(["run", "--json", "--no-fail-fast"]).output();
     let (report, ended) = document(&out.expect("the binary runs"));
-    assert_eq!(ended, exit, "{mode}: {report}");
+    assert_eq!(ended, exit, "{report}");
     report
 }
 
@@ -195,82 +192,79 @@ fi
 cat text > out/new
 mv out/new out/made
 ";
-    for mode in ["beside", "decide"] {
-        let project = Project::custom_with(&[
-            ("boundaries/app.yaml", &app),
-            ("boundaries/script.yaml", script),
-            ("boundaries/other.yaml", other),
-        ]);
-        project.sample.machine("cpu=4");
-        project.sample.run_graph(mode);
-        project.write(".gitignore", "out/\nshared/\n");
-        project.write("out/made", "one");
-        project.write("text", "one");
-        project.write("other_in", "one");
-        project.write("shared/dist/learned", "seed\n");
-        project.write("write", writer_script);
-        project.write("other_script", green_script);
-        project.write(".git/learn", "");
+    let project = Project::custom_with(&[
+        ("boundaries/app.yaml", &app),
+        ("boundaries/script.yaml", script),
+        ("boundaries/other.yaml", other),
+    ]);
+    project.sample.machine("cpu=4");
+    project.write(".gitignore", "out/\nshared/\n");
+    project.write("out/made", "one");
+    project.write("text", "one");
+    project.write("other_in", "one");
+    project.write("shared/dist/learned", "seed\n");
+    project.write("write", writer_script);
+    project.write("other_script", green_script);
+    project.write(".git/learn", "");
 
-        run_in_mode(&project, mode, 0);
-        run_in_mode(&project, mode, 0);
-        let ran = (
+    run_checks(&project, 0);
+    run_checks(&project, 0);
+    let ran = (
+        project.ran(),
+        written(&project),
+        count_lines(&project, "green_ran"),
+    );
+    run_checks(&project, 0);
+    assert_eq!(
+        (
             project.ran(),
             written(&project),
-            count_lines(&project, "green_ran"),
-        );
-        run_in_mode(&project, mode, 0);
-        assert_eq!(
-            (
-                project.ran(),
-                written(&project),
-                count_lines(&project, "green_ran")
-            ),
-            ran,
-            "{mode}: all reused before trigger"
-        );
+            count_lines(&project, "green_ran")
+        ),
+        ran,
+        "all reused before trigger"
+    );
 
-        fs::remove_file(project.git.join("learn")).expect("remove learn");
-        project.write("text", "two");
-        project.write("other_in", "two");
-        project.write(".git/once", "");
+    fs::remove_file(project.git.join("learn")).expect("remove learn");
+    project.write("text", "two");
+    project.write("other_in", "two");
+    project.write(".git/once", "");
 
-        let report = run_in_mode(&project, mode, 0);
-        assert_eq!(project.ran(), ran.0 + 1, "{mode}: {report}");
-        assert_eq!(written(&project), ran.1 + 1, "{mode}: {report}");
-        assert_eq!(
-            count_lines(&project, "green_ran"),
-            ran.2 + 2,
-            "{mode}: green target must run in round 1 and join the last round: {report}"
-        );
-        for name in [CHECK, WRITER, GREEN] {
-            let row = target(&report, name);
-            assert_eq!(row["status"], "passed", "{mode} {name}: {report}");
-            assert!(
-                row["reused"].is_null(),
-                "{mode} {name} ran in this command: {report}"
-            );
-        }
-        let told = said(&report, "FG6036").expect("a warning of the last round");
-        assert_eq!(told["severity"], "warning", "{mode}: {report}");
-
-        // Every target stored a verified pass over the quiet last round, so the next run reuses all.
-        let after = (
-            project.ran(),
-            written(&project),
-            count_lines(&project, "green_ran"),
-        );
-        run_in_mode(&project, mode, 0);
-        assert_eq!(
-            (
-                project.ran(),
-                written(&project),
-                count_lines(&project, "green_ran")
-            ),
-            after,
-            "{mode}: all reused after last round"
+    let report = run_checks(&project, 0);
+    assert_eq!(project.ran(), ran.0 + 1, "{report}");
+    assert_eq!(written(&project), ran.1 + 1, "{report}");
+    assert_eq!(
+        count_lines(&project, "green_ran"),
+        ran.2 + 2,
+        "green target must run in round 1 and join the last round: {report}"
+    );
+    for name in [CHECK, WRITER, GREEN] {
+        let row = target(&report, name);
+        assert_eq!(row["status"], "passed", "{name}: {report}");
+        assert!(
+            row["reused"].is_null(),
+            "{name} ran in this command: {report}"
         );
     }
+    let told = said(&report, "FG6036").expect("a warning of the last round");
+    assert_eq!(told["severity"], "warning", "{report}");
+
+    // Every target stored a verified pass over the quiet last round, so the next run reuses all.
+    let after = (
+        project.ran(),
+        written(&project),
+        count_lines(&project, "green_ran"),
+    );
+    run_checks(&project, 0);
+    assert_eq!(
+        (
+            project.ran(),
+            written(&project),
+            count_lines(&project, "green_ran")
+        ),
+        after,
+        "all reused after last round"
+    );
 }
 
 /// When a file keeps changing during the last round as well, the run must still end in exit 3 and
@@ -299,63 +293,60 @@ if [ -e 'GIT/editing' ]; then
     done
 fi
 ";
-    for mode in ["beside", "decide"] {
-        let project = Project::custom_with(&[
-            ("boundaries/app.yaml", &app),
-            ("boundaries/other.yaml", other),
-        ]);
-        project.sample.machine("cpu=4");
-        project.sample.run_graph(mode);
-        project.write(".gitignore", "out/\n");
-        project.write("out/made", "0\n");
-        project.write("other_in", "one");
-        project.write("note", &format!("echo run >> 'GIT/ran'\n{wait_change}"));
-        project.write(
-            "other_script",
-            &format!("echo run >> 'GIT/green_ran'\n{wait_change}"),
-        );
+    let project = Project::custom_with(&[
+        ("boundaries/app.yaml", &app),
+        ("boundaries/other.yaml", other),
+    ]);
+    project.sample.machine("cpu=4");
+    project.write(".gitignore", "out/\n");
+    project.write("out/made", "0\n");
+    project.write("other_in", "one");
+    project.write("note", &format!("echo run >> 'GIT/ran'\n{wait_change}"));
+    project.write(
+        "other_script",
+        &format!("echo run >> 'GIT/green_ran'\n{wait_change}"),
+    );
 
-        run_in_mode(&project, mode, 0);
-        let ran = (project.ran(), count_lines(&project, "green_ran"));
-        run_in_mode(&project, mode, 0);
-        assert_eq!(
-            (project.ran(), count_lines(&project, "green_ran")),
-            ran,
-            "{mode}: all reused"
-        );
+    run_checks(&project, 0);
+    let ran = (project.ran(), count_lines(&project, "green_ran"));
+    run_checks(&project, 0);
+    assert_eq!(
+        (project.ran(), count_lines(&project, "green_ran")),
+        ran,
+        "all reused"
+    );
 
-        project.write("other_in", "two");
-        project.write(".git/editing", "");
+    project.write("other_in", "two");
+    project.write(".git/editing", "");
 
-        let keep = AtomicBool::new(true);
-        let root = project.root().to_path_buf();
-        let started = project.git.join("started");
-        let report = std::thread::scope(|scope| {
-            let editor = scope.spawn(|| {
-                let mut tick = 1u64;
-                while keep.load(Ordering::Relaxed) && !started.exists() {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                while keep.load(Ordering::Relaxed) {
-                    let tmp = root.join("out/tmp");
-                    let _ = fs::write(&tmp, format!("{tick}\n"));
-                    let _ = fs::rename(&tmp, root.join("out/made"));
-                    tick += 1;
-                    std::thread::sleep(Duration::from_millis(15));
-                }
-            });
-            let report = run_in_mode(&project, mode, 3);
-            keep.store(false, Ordering::Relaxed);
-            editor.join().expect("editor stopped");
-            report
+    let keep = AtomicBool::new(true);
+    let root = project.root().to_path_buf();
+    let started = project.git.join("started");
+    let report = std::thread::scope(|scope| {
+        let editor = scope.spawn(|| {
+            let mut tick = 1u64;
+            while keep.load(Ordering::Relaxed) && !started.exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            while keep.load(Ordering::Relaxed) {
+                let tmp = root.join("out/tmp");
+                let _ = fs::write(&tmp, format!("{tick}\n"));
+                let _ = fs::rename(&tmp, root.join("out/made"));
+                tick += 1;
+                std::thread::sleep(Duration::from_millis(15));
+            }
         });
+        let report = run_checks(&project, 3);
+        keep.store(false, Ordering::Relaxed);
+        editor.join().expect("editor stopped");
+        report
+    });
 
-        let told = said(&report, "FG6036").expect("FG6036 error");
-        assert_eq!(told["severity"], "error", "{mode}: {report}");
+    let told = said(&report, "FG6036").expect("FG6036 error");
+    assert_eq!(told["severity"], "error", "{report}");
 
-        // Once the file stands still, the next run finishes green.
-        fs::remove_file(project.git.join("editing")).expect("remove editing");
-        let _ = fs::remove_file(&started);
-        run_in_mode(&project, mode, 0);
-    }
+    // Once the file stands still, the next run finishes green.
+    fs::remove_file(project.git.join("editing")).expect("remove editing");
+    let _ = fs::remove_file(&started);
+    run_checks(&project, 0);
 }

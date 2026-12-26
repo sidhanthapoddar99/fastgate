@@ -122,7 +122,6 @@ impl Case {
             run: "run-1".into(),
             work: Some(1),
             evidence: None,
-            marks: Some(1),
             checkout: None,
         };
         let held = Things::held(self.root(), &key, (&[], &[]), &Facts::default());
@@ -134,6 +133,14 @@ impl Case {
             found,
             origin,
         )
+        .with_verdict(Verdict {
+            counts: crate::ordinary::PassCounts {
+                passed: std::num::NonZeroUsize::new(2).unwrap(),
+                skipped: 1,
+            },
+            cases: Some(self.fixture.store.verdict_cases(["a", "b"])),
+            left_over: Vec::new(),
+        })
     }
 
     /// Runs the work over `text` alone, as the run with this number.
@@ -198,6 +205,21 @@ fn a_green_whose_work_failed_in_another_run_meanwhile_is_not_kept() {
     let written = one.finish(vec![row]).remove(0).kept;
     assert_eq!(written, Err("it failed elsewhere while it ran".into()));
     assert!(case.answers("one").is_empty());
+}
+
+/// A second row describes the files the first attempt created. It began at the same time.
+#[test]
+fn a_red_over_created_files_prevents_a_late_green() {
+    let case = Case::new();
+    let before = case.row("before", End::Green);
+    let after = case.row("after", End::Green);
+    let run = case.run(1);
+    run.start(before.work());
+    case.run(2).red(after.work().scope());
+    run.start(after.work());
+    run.finish(vec![before, after]);
+    assert!(case.answers("after").is_empty());
+    assert_eq!(case.answers("before").len(), 1);
 }
 
 /// The red is written at once, because a person is told of it before the run ends.
@@ -477,7 +499,7 @@ fn what_a_result_says_can_be_read_again() {
     let parts: std::collections::BTreeMap<String, String> = serde_json::from_slice(&parts).unwrap();
     assert_eq!((says, parts), (1, key.parts));
     let more: Vec<_> = said.map(|(says, bytes)| (says, bytes.len())).collect();
-    assert_eq!(more, [(5, 50), (2, 5), (3, 11), (4, 49)]);
+    assert_eq!(more, [(5, 40), (2, 5), (3, 11), (8, 120), (4, 49)]);
 }
 
 #[test]

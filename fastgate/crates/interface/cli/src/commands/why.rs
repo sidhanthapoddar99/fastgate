@@ -8,7 +8,9 @@ use crate::{
     selection,
 };
 use clap::{Arg, ArgMatches, Command};
+use fastgate_workspace::config::Loaded;
 use std::fmt::Write;
+use std::path::Path;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "why",
@@ -103,7 +105,7 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     };
     let text = target.as_ref().map_or_else(
         || format!("{name}: no explanation was recorded for this check in this checkout\n"),
-        |target| describe(name, target),
+        |target| describe(&loaded, name, target),
     );
     let mut warnings = loaded.warnings.clone();
     if target.as_ref().is_some_and(|target| target.cache.is_some()) {
@@ -247,7 +249,7 @@ fn unit(
     };
     let cache = latest_cache(loaded, name);
     match &cache {
-        Some(cache) => describe_cache(&mut text, cache),
+        Some(cache) => describe_cache(loaded, &mut text, cache),
         None => text.push_str("cache: no run of it is recorded in this checkout\n"),
     }
     Ok(Some(
@@ -261,7 +263,7 @@ fn unit(
     ))
 }
 
-fn describe(name: &str, target: &explain::Target) -> String {
+fn describe(loaded: &Loaded, name: &str, target: &explain::Target) -> String {
     let state = if target.selection.selected {
         "selected"
     } else {
@@ -279,7 +281,7 @@ fn describe(name: &str, target: &explain::Target) -> String {
         );
     }
     if let Some(cache) = &target.cache {
-        describe_cache(&mut text, cache);
+        describe_cache(loaded, &mut text, cache);
     }
     let unwatched = target
         .cache
@@ -307,7 +309,7 @@ fn describe(name: &str, target: &explain::Target) -> String {
 
 /// The last decision about a stored pass, and what changed since the one before, or since the last
 /// one in another worktree when this checkout had none.
-fn describe_cache(text: &mut String, cache: &serde_json::Value) {
+fn describe_cache(loaded: &Loaded, text: &mut String, cache: &serde_json::Value) {
     let _ = writeln!(
         text,
         "cache: {}",
@@ -315,9 +317,6 @@ fn describe_cache(text: &mut String, cache: &serde_json::Value) {
     );
     if let Some(origin) = cache["origin"].as_str() {
         let _ = writeln!(text, "  origin run {origin}");
-    }
-    if let Some(line) = runview::compared::line(cache) {
-        let _ = writeln!(text, "  {line}");
     }
     if let Some(count) = cache["protected_unwatched"].as_u64() {
         let entries = if count == 1 {
@@ -336,6 +335,9 @@ fn describe_cache(text: &mut String, cache: &serde_json::Value) {
     }
     if let Some(detail) = cache.get("changed_ignored") {
         describe_ignored(text, detail);
+    }
+    if let Some(recipes) = cache["rerun_cause"]["recipes"].as_array() {
+        describe_recipes(loaded, text, recipes);
     }
     if let Some(changed) = cache["changed"].as_array() {
         let names: Vec<String> = changed
@@ -371,6 +373,37 @@ fn describe_cache(text: &mut String, cache: &serde_json::Value) {
                 None => "changed since the previous cache decision".to_owned(),
             };
             let _ = writeln!(text, "  {since}: {}", names.join(", "));
+        }
+    }
+}
+
+/// A stored comparison names modified outputs only. Added and removed files have a count.
+fn describe_recipes(loaded: &Loaded, text: &mut String, recipes: &[serde_json::Value]) {
+    let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+    for recipe in recipes {
+        let Some(name) = recipe["recipe"].as_str() else {
+            continue;
+        };
+        let modified = recipe["changed_count"].as_u64().unwrap_or_default();
+        let other = recipe["added_or_removed"].as_u64().unwrap_or_default();
+        if modified == 0 && other == 0 {
+            continue;
+        }
+        let _ = writeln!(text, "  outputs of recipe {}:", name.escape_debug());
+        let mut shown = 0;
+        for path in recipe["changed"].as_array().into_iter().flatten() {
+            if let Some(path) = path.as_str()
+                && let Some(visible) = redactor.visible_ignored(Path::new(path))
+            {
+                let _ = writeln!(text, "    modified {}", visible.escape_debug());
+                shown += 1;
+            }
+        }
+        if modified > shown {
+            let _ = writeln!(text, "    modified but not shown: {}", modified - shown);
+        }
+        if other > 0 {
+            let _ = writeln!(text, "    added or removed: {other}");
         }
     }
 }

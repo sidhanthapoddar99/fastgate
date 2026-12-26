@@ -66,6 +66,7 @@ impl Run<'_> {
             });
             note.changed = diff.parts;
             note.changed_environment = diff.environment;
+            note.ignored_pass = diff.ignored_pass;
             note.compared_with = Some(other.top.display().to_string());
         }
         words

@@ -194,6 +194,11 @@ impl Report {
         for line in unopened {
             let _ = writeln!(text, "{line}");
         }
+        if exit == 0
+            && let Some(line) = self.tests_ran()
+        {
+            let _ = writeln!(text, "{line}");
+        }
         let verdict = match exit {
             0 => "passed",
             1 => "failed",
@@ -225,6 +230,22 @@ impl Report {
             );
         }
         text
+    }
+
+    /// Only the test rung contributes, and a skipped case is outside its passed count.
+    fn tests_ran(&self) -> Option<String> {
+        use crate::runview::model::human::count;
+
+        let tests = self.rungs[Step::Test].details.as_ref()?;
+        let passed = tests["cases"]["passed"].as_u64()?;
+        let reused = rows(tests, "targets").map(runview::reused::cases).sum();
+        let ran = passed.checked_sub(reused)?;
+        let noun = if ran == 1 { "test" } else { "tests" };
+        let mut line = format!("{} {noun} ran", count(ran as usize));
+        if reused > 0 {
+            let _ = write!(line, ", {} reused", count(reused as usize));
+        }
+        Some(line)
     }
 
     /// Why the test step had nothing to do.
@@ -301,6 +322,33 @@ mod tests {
     use super::super::super::plan::Mode;
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_green_gate_counts_fresh_and_reused_tests_apart() {
+        let mut report = Report::new(&Mode::All);
+        let details = json!({
+            "cases": {"passed": 13, "skipped": 1},
+            "targets": [
+                {"reused": {"origin": "r", "passed": 3}, "parts": [
+                    {"reused": {"origin": "r", "passed": 3}}
+                ]},
+                {"parts": [{"reused": {"origin": "s", "passed": 2}}]},
+                {"cached_by_go": {"cases": 1}},
+                {"reused_program_cases": 1}
+            ]
+        });
+        report.rungs.tell(Row::new(
+            Step::Test,
+            Status::Passed,
+            Duration::ZERO,
+            Some(details),
+            String::new(),
+        ));
+        let text = report.text(0, false, None, &[]);
+        assert_eq!(text.matches("6 tests ran, 7 reused").count(), 1, "{text}");
+        assert!(text.contains("1 skipped"), "{text}");
+        assert!(!report.text(1, false, None, &[]).contains("tests ran"));
+    }
 
     /// The verdict line of a person says why a rung checked nothing, and tells what was left out on
     /// purpose from what the config lacks.

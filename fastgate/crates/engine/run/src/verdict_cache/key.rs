@@ -208,7 +208,13 @@ pub(super) fn written_environment(
     environment
         .iter()
         .map(|(name, value)| {
-            let value = text(name, value).unwrap_or_else(|| value.clone());
+            let value = text(name, value).unwrap_or_else(|| {
+                if name == "PATH" {
+                    fastgate_base::search_path::for_key(&loaded.root, value)
+                } else {
+                    value.clone()
+                }
+            });
             (name.clone(), value)
         })
         .collect()

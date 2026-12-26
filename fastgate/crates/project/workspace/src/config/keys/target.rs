@@ -123,6 +123,14 @@ definitions! {
     /// it, a target whose command or script starts containers always runs.
     #[serde(default)]
     pub container_images: Vec<Sourced<String>>,
+    /// An explicitly empty image list promises that the tests fake every engine.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub fake_containers: bool,
+    /// A configured connection takes precedence over the empty list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub container_override: Option<String>,
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,
@@ -334,7 +342,7 @@ definitions! {
     /// generates again. Each file is an input, counted by its content at the start also where Git
     /// ignores it, and an edit to it selects the target. A fresh run whose file ends as it started
     /// keeps its pass. Only add a file when this target is the only writer of the file during its
-    /// run. No `!` entry, absolute path, `.` or `..`. Like the boundaries, it must be committed.
+    /// run. No `!` entry, absolute path, `.` or `..`.
     #[serde(default)]
     pub rewrites: Vec<Sourced<String>>,
     /// What the target checks.

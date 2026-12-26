@@ -46,7 +46,11 @@ impl Run<'_> {
         if read.is_empty() {
             return;
         }
-        let new = self.store.keep_compiled(target, &read);
+        let Some(settings) = self.loaded.counted(target) else {
+            return;
+        };
+        let settings = self.store.fact_part_hex(&settings);
+        let new = self.store.keep_compiled(target, settings, &read);
         let known = (self.loaded, self.languages);
         let shown = warning(known, (target, &new), &prefix, self.redactor(), SHOWN);
         self.wrong.extend(shown);

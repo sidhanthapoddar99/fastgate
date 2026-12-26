@@ -6,7 +6,8 @@ use brush_parser::{
     ast::*,
     word::{self, WordPiece, WordPieceWithSource},
 };
-use std::ops::Range;
+mod location;
+pub(super) use location::anchor;
 
 /// Stands in a word for the output of a command that makes part of a name.
 const HOLE: char = '\u{fffc}';
@@ -45,7 +46,7 @@ struct Shell<'a> {
 }
 
 impl Shell<'_> {
-    fn parse(&mut self, text: &str) {
+    fn parse(&mut self, text: &str) -> Option<String> {
         // Capture the whole input before parsing. A quoted here-document
         // can be the next shell's program even without any expansion.
         if self.nested > 0 {
@@ -53,20 +54,32 @@ impl Shell<'_> {
         }
         if self.nested >= 8 {
             self.commands.unknown = true;
-            return;
+            return None;
         }
         let mut parser = Parser::new(text.as_bytes(), &ParserOptions::default());
         let Ok(program) = parser.parse_program() else {
             self.commands.unknown = true;
-            return;
+            return None;
         };
         self.nested += 1;
+        let mut place = None;
         self.apart(|shell| {
-            for list in &program.complete_commands {
-                shell.list(list);
+            if shell.nested > 1
+                && let [list] = program.complete_commands.as_slice()
+                && let Some(commands) = location::simple(list)
+            {
+                for (i, cmd) in commands.into_iter().enumerate() {
+                    let known = i == 0 || place.is_some();
+                    place = shell.simple(cmd, place.take()).filter(|_| known);
+                }
+            } else {
+                for list in &program.complete_commands {
+                    shell.list(list);
+                }
             }
         });
         self.nested -= 1;
+        place
     }
 
     /// Reads the commands of a shell of its own, whose `cd` moves no command after it.
@@ -91,7 +104,9 @@ impl Shell<'_> {
 
     fn command(&mut self, command: &Command) {
         match command {
-            Command::Simple(simple) => self.simple(simple),
+            Command::Simple(simple) => {
+                self.simple(simple, None);
+            }
             Command::Compound(body, redirects) => {
                 self.compound(body);
                 self.redirects(redirects.as_ref());
@@ -157,7 +172,7 @@ impl Shell<'_> {
         }
     }
 
-    fn simple(&mut self, simple: &SimpleCommand) {
+    fn simple(&mut self, simple: &SimpleCommand, cwd: Option<String>) -> Option<String> {
         let mut argv = Vec::new();
         for item in simple.prefix.iter().flat_map(|p| &p.0) {
             if let Some(value) = self.item(item) {
@@ -181,29 +196,37 @@ impl Shell<'_> {
         if argv.first().is_some_and(|p| p == "export") {
             self.commands.settings.extend_from_slice(&argv[1..]);
         }
+        let place = (self.nested > 1)
+            .then(|| location::output(&argv, cwd))
+            .flatten();
         if !argv.is_empty() {
-            let at = simple
-                .word_or_name
-                .as_ref()
-                .and_then(|w| w.loc.as_ref())
-                .map_or(1, |s| s.start.line);
-            self.resolve(&mut argv, at);
-            self.output.call(
-                simple,
-                self.commands.calls.len(),
-                self.nested == 1 && !self.piped,
-            );
-            let cd = argv[0] == "cd";
-            let to = match &argv[1..] {
-                [folder] => folder.clone(),
-                _ => String::new(),
-            };
-            self.commands.calls.push(Call {
-                cds: self.cds.clone(),
-                ..argv.into()
-            });
-            self.cds.extend(cd.then_some(to));
+            self.record(simple, argv);
         }
+        place
+    }
+
+    fn record(&mut self, simple: &SimpleCommand, mut argv: Vec<String>) {
+        let at = simple
+            .word_or_name
+            .as_ref()
+            .and_then(|w| w.loc.as_ref())
+            .map_or(1, |s| s.start.line);
+        self.resolve(&mut argv, at);
+        self.output.call(
+            simple,
+            self.commands.calls.len(),
+            self.nested == 1 && !self.piped,
+        );
+        let cd = argv[0] == "cd";
+        let to = match &argv[1..] {
+            [folder] => folder.clone(),
+            _ => String::new(),
+        };
+        self.commands.calls.push(Call {
+            cds: self.cds.clone(),
+            ..argv.into()
+        });
+        self.cds.extend(cd.then_some(to));
     }
 
     fn resolve(&mut self, argv: &mut [String], at: usize) {
@@ -285,7 +308,11 @@ impl Shell<'_> {
     }
 
     fn word(&mut self, word: &Word) -> String {
-        self.expansions(&word.value)
+        let value = self.expansions(&word.value);
+        if self.nested == 1 && value.starts_with('\0') && !value.contains([HOLE, '$']) {
+            self.output.resolved(word);
+        }
+        value
     }
 
     fn expansions(&mut self, value: &str) -> String {
@@ -304,13 +331,10 @@ impl Shell<'_> {
         for piece in pieces.iter().rev() {
             match &piece.piece {
                 CommandSubstitution(body) | BackquotedCommandSubstitution(body) => {
-                    self.parse(body);
+                    let place = self.parse(body);
                     let range = piece.start_index..piece.end_index;
                     if value.get(range.clone()).is_some() {
-                        let hole = match names_folder(value, &range) {
-                            true => String::new(),
-                            false => HOLE.to_string(),
-                        };
+                        let hole = place.unwrap_or_else(|| HOLE.to_string());
                         value.replace_range(range, &hole);
                     }
                 }
@@ -336,13 +360,4 @@ impl Shell<'_> {
             self.commands.unknown = true;
         }
     }
-}
-
-/// Whether the output of the command at `range` may supply the directory of a sourced file. Then the
-/// literal suffix is kept for resolution beside this script. A word of nothing else is empty.
-fn names_folder(word: &str, range: &Range<usize>) -> bool {
-    let quote = |part: char| part == '"';
-    let before = word[..range.start].trim_matches(quote);
-    let after = word[range.end..].trim_matches(quote);
-    before.is_empty() && (after.is_empty() || after.starts_with('/'))
 }

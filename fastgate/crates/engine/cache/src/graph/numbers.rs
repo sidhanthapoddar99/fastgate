@@ -146,8 +146,7 @@ pub(super) enum Says {
     Rests = 4,
     /// The run it comes from, and the numbers that the history knows it by.
     Origin = 5,
-    /// The key of the pass that the same run proved, as far as it is not that of the work.
-    Pass = 6,
+    // Value 6 is retired.
     /// What the run found that no file holds, each fact by its name.
     Facts = 7,
     /// What a run needs of a green to answer from it, beside the list of what it found.
@@ -198,7 +197,6 @@ fn a_number_keeps_its_meaning() {
         (Says::Built, 3),
         (Says::Rests, 4),
         (Says::Origin, 5),
-        (Says::Pass, 6),
         (Says::Facts, 7),
         (Says::Verdict, 8),
         (Says::Held, 9),

@@ -1,5 +1,4 @@
 use super::*;
-use crate::declared::Stamps;
 
 // The target triple is one of a key's parts, so the pinned bytes are those of this one platform.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -36,13 +35,6 @@ impl Fixture {
     }
 }
 
-pub(super) fn counts() -> PassCounts {
-    PassCounts {
-        passed: 1.try_into().unwrap(),
-        skipped: 0,
-    }
-}
-
 #[test]
 fn input_warning_is_claimed_once_per_physical_checkout() {
     let fixture = Fixture::new();
@@ -52,17 +44,6 @@ fn input_warning_is_claimed_once_per_physical_checkout() {
     assert!(!fixture.store.claim_input_warning(&root.join(".")));
     assert!(fixture.store.claim_input_warning(other.path()));
     assert!(!fixture.store.claim_input_warning(other.path()));
-}
-
-/// The attempt a lookup binds, whatever it decided.
-pub(super) fn attempt(store: &Results, root: &Path, key: &VerdictKey) -> Attempt {
-    look_up(store, root, key).0
-}
-
-fn look_up(store: &Results, root: &Path, key: &VerdictKey) -> (Attempt, Lookup<VerdictPass>) {
-    let passes = store.passes(root, "a look");
-    let found = passes.look_up(key, Within::Project, &Stamps::default(), SampleRate(0));
-    found.into_attempt().unwrap()
 }
 
 #[test]

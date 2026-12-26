@@ -1,7 +1,6 @@
 //! Pin home directories so enumeration and deletion never traverse a link or a mount.
 
 use super::LockMode;
-use fastgate_base::fs::flock::FileLock;
 use rustix::fd::{AsFd, AsRawFd};
 use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
@@ -58,29 +57,20 @@ impl Folder {
         }
     }
 
-    pub(super) fn lock(&self, mode: LockMode) -> io::Result<bool> {
-        let result = match mode {
-            LockMode::Shared => self.0.lock_shared().map_err(TryLockError::Error),
-            LockMode::Exclusive => self.0.lock().map_err(TryLockError::Error),
-            LockMode::TryExclusive => self.0.try_lock(),
-        };
-        match result {
-            Ok(()) => Ok(true),
-            Err(TryLockError::WouldBlock) => Ok(false),
+    pub(super) fn lock(&self, mode: LockMode) -> io::Result<FolderLock<'_>> {
+        match mode {
+            LockMode::Shared => self.0.lock_shared()?,
+            LockMode::Exclusive => self.0.lock()?,
+        }
+        Ok(FolderLock(&self.0))
+    }
+
+    pub(super) fn try_exclusive(&self) -> io::Result<Option<FolderLock<'_>>> {
+        match self.0.try_lock() {
+            Ok(()) => Ok(Some(FolderLock(&self.0))),
+            Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }
-    }
-
-    pub(super) fn lock_guard(&self, mode: LockMode) -> io::Result<Option<FolderLock<'_>>> {
-        if self.lock(mode)? {
-            Ok(Some(FolderLock(&self.0)))
-        } else {
-            Ok(None)
-        }
-    }
-
-    pub(super) fn locked(self) -> FileLock {
-        FileLock::from_locked(self.0)
     }
 
     pub(super) fn path(&self) -> PathBuf {
@@ -160,9 +150,9 @@ mod tests {
             assert!(fcntl_getfd(dir).unwrap().contains(FdFlags::CLOEXEC));
         }
 
-        let guard = folder.lock_guard(LockMode::Exclusive).unwrap().unwrap();
+        let guard = folder.lock(LockMode::Exclusive).unwrap();
         let inherited = folder.as_fd().try_clone_to_owned().unwrap();
-        let try_lock = || contender.lock_guard(LockMode::TryExclusive).unwrap();
+        let try_lock = || contender.try_exclusive().unwrap();
         assert!(try_lock().is_none());
         drop(guard);
         drop(folder);

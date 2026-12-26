@@ -306,7 +306,7 @@ fn the_settings_say_why_they_are_not_there() {
         "{project}"
     );
     let global = on_with(outside, story(), GLOBAL, "", (120, 30)).screen(120, 30);
-    assert!(global.contains("run-graph"), "{global}");
+    assert!(global.contains("Tips after a run"), "{global}");
 }
 
 #[test]

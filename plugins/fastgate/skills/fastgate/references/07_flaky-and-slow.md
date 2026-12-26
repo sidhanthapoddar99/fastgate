@@ -13,6 +13,8 @@ The code is FG6016. Find out why the first attempt failed, and do not hide the r
 | CTest | a test that fails beside others runs once more alone. Later runs keep it apart |
 | a `custom` with `report` | a test that its JUnit report shows with a retry is red: `flakyFailure`, `flakyError`, `rerunFailure`, `rerunError`, or a `fastgate.retries` property above zero |
 
+For a `custom` check that copies `reporters/vitest-retries.mjs`, use Vitest 5.1 or newer. Vitest 3 cannot load that reporter. On Vitest 4 a test that passed only on retry can look like a clean pass. This limit applies only to the copied JUnit reporter.
+
 ## A test that passes only sometimes
 
 Run it many times with `--no-cache`:
@@ -34,6 +36,8 @@ Without `--no-cache` only the first run starts the test. Each later one answers 
 `fastgate times` lists the slowest tests with their newest time, the median and the 95th percentile. `fastgate times api.unit --slowest 5` narrows it. When you do not know yet what takes the time, start with `fastgate analyze` (`19_analyze.md`).
 
 ## A test that hangs
+
+`app.unit waits for the build` means the Rust tests need Cargo to finish, including any wait for its lock. The group’s `has run` comparison starts after the build.
 
 A run and a gate name a test that goes on far over its usual time: more than twice that time, and at least 10 seconds over it. It is only a message, and nothing is stopped for it.
 

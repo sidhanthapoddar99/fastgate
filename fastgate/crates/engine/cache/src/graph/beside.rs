@@ -1,17 +1,15 @@
 //! The way from a run to its graph: a thread of its own, which no run waits for long.
 
-use super::desk::{Await, Desk, Job, Said, Step};
-use super::question::{Question, Reply, Written};
+use super::desk::{Desk, Job, Said, Step};
+use super::question::Written;
 use super::row::{Over, Row};
 use super::work::{RunNumbers, Scope, Work};
 use fastgate_store::{Home, ProjectId, run_graphs};
-use fastgate_workspace::config::keys::global::RunGraph;
-use fastgate_workspace::config::run_graph;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A step takes a millisecond or two, and one that reaches the disk some more. A run that waited
 /// this long once goes on without its graph.
@@ -45,14 +43,12 @@ pub enum Folder {
 /// Says one line about trouble with the graph where a person who looks for it finds it.
 type Says = Box<dyn Fn(&str) + Send>;
 
-/// The graph beside the passes of one run. Every copy leads to the same one.
+/// The graph handle of one run. Every copy leads to the same one.
 #[derive(Clone)]
 pub struct Beside {
     jobs: mpsc::Sender<Job>,
     /// Whether the run gave the graph up, because it took too long.
     given_up: Arc<AtomicBool>,
-    /// Whether the run has started anything.
-    started: Arc<AtomicBool>,
     says: Arc<Mutex<Says>>,
     patience: Duration,
 }
@@ -71,16 +67,14 @@ impl Beside {
     pub(super) fn within(patience: Duration, opens: Opens, says: Says) -> Option<Self> {
         let (jobs, todo) = mpsc::channel::<Job>();
         let says = Arc::new(Mutex::new(says));
-        let started = Arc::new(AtomicBool::new(false));
         let told = Arc::clone(&says);
         let say_so = Box::new(move |line: &str| say(&told, line));
-        let mut desk = Desk::new(opens, Arc::clone(&started), say_so);
+        let mut desk = Desk::new(opens, say_so);
         let thread = std::thread::Builder::new().name("run-graph".into());
         thread.spawn(move || desk.work(&todo)).ok()?;
         Some(Self {
             jobs,
             given_up: Arc::default(),
-            started,
             says,
             patience,
         })
@@ -91,35 +85,14 @@ impl Beside {
         self.send(Step::Open);
     }
 
-    /// Asks what the graph would have done about a work. No run waits for the reply before
-    /// [`Self::replies`].
-    pub fn look(&self, question: Question) {
-        self.send(Step::Look(Box::new(question)));
-    }
-
-    /// The reply to the last question about each work, by the name of its target or check.
-    pub fn replies(&self) -> BTreeMap<String, Reply> {
-        // The thread needs a moment to hand over what it has.
-        let until = Instant::now() + self.patience / 2;
-        let Some(Said::Replies(replies)) = self.ask(Step::Replies(until)) else {
-            return BTreeMap::new();
-        };
-        let wait = |reply| match reply {
-            Await::Here(reply) => reply,
-            Await::Later(comes) => {
-                let left = until.saturating_duration_since(Instant::now());
-                let late = |_| Reply::Unknown("its files were not all compared in time".into());
-                comes.recv_timeout(left).unwrap_or_else(late)
-            }
-        };
-        let replies = replies.into_iter();
-        replies.map(|(scope, it)| (scope.name, wait(it))).collect()
-    }
-
     /// Says that `work` is about to run. It is written before the first process starts.
     pub fn start(&self, work: &Work) {
-        self.started.store(true, Ordering::SeqCst);
-        self.ask(Step::Start(work.clone()));
+        self.begin(work, false);
+    }
+
+    /// When repeating a confirmed result, invalidate it in the same write as the new start.
+    pub fn begin(&self, work: &Work, replace: bool) {
+        self.ask(Step::Start(work.clone(), replace));
     }
 
     /// Says that each of `works` is about to run, in one write to the graph.
@@ -127,14 +100,17 @@ impl Beside {
         if works.is_empty() {
             return;
         }
-        self.started.store(true, Ordering::SeqCst);
         self.ask(Step::Starts(works.to_vec()));
     }
 
     /// Says that a failure was seen in `scope`. It is on the disk on return, so that a person may be
     /// told.
     pub fn red(&self, scope: &Scope) {
-        self.ask(Step::Red(scope.clone()));
+        self.invalidate(scope);
+    }
+
+    pub fn invalidate(&self, scope: &Scope) -> bool {
+        matches!(self.ask(Step::Red(scope.clone())), Some(Said::Written(_)))
     }
 
     /// Records failures for all of `scopes` in one write to the graph.
@@ -146,9 +122,12 @@ impl Beside {
     }
 
     /// Takes back every result of the target `name`, or of the `check` of a tool.
-    pub fn withdraw(&self, check: bool, name: &str) {
+    pub fn withdraw(&self, check: bool, name: &str) -> bool {
         let name = name.to_owned();
-        self.ask(Step::Withdraw { check, name });
+        matches!(
+            self.ask(Step::Withdraw { check, name }),
+            Some(Said::Written(_))
+        )
     }
 
     /// Writes the results of a run and ends each start that has none. Gives for each of `rows` what
@@ -200,28 +179,26 @@ impl Beside {
 
 /// Whether any graph of `project` may answer a run on this machine.
 pub(crate) fn may_answer(home: &Home, project: &ProjectId) -> bool {
-    run_graph(home.root()) == RunGraph::Decide
-        && run_graphs::all(home)
-            .unwrap_or_default()
-            .iter()
-            .any(|graph| graph.project.as_ref().is_none_or(|it| it == project))
+    run_graphs::all(home)
+        .unwrap_or_default()
+        .iter()
+        .any(|graph| graph.project.as_ref().is_none_or(|it| it == project))
 }
 
 /// Takes back every result of the targets and checks `names` in each graph of `project`, for a
 /// process that outlives the one that ran them. It knows neither the files that they began with nor
 /// the checkout.
-pub fn withdraw_everywhere(home: &Home, project: &ProjectId, names: &BTreeSet<String>) {
-    if names.is_empty() {
-        return;
-    }
-    // No attempt is made here, so no run is named.
-    in_each_graph((home, project), "", |beside| {
-        for name in names {
-            for check in [false, true] {
-                beside.withdraw(check, name);
+pub fn withdraw_everywhere(home: &Home, project: &ProjectId, names: &BTreeSet<String>) -> bool {
+    names.is_empty()
+        || in_each_graph((home, project), "", |graph| {
+            let mut ended = true;
+            for name in names {
+                for check in [false, true] {
+                    ended &= graph.withdraw(check, name);
+                }
             }
-        }
-    });
+            ended
+        })
 }
 
 /// Ends the attempts that were left without an end below the share of the machine that the run
@@ -230,16 +207,21 @@ pub fn withdraw_everywhere(home: &Home, project: &ProjectId, names: &BTreeSet<St
 /// result from before nor against one.
 pub fn stopped_everywhere(home: &Home, project: &ProjectId, holder: &str) {
     in_each_graph((home, project), holder, |beside| {
-        beside.ask(Step::Stopped);
+        matches!(beside.ask(Step::Stopped), Some(Said::Written(_)))
     });
 }
 
-fn in_each_graph((home, project): (&Home, &ProjectId), holder: &str, tell: impl Fn(&Beside)) {
-    if run_graph(home.root()) == RunGraph::Off {
-        return;
-    }
+fn in_each_graph(
+    (home, project): (&Home, &ProjectId),
+    holder: &str,
+    tell: impl Fn(&Beside) -> bool,
+) -> bool {
     // A graph that can not be listed or read answers nobody either.
-    let graphs = run_graphs::all(home).unwrap_or_default().into_iter();
+    let Ok(all) = run_graphs::all(home) else {
+        return false;
+    };
+    let mut ended = true;
+    let graphs = all.into_iter();
     for graph in graphs.filter(|graph| graph.project.as_ref().is_none_or(|it| it == project)) {
         let numbers = RunNumbers::new(holder, holder);
         // It writes no name but those of targets, which the config holds.
@@ -250,9 +232,12 @@ fn in_each_graph((home, project): (&Home, &ProjectId), holder: &str, tell: impl 
         };
         let opens = move |_| Ok(Some(found()));
         if let Some(beside) = Beside::new(Box::new(opens), Box::new(|_| {})) {
-            tell(&beside);
+            ended &= tell(&beside);
+        } else {
+            ended = false;
         }
     }
+    ended
 }
 
 fn say(says: &Mutex<Says>, line: &str) {

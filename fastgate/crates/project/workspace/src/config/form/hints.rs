@@ -97,10 +97,9 @@ fn before(word: &str, allowed: &[String]) -> Option<String> {
 }
 
 /// The keys of the home's file that a project's file has not.
-const OF_THE_COMPUTER: [&str; 7] = [
+const OF_THE_COMPUTER: [&str; 6] = [
     "check-updates",
     "show-insights",
-    "run-graph",
     "reserve",
     "ram",
     "retention",
@@ -114,6 +113,7 @@ fn unknown(word: &str, above: &[&str]) -> Option<String> {
         ("tier" | "default-tier", _) => {
             "there are no tiers: give a group of tests `when: asked`, and it runs only by its name"
         }
+        ("run-graph", "") => "remove `run-graph`, the graph always decides reuse",
         (key, "") if OF_THE_COMPUTER.contains(&key) => {
             return Some(format!(
                 "`{key}` belongs to the computer: write it in `~/.fastgate/fastgate.yaml`"

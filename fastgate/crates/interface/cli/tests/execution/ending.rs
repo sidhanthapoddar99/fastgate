@@ -496,7 +496,7 @@ fn what_a_target_leaves_running_is_killed_and_named_without_its_words() {
             says_what_was_left(common::target(&doc, &format!("api.{name}")), &shell);
         }
         let told = common::stdout(&run(&["run", "--no-fail-fast"]));
-        let line = "target `api.quiet`: fastgate waited ";
+        let line = "check `api.quiet`: fastgate waited ";
         assert_eq!(told.matches(line).count(), 1, "{guard}: {told}");
         let line = format!("for `{shell}`, which it left running, then stopped it");
         assert_eq!(told.matches(&line).count(), 2, "{guard}: {told}");

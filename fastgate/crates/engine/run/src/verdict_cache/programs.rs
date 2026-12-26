@@ -15,7 +15,7 @@ use fastgate_cache::graph::{Beside, Folder, Found, RunNumbers};
 use fastgate_cache::ordinary::{KeyedRun, Results};
 use fastgate_reuse::program::Mode;
 use fastgate_store::{Home, ProjectId, run_graphs::Place};
-use fastgate_workspace::config::{RunKind, SuiteTool, keys::global::RunGraph, run_graph};
+use fastgate_workspace::config::{RunKind, SuiteTool};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,7 +32,7 @@ impl Run<'_> {
     }
 
     /// What a runner may do with the test programs of `target`. Returns `None` for targets that do
-    /// not use per-program passes, during read audits, or when the run graph is turned off.
+    /// not use per-program passes, during read audits, or without evidence.
     pub(crate) fn programs(&self, target: &str) -> Option<Programs> {
         if self.audit || !self.uses_programs(target) {
             return None;
@@ -58,10 +58,7 @@ impl Run<'_> {
         let counted = pending
             .and_then(|p| p.before.inputs().counted_files())
             .map(Arc::new);
-        let marks = pending
-            .and_then(|p| p.choice.marks_in(self.graph_era()))
-            .or_else(|| self.fallback_marks(target));
-        let graph = marks.map(|marks| ProgramGraph {
+        let graph = pending.map(|_| ProgramGraph {
             beside,
             store: self.store.clone(),
             read: Arc::clone(&self.graph.read),
@@ -69,7 +66,6 @@ impl Run<'_> {
             root: self.graph_root().to_path_buf(),
             target: target.to_owned(),
             run_id: self.invocation.to_owned(),
-            marks,
             max_age: None,
         });
         // A run that checks the target's own kept pass runs every test, so no kept test answers.
@@ -91,25 +87,6 @@ impl Run<'_> {
             reds,
             decide::first_rate(),
         ))
-    }
-
-    fn fallback_marks(&self, target: &str) -> Option<u64> {
-        let era = self.graph_era()?;
-        let taken = self.store.taken_back(target);
-        let key = self.store.verdict_key(
-            self.scope(),
-            target,
-            KeyedRun {
-                action: &[],
-                settings: &[],
-                environment: &[],
-                configs: &[],
-                inputs: &[],
-                whole: None,
-                facts: &[],
-            },
-        );
-        key.marks_in(Some(era), taken.as_deref())
     }
 
     /// Stashes the green program rows, their [`DataReads`] snapshot, and `fastgate why` notes.
@@ -295,9 +272,6 @@ pub fn lazy_program_reds(
     target: String,
 ) -> ProgramReds {
     let open = move || -> Option<(Beside, Results)> {
-        if run_graph(home.root()) == RunGraph::Off {
-            return None;
-        }
         let store = Results::open_verdict(&home, &project).ok()?;
         let holder = std::env::var(LEASE_ENV);
         let numbers = RunNumbers::new(&invocation, holder.as_deref().unwrap_or(&invocation));

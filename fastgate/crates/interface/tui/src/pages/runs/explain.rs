@@ -28,13 +28,13 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "Built, tested",
-        "Targets run side by side. Each moment counts once: as building while anything builds, as \
+        "Checks run side by side. Each moment counts once: as building while anything builds, as \
          testing when only tests or checks run.",
     ),
     (
         "Usual time",
         "The middle one: half of the runs are faster. A row takes passed runs of the same \
-         targets, without their wait in line. The key number takes the whole time of every run of \
+         checks, without their wait in line. The key number takes the whole time of every run of \
          the range that came to a result, so it changes with what was run and with the waits.",
     ),
     (
@@ -53,16 +53,16 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "Reused",
-        "Test targets whose earlier pass still counts, because no declared input had changed.",
+        "Test groups whose earlier pass still counts, because no declared input had changed.",
     ),
     (
         "Tests not repeated",
-        "How long the reused targets took when they last ran. Targets run side by side, so a run \
-         of several targets gets shorter by less.",
+        "How long the reused checks took when they last ran. Checks run side by side, so a run \
+         of several checks gets shorter by less.",
     ),
     (
         "Wrote",
-        "What the targets wrote to the disk. + means that some of it was not measured.",
+        "What the checks wrote to the disk. + means that some of it was not measured.",
     ),
 ];
 
@@ -135,7 +135,7 @@ fn of_run(row: &Row, run: &CommandRun) -> Vec<(&'static str, String)> {
     let busy = |t: &TargetCost| t.cpu.why().map(str::to_owned);
     said.extend(missing(run, busy).map(|why| ("Its threads", why)));
     if facts::peak(run).is_none() && !run.targets.is_empty() {
-        said.push(("Its memory", "unknown: no target measured it.".into()));
+        said.push(("Its memory", "unknown: no check measured it.".into()));
     }
     said.push(("Its usual time", usual(row)));
     if let Some(why) = run
@@ -157,11 +157,11 @@ fn of_run(row: &Row, run: &CommandRun) -> Vec<(&'static str, String)> {
 fn usual(row: &Row) -> String {
     match row.usual_ms {
         Some(usual) => format!(
-            "{}: the middle of the listed runs that passed with the same targets, without their \
+            "{}: the middle of the listed runs that passed with the same checks, without their \
              wait in line.",
             fmt::took(usual)
         ),
-        None => "not known yet: it needs 3 listed runs that passed with the same targets.".into(),
+        None => "not known yet: it needs 3 listed runs that passed with the same checks.".into(),
     }
 }
 

@@ -23,7 +23,7 @@ pub(super) fn text(origin: &Origin, held: &Held) -> String {
         return page.into_text();
     }
     let several = before.read.projects.len().max(after.read.projects.len()) > 1;
-    let targets = "Targets that ran whole and green on both sides";
+    let targets = "Checks that ran whole and green on both sides";
     table(&mut page, targets, several, &found.targets, of_target);
     let commands = "Green commands with the same words and the same work on both sides";
     table(&mut page, commands, several, &found.commands, of_run);

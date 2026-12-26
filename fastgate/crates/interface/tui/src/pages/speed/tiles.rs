@@ -106,7 +106,7 @@ fn slower(cx: &Cx<'_>, rows: &[Row], _: &Sums, room: usize) -> Told {
     if !slower.is_empty() {
         // The largest rise first, because not all names can fit.
         slower.sort_by_key(|(by, _)| std::cmp::Reverse(*by));
-        let value = format!("▲ {}", count(slower.len() as u64, "target", "targets"));
+        let value = format!("▲ {}", count(slower.len() as u64, "check", "checks"));
         let one_project = cx.scope.project.is_some();
         let names = slower.iter().map(|(_, row)| name(row, one_project));
         let mut texts = some(&names.collect::<Vec<_>>());
@@ -130,7 +130,7 @@ fn slower(cx: &Cx<'_>, rows: &[Row], _: &Sums, room: usize) -> Told {
         }
         n => fitting(
             &[
-                format!("of {} compared", count(n, "target", "targets")),
+                format!("of {} compared", count(n, "check", "checks")),
                 format!("of {n} compared"),
             ],
             room,

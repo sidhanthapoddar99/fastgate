@@ -41,7 +41,7 @@ fn a_graph_that_is_found_broken_is_begun_anew_with_one_line() {
     assert!(line.ends_with(", so it was begun anew"), "{line}");
     assert_eq!(case.put_aside(), 1);
     assert_eq!(
-        case.reply(case.question("one")),
+        case.reply(case.question("one")).unwrap_err(),
         unproved("it holds no result of this work")
     );
     proved(case.reply(case.question("two")));
@@ -116,7 +116,10 @@ fn a_result_with_a_detail_of_another_version_does_not_answer() {
         })
         .unwrap();
     let reply = case.reply(case.question("one"));
-    assert_eq!(reply, unproved("another version wrote its result"));
+    assert_eq!(
+        reply.unwrap_err(),
+        unproved("another version wrote its result")
+    );
 }
 
 #[cfg(unix)]

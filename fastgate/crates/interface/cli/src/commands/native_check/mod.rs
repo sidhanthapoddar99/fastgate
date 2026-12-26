@@ -288,11 +288,6 @@ fn outcome(
         .field("skipped_units", skipped)
         .diagnostics(pick.warnings.iter().cloned())
         .diagnostics(report::problems(results));
-    let caches = results.iter().filter_map(|unit| unit.cache.as_ref());
-    let report = match crate::runview::compared::counts(caches) {
-        Some(counts) => report.field("run_graph", counts),
-        None => report,
-    };
     let report = if pick.checkers.is_empty() {
         report
     } else {

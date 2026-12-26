@@ -2,11 +2,10 @@
 //! and the next command says all that this build knows.
 
 use super::columns::{known_at, told};
-use super::graph::{beside, ended};
 use super::records::full;
 use super::*;
-use crate::commands::{Beside, GraphBeside, Records, graphs_beside, records};
-use crate::store::{ASKED_SCHEMA, BUILDS_SCHEMA, GRAPH_SCHEMA, RECORDS_SCHEMA};
+use crate::commands::{Records, records};
+use crate::store::{ASKED_SCHEMA, BUILDS_SCHEMA, RECORDS_SCHEMA};
 
 /// Writes all that this build knows of a command with this `id`, as far as the store can hold it.
 fn write(store: &mut Store, id: &str) {
@@ -14,21 +13,16 @@ fn write(store: &mut Store, id: &str) {
         id: id.into(),
         ..told()
     };
-    let beside = [
-        beside("a", Beside::BOTH_RUN, Some(3)),
-        ended("b", Beside::ONLY_GRAPH_REUSES, Beside::RED),
-    ];
     let ended = Ended {
         command: Some(&command),
         records: Some(&full()),
-        beside: &beside,
         ..Ended::default()
     };
     record_ended(store, ended).expect("record");
 }
 
-/// The command, its records and its comparisons, without the short ID that each store gives.
-fn whole(path: &Path, id: &str) -> (Command, Option<Records>, Option<GraphBeside>) {
+/// The command, its records, without the short ID that each store gives.
+fn whole(path: &Path, id: &str) -> (Command, Option<Records>) {
     let reader = Reader::open(path, MIGRATIONS).expect("reader");
     let read = read(&reader, NOW, (Listing::all(5), 5)).expect("read");
     let commands = read.expect("kept").commands;
@@ -40,8 +34,7 @@ fn whole(path: &Path, id: &str) -> (Command, Option<Records>, Option<GraphBeside
         ..found.expect("listed")
     };
     let records = records(&reader, id).expect("read").map(|kept| kept.records);
-    let beside = graphs_beside(&reader, (0, NOW)).expect("read").remove(id);
-    (command, records, beside)
+    (command, records)
 }
 
 #[test]
@@ -58,11 +51,10 @@ fn a_store_of_every_step_upgrades_in_one_go() {
         assert_eq!(store.schema().expect("schema").written, newest);
         assert_eq!(whole(&path, "a"), before, "step {step}");
         write(&mut store, "b");
-        let (command, kept, beside) = whole(&path, "b");
+        let (command, kept) = whole(&path, "b");
         assert_eq!((command, kept), (told(), Some(full())), "step {step}");
-        assert_eq!(beside.map(|b| (b.alone.len(), b.alike.len())), Some((1, 1)));
 
-        let (command, kept, beside) = before;
+        let (command, kept) = before;
         assert_eq!(command, known_at(step), "step {step}");
         let holds = |schema| step >= schema;
         let known = holds(RECORDS_SCHEMA).then(|| Records {
@@ -70,6 +62,5 @@ fn a_store_of_every_step_upgrades_in_one_go() {
             ..full()
         });
         assert_eq!(kept, known, "step {step}");
-        assert_eq!(beside.is_some(), holds(GRAPH_SCHEMA), "step {step}");
     }
 }

@@ -6,7 +6,6 @@ pub use facts::{Facts, RunFact};
 
 use super::held::Held;
 use super::numbers::{Kind, Role};
-use super::question::{List, PassSide};
 use super::work::{Work, first_half, print_of};
 use crate::files::Files;
 use crate::input::InputStamp;
@@ -87,10 +86,13 @@ impl Things {
             .iter()
             .map(|config| config.strip_prefix(root).unwrap_or(config))
             .collect();
-        let files = inputs.iter().map(|input| {
-            let (path, kind) = input.key();
-            (input_role(path, kind, &configs), Kind::File, bytes(path))
-        });
+        let files = inputs
+            .iter()
+            .filter(|input| !input.absent_in_session(root))
+            .map(|input| {
+                let (path, kind) = input.key();
+                (input_role(path, kind, &configs), Kind::File, bytes(path))
+            });
         let counted = |part: &&String| {
             matches!(
                 part.as_str(),
@@ -150,16 +152,13 @@ impl Things {
 
 /// Where a result comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Origin {
     /// The run, as a person knows it.
     pub run: String,
     /// The numbers under which the history knows the work and what the result rests on.
     pub work: Option<i64>,
     pub evidence: Option<i64>,
-    /// Stands for all that had ended passes of its target when it began, as
-    /// [`VerdictKey::marks_in`] says. A failure that nobody told the graph moves it, such as one of
-    /// an older version or of a run that kept no graph.
-    pub marks: Option<u64>,
     /// The checkout where this run ran, for checkout-bound queries such as `plan --changed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout: Option<[u8; 16]>,
@@ -243,15 +242,12 @@ pub struct Row {
     pub(super) parts: BTreeMap<String, String>,
     pub(super) origin: Origin,
     pub(super) facts: Facts,
-    pub(super) pass: Option<PassSide>,
     pub(super) verdict: Option<Verdict>,
     pub(super) held: Option<Held>,
     /// What the files were that it ran over.
     pub(super) over: Option<Over>,
     /// Whether another process says later that it counts.
     pub(super) waits: bool,
-    /// What the result found that would have answered.
-    pub(super) expects: Option<List>,
 }
 
 impl Row {
@@ -294,12 +290,10 @@ impl Row {
             parts,
             origin,
             facts: Facts::default(),
-            pass: None,
             verdict: None,
             held: None,
             over: None,
             waits: false,
-            expects: None,
         }
     }
 
@@ -323,13 +317,6 @@ impl Row {
     #[must_use]
     pub fn waits(mut self) -> Self {
         self.waits = true;
-        self
-    }
-
-    /// The same run may keep a pass under a key of its own, of which `pass` says the rest.
-    #[must_use]
-    pub fn with_pass(mut self, pass: PassSide) -> Self {
-        self.pass = Some(pass);
         self
     }
 

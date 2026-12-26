@@ -183,7 +183,7 @@ fn targets(here: &Here<'_>, several: bool, summary: &Summary) -> List {
         }
     };
     let mut columns = vec![
-        Head::rest("Target"),
+        Head::rest("Check"),
         Head::words("Kind", 9, 3),
         Head::number("Ran", 6, 1),
         Head::number("Reused", 6, 2),
@@ -196,7 +196,7 @@ fn targets(here: &Here<'_>, several: bool, summary: &Summary) -> List {
     }
     List {
         title: format!(
-            "Targets that ran the longest, {} of {}",
+            "Checks that ran the longest, {} of {}",
             summary.targets.len(),
             count(summary.targets_in_all)
         ),

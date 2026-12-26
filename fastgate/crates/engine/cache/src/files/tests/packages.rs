@@ -89,6 +89,18 @@ fn code_generated_into_installed_packages_counts_by_content() {
     assert_eq!(ignored(&fixture, &all()).files(), was.files(), "known ones");
 }
 
+/// pip uses forward slashes in file URLs, including on Windows.
+fn direct_url(folder: &str, editable: bool) -> String {
+    let path = fastgate_base::path::slashes(Path::new(folder)).unwrap();
+    let url = format!("file:///{}", path.trim_start_matches('/'));
+    let info = if editable {
+        serde_json::json!({"editable": true})
+    } else {
+        serde_json::json!({})
+    };
+    serde_json::json!({"url": url, "dir_info": info}).to_string()
+}
+
 /// A virtual environment as pip or uv makes it: with the checkout's path in four places.
 fn install(fixture: &Fixture, version: &str) {
     let root = fixture.root.display();
@@ -103,7 +115,7 @@ fn install(fixture: &Fixture, version: &str) {
          pytest-9.dist-info/RECORD,,\n"
     );
     fixture.write(&format!("{site}/pytest-9.dist-info/RECORD"), &record);
-    let url = format!(r#"{{"url":"file://{root}","dir_info":{{"editable":true}}}}"#);
+    let url = direct_url(&root.to_string(), true);
     let record = format!(
         "__editable__.app.pth,sha256={script},50\napp-1.dist-info/direct_url.json,sha256={script},9\n"
     );
@@ -170,7 +182,10 @@ fn a_linked_package_outside_the_checkout_means_a_fresh_run() {
         fs::create_dir_all(away.join(folder)).expect("a folder");
     }
     fs::create_dir(fixture.root.join("node_modules/@app")).expect("a folder");
-    link("../src", fixture.root.join("node_modules/inside"));
+    link(
+        fixture.root.join("src"),
+        fixture.root.join("node_modules/inside"),
+    );
     let stored = away.join("node_modules/stored");
     link(stored, fixture.root.join("node_modules/@app/stored"));
     ignored(&fixture, &all());
@@ -181,7 +196,7 @@ fn a_linked_package_outside_the_checkout_means_a_fresh_run() {
             why.contains(name) && why.contains("outside the checkout"),
             "{why}"
         );
-        fs::remove_file(fixture.root.join(name)).expect("removed");
+        crate::test_temp::remove_folder_link(&fixture.root.join(name));
     }
 }
 
@@ -253,7 +268,7 @@ fn an_environment_that_reads_code_from_elsewhere_means_a_fresh_run() {
         }),
         ("old.egg-link", |away| format!("{away}\n.")),
         ("app-1.dist-info/direct_url.json", |away| {
-            format!(r#"{{"url":"file://{away}","dir_info":{{"editable":true}}}}"#)
+            direct_url(away, true)
         }),
         ("old.egg-info", |_| String::new()),
         ("../../../pyvenv.cfg", |_| {
@@ -271,7 +286,7 @@ fn an_environment_that_reads_code_from_elsewhere_means_a_fresh_run() {
     // A package that was copied from a folder is what its record says.
     let fixture = ignoring("");
     install(&fixture, "one");
-    let url = format!(r#"{{"url":"file://{}","dir_info":{{}}}}"#, away(&fixture));
+    let url = direct_url(&away(&fixture), false);
     fixture.write(&format!("{site}/app-1.dist-info/direct_url.json"), &url);
     assert_eq!(refusal_of(&fixture), "");
 }

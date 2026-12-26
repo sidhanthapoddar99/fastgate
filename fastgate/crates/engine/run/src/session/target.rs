@@ -182,6 +182,11 @@ pub(super) fn in_part<'a>(event: Event<'a>, part: Option<Part<'a>>) -> Event<'a>
             target: part.parent,
             part: Some(target),
         },
+        Event::Build { target, active, .. } => Event::Build {
+            target: part.parent,
+            part: Some(target),
+            active,
+        },
         Event::Around { target, .. } => Event::Around {
             target: part.parent,
             part: Some(target),

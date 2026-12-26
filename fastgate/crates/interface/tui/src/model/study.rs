@@ -41,12 +41,10 @@ impl View {
     pub(crate) fn question(self) -> &'static str {
         match self {
             Self::Summary => "Where did the time of the runs go, and what took the most of it?",
-            Self::Compare => "Did it get faster, and which target or command did?",
+            Self::Compare => "Did it get faster, and which check or command did?",
             Self::Waits => "What did the runs wait for, and did the machine hold them back?",
-            Self::Reuse => "Why did targets run though an earlier pass could have answered?",
-            Self::Failures => {
-                "Which causes stopped the runs, and which targets were red and green?"
-            }
+            Self::Reuse => "Why did checks run though an earlier pass could have answered?",
+            Self::Failures => "Which causes stopped the runs, and which checks were red and green?",
         }
     }
 

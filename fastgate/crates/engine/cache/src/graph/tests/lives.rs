@@ -81,7 +81,7 @@ impl Drop for Runs {
 }
 
 impl Case {
-    fn asks(&self, text: &str) -> Reply {
+    fn asks(&self, text: &str) -> Result<Proved, Reply> {
         self.reply(self.question(text))
     }
 
@@ -99,14 +99,17 @@ fn a_killed_run_leaves_its_work_open_until_the_next_one_begins() {
         case.ran(1, text, End::Green).unwrap();
     }
     let run = Runs::of(&case, 7, "one");
-    assert_eq!(case.asks("one"), Reply::Unknown(NOT_ENDED.into()));
+    assert_eq!(
+        case.asks("one").unwrap_err(),
+        Reply::Unknown(NOT_ENDED.into())
+    );
     run.kill();
     // Whoever asks for other work and starts none does not even look.
     proved(case.asks("two"));
     assert_eq!(case.open("one"), [7]);
     assert_eq!(case.ran(2, "two", End::Green), Ok(()));
     assert!(case.open("one").is_empty());
-    assert_eq!(case.asks("one"), unproved(LOST));
+    assert_eq!(case.asks("one").unwrap_err(), unproved(LOST));
     assert_eq!(case.ran(3, "one", End::Green), Ok(()));
     proved(case.asks("one"));
 }
@@ -115,13 +118,16 @@ fn a_killed_run_leaves_its_work_open_until_the_next_one_begins() {
 fn whoever_finds_the_work_of_a_killed_run_ends_it() {
     let case = Case::new();
     let first = Runs::of(&case, 6, "one");
-    assert_eq!(case.asks("one"), Reply::Unknown(NOT_ENDED.into()));
+    assert_eq!(
+        case.asks("one").unwrap_err(),
+        Reply::Unknown(NOT_ENDED.into())
+    );
     first.kill();
     let none = "this work failed or its run was lost, and it has no result since";
-    assert_eq!(case.asks("one"), unproved(none));
+    assert_eq!(case.asks("one").unwrap_err(), unproved(none));
     case.ran(1, "one", End::Green).unwrap();
     Runs::of(&case, 7, "one").kill();
-    assert_eq!(case.asks("one"), unproved(LOST));
+    assert_eq!(case.asks("one").unwrap_err(), unproved(LOST));
     assert!(case.open("one").is_empty());
 }
 
@@ -134,9 +140,12 @@ fn a_run_that_lives_is_never_taken_for_a_killed_one() {
     killed.kill();
     assert_eq!(case.ran(9, "one", End::Green), Ok(()));
     assert_eq!(case.open("one"), [7]);
-    assert_eq!(case.asks("one"), Reply::Unknown(NOT_ENDED.into()));
+    assert_eq!(
+        case.asks("one").unwrap_err(),
+        Reply::Unknown(NOT_ENDED.into())
+    );
     lives.kill();
-    assert_eq!(case.asks("one"), unproved(LOST));
+    assert_eq!(case.asks("one").unwrap_err(), unproved(LOST));
     assert_eq!(case.ran(10, "one", End::Green), Ok(()));
     proved(case.asks("one"));
 }
@@ -173,10 +182,13 @@ fn an_attempt_whose_run_left_no_sign_ends_when_somebody_meets_it() {
         }
     }
     assert_eq!(case.ran(8, "one", End::Green), Ok(()));
-    assert_eq!(case.asks("one"), unproved(LOST));
+    assert_eq!(case.asks("one").unwrap_err(), unproved(LOST));
     assert_eq!(case.ran(10, "one", End::Green), Ok(()));
     proved(case.asks("one"));
-    assert_eq!(case.asks("two"), Reply::Unknown(NOT_ENDED.into()));
+    assert_eq!(
+        case.asks("two").unwrap_err(),
+        Reply::Unknown(NOT_ENDED.into())
+    );
     assert_eq!(case.open("two"), [9]);
 }
 

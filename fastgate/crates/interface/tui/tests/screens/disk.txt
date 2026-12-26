@@ -40,7 +40,7 @@
  │ Analytics        · │ │ ● lumen                  22 GB   956 MB   4.0 GB │ │ Folders      ! slot-4 31 GB unused for │
  │ Improve          7 │ │ ● docs-site             6.0 GB   500 MB   1.0 GB │ │              9 days, 3 more, 117 GB    │
  │ Vulnerable    !2 · │ ╰──────────────────────────────────────────────────╯ │              together                  │
- │ AI slop guard    · │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
+ │ AI slop guard    · │ ╭ This disk ───────────────────────────────────────╮ │ By check     5 more, 902 GB+ together  │
  │ Code quality     · │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
  │                    │ │   the whole disk      4,870 GB        —        — │ │                                        │
  │ Settings           │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
@@ -69,16 +69,16 @@
  ╭────────────────────╮  Disk   What writes to my disk, and how much?
  │ Now           ●3 1 │
  │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗2 3 │ ╭ Today, fastgate ────────╮ ╭ Today, whole disk ───╮ ╭ 7 days, fastgate ────────────╮ ╭ Disk wear ──────────────╮ ╭ Build folders ────╮
- │                    │ │ 182 GB                  │ │ 611 GB               │ │ at least 1,402 GB            │ │ 3% used                 │ │ 213 GB            │
- │ Resources          │ │ 30% of the whole disk   │ │ since midnight       │ │ 3 target runs not measured   │ │ 63.1 TB written, ever   │ │ 429 GB is free    │
- │ Speed            4 │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────────╯ ╰───────────────────╯
+ │ Errors        ✗2 3 │ ╭ Today, fastgate ────────╮ ╭ Today, whole disk ───╮ ╭ 7 days, fastgate ───────────╮ ╭ Disk wear ──────────────╮ ╭ Build folders ─────╮
+ │                    │ │ 182 GB                  │ │ 611 GB               │ │ at least 1,402 GB           │ │ 3% used                 │ │ 213 GB             │
+ │ Resources          │ │ 30% of the whole disk   │ │ since midnight       │ │ 3 check runs not measured   │ │ 63.1 TB written, ever   │ │ 429 GB is free     │
+ │ Speed            4 │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰─────────────────────────────╯ ╰─────────────────────────╯ ╰────────────────────╯
  │▌Disk             5 │ ╭ Who wrote ─────────────────────────────────────────────────────────────╮ ╭ Details ─────────────────────────────────────────────────╮
  │ Activity         6 │ │ WHO WROTE              TODAY     7 DAYS    14 DAYS     A RUN   FOLDERS │ │ harbor wrote at least 902 GB in 7 days, at least 128 GB  │
  │ Remote CI        · │ │▌● harbor              121 GB    902 GB+  1,669 GB+   6.3 GB+    148 GB │ │ a day                                                    │
  │                    │ │ ● fastgate             48 GB     411 GB     775 GB    3.3 GB     51 GB │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more,   │
  │ Analytics          │ │ ● notebook            9.0 GB      61 GB     115 GB    1.3 GB    9.0 GB │ │              117 GB together                             │
- │ Analytics        · │ │ ● lumen               3.0 GB      22 GB      42 GB    956 MB    4.0 GB │ │ By target    api 498 GB+, 4 more, 404 GB together        │
+ │ Analytics        · │ │ ● lumen               3.0 GB      22 GB      42 GB    956 MB    4.0 GB │ │ By check     api 498 GB+, 4 more, 404 GB together        │
  │ Improve          7 │ │ ● docs-site           1.0 GB     6.0 GB    11.2 GB    500 MB    1.0 GB │ │ By worktree  slot-2 421 GB, 2 more, 481 GB+ together     │
  │ Vulnerable    !2 · │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
  │ AI slop guard    · │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
@@ -118,15 +118,15 @@
  ╭────────────────────╮  Disk   What writes to my disk, and how much?                            counting since 30 Nov
  │ Now           ●2 1 │
  │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗1 3 │ ╭ Today, fastgate ───────────╮ ╭ Today, nvme0n1 ──╮ ╭ Disk wear ───────╮ ╭ Build folders ─────╮
- │                    │ │ at least 9.6 GB            │ │ 611 GB           │ │ 3% used          │ │ 140 GB             │
- │ Resources          │ │ 1 target run not measured  │ │ since 05:30      │ │ 63.1 TB written  │ │ room unknown       │
- │ Speed            4 │ ╰────────────────────────────╯ ╰──────────────────╯ ╰──────────────────╯ ╰────────────────────╯
+ │ Errors        ✗1 3 │ ╭ Today, fastgate ───────────╮ ╭ Today, nvme0n1 ───╮ ╭ Disk wear ────────╮ ╭ Build folders ───╮
+ │                    │ │ at least 9.6 GB            │ │ 611 GB            │ │ 3% used           │ │ 140 GB           │
+ │ Resources          │ │ 1 check run not measured   │ │ since 05:30       │ │ 63.1 TB written   │ │ room unknown     │
+ │ Speed            4 │ ╰────────────────────────────╯ ╰───────────────────╯ ╰───────────────────╯ ╰──────────────────╯
  │▌Disk             5 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Details ───────────────────────────────╮
  │ Activity         6 │ │ WHO WROTE               2 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 18.2 GB in 2     │
  │ Remote CI        · │ │▌● harbor              18.2 GB+  6.0 GB+   123 GB │ │ days, at least 9.1 GB a day            │
  │                    │ │ ● fastgate                0 GB        —  17.1 GB │ │ Other days   Today 9.6 GB+             │
- │ Analytics          │ ╰──────────────────────────────────────────────────╯ │ By target    api 18.2 GB+, web unknown │
+ │ Analytics          │ ╰──────────────────────────────────────────────────╯ │ By check     api 18.2 GB+, web unknown │
  │ Analytics        · │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
  │ Improve          7 │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
  │ Vulnerable     ? · │ │   the whole of nvme… 1,313 GB+        —        — │ │                                        │
@@ -270,7 +270,7 @@
  │ Analytics          │ │ ● notebook              9.0 GB   1.5 GB   9.0 GB │ │ Folders      ! slot-4 31 GB unused for │
  │ Analytics        · │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              9 days, 3 more, 117 GB    │
  │ Improve          7 │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │              together                  │
- │ Vulnerable    !2 · │ ╰──────────────────────────────────────────────────╯ │ By target    4 more, 121 GB together   │
+ │ Vulnerable    !2 · │ ╰──────────────────────────────────────────────────╯ │ By check     4 more, 121 GB together   │
  │ AI slop guard    · │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  3 more, 121 GB together   │
  │ Code quality     · │ │   everything else      unknown        —        — │ │                                        │
  │                    │ │   the whole disk        611 GB        —        — │ │ Day         harbor  fastgate    Disk   │

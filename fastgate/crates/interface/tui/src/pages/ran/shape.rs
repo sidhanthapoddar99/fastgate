@@ -22,7 +22,7 @@ pub(crate) const TIME_LINE: &str = "Time line";
 const NOW: &str = "What runs now";
 
 /// Why a run has no graph.
-pub(crate) const NO_RECORD: &str = "Nothing is recorded of what the targets of this run needed: \
+pub(crate) const NO_RECORD: &str = "Nothing is recorded of what the checks of this run needed: \
                                     fastgate keeps it from 0.7.3 on. Here is its time line.";
 
 /// The same in one line of a small box.
@@ -47,7 +47,7 @@ pub(crate) struct Shape {
 
 fn tip_of(shows: Shows) -> Tip {
     let says = match shows {
-        Shows::TimeLine => "When each target ran, and what its time went into.",
+        Shows::TimeLine => "When each check ran, and what its time went into.",
         Shows::Graph => "Which script led to which check or test, and what set the end.",
     };
     Tip::new("The picture of a run").fact("Shows", says)

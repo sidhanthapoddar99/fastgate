@@ -214,7 +214,7 @@ impl Memory {
     fn tip(&self) -> Tip {
         let kept = |bytes: Option<u64>| bytes.map_or_else(|| NOT_KEPT.to_owned(), fmt::gib);
         let most = self.peak.as_ref();
-        let most = most.map(|(bytes, by)| format!("{}, by the target {by}", fmt::gib(*bytes)));
+        let most = most.map(|(bytes, by)| format!("{}, by the check {by}", fmt::gib(*bytes)));
         Tip::new("Memory")
             .fact("Average", kept(self.average))
             .fact("Most", most.unwrap_or_else(|| NOT_KEPT.to_owned()))

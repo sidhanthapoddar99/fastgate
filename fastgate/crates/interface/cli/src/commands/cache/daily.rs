@@ -123,7 +123,6 @@ pub(super) fn notes(home: &Home) -> Notes {
 pub(crate) struct AfterAnswer {
     home: Home,
     project: ProjectId,
-    pass_limit: u64,
     root: PathBuf,
     runs: Vec<Run>,
     /// What went already, to make room for the run.
@@ -149,7 +148,6 @@ impl AfterAnswer {
         let _ = place.set(Self {
             home: home.clone(),
             project: project.clone(),
-            pass_limit: loaded.pass_limit(),
             root: loaded.root.clone(),
             runs: runs.into_iter().cloned().collect(),
             made_room: OnceLock::new(),
@@ -166,8 +164,6 @@ impl AfterAnswer {
             let _ = write!(io::stdout().lock(), "{advice}");
         }
         crate::commands::vulnerabilities::start_refresh(&self.home);
-        let _ =
-            fastgate_cache::maintenance::trim_passes(&self.home, &self.project, self.pass_limit);
         let mut said = self.made_room.take().unwrap_or_default();
         // The runs told the project's run graph more than it can take in at every start.
         fastgate_projects::fold_graphs(&self.home, &self.project);

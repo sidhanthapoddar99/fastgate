@@ -6,6 +6,7 @@ use std::ops::Range;
 
 #[derive(Default)]
 pub(in super::super) struct Output {
+    resolved: Vec<(Range<usize>, String)>,
     shadowed: bool,
     stderr_redirected: bool,
     pending: Vec<(usize, Vec<Range<usize>>)>,
@@ -62,6 +63,16 @@ impl Output {
         self.pending.push((index, ranges));
     }
 
+    /// A parsed path already carries its base. Scanning its suffix as a second path
+    /// could follow an unrelated script in the caller's directory.
+    pub(in super::super) fn resolved(&mut self, word: &Word) {
+        if let Some(loc) = &word.loc {
+            let start = loc.start.byte_offset;
+            self.resolved
+                .push((start..start + word.value.len(), word.value.clone()));
+        }
+    }
+
     pub(in super::super) fn scan(self, commands: &mut Commands, text: &str) {
         let mut spans = Vec::new();
         if !self.shadowed && !commands.unknown && !self.stderr_redirected {
@@ -79,7 +90,16 @@ impl Output {
                 args.truncate(1);
             }
         }
-        super::partition(commands, text, spans.into_iter().map(|s| (s, true)));
+        let resolved = self
+            .resolved
+            .into_iter()
+            .filter_map(|(range, word)| (text.get(range.clone()) == Some(&word)).then_some(range));
+        super::partition(
+            commands,
+            text,
+            spans.into_iter().map(|s| (s, true)),
+            resolved,
+        );
     }
 }
 

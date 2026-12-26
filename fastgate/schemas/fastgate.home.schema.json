@@ -16,11 +16,6 @@
       "description": "Show hints after a run, such as a test that got slower. Normal: `true`.",
       "default": true
     },
-    "run-graph": {
-      "default": "decide",
-      "description": "Whether each run writes down what its checks read and gave: `off`, `beside` the passes, or so\nthat this record can `decide` what runs. Normal: `decide`.",
-      "$ref": "#/$defs/RunGraph"
-    },
     "reserve": {
       "$ref": "#/$defs/Reserve",
       "description": "What stays free for other programs, and how the runs share the rest.",
@@ -107,26 +102,6 @@
         }
       },
       "description": "Normal values for every check of every project. A limit can stop a check and never makes it\ngreen, so it may stand here."
-    },
-    "RunGraph": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "off",
-          "description": "Nothing is written and nothing is asked."
-        },
-        {
-          "type": "string",
-          "const": "beside",
-          "description": "It is written and asked beside the kept passes, and decides nothing. `fastgate analyze` shows\nwhere the two do not agree."
-        },
-        {
-          "type": "string",
-          "const": "decide",
-          "description": "It decides which targets run. The passes are still kept beside it, so the way back to them is\nthis key alone."
-        }
-      ],
-      "description": "What the run graph of a project is for."
     },
     "Reserve": {
       "type": "object",
@@ -228,7 +203,7 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0,
-          "description": "Bytes of stored passing results to keep per project. Zero drops all passes.",
+          "description": "Bytes of result files to keep per project on manual prune. Graph retention is independent.",
           "default": 536870912
         },
         "max-trace-bytes": {
@@ -242,7 +217,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 7,
-          "description": "How many days with commands the history keeps, for Analytics and the live view: every\ncommand, what failed, the sums of each day and the comparisons of the run graph. A longer\nhistory makes the store larger. The newest 50 runs of each target always stay, because the\nqueue plans with them.",
+          "description": "How many days with commands the history keeps, for Analytics and the live view: every\ncommand, what failed and the sums of each day. A longer\nhistory makes the store larger. The newest 50 runs of each target always stay, because the\nqueue plans with them.",
           "maximum": 365,
           "default": 90
         },

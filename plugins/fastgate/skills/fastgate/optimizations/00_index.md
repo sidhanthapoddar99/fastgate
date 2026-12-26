@@ -6,7 +6,7 @@ Each page here shows one trap: how to see it, the config that has it, the config
 
 ## The check
 
-Go through it after you wrote or changed a config, and when an edit takes longer than it should. It takes a few minutes. Commit `.fastgate/` first, because no pass is reused while it differs from `HEAD`.
+Go through it after you wrote or changed a config, and when an edit takes longer than it should. It takes a few minutes. Shared config edits count immediately. Commit changes to `.fastignore` first.
 
 1. **Change nothing.** Run `fastgate run --all` twice. The second one must answer every check from its last pass. For one that ran again: `05_checks-that-never-rest.md`.
 2. **Change one line,** in one source file of each part of the project, and run `fastgate run --changed HEAD`. For each check that ran, say in one sentence how the line could turn it red. When you can't, that check is the trap: `01_find-what-costs.md` finds its cause.

@@ -86,7 +86,7 @@ fn said(graph: &Graph) -> Vec<String> {
     }
     if graph.goes_on {
         if !has_scripts && targets().all(|n| n.needs.is_none()) {
-            said.push("None of its targets says that it needs a script".into());
+            said.push("None of its checks says that it needs a script".into());
         }
         return said;
     }
@@ -95,13 +95,13 @@ fn said(graph: &Graph) -> Vec<String> {
     match unknown.len() {
         0 if !has_scripts => said.push("Nothing in it needed a script".into()),
         0 => {}
-        n if n == targets().count() => said.push("What its targets needed is not recorded".into()),
+        n if n == targets().count() => said.push("What its checks needed is not recorded".into()),
         1..=3 => said.push(format!("What {} needed is not recorded", list(&unknown))),
-        n => said.push(format!("What {n} of its targets needed is not recorded")),
+        n => said.push(format!("What {n} of its checks needed is not recorded")),
     }
     let ran = |n: &Node| n.state != State::Reused && n.ms.is_some();
     if !graph.knows_builds && targets().any(ran) {
-        said.push("Builds are not recorded one by one: each is in the time of its target".into());
+        said.push("Builds are not recorded one by one: each is in the time of its check".into());
     }
     said
 }

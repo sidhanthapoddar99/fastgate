@@ -116,7 +116,6 @@ impl Run<'_> {
     ) -> Answered {
         let at = unix_now();
         self.draw_test_samples();
-        self.graph_leaves_misses();
         let decided = self.decide_all(asked);
         if let Some(files) = self.files.as_deref() {
             inspected(files);
@@ -229,7 +228,7 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            let ended = self.fail(&job.target, &keys.failed, None);
+            let ended = self.fail(&job.target, &keys.failed);
             if ended
                 && since
                     .is_none_or(|since| !self.written_during_failure(&job.target, &before, since))
@@ -423,7 +422,6 @@ mod tests {
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
                 protected_unwatched: 0,
-                graph: None,
                 rerun_cause: None,
                 programs: Vec::new(),
                 told: Told::default(),

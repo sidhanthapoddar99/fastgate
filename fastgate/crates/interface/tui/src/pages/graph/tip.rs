@@ -106,7 +106,7 @@ fn tested(run: &CommandRun, at: usize, name: &str) -> Option<String> {
     let build = run.graph.as_ref()?.builds.as_ref()?.get(at)?;
     let title = build.title();
     Some(match build.made_by == name {
-        true => format!("{title}, which other targets used too"),
+        true => format!("{title}, which other checks used too"),
         false => format!("{title}, which {} made", build.made_by),
     })
 }

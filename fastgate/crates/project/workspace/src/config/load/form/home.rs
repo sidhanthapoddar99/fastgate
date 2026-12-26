@@ -80,6 +80,10 @@ pub(in crate::config::load) fn read(folder: &Path, wanted: Wanted, found: &mut F
     let Some(mut tree) = is_there.then(|| file_tree(&file, found)).flatten() else {
         return home;
     };
+    if let Some(entry) = tree.take(&["run-graph"]) {
+        let diag = super::super::global::retired_graph("the run-graph line", entry.node.text());
+        found.report(entry.key_source.place(diag, "run-graph"));
+    }
     refuse(&mut tree, "", OF_A_PROJECT, MAIN, found);
     let mut tree = known::<Home>(tree, "", found);
     let kind = match wanted {
@@ -134,7 +138,7 @@ fn old_file(file: &Path, has_new: bool, found: &mut Found) {
 
 fn leftover(file: &Path) -> Diagnostic {
     let why = format!(
-        "{} is not read any more, because `{MAIN}` stands beside it. Delete it",
+        "{} is not read any more by this version because `{MAIN}` stands beside it. Keep it while older versions still use it",
         file.display()
     );
     Diagnostic::warning(&codes::config::OLD_LAYOUT, why)

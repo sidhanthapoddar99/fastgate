@@ -4,7 +4,7 @@
 use super::{Pending, Run, compiled::Extras};
 use crate::session::TargetReport;
 use crate::verdict::{CaseStatus, TargetStatus};
-use fastgate_cache::ordinary::{NotStored, VerdictKey};
+use fastgate_cache::ordinary::VerdictKey;
 use fastgate_diag::codes::run::TARGET_FAILED;
 
 impl Run<'_> {
@@ -68,7 +68,9 @@ impl Run<'_> {
             return;
         };
         let kept = match target.status {
-            TargetStatus::Failed => Err(NotStored::RedHere.why().to_owned()),
+            TargetStatus::Failed => {
+                Err("the target was red once in this run, so its pass is not stored".to_owned())
+            }
             TargetStatus::Passed if target.reused.is_some() || awaits => return,
             TargetStatus::Passed if stored => Ok(()),
             // An earlier end of the same target in this run took the look, and says it for both.

@@ -15,18 +15,6 @@ use std::process::Output;
 
 const WRITE: &str = "FASTGATE_WRITE_GOLDEN";
 
-/// Pins golden commands to the compiled default run-graph mode, regardless of
-/// `FG_TEST_RUN_GRAPH`, so golden output stays invariant until the default itself changes.
-pub(super) fn default_run_graph() -> (&'static str, &'static str) {
-    use fastgate_workspace::config::keys::global::RunGraph;
-    let mode = match RunGraph::default() {
-        RunGraph::Off => "off",
-        RunGraph::Beside => "beside",
-        RunGraph::Decide => "decide",
-    };
-    ("FG_TEST_RUN_GRAPH", mode)
-}
-
 /// One command of a case, as it ran.
 struct Step {
     line: String,
@@ -71,7 +59,7 @@ impl<'a> Recorder<'a> {
 
     /// Runs `args` exactly as given.
     fn text(&mut self, args: &[&str], env: &[(&str, &str)]) {
-        let mut all = vec![FIXED, default_run_graph()];
+        let mut all = vec![FIXED];
         all.extend(self.io.as_ref().map(IoHost::env));
         all.extend_from_slice(env);
         let output = crate::common::fixture::run_example(self.sample, args, &all);

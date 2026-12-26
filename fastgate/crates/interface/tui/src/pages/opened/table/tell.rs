@@ -42,7 +42,7 @@ fn whole(run: &CommandRun) -> Tip {
         .fact("Threads", threads(run))
         .fact(
             "Sums",
-            "Targets run side by side, so their rows do not add up to this one. It counts each \
+            "Checks run side by side, so their rows do not add up to this one. It counts each \
              moment once: as building while anything builds, as testing while only tests run.",
         )
 }

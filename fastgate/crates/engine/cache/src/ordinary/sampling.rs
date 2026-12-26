@@ -2,12 +2,11 @@
 //! it first loses every pass it has, and the second time within a month its reuse, because one red
 //! run can be a flaky test and two say that something decides the result that no key holds.
 
-use super::super::{Results, unavailable};
-use super::marks::unique;
+use super::{Results, unavailable};
 use crate::Unkeyable;
 use crate::maintenance::record_disable_locked;
-use fastgate_base::fs::{atomic, file};
-use std::fmt::Write;
+use crate::maintenance::{LockMode, target_marker, with_ordinary};
+use fastgate_base::fs::atomic;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
@@ -27,10 +26,8 @@ pub enum Why<'a> {
     /// Its files moved during a run. That says nothing against the passes, and the store remembers
     /// that they move.
     Moved,
-    /// A fresh run of one of them, over the same files throughout, gave another result. The text
-    /// tells a person of it when the target reuses nothing from then on. No result of it from before
-    /// may answer, wherever it lies, so the run `run` marks the end of them all.
-    Disagreed { text: &'a str, run: &'a str },
+    /// Verification found a different result over unchanged inputs.
+    Disagreed(&'a str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,46 +39,31 @@ pub enum Distrust {
 }
 
 impl Results {
-    /// Deletes every stored pass of `target`.
-    pub fn take_back(&self, target: &str, why: Why<'_>) -> Result<Distrust, Unkeyable> {
-        if let Why::Disagreed { run, .. } = why
-            && self.mark(&self.ended(target), &unique(run)).is_err()
-        {
-            self.withdraw(target);
+    /// A repeated disagreement disables reuse independently of which work is asked for.
+    pub fn reuse_allowed(&self, target: &str) -> Result<(), String> {
+        let marker = target_marker(&self.folder, target);
+        if remembered(&marker) {
+            return Err("fresh runs of the target disagreed with its stored passes twice, so it reuses none for 30 days".into());
         }
-        self.delete_passes(target, |marker| match why {
+        Ok(())
+    }
+
+    pub fn take_back(&self, target: &str, why: Why<'_>) -> Result<Distrust, Unkeyable> {
+        let marker = target_marker(&self.folder, target);
+        with_ordinary(&marker, LockMode::Exclusive, |marker| match why {
             Why::Moved => {
                 remember(&beside(marker, MOVED)?, b"")?;
                 Ok(Distrust::Dropped)
             }
-            Why::Disagreed { text, .. } => distrust(marker, target, text),
+            Why::Disagreed(text) => distrust(marker, target, text),
         })
+        .map_err(unavailable)?
         .map_err(unavailable)
-    }
-
-    /// Tells the last time that `target` lost every pass from the times before it, and is empty when
-    /// it never did. fastgate 0.7 writes no mark then, so a result that lies somewhere else than the
-    /// passes knows of it by the files of [`Self::take_back`] alone. Each time makes one of them anew,
-    /// and no clean-up of the passes takes it. `None` when nobody can tell.
-    pub fn taken_back(&self, target: &str) -> Option<String> {
-        let marker = self.disabled(target);
-        let mut last = String::new();
-        for kind in [DOUBTED, MOVED] {
-            let path = beside(&marker, kind).ok()?;
-            let entry = match fs::symlink_metadata(&path) {
-                Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
-                entry => entry.ok()?,
-            };
-            let id = file::id_with_metadata(&path, &entry).ok()?.inode;
-            let (at, part) = file::modified(&entry);
-            write!(last, "{kind}{id} {at}.{part} ").ok()?;
-        }
-        Some(last)
     }
 
     /// Whether the files of `target` moved during a run of the last month.
     pub fn files_move(&self, target: &str) -> bool {
-        beside(&self.disabled(target), MOVED).is_ok_and(|mark| remembered(&mark))
+        beside(&target_marker(&self.folder, target), MOVED).is_ok_and(|mark| remembered(&mark))
     }
 }
 

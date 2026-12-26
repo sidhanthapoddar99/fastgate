@@ -199,7 +199,10 @@ pub(super) fn waits(snap: &Snapshot) -> Option<String> {
         .targets
         .iter()
         .filter_map(|t| Some((&t.name, t.waits.as_ref()?)));
-    let (name, why) = waiting.next()?;
+    let Some((name, why)) = waiting.next() else {
+        let target = snap.targets.iter().find(|t| t.waiting_for_build)?;
+        return Some(format!("{} waits for the build", target.name));
+    };
     let mut said = waits_for_room(name, why);
     match waiting.count() {
         0 => {}
@@ -364,7 +367,7 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
     rows(doc, "targets")
         .filter_map(|target| {
             let guard = target.get("stale_build_guard")?.as_object()?;
-            let name = target["name"].as_str().unwrap_or("target");
+            let name = target["name"].as_str().unwrap_or("check");
             let units = guard
                 .get("units")?
                 .as_array()?
@@ -549,7 +552,7 @@ fn file_lock(lock: &Value) -> Option<String> {
     let holder = lock["holder_pid"].as_u64()?;
     let target = single_line(lock["holder_target"].as_str().unwrap_or("unknown"));
     Some(format!(
-        " · file lock {file} (waiter PID {waiter}, holder PID {holder}, target {target})"
+        " · file lock {file} (waiter PID {waiter}, holder PID {holder}, check {target})"
     ))
 }
 

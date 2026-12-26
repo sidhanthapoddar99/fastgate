@@ -326,14 +326,10 @@ pub const PASS_NOT_WITHDRAWN: Code = Code {
     id: "FG6047",
     exit: ExitClass::CouldNotRun,
     title: "a failure could not end an older pass",
-    explain: "After a failure no older pass of the target over the same files may answer. fastgate \
-writes the failure down before it tells it. Where nothing can be written, such as on a full disk, it \
-deletes the target's stored passes instead. While the store takes no new file, no stored pass answers \
-at all, so each target runs. The message says which of these did not work. When an older pass could \
-not be withdrawn, it can answer again once the store can be written. When the disk did not confirm \
-the failure, only a power cut can lose it. Make room on the disk that holds fastgate's home, and run \
-the target once with `--no-cache` if you do not trust its next pass. The results of this run count, \
-and the warning never changes the exit code.",
+    explain: "The run graph could not confirm that the failure invalidated an earlier result. \
+Check free space and permissions in fastgate's home. Until the graph can record the failure, an \
+earlier result might still answer. Use --no-cache to check the target afresh. This warning does \
+not change the exit code.",
     next: Some("fastgate run --no-cache"),
 };
 

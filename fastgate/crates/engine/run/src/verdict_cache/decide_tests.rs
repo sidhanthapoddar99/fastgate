@@ -11,7 +11,6 @@ use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Fact, Ignored, Language, Languages, PassInputs, TestsFrom, ToolQuery};
 use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_base::{fs::claimed::Claimed as Folder, test_git::git};
-use fastgate_cache::graph::Reply;
 use fastgate_cache::ordinary::{
     KeyedRun, SampleRate, VerdictKey, VerdictNote, VerdictScope, VerdictState,
 };
@@ -408,58 +407,51 @@ fn keys_and_each_build(
 #[test]
 fn a_whole_build_creating_a_declared_file_does_not_answer_an_own_build() {
     use TestsFrom::{GroupBuild, OwnBuild};
-    for mode in ["beside", "decide"] {
-        let names = ["t", "u"].map(str::to_owned).to_vec();
-        let mut checkout = Checkout::new(names, |_| "read.txt");
-        let root = checkout.loaded.root.clone();
-        let boundary = root.join(".fastgate/boundaries/t.yaml");
-        let yaml = fs::read_to_string(&boundary)
-            .unwrap()
-            .replace("paths: ['**/*.rs', Cargo.toml]", "paths: ['**']")
-            .replace("reads: [read.txt]", "writes: [gen/made.txt]");
-        fs::write(&boundary, yaml).unwrap();
-        fs::write(root.join(".gitignore"), "/gen/\n").unwrap();
-        git(&root, &["add", ".gitignore", ".fastgate/boundaries/t.yaml"]);
-        git(&root, &["commit", "-qm", "declare ignored gen/made.txt"]);
-        checkout.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
-        fs::write(
-            checkout.home.root().join("fastgate.yaml"),
-            format!("run-graph: {mode}\n"),
-        )
-        .unwrap();
-        share_a_build(&mut checkout.loaded);
-        let one = &checkout.names[..1];
-        let lang = StubRust {
-            tests_from: Some(GroupBuild),
-            ..StubRust::default()
-        };
-        let known = Languages::new().with(&lang);
-        let dir = checkout.claim("first");
-        let mut run = checkout.run(&checkout.home, &dir, &known);
-        run.part_of("whole-build-created");
-        run.decide_all(&checkout.asked(one));
-        run.mark("t.unit", Mark::Start);
-        fs::create_dir_all(checkout.loaded.root.join("gen")).unwrap();
-        fs::write(checkout.loaded.root.join("gen/made.txt"), "made").unwrap();
-        let mut report = passing_report(one);
-        report.targets[0].build_mode = Some("whole");
-        let finished = run.finish(&report, Ok(()));
-        assert_eq!(finished.stored.len(), 1, "{:?}", finished.notes);
+    let names = ["t", "u"].map(str::to_owned).to_vec();
+    let mut checkout = Checkout::new(names, |_| "read.txt");
+    let root = checkout.loaded.root.clone();
+    let boundary = root.join(".fastgate/boundaries/t.yaml");
+    let yaml = fs::read_to_string(&boundary)
+        .unwrap()
+        .replace("paths: ['**/*.rs', Cargo.toml]", "paths: ['**']")
+        .replace("reads: [read.txt]", "writes: [gen/made.txt]");
+    fs::write(&boundary, yaml).unwrap();
+    fs::write(root.join(".gitignore"), "/gen/\n").unwrap();
+    git(&root, &["add", ".gitignore", ".fastgate/boundaries/t.yaml"]);
+    git(&root, &["commit", "-qm", "declare ignored gen/made.txt"]);
+    checkout.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+    share_a_build(&mut checkout.loaded);
+    let one = &checkout.names[..1];
+    let lang = StubRust {
+        tests_from: Some(GroupBuild),
+        ..StubRust::default()
+    };
+    let known = Languages::new().with(&lang);
+    let dir = checkout.claim("first");
+    let mut run = checkout.run(&checkout.home, &dir, &known);
+    run.part_of("whole-build-created");
+    run.decide_all(&checkout.asked(one));
+    run.mark("t.unit", Mark::Start);
+    fs::create_dir_all(checkout.loaded.root.join("gen")).unwrap();
+    fs::write(checkout.loaded.root.join("gen/made.txt"), "made").unwrap();
+    let mut report = passing_report(one);
+    report.targets[0].build_mode = Some("whole");
+    let finished = run.finish(&report, Ok(()));
+    assert_eq!(finished.stored.len(), 1, "{:?}", finished.notes);
 
-        let own = StubRust {
-            tests_from: Some(OwnBuild),
-            ..StubRust::default()
-        };
-        let own_langs = Languages::new().with(&own);
-        let dir2 = checkout.claim("second");
-        let mut run2 = checkout.run(&checkout.home, &dir2, &own_langs);
-        run2.part_of("own-build-after-clean");
-        let decided = run2.decide_all(&checkout.asked(one));
-        assert!(
-            decided.reused.is_empty(),
-            "{mode}: OwnBuild must not reuse a whole-build green stored via Created::Declared"
-        );
-    }
+    let own = StubRust {
+        tests_from: Some(OwnBuild),
+        ..StubRust::default()
+    };
+    let own_langs = Languages::new().with(&own);
+    let dir2 = checkout.claim("second");
+    let mut run2 = checkout.run(&checkout.home, &dir2, &own_langs);
+    run2.part_of("own-build-after-clean");
+    let decided = run2.decide_all(&checkout.asked(one));
+    assert!(
+        decided.reused.is_empty(),
+        "OwnBuild must not reuse a whole-build green stored via Created::Declared"
+    );
 }
 
 /// Lets `t.unit` take its tests from one build with `u.unit` or from its own.
@@ -531,15 +523,12 @@ fn a_pass_answers_only_a_run_that_makes_its_build() {
                 let reused = run.decide_all(&checkout.asked(one)).reused;
                 let expected = answered.contains(&from);
                 let graph = expected && (made == "alone" || from.is_some());
-                let want_reused = if run.graph_decides() { graph } else { expected };
+                let want_reused = graph;
                 assert_eq!(
                     reused.contains_key("t.unit"),
                     want_reused,
                     "{made} {from:?}"
                 );
-                let reply = run.graph_replies().remove("t.unit").expect("a reply");
-                let proved = matches!(reply, Reply::Proved(_));
-                assert_eq!(proved, graph, "{made} {from:?}: {reply:?}");
                 if let (false, Some(from)) = (expected, from) {
                     let why = &run.decisions["t.unit"].1.why;
                     let says = match from {
@@ -739,6 +728,9 @@ fn decide_and_finish<'a>(
     run.reload = reload;
     let first = run.decide_all(&checkout.asked(&checkout.names));
     assert!(first.reused.is_empty());
+    for name in &checkout.names {
+        run.mark(name, Mark::Start);
+    }
     decided();
     run.finish(&passing_report(&checkout.names), Ok(())).notes
 }
@@ -928,21 +920,17 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
 #[cfg(all(test, unix))]
 mod always;
 #[cfg(all(test, unix))]
+mod ask_once;
+#[cfg(all(test, unix))]
 mod beside_mise;
 mod build_folders;
 mod cargo_advice;
-mod compared;
 mod deciding;
 mod graph;
 mod graph_checks;
 mod graph_fields;
 #[cfg(all(test, unix))]
 mod ignored_script;
-#[cfg(all(test, unix))]
-mod legacy;
-
-#[cfg(all(test, unix))]
-mod ask_once;
 mod refused;
 mod replaced;
 mod told;

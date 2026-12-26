@@ -216,6 +216,32 @@ fn a_gate_names_the_units_that_run_beside_the_numbers_of_its_tests() {
     assert_eq!(line, "… 1m00s · lint clippy runs for 58s");
 }
 
+#[test]
+fn a_build_wait_is_not_time_spent_testing() {
+    let origin = Instant::now();
+    let at = |s| origin + Duration::from_secs(s);
+    let plan = Planned {
+        name: "app".into(),
+        filter: None,
+        median: Some(Duration::from_secs(13)),
+        cases: Some(2),
+        needs: Vec::new(),
+    };
+    let mut model = Model::new(origin, vec![plan]);
+    model.start("app", origin);
+    model.build("app", true, origin);
+    let waiting = heartbeat(&model.snapshot(at(88)));
+    assert!(waiting.contains("app waits for the build"), "{waiting}");
+    assert!(!waiting.contains("usually"), "{waiting}");
+    model.build("app", false, at(129));
+    assert!(model.late(at(130)).is_empty());
+    let testing = heartbeat(&model.snapshot(at(156)));
+    assert!(
+        testing.contains("app has run 27s, usually 13s"),
+        "{testing}"
+    );
+}
+
 /// While a start waits for room, each line of the progress says what the machine lacks, and the
 /// queue's readers see it at the target.
 #[test]
@@ -318,12 +344,12 @@ fn observed_file_lock_names_verified_processes_and_never_guesses_a_duration() {
     }});
     assert_eq!(
         busy_text(&target, None),
-        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, target api)"
+        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, check api)"
     );
     target["file_lock"]["holder_target"] = Value::Null;
     assert_eq!(
         busy_text(&target, None),
-        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, target unknown)"
+        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, check unknown)"
     );
 }
 

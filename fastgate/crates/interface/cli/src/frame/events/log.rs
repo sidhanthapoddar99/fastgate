@@ -280,7 +280,7 @@ fn failed_part_logs(out: &mut String, target: &Value) {
     }
 }
 
-/// `target unit failed · 3 cases, 2 passed, 1 failed, 0 not run · 0.2s · log <path>`, with no
+/// `check unit failed · 3 cases, 2 passed, 1 failed, 0 not run · 0.2s · log <path>`, with no
 /// counts or log named when the target has none.
 fn target_text(t: &Value) -> String {
     let c = &t["cases"];
@@ -309,7 +309,7 @@ fn target_text(t: &Value) -> String {
         .map(|path| format!(" · log {path}"))
         .unwrap_or_default();
     format!(
-        "target {} {} · {cases}{cached} · {:.1}s · {}{log}\n",
+        "check {} {} · {cases}{cached} · {:.1}s · {}{log}\n",
         t["name"].as_str().unwrap_or_default(),
         t["status"].as_str().unwrap_or_default(),
         t["wall_ms"].as_f64().unwrap_or(0.0) / 1000.0,

@@ -29,6 +29,14 @@ impl Facts<'_> {
         held.into_iter().map(|package| package.name).collect()
     }
 
+    /// A package and its manifest, for comparing groups in overlapping boundaries.
+    pub(crate) fn cargo_manifests(&self, workspace: &str, paths: &Globs) -> Vec<(String, String)> {
+        let (_, held) = self.held_packages(workspace, paths);
+        held.into_iter()
+            .map(|package| (package.name, join(&package.folder, MANIFEST)))
+            .collect()
+    }
+
     /// As [`Self::cargo_packages`], leaving out any package whose whole code `except` excludes.
     pub(crate) fn cargo_packages_except(
         &self,
