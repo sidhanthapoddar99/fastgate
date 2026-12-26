@@ -80,9 +80,9 @@ impl Metadata {
         build: &RustBuild,
         doc_only: bool,
         deadline: Instant,
-    ) -> fastgate_diag::Result<Vec<DocPackage>> {
+    ) -> fastgate_diag::Result<(Vec<DocPackage>, bool)> {
         if !doc_only && !build.targets.is_default() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         // Keep the declared packages together for feature resolution. Only the stand-in
         // can omit suites, so a custom rustdoc still needs the full list.
@@ -95,24 +95,13 @@ impl Metadata {
             }
             _ => build,
         };
-        let picked = self
+        let mut extra = false;
+        let packages = self
             .picked(ctx, build, deadline)?
             .into_values()
-            .filter(|package| {
-                let mut targets = package.targets.iter();
-                targets.any(|target| target.doctest || doc_only && doctestable(&target.kind))
-            })
-            .map(|package| DocPackage {
-                spec: package.id.clone(),
-                name: package.name.clone(),
-                folder: package
-                    .manifest_path
-                    .parent()
-                    .unwrap_or(Path::new(""))
-                    .to_owned(),
-            })
+            .filter_map(|package| package.doc_package(doc_only, &mut extra))
             .collect::<Vec<_>>();
-        Ok(picked)
+        Ok((packages, extra))
     }
 
     /// The packages Cargo selects for the target's own settings, by ID.
@@ -234,6 +223,25 @@ impl Metadata {
 }
 
 impl Package {
+    /// An explicit --doc also builds libraries excluded from the default test build,
+    /// even when the stand-in will skip their suites.
+    fn doc_package(&self, doc_only: bool, extra: &mut bool) -> Option<DocPackage> {
+        let library = self
+            .targets
+            .iter()
+            .find(|target| target.doctest || doctestable(&target.kind))?;
+        *extra |= !library.test && !library.doctest;
+        (library.doctest || doc_only).then(|| DocPackage {
+            spec: self.id.clone(),
+            name: self.name.clone(),
+            folder: self
+                .manifest_path
+                .parent()
+                .unwrap_or(Path::new(""))
+                .to_owned(),
+        })
+    }
+
     fn cwd(&self, ctx: &RunCtx<'_>) -> fastgate_diag::Result<&Path> {
         self.manifest_path
             .parent()
@@ -243,7 +251,7 @@ impl Package {
 }
 
 pub(super) enum Build {
-    Ready(Vec<Binary>),
+    Ready { binaries: Vec<Binary>, cold: bool },
     Failed(Diagnostic),
 }
 
@@ -569,7 +577,9 @@ impl BuildMessages {
         metadata: &Metadata,
         libdir: &Path,
     ) -> fastgate_diag::Result<Build> {
-        self.binaries(ctx, metadata, libdir).map(Build::Ready)
+        let cold = !self.reused;
+        let binaries = self.binaries(ctx, metadata, libdir)?;
+        Ok(Build::Ready { binaries, cold })
     }
 }
 
@@ -601,6 +611,8 @@ pub(super) fn runtime_libdir(
 pub(super) struct BuildMessages {
     pub finished: Option<bool>,
     pub artifacts: Vec<Artifact>,
+    /// Cargo reused at least one unit from an earlier build.
+    reused: bool,
     libraries: loader::Libraries,
     /// The packages whose code Cargo reported an error in, each with its first one.
     pub broken: BTreeMap<String, ToolError>,
@@ -677,6 +689,7 @@ impl BuildMessages {
         }
         match message["reason"].as_str() {
             Some("compiler-artifact") => {
+                build.reused = build.reused || message["fresh"] == true;
                 let artifact: Artifact = serde_json::from_value(message)
                     .map_err(|why| incomplete(ctx, format!("invalid Cargo artifact: {why}")))?;
                 if artifact

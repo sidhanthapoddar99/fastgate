@@ -189,7 +189,7 @@ test:
   smoke: { root: apps/api, packages: [server], programs: [lib] }
 ```
 
-With a Rust group such as `unit: { packages: [core, bridge] }`, an unfiltered run can start doctests alongside native tests after the build and discovery. The first run uses one available slot for doctests. A later run can wait for all threads when the measured doctests would take longer on one. A filter, one thread or a process guard that cannot stop doctests separately keeps them after the tests.
+With a Rust group such as `unit: { packages: [core, bridge] }`, an unfiltered run can start doctests alongside native tests after the build and discovery. The first run uses one available slot for doctests. If Cargo reused no artifacts and a selected library disables both tests and doctests, the explicit doctest call waits for all compiler jobs because Cargo can still build that library. A later run can wait for all threads when the measured doctests would take longer on one. A filter, one thread or a process guard that cannot stop doctests separately keeps them after the tests.
 
 A Rust group such as `docs: { programs: [doc], packages: [core, bridge] }` expects suites only from libraries Cargo can doctest. A `cdylib` alone has none. A library that also builds an `rlib` still runs. A group with no cases fails with FG6013.
 

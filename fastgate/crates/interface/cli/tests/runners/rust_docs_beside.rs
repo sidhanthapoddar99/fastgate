@@ -187,6 +187,27 @@ fn untimed_doctests_share_the_first_run_with_native_cases() {
 }
 
 #[test]
+fn a_cold_library_omitted_by_the_native_build_gets_all_compiler_jobs() {
+    let project = Project::new("");
+    let root = project.0.dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nresolver = '3'\nmembers = ['beside', 'extra']\n",
+    );
+    write_crate(root, "extra", "[lib]\ntest = false\ndoctest = false\n", "");
+    generate_lockfile(root);
+    let (doc, exit, log) = project.run(&["--no-fail-fast"], &GUARDS);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert_eq!(doc["cases"]["passed"], 8, "{doc}");
+    assert!(!log.contains(BESIDE), "{log}");
+    fs::remove_file(project.record()).unwrap();
+    let (doc, exit, log) = project.run(&["--no-fail-fast", "--no-cache"], &GUARDS);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert!(log.contains(BESIDE), "{log}");
+}
+
+#[test]
 fn doctests_run_beside_the_cases_within_the_checks_threads_and_report_the_same() {
     let project = Project::known("", 3_600_000);
     let after = project.run(&["--no-fail-fast"], &[]).0["cases"].clone();

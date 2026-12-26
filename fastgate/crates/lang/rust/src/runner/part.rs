@@ -83,7 +83,7 @@ fn whole_has_tests(
     }
     let cargo::BuiltTarget { build, .. } =
         cargo::build(ctx, &other_build, planned, libdir, runner.funding.as_ref())?;
-    let cargo::Build::Ready(binaries) = build else {
+    let cargo::Build::Ready { binaries, .. } = build else {
         return Ok(false);
     };
     let runtime = cargo::runtime(ctx, planned.metadata)?;
