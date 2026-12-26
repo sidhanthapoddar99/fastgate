@@ -72,6 +72,8 @@ const BUILTIN: &[&str] = &[
     "CLAUDE_PROJECT_DIR",
     "AGY_CLI_DISABLE_AUTO_UPDATE",
     // Agent settings folders and session state. Credentials such as CODEX_API_KEY stay.
+    "CODEX_VERSION",
+    "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
     "CODEX_HOME",
     "CODEX_SQLITE_HOME",
     "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",

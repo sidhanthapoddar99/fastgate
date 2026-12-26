@@ -20,7 +20,7 @@ Added
 
 Fixed
 
-- In the default `inherit` mode, agents and plain shells can now share passes across different agent settings folders and known shell defaults. Use `checks.variables.keep` if a check needs one of those settings.
+- In the default `inherit` mode, agents and plain shells can now share passes across Codex versions, agent settings folders and known shell defaults. Use `checks.variables.keep` if a check needs one of those settings.
 - Native lint, format and type checks now follow `checks.variables.mode: strict`. An agent’s search folder can keep its guard on `PATH` without losing a pass when the programs the check uses stay the same.
 - `fastgate why` can name changed ignored files from another worktree and distinguish changes made by a `wrap` from other toolchain changes.
 - On Windows, fastgate now finds a version manager's `.exe` in its own `bin` or `libexec` folder. Python packages installed from the checkout can reuse a pass across worktrees when their file URLs differ only in the checkout path.

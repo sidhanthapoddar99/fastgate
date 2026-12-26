@@ -403,8 +403,7 @@ fn agent_gate(settings: &str) {
     fs::create_dir_all(&codex).unwrap();
     fs::create_dir_all(&guard).unwrap();
     write_script(&guard.join("rm"), "#!/bin/sh\nexit 1\n");
-    let gate = |tree: &std::path::Path, agent: Option<&std::path::Path>| {
-        let mut command = shell(&sample, agent);
+    let gate = |tree: &std::path::Path, mut command: std::process::Command| {
         command
             .current_dir(tree)
             .env("FG_TEST_COLD_MEMORY_MIB", "4096");
@@ -412,13 +411,19 @@ fn agent_gate(settings: &str) {
         assert_json_exit(&out, 0)
     };
     let root = sample.dir.path();
-    gate(root, Some(&codex));
-    assert_gate_all_reused(&gate(root, Some(&guard)), 4);
-    assert_gate_all_reused(&gate(root, None), 4);
+    let from = |folder| shell(&sample, folder);
+    gate(root, from(Some(&codex)));
+    let mut newer = from(Some(&codex));
+    newer
+        .env("CODEX_VERSION", "1.2.3")
+        .env("CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS", "0");
+    assert_gate_all_reused(&gate(root, newer), 4);
+    assert_gate_all_reused(&gate(root, from(Some(&guard))), 4);
+    assert_gate_all_reused(&gate(root, from(None)), 4);
     let other = home.join("other");
     git(
         root,
         &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
     );
-    assert_gate_all_reused(&gate(&other, None), 4);
+    assert_gate_all_reused(&gate(&other, from(None)), 4);
 }

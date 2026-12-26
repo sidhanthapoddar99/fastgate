@@ -45,8 +45,6 @@ pub(super) const AGENTS: &[Agent] = &[
         ("NO_COLOR", "1"),
         ("GIT_PAGER", "cat"),
         ("GH_PAGER", "cat"),
-        ("CODEX_VERSION", "0.180.0"),
-        ("CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS", "1"),
     ]),
     agent("Antigravity", &["agy"], &[("ANTIGRAVITY_AGENT", "")]),
     // With another value this is a setting of its own.
