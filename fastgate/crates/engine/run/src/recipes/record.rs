@@ -111,6 +111,13 @@ pub(crate) struct Files {
     pub(crate) each: BTreeMap<String, String>,
     /// The digest of their names, sizes and times, unless one is too new to rest on them.
     pub(crate) seen: Option<String>,
+    /// Metadata digests only for files already settled at the time of the read.
+    #[serde(
+        default,
+        with = "texts::digests",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub(crate) stable: Arc<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,8 +171,23 @@ impl Blocks<'_> {
     }
 
     /// A record that cannot be written has the block run again.
-    pub(super) fn keep(&self, name: &str, record: Record, moment: &Moment) -> std::io::Result<()> {
-        let kept = self.store.keep(&selector(name), &record);
+    pub(super) fn keep(
+        &self,
+        name: &str,
+        mut record: Record,
+        moment: &Moment,
+    ) -> std::io::Result<()> {
+        let key = selector(name);
+        let mut kept = self.store.keep(&key, &record);
+        // Optional hints must never crowd the content out of a bounded record.
+        if !record.made.stable.is_empty()
+            && kept
+                .as_ref()
+                .is_err_and(|err| err.kind() == std::io::ErrorKind::FileTooLarge)
+        {
+            record.made.stable = Arc::default();
+            kept = self.store.keep(&key, &record);
+        }
         moment.wrote(name, record);
         kept
     }
@@ -203,17 +225,25 @@ impl Blocks<'_> {
 
     /// The files that the block makes, with their content as it is now.
     pub(super) fn made(&self, name: &str, moment: &Moment) -> Result<Files, String> {
+        let record = self.record(name, moment);
+        self.outputs(name, moment, record.as_deref())
+    }
+
+    pub(super) fn outputs(
+        &self,
+        name: &str,
+        moment: &Moment,
+        prior: Option<&Record>,
+    ) -> Result<Files, String> {
         moment.made(name, || {
-            let record = self.record(name, moment);
-            let prior = record.as_ref().map(|record| &record.made);
+            let prior = prior.map(|record| &record.made);
             let (names, seen) = (self.written(name, moment)?, self.seen(name, moment)?);
-            files::look(self.root, (&names, seen), prior)
+            files::look(self.root, (&names, &seen), prior)
         })
     }
 
-    /// The digest of the names, sizes and times of these files, unless one is too new to rest on
-    /// them.
-    pub(super) fn seen(&self, name: &str, moment: &Moment) -> Result<Option<String>, String> {
+    /// Metadata observed once for both the whole set and individual files.
+    pub(super) fn seen(&self, name: &str, moment: &Moment) -> Result<Arc<files::Seen>, String> {
         moment.seen(name, || {
             files::seen(self.root, &*self.written(name, moment)?)
         })
@@ -257,7 +287,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
-            seen: None,
+            ..Files::default()
         }
     }
 
@@ -283,13 +313,13 @@ mod tests {
             each: (0..25)
                 .map(|i| (format!("c/f{i:02}.txt"), "old".into()))
                 .collect(),
-            seen: None,
+            ..Files::default()
         };
         let after: Files = Files {
             each: (0..25)
                 .map(|i| (format!("c/f{i:02}.txt"), "new".into()))
                 .collect(),
-            seen: None,
+            ..Files::default()
         };
         let diff = MadeDiff::between(&before, &after).expect("diff");
         assert_eq!(diff.modified.len(), MAX_CHANGED_NAMES);

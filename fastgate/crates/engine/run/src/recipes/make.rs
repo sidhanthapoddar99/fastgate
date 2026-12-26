@@ -228,7 +228,7 @@ impl Blocks<'_> {
             ended,
         } = done;
         let made = match ended.why {
-            None => self.after(&name, moment),
+            None => self.after(&name, moment, prior.as_deref()),
             Some(why) => Err(why),
         };
         let mut report = StepReport {
@@ -323,8 +323,13 @@ impl Blocks<'_> {
     }
 
     /// The files of a block that ended well, or what is wrong with them.
-    fn after(&self, name: &str, moment: &Moment) -> Result<Files, Option<String>> {
-        let made = self.made(name, moment).map_err(Some)?;
+    fn after(
+        &self,
+        name: &str,
+        moment: &Moment,
+        prior: Option<&Record>,
+    ) -> Result<Files, Option<String>> {
+        let made = self.outputs(name, moment, prior).map_err(Some)?;
         match self.shared(name, &made) {
             Some(why) => Err(Some(why)),
             None => Ok(made),

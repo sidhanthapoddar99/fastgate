@@ -134,14 +134,15 @@ impl<'a> Blocks<'a> {
             let written = || "a file that it depends on was written while it last ran".into();
             return Some(record.unknown.clone().unwrap_or_else(written));
         }
-        match self.made(name, moment) {
-            Ok(made) if made.each == record.made.each => {}
+        let made = match self.made(name, moment) {
+            Ok(made) if made.each == record.made.each => made,
             Ok(_) => return Some("a file that it made is gone or was changed".into()),
             Err(why) => return Some(why),
-        }
+        };
         match self.evidence(name, Some(record), moment) {
             Ok(evidence) if Some(&evidence.key) == record.key.as_ref() => {
-                self.settle(name, &evidence, (record, moment)).err()
+                self.settle(name, &evidence, made, (record, moment));
+                None
             }
             Ok(evidence) => Some(evidence.moved(record)),
             Err(why) => Some(why),
