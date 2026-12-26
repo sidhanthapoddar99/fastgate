@@ -4,6 +4,7 @@
 
 Fixed
 
+- **`fastgate plan` respects exclusions in `reads`.** With `reads: ["data/**", "!data/generated/**"]`, editing a generated file no longer selects the check through that list. A later matching line can include it again.
 - **A test group's `root` now guides project selection.** With no boundary root, Rust looks for the Cargo project where the group starts. Go names packages from that folder. Two groups in one boundary can run in different projects.
 - **Slow cleanup no longer fills a service with used copies.** With `refresh: each-test`, copies waiting for cleanup share the space for copies made ahead. With `at-once: 40` on 64 cores, at most 80 copies live at once across all groups and runs.
 

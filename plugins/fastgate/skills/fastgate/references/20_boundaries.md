@@ -193,6 +193,7 @@ With no boundary `root`, Rust looks for `Cargo.toml` in the group's folder and i
 fastgate sees by itself the files of the boundary and of `uses`, what a Rust or C build read, and on Linux many files that a test opens. Name the rest, because an edit to a file that nobody counts leaves an old pass standing:
 
 - `reads: [docs/**, testdata/orders.json]`: the content of these files counts. **A doc counts only here, never through `paths`,** also when it lies in the own boundary. `02_config.md` § What counts for a pass, and `.fastignore` says what a doc is. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing.
+- Use `reads: ["data/**", "!data/generated/**", "data/generated/keep.json"]` to leave out generated files except one. The last matching line wins, including a line that names a parent folder. A file that also counts through `paths` or `uses` still counts that way.
 - `looks: [.insta.yaml]`: plain paths (files or folders) where only whether something is there and its kind count, not its content.
 - `writes: [api/snapshots/**]`: files of the project that the tests write again. Without it a test that changes a counted file loses its pass (FG6038).
 - `data-readers` (Rust and C test groups only) says which tests read a file that the build does not read, such as a fixture. An edit of it then runs only these tests. Without it such an edit runs the whole group.

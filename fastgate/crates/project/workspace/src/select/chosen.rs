@@ -24,10 +24,6 @@ pub struct Chosen {
 impl Chosen {
     /// `what` names the list in a diagnostic. A list with a bad glob is `None`.
     pub fn new(lines: &[Pattern], what: &str, faults: &mut Vec<Diagnostic>) -> Option<Self> {
-        let plain = |line: &Pattern| Pattern {
-            glob: left_out(line).unwrap_or(&line.glob).to_owned(),
-            source: line.source.clone(),
-        };
         let plain: Vec<_> = lines.iter().map(plain).collect();
         Some(Self {
             set: PatternSet::new(&plain, what, faults)?,
@@ -148,8 +144,16 @@ pub fn start(glob: &str) -> &str {
         .map_or("", |(folder, _)| folder)
 }
 
+/// The glob to compile, with the sign kept separately.
+pub(super) fn plain(line: &Pattern) -> Pattern {
+    Pattern {
+        glob: left_out(line).unwrap_or(&line.glob).to_owned(),
+        source: line.source.clone(),
+    }
+}
+
 /// The glob of a line that leaves files out.
-fn left_out(line: &Pattern) -> Option<&str> {
+pub(super) fn left_out(line: &Pattern) -> Option<&str> {
     line.glob.strip_prefix('!')
 }
 
