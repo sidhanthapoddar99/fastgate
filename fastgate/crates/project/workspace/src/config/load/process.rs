@@ -1,15 +1,14 @@
 //! Load options from this process: its `FASTGATE_*` variables, `--config` and the flags.
 
-use super::global::GRAPH_ENV;
 use super::{Find, LoadOptions};
 use crate::config::keys::options::{FlagValue, OPTIONS, OptionDef};
-use fastgate_base::env::CONFIG_ENV;
+use fastgate_base::env::{CONFIG_ENV, GRAPH_ENV};
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-/// The variables this crate reads: `FASTGATE_CONFIG` and one per option.
+/// The variables this crate reads, including the retired graph switch.
 pub fn env_vars() -> Vec<&'static str> {
     [CONFIG_ENV, GRAPH_ENV]
         .into_iter()

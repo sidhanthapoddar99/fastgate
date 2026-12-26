@@ -3,7 +3,7 @@
 //! `api.unit.case-limit`.
 
 use super::super::found::Found;
-use super::super::global::{GRAPH_ENV, retired_graph};
+use super::super::global::retired_graph;
 use super::super::{Layer, LayerKind, LoadOptions};
 use crate::config::form::files::Shelf;
 use crate::config::form::typed;
@@ -11,6 +11,7 @@ use crate::config::keys::options::{CONFIG_DIR, FlagValue, env_layer, named};
 use crate::config::keys::set::{self, Set, bad_set};
 use crate::config::tree::Node;
 use crate::config::tree::merge::merge;
+use fastgate_base::env::GRAPH_ENV;
 use fastgate_diag::Diagnostic;
 
 /// The keys of the project's own file.

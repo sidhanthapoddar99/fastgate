@@ -1,13 +1,8 @@
 //! A change selects the targets whose keys it changes. So no change picks a target that then
 //! answers with an old pass, and none passes over a target that a full run would start again. One
 //! made-up project holds the links, the files that count for every target, and the ways that one
-//! file leads to a target through another boundary or a recipe. These reasons stand for a
-//! difference:
-//!
-//! - A tracked link that changes selects every target, because it could redirect any input, and the
-//!   key knows which targets reach the link.
-//! - `.fastgate/fastgate.yaml` selects every target, because it could change any of them, and the
-//!   keys hold only the settings themselves.
+//! file leads to a target through another boundary or a recipe. A changed link selects every target
+//! because it could redirect any input. Only the targets that reach it must run.
 
 use crate::common::{Sample, commit, document, git_command, stdout, write};
 use serde_json::Value;
@@ -64,7 +59,7 @@ custom: { unit: { type: test, run: [sh, quiet/test.sh], reads: [made/note.txt] }
     ),
     (
         "recipes/generate.yaml",
-        "run: [sh, scripts/generate.sh]
+        "run: [sh, scripts/generate.sh, one]
 reads: [proto, scripts/generate.sh]
 writes: [generated/**]
 ",
@@ -124,7 +119,7 @@ const FILES: [&str; 19] = [
 /// boundary, one that is used, `reads` of each kind, what a recipe reads, files behind one link and
 /// behind two, files that count for every target, one of them in a folder of a boundary, and the
 /// files of the config.
-const LEADS: [(&str, &[&str]); 23] = [
+const LEADS: [(&str, &[&str]); 27] = [
     ("app/test.sh", &["app.unit"]),
     ("lib/a.txt", &["app.unit"]),
     ("base/a.txt", &["app.unit"]),
@@ -147,7 +142,11 @@ const LEADS: [(&str, &[&str]); 23] = [
     ("lone/.gitignore", &TARGETS),
     (".fastignore", &TARGETS),
     (MAIN, &TARGETS),
+    (".fastgate/boundaries/api.yaml", &["api.unit"]),
+    (".fastgate/boundaries/app.yaml", &["app.unit"]),
     (".fastgate/boundaries/base.yaml", &["app.unit"]),
+    (".fastgate/boundaries/lib.yaml", &["app.unit"]),
+    (".fastgate/boundaries/quiet.yaml", &["quiet.unit"]),
     (".fastgate/boundaries/late.yaml", &["late.unit"]),
     (".fastgate/boundaries/lone.yaml", &LONE),
     (".fastgate/recipes/generate.yaml", &["app.unit"]),
@@ -162,8 +161,9 @@ fn project() -> Sample {
     write(
         dir,
         "scripts/generate.sh",
-        // What it makes holds its own text, so an edit of it changes what `app` reads.
-        "mkdir -p generated; cat proto/a.proto scripts/generate.sh > generated/a\n",
+        // A change of the script, its input or its argument changes what `app` reads.
+        "mkdir -p generated && cat proto/a.proto scripts/generate.sh > generated/a &&\n\
+         echo \"$1\" >> generated/a\n",
     );
     write(dir, ".gitignore", "/generated/\n/made/\n");
     write(dir, "api/README.md", "# one\n");
@@ -229,6 +229,19 @@ fn names(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
+/// Change an effective setting in each config. A comment alone can keep a pass.
+fn edit(path: &str, kept: &[u8]) -> Vec<u8> {
+    let (old, new) = match path {
+        MAIN => return b"checks: { env: { MORE: two } }\n".to_vec(),
+        ".fastgate/recipes/generate.yaml" => (", one]", ", two]"),
+        _ if path.starts_with(".fastgate/boundaries/") => ("paths: [", "paths: [free/a.txt, "),
+        _ => return [kept, b"\n# two\n"].concat(),
+    };
+    let config = std::str::from_utf8(kept).unwrap();
+    assert!(config.contains(old), "{path}");
+    config.replacen(old, new, 1).into_bytes()
+}
+
 /// What is wrong with every fourth path, from the one at the place `first`.
 fn wrong(first: usize) -> Vec<String> {
     let sample = project();
@@ -246,13 +259,12 @@ fn wrong(first: usize) -> Vec<String> {
             fs::remove_file(&at).unwrap();
             symlink("../else", &at).unwrap();
         } else {
-            fs::write(&at, [&kept[..], b"\n# two\n"].concat()).unwrap();
+            fs::write(&at, edit(path, &kept)).unwrap();
         }
         let selected = selected(&sample, path);
         let ran = ran(&sample, &TARGETS);
         let must = match link {
             Some((.., reach)) => names(reach),
-            None if path == MAIN => BTreeSet::new(),
             None => selected.clone(),
         };
         if !must.is_subset(&ran) || !ran.is_subset(&selected) {

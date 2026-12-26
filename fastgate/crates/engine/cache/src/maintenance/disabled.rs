@@ -1,12 +1,19 @@
 //! A mismatch leaves a marker that keeps its target's results out of reuse.
 
 use super::{digest, fs, fs::Folder};
-use crate::maintenance::{Disable, MAX_REASON, NOT_WRITTEN};
+use crate::maintenance::Disable;
 use fastgate_base::fs::{atomic, regular};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
+
+/// Why a target reuses nothing when its failure could not be written down in another way. An empty
+/// marker, which fits on a full disk, says the same.
+const NOT_WRITTEN: &str = "a failure could not be written down, such as on a full disk";
+
+/// The most bytes of a marker.
+const MAX_REASON: usize = 16 << 10;
 
 #[derive(Deserialize, Serialize)]
 struct Reason<'a> {

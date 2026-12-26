@@ -28,13 +28,6 @@ pub struct Policy {
     pub max_trace_bytes: u64,
 }
 
-fn digest(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
-
 #[derive(Serialize)]
 pub struct Status {
     pub project: ProjectId,
@@ -67,18 +60,10 @@ pub struct Disable {
     pub reason: String,
 }
 
-/// Why a target reuses nothing when its failure could not be written down in another way. An empty
-/// marker, which fits on a full disk, says the same.
-pub(crate) const NOT_WRITTEN: &str = "a failure could not be written down, such as on a full disk";
-
-/// The most bytes of a marker.
-const MAX_REASON: usize = 16 << 10;
-
 #[derive(Clone, Copy)]
 pub(crate) enum LockMode {
     Shared,
     Exclusive,
-    TryExclusive,
 }
 
 pub(crate) fn target_marker(folder: &Path, target: &str) -> PathBuf {
