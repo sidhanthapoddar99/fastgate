@@ -7,7 +7,6 @@ use super::kind::Takes;
 use super::places::{self, Places};
 use super::{Change, Kind, Layer, Saved, State, entries, said};
 use crate::config::edit::{self, ByHand};
-use crate::config::form::home::{not_read, old_alone};
 use crate::config::load::{self, LoadOptions};
 use crate::config::view::files::Values;
 use crate::config::view::files::address::{self, Address};
@@ -32,7 +31,7 @@ pub fn save(
     let state = State::read(options, &places, &mut Vec::new());
     let values = state.values();
     let spot = Spot::find(&places, &values, layer, key)?;
-    let old = current(&places, layer, &spot.file)?;
+    let old = current(&spot.file)?;
     let to = match change {
         Change::Set(value) => {
             let takes = Takes::of(spot.kind, spot.at.inside());
@@ -66,7 +65,7 @@ pub fn unset(options: &LoadOptions, keys: &[String]) -> Result<Vec<PathBuf>, Str
     for key in keys {
         let spot = Spot::find(&places, &Values::default(), layer, key)?;
         if !texts.iter().any(|(file, ..)| *file == spot.file) {
-            let old = current(&places, layer, &spot.file)?;
+            let old = current(&spot.file)?;
             texts.push((spot.file.clone(), old.clone(), old));
         }
         for (file, _, new) in texts.iter_mut().filter(|(file, ..)| *file == spot.file) {
@@ -157,13 +156,8 @@ fn outside(layer: Layer) -> String {
     }
 }
 
-/// The file's text, or nothing when it is not there yet. A home that still has the settings of an
-/// older fastgate gets no new file beside them, because the old ones would not be read any more.
-fn current(places: &Places, layer: Layer, file: &Path) -> Result<String, String> {
-    let home = places.home.as_deref().filter(|_| layer == Layer::Global);
-    if let Some(old) = home.and_then(old_alone) {
-        return Err(not_read(&old).to_string());
-    }
+/// The file's text, or nothing when it is not there yet.
+fn current(file: &Path) -> Result<String, String> {
     let shown = file.display();
     match load::read_regular(file) {
         Ok(text) => Ok(text),

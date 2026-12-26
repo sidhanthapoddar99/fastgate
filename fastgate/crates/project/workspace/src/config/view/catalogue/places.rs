@@ -5,7 +5,7 @@ use crate::config::load::{self, FASTIGNORE, LOCAL_FOLDER, LoadOptions, PROJECT_F
 use crate::config::view::files::address::Address;
 use crate::config::view::files::shape;
 use crate::config::view::schema::{self, File};
-use fastgate_base::config_files::{MAIN, OLD_MAIN};
+use fastgate_base::config_files::MAIN;
 use std::path::{Path, PathBuf};
 
 /// What a schema calls the part of a path that the author of a file picks.
@@ -42,11 +42,10 @@ impl Places {
         Layer::ALL.into_iter().filter_map(file).collect()
     }
 
-    /// Every file that the home takes, and the one that an older fastgate read there.
+    /// Every file that the home takes.
     pub(super) fn home_files(&self) -> Vec<PathBuf> {
         let kinds = File::ALL.into_iter().filter(|kind| of_home(*kind));
         let names = kinds.map(|kind| inside(kind, ""));
-        let names = names.chain([OLD_MAIN.to_owned()]);
         let files = names.filter_map(|name| Some(self.home.as_ref()?.join(name)));
         files.collect()
     }

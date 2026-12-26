@@ -4,8 +4,6 @@
 
 #![allow(dead_code)]
 
-mod boundaries;
-pub(crate) use boundaries::{write_project, write_test_project};
 pub(crate) mod build_notes;
 pub(crate) mod busy;
 pub(crate) mod cargo;
@@ -44,10 +42,7 @@ pub(crate) fn product_version() -> String {
 pub(crate) fn write(root: &Path, name: &str, text: &str) {
     let path = root.join(name);
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("fixture folder");
-    match path.ends_with("fastgate.toml") {
-        true => write_test_project(path, text).expect("fixture project"),
-        false => std::fs::write(path, text).expect("fixture file"),
-    }
+    std::fs::write(path, text).expect("fixture file");
 }
 
 /// Writes the executable file `path`. A shell of its own writes it, because a child that another
@@ -260,7 +255,7 @@ impl Sample {
         cmd.current_dir(self.dir.path())
             .env("FASTGATE_HOME", self.home.path().join("fastgate"))
             .env("FG_TEST_VIEW_RUNTIME", self.views.path())
-            .envs(boundaries::machine_of(self.dir.path()));
+            .envs(form::machine(self.dir.path()));
         cmd
     }
 
@@ -447,7 +442,7 @@ pub(crate) fn fastgate_at(
     command(program, home, runtime.path())
         .args(args)
         .current_dir(dir)
-        .envs(boundaries::machine_of(dir))
+        .envs(form::machine(dir))
         .envs(env.iter().copied())
         .output()
         .expect("the binary runs")

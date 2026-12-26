@@ -10,10 +10,10 @@ use std::os::unix::fs::PermissionsExt;
 const CASE_KEY: [u8; 32] = *b"fastgate pinned verdict key 0001";
 
 /// The selector of [`pinned_key`] with its settings.
-const SELECTOR: &str = "ded75dd7347409225dd89105a85a05151fcbfa2bcba66e0d2c4c1a43a5894398";
+const SELECTOR: &str = "ffa5b123aa742bd37cf2cb3ccbeca92757d894db99054b5ab631c26887b79413";
 
 /// The selector of [`pinned_key`] with empty settings.
-const PLAIN_SELECTOR: &str = "f9667579fdc6cca1871610d4aaa639f919c34af9c950bdde0e167db962c80daa";
+const PLAIN_SELECTOR: &str = "a1cbab785cf999210fedfb72e088e9ebd6ad40b0f7d2395da1ffdcc46ff22ebb";
 
 /// The parts of [`pinned_key`] with its settings.
 const PARTS: [(&str, &str); 11] = [
@@ -23,7 +23,7 @@ const PARTS: [(&str, &str); 11] = [
     ),
     (
         "configuration",
-        "c44ba5b11dd4af63a2c40e3535f50b869a1c8704a8ce7f6fe6876745703d5adc",
+        "9f06a47603fa76167b5343726b29203f7c7dd2f48b0ddc7dd1364cdaf56bb89f",
     ),
     (
         "declared inputs",
@@ -99,7 +99,7 @@ fn pinned_key(store: &Results, settings: &[u8]) -> VerdictKey {
     let stamp =
         |path: &str, kind, byte| InputStamp::listed((path.into(), kind), [byte; 32], vec![]);
     let inputs = [
-        stamp("fastgate.toml", InputKind::Content, 1),
+        stamp(fastgate_base::config_files::PROJECT, InputKind::Content, 1),
         stamp("/usr/bin/cc", InputKind::Executable, 2),
         stamp("/usr/include/zlib.h", InputKind::NativeContent, 3),
         stamp("node_modules/.package-lock.json", InputKind::Metadata, 4),
@@ -120,7 +120,7 @@ fn pinned_key(store: &Results, settings: &[u8]) -> VerdictKey {
             ("CARGO_TARGET_DIR".into(), "/pinned/checkout/target".into()),
             ("RUST_LOG".into(), "debug".into()),
         ],
-        configs: &[root.join("fastgate.toml")],
+        configs: &[root.join(fastgate_base::config_files::PROJECT)],
         inputs: &inputs,
         whole: None,
         facts: &[("sysroot".into(), "/pinned/checkout/toolchain".into())],

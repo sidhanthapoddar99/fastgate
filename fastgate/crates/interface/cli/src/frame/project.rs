@@ -5,10 +5,10 @@
 use super::spec::{Failure, Project, Spec};
 use crate::selection::missing;
 use clap::ArgMatches;
-use fastgate_base::config_files::{OLD_MAIN, PROJECT};
+use fastgate_base::config_files::PROJECT;
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_diag::{Diagnostic, codes::config::PROJECT_REQUIRED};
-use fastgate_workspace::config::{Find, PROJECT_FOLDER, find};
+use fastgate_workspace::config::{Find, find, root_of};
 use std::path::{Path, PathBuf};
 
 pub(super) fn require(spec: &Spec, sub: &ArgMatches) -> Result<(), Failure> {
@@ -49,11 +49,7 @@ fn named(args: &ArgMatches) -> Option<PathBuf> {
 
 /// The main file of the project that the file `named` belongs to.
 fn beside(named: &Path) -> PathBuf {
-    let folder = named.parent().unwrap_or(named);
-    match folder.ends_with(PROJECT_FOLDER) {
-        true => folder.with_file_name(PROJECT),
-        false => folder.join(OLD_MAIN),
-    }
+    root_of(named).join(PROJECT)
 }
 
 fn missing(why: impl std::fmt::Display) -> Diagnostic {
@@ -73,7 +69,7 @@ mod tests {
         let of_today = Path::new("/shop/.fastgate/fastgate.yaml");
         assert_eq!(main("/shop/.fastgate/fastgate.yaml"), of_today);
         assert_eq!(main("/shop/.fastgate/another.yaml"), of_today);
-        assert_eq!(main("/shop/another.toml"), Path::new("/shop/fastgate.toml"));
+        assert_eq!(main("/shop/another.yaml"), of_today);
     }
 
     #[test]

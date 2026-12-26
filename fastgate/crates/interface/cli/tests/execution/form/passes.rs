@@ -122,7 +122,6 @@ fn the_files_of_the_home_count_by_their_values_alone() {
     let project = project();
     let home = project.sample.home.path().join("fastgate");
     std::fs::create_dir_all(home.join("languages")).expect("a folder");
-    let _ = std::fs::remove_file(home.join("fastgate.toml"));
     let write = |name: &str, text: &str| {
         // Another file each time, as an editor writes it.
         let (file, new) = (home.join(name), home.join("new"));

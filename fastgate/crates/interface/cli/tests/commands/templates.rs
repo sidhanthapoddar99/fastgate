@@ -124,8 +124,6 @@ fn the_complete_files_have_no_unknown_key() {
 
 /// Takes the config of the shared sample away, so that the project has only its own.
 pub(super) fn bare(root: &Path) {
-    // Only one of the two is there.
-    let _ = fs::remove_file(root.join("fastgate.toml"));
     let _ = fs::remove_dir_all(root.join(".fastgate"));
 }
 

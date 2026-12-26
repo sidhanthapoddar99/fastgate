@@ -1,7 +1,7 @@
 //! The config of a test's project, as the files of `.fastgate/`.
 
 use super::load::{FASTIGNORE, PROJECT_FOLDER};
-use fastgate_base::config_files::{MAIN, OLD_MAIN};
+use fastgate_base::config_files::MAIN;
 use std::fs;
 use std::path::Path;
 
@@ -13,7 +13,6 @@ pub fn write(root: &Path, files: &[(&str, &str)]) {
     let folder = root.join(PROJECT_FOLDER);
     // Not each of them is there.
     let _ = fs::remove_dir_all(&folder);
-    let _ = fs::remove_file(root.join(OLD_MAIN));
     let _ = fs::remove_file(root.join(FASTIGNORE));
     for (name, text) in [(MAIN, "")].iter().chain(files) {
         let path = match *name {

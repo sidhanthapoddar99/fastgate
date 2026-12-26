@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[cfg_attr(feature = "schema", schemars(title = "fastgate.toml", extend(
+#[cfg_attr(feature = "schema", schemars(extend(
     "required" = ["boundary"],
     "allOf" = [
         {"if": {"properties": {"boundary": {"additionalProperties": {"not": {"required": ["runner"]}}}}},
@@ -90,7 +90,7 @@ pub struct ProjectFile {
     #[serde(default)]
     pub ignore: Vec<Sourced<String>>,
     /// Named sets of project paths, defaults and dependencies. Each has a file of its own,
-    /// `.fastgate/boundaries/<name>.toml`.
+    /// `.fastgate/boundaries/<name>.yaml`.
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}, "minProperties" = 1)))]
     pub boundary: BTreeMap<String, Sourced<BoundaryDef>>,
     /// Warnings about the starting folder and files outside the declared boundaries.

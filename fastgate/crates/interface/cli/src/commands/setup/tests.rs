@@ -418,22 +418,6 @@ fn the_recommended_options_of_several_settings_are_the_keys_to_take_out() {
     assert_eq!(take(&[after]), [after]);
 }
 
-/// A home of an older fastgate has settings that a new file beside them would switch off.
-#[test]
-fn over_an_old_settings_file_setup_writes_nothing_and_names_the_version_that_converts_it() {
-    let dir = tempfile::tempdir().expect("temp");
-    let located = located(dir.path());
-    std::fs::create_dir_all(&located.path).expect("home");
-    let old = "[reserve]\ncpu = \"3\"\n";
-    std::fs::write(located.path.join("fastgate.toml"), old).expect("seed");
-    let Err(Failure(why)) = ground_at(located.clone(), EVERYTHING) else {
-        panic!("setup went on beside an old file");
-    };
-    assert_eq!(why[0].code.id, "FG2060");
-    assert!(why[0].cause.contains("0.9.0"), "{}", why[0].cause);
-    assert!(!located.path.join("fastgate.yaml").exists());
-}
-
 /// A person's file that can't be edited in place stays byte for byte, and the error names the line.
 #[test]
 fn a_file_that_cannot_be_edited_stays_as_it_is() {

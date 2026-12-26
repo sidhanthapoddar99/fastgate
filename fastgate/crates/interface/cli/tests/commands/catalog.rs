@@ -66,7 +66,7 @@ fn a_retired_code_is_not_listed_and_never_taken_for_a_wrong_one() {
     }
 }
 
-/// The words of the config before 0.9.0, for a check, its kind and when it runs.
+/// Internal names that the help replaces with the words a project uses.
 const OLD_WORDS: [&str; 9] = [
     "target", "targets", "rung", "rungs", "tier", "tiers", "opt-in", "rule", "rules",
 ];

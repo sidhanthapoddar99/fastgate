@@ -194,16 +194,3 @@ fn a_stray_file_among_the_boundaries_stops_the_run_with_its_code() {
     let why = "`boundaries/` holds files that end in `.yaml`";
     assert!(said.contains("back.txt") && said.contains(why), "{said}");
 }
-
-#[test]
-fn a_project_of_the_older_layout_is_told_how_to_convert_it() {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        "[boundary.front]\npaths = [\"web/**\"]\n[target.ui]\nboundary = \"front\"\n\
-         runner = \"command\"\ncommand = [\"cat\", \"web/input\"]\n",
-    );
-    sample.write(".fastgate/boundaries/back/settings", "[paths]\napi/\n");
-    commit(sample.dir.path(), "an older layout");
-    assert!(stops(&sample, "FG2057").contains("fastgate config migrate"));
-}

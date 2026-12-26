@@ -1,12 +1,10 @@
-//! Which files are the config: where the project is found, what a file of an older fastgate does,
-//! and a file that cannot be read.
+//! How the project is found and what happens when a file cannot be read.
 
 use super::{MAIN, Project, texts, write};
-use fastgate_diag::{Diagnostic, Severity};
+use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
 use std::path::Path;
 
-const OLD: &str = "fastgate.toml";
 const ALL: &str = ".fastgate/boundaries/all.yaml";
 const ONE_CHECK: &str = "paths: [\"**\"]\ncustom: { t: { type: test, run: [\"true\"] } }\n";
 
@@ -30,52 +28,6 @@ fn only(read: Result<Loaded, Vec<Diagnostic>>, what: &str) -> (&'static str, Str
     let faults = read.map(|_| ()).expect_err(what);
     assert_eq!(faults.len(), 1, "{what}: {faults:?}");
     (faults[0].code.id, faults[0].cause.clone())
-}
-
-/// It stops the look for a project too, so that no config further up stands for this one.
-#[test]
-fn an_old_project_file_alone_is_one_fault_with_the_version_that_can_convert_it() {
-    let above = project();
-    let root = above.root.path().join("inner");
-    // Nothing reads the file, so what it holds makes no difference.
-    write(&root, &[(OLD, "= [\n"), ("src/deep/.keep", "")]);
-    for find in [
-        Find::Upward(root.clone()),
-        Find::Upward(root.join("src/deep")),
-        Find::File(root.join(OLD)),
-    ] {
-        let faults = read(find.clone())
-            .map(|_| ())
-            .expect_err("an old file alone");
-        assert_eq!(faults.len(), 1, "{find:?}: {faults:?}");
-        let fault = &faults[0];
-        assert_eq!((fault.code.id, fault.severity), ("FG2057", Severity::Error));
-        for says in ["0.9.0", "fastgate config migrate"] {
-            assert!(fault.cause.contains(says), "{}", fault.cause);
-        }
-        let at = fault.location.as_ref().expect("a place");
-        assert!(at.file.ends_with("inner/fastgate.toml"), "{at:?}");
-    }
-}
-
-#[test]
-fn old_files_beside_the_new_ones_change_nothing() {
-    let without = project().loaded();
-    let old = "= [\n";
-    let with = Project::new(&[
-        (ALL, ONE_CHECK),
-        (OLD, old),
-        ("fastgate.local.toml", old),
-        ("fastgate.extra.json", "{"),
-        (".fastgate/reads.toml", old),
-        (".fastgate/skip.toml", old),
-        (".fastgate/boundaries/api.toml", old),
-        (".fastgate/local/me.toml", old),
-    ]);
-    let with = with.loaded();
-    assert_eq!(with.warnings, []);
-    assert_eq!(with.config.model, without.config.model);
-    assert!(with.config_files().all(|file| !file.ends_with(OLD)));
 }
 
 #[test]

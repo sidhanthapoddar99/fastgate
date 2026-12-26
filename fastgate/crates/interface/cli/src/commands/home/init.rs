@@ -4,7 +4,6 @@ use crate::frame::spec::{Failure, Outcome};
 use fastgate_base::config_files::MAIN;
 use fastgate_base::fs::atomic;
 use fastgate_tui::logo::{Terminal, drawn};
-use fastgate_workspace::config::form::home::{not_read, old_alone};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -35,20 +34,8 @@ pub(crate) fn make() -> Result<(Made, Vec<fastgate_diag::Diagnostic>), Failure> 
     let located = fastgate_store::locate()?;
     let created = fastgate_store::Home::existing(&located)?.is_none();
     let home = fastgate_store::Home::open(&located)?;
-    let mut warnings = home.warnings().to_vec();
-    let old = old_alone(home.root());
-    // With a new file beside it, nothing would say any more that the old one waits.
-    let (settings, settings_created) = match old {
-        Some(old) => {
-            warnings.push(not_read(&old));
-            (old, false)
-        }
-        None => {
-            let settings = home.root().join(MAIN);
-            let (created, _) = atomic::create_new(&settings, STARTER.as_bytes())?;
-            (settings, created)
-        }
-    };
+    let settings = home.root().join(MAIN);
+    let (settings_created, _) = atomic::create_new(&settings, STARTER.as_bytes())?;
     let made = Made {
         path: home.root().to_owned(),
         source: located.source,
@@ -56,7 +43,7 @@ pub(crate) fn make() -> Result<(Made, Vec<fastgate_diag::Diagnostic>), Failure> 
         settings,
         settings_created,
     };
-    Ok((made, warnings))
+    Ok((made, home.warnings().to_vec()))
 }
 
 fn text(made: &Made) -> String {

@@ -19,28 +19,12 @@ use super::{
 };
 use crate::config::form::facts::{Facts, Seen};
 use crate::config::form::files::{self, Listings};
-use crate::config::form::{SINCE, lower, tree, typed};
+use crate::config::form::{lower, tree, typed};
 use crate::config::tree::merge::merge;
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, yaml_doc};
-use fastgate_base::config_files::MAIN;
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::path::{Path, PathBuf};
-
-/// Whether `file` is the main file of the new form.
-pub(super) fn is_main(file: &Path) -> bool {
-    file.ends_with(Path::new(PROJECT_FOLDER).join(MAIN))
-}
-
-/// The fault of a project that has only the files of the old form.
-pub(super) fn old_form(file: &Path) -> Diagnostic {
-    let why = format!(
-        "this config has the form of fastgate 0.8, which nothing reads any more. Fastgate {SINCE} \
-         is the last version that can turn it into the new form: with it, run `fastgate config \
-         migrate`, read what it shows, then run it with `--write`"
-    );
-    Diagnostic::error(&codes::config::OLD_LAYOUT, why).at(Location::file(file.to_owned()))
-}
 
 /// What a project's own files were read from, beside the files with a text.
 #[derive(Debug, Clone)]

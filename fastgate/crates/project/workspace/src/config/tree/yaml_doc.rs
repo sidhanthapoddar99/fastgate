@@ -37,7 +37,7 @@ fn source(file: &Path, mark: Marker) -> Source {
     }
 }
 
-/// One file of the project's folder in the new form: a mapping, or a list for `skip.yaml`. A file
+/// One file of the project's folder: a mapping, or a list for `skip.yaml`. A file
 /// with nothing in it is an empty mapping.
 pub(in crate::config) fn parse_file(text: &str, file: &Path) -> Result<Node> {
     let mut reader = Reader {

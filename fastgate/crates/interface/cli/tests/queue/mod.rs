@@ -36,8 +36,6 @@ pub(crate) fn sample() -> Sample {
 /// Writes the settings of the sample's machine, in the place of those before.
 pub(crate) fn set_home(s: &Sample, settings: &str) {
     write(s.home.path(), "fastgate/fastgate.yaml", settings);
-    // Another call of the same test may have taken it away.
-    let _ = std::fs::remove_file(s.home.path().join("fastgate/fastgate.toml"));
 }
 
 /// Resolve a payload's verified exec scope and slice from the manager and the kernel.

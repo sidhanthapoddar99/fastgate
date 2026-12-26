@@ -149,7 +149,6 @@ fn a_worker_that_waits_for_room_is_told_at_its_check() {
 fn set_floor(s: &Sample, floor: &str) {
     let home = s.home.path().join("fastgate");
     // The usual settings of a sample, which this file takes the place of.
-    let _ = std::fs::remove_file(home.join("fastgate.toml"));
     let text = format!("reserve:\n  disk-floor: {floor}\n");
     std::fs::write(home.join("fastgate.yaml"), text).expect("a floor");
 }

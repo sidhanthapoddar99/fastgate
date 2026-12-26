@@ -94,19 +94,15 @@ impl Checkout {
     }
 }
 
-/// A project whose config exists in the current form, but failed to load (for example a faulty
-/// boundary): `queue exec` only needs the project's identity and folder, so it warns and goes on.
-/// A missing explicit `--config` or an old-form `fastgate.toml` still stops.
+/// `queue exec` only needs the project's identity and folder. If its config fails to load,
+/// warn and go on with the project that owns it.
+/// A missing explicit `--config` still stops.
 fn faulty(
     how: &Find,
     faults: Vec<Diagnostic>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Project, Failure> {
-    if no_config(&faults)
-        || faults
-            .iter()
-            .any(|d| d.code.id == config_code::OLD_LAYOUT.id)
-    {
+    if no_config(&faults) {
         return Err(Failure(faults));
     }
     let Ok((root, file)) = find(how) else {

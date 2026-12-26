@@ -447,10 +447,6 @@ fn settings_that_do_not_load_show_their_keys_and_no_value() {
          custom:\n  tests: { env: { API_TOKEN: TEST_ONLY_OWN } }\n",
     );
     put(
-        &source.home.join("fastgate.toml"),
-        "[reserve]\nmemory = '8GiB'\n",
-    );
-    put(
         &source.home.join("languages/rust.yaml"),
         "share-builds: false\n",
     );
@@ -474,8 +470,7 @@ fn settings_that_do_not_load_show_their_keys_and_no_value() {
         "{local}"
     );
     let manifest = manifest_of(&files);
-    // What an older fastgate read is in it too, because nothing loads until it is turned into YAML.
-    for file in ["fastgate.toml", "languages/rust.yaml"] {
+    for file in ["fastgate.yaml", "languages/rust.yaml"] {
         let name = format!("settings/home/{file}.txt");
         assert!(files.iter().any(|(n, _)| *n == name), "{name}: {manifest}");
     }

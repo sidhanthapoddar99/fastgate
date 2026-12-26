@@ -1,12 +1,9 @@
-//! `~/.fastgate/fastgate.yaml`: what this computer alone decides, and what a wrong or an old file of
-//! it does.
+//! The settings this computer decides and how a wrong value is reported.
 
 use super::{Project, texts};
-use fastgate_diag::Severity;
 use fastgate_workspace::config::{Loaded, check_updates, load_global};
 
 const HOME: &str = "fastgate.yaml";
-const OLD: &str = "fastgate.toml";
 
 fn project() -> Project {
     Project::new(&[(
@@ -149,42 +146,6 @@ fn the_file_is_read_in_its_own_words_and_a_key_of_another_version_is_left_out() 
     warned.sort_unstable();
     assert_eq!(warned, ["later", "reserve.later"]);
     assert_eq!(project.loaded().warnings.len(), 2);
-}
-
-/// Running as if the computer had no settings would hide that the ones of an older version count no
-/// more.
-#[test]
-fn the_settings_of_an_older_version_stop_everything_with_the_version_that_can_convert_them() {
-    let old = project().home(&[(OLD, "[reserve]\ncpu = 4\n")]);
-    let own = load_global(old.home.path()).expect_err("an old file alone");
-    let seen = old.load().map(|_| ()).expect_err("an old file alone");
-    for faults in [own, seen] {
-        assert_eq!(faults.len(), 1, "{faults:?}");
-        assert_eq!(
-            (faults[0].code.id, faults[0].severity),
-            ("FG2060", Severity::Error)
-        );
-        assert!(faults[0].cause.contains("0.9.0"), "{}", faults[0].cause);
-    }
-
-    let blank = project().home(&[(OLD, "# [reserve]\n\n# cpu = \"25%\"\n")]);
-    assert!(blank.loaded().warnings.is_empty(), "it sets nothing");
-    let loaded = load_global(blank.home.path()).expect("it sets nothing");
-    assert!(loaded.warnings.is_empty());
-
-    let both = project().home(&[
-        (OLD, "[reserve]\ncpu = 4\n"),
-        (HOME, "reserve: { cpu: 2 }\n"),
-    ]);
-    let loaded = load_global(both.home.path()).expect("the new file counts");
-    assert_eq!(loaded.global.reserve.cpu.value, "2");
-    assert_eq!(loaded.warnings.len(), 1);
-    assert!(loaded.warnings[0].cause.contains("is not read any more"));
-    let warning = &loaded.warnings[0].cause;
-    assert!(
-        warning.contains("older") && !warning.contains("Delete it"),
-        "{warning}"
-    );
 }
 
 /// What the machine says about itself, or a limit that projects take from it, leaves every pass

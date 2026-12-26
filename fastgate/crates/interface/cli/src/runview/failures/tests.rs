@@ -196,8 +196,8 @@ fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
 #[test]
 fn native_doctest_reruns_run_the_target_without_an_exact_case() {
     let t = failed_target("rustdoc/sample src/lib.rs - demo (line 2)");
-    let run = "fastgate run --config project.toml";
-    let expected = "fastgate run --config project.toml --no-fail-fast all";
+    let run = "fastgate run --config .fastgate/fastgate.yaml";
+    let expected = "fastgate run --config .fastgate/fastgate.yaml --no-fail-fast all";
     let f = failure(&t, &t.cases[0], nowhere(), run);
     assert_eq!(f.rerun, expected);
 

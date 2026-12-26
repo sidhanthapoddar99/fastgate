@@ -9,10 +9,10 @@ use crate::frame::spec::Failure;
 use fastgate_base::config_files::MAIN;
 use fastgate_base::fs::atomic;
 use fastgate_base::fs::regular::{self, Refused};
-use fastgate_diag::{Diagnostic, Location, Severity, codes::config as code};
+use fastgate_diag::{Diagnostic, Location, codes::config as code};
 use fastgate_store::{Home, Located};
 use fastgate_workspace::config::edit::{self, ByHand, Edit, Setting};
-use fastgate_workspace::config::form::home::{checked, not_read, old_alone};
+use fastgate_workspace::config::form::home::checked;
 use std::path::{Path, PathBuf};
 
 /// The longest settings file read; one that a person writes is far shorter.
@@ -30,13 +30,8 @@ pub(super) struct Now {
 
 impl Now {
     /// Reads the home at `root`. Its `fastgate.yaml` must be one that fastgate reads, so a pick is
-    /// never made over a file that it would refuse, nor beside one of an older fastgate.
+    /// never made over a file that it would refuse.
     pub(super) fn read(root: &Path) -> Result<Self, Failure> {
-        if let Some(old) = old_alone(root) {
-            let mut why = not_read(&old);
-            why.severity = Severity::Error;
-            return Err(why.into());
-        }
         let theme = settings::saved_theme(root)?;
         let path = root.join(MAIN);
         let text = match regular::read(&path, MAX_BYTES) {

@@ -2,11 +2,10 @@
 
 use crate::config::PROJECT_FOLDER;
 use crate::config::load::BOUNDARIES;
-use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes::config as code, codes::home};
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// A file of the folder, by its path from the project root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,24 +43,6 @@ pub fn missing(root: &Path) -> fastgate_diag::Result<Vec<NewFile>> {
 
 /// The first boundary file already there, which an init would have to leave out of its answer.
 pub fn first_boundary(root: &Path) -> fastgate_diag::Result<Option<String>> {
-    first(root, ".yaml")
-}
-
-/// One person's own settings beside [`OLD_MAIN`].
-const OLD_LOCAL: &str = "fastgate.local.toml";
-
-/// A file of the form that fastgate 0.8 read: one at the project root, or a boundary's.
-pub fn older_config(root: &Path) -> fastgate_diag::Result<Option<PathBuf>> {
-    let mut paths = [OLD_MAIN, OLD_LOCAL]
-        .map(|name| root.join(name))
-        .into_iter();
-    if let Some(path) = paths.find(|path| std::fs::symlink_metadata(path).is_ok()) {
-        return Ok(Some(path));
-    }
-    Ok(first(root, ".toml")?.map(|file| root.join(file)))
-}
-
-fn first(root: &Path, end: &str) -> fastgate_diag::Result<Option<String>> {
     if !folder(root, PROJECT_FOLDER)? || !folder(root, BOUNDARIES)? {
         return Ok(None);
     }
@@ -72,7 +53,7 @@ fn first(root: &Path, end: &str) -> fastgate_diag::Result<Option<String>> {
         names.push(entry.map_err(unread)?.file_name());
     }
     let names = names.iter().map(|name| name.to_string_lossy());
-    let first = names.filter(|name| name.ends_with(end)).min();
+    let first = names.filter(|name| name.ends_with(".yaml")).min();
     Ok(first.map(|name| format!("{BOUNDARIES}/{name}")))
 }
 

@@ -119,7 +119,7 @@ fn a_flag_beats_a_variable_and_a_variable_beats_the_files() {
     assert!(shown.contains(&row.to_owned()), "{shown:#?}");
 }
 
-/// The normal values come in the same words, and no key of the older form is among them.
+/// The normal values use the same names as the files.
 #[test]
 fn effective_adds_the_normal_values_and_the_ones_from_wider_keys() {
     let loaded = project().loaded();

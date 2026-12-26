@@ -15,6 +15,8 @@ A project's config is a folder of YAML files, `.fastgate/`, in its main folder. 
 | `.fastignore` | paths that count for no check. It stands in the main folder or below it, not in `.fastgate/` | this one |
 | `~/.fastgate/fastgate.yaml` | the settings of this computer | this one |
 
+If `fastgate run` stops with FG2043, check the folder first. For a project in `apps/shop`, run `fastgate --dir apps/shop check`. For a new project, preview the files with `fastgate init --print` in its main folder. The search for `.fastgate/fastgate.yaml` stops at the checkout root. A file in the computer's home cannot supply a missing project.
+
 Most projects need `fastgate.yaml` and one or two boundaries. `fastgate init` writes them:
 
 ```yaml
