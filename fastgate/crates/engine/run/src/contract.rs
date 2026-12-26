@@ -125,6 +125,8 @@ impl RunCtx<'_> {
 pub enum ToolReplay {
     /// The runner may consult its own result cache.
     Allow,
+    /// Accept verified tool results, but run anything the tool cannot prove, even over a change.
+    Complete,
     /// Forget earlier results after a file edit that a tool's size and time checks can miss.
     Forget,
     /// The runner cannot account for this target's state. Execute every selected test.

@@ -135,7 +135,14 @@ fn source_that_the_package_is_not_built_from_lets_it_rest_only_over_a_change() {
     let mut server = Server::new(SERVER);
     server.edit_other();
     assert!(server.rested(CHANGED, 0));
-    assert!(server.rested(CHANGED, 0), "the first run stored no pass");
+    let checked = server.run(CHANGED, 0);
+    let go = target(&checked, server.check);
+    assert_eq!(go["cached_by_go"]["packages"], 2, "{go}");
+    assert!(go["cache"]["why"].as_str().unwrap().contains("was stored"));
+    for args in [CHANGED, &[][..]] {
+        let doc = server.run(args, 0);
+        assert!(!target(&doc, server.check)["reused"].is_null(), "{doc}");
+    }
     let named = ["--changed", "HEAD", "--filter", "TestServes"];
     for _ in 0..2 {
         server.edit_other();
@@ -164,6 +171,40 @@ fn source_that_the_package_is_not_built_from_lets_it_rest_only_over_a_change() {
         &format!("{SERVER}func TestMore(t *testing.T) {{}}\n"),
     );
     assert!(!server.rested(CHANGED, 0));
+}
+
+/// Go sees none of the script's reads. The script can even read the edited Go file as data.
+#[test]
+fn a_repeat_checks_the_program_its_files_and_its_environment() {
+    let test = SERVER.replace(
+        "os.Exit(0)",
+        r#"if exec.Command("../probe").Run() != nil { os.Exit(1) }; os.Exit(0)"#,
+    );
+    let sample = project(QUIET);
+    let probe = sample.dir.path().join("probe");
+    let good = "#!/bin/sh\n[ -z \"$PROBE_FAIL\" ] && grep -q good data.txt && ! grep -q evil ../other/other_test.go\n";
+    crate::common::write_script(&probe, good);
+    let mut server = Server::of(sample, "go.unit", &test);
+    server.edit_other();
+    assert!(server.rested(CHANGED, 0));
+    let mut check = server.command(CHANGED);
+    let out = check.env("PROBE_FAIL", "1").output().unwrap();
+    let (doc, exit) = document(&out);
+    assert_eq!(exit, 1, "{doc}");
+
+    server.edit_other();
+    assert!(server.rested(CHANGED, 0));
+    server.write("server/data.txt", "bad");
+    server.run(CHANGED, 1);
+    server.write("server/data.txt", "good");
+    server.edit_other();
+    assert!(server.rested(CHANGED, 0));
+    crate::common::write_script(&probe, "#!/bin/sh\nexit 1\n");
+    server.run(CHANGED, 1);
+    crate::common::write_script(&probe, good);
+    server.other("func TestOther(t *testing.T) {} // evil");
+    assert!(server.rested(CHANGED, 0));
+    server.run(CHANGED, 1);
 }
 
 /// Git does not show the file, and the pass of another check does. So the change holds more than
