@@ -34,6 +34,7 @@ These bind every agent on every change.
 - Run focused tests for what you change. Run the full ladder when the lead asks for it.
 - A change that adds or changes a config key, a command, a flag or a behaviour users configure also updates the agent skill, `plugins/fastgate/skills/fastgate/`, in the same change: when to use it, a filled example and its traps. Raise the `version` of both plugin manifests past the one on `main` then, because the skill is how agents learn fastgate and a stale page teaches them a wrong config. The test `commands::skill_names` fails when a schema key or a top-level command is missing from the skill's references, but it checks names only, so the rest is on you.
 - Leave `fastgate/VERSION` alone on a working branch, because only a release commit raises it. `fastgate merge <branch>` lands a branch on main: it merges main in, gates the merged tree and moves main, and sets no version. Merge only when the maintainer authorizes the merge.
+- Land with plain `git merge --no-ff <branch>` instead when the branch was tested on a server, because the maintainer wants no build of this repo on the workstation, and `fastgate merge` gates there. Merge main into the branch first. On the server, run lint, typecheck, `ctl check` and the tests that the change reaches. After the merge, check that main's tree is the tested one: `git rev-parse main^{tree}` equals the branch's.
 - Raise `OLDEST_CONFIG` in `fastgate/crates/project/workspace/src/config/load/versions.rs` to the release that stops reading an old config key or layout, in that change, because `fastgate check` names it as the oldest config that this fastgate reads. A config with an older `min-version`, or with none, is still read key by key, so give each key that goes an error or a warning that says what to write instead. Raise this repo's own `min-version` after the last `fastgate run` on the old release, because the old release stops on a newer one (FG2035).
 - Keep this file to current facts: what to do, with its reason. Git holds the history, and the tracker holds plans and deferrals. `ctl check` fails a brief over 200 lines, all briefs over 32 KiB together, or a date in a brief.
 
@@ -156,7 +157,7 @@ Crates added beyond this list, with their reasons: `fastgate/README.md`, § Stac
 | run every test again | `fastgate run --no-cache` |
 | run the tests that start a real pytest, Vitest and the like | `fastgate run live-tests`, after a change of a runner, a reporter or their tests |
 | check the uncommitted change | `fastgate gate`; `--delta main` for the branch's commits, `--all` when the lead asks for the whole ladder |
-| land a branch | `fastgate merge <branch>`, only when the maintainer authorizes the merge |
+| land a branch | `fastgate merge <branch>`, or `git merge --no-ff <branch>` when it was tested on a server (§ Working rules), only when the maintainer authorizes the merge |
 
 Commit an edit to `.fastgate/` before you time a run, because no pass is reused while it differs from `HEAD`.
 
