@@ -75,6 +75,8 @@ At the top, `language`, `platform`, `args`, `env`, `limit` and `root` hold for a
 
 **It runs every time** without `reads`, `packages` and a `language`, because nobody knows what it opens, and without `writes`, because nobody can say that the files are still there. The second case also gives a warning.
 
+Keep inputs stable until the recipe finishes. A temporary file that appears and disappears inside an ignored input folder between the two file checks can go unnoticed.
+
 When something that a block reads changes while the block runs, the checks go on with what it made, and the next run makes it again.
 
 **`reads: ["**"]` makes a block run after every edit.** Name the folder that the script really opens.
