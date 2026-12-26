@@ -4,7 +4,7 @@
 # This file holds the settings of the whole project. Each boundary has its own file in `boundaries/`,
 # with its paths, what it uses and its crates' tests. Paths count from the repository's root.
 
-min-version: 0.9.0  # the oldest fastgate that reads this form
+min-version: 0.9.2  # from this release on, the run graph decides what runs
 
 # What holds for every check. A pass holds in every shell and under `ctl`, which exports its settings,
 # because the tests get only the variables named here and the ones their tools need.
