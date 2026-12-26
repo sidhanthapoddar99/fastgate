@@ -95,21 +95,24 @@ pub(super) fn execute(pool: &Pool<'_, '_>, jobs: Vec<Arc<Case>>, sink: &mut dyn 
     run
 }
 
-/// Whether the doctest call runs on one slot beside `cases`: when the target may have another slot,
-/// and these cases alone, by the times their history records, last at least as long as the call
-/// does on one thread. A target whose times are unknown runs its doctests after its cases.
+/// Untimed work can take the first available slot. A measured call waits for all slots
+/// if it would outlast the cases on one thread.
 fn outlast_doctests(
     pool: &Pool<'_, '_>,
     queue: &Queue<'_, Arc<Case>>,
     cases: &[Arc<Case>],
 ) -> bool {
     let width = pool.width;
-    let times = cases.iter().filter_map(|case| queue.recorded(&case.id));
-    let (sum, longest) = times.fold((Duration::ZERO, Duration::ZERO), |(sum, longest), one| {
-        (sum.saturating_add(one), longest.max(one))
-    });
-    let doctests = pool.doctests.filter(|_| width > 1);
-    doctests.is_some_and(|doctests| doctests.alone <= longest.max(sum / width))
+    let Some(doctests) = pool.doctests.filter(|_| width > 1) else {
+        return false;
+    };
+    doctests.alone.is_none_or(|alone| {
+        let times = cases.iter().filter_map(|case| queue.recorded(&case.id));
+        let (sum, longest) = times.fold((Duration::ZERO, Duration::ZERO), |(sum, longest), one| {
+            (sum.saturating_add(one), longest.max(one))
+        });
+        alone <= longest.max(sum / width)
+    })
 }
 
 /// What the pool's workers count while they run.

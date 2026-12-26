@@ -4,6 +4,8 @@
 
 Changed
 
+- On a first Rust run, doctests can start on a free thread beside the other tests as soon as the build and discovery finish. Later runs use measured times to decide whether to wait for all threads.
+
 - When recipes and checks run side by side, ready recipes ask for their highest measured average core use with the same settings, rounded up. Parallel checks can use the rest. Without a measurement, recipes still get up to half the threads.
 - A recent edit to one generated file no longer makes fastgate read every settled output of its recipe again.
 

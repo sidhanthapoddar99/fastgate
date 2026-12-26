@@ -2,10 +2,9 @@
 //! slots and runs one doctest and one compiler job at a time, so the target uses no more threads
 //! or memory than its cases alone would.
 //!
-//! Only the one call over every package runs so, and only while it ends before the cases do, as
-//! [`Cost`] says from an earlier run. An answer that is not whole, such as one whose libraries were
-//! stale, counts for nothing: the doctests then run after the cases, as they do in every other
-//! target.
+//! Only the whole call runs beside the cases. Once measured, it waits for the full width when
+//! its one-thread cost would exceed the time the cases take. An incomplete answer, such as one
+//! with stale libraries, is retried after the cases.
 
 use super::{Begun, RustTest, stand_in, step, whole};
 use crate::builds::notes::Notes;
@@ -27,14 +26,13 @@ pub(in crate::runner) struct Doctests<'p, 'c> {
     ctx: &'p RunCtx<'c>,
     planned: &'p Planned<'p>,
     stand_in: stand_in::StandIn,
-    /// How long the call takes on one thread.
-    pub alone: Duration,
+    /// Time on one thread, when a previous call covered these packages.
+    pub alone: Option<Duration>,
     begun: Mutex<Option<Begun>>,
 }
 
 impl<'p, 'c> Doctests<'p, 'c> {
-    /// `None` when an earlier run did not show that the call can run beside the cases, or when a
-    /// filter picks the cases, because the record is of the target's whole call.
+    /// Only an unfiltered call can use the timing of a whole run.
     pub(in crate::runner) fn new(
         settings: &'p RustTest,
         ctx: &'p RunCtx<'c>,
@@ -44,20 +42,34 @@ impl<'p, 'c> Doctests<'p, 'c> {
         // A call that cannot be stopped alone would take the cases with it.
         let apart = ctx.launcher.holds_apart();
         let picks = !settings.names.parts.is_empty();
-        if !apart || !planned.automatic_docs || filter.is_some() || picks {
+        if !apart
+            || !planned.automatic_docs
+            || planned.doc_packages.is_empty()
+            || filter.is_some()
+            || picks
+        {
             return None;
         }
-        let packages = planned.doc_packages;
-        let note = Cost::notes(ctx, settings, planned, false)?.read(Cost::KIND, ctx.target)?;
-        let cost = Cost::read(&String::from_utf8(note).ok()?, &names(packages))?;
+        let cost = Cost::notes(ctx, settings, planned, false)
+            .and_then(|notes| notes.read(Cost::KIND, ctx.target))
+            .and_then(|note| {
+                Cost::read(
+                    std::str::from_utf8(&note).ok()?,
+                    &names(planned.doc_packages),
+                )
+            });
         // Half the budget, because the cases beside it slow a suite down.
-        let in_budget = ctx.run.budget.is_none_or(|most| cost.longest <= most / 2);
+        if let (Some(cost), Some(most)) = (&cost, ctx.run.budget)
+            && cost.longest > most / 2
+        {
+            return None;
+        }
         Some(Self {
             settings,
             ctx,
             planned,
-            stand_in: stand_in::environment(ctx, planned).filter(|_| in_budget)?,
-            alone: cost.alone,
+            stand_in: stand_in::environment(ctx, planned)?,
+            alone: cost.map(|cost| cost.alone),
             begun: Mutex::default(),
         })
     }
@@ -85,7 +97,7 @@ impl<'p, 'c> Doctests<'p, 'c> {
             Err(_) => None,
         };
         if begun.is_none() && !stop() {
-            // The next run would meet the same trouble, so it waits for a new record.
+            // A failed attempt cannot vouch for the old timing.
             if let Some(notes) = Cost::notes(self.ctx, self.settings, self.planned, false) {
                 notes.forget(Cost::KIND, self.ctx.target);
             }
@@ -128,7 +140,7 @@ fn names(packages: &[super::DocPackage]) -> Vec<&str> {
 }
 
 /// What a target's doctest call took, kept in the notes of Cargo's build folder for the target's
-/// next run. It is a hint for speed alone: without it the doctests run after the cases.
+/// next run. This is a scheduling hint only.
 pub(super) struct Cost {
     /// At most how long the call takes on one thread.
     alone: Duration,

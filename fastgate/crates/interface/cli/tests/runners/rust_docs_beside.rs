@@ -1,4 +1,4 @@
-//! A check's doctests beside its native cases, from the second run on: the same cases and results
+//! A check's doctests beside its native cases, including the first run: the same cases and results
 //! as after them, within the check's own threads, and ended with them.
 
 use super::rust_pool::boundary;
@@ -112,11 +112,10 @@ impl Project {
         Self(sample)
     }
 
-    /// A project whose first run has passed, with its doctests after its cases. They then take
-    /// `alone` milliseconds, as far as its record says.
+    /// A passing project whose next run expects doctests to take `alone` milliseconds.
     fn known(extra: &str, alone: u32) -> Self {
         let project = Self::new(extra);
-        let (doc, exit, log) = project.run(&["--no-fail-fast"], &[]);
+        let (doc, exit, log) = project.run(&["--no-fail-fast"], &[OFF]);
         assert_eq!(exit, 0, "{doc}");
         assert_eq!(doc["cases"]["passed"], 8, "{doc}");
         assert!(!log.contains(BESIDE), "{log}");
@@ -174,6 +173,17 @@ impl Project {
         let pid = fs::read_to_string(self.marks().join("doc")).expect("the doctest ran");
         !PathBuf::from(format!("/proc/{pid}")).exists()
     }
+}
+
+#[test]
+fn untimed_doctests_share_the_first_run_with_native_cases() {
+    let project = Project::new("");
+    let env = [GUARDS[0], ("FIXTURE_COUNT", "1")];
+    let (doc, exit, log) = project.run(&["--no-fail-fast"], &env);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert_eq!(doc["cases"]["passed"], 8, "{doc}");
+    assert!(log.contains(BESIDE), "{log}");
+    assert!(project.record().exists());
 }
 
 #[test]
@@ -235,7 +245,7 @@ fn a_failed_case_ends_the_doctests_beside_it_and_reports_none_of_them() {
     let project = Project::known("", 1);
     let known = fs::read_to_string(project.record()).unwrap();
     for guard in GUARDS {
-        fs::remove_file(project.record()).unwrap();
+        project.remember(3_600_000);
         let fail = [guard, ("FIXTURE_FAIL", "1")];
         let (after, exit, _) = project.run(&[], &fail);
         assert_eq!(exit, 1, "{after}");
@@ -260,7 +270,7 @@ fn the_checks_time_limit_ends_doctests_beside_the_cases_as_after_them() {
     let known = fs::read_to_string(project.record()).unwrap();
     let slow = ("FIXTURE_DOC_MS", "60000");
     for guard in GUARDS {
-        fs::remove_file(project.record()).unwrap();
+        project.remember(3_600_000);
         let (after, exit, _) = project.run(&["--no-fail-fast"], &[guard, slow]);
         fs::write(project.record(), &known).unwrap();
         let env = [guard, slow, ("FIXTURE_MEET", "1")];
@@ -314,7 +324,7 @@ fn first_run_keeps_its_records_in_the_home(project: &Project) {
 }
 
 /// A build folder that Cargo cleaned, or a checkout that moved, has no record: its next run is
-/// a first run, with the doctests after the cases. Doctests whose answer beside the cases is not
+/// a first run with untimed doctests. Doctests whose answer beside the cases is not
 /// whole run again after them, and leave no record either.
 #[test]
 fn a_clean_build_folder_or_a_moved_checkout_has_no_record_of_the_doctests() {
@@ -328,14 +338,14 @@ fn a_clean_build_folder_or_a_moved_checkout_has_no_record_of_the_doctests() {
     fs::remove_dir_all(root.join("target")).expect("cargo clean");
     let (doc, exit, log) = project.run(&[], &[]);
     assert_eq!(exit, 0, "{doc}");
-    assert!(!log.contains(BESIDE), "after cargo clean: {log}");
+    assert!(log.contains(BESIDE), "after cargo clean: {log}");
     project.remember(1);
     let moved = root.with_extension("moved");
     fs::rename(root, &moved).expect("the checkout moves");
     let (doc, exit, log) = project.run_at(&moved, &[], &[]);
     fs::rename(&moved, root).expect("the checkout moves back");
     assert_eq!(exit, 0, "{doc}");
-    assert!(!log.contains(BESIDE), "after a move: {log}");
+    assert!(log.contains(BESIDE), "after a move: {log}");
 
     project.remember(1);
     let tools = tempfile::tempdir().unwrap();
@@ -344,6 +354,6 @@ fn a_clean_build_folder_or_a_moved_checkout_has_no_record_of_the_doctests() {
     assert_eq!(exit, 0, "{doc}\n{log}");
     assert_eq!(doc["cases"]["passed"], 8, "{doc}");
     assert!(log.contains(AGAIN) && !log.contains(BESIDE), "{log}");
-    // The next run does not try it again.
+    // The unusable call supplies no timing for the next run.
     assert!(!project.record().exists());
 }
