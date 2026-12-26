@@ -1,6 +1,6 @@
 //! Validate the stable rustdoc transcript before publishing its case results.
 
-use super::stand_in::OPENS;
+use super::stand_in::{OPENS, SKIPS, UNKNOWN};
 use crate::runner::pretty::{self, Summary};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_workspace::config::project::RunIgnored;
@@ -14,9 +14,9 @@ const MAX_NAME_BYTES: usize = 4 * 1024 * 1024;
 pub(super) struct Scan<'a> {
     /// The group that holds each package's cases.
     groups: &'a [String],
-    /// Whether the stand-in for rustdoc opens each package's output with a line. Without it the
-    /// output is that of the one package.
-    stands_in: bool,
+    /// The suites the stand-in may omit. None for a single call without the stand-in.
+    skipped: Option<&'a BTreeSet<usize>>,
+    unknown: bool,
     /// The packages it opened so far.
     places: BTreeSet<usize>,
     /// The package whose output is read, and how many suites of it have closed.
@@ -80,15 +80,16 @@ pub(super) enum Evidence {
 impl<'a> Scan<'a> {
     pub(super) fn new(
         groups: &'a [String],
-        stands_in: bool,
+        skipped: Option<&'a BTreeSet<usize>>,
         selection: &'a [String],
         policy: RunIgnored,
     ) -> Self {
         Self {
             groups,
-            stands_in,
+            skipped,
+            unknown: false,
             places: BTreeSet::new(),
-            package: (!stands_in).then_some((0, 0)),
+            package: skipped.is_none().then_some((0, 0)),
             selection,
             policy,
             build: None,
@@ -121,8 +122,17 @@ impl<'a> Scan<'a> {
         if let Some(summary) = summary? {
             return self.close(summary);
         }
-        if let Some(place) = line.strip_prefix(OPENS).filter(|_| self.stands_in) {
-            return self.open(place);
+        if let Some(skipped) = self.skipped {
+            if line == UNKNOWN {
+                self.unknown = true;
+                return Ok(());
+            }
+            if let Some(place) = line
+                .strip_prefix(OPENS)
+                .or_else(|| line.strip_prefix(SKIPS))
+            {
+                return self.open(place, line.starts_with(SKIPS), skipped);
+            }
         }
         if let Some(expected) = pretty::suite_size(line)? {
             if self.build != Some(true) || self.current.is_some() {
@@ -187,7 +197,12 @@ impl<'a> Scan<'a> {
 
     /// Takes the next package from the stand-in. Cargo runs each package once, and the package
     /// before it must have reported.
-    fn open(&mut self, place: &str) -> Result<(), &'static str> {
+    fn open(
+        &mut self,
+        place: &str,
+        omitted: bool,
+        skipped: &BTreeSet<usize>,
+    ) -> Result<(), &'static str> {
         let place = place.parse().ok().filter(|at| *at < self.groups.len());
         let place: usize = place.ok_or("an unknown package reported doctests")?;
         if self.current.is_some() || self.silent() {
@@ -196,7 +211,10 @@ impl<'a> Scan<'a> {
         if !self.places.insert(place) {
             return Err("rustdoc reported the doctests of one package twice");
         }
-        self.package = Some((place, 0));
+        if skipped.contains(&place) != omitted {
+            return Err("the doctest selection disagrees with the packages requested");
+        }
+        self.package = (!omitted).then_some((place, 0));
         Ok(())
     }
 
@@ -281,7 +299,10 @@ impl<'a> Scan<'a> {
                 "the doctest package exceeded its target deadline",
             );
         }
-        if self.stands_in && self.places.is_empty() && self.build == Some(true) {
+        if self.skipped.is_some()
+            && (self.unknown || self.places.is_empty())
+            && self.build == Some(true)
+        {
             return Evidence::Unplaced;
         }
         if let Some(fault) = self.fault {
@@ -294,7 +315,7 @@ impl<'a> Scan<'a> {
         {
             return Evidence::BuildFailed;
         }
-        let unopened = self.stands_in && self.places.len() < self.groups.len();
+        let unopened = self.skipped.is_some() && self.places.len() < self.groups.len();
         if self.build != Some(true) || self.current.is_some() || self.silent() || unopened {
             return Evidence::Incomplete(self.rows, "Cargo did not finish reporting doctests");
         }

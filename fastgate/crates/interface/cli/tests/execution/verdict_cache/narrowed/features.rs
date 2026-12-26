@@ -3,6 +3,8 @@
 use super::*;
 use crate::common::fixture;
 
+mod docs;
+
 const ALL: [&str; 4] = ["alpha", "beta", "client", "shared"];
 
 /// Only beta enables a feature on shared. Alpha observes it and client depends on alpha.

@@ -83,10 +83,10 @@ pub(super) fn run(
         return result;
     }
     let step = step(settings, planned, selection, turns);
-    if let Some(stand_in) = stand_in::environment(ctx, packages) {
+    if let Some(stand_in) = stand_in::environment(ctx, planned) {
         let whole = whole(settings, planned, &stand_in);
         let mut whole_cost = |stdout: &str, took, width| {
-            if selection.is_empty() && !settings.doc_only {
+            if stand_in.skipped.is_empty() && selection.is_empty() && !settings.doc_only {
                 beside::Cost::keep(ctx, settings, planned, (stdout, took, width));
             }
         };
@@ -98,7 +98,7 @@ pub(super) fn run(
             }
             None => ctx.launcher.note(
                 "fastgate: the doctests run again with one Cargo call for each package, because \
-                 Cargo did not start fastgate in place of rustdoc",
+                 fastgate could not identify every rustdoc call",
             ),
         }
     }
@@ -108,7 +108,7 @@ pub(super) fn run(
         let one = Call {
             build,
             packages: std::slice::from_ref(package),
-            stand_in: &[],
+            stand_in: None,
         };
         let executed = run_call(settings, ctx, &one, &step, sink, None, &mut |_, _, _| {})
             .map(|executed| executed.expect("a call without the stand-in places every suite"))
@@ -127,7 +127,7 @@ struct Call<'a> {
     build: RustBuild,
     packages: &'a [DocPackage],
     /// The variables that make Cargo start the stand-in for rustdoc, or none.
-    stand_in: &'a [(String, String)],
+    stand_in: Option<&'a stand_in::StandIn>,
 }
 
 impl Call<'_> {
@@ -150,7 +150,7 @@ impl Call<'_> {
 fn whole<'a>(
     settings: &RustTest,
     planned: &'a Planned<'_>,
-    stand_in: &'a [(String, String)],
+    stand_in: &'a stand_in::StandIn,
 ) -> Call<'a> {
     let mut build = settings.build.clone();
     // The packages of the build that made the target's libraries, so Cargo gives them the
@@ -162,7 +162,7 @@ fn whole<'a>(
     Call {
         build,
         packages: planned.doc_packages,
-        stand_in,
+        stand_in: Some(stand_in),
     }
 }
 
@@ -283,7 +283,9 @@ fn invocation(
         step.profile_config,
     );
     let mut environment = vec![("RUST_TEST_NOCAPTURE".into(), "0".into())];
-    environment.extend_from_slice(call.stand_in);
+    if let Some(stand_in) = call.stand_in {
+        environment.extend_from_slice(&stand_in.env);
+    }
     let jobs = |jobs| crate::jobs::variable(crate::jobs::within(jobs, &ctx.run.env));
     environment.extend(turn.jobs().map(jobs));
     environment.extend(super::shared::incremental_env_pair(step.incremental_env));
@@ -357,7 +359,7 @@ fn run_call(
         .collect();
     let mut scan = scan::Scan::new(
         &groups,
-        !call.stand_in.is_empty(),
+        call.stand_in.map(|s| &s.skipped),
         step.selection,
         settings.run_ignored,
     );
@@ -377,6 +379,12 @@ fn run_call(
     }
     let (rows, fault) = match found {
         scan::Evidence::Cases(rows) => {
+            if let Some(stand_in) = call.stand_in {
+                for &place in &stand_in.skipped {
+                    let name = &call.packages[place].name;
+                    ctx.launcher.note(&format!("fastgate: doctests of {name} did not run because the change did not reach that package"));
+                }
+            }
             cost(&stdout, took, width);
             (rows, None)
         }

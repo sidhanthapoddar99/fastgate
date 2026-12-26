@@ -84,8 +84,8 @@ impl Metadata {
         if !doc_only && !build.targets.is_default() {
             return Ok(Vec::new());
         }
-        // Keep the declared doctest set for features, including when Cargo
-        // needs a separate call per package for a custom rustdoc.
+        // Keep the declared packages together for feature resolution. Only the stand-in
+        // can omit suites, so a custom rustdoc still needs the full list.
         let mut whole;
         let build = match super::part::declared(build, ctx.target) {
             Some(share) if !build.features.is_empty() => {
