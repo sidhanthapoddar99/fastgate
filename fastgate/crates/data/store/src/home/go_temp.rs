@@ -36,18 +36,48 @@ impl Home {
         Ok(owner.as_deref() == Some(project.as_str().as_bytes()))
     }
 
-    /// Worktrees need the same path for Go to reuse their results.
-    pub fn go_temp(&self, project: &ProjectId) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
+    /// Worktrees need the same path for Go to reuse their results. When the short name
+    /// belongs to another project, use the original private folder instead.
+    pub fn go_temp(
+        &self,
+        project: &ProjectId,
+    ) -> fastgate_diag::Result<(PathBuf, Option<PathBuf>)> {
         let (cache, _) = self.project_dir(Area::Cache, project)?;
+        let legacy = cache.join(CacheShare::GoTemp.name());
         let root = self.go_temp_root(project);
-        private(&root)?
-            .write_once(OWNER, project.as_str().as_bytes())
-            .map_err(|why| io_fault(&root, "claimed", &io::Error::other(why)))?;
-        Ok((root, cache.join(CacheShare::GoTemp.name())))
+        let short = private(&root)?;
+        if let Err(why) = short.write_once(OWNER, project.as_str().as_bytes()) {
+            let owner = short.read_bounded(OWNER, crate::MAX_PROJECT_ID_LEN);
+            if matches!(owner, Ok(Some(ref id)) if id != project.as_str().as_bytes()) {
+                private(&legacy)?;
+                return Ok((legacy, None));
+            }
+            return Err(io_fault(&root, "claimed", &io::Error::other(why)));
+        }
+        Ok((root, Some(legacy)))
     }
 }
 
 fn private(path: &Path) -> fastgate_diag::Result<Claimed> {
     let _ = entry_dir(path)?;
     Claimed::open_private(path).map_err(|why| io_fault(path, "verified", &io::Error::other(why)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_name_collision_keeps_both_owners_and_uses_the_long_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::fixture(dir.path().join("home"));
+        let project = ProjectId::explicit("example").unwrap();
+        let root = home.go_temp_root(&project);
+        private(&root).unwrap().write_once(OWNER, b"other").unwrap();
+        let (path, _) = home.go_temp(&project).unwrap();
+        let (legacy, _) = home.cache_dir(CacheShare::GoTemp, &project).unwrap();
+        assert_eq!(path, legacy);
+        assert_eq!(std::fs::read(root.join(OWNER)).unwrap(), b"other");
+        assert!(home.go_temp_of(&project).unwrap().is_none());
+    }
 }

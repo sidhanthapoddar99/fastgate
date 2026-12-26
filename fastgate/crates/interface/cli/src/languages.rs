@@ -80,7 +80,9 @@ pub(crate) fn of_project_placed<T>(
     let go_cache = || folder(CacheShare::Go);
     let go_temp = || {
         let (path, legacy) = home.go_temp(project)?;
-        fastgate_lang_go::cache::temp::sweep(&legacy);
+        if let Some(legacy) = legacy {
+            fastgate_lang_go::cache::temp::sweep(&legacy);
+        }
         Ok(path)
     };
     let go = Go::new(&go_cache, &go_temp, fresh)
