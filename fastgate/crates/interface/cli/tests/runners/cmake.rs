@@ -10,6 +10,8 @@ mod clashes;
 mod commands;
 mod configured;
 mod passes;
+#[cfg(target_os = "linux")]
+mod programs;
 mod project;
 mod sharing;
 mod skips;
