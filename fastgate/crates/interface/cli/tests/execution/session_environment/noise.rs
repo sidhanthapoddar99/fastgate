@@ -69,6 +69,8 @@ pub(super) const NOISE_NAMES: &[&str] = &[
     "CLAUDE_PROJECT_DIR",
     "AGY_CLI_DISABLE_AUTO_UPDATE",
     "GEMINI_CLI",
+    "CODEX_HOME",
+    "CODEX_SQLITE_HOME",
     "CODEX_THREAD_ID",
     "CODEX_TOOL_CALL_ID",
     "CODEX_SESSION_ID",

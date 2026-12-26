@@ -9,6 +9,8 @@ pub(super) struct Agent {
     /// The variables it sets for the commands it starts, each with the one value that counts, or
     /// `""` when any does. None of them is a setting that a person's own shell holds too.
     variables: &'static [(&'static str, &'static str)],
+    /// Exact defaults the harness sets, which on their own identify no agent.
+    shell: &'static [(&'static str, &'static str)],
 }
 
 const fn agent(
@@ -20,11 +22,16 @@ const fn agent(
         name,
         programs,
         variables,
+        shell: &[],
     }
 }
 
 pub(super) const AGENTS: &[Agent] = &[
-    agent("Claude Code", &["claude"], &[("CLAUDECODE", "")]),
+    agent("Claude Code", &["claude"], &[("CLAUDECODE", "")]).with_shell(&[
+        ("GIT_EDITOR", "true"),
+        ("COREPACK_ENABLE_AUTO_PIN", "0"),
+        ("NoDefaultCurrentDirectoryInExePath", "1"),
+    ]),
     agent(
         "Codex",
         &["codex"],
@@ -33,7 +40,14 @@ pub(super) const AGENTS: &[Agent] = &[
             ("CODEX_CI", ""),
             ("CODEX_SANDBOX", ""),
         ],
-    ),
+    )
+    .with_shell(&[
+        ("NO_COLOR", "1"),
+        ("GIT_PAGER", "cat"),
+        ("GH_PAGER", "cat"),
+        ("CODEX_VERSION", "0.180.0"),
+        ("CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS", "1"),
+    ]),
     agent("Antigravity", &["agy"], &[("ANTIGRAVITY_AGENT", "")]),
     // With another value this is a setting of its own.
     agent("Grok", &["grok"], &[("GROK_AGENT", "1")]),
@@ -72,6 +86,11 @@ const ALSO_OTHERS: &str = "AGENT";
 const LONGEST: usize = 20;
 
 impl Agent {
+    const fn with_shell(mut self, defaults: &'static [(&'static str, &'static str)]) -> Self {
+        self.shell = defaults;
+        self
+    }
+
     fn set_by(&self, name: &str, value: &str) -> bool {
         let counts = |wanted: &str| wanted == value || (wanted.is_empty() && !value.is_empty());
         let mut variables = self.variables.iter();
@@ -116,4 +135,16 @@ pub(super) fn told<'a>(variables: impl Iterator<Item = (&'a str, &'a str)>) -> V
 pub fn is_mark(name: &OsStr, value: &OsStr) -> bool {
     let (name, value) = (name.to_string_lossy(), value.to_string_lossy());
     name == ANY_AGENT || told_by(&name, &value).is_some()
+}
+
+/// A person or CI may set the very same value. Only remove it when this agent started
+/// the command. Do not look up the starter until an exact pair matches.
+pub fn is_shell_default(name: &str, value: &OsStr) -> bool {
+    let Some(value) = value.to_str() else {
+        return false;
+    };
+    AGENTS.iter().any(|agent| {
+        agent.shell.contains(&(name, value))
+            && matches!(super::Starter::of_this_process(), super::Starter::Agent { name, .. } if name == agent.name)
+    })
 }

@@ -71,7 +71,9 @@ const BUILTIN: &[&str] = &[
     "CLAUDE_PLUGIN_ROOT",
     "CLAUDE_PROJECT_DIR",
     "AGY_CLI_DISABLE_AUTO_UPDATE",
-    // Codex per-session variables (never user settings such as CODEX_HOME or CODEX_API_KEY)
+    // Agent settings folders and session state. Credentials such as CODEX_API_KEY stay.
+    "CODEX_HOME",
+    "CODEX_SQLITE_HOME",
     "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
     "CODEX_MANAGED_BY_BUN",
     "CODEX_MANAGED_BY_NPM",
@@ -152,6 +154,7 @@ pub fn strips(name: &OsStr, value: &OsStr, extra: &[String], pass: &[String]) ->
         !pass.iter().any(|item| item == text)
             && (BUILTIN.contains(&text)
                 || fastgate_base::starter::is_mark(name, value)
+                || fastgate_base::starter::is_shell_default(text, value)
                 || XDG_SESSION_EXCEPTIONS.contains(&text)
                 || BUILTIN_PREFIXES
                     .iter()
@@ -270,6 +273,8 @@ mod tests {
             "CLAUDECODE",
             "AI_AGENT",
             "CLAUDE_CODE_SESSION_ID",
+            "CODEX_HOME",
+            "CODEX_SQLITE_HOME",
             "CODEX_CI",
             "CODEX_MANAGED_BY_NPM",
             "CODEX_SANDBOX",
@@ -308,7 +313,6 @@ mod tests {
             "XDG_RUNTIME_DIR",
             "XDG_DATA_DIRS",
             "XDG_CONFIG_HOME",
-            "CODEX_HOME",
             "CODEX_API_KEY",
             "RUSTFLAGS",
             "CUSTOM_VAR",
