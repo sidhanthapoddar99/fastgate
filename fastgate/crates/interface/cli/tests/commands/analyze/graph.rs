@@ -64,12 +64,12 @@ fn a_green_that_was_red_is_told_whole_from_a_store_and_from_its_export() {
         "long/".repeat(30)
     );
     for said in [
-        "1 run says what the run graph would have done. The kept passes decide",
+        "1 run says how the run graph compared with the kept passes. The run graph decides by default",
         "Not counted here: 1 run without an answer",
         "both run it",
         "4 targets and checks started and took 40s, core time 1m20s",
         "compared: 3 of them, 75% of the time",
-        "would have avoided 0 of them that did not end red",
+        "of those that ran, the graph alone had a green result for 0 that did not end red",
         "and 1 more reason",
         "1 target or check ended red though the graph had a green result for it",
         "test api (one): WRONG GREEN, red over the same files\n",
@@ -114,7 +114,7 @@ fn runs_without_a_graph_say_so() {
     let (project, root) = (project(&sample), sample.dir.path().display().to_string());
     sample.keep(&[run(&project, &root, "aaaa00000001", 9)]);
     let text = stdout(&sample.run(&["analyze", "graph"]));
-    let none = "None of them says what a run graph would have done,";
+    let none = "None of them says how the run graph compared with the kept passes,";
     assert!(text.contains(none), "{text}");
     let doc = analyze(&sample, &["graph"]);
     assert_eq!(doc["graph"]["unstated"], 1, "{doc}");

@@ -183,6 +183,8 @@ When Linux kills a server for memory, a test is red for no fault of its own. A s
 
   ```yaml
   # .fastgate/boundaries/api.yaml
+  paths: [services/api/**]
+  language: python
   test:
     unit:
       split: false

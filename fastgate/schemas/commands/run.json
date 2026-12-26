@@ -732,7 +732,7 @@
         "reused": { "$ref": "#/$defs/reused_pass" },
         "skip_list": {
           "type": "array",
-          "description": "The cases that the project's `[[skip]]` entries left out of this target. None of them ran, and `cases.skipped` counts them. A case of a part is named `<part>::<case>`. Absent when none was left out.",
+          "description": "The cases that the project's `.fastgate/skip.yaml` entries left out of this target. None of them ran, and `cases.skipped` counts them. A case of a part is named `<part>::<case>`. Absent when none was left out.",
           "minItems": 1,
           "items": {
             "type": "object",

@@ -53,7 +53,7 @@ A lucky green is worse when an agent acts on it and a tool remembers it. So fast
 |---|---|---|
 | passes only because another test ran first | green | **red**, and names the test |
 | crashes the whole process | red, and the program's other tests give no result | **red for only that test**, with the reason, such as `SIGSEGV`. The others still run |
-| never ends | waits until you stop it | **red**, and stopped at its time limit, 90 seconds by default |
+| never ends | waits until you stop it | **red**, and stopped at 90 seconds by default (three times the 30-second case limit) |
 | leaves a program running behind it | green, and the program keeps running | **red**, and the program is stopped |
 | is misspelled on the command line | green, with 0 tests run | **an error**: no test matches |
 
@@ -425,7 +425,7 @@ fastgate is young. Expect changes before 1.0, and please [report](https://github
 
 ## Next
 
-- Rerun only the related tests with Vitest, and only the affected programs with CTest.
+- Rerun only the related tests with Vitest, and the affected CTest programs on macOS and Windows too.
 - Several runs side by side when the machine has room.
 - A cache shared between machines and CI.
 - Unity tests.

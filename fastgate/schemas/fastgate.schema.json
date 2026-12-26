@@ -289,7 +289,7 @@
           "description": "A command, as a program and its arguments, that runs in the receiving branch's checkout\nonce a branch has landed, such as one that tags a version. `{commit}` becomes the landed\ncommit."
         }
       },
-      "description": "`[merge]`: where branches land and the project's own commands around a landing."
+      "description": "`merge`: where branches land and the project's own commands around a landing."
     },
     "VulnerabilitiesSection": {
       "type": "object",
@@ -324,7 +324,7 @@
           "description": "Findings the project accepts until a day it names."
         }
       },
-      "description": "`[vulnerabilities]` of a project. Only the files the project commits set it, so everybody's\ngate gives the same answer."
+      "description": "`vulnerabilities` of a project. Only the files the project commits set it, so everybody's\ngate gives the same answer."
     },
     "FailOn": {
       "oneOf": [
@@ -397,7 +397,7 @@
         "reason",
         "until"
       ],
-      "description": "`[[vulnerabilities.accept]]`: one advisory that never makes a gate red until a day the project\nnames. It stays visible, with the reason and the day."
+      "description": "`vulnerabilities.accept`: one advisory that never makes a gate red until a day the project\nnames. It stays visible, with the reason and the day."
     },
     "EndDate": {
       "type": "string",
