@@ -694,7 +694,7 @@ fn rust_kind(
         flags: strings(&def.args),
         run_ignored: def.run_ignored.unwrap_or_default(),
         parallel: side_by_side(def),
-        data_readers: DataReaders::new(&def.data_readers, &target.key, faults),
+        data_readers: DataReaders::rust(&def.data_readers, &target.key, faults),
     }))
 }
 

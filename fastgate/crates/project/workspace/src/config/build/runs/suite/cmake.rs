@@ -74,7 +74,7 @@ pub(super) fn tool(
         configure_reads: strings(&def.configure_reads),
         configure_looks: strings(&def.configure_looks),
         share_compiles: def.share_compiles.as_ref().is_none_or(|share| share.value),
-        data_readers: CDataReaders::new(&def.data_readers, target_key, faults),
+        data_readers: CDataReaders::c(&def.data_readers, target_key, faults),
     })
 }
 

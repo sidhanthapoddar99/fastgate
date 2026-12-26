@@ -65,25 +65,7 @@ pub(super) fn unmatched(
     tracked: &[String],
     changed: &[String],
 ) -> Vec<Diagnostic> {
-    let Some(globs) = readers.globs() else {
-        return Vec::new();
-    };
-    let mut seen = vec![false; readers.entries().count()];
-    for path in tracked.iter().chain(changed) {
-        for index in globs.matching(path) {
-            seen[index] = true;
-        }
-    }
-    let entries = readers.entries().zip(seen).filter(|(_, seen)| !seen);
-    entries
-        .map(|((files, _), _)| {
-            Diagnostic::error(
-                &DATA_READER_MISSING,
-                format!("the `data-readers` glob `{}` matches no file", files.glob),
-            )
-            .at(files.source.clone())
-        })
-        .collect()
+    readers.unmatched(tracked.iter().chain(changed).map(String::as_str))
 }
 
 /// The first of the changed `data` files when this change is one of those that run every package.

@@ -12,11 +12,11 @@ use crate::select::matcher::PatternSet;
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::collections::BTreeMap;
 
-/// The entries of `data-readers` on a Rust test group, in the order of their globs.
+/// The entries of `data-readers` on a test group, in the order of their globs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DataReaders {
+pub struct DataReaders<R = Reader> {
     files: Vec<Pattern>,
-    readers: Vec<Vec<Reader>>,
+    readers: Vec<Vec<R>>,
 }
 
 /// One Rust reader: a package, or one integration test of it.
@@ -29,12 +29,8 @@ pub struct Reader {
     pub source: Location,
 }
 
-/// The entries of `data-readers` on a C test group, in the order of their globs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CDataReaders {
-    files: Vec<Pattern>,
-    readers: Vec<Vec<CReader>>,
-}
+/// The entries of `data-readers` on a C test group.
+pub type CDataReaders = DataReaders<CReader>;
 
 /// One C reader: the name of a CTest test.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,31 +39,40 @@ pub struct CReader {
     pub source: Location,
 }
 
-impl DataReaders {
+impl<R> DataReaders<R> {
     pub(super) fn new(
         entries: &BTreeMap<String, Sourced<Vec<Sourced<String>>>>,
         target: &str,
         faults: &mut Vec<Diagnostic>,
+        parse: impl Fn(&Sourced<String>, &mut Vec<Diagnostic>) -> Option<R>,
     ) -> Option<Self> {
         if entries.is_empty() {
             return None;
         }
-        let files = globs(entries, target, faults);
+        let table = join_key(target, "data-readers");
+        let files: Vec<_> = entries
+            .iter()
+            .map(|(glob, names)| Pattern {
+                glob: glob.clone(),
+                source: super::location(names, faults),
+            })
+            .collect();
+        PatternSet::new(&files, &format!("`{table}`"), faults);
         let readers = entries
             .values()
             .map(|names| {
                 names
                     .value
                     .iter()
-                    .filter_map(|name| rust_reader(name, faults))
+                    .filter_map(|name| parse(name, faults))
                     .collect()
             })
             .collect();
         Some(Self { files, readers })
     }
 
-    /// Every entry: its glob and who reads the files it matches besides the owning package.
-    pub fn entries(&self) -> impl Iterator<Item = (&Pattern, &[Reader])> {
+    /// Every entry: its glob and the named readers of the files it matches.
+    pub fn entries(&self) -> impl Iterator<Item = (&Pattern, &[R])> {
         let readers = self.readers.iter().map(Vec::as_slice);
         self.files.iter().zip(readers)
     }
@@ -77,58 +82,51 @@ impl DataReaders {
     pub fn globs(&self) -> Option<PatternSet> {
         PatternSet::new(&self.files, "`data-readers`", &mut Vec::new())
     }
+
+    /// An error (`FG4015`) for each glob that matches none of `paths`.
+    pub fn unmatched<'p>(&self, paths: impl IntoIterator<Item = &'p str>) -> Vec<Diagnostic> {
+        let Some(globs) = self.globs() else {
+            return Vec::new();
+        };
+        let mut seen = vec![false; self.files.len()];
+        for path in paths {
+            for index in globs.matching(path) {
+                seen[index] = true;
+            }
+        }
+        self.files
+            .iter()
+            .zip(seen)
+            .filter(|(_, seen)| !seen)
+            .map(|(files, _)| {
+                Diagnostic::error(
+                    &codes::select::DATA_READER_MISSING,
+                    format!("the `data-readers` glob `{}` matches no file", files.glob),
+                )
+                .at(files.source.clone())
+            })
+            .collect()
+    }
 }
 
-impl CDataReaders {
-    pub(super) fn new(
+impl DataReaders<Reader> {
+    pub(super) fn rust(
         entries: &BTreeMap<String, Sourced<Vec<Sourced<String>>>>,
         target: &str,
         faults: &mut Vec<Diagnostic>,
     ) -> Option<Self> {
-        if entries.is_empty() {
-            return None;
-        }
-        let files = globs(entries, target, faults);
-        let readers = entries
-            .values()
-            .map(|names| {
-                names
-                    .value
-                    .iter()
-                    .filter_map(|name| c_reader(name, faults))
-                    .collect()
-            })
-            .collect();
-        Some(Self { files, readers })
-    }
-
-    /// Every entry: its glob and which CTest tests read the files it matches.
-    pub fn entries(&self) -> impl Iterator<Item = (&Pattern, &[CReader])> {
-        let readers = self.readers.iter().map(Vec::as_slice);
-        self.files.iter().zip(readers)
-    }
-
-    /// The globs compiled, with the index of each entry as [`Self::entries`] gives it.
-    pub fn globs(&self) -> Option<PatternSet> {
-        PatternSet::new(&self.files, "`data-readers`", &mut Vec::new())
+        Self::new(entries, target, faults, rust_reader)
     }
 }
 
-fn globs(
-    entries: &BTreeMap<String, Sourced<Vec<Sourced<String>>>>,
-    target: &str,
-    faults: &mut Vec<Diagnostic>,
-) -> Vec<Pattern> {
-    let table = join_key(target, "data-readers");
-    let files: Vec<_> = entries
-        .iter()
-        .map(|(glob, names)| Pattern {
-            glob: glob.clone(),
-            source: super::location(names, faults),
-        })
-        .collect();
-    PatternSet::new(&files, &format!("`{table}`"), faults);
-    files
+impl DataReaders<CReader> {
+    pub(super) fn c(
+        entries: &BTreeMap<String, Sourced<Vec<Sourced<String>>>>,
+        target: &str,
+        faults: &mut Vec<Diagnostic>,
+    ) -> Option<Self> {
+        Self::new(entries, target, faults, c_reader)
+    }
 }
 
 fn rust_reader(name: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Option<Reader> {
