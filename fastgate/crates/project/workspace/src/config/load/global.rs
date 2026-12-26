@@ -47,8 +47,6 @@ pub fn check_updates(home: &Path) -> bool {
     set.is_ok_and(|set| set.is_none_or(|set| set.value))
 }
 
-pub(super) const GRAPH_ENV: &str = "FASTGATE_RUN_GRAPH";
-
 /// An explicit fallback cannot silently turn into graph reuse.
 pub(super) fn retired_graph(setting: &str, value: Option<&str>) -> Diagnostic {
     let why = format!("the run graph always decides reuse now, remove {setting}");

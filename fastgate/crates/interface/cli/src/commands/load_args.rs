@@ -38,14 +38,20 @@ pub(crate) const LIMIT_VAR: EnvVar = EnvVar {
     default: None,
 };
 
-/// The variables every command that loads the config names in its help: the home,
-/// `FASTGATE_CONFIG`, and one per option. A test checks this list against the config crate's own.
+pub(crate) const GRAPH_VAR: EnvVar = EnvVar {
+    name: fastgate_base::env::GRAPH_ENV,
+    meaning: "remove this retired setting. `decide` warns and any other value stops loading",
+    default: None,
+};
+
+/// The variables every command that loads the config names in its help.
 pub(crate) const CONFIG_VARS: &[EnvVar] = &[
     HOME_VAR,
     CONFIG_VAR,
     CONFIG_DIR_VAR,
     CASE_LIMIT_VAR,
     LIMIT_VAR,
+    GRAPH_VAR,
 ];
 
 /// The load arguments given on the command line, as they were given, so a command printed for the

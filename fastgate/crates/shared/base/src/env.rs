@@ -114,6 +114,9 @@ pub const CASE_LIMIT_ENV: &str = "FASTGATE_CASE_LIMIT";
 /// The limit of one check, as `--limit` sets it.
 pub const LIMIT_ENV: &str = "FASTGATE_LIMIT";
 
+/// The retired switch for graph reuse. Only read to explain how to remove it.
+pub const GRAPH_ENV: &str = "FASTGATE_RUN_GRAPH";
+
 /// Set to `1` to give a process a queue of its own instead of the account's.
 pub const PRIVATE_QUEUE_ENV: &str = "FASTGATE_PRIVATE_QUEUE";
 
@@ -162,7 +165,7 @@ pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 pub const CLIPPY_DRIVER_ENV: &str = "FASTGATE_CLIPPY_DRIVER";
 
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 25] = [
+pub const ALL: [&str; 26] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -174,6 +177,7 @@ pub const ALL: [&str; 25] = [
     CONFIG_DIR_ENV,
     CASE_LIMIT_ENV,
     LIMIT_ENV,
+    GRAPH_ENV,
     PRIVATE_QUEUE_ENV,
     TMPFS_DIR_ENV,
     NO_TUI_ENV,
