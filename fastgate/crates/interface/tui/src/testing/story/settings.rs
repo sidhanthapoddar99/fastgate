@@ -30,7 +30,7 @@ const CHANGED: [(&str, &str, &str); 8] = [
 /// Not set, so the built-in value holds.
 const DEFAULTS: &str = "\
 checks.case-limit=30s|checks.fail-fast=true|checks.parallel=true|checks.reuse=true|\
-check-updates=true|run-graph=beside|log.enabled=true|reserve.memory-floor=1.5GiB|\
+check-updates=true|run-graph=decide|log.enabled=true|reserve.memory-floor=1.5GiB|\
 reserve.disk-floor=5%|reserve.starve-after=10m|retention.max-pass-bytes=536870912|\
 fastgate.reads=[]|fastgate.when=always|fastgate.lint=true|languages.rust.no-deps=true|\
 languages.rust.share-builds=auto";

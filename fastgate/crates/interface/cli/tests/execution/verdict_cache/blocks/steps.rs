@@ -55,7 +55,7 @@ fn red_and_killed(project: &Project, words: &str, step: &str, marked: Option<&Pa
     until_beside(&mut run, "the other run began", || {
         other.join("first").is_dir()
     });
-    project.fresh_once("the other run is under way");
+    project.fresh("the other run is under way");
     let shut = marked.map(|mark| {
         fs::create_dir(mark).expect("a folder in the place of the mark");
         Shut::new(project, &["marks"])

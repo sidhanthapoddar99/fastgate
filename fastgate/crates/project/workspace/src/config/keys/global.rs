@@ -15,10 +15,10 @@ pub enum RunGraph {
     Off,
     /// It is written and asked beside the kept passes, and decides nothing. `fastgate analyze` shows
     /// where the two do not agree.
-    #[default]
     Beside,
     /// It decides which targets run. The passes are still kept beside it, so the way back to them is
     /// this key alone.
+    #[default]
     Decide,
 }
 

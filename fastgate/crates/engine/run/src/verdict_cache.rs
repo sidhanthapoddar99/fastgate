@@ -926,6 +926,9 @@ impl<'a> Run<'a> {
         };
         match refused {
             Some(NotStored::RedHere) => self.graph_lacks(&target.name, NotStored::RedHere.why()),
+            Some(ref why) if self.always_runs(&target.name) => {
+                self.graph_lacks(&target.name, why.why());
+            }
             _ => {
                 let created = created.as_ref().map(|created| (created, &after));
                 self.graph_rows(

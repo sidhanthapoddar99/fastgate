@@ -117,12 +117,13 @@ fn general() -> Vec<Entry> {
         entry(
             MACHINE,
             (top, "run-graph"),
-            "Whether each run writes down what its checks read and gave, beside the passes.",
+            "Whether each run writes down what its checks read and gave, and lets that record decide what runs.",
             one_of(&[
+                ("decide", "the run graph decides what runs"),
                 ("beside", "it is kept with the passes"),
                 ("off", "nothing is written"),
             ]),
-            Some("\"beside\""),
+            Some("\"decide\""),
         ),
         entry(
             MACHINE,

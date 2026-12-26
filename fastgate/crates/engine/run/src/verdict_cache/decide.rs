@@ -350,6 +350,7 @@ impl<'a> Run<'a> {
     fn confirm_all(&mut self, matched: Vec<Matched>, lookups: Listing<'a>, decided: &mut Decided) {
         let since = fastgate_base::fs::file::stamped_now();
         self.answers.begin_confirmation();
+        self.languages.refresh_builds();
         let confirmations = match lookups.next(until()) {
             Ok(confirmations) => confirmations,
             Err(why) => {
@@ -615,8 +616,16 @@ impl<'a> Run<'a> {
             note,
         };
         let look = (listing.stamps(), sample);
-        let found = self.graph_decision(&mut looked, (decision, place), whole.as_ref(), look);
-        let (decision, place) = found;
+        let (decision, place) =
+            self.graph_decision(&mut looked, (decision, place), whole.as_ref(), look);
+        if self.refuses_part(&looked.target) && matches!(decision, Lookup::Miss(_)) {
+            let why = match looked.pending.choice.matched {
+                true => format!("{}; {}", looked.note.why, super::narrowed::NO_PART),
+                false => super::narrowed::NO_PART.to_owned(),
+            };
+            self.refuse_known(looked.target, why, &looked.pending.choice.failed);
+            return Ok(None);
+        }
         Ok(self.sort(looked, decision, (place, listing.stamps())))
     }
 

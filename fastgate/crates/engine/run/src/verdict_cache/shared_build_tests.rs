@@ -272,3 +272,35 @@ fn fg6034_names_shown_paths_after_leaving_out_protected_ones() {
     let none = "no path of its key written after the run started was identified";
     assert_eq!(unnamed.as_deref(), Some(none));
 }
+
+#[test]
+fn verify_unchanged_rejects_tests_from_change_on_confirmation_only() {
+    use crate::language::TestsFrom;
+    use fastgate_cache::declared::Outputs;
+    use fastgate_workspace::config::load::{Find, LoadOptions, load};
+
+    let dir = checkout();
+    let loaded = load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap();
+    let mut before = snapshot_fixture("rustc 1.88.0", dir.path());
+    let mut after = snapshot_fixture("rustc 1.88.0", dir.path());
+    before.tests_from = Some(TestsFrom::GroupBuild);
+    after.tests_from = Some(TestsFrom::OwnBuild);
+    let redactor = super::run_redactor(&loaded.config, None);
+
+    // Confirmation look (`outputs: None`) must fail when build-folder held state flips.
+    assert!(
+        before
+            .verify_unchanged(&after, None, &redactor, &|_| None)
+            .is_err(),
+        "confirmation look must reject a tests_from flip"
+    );
+
+    // Post-run store (`outputs: Some`) may still publish after a fresh build creates the held note.
+    let mut outputs = Outputs::default();
+    assert!(
+        before
+            .verify_unchanged(&after, Some(&mut outputs), &redactor, &|_| None)
+            .is_ok(),
+        "post-run verification must not reject a fresh build creating a held note"
+    );
+}

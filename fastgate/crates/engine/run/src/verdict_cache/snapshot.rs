@@ -132,6 +132,7 @@ impl Snapshot {
         redactor: &crate::process::redact::Redactor,
         advice: &dyn Fn(&std::path::Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
+        let confirming = outputs.is_none();
         self.inputs.verify_with_names(
             &after.inputs,
             outputs,
@@ -174,6 +175,12 @@ impl Snapshot {
         if self.facts != after.facts {
             return Err(Unkeyable::new(
                 "the packages or their test targets changed during the command".into(),
+            ));
+        }
+        if confirming && self.tests_from != after.tests_from {
+            return Err(Unkeyable::new(
+                "the build folder changed whether the group's build is held during the lookup"
+                    .into(),
             ));
         }
         Ok(())

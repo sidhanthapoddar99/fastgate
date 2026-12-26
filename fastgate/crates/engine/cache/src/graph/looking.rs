@@ -17,7 +17,7 @@ use fastgate_graph::{
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ENDED_SINCE: &str =
     "a failure or a start since its result, or an end of all results of its target, is marked";
@@ -175,8 +175,16 @@ impl Keeper {
             return Ok(Err("another version wrote its result"));
         };
         // The clean-up of the passes forgets a mark once no pass from before it is this young.
-        if !may_answer(UNIX_EPOCH + Duration::from_millis(outcome.at)) {
+        let saved = UNIX_EPOCH + Duration::from_millis(outcome.at);
+        if !may_answer(saved) {
             return Ok(Err("its result is over 30 days old"));
+        }
+        if let Some(limit) = question.max_age
+            && !SystemTime::now()
+                .duration_since(saved)
+                .is_ok_and(|age| age <= limit)
+        {
+            return Ok(Err("its result is older than allowed"));
         }
         if outcome.tied != Print::ABSENT && outcome.tied != checkout(root) {
             return Ok(Err("its result holds in another checkout alone"));
@@ -184,6 +192,9 @@ impl Keeper {
         let Some(origin) = self.said::<Origin>(outcome, Says::Origin)? else {
             return Ok(Err("another version wrote its result"));
         };
+        if question.here_only && origin.checkout != Some(checkout(root).0) {
+            return Ok(Err("its result holds in another checkout"));
+        }
         if question.marks.is_none() || origin.marks != question.marks {
             return Ok(Err(ENDED_SINCE));
         }

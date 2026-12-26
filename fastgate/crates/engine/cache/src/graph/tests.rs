@@ -122,6 +122,7 @@ impl Case {
             work: Some(1),
             evidence: None,
             marks: Some(1),
+            checkout: None,
         };
         let held = Things::held(self.root(), &key, (&[], &[]), &Facts::default());
         let found = (held, Things::cases(&names), true);

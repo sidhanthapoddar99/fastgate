@@ -7,8 +7,14 @@ Added
 - **fastgate names the recipe that made checks run again, and the line that stops it.** `why`, the reports, `analyze reuse` and `improve` say `recipe <name>` instead of `toolchain`. On Linux they also say when no check opened any of the files that changed, how much time that cost, and which `reads:` line to try for each group. A run that lost more than 10 s this way says so at its end.
 - `alone: true` on `lint`, `format`, `typecheck` and `also` entries runs that check in a tool call of its own instead of sharing one with other boundaries (for example when another crate in the same call would switch on features this crate must not see). Normal value: `false`.
 
+Changed
+
+- **The run graph now decides reuse by default (`run-graph: decide`).** `run-graph: beside` and `run-graph: off` in `~/.fastgate/fastgate.yaml` stay as the way back, and passes are still written beside the graph.
+- **`fastgate plan`, `fastgate why`, `--cache-shadow`, lint/format/typecheck/`custom` checks, narrowed `reuse: whole` checks, and a whole gate's 24-hour reuse of always-run checks all ask the run graph when deciding.**
+
 Fixed
 
+- **An unchanged run of a project with many files is faster:** it no longer looks at each tracked file to find its own output, and no longer sorts all names for test settings that no check of the project has.
 - **`looks` no longer counts as `reads`:** `looks` checks only existence and kind, so editing the content of a file under `looks` keeps earlier passes, adding/removing/renaming triggers the check, and naming a folder in `looks` no longer emits `FG4014`.
 - **Boundary `variables: { keep, remove }` stays scoped to that boundary:** `variables.keep` and the new `variables.remove` in a boundary file apply only to that boundary's tests and `custom`, so other boundaries keep their passes when a kept or removed variable changes.
 - **`FG4014` ignores `!` lines in `reads`:** negative patterns that exclude paths from a wider `reads` glob no longer warn when no tracked file matches the excluded path.
@@ -29,6 +35,10 @@ Fixed
 - `fastgate plan --explain` now accepts multiple paths and reports the checks triggered by `.fastgate/` config files and scripts instead of marking them ignored.
 - **A gate that started with few cores on a busy machine takes more as other work ends**, and more memory with them, by the same rule as `fastgate run`. Runs that wait still start first. `queue`, `status` and the report show the width it reached.
 - `fastgate queue exec` goes on with a warning when a boundary that it doesn't use has a config fault. `fastgate run` and `fastgate gate` still stop.
+- Narrowed runs of `reuse: whole` checks now ask the run graph for a whole-target green before refusing part passes, while still never storing a pass of a part.
+- `fastgate why --changed` now enters the session environment for resource-bound targets, matching `fastgate plan --changed`.
+- Re-checking a reused Rust group member beside a fresh target now passes the same build-folder placement, and a whole-build declared-write pass is no longer stored under the alone key.
+- Withdrawing passes on a full disk now ends the store era before purging old pass files, so a process killed mid-withdrawal cannot leave a green row behind in the run graph.
 
 ## 0.9.1
 
