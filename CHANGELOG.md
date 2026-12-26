@@ -20,6 +20,7 @@ Added
 
 Fixed
 
+- The live view says when Rust tests wait for their build. A build lock no longer makes the tests look slow.
 - FG2063 now names only files seen with the check’s current settings. Older reads still select tests across worktrees.
 - Overlapping globs no longer stop lint with FG9004 when the tool lists a file twice.
 - On Windows, fastgate now finds a version manager's `.exe` in its own `bin` or `libexec` folder. Python packages installed from the checkout can reuse a pass across worktrees when their file URLs differ only in the checkout path.

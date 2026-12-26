@@ -27,8 +27,10 @@ impl RustRunner<'_> {
         let libdir = cargo::runtime_libdir(ctx, deadline)?;
         let runtime = cargo::runtime(ctx, metadata)?;
         let (build, funding) = (&self.settings.build, self.funding.as_ref());
-        let cargo::BuiltTarget { build, mut built } =
-            cargo::build(ctx, build, planned, &libdir, funding)?;
+        sink.building(true);
+        let compiled = cargo::build(ctx, build, planned, &libdir, funding);
+        sink.building(false);
+        let cargo::BuiltTarget { build, mut built } = compiled?;
         let binaries = match build {
             cargo::Build::Ready(binaries) => binaries,
             cargo::Build::Failed(why) => {

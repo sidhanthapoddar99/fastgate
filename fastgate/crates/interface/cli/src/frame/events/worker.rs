@@ -152,6 +152,7 @@ impl<'a> Channel<'a> {
             Seen::Tool { .. } | Seen::Systemd | Seen::Step { .. } => true,
             Seen::Unit { .. } => self.names_units,
             Seen::Start { target, part }
+            | Seen::Build { target, part, .. }
             | Seen::Around { target, part }
             | Seen::Tests { target, part, .. }
             | Seen::Waits { target, part, .. }
