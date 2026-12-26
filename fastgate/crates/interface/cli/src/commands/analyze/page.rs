@@ -112,7 +112,7 @@ pub(super) fn written(sum: &Bytes) -> String {
 }
 
 pub(super) fn of_targets(n: u64) -> String {
-    count(usize::try_from(n).unwrap_or(usize::MAX), "target")
+    count(usize::try_from(n).unwrap_or(usize::MAX), "check")
 }
 
 fn told<T: Part>(

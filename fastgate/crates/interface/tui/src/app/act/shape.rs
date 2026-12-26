@@ -104,7 +104,7 @@ impl App {
     /// Shows each node of the graph of the run in view, or folds them again.
     pub(super) fn turn_folds(&mut self) {
         if self.scope.shape.shows != Shows::Graph {
-            return self.say("Only the graph of a run folds its targets. v shows it.");
+            return self.say("Only the graph of a run folds its checks. v shows it.");
         }
         let Some(run) = self.run_in_view() else {
             return self.say("This row has no run with a graph.");

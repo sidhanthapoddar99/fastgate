@@ -39,7 +39,7 @@ pub(super) fn filters() -> Vec<Arg> {
         flag("all-projects", "Read every project's runs, as --from does by default"),
         // `--worktree` is every command's: it acts as if started there.
         text("in-worktree", "PATH", "Only the runs in this worktree: its path, or the end of it, such as the folder's name".into()),
-        text("target", "NAME", "Only the runs that ran this target or reused its pass; lists show this target alone".into()),
+        text("target", "NAME", "Only the runs that ran this check or reused its pass; lists show this check alone".into()),
         text("command", "NAME", "Only the runs of this command".into())
             .value_parser(PossibleValuesParser::new(["run", "gate"])),
         text("result", "RESULT", "Only the runs that ended so; not-run could not run or be judged".into())

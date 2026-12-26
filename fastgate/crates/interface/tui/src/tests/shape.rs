@@ -257,7 +257,7 @@ fn a_later_view_shows_the_same_picture() {
 fn a_run_without_targets_has_no_empty_graph() {
     let mut run = graphs::thirteen_now(false);
     (run.targets, run.steps) = (None, Vec::new());
-    run.target = "several targets".into();
+    run.target = "several checks".into();
     let mut s = at(with_running(run), LARGE, "1 v");
     let text = s.screens(LARGE.0, LARGE.1);
     assert!(
@@ -273,7 +273,7 @@ fn an_opened_run_without_a_record_says_so_over_its_time_line() {
     let opened = s.app().mode.opened().expect("an opened run");
     assert!(matches!(&opened.what, What::Run(run) if run.graph.is_none()));
     let screen = s.screen(LARGE.0, LARGE.1);
-    let says = screen.find("Nothing is recorded of what the targets");
+    let says = screen.find("Nothing is recorded of what the checks");
     let line = screen.find("whole run");
     assert!(says.is_some() && says < line, "{screen}");
 }

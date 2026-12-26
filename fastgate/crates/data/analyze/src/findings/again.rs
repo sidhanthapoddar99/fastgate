@@ -150,7 +150,7 @@ fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
             )
         }),
         evidence: match chose {
-            0 => "all of them ran whole targets".to_owned(),
+            0 => "all of them ran whole checks".to_owned(),
             _ => format!(
                 "{chose} of them chose some of the cases, and a fastgate before 0.7.1 keeps no pass of such a run"
             ),

@@ -143,7 +143,7 @@ pub(super) const EXEC: Doc = Doc {
         },
         Example {
             run: "fastgate queue exec --edit --target smoke --run smoke-1 --threads 1-2 --memory 64MiB -- true",
-            does: "Run an edit-loop smoke target ahead of suites, with one or two threads",
+            does: "Run an edit-loop smoke check ahead of suites, with one or two threads",
         },
         Example {
             run: "fastgate queue exec --no-wait --edit --threads 1 --memory 64MiB -- true",

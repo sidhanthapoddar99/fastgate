@@ -70,7 +70,7 @@ fn from(label: &str, doc: Status) -> (Stage, String) {
 #[test]
 fn enter_never_leads_to_an_empty_page() {
     for label in [
-        "several targets",
+        "several checks",
         "outputs of a run",
         "long",
         "web · reused",
@@ -95,7 +95,7 @@ fn a_target_that_never_finished_is_said_to_have_no_run() {
     let (_, screen) = from("long", story());
     let said = "No finished run of long is listed. These are the other runs of harbor.";
     assert!(screen.contains(said), "{screen}");
-    let (mut stage, screen) = from("several targets", story());
+    let (mut stage, screen) = from("several checks", story());
     assert!(
         !screen.contains("No finished run"),
         "it is no target\n{screen}"
@@ -144,7 +144,7 @@ fn the_word_of_enter_fits_where_it_leads() {
     };
     let own = word("api", story());
     assert!(own.contains("Enter its runs  "), "{own}");
-    let all = word("several targets", story());
+    let all = word("several checks", story());
     assert!(all.contains("Enter runs of harbor  "), "{all}");
     // No run of it is kept, so there is nowhere to go.
     let none = word("api", kept(Vec::clear));
@@ -235,13 +235,13 @@ fn the_mark_stays_on_a_run_that_ends() {
 
 #[test]
 fn one_esc_comes_back_to_the_same_row() {
-    for label in ["several targets", "long", "api"] {
+    for label in ["several checks", "long", "api"] {
         let (mut stage, _) = from(label, story());
         assert_eq!(stage.app().page, Page::Runs, "{label}");
         stage.press("esc");
         let screen = stage.screen(120, 40);
         // A target column too narrow for `several targets` has the page's short word for it.
-        let shown = if label == "several targets" {
+        let shown = if label == "several checks" {
             "several"
         } else {
             label
@@ -265,7 +265,7 @@ fn a_target_keeps_the_letters_of_its_name() {
     stage.styled(120, 40);
     stage.press("down");
     let screen = stage.screens(120, 40);
-    assert!(screen.contains("Target       broken"), "{screen}");
+    assert!(screen.contains("Check        broken"), "{screen}");
 }
 
 #[test]

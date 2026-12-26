@@ -54,7 +54,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
 
 const YOUNG: &str = "fastgate had counted for less than a day, so it cannot say that this is new.";
 const FLOOR: &str =
-    "At least. One run can meet the fault in several targets, and which of them did is not kept.";
+    "At least. One run can meet the fault in several checks, and which of them did is not kept.";
 
 pub(super) fn explain(cx: &Cx<'_>, row: &Row, capped: bool) -> Vec<(String, String)> {
     let first_today = cx.facts.time.age(row.cause.earliest().first_ms) == Some(0);

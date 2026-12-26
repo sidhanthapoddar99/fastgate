@@ -50,8 +50,8 @@ pub(super) fn command() -> Command {
         .about("Show how the run graph compares with the kept passes")
         .long_about(
             "Show how the project's run graph compares with the kept passes, with the time that \
-             each answer is worth, and how much of the work was compared at all. Then every target \
-             and check that the graph had a green result for and that ended red, by its run, \
+             each answer is worth, and how much of the work was compared at all. Then every check \
+             that the graph had a green result for and that ended red, by its run, \
              however long that list is. fastgate records this since 0.8.1, for as long as it keeps \
              the run. `fastgate lint`, `typecheck` and `check` on their own keep no run, so they \
              are not in it. It reads the records only and changes nothing.",
@@ -103,7 +103,7 @@ fn page(told: &Told, asked: &Asked, read: &Read, graph: &Graph) -> String {
     reasons(&mut page, graph);
     red(&mut page, graph.started.compared.times, &graph.red);
     page.line("");
-    page.line("The time of what a pass answered is what it took when it last ran. Nobody measures the core time of a check, and a pass does not keep one. A check that found only a warning counts as red, as it does for the passes. `fastgate why <TARGET> --run <ID>` tells how one answer came about, while the run's report is kept.");
+    page.line("The time of what a pass answered is what it took when it last ran. Nobody measures the core time of a check, and a pass does not keep one. A check that found only a warning counts as red, as it does for the passes. `fastgate why <CHECK> --run <ID>` tells how one answer came about, while the run's report is kept.");
     page.into_text()
 }
 
@@ -177,7 +177,7 @@ fn worth(page: &mut Page, graph: &Graph) {
     page.part("What that is worth");
     page.line(format!(
         "  {} started and took {}, core time {}",
-        work(started.times),
+        count(started.times, "check"),
         time(&started.time),
         time(&started.core)
     ));
@@ -204,13 +204,6 @@ fn worth(page: &mut Page, graph: &Graph) {
             "  of the work that the graph had a green result for and that ran: {}",
             ended.join(", ")
         ));
-    }
-}
-
-fn work(n: usize) -> String {
-    match n {
-        1 => "1 target or check".to_owned(),
-        more => format!("{more} targets and checks"),
     }
 }
 
@@ -260,14 +253,14 @@ fn red(page: &mut Page, compared: usize, red: &[RedCase]) {
             0 => "Nothing that started was compared, so nobody can say whether a green of the graph would have been wrong.".to_owned(),
             some => format!(
                 "Of the {} that started and were compared, none ended red over a green result of the graph.",
-                work(some)
+                count(some, "check")
             ),
         });
         return;
     }
     page.part(format!(
         "{} ended red though the graph had a green result for it",
-        work(red.len())
+        count(red.len(), "check")
     ));
     for case in red {
         let part = case.part.iter().map(|part| format!(" ({part})"));

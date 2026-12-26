@@ -232,7 +232,7 @@ fn the_time_of_reused_tests_is_not_called_time_saved() {
     let why = super::explain::WORDS
         .iter()
         .find(|w| w.0 == "Tests not repeated");
-    assert!(why.is_some_and(|w| w.1.contains("several targets gets shorter by less")));
+    assert!(why.is_some_and(|w| w.1.contains("several checks gets shorter by less")));
 }
 
 #[test]

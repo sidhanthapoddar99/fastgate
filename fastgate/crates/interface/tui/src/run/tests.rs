@@ -26,7 +26,7 @@ fn selected() -> Said {
     said(
         "Selected",
         Tone::Accent,
-        &[Fact::plain("4 targets"), Fact::dim("in 0.1s")],
+        &[Fact::plain("4 checks"), Fact::dim("in 0.1s")],
         &[Fact::dim("for the changes since HEAD~1")],
     )
 }
@@ -76,7 +76,7 @@ fn running(failure: Option<&str>) -> Board {
         now: said(
             "Running",
             Tone::Accent,
-            &[Fact::plain("1/4 targets")],
+            &[Fact::plain("1/4 checks")],
             &[
                 Fact::plain("812/1,203 cases"),
                 failed.clone(),
@@ -124,7 +124,7 @@ fn no_history() -> Board {
         now: said(
             "Running",
             Tone::Accent,
-            &[Fact::plain("0/2 targets")],
+            &[Fact::plain("0/2 checks")],
             &[
                 Fact::plain("412 cases"),
                 Fact::dim("41s"),
@@ -194,7 +194,7 @@ fn green() -> Summary {
         verdict: said(
             "Passed",
             Tone::Ok,
-            &[Fact::plain("4 targets"), Fact::dim("in 1m42s")],
+            &[Fact::plain("4 checks"), Fact::dim("in 1m42s")],
             &[
                 Fact::plain("1,203 cases"),
                 Fact::dim("1 cached"),
@@ -234,7 +234,7 @@ fn red() -> Summary {
         verdict: said(
             "Failed",
             Tone::Bad,
-            &[Fact::plain("1 of 4 targets"), Fact::dim("in 1m42s")],
+            &[Fact::plain("1 of 4 checks"), Fact::dim("in 1m42s")],
             &[
                 Fact::plain("1,000 cases, 3 failed"),
                 Fact::dim("1 cached"),

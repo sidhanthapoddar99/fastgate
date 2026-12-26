@@ -16,11 +16,11 @@ pub(super) const DOC: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate analyze machine --all-projects",
-            does: "The last 7 days of this machine: what the runs waited for in line, how many were at work at once, and how much of their memory their targets held",
+            does: "The last 7 days of this machine: what the runs waited for in line, how many were at work at once, and how much of their memory their checks held",
         },
         Example {
             run: "fastgate analyze machine --from export.zip --since 92d --until 1h --project shop --in-worktree main --target t --command run --result passed --starter person --fastgate 0.7.0 --full --top 5",
-            does: "The same from another machine's export, for the green whole runs of one target",
+            does: "The same from another machine's export, for the green whole runs of one check",
         },
         Example {
             run: "fastgate analyze machine --since 24h --filtered",
@@ -49,7 +49,7 @@ pub(super) fn command() -> Command {
         .long_about(
             "Show what the kept runs waited for in line and the longest of these waits, how many \
              of the runs were at work at once and with how many threads, and how much memory \
-             they were granted against what their targets held. Only the runs that the filters \
+             they were granted against what their checks held. Only the runs that the filters \
              keep count, so give --all-projects to see the whole machine. `fastgate analyze time \
              --by hour` shows at which hours of the day the runs waited. It reads the records \
              only and changes nothing.",
@@ -180,15 +180,15 @@ fn beside(page: &mut Page, beside: &Beside) {
         ]
     };
     let rows: Vec<_> = beside.at_once.iter().map(row).collect();
-    let title = "How many of the runs were at work at once. The time is that of the clock, from the first target that started to the last one that ended";
+    let title = "How many of the runs were at work at once. The time is that of the clock, from the first check that started to the last one that ended";
     page.table(title, &columns, &rows);
     if !rows.is_empty() {
-        page.line("  a run is at work from the start of its first target to the end of its last one. threads granted: together, on average");
+        page.line("  a run is at work from the start of its first check to the end of its last one. threads granted: together, on average");
     }
     lacking(
         page,
         (beside.unknown, beside.runs),
-        "when their targets ran, or how many threads they had",
+        "when their checks ran, or how many threads they had",
     );
 }
 
@@ -196,7 +196,7 @@ fn beside(page: &mut Page, beside: &Beside) {
 fn lacking(page: &mut Page, (unknown, known): (usize, usize), what: &str) {
     if unknown > 0 {
         page.line(format!(
-            "  {unknown} of {} runs with targets do not say {what}, and are not in it",
+            "  {unknown} of {} runs with checks do not say {what}, and are not in it",
             unknown + known
         ));
     }
@@ -246,18 +246,18 @@ fn memory(page: &mut Page, memory: &Memory, several: bool) {
     let projects = memory.rows.iter().map(|of| &of.project);
     let (columns, rows) = of_project(several, &columns, rows, projects);
     let title = format!(
-        "The memory that one run was granted, and what its targets held of it, {} of {}",
+        "The memory that one run was granted, and what its checks held of it, {} of {}",
         memory.rows.len(),
         memory.in_all
     );
     page.table(title, &columns, &rows);
     if !rows.is_empty() {
-        page.line("  share: of all the memory granted, for as long as the runs had it. held at most: the most of each target, added up over the run's targets");
+        page.line("  share: of all the memory granted, for as long as the runs had it. held at most: the most of each check, added up over the run's checks");
     }
     lacking(
         page,
         (memory.unknown, memory.runs),
-        "how much they were granted or their targets held",
+        "how much they were granted or their checks held",
     );
     if let Some(follows) = follows(memory) {
         page.line(format!("  {follows}"));

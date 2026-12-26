@@ -190,7 +190,7 @@ pub(super) fn targets(
     several: bool,
 ) -> (String, Vec<Column>, Vec<Vec<String>>) {
     let columns = [
-        Column::Words("target"),
+        Column::Words("check"),
         Column::Words("kind"),
         Column::Number("ran"),
         Column::Number("reused"),
@@ -224,7 +224,7 @@ pub(super) fn targets(
     let projects = targets.iter().map(|t| &t.project);
     let (columns, rows) = of_project(several, &columns, rows, projects);
     let title = format!(
-        "The targets that ran the longest, {} of {in_all}. Those of one run work side by side, so their times add up to more than the runs took",
+        "The checks that ran the longest, {} of {in_all}. Those of one run work side by side, so their times add up to more than the runs took",
         targets.len(),
     );
     (title, columns, rows)

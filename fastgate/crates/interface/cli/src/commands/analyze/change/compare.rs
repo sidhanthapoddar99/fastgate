@@ -17,11 +17,11 @@ pub(in super::super) const DOC: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate analyze compare",
-            does: "This project's last 7 days against the 7 days before them: which targets and commands got faster, by core time and by threads used",
+            does: "This project's last 7 days against the 7 days before them: which checks and commands got faster, by core time and by threads used",
         },
         Example {
             run: "fastgate analyze compare --fastgate 0.6.2 0.7.0 --from export.zip --project shop --target t --command run --filtered",
-            does: "Two versions of fastgate over the same target of another machine's export, for the runs that chose the same cases",
+            does: "Two versions of fastgate over the same check of another machine's export, for the runs that chose the same cases",
         },
         Example {
             run: "fastgate analyze compare --since 3d --until 1h --before 10d --all-projects --in-worktree main --starter codex --full --top 5",
@@ -79,9 +79,9 @@ pub(in super::super) fn command() -> Command {
         .long_about(format!(
             "Hold runs against earlier ones: two periods, two versions of fastgate, or two runs. \
              Only like is held against like: a green command against one with the same words that \
-             ran and reused the same targets, and a target that ran whole and green against \
+             ran and reused the same checks, and a check that ran whole and green against \
              itself. What has no partner is counted and named. Three numbers stand apart: the \
-             time, without the wait in line and, of a target, without what it waited for others \
+             time, without the wait in line and, of a check, without what it waited for others \
              where the run recorded it; the core time, which is how much work there was; and \
              the threads used on average, which is how well that work was spread. The time is the \
              core time divided by the threads used. {} {} It reads the records only and changes \

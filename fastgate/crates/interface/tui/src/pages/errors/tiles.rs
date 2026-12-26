@@ -127,7 +127,7 @@ fn places(cx: &Cx<'_>, rows: &[&Row], room: usize) -> String {
         _ => "",
     };
     let kind = match one_project {
-        true => ("target", "targets"),
+        true => ("check", "checks"),
         false => ("project", "projects"),
     };
     let count = fmt::count(names.len() as u64, kind.0, kind.1);

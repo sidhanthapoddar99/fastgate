@@ -128,7 +128,7 @@ fn tab_goes_through_the_targets_in_the_order_they_started() {
     s.press("backtab");
     assert_eq!(run(&mut s).target, 2);
     s.press("f");
-    assert_eq!(said(s.app()), "This target has no failure.");
+    assert_eq!(said(s.app()), "This check has no failure.");
 }
 
 #[test]

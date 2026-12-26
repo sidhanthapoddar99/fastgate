@@ -274,7 +274,7 @@ impl Maker<'_> {
                 self.text("Script", &script.name),
                 self.text("Not run", &say::list(&script.targets)),
             ],
-            None => vec![self.text("Target", &first.target)],
+            None => vec![self.text("Check", &first.target)],
         };
         let blocked = script.map_or_else(Vec::new, |script| script.targets);
         match first.case_id.as_deref() {
@@ -287,7 +287,7 @@ impl Maker<'_> {
                 }
                 rows.push(Row::new("Test", flowed(value, self.width)));
             }
-            None => rows.extend(fault::step(self.run, first).map(|step| self.text("Step", step))),
+            None => rows.extend(fault::step(self.run, first).map(|step| self.text("Stage", step))),
         }
         let mut others: Vec<&str> = Vec::new();
         for failure in &self.run.failures {
@@ -339,7 +339,7 @@ impl Maker<'_> {
         let mut rows = vec![self.result(), self.stop()];
         rows.extend(match silent {
             Some(Silent::After(ms)) => Some(self.text("Worked", &fmt::took(ms))),
-            Some(Silent::BeforeWork) => Some(self.text("Worked", "not yet: no target had started")),
+            Some(Silent::BeforeWork) => Some(self.text("Worked", "not yet: no check had started")),
             Some(Silent::Unknown) | None => None,
         });
         rows.extend(self.done());
@@ -362,7 +362,7 @@ impl Maker<'_> {
             true => String::new(),
             false => format!(": {}", say::list(&ended)),
         };
-        let of = fmt::count(all.len() as u64, "target", "targets");
+        let of = fmt::count(all.len() as u64, "check", "checks");
         let said = format!("{} of {of}{names}", ended.len());
         (!all.is_empty()).then(|| self.text("Done", &said))
     }

@@ -249,12 +249,12 @@ mod tests {
     fn a_step_that_failed_is_told_once_and_not_as_a_fault_of_each_target() {
         let faults = ["api", "web", "e2e"].map(|target| blocked(target, "gen"));
         let red = doc("red", "", &faults, &[json!({})]);
-        let told = "`gen` failed, so 3 targets did not run; see /l/api.log";
+        let told = "`gen` failed, so 3 checks did not run; see /l/api.log";
         assert_eq!(lines(&red, true), [format!("✗ {told}")]);
 
         let two = [&faults[..], &[blocked("docs", "seed")]].concat();
         let said = doc("could_not_run", told, &two, &[]);
-        let other = "✗ `seed` failed, so 1 target did not run; see /l/docs.log";
+        let other = "✗ `seed` failed, so 1 check did not run; see /l/docs.log";
         assert_eq!(lines(&said, true), [other]);
         assert_eq!(
             Causes::of(&said).say("target `x` failed"),

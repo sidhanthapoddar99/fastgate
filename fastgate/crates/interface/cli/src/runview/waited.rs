@@ -26,9 +26,9 @@ pub(crate) fn lines(doc: &Value) -> Vec<String> {
         });
         let whose = left.case.as_ref().map(|case| format!("its case `{case}`"));
         let said = left.said(whose.as_deref().unwrap_or("it"));
-        (!told).then(|| (left.waited_ms, format!("target `{name}`: {said}")))
+        (!told).then(|| (left.waited_ms, format!("check `{name}`: {said}")))
     });
-    let room = [("target", "targets"), ("recipe", "steps")]
+    let room = [("check", "targets"), ("recipe", "steps")]
         .into_iter()
         .flat_map(|(kind, table)| rows(doc, table).map(move |row| (kind, row)))
         .filter_map(|(kind, row)| {
@@ -93,7 +93,7 @@ mod tests {
         let doc = json!({"targets": (1..=5).map(target).collect::<Vec<_>>()});
         let lines = lines(&doc);
         assert_eq!(lines.len(), 4, "{lines:?}");
-        assert!(lines[0].starts_with("target `t5`: fastgate waited 5.0s for "));
+        assert!(lines[0].starts_with("check `t5`: fastgate waited 5.0s for "));
         assert_eq!(lines[3], "… 2 more waits; the report names each");
     }
 }

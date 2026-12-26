@@ -67,11 +67,11 @@ fn a_green_that_was_red_is_told_whole_from_a_store_and_from_its_export() {
         "1 run says how the run graph compared with the kept passes. The run graph decides by default",
         "Not counted here: 1 run without an answer",
         "both run it",
-        "4 targets and checks started and took 40s, core time 1m20s",
+        "4 checks started and took 40s, core time 1m20s",
         "compared: 3 of them, 75% of the time",
         "of those that ran, the graph alone had a green result for 0 that did not end red",
         "and 1 more reason",
-        "1 target or check ended red though the graph had a green result for it",
+        "1 check ended red though the graph had a green result for it",
         "test api (one): WRONG GREEN, red over the same files\n",
         "the green of run aaaa00000001, in ",
         &whole,
@@ -101,7 +101,7 @@ fn an_empty_list_says_on_how_much_it_rests() {
         stdout(&sample.run(&["analyze", "graph"]))
     };
     let some = said(Beside::BOTH_RUN);
-    let of_two = "Of the 2 targets and checks that started and were compared, none ended red";
+    let of_two = "Of the 2 checks that started and were compared, none ended red";
     assert!(some.contains(of_two), "{some}");
     let none = said(Beside::NOT_COMPARED);
     assert!(none.contains("Nothing that started was compared"), "{none}");

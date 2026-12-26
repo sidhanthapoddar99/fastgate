@@ -103,7 +103,7 @@ fn ability(c: &Capability) -> Ability {
         own: words.map(|_| c.detail.clone()),
         without: writes.then_some(
             "Most runs show `not recorded` for what they wrote, because fastgate can count it only \
-             while one target runs alone. Now cannot show how fast fastgate writes.",
+             while one check runs alone. Now cannot show how fast fastgate writes.",
         ),
         enable: c.enable.clone(),
         then: writes.then_some(

@@ -107,7 +107,7 @@ pub(super) fn build_name(build: &SharedBuild) -> String {
 pub(super) fn build_result(build: &SharedBuild) -> (Role, String) {
     let (sign, _, role) = outcome(&build.status);
     let served = 1 + build.users.len() as u64;
-    let served = fmt::count(served, "target", "targets");
+    let served = fmt::count(served, "check", "checks");
     (role, format!("{sign} for {served}"))
 }
 

@@ -191,7 +191,7 @@ fn a_run_stopped_in_line_has_no_part_that_ran() {
         }
     };
     let screen = screens(only(|r| r.command == "gate", in_line), FULL, "t t");
-    says(&screen, &["Worked not yet: no target had started"]);
+    says(&screen, &["Worked not yet: no check had started"]);
     never(&screen, &["ran until", "It ran", "╌"]);
 }
 

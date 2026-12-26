@@ -130,7 +130,7 @@ impl Names {
         let mut columns = vec![
             Column::left("", self.state),
             Column::left(head("Project"), self.project),
-            Column::left(head("Target"), self.target),
+            Column::left(head("Check"), self.target),
             Column::left(head(tree), self.tree),
         ];
         if width > Width::Compact {
@@ -212,7 +212,7 @@ fn ended(cx: &Cx<'_>, names: &Names) -> Vec<Column> {
         let mut columns = vec![
             Column::left("", 1),
             Column::left("Project", names.project),
-            Column::rest("Target"),
+            Column::rest("Check"),
         ];
         if roomy(cx) {
             // A short column has the short word, as the running rows do at that size.

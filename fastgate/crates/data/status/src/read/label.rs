@@ -22,7 +22,7 @@ pub(crate) struct Named {
 pub(crate) fn named(label: &str) -> Named {
     let target = label.strip_prefix("run:target:").map(without_runner);
     let shown = match (label, target) {
-        (SEVERAL, _) => "several targets",
+        (SEVERAL, _) => "several checks",
         ("run:outputs", _) => "outputs of a run",
         (_, Some(target)) if !target.is_empty() => {
             return Named {
@@ -43,7 +43,7 @@ pub(crate) fn named(label: &str) -> Named {
 pub(crate) fn of_run(label: &str, targets: Option<&[Target]>) -> Named {
     let mut named = named(label);
     if let (SEVERAL, Some(targets)) = (label, targets) {
-        named.shown = format!("{} targets", targets.len());
+        named.shown = format!("{} checks", targets.len());
     }
     named
 }
@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn several_targets_and_a_claim_on_outputs_take_no_usual_time() {
-        assert_eq!(shown("run:targets"), ("several targets".into(), None));
+        assert_eq!(shown("run:targets"), ("several checks".into(), None));
         assert_eq!(shown("run:outputs"), ("outputs of a run".into(), None));
     }
 
@@ -100,8 +100,8 @@ mod tests {
         };
         let two = [target("api"), target("web")];
         let shown = |label: &str, targets| of_run(label, targets).shown;
-        assert_eq!(shown("run:targets", Some(&two)), "2 targets");
-        assert_eq!(shown("run:targets", None), "several targets");
+        assert_eq!(shown("run:targets", Some(&two)), "2 checks");
+        assert_eq!(shown("run:targets", None), "several checks");
         assert_eq!(shown("run:target:api", Some(&two[..1])), "api");
     }
 

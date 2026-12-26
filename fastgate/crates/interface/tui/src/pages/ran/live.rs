@@ -31,7 +31,7 @@ pub(super) fn listed(
     (width, column): (u16, u16),
 ) -> Said {
     let mut said = Said::default();
-    for (name, of_rungs) in [("Targets", false), ("Checks", true)] {
+    for (name, of_rungs) in [("Groups", false), ("Checks", true)] {
         let of = || targets.iter().filter(|t| t.rung.is_some() == of_rungs);
         if of().next().is_some() || (targets.is_empty() && !of_rungs) {
             let all = format!("{}: {}", of().count(), counts(of));

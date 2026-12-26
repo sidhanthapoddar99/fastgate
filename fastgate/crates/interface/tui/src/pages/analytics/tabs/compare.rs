@@ -45,14 +45,14 @@ pub(in super::super) fn tab(
             facts,
         }),
         lists: vec![
-            list("Targets", &found.targets, several, |pair| {
+            list("Checks", &found.targets, several, |pair| {
                 target(here, several, pair)
             }),
             list("Commands", &found.commands, several, |pair| {
                 command(here, several, pair)
             }),
         ],
-        nothing: "No target and no command ran green on both sides, so there is nothing to hold \
+        nothing: "No check and no command ran green on both sides, so there is nothing to hold \
                   against each other."
             .into(),
     }
@@ -73,7 +73,7 @@ fn numbers(before: &Of, after: &Of, found: &Comparison) -> Vec<Number> {
         let says = format!("{} {less}, {} {more}", counts.less, counts.more);
         let of = found.targets.pairs_in_all;
         let under = [
-            format!("of {} targets", count(of)),
+            format!("of {} checks", count(of)),
             format!("of {}", count(of)),
         ];
         Number::new(
@@ -120,7 +120,7 @@ pub(in super::super) fn left_out<K>(table: &Table<K>) -> Group {
 fn bars(here: &Here<'_>, found: &Comparison) -> Vec<Bar> {
     let of = [
         (
-            "Targets",
+            "Checks",
             found.targets.pairs_in_all,
             found.targets.numbers(),
         ),
@@ -168,7 +168,7 @@ fn bars(here: &Here<'_>, found: &Comparison) -> Vec<Bar> {
 fn list<K>(what: &str, table: &Table<K>, several: bool, row: impl Fn(&Pair<K>) -> Row) -> List {
     let mut columns = vec![
         Head::rest(match what {
-            "Targets" => "Target",
+            "Checks" => "Check",
             _ => "Command",
         }),
         Head::number("Runs", 9, 3),

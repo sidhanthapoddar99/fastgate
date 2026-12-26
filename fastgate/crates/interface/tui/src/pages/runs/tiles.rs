@@ -155,12 +155,12 @@ fn usual(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
 
 fn written(cx: &Cx<'_>, _: &[()], Sums { days, .. }: &Sums<'_>, room: usize) -> Told {
     if days.runs == 0 {
-        let words = fitting(&["no target ran", "none ran"], room);
+        let words = fitting(&["no check ran", "none ran"], room);
         return (Line::raw("none"), Line::raw(words));
     }
     say::sum(cx.theme, &days.written, fmt::disk, room, || {
-        let runs = fmt::count(days.runs, "target run", "target runs");
-        fitting(&[format!("by {runs}"), "by the targets".into()], room)
+        let runs = fmt::count(days.runs, "check run", "check runs");
+        fitting(&[format!("by {runs}"), "by the checks".into()], room)
     })
 }
 

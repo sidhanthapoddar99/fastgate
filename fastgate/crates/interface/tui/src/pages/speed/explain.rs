@@ -8,8 +8,8 @@ use crate::model::sum::{Ratio, Sum};
 use crate::model::totals::{Totals, target_threads};
 use crate::say::during;
 
-pub(super) const ABOUT: &str = "How long each target takes as a whole, and whether that changed. \
-    Only passes of the whole target count: a run of some tests, or one that failed, says nothing \
+pub(super) const ABOUT: &str = "How long each check takes as a whole, and whether that changed. \
+    Only passes of the whole check count: a run of some tests, or one that failed, says nothing \
     about its time.";
 
 pub(super) const WORDS: &[(&str, &str)] = &[
@@ -37,12 +37,12 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "Usual run",
         "The middle of all runs together, whatever they ran. With more small runs it falls, and no \
-         target got faster by that.",
+         check got faster by that.",
     ),
     (
         "A shared build",
-        "When one build serves several targets, it counts for the target that built. So building \
-         can move without a change of the target itself.",
+        "When one build serves several checks, it counts for the check that built. So building \
+         can move without a change of the check itself.",
     ),
     (
         "Build, test",
@@ -54,8 +54,8 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "Tests not repeated",
-        "How long the reused targets took when they last ran. Targets run side by side, so a run \
-         of several targets gets shorter by less. `Saved` has it for each target.",
+        "How long the reused checks took when they last ran. Checks run side by side, so a run \
+         of several checks gets shorter by less. `Saved` has it for each check.",
     ),
 ];
 
@@ -148,7 +148,7 @@ fn too_few(cx: &Cx<'_>, row: &Row) -> String {
     let (s, during) = (&row.speed, during(cx.scope.range));
     match (s.totals.runs, s.whole_runs) {
         (0, _) => format!("Every pass {during} was reused, so it did not run."),
-        (_, 0) => format!("No run of the whole target passed {during}, so none has a usual time."),
+        (_, 0) => format!("No run of the whole check passed {during}, so none has a usual time."),
         (_, n) => {
             let times = count(n as u64, "time", "times");
             format!("It passed as a whole {times} {during}. A usual time needs 3 such runs.")

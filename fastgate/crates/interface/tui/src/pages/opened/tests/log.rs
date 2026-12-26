@@ -199,6 +199,6 @@ fn a_missing_log_says_why() {
     });
     says(
         &opened(none, SMALL, None).screen(80, 24),
-        &["This target kept no log."],
+        &["This check kept no log."],
     );
 }

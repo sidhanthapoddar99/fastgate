@@ -2,6 +2,8 @@
 
 `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <check>` since when, and `fastgate analyze reuse` why checks ran again. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. `fastgate analyze graph` says whether the run graph agrees with the kept passes. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
 
+The tables and live view call a job a check, or a test group when it only runs tests. Keep using `fastgate analyze time --by target` for a row per check and `fastgate analyze --target api.unit` for one check. The JSON keys still use `target` and `targets`.
+
 ## When to use it
 
 | Question | Command |

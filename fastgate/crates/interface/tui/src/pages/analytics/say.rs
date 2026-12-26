@@ -98,7 +98,7 @@ pub(super) fn runs(n: usize) -> String {
 }
 
 pub(super) fn targets(n: u64) -> String {
-    fmt::count(n, "target", "targets")
+    fmt::count(n, "check", "checks")
 }
 
 /// The command as it was typed, or the part of it that is kept.

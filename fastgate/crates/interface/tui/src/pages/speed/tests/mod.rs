@@ -231,11 +231,11 @@ fn an_empty_page_says_why() {
     let screen = page(fresh(), FULL, "");
     line(
         &screen,
-        "No target has run 3 times yet, so there is no usual time",
+        "No check has run 3 times yet, so there is no usual time",
     );
     assert!(!screen.contains('✓'), "nothing was compared:\n{screen}");
     let some = changed(|c| c.targets.retain(|d| (7..13).contains(&d.age)));
-    line(&page(some, FULL, ""), "No target ran in the last 7 days.");
+    line(&page(some, FULL, ""), "No check ran in the last 7 days.");
 }
 
 #[test]

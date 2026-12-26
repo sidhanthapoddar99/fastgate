@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 
 pub(super) const SORTS: &[Sort] = &[
     Sort::up("Project"),
-    Sort::up("Target"),
+    Sort::up("Check"),
     Sort::down("Usual"),
     Sort::down("Against before"),
     Sort::down("Runs"),
@@ -53,7 +53,7 @@ fn holds(columns: &[Column], room: u16) -> bool {
 pub(super) fn least() -> u16 {
     let core = [
         Column::left("Project", 11),
-        Column::left("Target", 12),
+        Column::left("Check", 12),
         Column::right("Usual", 6),
         Column::left("7 days", 7),
         Column::left("Change", 7),
@@ -66,7 +66,7 @@ pub(super) fn least() -> u16 {
 fn short_columns(cx: &Cx<'_>) -> Vec<Column> {
     let mut columns = vec![
         Column::left("Project", 11),
-        Column::rest("Target"),
+        Column::rest("Check"),
         Column::right("Usual", 6),
         Column::left("7 days", 7),
         Column::left("Change", 7).headed("Against"),
@@ -97,7 +97,7 @@ fn full(cx: &Cx<'_>, wide: bool) -> Vec<Column> {
     };
     let mut columns = vec![
         Column::left("Project", if wide { 12 } else { 9 }),
-        Column::left("Target", if wide { 22 } else { 14 }),
+        Column::left("Check", if wide { 22 } else { 14 }),
         Column::right("Usual", 7),
         Column::right("Slow runs", 9),
         Column::left("7 days", 7),
@@ -121,7 +121,7 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, drawn: Drawn<'_>) -> Vec<Line<'stati
     drawn.row(|name, width| match name {
         "Project" if short => dotted(Some(t.project(&s.project)), row.project.clone()),
         "Project" => Line::raw(row.project.clone()),
-        "Target" => Line::raw(s.target.clone()),
+        "Check" => Line::raw(s.target.clone()),
         "Usual" => took(s.usual).unwrap_or_else(|| {
             Line::from(match s.whole_runs {
                 0 => dash(t),

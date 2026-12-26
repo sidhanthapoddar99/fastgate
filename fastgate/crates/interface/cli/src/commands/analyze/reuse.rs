@@ -15,11 +15,11 @@ pub(super) const DOC: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate analyze reuse",
-            does: "The last 7 days of this project: how often an earlier pass answered for a test target or a unit of a gate, why the others ran and what that took",
+            does: "The last 7 days of this project: how often an earlier pass answered for a test group or a unit of a gate, why the others ran and what that took",
         },
         Example {
             run: "fastgate analyze reuse --from export.zip --since 92d --until 1h --project shop --in-worktree main --target t --command run --result passed --starter person --fastgate 0.7.1 --full --top 20",
-            does: "The same from another machine's export for the target t: the green whole runs that persons made with 0.7.1 in the folder main, with at most 20 rows in a list",
+            does: "The same from another machine's export for the check t: the green whole runs that persons made with 0.7.1 in the folder main, with at most 20 rows in a list",
         },
         Example {
             run: "fastgate analyze reuse --all-projects --filtered",
@@ -46,12 +46,12 @@ pub(super) fn command() -> Command {
     Command::new("reuse")
         .about("Show why checks ran though an earlier pass could have answered")
         .long_about(
-            "Show how often an earlier pass answered for a test target or for a unit of a gate's \
+            "Show how often an earlier pass answered for a test group or for a unit of a gate's \
              lint, typecheck and check, and why the others ran, with the time and the core time \
              that took. fastgate records the reasons and the units of a gate since 0.7.1. The \
              reason is unknown for older runs, and older gates are counted apart. The runs that \
              chose some of the cases stand apart too, because before 0.7.1 no pass answered for \
-             them. --target names a test target, and then no unit counts. It reads the \
+             them. --target names a test group, and then no unit counts. It reads the \
              records only and changes nothing.",
         )
         .arg(source::from_arg())
@@ -75,12 +75,12 @@ fn page(told: &Told, asked: &Asked, read: &Read, reuse: &Reuse) -> String {
     what_was_read(&mut page, told, asked, read);
     page.line("");
     if reuse.reused + reuse.ran.times == 0 {
-        page.line("No test target ran in them, and no pass answered for one. --since reads further back, and --all-projects reads more.");
+        page.line("No test group ran in them, and no pass answered for one. --since reads further back, and --all-projects reads more.");
         older_gates(&mut page, reuse);
         return page.into_text();
     }
     page.line(format!(
-        "An earlier pass answered {} for a test target or a unit of a gate, which took {} there. {} one ran: {}, core time {}.",
+        "An earlier pass answered {} for a test group or a unit of a gate, which took {} there. {} one ran: {}, core time {}.",
         count(reuse.reused, "time"),
         time(&reuse.saved),
         count(reuse.ran.times, "time"),
@@ -93,7 +93,7 @@ fn page(told: &Told, asked: &Asked, read: &Read, reuse: &Reuse) -> String {
     chosen(&mut page, &reuse.chosen);
     targets(&mut page, reuse, read.projects.len() > 1);
     page.line("");
-    page.line("The time of a target is without what it is known to have waited for others, and nobody measures the core time of a unit. Targets of one run work side by side, so their times add up to more than the runs took. `fastgate why <TARGET>` tells what a pass of a target counts.");
+    page.line("The time of a check is without what it is known to have waited for others, and nobody measures the core time of a unit. Checks of one run work side by side, so their times add up to more than the runs took. `fastgate why <CHECK>` tells what a pass of a check counts.");
     page.into_text()
 }
 
@@ -185,7 +185,7 @@ fn chosen(page: &mut Page, chosen: &Chosen) {
     let again = chosen.repeated;
     page.part("The runs that chose some of the cases");
     page.line(format!(
-        "  {} took {} after the wait in line. Since fastgate 0.7.1 an earlier pass can answer for such a run, of the whole target or of the same choice",
+        "  {} took {} after the wait in line. Since fastgate 0.7.1 an earlier pass can answer for such a run, of the whole check or of the same choice",
         count(chosen.runs, "run"),
         time(&chosen.time),
     ));
@@ -205,7 +205,7 @@ fn chosen(page: &mut Page, chosen: &Chosen) {
 
 fn targets(page: &mut Page, reuse: &Reuse, several: bool) {
     let columns = [
-        Column::Words("target"),
+        Column::Words("check"),
         Column::Words("kind"),
         Column::Number("reused"),
         Column::Number("ran"),
@@ -231,7 +231,7 @@ fn targets(page: &mut Page, reuse: &Reuse, several: bool) {
     let projects = reuse.targets.iter().map(|of| &of.project);
     let (columns, rows) = of_project(several, &columns, rows, projects);
     let title = format!(
-        "The targets and units that ran the longest, {} of {}, each with the reason that took the most time",
+        "The checks and units that ran the longest, {} of {}, each with the reason that took the most time",
         reuse.targets.len(),
         reuse.targets_in_all
     );

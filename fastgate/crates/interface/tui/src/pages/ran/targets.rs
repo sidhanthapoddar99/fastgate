@@ -71,7 +71,7 @@ fn written(cx: &Cx<'_>, target: &TargetCost) -> String {
         false => "",
     };
     format!(
-        "{NOT_KEPT}: other targets ran beside it, and it is counted only while one runs alone.{turn_on}"
+        "{NOT_KEPT}: other checks ran beside it, and it is counted only while one runs alone.{turn_on}"
     )
 }
 

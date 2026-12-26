@@ -80,7 +80,7 @@ fn cause(met: &Met) -> String {
 fn causes(here: &Here<'_>, several: bool, failures: &Failures) -> List {
     let row = |met: &Met| {
         let target = match met.target.is_empty() {
-            true => "before any target",
+            true => "before any check",
             false => &met.target,
         };
         let mut cells = vec![
@@ -103,7 +103,7 @@ fn causes(here: &Here<'_>, several: bool, failures: &Failures) -> List {
         let facts = vec![
             vec![
                 Fact::new("Project", here.project(&met.project)),
-                Fact::new("Target", target),
+                Fact::new("Check", target),
             ],
             [
                 Some(Fact::new("Runs", count(met.runs))),
@@ -142,7 +142,7 @@ fn causes(here: &Here<'_>, several: bool, failures: &Failures) -> List {
     };
     let mut columns = vec![
         Head::rest("Cause"),
-        Head::words("Target", 16, 1),
+        Head::words("Check", 16, 1),
         Head::words("Last", 12, 2),
         Head::number("Runs", 6, 1),
         Head::number("Time", 9, 0),
@@ -210,7 +210,7 @@ fn both_ways(here: &Here<'_>, several: bool, failures: &Failures) -> List {
         }
     };
     let mut columns = vec![
-        Head::rest("Target"),
+        Head::rest("Check"),
         Head::words("Kind", 9, 3),
         Head::number("Red", 6, 0),
         Head::number("Green", 6, 0),

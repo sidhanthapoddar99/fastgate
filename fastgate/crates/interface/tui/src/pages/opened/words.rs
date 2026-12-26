@@ -59,7 +59,7 @@ pub(crate) fn no_cause(run: &CommandRun) -> &'static str {
 pub(crate) fn stopped(run: &CommandRun, silent: Silent) -> String {
     match silent {
         Silent::After(ms) => format!("It ran {}, then was stopped", fmt::took(ms)),
-        Silent::BeforeWork => "It was stopped before any target ran".into(),
+        Silent::BeforeWork => "It was stopped before any check ran".into(),
         Silent::Unknown => format!("It was stopped after {}", fmt::took(run.whole_ms)),
     }
 }
@@ -68,7 +68,7 @@ pub(crate) fn stopped(run: &CommandRun, silent: Silent) -> String {
 pub(crate) fn missing(run: &CommandRun, silent: Silent) -> Option<&'static str> {
     match (silent, run.targets.is_empty()) {
         (Silent::BeforeWork, _) => None,
-        (_, true) => Some("its targets and their times"),
+        (_, true) => Some("its checks and their times"),
         (_, false) => Some("its tests and what it wrote"),
     }
 }

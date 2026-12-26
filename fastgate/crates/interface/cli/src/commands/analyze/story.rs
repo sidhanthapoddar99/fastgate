@@ -17,7 +17,7 @@ pub(super) fn text(told: &Told, story: &Story, kept: &Kept) -> String {
     match &story.end {
         Some(end) => ended(&mut page, end),
         None if story.targets.is_empty() => {}
-        None => page.part("What set its end: unknown, because not every target says when it ran"),
+        None => page.part("What set its end: unknown, because not every check says when it ran"),
     }
     targets::all(&mut page, story, kept);
     if let Some(usual) = &story.usual {
@@ -87,7 +87,7 @@ fn went(page: &mut Page, story: &Story) {
     page.line("");
     page.line(three_numbers(&story.cost));
     page.line(format!(
-        "threads: {} used on average of {} granted; memory: {} at most in one target{}, {} granted",
+        "threads: {} used on average of {} granted; memory: {} at most in one check{}, {} granted",
         maybe(grant.threads_used, |n| format!("{n:.1}")),
         maybe(grant.threads, |n| n.to_string()),
         maybe(grant.peak_bytes, bytes),
@@ -138,7 +138,7 @@ fn ended(page: &mut Page, end: &End) {
     }
     if let Some(before) = &end.before {
         page.line(format!(
-            "  {} ended {} before the last one, so a faster last target alone saves no more than that",
+            "  {} ended {} before the last one, so a faster last check alone saves no more than that",
             before.target,
             duration(before.earlier_ms)
         ));
@@ -210,7 +210,7 @@ fn failed(page: &mut Page, failures: &[Failure]) {
     page.part(format!("What failed, {}", count(failures.len(), "cause")));
     for failure in failures {
         let mut first = match failure.target.as_str() {
-            "" => "before any target".to_owned(),
+            "" => "before any check".to_owned(),
             target => target.to_owned(),
         };
         if let Some(case) = &failure.case {

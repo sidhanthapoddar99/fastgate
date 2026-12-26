@@ -237,6 +237,6 @@ fn a_change_that_wins_nothing_says_so_and_stands_after_all_that_win_something() 
         last.starts_with(says) && last.ends_with("nothing"),
         "{screen}"
     );
-    let says = "Time nothing: no run of the last 7 days waited for its target alone";
+    let says = "Time nothing: no run of the last 7 days waited for its check alone";
     assert!(said(&screen).contains(says), "{screen}");
 }

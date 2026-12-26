@@ -146,7 +146,7 @@ impl Opened {
             table_top: None,
             pane: Pane::Whole,
             pictured: false,
-            log: LogState::Missing("This target kept no log.".into()),
+            log: LogState::Missing("This check kept no log.".into()),
             top: 0,
             find: String::new(),
             resumes: None,
@@ -217,11 +217,11 @@ impl Opened {
         match run.and_then(|run| silent(run)) {
             Some(Silent::BeforeWork) => "It was stopped before it had a log.",
             Some(_) => "It was stopped before it could say where its log is.",
-            None if target => "This target kept no log.",
+            None if target => "This check kept no log.",
             None if run.is_some_and(|run| !run.reused.is_empty()) => {
-                "Every target was reused, so there is no new log."
+                "Every check was reused, so there is no new log."
             }
-            None => "This run started no target, so it has no log.",
+            None => "This run started no check, so it has no log.",
         }
         .into()
     }
@@ -264,7 +264,7 @@ impl Opened {
     pub(crate) fn show_failure(&mut self, by: i8) -> Result<(), &'static str> {
         let count = self.failures().len();
         if count == 0 {
-            return Err("This target has no failure.");
+            return Err("This check has no failure.");
         }
         let top = self.top;
         self.show(match self.failure {
@@ -273,7 +273,7 @@ impl Opened {
             None => 0,
         })?;
         if count == 1 && self.top == top {
-            return Err("This is the target's only failure.");
+            return Err("This is the check's only failure.");
         }
         Ok(())
     }

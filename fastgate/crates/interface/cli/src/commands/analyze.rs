@@ -45,7 +45,7 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate analyze",
-                    does: "The last 7 days of this project: core time, time to the verdict, threads used, where the time went, and the targets and runs that took the most",
+                    does: "The last 7 days of this project: core time, time to the verdict, threads used, where the time went, and the checks and runs that took the most",
                 },
                 Example {
                     run: "fastgate analyze --since 2026-12-01 --until 24h --all-projects --command gate --result failed --starter codex --full --top 5",
@@ -53,7 +53,7 @@ pub(crate) const SPEC: Spec = Spec {
                 },
                 Example {
                     run: "fastgate analyze --from export.zip --since 92d --project shop --in-worktree main --target t --fastgate 0.7.0 --filtered",
-                    does: "The same from another machine's export: the runs of 0.7.0 that chose some cases of one target",
+                    does: "The same from another machine's export: the runs of 0.7.0 that chose some cases of one check",
                 },
             ],
             failing: &[
@@ -87,7 +87,7 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate analyze run 4f2a9c01d7be",
-                    does: "Everything about the run with that ID: where its time went, what set its end, its targets, its usual time, its failures and what came next",
+                    does: "Everything about the run with that ID: where its time went, what set its end, its checks, its usual time, its failures and what came next",
                 },
                 Example {
                     run: "fastgate analyze run 4f2a9c --from export.zip",
@@ -125,13 +125,13 @@ fn command() -> Command {
         .about("Show where the time of the kept runs went, or everything about one run")
         .long_about(
             "Add up the kept runs, of this machine or of an export from another one: the processor \
-             time their targets used (core time), the time from each command to its verdict, and \
+             time their checks used (core time), the time from each command to its verdict, and \
              how much of the granted threads was used. Then where the time went, how the runs \
-             ended, what they waited for, and the targets and runs that took the most. `fastgate \
+             ended, what they waited for, and the checks and runs that took the most. `fastgate \
              analyze run <ID>` tells everything about one run, `fastgate analyze compare` whether \
-             something got faster, `fastgate analyze trend <TARGET>` since when, and `fastgate \
-             analyze reuse` why targets ran again. `fastgate analyze time` splits the time by day, \
-             target, worktree or starter, `machine` tells whether the machine held the runs back, \
+             something got faster, `fastgate analyze trend <CHECK>` since when, and `fastgate \
+             analyze reuse` why checks ran again. `fastgate analyze time` splits the time by day, \
+             check, worktree or starter, `machine` tells whether the machine held the runs back, \
              `failures` what went red, and `graph` how the run graph compares with the kept \
              passes. It reads the records only, never a log, and changes nothing. A \
              number that nobody measured reads unknown, never 0, and a sum says how many of its \

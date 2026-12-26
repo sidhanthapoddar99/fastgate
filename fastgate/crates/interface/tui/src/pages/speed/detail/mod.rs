@@ -56,7 +56,7 @@ fn facts(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
         label(t, "Project", NAME, project.spans),
         label(
             t,
-            "Target",
+            "Check",
             NAME,
             vec![Span::styled(s.target.clone(), t.bold())],
         ),

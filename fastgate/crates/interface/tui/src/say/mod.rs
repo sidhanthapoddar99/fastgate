@@ -89,7 +89,7 @@ pub(crate) fn commit(id: &str) -> &str {
 /// `3 target runs not measured`.
 pub(crate) fn unmeasured(missing: u64, room: usize) -> String {
     let n = fmt::number(missing);
-    let runs = fmt::count(missing, "target run", "target runs");
+    let runs = fmt::count(missing, "check run", "check runs");
     let texts = [
         format!("{runs} not measured"),
         format!("{n} not measured"),
@@ -137,8 +137,8 @@ mod tests {
 
     #[test]
     fn a_text_gives_way_to_a_shorter_one_and_is_cut_last() {
-        let texts = ["3 targets unmeasured", "3 unmeasured"];
-        assert_eq!(fitting(&texts, 20), "3 targets unmeasured");
+        let texts = ["3 checks unmeasured", "3 unmeasured"];
+        assert_eq!(fitting(&texts, 20), "3 checks unmeasured");
         assert_eq!(fitting(&texts, 14), "3 unmeasured");
         assert_eq!(fitting(&texts, 5), "3 un…");
         assert_eq!(tail("crates/api/tests/a.rs:12", 10), "…s/a.rs:12");

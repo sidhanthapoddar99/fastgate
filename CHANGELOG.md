@@ -9,6 +9,7 @@ Added
 
 Changed
 
+- **Status, queue, analysis, last run and the live view use the same names as the config.** Look for checks and test groups. The command flags and JSON keys stay the same.
 - **Checks can reuse a pass before you commit the shared config.** A change to the settings a check uses counts at once. Uncommitted `.fastignore` rules and private boundary overrides still hold back reuse.
 
 Fixed

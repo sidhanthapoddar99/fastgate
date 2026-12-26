@@ -128,8 +128,8 @@ fn a_run_whose_tests_failed_names_the_counts_the_test_the_reason_and_the_place()
         ("Failed", "3 tests"),
         ("Passed", "1,388 tests"),
         ("Skipped", "4 tests"),
-        ("Reused", "3 targets"),
-        ("Target", "api"),
+        ("Reused", "3 checks"),
+        ("Check", "api"),
         ("Test", "projects::rename_returns_200  first of 3"),
         ("Reason", "assertion: rename returns 200"),
         ("Place", "crates/api/tests/projects.rs:161"),
@@ -165,7 +165,7 @@ fn the_counts_say_what_they_include() {
         let words: Vec<&str> = on.split_whitespace().collect();
         let words = words.join(" ");
         assert!(words.contains("1,397"), "3, 1,388, 4 and 2 make it\n{on}");
-        for part in ["3 reused targets", "12 tests", "twice"] {
+        for part in ["3 reused checks", "12 tests", "twice"] {
             assert!(words.contains(part), "no {part:?} in\n{on}");
         }
     }
@@ -187,9 +187,9 @@ fn a_build_that_failed_names_its_step_and_no_test() {
         ("Result", "✗ failed"),
         ("Passed", "183 tests"),
         ("Not counted", "the tests of api"),
-        ("Reused", "3 targets"),
-        ("Target", "api"),
-        ("Step", "build"),
+        ("Reused", "3 checks"),
+        ("Check", "api"),
+        ("Stage", "build"),
         ("Reason", "error[E0308]: mismatched types"),
         ("Place", "crates/api/src/lib.rs:42"),
     ];
@@ -218,8 +218,8 @@ fn a_check_that_failed_names_its_kind_and_the_others_that_failed() {
     });
     let rows = [
         ("Result", "✗ failed"),
-        ("Target", "lint"),
-        ("Step", "lint"),
+        ("Check", "lint"),
+        ("Stage", "lint"),
         ("Also failed", "types"),
         ("Reason", "unused variable: `x` (unused_variables)"),
         ("Place", "No file or line was kept."),
@@ -231,7 +231,7 @@ fn a_check_that_failed_names_its_kind_and_the_others_that_failed() {
 fn a_run_that_could_not_run_has_no_counts_and_no_place() {
     let rows = [
         ("Result", "! not run"),
-        ("Target", "broken"),
+        ("Check", "broken"),
         ("Reason", "`no-such-tool` could not be executed"),
     ];
     says(&only(missing_program), "Why it could not run", &rows);
@@ -240,7 +240,7 @@ fn a_run_that_could_not_run_has_no_counts_and_no_place() {
 #[test]
 fn a_stopped_run_names_how_far_it_got() {
     use crate::pages::opened::tests::stopped::{newer, older};
-    let lost = ("Not recorded", "its targets and their times");
+    let lost = ("Not recorded", "its checks and their times");
     let rows = [
         ("Result", "– stopped"),
         ("Stopped", "after 9m 26s"),
@@ -252,7 +252,7 @@ fn a_stopped_run_names_how_far_it_got() {
         ("Result", "– stopped"),
         ("Stopped", "after 9m 26s, during long"),
         ("Worked", "9m 13s"),
-        ("Done", "0 of 1 target"),
+        ("Done", "0 of 1 check"),
         ("Not recorded", "its tests and what it wrote"),
     ];
     says(&only(newer), "How far it got", &rows);
@@ -269,8 +269,8 @@ fn a_stopped_run_names_how_far_it_got() {
     let rows = [
         ("Result", "– stopped"),
         ("Stopped", "after 9m 26s, during long"),
-        ("Done", "1 of 3 targets: web"),
-        ("Not run", "1 target: late"),
+        ("Done", "1 of 3 checks: web"),
+        ("Not run", "1 check: late"),
         ("Passed", "183 tests"),
         ("Not counted", "the tests of long"),
     ];
@@ -401,7 +401,7 @@ fn the_time_line_ends_the_details_of_every_run() {
             // Under its title a rule stands only before the table and before the whole run.
             let below = lines[head..].windows(2).filter(|two| is_rule(&two[0]));
             for two in below {
-                let of_table = two[1].starts_with("Targets") || two[1].starts_with("whole ");
+                let of_table = two[1].starts_with("Checks") || two[1].starts_with("whole ");
                 assert!(of_table, "{page} {size:?}\n{screen}");
             }
             let last = lines.iter().rfind(|l| !l.is_empty()).expect("a line");

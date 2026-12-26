@@ -31,7 +31,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "Used at most",
-        "The largest memory one target reached. Runs at the same time are not added up.",
+        "The largest memory one check reached. Runs at the same time are not added up.",
     ),
     (
         "Reserved",

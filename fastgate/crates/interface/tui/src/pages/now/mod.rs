@@ -64,7 +64,7 @@ struct Now {
     gap: Option<Gap>,
 }
 
-const SORTS: &[Sort] = &[Sort::up("Project"), Sort::up("Target"), Sort::down("Left")];
+const SORTS: &[Sort] = &[Sort::up("Project"), Sort::up("Check"), Sort::down("Left")];
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     let (mut places, gap) = match cx.queue() {

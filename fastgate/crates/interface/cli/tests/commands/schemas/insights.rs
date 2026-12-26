@@ -161,8 +161,8 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
     let shown = crate::common::stdout(&sample.run(&["improve", "--all"]));
     // Written before fastgate kept which run found it.
     let lines = format!(
-        " unknown  cli-tests: split it into smaller targets
-          {SPLIT_ID}  not-started    split it into smaller targets
+        " unknown  cli-tests: split it into smaller checks
+          {SPLIT_ID}  not-started    split it into smaller checks
                     seen 3 times, first by an unknown run, last by an unknown run
                     see more: fastgate plan --json\n"
     );

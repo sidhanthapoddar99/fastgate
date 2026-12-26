@@ -234,8 +234,8 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
     let left = text(&run::summary(&summary(&left, None), 120, &theme()));
     for line in [
         "left 3, right 4\n     fastgate waited 10s for `sleep`, which the case left running, then stopped it\n",
-        "waited: target `api`: fastgate waited 1m02s for room to start a command: memory is low\n",
-        "waited: target `web`: fastgate waited 4.0s for `sleep`, which it left running\n",
+        "waited: check `api`: fastgate waited 1m02s for room to start a command: memory is low\n",
+        "waited: check `web`: fastgate waited 4.0s for `sleep`, which it left running\n",
         "waited: recipe `gen`: fastgate waited 2.0s for room to start a command: memory is low\n",
     ] {
         assert!(left.contains(line), "{left}");
@@ -264,7 +264,7 @@ fn a_run_says_what_set_its_end_below_its_verdict() {
     let with = shown(&doc);
     assert_eq!(with.replacen(&line, "", 1), without);
     let after = with.split_once(&line).expect("its line").1;
-    assert!(after.starts_with("waited: target `api`: "), "{with}");
+    assert!(after.starts_with("waited: check `api`: "), "{with}");
 }
 
 /// A green run names what a pass does not count and what it waited for in vain, each in one line.

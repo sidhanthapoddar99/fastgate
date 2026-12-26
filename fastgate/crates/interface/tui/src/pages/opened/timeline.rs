@@ -137,7 +137,7 @@ impl Timeline<'_> {
     fn count(&self) -> String {
         match self.targets.len() {
             0 => String::new(),
-            n => fmt::count(n as u64, "target", "targets"),
+            n => fmt::count(n as u64, "check", "checks"),
         }
     }
 

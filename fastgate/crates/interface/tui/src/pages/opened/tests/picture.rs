@@ -106,7 +106,7 @@ fn a_script_that_failed_is_said_once_and_never_as_a_fault_of_each_target() {
     says(
         &screen,
         &[
-            "! `ui-bundle` failed, so 3 targets did not run",
+            "! `ui-bundle` failed, so 3 checks did not run",
             "browser, visual and contract need it.",
             "Log of ui-bundle, which browser needs",
         ],
@@ -146,7 +146,7 @@ fn a_script_that_failed_is_said_once_and_never_as_a_fault_of_each_target() {
 fn why_a_script_failed_stands_under_what_it_stopped() {
     let why = ": it ran past its limit; see /home/dev/logs/ui-bundle.log";
     let screen = red_for(why, (160, 48)).screen(160, 48);
-    let said = "! `ui-bundle` failed, so 3 targets did not run";
+    let said = "! `ui-bundle` failed, so 3 checks did not run";
     let reason = "`ui-bundle` failed: it ran past its limit";
     says(&screen, &[said, reason, "contract need it."]);
 }

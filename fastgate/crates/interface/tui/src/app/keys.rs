@@ -110,7 +110,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         OPENED,
         "Tab",
-        "the next target, and Shift+Tab the one before",
+        "the next check, and Shift+Tab the one before",
         &[
             (Tab, Act::Target(1)),
             (Right, Act::Target(1)),
