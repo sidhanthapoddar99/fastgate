@@ -37,6 +37,9 @@ pub struct Answered {
     /// What the look waited for in vain, so that no later look of the run waits for it again.
     #[serde(default, skip_serializing_if = "Waited::is_empty")]
     pub waited: Waited,
+    /// Ignored files matched by a target's `reads` globs, relative to the project folder.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub glob_reads: BTreeMap<String, Vec<String>>,
     /// When the look began, as Unix `(secs, nanos)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<(i64, i64)>,
@@ -145,6 +148,7 @@ impl Run<'_> {
             passes: passes.collect(),
             sampled: decided.sampled,
             waited,
+            glob_reads: decided.glob_reads,
             at,
         }
     }
@@ -436,6 +440,7 @@ mod tests {
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
             waited: Waited::default(),
+            glob_reads: BTreeMap::new(),
             at: None,
         }
     }
