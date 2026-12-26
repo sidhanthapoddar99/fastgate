@@ -12,6 +12,9 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use tempfile::TempDir;
 
+/// What a clean tree picks: the one target whose `reads` name an ignored folder by a glob.
+const ALWAYS: [&str; 1] = ["app.ign_glob"];
+
 pub(super) struct Row {
     pub(super) name: &'static str,
     pub(super) target: &'static str,
@@ -56,10 +59,11 @@ fn reset_dir(src: &Path, dst: &Path) {
     copy_tree(src, dst);
 }
 
-fn plan_targets(sample: &Sample) -> (Vec<String>, Value) {
-    let (doc, out) = sample.json(&["plan", "--changed", "HEAD"]);
+/// The targets that a changed-only `command` picks.
+fn picked(sample: &Sample, command: &str) -> (Vec<String>, Value) {
+    let (doc, out) = sample.json(&[command, "--changed", "HEAD"]);
     let exit = code(&out);
-    assert_eq!(exit, 0, "plan failed (exit {exit}): {doc:#}");
+    assert_eq!(exit, 0, "{command} failed (exit {exit}): {doc:#}");
     let names = doc["targets"]
         .as_array()
         .map(|targets| {
@@ -82,14 +86,28 @@ fn run_key_moved(sample: &Sample, target: &str) -> (bool, Value) {
     (state != "reused", doc)
 }
 
+/// Takes the reverted files into the passes of `home_backup`, and gives what a changed-only run
+/// picks then. A run reads an ignored file that was written again and finds its old content. A plan
+/// reads none and counts it as changed, so the next row would find its target picked already.
+fn settle(sample: &Sample, home_backup: &Path) -> Vec<String> {
+    reset_dir(home_backup, sample.home.path());
+    let (names, _) = picked(sample, "run");
+    reset_dir(sample.home.path(), home_backup);
+    names
+}
+
 fn check_row(sample: &Sample, home_backup: &Path, row: &Row) -> Option<String> {
     let root = sample.dir.path();
     reset_dir(home_backup, sample.home.path());
     (row.edit)(root);
-    let (names, plan_doc) = plan_targets(sample);
+    let (names, plan_doc) = picked(sample, "plan");
     let selected = names.iter().any(|name| name == row.target);
     let (key_moved, run_doc) = run_key_moved(sample, row.target);
     (row.revert)(root);
+    let clean = settle(sample, home_backup);
+    if clean != ALWAYS {
+        return Some(format!("{}: its revert leaves {clean:?} picked", row.name));
+    }
     let cache_why = run_doc["targets"][0]["cache"]["why"]
         .as_str()
         .unwrap_or_default();
@@ -133,9 +151,8 @@ fn every_counted_file_that_moves_the_key_is_selected() {
         );
     }
 
-    // Only `app.ign_glob` declares an ignored glob, so only it is selected on a clean tree.
-    let (clean, clean_doc) = plan_targets(&sample);
-    assert_eq!(clean, ["app.ign_glob"], "clean plan: {clean_doc:#}");
+    let (clean, clean_doc) = picked(&sample, "plan");
+    assert_eq!(clean, ALWAYS, "clean plan: {clean_doc:#}");
 
     let home_backup = TempDir::new().unwrap();
     copy_tree(sample.home.path(), home_backup.path());
@@ -152,10 +169,6 @@ fn every_counted_file_that_moves_the_key_is_selected() {
     );
 
     reset_dir(home_backup.path(), sample.home.path());
-    let (after, after_doc) = plan_targets(&sample);
-    assert_eq!(
-        after,
-        ["app.ign_glob"],
-        "post-loop clean plan: {after_doc:#}"
-    );
+    let (after, after_doc) = picked(&sample, "plan");
+    assert_eq!(after, ALWAYS, "post-loop clean plan: {after_doc:#}");
 }
