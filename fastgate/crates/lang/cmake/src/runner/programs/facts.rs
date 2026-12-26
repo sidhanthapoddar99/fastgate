@@ -47,6 +47,7 @@ pub(super) fn gather(
     let built = built_files(place, counted)?;
     let readers = reader_entries(place);
     let reads = DataReads::build(counted, &built, &readers).ok()?;
+    programs.set_data_reads(reads.clone());
     let hash_dir = place.built.dir.with_file_name(HASHES);
     std::fs::create_dir_all(&hash_dir).ok()?;
     let moment = clock::now(&hash_dir).ok()?;

@@ -228,8 +228,15 @@ pub struct Run<'a> {
     above: BTreeMap<String, Vec<String>>,
     /// Non-file settled keys for targets that use per-program passes.
     settled: BTreeMap<String, String>,
-    /// Green per-program graph rows waiting for `conclude_watch` before `Beside::finish`.
-    program_rows: BTreeMap<String, Vec<fastgate_cache::graph::Row>>,
+    /// Green per-program graph rows and their `DataReads` snapshot, waiting for `after` and watch
+    /// checks before `Beside::finish`.
+    program_rows: BTreeMap<
+        String,
+        (
+            Vec<fastgate_cache::graph::Row>,
+            Option<fastgate_reuse::program::DataReads>,
+        ),
+    >,
     /// Pre-run `before`-snapshot bundle handed off by the coordinator for this worker's initial
     /// lookup.
     handoff: Option<BeforeHandoff>,
@@ -700,7 +707,7 @@ impl<'a> Run<'a> {
             } else {
                 ready.remove(&index).map(|(pending, after)| {
                     if config {
-                        self.publish_program_rows(&target.name, Some(&pending), None);
+                        self.check_program_rows(&target.name, &pending, after.as_ref());
                     } else {
                         self.publish_program_rows(
                             &target.name,

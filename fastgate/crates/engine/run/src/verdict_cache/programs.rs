@@ -3,11 +3,13 @@
 
 use super::decide::Decided;
 use super::key::{Built, action, effective_environment, settings, written_environment};
+use super::snapshot::Snapshot;
 use super::{Pending, Run, decide};
 use crate::contract::{ProgramGraph, ProgramReds, Programs};
 use crate::session::TargetReport;
 use fastgate_base::env::LEASE_ENV;
-use fastgate_cache::declared::Stamps;
+use fastgate_cache::Unkeyable;
+use fastgate_cache::declared::{Outputs, Stamps};
 use fastgate_cache::files::ignored::noise;
 use fastgate_cache::graph::{Beside, Folder, Found, RunNumbers};
 use fastgate_cache::ordinary::{KeyedRun, Results};
@@ -15,7 +17,7 @@ use fastgate_reuse::program::Mode;
 use fastgate_store::{Home, ProjectId, run_graphs::Place};
 use fastgate_workspace::config::{RunKind, SuiteTool, keys::global::RunGraph, run_graph};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 impl Run<'_> {
@@ -108,13 +110,14 @@ impl Run<'_> {
         key.marks_in(Some(era), taken.as_deref())
     }
 
-    /// Stashes the green program rows and `fastgate why` notes that the runner of `target` left.
-    /// The rows are attached to the run's graph write only after `conclude_watch` finishes.
+    /// Stashes the green program rows, their [`DataReads`] snapshot, and `fastgate why` notes.
+    /// The rows are checked against `after` and watch results before queuing for `Beside::finish`.
     pub(crate) fn keep_programs(&mut self, target: &TargetReport, programs: Programs) {
         let told = programs.told();
         let rows = programs.take_rows();
+        let reads = programs.take_data_reads();
         if !rows.is_empty() {
-            self.program_rows.insert(target.name.clone(), rows);
+            self.program_rows.insert(target.name.clone(), (rows, reads));
         }
         if !told.is_empty()
             && let Some((_, note)) = self.decisions.get_mut(&target.name)
@@ -127,7 +130,59 @@ impl Run<'_> {
     pub(super) fn has_program_rows(&self, target: &str) -> bool {
         self.program_rows
             .get(target)
-            .is_some_and(|rows| !rows.is_empty())
+            .is_some_and(|(rows, _)| !rows.is_empty())
+    }
+
+    /// Verifies `after` and every applicable `publish` guard before queuing `target`'s staged
+    /// program rows for `Beside::finish`. No `after` snapshot means no rows.
+    pub(super) fn check_program_rows(
+        &mut self,
+        target: &str,
+        pending: &Pending,
+        after: Result<&Snapshot, &Unkeyable>,
+    ) {
+        if !self.has_program_rows(target) {
+            return;
+        }
+        let after = match after {
+            Ok(after) => after,
+            Err(why) => {
+                self.publish_program_rows(target, None, Some(&why.0));
+                return;
+            }
+        };
+        let reads = self
+            .program_rows
+            .get(target)
+            .and_then(|(_, reads)| reads.as_ref());
+        if let Err(why) = pending.before.verify_programs_unchanged(after, reads) {
+            self.publish_program_rows(target, None, Some(&why));
+            return;
+        }
+        let mut outputs = Outputs::default();
+        let visible = |path: &Path| self.visible_ignored(path);
+        if let Err(why) =
+            pending
+                .start()
+                .inputs()
+                .verify_outputs_kept(after.inputs(), &mut outputs, &visible)
+        {
+            self.publish_program_rows(target, None, Some(&why.0));
+            return;
+        }
+        if let Some(why) = self.moves_each_run(target, &pending.before) {
+            self.publish_program_rows(target, None, Some(&why.0));
+            return;
+        }
+        if self.borrows(target) {
+            self.publish_program_rows(
+                target,
+                None,
+                Some("the target borrowed a shared service that has not ended yet"),
+            );
+            return;
+        }
+        self.publish_program_rows(target, Some(pending), None);
     }
 
     /// Attaches observed uncovered files to `target`'s staged program rows and queues them for
@@ -138,7 +193,7 @@ impl Run<'_> {
         pending: Option<&Pending>,
         withheld: Option<&str>,
     ) {
-        let Some(rows) = self.program_rows.remove(target) else {
+        let Some((rows, _)) = self.program_rows.remove(target) else {
             return;
         };
         if rows.is_empty() {

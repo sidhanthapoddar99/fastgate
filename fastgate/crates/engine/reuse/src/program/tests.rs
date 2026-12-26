@@ -227,3 +227,71 @@ fn empty_data_readers_is_identical_to_omitted_and_files_from_sorted_orders() {
         .digest()
     );
 }
+
+#[test]
+fn data_reads_first_change_ignores_build_read_edits_and_catches_data_or_shape_changes() {
+    let before = BTreeMap::from([
+        ("src/a.c".into(), digest_of(b"c1")),
+        ("data/common.txt".into(), digest_of(b"cm1")),
+        ("data/a.txt".into(), digest_of(b"fa1")),
+        ("docs/note.md".into(), digest_of(b"doc1")),
+    ]);
+    let built = BTreeSet::from(["src/a.c".to_owned()]);
+    let readers = vec![
+        ("data/a.txt".to_owned(), vec!["t_a".to_owned()]),
+        ("docs/**".to_owned(), vec![]),
+    ];
+    let reads = DataReads::build(&before, &built, &readers).unwrap();
+    let none = BTreeSet::new();
+
+    // Editing a file that only the build read is allowed while tests run.
+    let mut after = before.clone();
+    after.insert("src/a.c".into(), digest_of(b"c2"));
+    assert_eq!(reads.first_change(&before, &after, &none), None);
+
+    // Editing a file promised to `[]` is ignored as well.
+    let mut after = before.clone();
+    after.insert("docs/note.md".into(), digest_of(b"doc2"));
+    assert_eq!(reads.first_change(&before, &after, &none), None);
+
+    // Moving a build-read file (same content put back) is still ignored.
+    let moved_src = BTreeSet::from(["src/a.c".to_owned()]);
+    assert_eq!(reads.first_change(&before, &before, &moved_src), None);
+
+    // Editing a common data file is caught.
+    let mut after = before.clone();
+    after.insert("data/common.txt".into(), digest_of(b"cm2"));
+    assert_eq!(
+        reads.first_change(&before, &after, &none),
+        Some("data/common.txt".to_owned())
+    );
+
+    // Editing a per-test data file is caught.
+    let mut after = before.clone();
+    after.insert("data/a.txt".into(), digest_of(b"fa2"));
+    assert_eq!(
+        reads.first_change(&before, &after, &none),
+        Some("data/a.txt".to_owned())
+    );
+
+    // Mutating and restoring a data file (same final bytes, moved during run) is caught.
+    let moved_data = BTreeSet::from(["data/common.txt".to_owned()]);
+    assert_eq!(
+        reads.first_change(&before, &before, &moved_data),
+        Some("data/common.txt".to_owned())
+    );
+
+    // A brand-new counted file or a deleted counted file is always caught, even a build-read one.
+    let mut with_new = before.clone();
+    with_new.insert("data/extra.txt".into(), digest_of(b"new"));
+    assert_eq!(
+        reads.first_change(&before, &with_new, &none),
+        Some("data/extra.txt".to_owned())
+    );
+    let mut with_removed = before.clone();
+    with_removed.remove("src/a.c");
+    assert_eq!(
+        reads.first_change(&before, &with_removed, &none),
+        Some("src/a.c".to_owned())
+    );
+}

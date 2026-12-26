@@ -125,6 +125,43 @@ impl Snapshot {
             .collect()
     }
 
+    /// Verifies that everything per-program passes rest on held unchanged between `self` and
+    /// `after`: non-built files held by `reads`, any new or deleted counted file, and non-file
+    /// facts (toolchain, wrap/mise/container/resource/recipe, installed packages). Edits to files
+    /// read only by the build are allowed because programs were linked before tests ran.
+    pub(super) fn verify_programs_unchanged(
+        &self,
+        after: &Self,
+        reads: Option<&fastgate_reuse::program::DataReads>,
+    ) -> Result<(), String> {
+        let (Some(before_files), Some(after_files)) = (
+            self.inputs().counted_files(),
+            after.inputs().counted_files(),
+        ) else {
+            return Err("counted files could not be read after the run".to_owned());
+        };
+        let moved = self.inputs().moved_counted(after.inputs());
+        if let Some(reads) = reads {
+            if let Some(path) = reads.first_change(&before_files, &after_files, &moved) {
+                return Err(format!("`{path}` changed while the tests ran"));
+            }
+        } else if before_files != after_files || !moved.is_empty() {
+            return Err("counted files changed while the tests ran".to_owned());
+        }
+        if self.toolchain_digest() != after.toolchain_digest() {
+            return Err("the toolchain changed during the command".to_owned());
+        }
+        if self.beside_files() != after.beside_files() {
+            return Err("the environment or wrap changed during the command".to_owned());
+        }
+        if self.inputs().whole().ignored().installed()
+            != after.inputs().whole().ignored().installed()
+        {
+            return Err("installed packages changed during the command".to_owned());
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(super) fn include(&mut self, stamp: fastgate_cache::input::InputStamp) {
         self.digest.take();

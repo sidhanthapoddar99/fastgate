@@ -81,6 +81,36 @@ impl DataReads {
         all.extend(extra.iter().cloned());
         Files::from_sorted(all)
     }
+
+    /// Returns the first project-relative path that invalidates per-program passes between `before`
+    /// and `after`: any counted file that is new or gone, or any file held by this [`DataReads`]
+    /// whose digest changed or whose observation moved (even if restored to the same bytes).
+    /// Edits to files that only the build read (present in both `before` and `after`, not in
+    /// `common` or `by_test`) are ignored.
+    pub fn first_change(
+        &self,
+        before: &BTreeMap<String, Hash>,
+        after: &BTreeMap<String, Hash>,
+        moved: &BTreeSet<String>,
+    ) -> Option<String> {
+        if let Some(path) = after.keys().find(|path| !before.contains_key(*path)) {
+            return Some(path.clone());
+        }
+        if let Some(path) = before.keys().find(|path| !after.contains_key(*path)) {
+            return Some(path.clone());
+        }
+        let counted = self
+            .common
+            .iter()
+            .map(|(path, _)| path)
+            .chain(self.by_test.values().flatten().map(|(path, _)| path));
+        for path in counted {
+            if before.get(path) != after.get(path) || moved.contains(path) {
+                return Some(path.clone());
+            }
+        }
+        None
+    }
 }
 
 fn compile(readers: &[(String, Vec<String>)]) -> Result<Option<GlobSet>, String> {

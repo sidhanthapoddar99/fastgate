@@ -4,9 +4,39 @@ use super::super::RunInputs;
 use super::{Outputs, moved_folder};
 use crate::Unkeyable;
 use crate::input::InputStamp;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl RunInputs {
+    /// Project-relative slash paths of counted inputs whose file observation (content or
+    /// timestamps) moved between `self` and `now`, excluding files declared in this target's own
+    /// `writes` and fastgate's config files.
+    pub fn moved_counted(&self, now: &Self) -> BTreeSet<String> {
+        let prefix = self.whole.kept.files.prefix();
+        let (was, is) = (&self.whole.ignored, &now.whole.ignored);
+        let listed = now
+            .whole
+            .kept
+            .files
+            .moved_since(&self.whole.kept.files)
+            .into_iter()
+            .filter(|path| self.whole.opens(path) || now.whole.opens(path));
+        let mut moved = BTreeSet::new();
+        for path in listed.chain(was.moved(is)).chain(self.moved_stamps(now)) {
+            if self.whole.made.target_writes(&path) {
+                continue;
+            }
+            let rel = crate::declared::from_project(&path, prefix);
+            if fastgate_workspace::config::is_config_file(&rel) {
+                continue;
+            }
+            if let Some(name) = fastgate_base::path::slashes(&rel) {
+                moved.insert(name);
+            }
+        }
+        moved
+    }
+
     /// Refuses a pass when something wrote a file that the build makes, or moved a folder that holds
     /// one, between this look, where the target started, and the look `now` after it. The target can
     /// have read what was there meanwhile.

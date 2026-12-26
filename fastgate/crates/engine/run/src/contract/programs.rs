@@ -4,18 +4,21 @@
 //! binaries later) can keep per-program passes on the existing run graph with no second store.
 
 use fastgate_cache::declared::Stamps;
-pub use fastgate_cache::graph::Work as ProgramWork;
 use fastgate_cache::graph::{
     Asked, Beside, Builds, Built, End, Files, Origin, Purpose, Question, ReadFiles, Row, Things,
     Verdict, Work,
 };
 use fastgate_cache::ordinary::{PassCounts, Results, SampleRate};
-use fastgate_reuse::program::{Facts, Hash, Key, Look, Mode};
+use fastgate_reuse::program::{DataReads, Facts, Hash, Key, Look, Mode};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
+
+/// Opaque handle to one test program's work on the run graph.
+#[derive(Clone)]
+pub struct ProgramWork(Work);
 
 /// Opener for a lazy run-graph handle used when `--no-reuse` runs need to record a red test.
 pub type LazyGraphOpener = Box<dyn Fn() -> Option<(Beside, Results)> + Send + Sync>;
@@ -203,6 +206,7 @@ pub struct Programs {
     graph: Option<ProgramGraph>,
     reds: ProgramReds,
     sample: Mutex<SampleRate>,
+    data_reads: Mutex<Option<DataReads>>,
     rows: Mutex<Vec<Row>>,
     told: Mutex<Vec<String>>,
 }
@@ -223,6 +227,7 @@ impl Programs {
             graph,
             reds,
             sample: Mutex::new(sample),
+            data_reads: Mutex::default(),
             rows: Mutex::default(),
             told: Mutex::default(),
         }
@@ -241,7 +246,7 @@ impl Programs {
     }
 
     /// Looks up all `(case_id, key)` pairs in one batched graph read.
-    pub fn look_many(&self, entries: &[(&str, &Key)]) -> Vec<(Look, Option<Work>)> {
+    pub fn look_many(&self, entries: &[(&str, &Key)]) -> Vec<(Look, Option<ProgramWork>)> {
         let Some(graph) = &self.graph else {
             return entries.iter().map(|_| (Look::Run, None)).collect();
         };
@@ -249,15 +254,25 @@ impl Programs {
         graph
             .look_many(self.mode, entries, &mut || rate.draw(1).is_some())
             .into_iter()
-            .map(|(look, work)| (look, Some(work)))
+            .map(|(look, work)| (look, Some(ProgramWork(work))))
             .collect()
     }
 
     /// Records the start of every program about to run in one batched graph write.
-    pub fn starts(&self, works: &[Work]) {
+    pub fn starts(&self, works: &[ProgramWork]) {
         if let Some(graph) = &self.graph {
-            graph.starts(works);
+            let raw: Vec<Work> = works.iter().map(|work| work.0.clone()).collect();
+            graph.starts(&raw);
         }
+    }
+
+    /// Records the partitioned non-built data files that programs counted before tests ran, so
+    /// `verdict_cache` can verify after the run that none of them changed meanwhile.
+    pub fn set_data_reads(&self, reads: DataReads) {
+        *self
+            .data_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(reads);
     }
 
     /// Marks one test program red immediately on the run graph.
@@ -271,8 +286,8 @@ impl Programs {
     }
 
     /// Builds a green graph row for a passing program.
-    pub fn make_row(&self, work: Work, facts: &Facts) -> Option<Row> {
-        self.graph.as_ref().map(|graph| graph.row(work, facts))
+    pub fn make_row(&self, work: ProgramWork, facts: &Facts) -> Option<Row> {
+        self.graph.as_ref().map(|graph| graph.row(work.0, facts))
     }
 
     /// Stages green program rows for `verdict_cache::Run::finish` to attach watch stamps and write.
@@ -295,6 +310,13 @@ impl Programs {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .extend(lines);
+    }
+
+    pub(crate) fn take_data_reads(&self) -> Option<DataReads> {
+        self.data_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     pub(crate) fn take_rows(&self) -> Vec<Row> {
