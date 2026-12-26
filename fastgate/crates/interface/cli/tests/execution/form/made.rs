@@ -201,3 +201,53 @@ fn names_that_no_shell_knows_stop_no_recipe() {
     let (report, exit) = project.ask(&["gate", "--all"]);
     assert_eq!((exit, project.noted().len()), (0, 1), "{report:#}");
 }
+
+/// Only the recipe reads the original. The check must see each version of the copy,
+/// even under a folder whose name elsewhere can mean a report or a cache.
+fn copied_input(path: &str) {
+    let (folder, _) = path.rsplit_once('/').unwrap();
+    let recipe =
+        format!("mkdir -p made/{folder}\necho fixed > made/other\ncp data/seed made/{path}\n");
+    let test = format!("cat made/{path} >> NOTES/log\n");
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", ""),
+        (
+            ".fastgate/recipes/view.yaml",
+            "run: [sh, tools/view.sh]\nreads: [data/seed]\nwrites: [made/**]\n",
+        ),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\ncustom:\n  \
+             t: { type: test, run: [sh, tools/test.sh], recipes: [view], reads: [made/**] }\n",
+        ),
+        ("api/code", "1"),
+        ("data/seed", "one\n"),
+        ("tools/view.sh", &recipe),
+        ("tools/test.sh", &test),
+        (".gitignore", "made\n"),
+    ]);
+    let run = |expected: &[&str]| {
+        let (report, exit) = project.ask(&["run", "api.t"]);
+        assert_eq!(exit, 0, "{report:#}");
+        assert_eq!(project.noted(), expected, "{path}: {report:#}");
+    };
+    run(&["one"]);
+    run(&[]);
+    project.write("data/seed", "two\n");
+    run(&["two"]);
+}
+
+#[test]
+fn a_copied_source_in_a_coverage_folder_changes_the_pass() {
+    copied_input("src/coverage/report.ts");
+}
+
+#[test]
+fn a_vite_build_manifest_in_the_copy_changes_the_pass() {
+    copied_input("dist/.vite/manifest.json");
+}
+
+#[test]
+fn a_projects_own_vitest_folder_in_the_copy_changes_the_pass() {
+    copied_input("web/.vitest/setup.ts");
+}
