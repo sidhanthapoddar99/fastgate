@@ -100,6 +100,11 @@ fn docker(args: &[&str]) -> String {
     text(&run(Command::new("docker").args(args)))
 }
 
+#[track_caller]
+fn runs(server: &str) -> bool {
+    docker(&["inspect", "--format", "{{.State.Running}}", server]) == "true"
+}
+
 /// A Rust project whose tests take the service as the skill ships it.
 struct Shop {
     dir: tempfile::TempDir,
@@ -208,8 +213,8 @@ impl Shop {
     #[track_caller]
     fn no_copy_is_left(&self) {
         let left = "SELECT datname FROM pg_database WHERE datname LIKE 'copy%'";
-        for server in self.servers() {
-            assert_eq!(words::admin(&server, left), "");
+        for server in self.servers().iter().filter(|server| runs(server)) {
+            assert_eq!(words::admin(server, left), "");
         }
     }
 }
@@ -289,8 +294,7 @@ fn a_server_without_memory_is_named_and_leaves_no_pass() {
             if out.status.success() {
                 return String::from_utf8_lossy(&out.stdout).contains("/dev/zero");
             }
-            let running = docker(&["inspect", "--format", "{{.State.Running}}", server]);
-            assert_ne!(running, "true", "docker top {server}: {}", stderr(&out));
+            assert!(!runs(server), "docker top {server}: {}", stderr(&out));
             false
         };
         !shop.servers().iter().any(eats)
@@ -303,5 +307,7 @@ fn a_server_without_memory_is_named_and_leaves_no_pass() {
     assert_eq!(next.len(), 1, "started a bigger server: {after:?}");
     let limit = docker(&["inspect", "--format", "{{.HostConfig.Memory}}", next[0]]);
     assert_eq!(limit, (1 << 30).to_string());
+    // The first server can stay down after the kill. The bigger one has to answer.
+    assert!(runs(next[0]), "the bigger server stopped");
     shop.no_copy_is_left();
 }

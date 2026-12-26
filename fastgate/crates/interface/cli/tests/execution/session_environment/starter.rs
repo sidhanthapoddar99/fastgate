@@ -6,6 +6,16 @@ use crate::common::{
 };
 use serde_json::Value;
 
+/// The variables that one agent or another gives its shell.
+const SHELL_DEFAULTS: [&str; 6] = [
+    "NO_COLOR",
+    "GIT_PAGER",
+    "GH_PAGER",
+    "GIT_EDITOR",
+    "COREPACK_ENABLE_AUTO_PIN",
+    "NoDefaultCurrentDirectoryInExePath",
+];
+
 impl Project {
     /// `fastgate <args>` under a program named `agent`, which the kernel names by its file.
     fn under(&self, agent: &str, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
@@ -20,6 +30,10 @@ impl Project {
                 Some(value) => command.env(name, value),
                 None => command.env_remove(name),
             };
+        }
+        // What the shell around these tests sets is not what the agent set.
+        for name in SHELL_DEFAULTS {
+            command.env_remove(name);
         }
         let command = command.envs(env.iter().copied());
         command.output().expect("the agent runs")
