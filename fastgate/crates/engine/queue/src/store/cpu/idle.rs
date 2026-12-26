@@ -1,5 +1,5 @@
-//! The short window that lets a run start at once on an idle machine. It may only show that nothing
-//! else works on the machine. It never lowers a grant, because in a time this short another
+//! The short window that lets a run start at once on an idle machine. It may only show that outside
+//! work fits in the reserve. It never lowers a grant, because in a time this short another
 //! command's start, or the end of a run, looks like a program that keeps the machine busy.
 
 use super::{EVERY_MS, KEEP_MS, Read, Reading, enclosing, host_threads, reading};
@@ -43,20 +43,31 @@ pub(super) fn own_threads(from: &Reading, to: &Reading, start: Option<&Reading>)
     Some(used as f64 / (elapsed as f64 * 1000.0))
 }
 
-/// The threads other programs kept busy from `from` to `now`, when they show an idle machine. The
-/// average of a window longer than an admission's own hides a burst at its end, so there nothing
-/// else may be running now either.
+/// Outside work that cannot reduce this run's grant. Over a whole sample with a live
+/// runnable count, charge the larger of current and measured use so a late burst counts.
+/// A short sample can only prove the machine idle.
 pub(super) fn quiet(
     from: &Reading,
     now: &Reading,
     running: Option<u32>,
     start: Option<&Reading>,
+    reserve: u32,
 ) -> Option<f64> {
     let age = now.boot_ms.checked_sub(from.boot_ms)?;
-    if !(IDLE_MS..=KEEP_MS).contains(&age) || (age > EVERY_MS && running? > 1) {
+    if !(IDLE_MS..=KEEP_MS).contains(&age) {
         return None;
     }
     let outside = host_threads(from, now)? - own_threads(from, now, start).unwrap_or(0.0);
+    if age >= super::MIN_MS
+        && reserve > 0
+        && let Some(count) = running
+    {
+        let charge = outside.max(f64::from(count.saturating_sub(1)));
+        return (charge.round() <= f64::from(reserve)).then_some(charge);
+    }
+    if age > EVERY_MS && running? > 1 {
+        return None;
+    }
     (outside < QUIET).then_some(outside.max(0.0))
 }
 
@@ -87,7 +98,7 @@ pub(super) fn wait_window(
         wait(Duration::from_millis(rest));
         left -= rest;
         let (later, running) = read(leases)?;
-        if let Some(outside) = quiet(from, &later, running, start) {
+        if let Some(outside) = quiet(from, &later, running, start, 0) {
             return Ok(Waited::Quiet(outside));
         }
     }

@@ -50,6 +50,8 @@ fastgate fills only its own names into a command, so read the variable in a shel
 
 ## The reserve
 
+A run that holds no threads yet can skip a quarter-second CPU measurement when no other run holds threads and the CPU use measured during startup and the current runnable count both fit in the reserve. For example, with two threads reserved, one busy thread outside fastgate need not delay the grant. A busy machine can still need the full measurement.
+
 By default fastgate leaves a quarter of the threads free, and the smaller of 8 GiB and a fifth of the memory. `reserve` in `~/.fastgate/fastgate.yaml` sets it. It changes the runs of every project, so the user chooses. A project can't set it (FG2038).
 
 ```yaml

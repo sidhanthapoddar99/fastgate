@@ -149,6 +149,7 @@ fn gate_and_native_plans_cannot_be_run_workers() {
             seen: None,
         },
         WorkerPlan::Gate {
+            commands: None,
             binding: "b".into(),
             answered: Default::default(),
             drawn: Default::default(),
