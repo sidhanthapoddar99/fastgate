@@ -76,6 +76,8 @@ Exit 1 means that a test failed, crashed or ran over its limit, or that a build 
 
 ## `fastgate gate`
 
+Keep the checkout stable until the gate ends. A file edited and restored during a test can escape the gate’s before and after checks. Rerun the gate if that happens.
+
 Runs four rungs in order, under one share of the machine:
 
 | Rung | What it runs |
