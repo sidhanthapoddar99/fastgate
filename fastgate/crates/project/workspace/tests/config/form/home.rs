@@ -180,6 +180,11 @@ fn the_settings_of_an_older_version_stop_everything_with_the_version_that_can_co
     assert_eq!(loaded.global.reserve.cpu.value, "2");
     assert_eq!(loaded.warnings.len(), 1);
     assert!(loaded.warnings[0].cause.contains("is not read any more"));
+    let warning = &loaded.warnings[0].cause;
+    assert!(
+        warning.contains("older") && !warning.contains("Delete it"),
+        "{warning}"
+    );
 }
 
 /// What the machine says about itself, or a limit that projects take from it, leaves every pass

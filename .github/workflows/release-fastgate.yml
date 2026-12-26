@@ -8,7 +8,7 @@
 # test rung is cut into shards named by test name filters, with a last shard that runs every test the
 # others leave. One more machine runs the tests that start a real tool, such as pytest, which the
 # shards leave out. A macOS job runs the tests that only a Mac can run. Nothing is published unless every
-# part of the gate and the macOS job passed. A Windows job runs the exec and queue tests on real
+# part of the gate and the macOS job passed. A Windows job runs exec, queue, graph and cache tests on
 # Windows beside them, and does not block a release yet.
 # The systems ship in three groups, Linux, macOS and Windows, each on x86_64 and arm64. A group ships
 # only when both its files built and passed their try. A group that did not stays on an earlier
@@ -346,13 +346,13 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # The tests of exec, queue and the run graph on a real Windows machine. The test shards above run on
+  # The tests of exec, queue, graph and cache on a real Windows machine. The test shards above run on
   # Linux, where these tests only compile. Nothing needs this job yet, so a flaky Windows test cannot
   # hold a release back; it joins the gate once it has been green on several releases.
   windows-tests:
     needs: plan
     if: ${{ needs.plan.outputs.tested_run == '' }}
-    name: windows tests exec, queue and graph
+    name: windows tests exec, queue, graph and cache
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:
@@ -376,7 +376,7 @@ jobs:
           set -o pipefail
           red=0
           cargo test --locked --no-fail-fast -p fastgate-exec -p fastgate-queue -p fastgate-graph 2>&1 | tee "$RUNNER_TEMP/windows-tests.log" || red=1
-          cargo test --locked --no-fail-fast -p fastgate-cache --lib -- graph:: 2>&1 | tee -a "$RUNNER_TEMP/windows-tests.log" || red=1
+          cargo test --locked --no-fail-fast -p fastgate-cache --lib 2>&1 | tee -a "$RUNNER_TEMP/windows-tests.log" || red=1
           exit "$red"
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

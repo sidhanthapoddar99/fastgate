@@ -75,6 +75,8 @@ At the top, `language`, `platform`, `args`, `env`, `limit` and `root` hold for a
 
 **It runs every time** without `reads`, `packages` and a `language`, because nobody knows what it opens, and without `writes`, because nobody can say that the files are still there. The second case also gives a warning.
 
+Keep inputs stable until the recipe finishes. A temporary file that appears and disappears inside an ignored input folder between the two file checks can go unnoticed.
+
 When something that a block reads changes while the block runs, the checks go on with what it made, and the next run makes it again.
 
 **`reads: ["**"]` makes a block run after every edit.** Name the folder that the script really opens.
@@ -111,7 +113,8 @@ A recipe that needs a database while it runs starts one itself, because a recipe
 ## Traps
 
 - **Two ways are two blocks.** When a dev and a release build write to two folders, write two blocks.
-- **Two blocks that write the same file are an error**, and so is a recipe and a service that touch the same file when one of them writes it. Neither waits for the other, so make the file in one of them.
+- **Keep writes separate.** A recipe and a service must not touch the same file when either writes it. The loader can miss an overlap between different patterns such as `state/*/file.sql` and `state/api/*.sql`. Give each writer its own folder.
+- Two blocks must not write the same file. Neither waits for the other, so make the file in one of them.
 - **A check starts as soon as the recipes that it names have ended**, and one that names none starts at once, beside them. So name the recipe in every check that opens one of its files, also when that check found the file by luck so far, and in any test group whose service (directly or through `depends-on`) reads a file the recipe writes (FG2013 at load). A `custom` whose command or script names such a file, and not the recipe, can't run (FG6024, and FG2013 in `fastgate check`). For a test group, run `fastgate check --reads <check>`: it gives the `recipes:` line.
 - **Lint and format wait for no recipe**, so commit a generated file that they need, or leave it out with `except`. Only Rust's Clippy, which is lint and type check in one run, waits for `typecheck.recipes` (unless `typecheck: false`).
 - **A block does not see your shell**, only `PATH`, `HOME` and a few more, and its own `env` (`02_config.md` § The variables that a check sees).

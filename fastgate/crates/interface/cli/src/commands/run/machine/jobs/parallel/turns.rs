@@ -12,9 +12,23 @@ use fastgate_workspace::config::{JobId, Loaded, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// The folders that each target builds in.
+/// A build excludes both readers and writers. Two tests can read the same libraries.
 #[derive(Default)]
-pub(super) struct Turns(BTreeMap<JobId, BTreeSet<PathBuf>>);
+pub(super) struct Turns(BTreeMap<JobId, Folders<PathBuf>>);
+
+pub(super) struct Folders<P> {
+    builds: BTreeSet<P>,
+    tests: BTreeSet<P>,
+}
+
+impl<'a> Folders<&'a Path> {
+    fn add(&mut self, folders: &'a Folders<PathBuf>) {
+        self.builds
+            .extend(folders.builds.iter().map(PathBuf::as_path));
+        self.tests
+            .extend(folders.tests.iter().map(PathBuf::as_path));
+    }
+}
 
 impl Turns {
     /// `lease` holds the variables that the run's lease gives each of its `leaves`.
@@ -29,7 +43,10 @@ impl Turns {
             let run = &config.runs[id.run_name()];
             if matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_)) {
                 let words: Vec<_> = run.kind.arguments().cloned().collect();
-                return built_in(&words, run.cwd.as_deref().unwrap_or(root), &run.env);
+                let mut tests = BTreeSet::new();
+                let from = run.cwd.as_deref().unwrap_or(root);
+                let builds = built_in(&words, from, &run.env, &mut tests);
+                return Folders { builds, tests };
             }
             let env = || {
                 let place = (root, config, languages);
@@ -37,30 +54,44 @@ impl Turns {
             };
             let language = languages.of(run);
             let folder = language.and_then(|language| language.build_folder(root, run, &env));
-            folder.into_iter().collect()
+            Folders {
+                builds: folder.into_iter().collect(),
+                tests: BTreeSet::new(),
+            }
         };
         Self(leaves.map(|id| (id.clone(), folders(id))).collect())
     }
 
-    /// The folders that `leaves` build in.
+    /// The folders that `leaves` hold.
     pub(super) fn taken<'a, 'i>(
         &'a self,
         leaves: impl Iterator<Item = &'i JobId>,
-    ) -> BTreeSet<&'a Path> {
-        let folders = leaves.filter_map(|id| self.0.get(id)).flatten();
-        folders.map(PathBuf::as_path).collect()
+    ) -> Folders<&'a Path> {
+        let mut taken = Folders {
+            builds: BTreeSet::new(),
+            tests: BTreeSet::new(),
+        };
+        for folders in leaves.filter_map(|id| self.0.get(id)) {
+            taken.add(folders);
+        }
+        taken
     }
 
-    /// Whether `id` builds in none of the folders `taken`.
-    pub(super) fn free(&self, id: &JobId, taken: &BTreeSet<&Path>) -> bool {
-        self.taken([id].into_iter()).is_disjoint(taken)
+    /// Whether `id` can use its folders beside the active jobs.
+    pub(super) fn free(&self, id: &JobId, taken: &Folders<&Path>) -> bool {
+        let Some(own) = self.0.get(id) else {
+            return true;
+        };
+        let writes = |path: &PathBuf| taken.builds.contains(path.as_path());
+        !own.builds.iter().chain(&own.tests).any(writes)
+            && !own.builds.iter().any(|p| taken.tests.contains(p.as_path()))
     }
 
     /// Takes the folders of `id` when they are all [`Self::free`], and says whether they were.
-    pub(super) fn take<'a>(&'a self, id: &JobId, taken: &mut BTreeSet<&'a Path>) -> bool {
+    pub(super) fn take<'a>(&'a self, id: &JobId, taken: &mut Folders<&'a Path>) -> bool {
         let free = self.free(id, taken);
-        if free {
-            taken.extend(self.taken([id].into_iter()));
+        if free && let Some(folders) = self.0.get(id) {
+            taken.add(folders);
         }
         free
     }

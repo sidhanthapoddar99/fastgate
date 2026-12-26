@@ -1,18 +1,18 @@
-//! Where a command builds with CMake or Ninja, by its own words. Neither tool keeps a second build
-//! out of its folder, and two at once break each other's files. Cargo and Go lock theirs, and two
-//! commands of `make` in one folder are normal.
+//! Where a command builds with CMake or Ninja, and where CTest may still load a library.
+//! Cargo and Go lock their folders, and two commands of `make` in one folder are normal.
 
 use super::{argv, base, expand, shell};
 use fastgate_base::path::{canonical, lexical};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// The folders that `words` build in when they start in `from` with the variables `env`. One that
+/// The folders that `words` build in, adding those CTest reads to `tested`. A folder that
 /// only the run knows is left out, and scripts are not read.
 pub fn built_in(
     words: &[String],
     from: &Path,
     env: &BTreeMap<String, String>,
+    tested: &mut BTreeSet<PathBuf>,
 ) -> BTreeSet<PathBuf> {
     let words = argv::program(words);
     if let argv::Action::Shell(body) = argv::action(words) {
@@ -20,7 +20,7 @@ pub fn built_in(
         let built = calls.iter().filter_map(|call| {
             let mut cds = call.cds.iter();
             let at = cds.try_fold(from.to_owned(), |at, dir| place(&at, dir, env))?;
-            Some(built_in(&call.words, &at, env))
+            Some(built_in(&call.words, &at, env, tested))
         });
         return built.flatten().collect();
     }
@@ -33,6 +33,16 @@ pub fn built_in(
             },
             [] => None,
         },
+        [tool, args @ ..] if base(tool) == "ctest" => {
+            let mut options = args.iter().skip_while(|word| word.as_str() != "--test-dir");
+            let dir = match options.next() {
+                Some(_) => options.next().map(String::as_str),
+                None if args.iter().any(|word| word.starts_with("--preset")) => None,
+                None => Some("."),
+            };
+            tested.extend(dir.and_then(|path| place(from, path, env)));
+            None
+        }
         [tool, args @ ..] if base(tool) == "ninja" => {
             let mut args = args.iter().skip_while(|arg| !arg.starts_with("-C"));
             match args.next().map(|arg| &arg[2..]) {

@@ -13,6 +13,8 @@ The code is FG6016. Find out why the first attempt failed, and do not hide the r
 | CTest | a test that fails beside others runs once more alone. Later runs keep it apart |
 | a `custom` with `report` | a test that its JUnit report shows with a retry is red: `flakyFailure`, `flakyError`, `rerunFailure`, `rerunError`, or a `fastgate.retries` property above zero |
 
+For a `custom` check that copies `reporters/vitest-retries.mjs`, use Vitest 5.1 or newer. Vitest 3 cannot load that reporter. On Vitest 4 a test that passed only on retry can look like a clean pass. This limit applies only to the copied JUnit reporter.
+
 ## A test that passes only sometimes
 
 Run it many times with `--no-cache`:

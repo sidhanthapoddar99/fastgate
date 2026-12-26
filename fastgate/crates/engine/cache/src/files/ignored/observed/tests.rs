@@ -43,7 +43,7 @@ fn a_link_is_followed_once_for_every_walk_of_the_observation() {
     fastgate_base::fs::link::symlink(&root.join("real"), &root.join("link")).unwrap();
     let seen = Observation::default();
     let first = seen.real(&root.join("link")).unwrap();
-    fs::remove_file(root.join("link")).unwrap();
+    crate::test_temp::remove_folder_link(&root.join("link"));
     // The same moment gives the same answer, without asking the system again.
     assert_eq!(seen.real(&root.join("link")).unwrap(), first);
     assert_eq!(

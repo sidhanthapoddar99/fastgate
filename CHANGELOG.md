@@ -10,6 +10,15 @@ Changed
 - If a graph log or pack denies access, fastgate puts the graph aside when it can and starts fresh. Restoring access cannot bring a failed check’s earlier pass back.
 - The comparison report and `fastgate analyze graph` are gone. Use `fastgate why <check>` for a check's decision.
 
+Fixed
+
+- On Windows, fastgate now finds a version manager's `.exe` in its own `bin` or `libexec` folder. Python packages installed from the checkout can reuse a pass across worktrees when their file URLs differ only in the checkout path.
+- A Rust group with short tests can now start while another group still has long tests queued.
+- When both home settings files exist, the warning tells you to keep the old file while older versions still use it.
+- Edits to an installed editable Python package now reach checks that name the package in `requirements.txt` or `setup.py`, as they already did for `pyproject.toml`.
+- `fastgate why` names changed recipe outputs when the run recorded them. It reports additions and removals together as a count.
+- In the same run, CTest commands wait for CMake and Ninja builds in the same directory, and builds wait for CTest to finish loading its libraries.
+
 ## 0.9.3
 
 Fixed

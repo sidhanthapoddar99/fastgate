@@ -403,6 +403,8 @@ fn the_restart_is_off_once_the_program_in_place_is_this_version_again() {
             match step {
                 0 if offered => {
                     *lock(&hands.does.in_place) = None;
+                    // A restart can fall due before the reader reports the change.
+                    assert!(!hands.does.still_in_place());
                     step = 1;
                 }
                 1 if !offered || frame.contains("did not restart") => {

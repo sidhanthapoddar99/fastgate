@@ -31,7 +31,10 @@ The commands do not share one default:
 - On `gate`, `--changed` takes no ref: `fastgate gate --changed main` is a usage error (FG1001, exit 2). Use `--delta main`. `run` takes both.
 - When nothing changed, `run --changed` exits 3 (FG6026), because it checked nothing. `gate`, `lint` and `typecheck` exit 0 and say so. A ref that does not exist makes `gate --delta` exit 3 and the other commands exit 2.
 - `fastgate gate --all` checks everything, also `when: change`, but never a check with `when: asked`. It names those that it left out.
-- A new file counts as changed, so you need no `git add` for it.
+- A new file that Git would add counts as changed, so you need no `git add` for it.
+- `--changed` can miss an edit or a new file behind a tracked link to a file or folder that Git ignores. Name the destination in the check’s `reads`, for example `reads: [generated/input]` for a file or `reads: [generated/**]` for a folder.
+- If a link is untracked or filtered out, name the file it points to in `reads` too. A link to a document such as `guide.md` can otherwise miss an edit even in a plain run.
+- In a fresh worktree, run the group once before relying on `--changed` for ignored inputs learned in another worktree. Declare those inputs in `reads` to cover the first run.
 - The file that this command's own output goes to is no change, as in `fastgate run --changed HEAD > out.txt`, when Git does not track it and it was empty. Put the file of `| tee out.txt` outside the project, because fastgate can't tell who writes it.
 
 ## `fastgate plan`
@@ -72,6 +75,8 @@ Runs tests, and judges each one against its time limit. A test with no result is
 Exit 1 means that a test failed, crashed or ran over its limit, or that a build failed. Exit 3 means that something has no result, such as a test whose process the kernel ended for memory, or that `--changed` found no change. When the tests of a Rust group do not build, its doctests do not run either, and the log says so.
 
 ## `fastgate gate`
+
+Keep the checkout stable until the gate ends. A file edited and restored during a test can escape the gate’s before and after checks. Rerun the gate if that happens.
 
 Runs four rungs in order, under one share of the machine:
 
@@ -137,6 +142,8 @@ Both exit 0 when no change needed a check.
 - Each home keeps its own. A trial with its own `FASTGATE_HOME` leaves its services there, so run `FASTGATE_HOME=<that home> fastgate resources gc` before you delete the folder. Once it is gone, no command can end them.
 
 ## Reading results afterwards
+
+When a recipe made a check run again, `fastgate why api.unit` shows the modified output paths recorded for that check. It gives counts for additions, removals and modified paths it cannot show. A run without a recorded comparison has no list of names.
 
 | Command | Shows |
 |---|---|

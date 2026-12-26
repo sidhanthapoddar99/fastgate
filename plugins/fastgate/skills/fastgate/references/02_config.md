@@ -143,6 +143,8 @@ A `wrap` starts around each program, so it must be quick, stay in its folder and
 
 ## The computer's settings
 
+If fastgate warns about an old settings file beside `fastgate.yaml`, keep that file until every project uses a version that reads the YAML settings.
+
 `~/.fastgate/fastgate.yaml` (or `fastgate.yaml` in `$FASTGATE_HOME`) belongs to the user, so ask before you edit it. A key that this version does not know is only a warning there, because every installed version reads the file. A setting that can change a result, such as the version of a tool, is an error there: a check would be green on one computer and red on another.
 
 | Key | Meaning |

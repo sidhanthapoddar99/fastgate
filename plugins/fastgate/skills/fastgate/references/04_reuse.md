@@ -49,8 +49,9 @@ A check that writes into a shared folder makes every check that reads the folder
 - **The settings of its test tool,** also above the boundary: `conftest.py` and pytest's config, the configs of Vitest, Jest and Bun with the files they name, `Directory.Build.props`, `go.work`, `CMakeLists.txt`.
 - **Its recipes and services:** what they read, their commands, `env` and `args`, and every file that a recipe made, or only those that the check's `reads` names. The values of `request` never count.
 - **The settings that it uses,** by their value and not by their file. So a new `merge.into` or another boundary runs nothing again. `description`, `limit`, `case-limit`, `parallel`, `fail-fast` and `quiet` never count.
-- **The tools:** the version of the runner, of each program that a command names (including inside `sh -c` and scripts that it starts), and what a version manager such as mise picks. A file, folder or script that a command names counts by its content. A data file that Git ignores doesn't count by its name in a command, because most such files are output: for `run: [grep, -q, ok, made/word]` write `reads: [made/word]` too.
-- **The packages:** `node_modules`, `vendor` and a Python environment by the record of the package manager.
+- **The tools:** the version of the runner, of each program that a command names (including inside `sh -c` and scripts that it starts), and what a version manager such as mise picks. On Windows, fastgate also looks for the manager's `.exe` in its own `bin` and `libexec` folders. A file, folder or script that a command names counts by its content. A data file that Git ignores doesn't count by its name in a command, because most such files are output: for `run: [grep, -q, ok, made/word]` write `reads: [made/word]` too.
+- **The packages:** `node_modules`, `vendor` and a Python environment by the record of the package manager. In a Python package's `file://` URL, fastgate replaces the checkout path with the same marker in every worktree, including on Windows.
+- For editable Python installs, fastgate looks for the installed package name in `pyproject.toml`, `requirements.txt` and `setup.py`. If a script builds that name at runtime or the folder has a different name, list the library’s boundary in `uses`, for example `uses: [shared]`.
 - **The variables** that the check sees (`02_config.md` § The variables that a check sees).
 - **The files that count for every check,** such as lockfiles and tool pins: `02_config.md` § What counts for a pass, and `.fastignore`.
 
@@ -161,8 +162,8 @@ A reused pass can be wrong when one of these decides the result. Write `reuse: f
 - the path of the checkout, such as its length or a space in it, because worktrees share passes;
 - the time of a file;
 - another branch (unless a command or script asks Git for it, such as `git branch`, `symbolic-ref`, `rev-parse --symbolic-full-name` or `--abbrev-ref`, `status --branch` or `-sb`, `name-rev`, `describe --all`, or `--format=%D`), and the settings in `.git/config`;
-- a program that a test starts from Cargo's `target/`. Name it: `reads: [target/debug/app]`;
-- an installed package that a person edited by hand;
+- a helper program that a Rust test starts from another crate’s build output. Name it in the group’s `reads`, for example `reads: [target/debug/helper]`. Keep other builds out of that folder while tests run, since replacing a program mid-run can change what the test executes;
+- an installed package that a person edited by hand, including one in the `.tox` or `.nox` cache. If a check depends on such edits, name the files it reads, for example `reads: [.tox/py/pkg.py, .nox/py/pkg.py]`;
 - an image behind a tag, when a service starts it. Pin the tag (`18_resources.md` § Docker and Compose).
 
 ## How fastgate checks itself
@@ -178,6 +179,8 @@ In about one run in a hundred it runs one reused check again and compares. When 
 | FG2051 | some ignored files could not be watched | name the files that tests read in `reads`. The pass is stored all the same |
 
 ## Cargo's blind spots
+
+The Cargo query that picks packages for a change runs without the group’s `env` and `wrap`. If these change the dependency graph, run the whole group by name, for example `fastgate run api.unit`.
 
 Cargo decides by file times whether a crate is fresh. fastgate compares the contents too. These stay hidden from both:
 

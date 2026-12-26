@@ -62,8 +62,7 @@ fn consumers(checkout: &Checkout, shared: bool) -> (Vec<Parts>, Vec<(OnDisk, Pat
 fn times(read: &[(OnDisk, PathBuf)], what: OnDisk, checkout: &Checkout, path: &str) -> usize {
     let full = fastgate_base::path::canonical(checkout.dir.path()).unwrap();
     let full = full.join(path);
-    let full = full.to_str().unwrap().trim_end_matches('/');
-    let same = |(kind, at): &&(OnDisk, PathBuf)| *kind == what && at.to_str() == Some(full);
+    let same = |(kind, at): &&(OnDisk, PathBuf)| *kind == what && at == &full;
     read.iter().filter(same).count()
 }
 

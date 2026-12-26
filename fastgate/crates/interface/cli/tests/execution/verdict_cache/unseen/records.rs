@@ -310,6 +310,26 @@ fn a_package_that_is_new_gone_or_updated_selects_its_targets() {
 /// those that it names itself. Another one in the same environment is not.
 #[test]
 fn a_package_used_where_it_lies_counts_for_who_names_it() {
+    follows_package(
+        "api/pyproject.toml",
+        "[project]\nname = 'api'\ndependencies = ['My_Shared>=1']\n",
+    );
+}
+
+#[test]
+fn a_requirements_file_names_an_editable_dependency() {
+    follows_package("api/requirements.txt", "-e ../libs/my_shared\n");
+}
+
+#[test]
+fn a_setup_script_names_an_editable_dependency() {
+    follows_package(
+        "api/setup.py",
+        "setup(name='api', install_requires=['My_Shared>=1'])\n",
+    );
+}
+
+fn follows_package(path: &str, requires: &str) {
     let project = Project::custom(&command_of("note, data/**, api/**"));
     project.write(".gitignore", "/.venv/\n");
     project.write("note", "echo run >> 'GIT/ran'\n");
@@ -317,7 +337,7 @@ fn a_package_used_where_it_lies_counts_for_who_names_it() {
     let manifest = |name: &str, needs: &str| {
         format!("[project]\nname = \"{name}\"\ndependencies = [{needs}]\n")
     };
-    project.write("api/pyproject.toml", &manifest("api", "\"My_Shared>=1\""));
+    project.write(path, requires);
     let root = project.root().canonicalize().expect("a folder");
     for (name, needs) in [
         ("my_shared", "\"core\""),

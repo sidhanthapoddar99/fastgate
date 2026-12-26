@@ -16,9 +16,9 @@
 //!   from it. A launch that waits for memory goes first, unless the build started with fewer jobs
 //!   than the end of the running cases gives it ([`Table::lacks_jobs`]). When the run gets narrower,
 //!   the build gives back each job that no compiler uses ([`Table::over`]).
-//! - Among the cases a free slot goes to the target whose next case comes first in the one order of
-//!   the run ([`Next`]). Between equals, such as cases that no run has timed, it goes to the target
-//!   with the fewest running, so no target waits until another has started all of its own. A target
+//! - Listings, failed cases and untimed cases go first. Among timed passing cases a target with
+//!   none running gets a turn before one with cases running. Within each set the longest case
+//!   goes first ([`Next`]), then the target with fewer cases running. A target
 //!   whose launch does not fit now, such as a doctest call beside its last case, holds back nobody.
 //! - A case that waits for a timer or a server holds a slot and uses no core. So while the cores are
 //!   seen idle, one case at a time starts beyond the slots. It is charged its whole memory, so the

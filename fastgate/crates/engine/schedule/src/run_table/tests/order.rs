@@ -429,9 +429,8 @@ fn next_case(place: u32, failed: bool, takes: Takes) -> Ask<'static> {
     }
 }
 
-/// The run has one order for the cases of all its targets, whatever the targets' own places are.
 #[test]
-fn a_free_slot_goes_to_the_case_that_comes_first_in_the_run() {
+fn idle_targets_get_their_turn_in_case_order() {
     let listing = |place| Ask::Case {
         place,
         next: Next::Listing,
@@ -481,4 +480,21 @@ fn targets_without_recorded_times_share_the_slots() {
         }
     }
     assert_eq!(few, 4);
+}
+
+#[test]
+fn a_waiting_target_gets_a_case_before_a_busy_one_gets_another() {
+    let mut table = table(16 * GIB, 8);
+    let long = next_case(0, false, Takes::Millis(800));
+    let quick = next_case(1, false, Takes::Millis(25));
+    for _ in 0..8 {
+        assert!(starts(&mut table, "busy", long));
+    }
+    assert!(!starts(&mut table, "waiting", quick));
+    granted(&mut table, "busy", CASE_ENDED);
+    assert!(!starts(&mut table, "busy", long));
+    assert!(starts(&mut table, "waiting", quick));
+    granted(&mut table, "busy", CASE_ENDED);
+    assert!(!starts(&mut table, "waiting", quick));
+    assert!(starts(&mut table, "busy", long));
 }
