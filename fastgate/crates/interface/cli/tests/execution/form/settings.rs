@@ -78,6 +78,8 @@ fn the_gate_asks_for_the_tests_whose_tool_reads_a_changed_setting() {
         ("tsconfig.json", "web.unit"),
         ("go.work", "go.unit"),
         ("Directory.Packages.props", "cs.unit"),
+        ("Directory.Build.targets", "cs.unit"),
+        ("global.json", "cs.unit"),
         ("nuget.config", "cs.unit"),
         ("CMakePresets.json", "c.unit"),
         ("native/CMakeLists.txt", "c.unit"),

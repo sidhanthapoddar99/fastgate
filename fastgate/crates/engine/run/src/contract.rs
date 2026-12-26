@@ -7,7 +7,7 @@ pub use programs::{LazyGraphOpener, ProgramGraph, ProgramReds, ProgramWork, Prog
 
 use crate::case::{CaseId, CaseResult};
 use crate::process::Launcher;
-use fastgate_reuse::compiled::CompiledInputs;
+use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use fastgate_workspace::config::Run;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -308,6 +308,22 @@ pub struct Built {
     /// Files that say that the build folder still holds this build, while each of them has the content
     /// of this digest. Empty when the runner has no such files.
     pub held_by: Vec<(PathBuf, [u8; 32])>,
+}
+
+impl Built {
+    /// A project file the runner loaded, checked and saved like a compiler input.
+    pub fn loaded_file(&mut self, root: &Path, path: &Path, digest: [u8; 32]) {
+        use std::path::Component;
+        if !path.components().all(|p| matches!(p, Component::Normal(_)))
+            || fastgate_base::forbidden(path)
+        {
+            return;
+        }
+        let mut read = CompiledInputs::default();
+        read.files
+            .insert(root.join(path), CompiledDigest::File(digest));
+        self.compiled_inputs.get_or_insert_default().merge(read);
+    }
 }
 
 /// Whether a shared build record needs the builder's compiler version answer.
