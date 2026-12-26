@@ -24,6 +24,10 @@ pub(super) struct Graph {
 }
 
 impl Graph {
+    pub(super) fn resolved(&self) -> bool {
+        self.sources.is_some()
+    }
+
     pub(super) fn new(
         inventory: Metadata,
         manifest: &Path,

@@ -4,6 +4,9 @@
 
 Changed
 
+- `fastgate why api.lint --changed HEAD` shows which file selected a lint, format or type check. Its last cache decision still appears separately.
+- When Cargo cannot supply the dependency graph offline, FG4028 explains why a Rust group keeps its full package list.
+- When none of a Rust group's packages supports doctests, FG6013 suggests removing the doctest group.
 - After at least five seconds waiting for a build folder or the queue, `fastgate run`, `fastgate gate` and `run.log` show the wait and its reason, such as `waited 1m35s for memory`.
 - A run alone in the queue can start up to a quarter of a second sooner when other programs fit in the CPU reserve.
 - Before it asks the queue, a gate checks the saved passes of custom lint, format, typecheck and check commands together. It still reads their inputs a second time before reusing a pass.

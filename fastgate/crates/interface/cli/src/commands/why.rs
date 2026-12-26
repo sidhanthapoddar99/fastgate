@@ -76,11 +76,6 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let run = m.get_one::<String>("run");
     let resolved = resolve_why_target(&loaded, asked, run.is_some())?;
     let name = resolved.as_str();
-    if run.is_none()
-        && let Some(outcome) = unit(&loaded, name)?
-    {
-        return Ok(outcome);
-    }
     let run = run.map(|asked| internal(&loaded, asked)).transpose()?;
     let source = if run.is_some() { "recorded" } else { "current" };
     let target = match &run {
@@ -89,18 +84,26 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
             explain::recorded(&loaded.root, &project, run, name)
         }
         None => {
-            let opened = crate::commands::queue::project::Checkout::new(&loaded.root);
             let changed = m.get_one::<String>("changed").map(String::as_str);
-            if !loaded.project.resource.is_empty() && changed.is_some() {
-                // Prove the same launch environment the test command and plan use.
-                super::run::session_environment::enter(&loaded.root, &loaded.config)?;
-            }
-            current_selection(&loaded, &opened, name, changed)?.map(|selection| explain::Target {
+            let check = loaded.config.checks.get(name);
+            let selection = if changed.is_some() || check.is_none() {
+                current_selection(&loaded, name, changed)?
+            } else {
+                None
+            };
+            let mut current = selection.map(|selection| explain::Target {
                 selection,
                 execution: None,
-                cache: latest_cache(&loaded, name),
+                cache: None,
                 waits: Vec::new(),
-            })
+            });
+            if let Some(check) = check {
+                return unit(&loaded, name, check.unit.tool, current);
+            }
+            if let Some(target) = &mut current {
+                target.cache = latest_cache(&loaded, name);
+            }
+            current
         }
     };
     let text = target.as_ref().map_or_else(
@@ -127,7 +130,6 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
 /// default test target still answers for its checks.
 fn current_selection(
     loaded: &fastgate_workspace::config::Loaded,
-    opened: &crate::commands::queue::project::Checkout,
     name: &str,
     changed: Option<&str>,
 ) -> Result<Option<explain::Selection>, Failure> {
@@ -135,6 +137,11 @@ fn current_selection(
         return Ok(None);
     };
     if let Some(reference) = changed {
+        let opened = crate::commands::queue::project::Checkout::new(&loaded.root);
+        if !loaded.project.resource.is_empty() {
+            // Prove the same launch environment the test command and plan use.
+            super::run::session_environment::enter(&loaded.root, &loaded.config)?;
+        }
         let made = crate::commands::plan::changed(
             loaded,
             reference,
@@ -227,16 +234,13 @@ fn latest_cache(
 }
 
 /// The explanation of a lint, format or type-check unit: the last decision about its pass and, for
-/// TypeScript, which program checks it. None for a test target. A unit has no test selection to
-/// explain, so `run_id` and `explanation` are null, as the schema allows.
+/// TypeScript, which program checks it. A change set also explains the current selection.
 fn unit(
-    loaded: &fastgate_workspace::config::Loaded,
+    loaded: &Loaded,
     name: &str,
-) -> Result<Option<Outcome>, Failure> {
-    let Some(check) = loaded.config.checks.get(name) else {
-        return Ok(None);
-    };
-    let tool = check.unit.tool;
+    tool: fastgate_workspace::check::Tool,
+    explanation: Option<explain::Target>,
+) -> Result<Outcome, Failure> {
     let mut outcome = Outcome::new();
     let mut text = if tool.checks_typescript() {
         let mut chosen = crate::selection::checkers(&mut loaded.clone(), &[name.to_owned()])?;
@@ -247,20 +251,21 @@ fn unit(
     } else {
         format!("{name}: a check with {}\n", tool.name())
     };
+    if let Some(target) = &explanation {
+        text.push_str(&describe(loaded, name, target));
+    }
     let cache = latest_cache(loaded, name);
     match &cache {
         Some(cache) => describe_cache(loaded, &mut text, cache),
         None => text.push_str("cache: no run of it is recorded in this checkout\n"),
     }
-    Ok(Some(
-        outcome
-            .text(text)
-            .field("target", name)
-            .field("source", "current")
-            .field("run_id", None::<String>)
-            .field("explanation", None::<explain::Target>)
-            .field("cache", cache),
-    ))
+    Ok(outcome
+        .text(text)
+        .field("target", name)
+        .field("source", "current")
+        .field("run_id", None::<String>)
+        .field("explanation", explanation)
+        .field("cache", cache))
 }
 
 fn describe(loaded: &Loaded, name: &str, target: &explain::Target) -> String {
