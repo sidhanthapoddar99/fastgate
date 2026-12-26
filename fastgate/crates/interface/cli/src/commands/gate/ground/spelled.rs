@@ -1,6 +1,8 @@
-//! The files that a target's `reads` spell out. Each is an input by the project's own word, also
-//! where Git does not know it, as for a settings file that it ignores. What a glob or a folder takes
-//! in says less, because tests write their reports there.
+//! The files that a target's `reads` spell out, plus unlisted files matched by a glob in `reads`
+//! for a part answered by a kept pass in this gate. A spelled-out file is always an input by the
+//! project's own word, also where Git does not know it; a file matched only by a glob counts as an
+//! input only for a part whose pass answered without running, because a part that ran may write
+//! reports there.
 
 use fastgate_base::forbidden;
 use fastgate_base::fs::{inspect::Identity, regular};
@@ -23,6 +25,8 @@ const MOST: usize = 4 << 20;
 pub(super) struct Spelled {
     /// Each name from the project's folder, with the targets that spell it out.
     readers: BTreeMap<String, BTreeSet<String>>,
+    /// Unlisted files matched by a glob in `reads` for targets answered by a kept pass.
+    glob_readers: BTreeMap<String, BTreeSet<String>>,
     /// Those that Git lists nowhere, as the last look found them. `None` where there is no file.
     unlisted: BTreeMap<String, Option<Seen>>,
 }
@@ -54,17 +58,54 @@ impl Spelled {
         Self {
             unlisted: unlisted.collect(),
             readers,
+            glob_readers: BTreeMap::new(),
         }
     }
 
-    /// The targets that spell out `name`.
+    /// Records unlisted files matched by a reused target's `reads` globs from the key look,
+    /// without walking directories again.
+    pub(super) fn remember(
+        &mut self,
+        loaded: &Loaded,
+        repo: &Repo,
+        files: &Files,
+        reads: &BTreeMap<String, Vec<String>>,
+    ) {
+        for (unit, paths) in reads {
+            for name in paths {
+                let top = super::from_top(loaded, repo, name);
+                if top.is_some_and(|path| files.lists(Path::new(&path))) {
+                    continue;
+                }
+                self.glob_readers
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(unit.clone());
+                self.unlisted
+                    .entry(name.clone())
+                    .or_insert_with(|| Seen::at(&loaded.root.join(name), None));
+            }
+        }
+    }
+
+    /// The targets that spell out `name`, or reused a pass over a glob matching it.
     pub(super) fn readers<'s>(&'s self, name: &str) -> impl Iterator<Item = &'s String> {
-        self.readers.get(name).into_iter().flatten()
+        self.readers
+            .get(name)
+            .into_iter()
+            .flatten()
+            .chain(self.glob_readers.get(name).into_iter().flatten())
     }
 
     /// Whether the config of `target` spells out `name`.
     pub(super) fn by(&self, target: &str, name: &str) -> bool {
         let readers = self.readers.get(name);
+        readers.is_some_and(|readers| readers.contains(target))
+    }
+
+    /// Whether `target` reused a pass over an unlisted `reads` glob that matched `name`.
+    pub(super) fn by_glob(&self, target: &str, name: &str) -> bool {
+        let readers = self.glob_readers.get(name);
         readers.is_some_and(|readers| readers.contains(target))
     }
 

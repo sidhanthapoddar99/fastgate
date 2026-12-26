@@ -93,7 +93,9 @@ pub(super) fn gather(
     let hash_dir = place.built.dir.with_file_name(HASHES);
     std::fs::create_dir_all(&hash_dir).ok()?;
     let moment = clock::now(&hash_dir).ok()?;
-    let index = RefCell::new(Index::load(&hash_dir));
+    let mut index = Index::load(&hash_dir);
+    index.learn(&programs_of(place, ids), moment, place.width as usize);
+    let index = RefCell::new(index);
     let hash = |path: &Path| {
         index
             .borrow_mut()
@@ -144,6 +146,13 @@ pub(super) fn gather(
     let _ = index.borrow().keep(&hash_dir);
     let folders = gathered.listed.into_inner();
     Some(Gathered { found, folders })
+}
+
+/// The program of each test of `ids`, once each.
+fn programs_of<'a>(place: &Place<'a>, ids: &[CaseId]) -> Vec<&'a Path> {
+    let program = |id| place.tests.program(id, &place.built.dir);
+    let programs: BTreeSet<&Path> = ids.iter().filter_map(program).collect();
+    programs.into_iter().collect()
 }
 
 /// The facts found for each test, or why it can keep no pass.
@@ -216,15 +225,19 @@ fn attach_byte_names(
         .filter(|rel| !reads.is_claimed(rel))
         .cloned();
     let scanner = ByteScanner::new(hash_dir, checkout_candidates, &ctx.artifacts.helper_exes);
-    for (id, start) in started {
+    let programs = started.iter().filter_map(|(id, start)| {
+        let facts = found.get(id)?.as_ref().ok()?;
+        Some((facts.program, start.program.as_path()))
+    });
+    scanner.look(programs, place.width as usize);
+    for (id, _) in started {
         let Some(slot) = found.get_mut(id) else {
             continue;
         };
         let Ok(facts) = slot else {
             continue;
         };
-        let Some((matched_checkout, matched_exes)) = scanner.matched(&start.program, facts.program)
-        else {
+        let Some((matched_checkout, matched_exes)) = scanner.matched(facts.program) else {
             *slot = Err("its program cannot be read".to_owned());
             continue;
         };

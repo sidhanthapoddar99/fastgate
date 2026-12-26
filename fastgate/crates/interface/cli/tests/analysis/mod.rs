@@ -2,6 +2,7 @@ mod check_tree;
 mod config_files;
 mod evidence;
 pub(crate) mod gate;
+mod key_and_selection;
 mod lint;
 mod mypy_cache;
 mod native_inputs;

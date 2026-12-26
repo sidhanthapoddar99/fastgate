@@ -14,10 +14,15 @@ Changed
 - **The run graph now decides reuse by default (`run-graph: decide`).** Kept passes are still written beside it. `run-graph: beside` and `run-graph: off` in `~/.fastgate/fastgate.yaml` stay as the way back.
 - **Projects already on 0.9.1 reuse their graph at once.** Tests, lint, format, type checks, and `custom` checks do not run again after the update. Only checks that 0.9.1 did not record in the graph run once more: always-run checks in a whole gate, and projects that had `run-graph: off` or came straight from 0.9.0.
 - **A check runs again while another run of the same work, on the same files, is open.** Once the first run ends green, later runs reuse it.
+- An edit of the computer's own `~/.fastgate/fastgate.yaml` starts no check when a project takes nothing from it, such as `run-graph`, `reserve` or `retention`. This holds since 0.9.1.
 - **Every command asks the run graph when it decides.** That covers `fastgate plan`, `fastgate why`, `--cache-shadow`, lint, format, type check, `custom` checks, narrowed `reuse: whole` checks, and a whole gate's 24-hour reuse of always-run checks.
 
 Fixed
 
+- **Changed or removed recipe `writes` files now reach changed-only selection:** editing or deleting a file that a recipe makes (whether tracked in Git or ignored) selects the checks behind that recipe in `plan --changed`, `run --changed` and `gate`, matching what their cache keys already count.
+- **Programs named inside `sh -c` and project scripts count in the pass key:** replacing a tool named at the start of a simple command (by absolute path or on `PATH`) invalidates stored passes, with each program resolved once per run. Checks whose command or script starts programs outside the built-in tool list get a new key and run once more after updating.
+- **Untracked and ignored files matched by a glob in `reads` count as inputs for reused parts in a gate:** editing one while the gate runs now refuses with `FG9013` when a reader was answered by a kept pass without running (unless the check that writes it names it in `writes` or a recipe); parts that ran in the gate keep the previous rule.
+- **More Git branch queries count the branch in the pass key:** `--symbolic-full-name`, `--symbolic`, `status --branch`, `status -sb`, `--decorate`, `%D`/`%d`, `name-rev`, and `describe --all` now invalidate passes when switching or detaching `HEAD` on the same commit.
 - **An unchanged run of a project with many files is faster:** it no longer looks at each tracked file to find its own output, and no longer sorts all names for test settings that no check of the project has.
 - **`looks` no longer counts as `reads`:** `looks` checks only existence and kind, so editing the content of a file under `looks` keeps earlier passes, adding/removing/renaming triggers the check, and naming a folder in `looks` no longer emits `FG4014`.
 - **Boundary `variables: { keep, remove }` stays scoped to that boundary:** `variables.keep` and the new `variables.remove` in a boundary file apply only to that boundary's tests and `custom`, so other boundaries keep their passes when a kept or removed variable changes.

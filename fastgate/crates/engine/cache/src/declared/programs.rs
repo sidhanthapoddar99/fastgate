@@ -1,6 +1,7 @@
 //! The programs that a target is run with: each is found as the target's own search finds it, and is
 //! read whole.
 
+use super::listing::Listing;
 use super::managers::{self, Program, Which};
 use super::{Request, blocked, refusal};
 use crate::Unkeyable;
@@ -10,15 +11,21 @@ use fastgate_base::forbidden;
 use fastgate_base::parallel::ordered_beside_waits;
 use fastgate_base::path::{AskedPaths, GuardedPath};
 use fastgate_base::threads;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The most threads that ask version managers at once in one snapshot.
 const MAX_THREADS: usize = 8;
 
 type ToolInputs = BTreeSet<(PathBuf, InputKind)>;
+type PlacePrograms = (PathBuf, OsString, HashMap<String, (bool, Arc<ToolInputs>)>);
+
+/// Resolved inputs for plain (non-shim) programs and misses within one moment, so each word is
+/// resolved once across all targets of a run. The `bool` records whether an executable was found.
+#[derive(Default)]
+pub(super) struct Resolved(Mutex<Vec<PlacePrograms>>);
 
 /// One search for the programs of a target.
 #[derive(Clone, Copy)]
@@ -30,10 +37,36 @@ pub(super) struct Search<'a> {
     pub(super) waits: &'a (dyn Fn() + Sync),
 }
 
-pub(super) fn tools(request: &Request<'_>, paths: &AskedPaths) -> Result<ToolInputs, Unkeyable> {
+pub(super) fn tools(request: &Request<'_>, listing: &Listing<'_>) -> Result<ToolInputs, Unkeyable> {
     let mut names: BTreeSet<&str> = request.around.programs.iter().copied().collect();
     names.extend(request.tools.iter().map(String::as_str));
-    let names: Vec<&str> = names.into_iter().collect();
+    let mut inputs = BTreeSet::new();
+    let mut uncached = Vec::new();
+    {
+        let cache = listing
+            .resolved_programs
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let place = cache
+            .iter()
+            .find(|(cwd, search, _)| cwd == request.cwd && search == request.search);
+        for name in names {
+            match place.and_then(|(_, _, map)| map.get(name)) {
+                Some((found, cached)) => {
+                    if !*found && request.tools.iter().any(|required| required == name) {
+                        return Err(refusal("a declared command executable was not found"));
+                    }
+                    inputs.extend(cached.iter().cloned());
+                }
+                None => uncached.push(name),
+            }
+        }
+    }
+    if uncached.is_empty() {
+        return Ok(inputs);
+    }
+    let paths = listing.paths();
     let work = |name: &&str, waits: &(dyn Fn() + Sync)| {
         let search = Search {
             request,
@@ -41,26 +74,57 @@ pub(super) fn tools(request: &Request<'_>, paths: &AskedPaths) -> Result<ToolInp
             waits,
         };
         resolve_one(search, name)
+            .map(|(found, inputs, cacheable)| ((*name).to_owned(), found, inputs, cacheable))
     };
-    let mut inputs = BTreeSet::new();
     let threads = threads::own_or_one().min(MAX_THREADS);
-    for found in ordered_beside_waits(&names, threads, work) {
+    let mut to_cache = Vec::new();
+    for resolved in ordered_beside_waits(&uncached, threads, work) {
         let unfinished = || refusal("a tool resolution worker did not finish");
-        inputs.extend(found.ok_or_else(unfinished)??);
+        let (name, found, tool_inputs, cacheable) = resolved.ok_or_else(unfinished)??;
+        if !found && request.tools.iter().any(|required| required == &name) {
+            return Err(refusal("a declared command executable was not found"));
+        }
+        inputs.extend(tool_inputs.iter().cloned());
+        if cacheable {
+            to_cache.push((name, (found, Arc::new(tool_inputs))));
+        }
+    }
+    if !to_cache.is_empty() {
+        let mut cache = listing
+            .resolved_programs
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let pos = cache
+            .iter()
+            .position(|(cwd, search, _)| cwd == request.cwd && search == request.search)
+            .unwrap_or_else(|| {
+                cache.push((
+                    request.cwd.to_owned(),
+                    request.search.to_owned(),
+                    HashMap::new(),
+                ));
+                cache.len() - 1
+            });
+        let map = &mut cache[pos].2;
+        for (name, entry) in to_cache {
+            map.entry(name).or_insert(entry);
+        }
     }
     Ok(inputs)
 }
 
-fn resolve_one(search: Search<'_>, name: &str) -> Result<ToolInputs, Unkeyable> {
+fn resolve_one(search: Search<'_>, name: &str) -> Result<(bool, ToolInputs, bool), Unkeyable> {
     let mut inputs = BTreeSet::new();
-    match resolve(search, name, &mut inputs)? {
-        Some(path) => executable(&mut inputs, path, search.paths)?,
-        None if search.request.tools.iter().any(|required| required == name) => {
-            return Err(refusal("a declared command executable was not found"));
+    let (found, cacheable) = resolve_tracking(search, name, &mut inputs)?;
+    let has_found = match found {
+        Some(path) => {
+            executable(&mut inputs, path, search.paths)?;
+            true
         }
-        None => {}
-    }
-    Ok(inputs)
+        None => false,
+    };
+    Ok((has_found, inputs, cacheable))
 }
 
 /// The program `name` starts for the target: the first one its search path finds, or the one a
@@ -71,6 +135,14 @@ pub(super) fn resolve(
     name: &str,
     inputs: &mut ToolInputs,
 ) -> Result<Option<PathBuf>, Unkeyable> {
+    Ok(resolve_tracking(search, name, inputs)?.0)
+}
+
+fn resolve_tracking(
+    search: Search<'_>,
+    name: &str,
+    inputs: &mut ToolInputs,
+) -> Result<(Option<PathBuf>, bool), Unkeyable> {
     let Search { request, paths, .. } = search;
     let asked = Mutex::default();
     let noted = (request.around.which).map(|which| managers::noting(which, &asked));
@@ -88,10 +160,12 @@ pub(super) fn resolve(
         inputs.insert((path.to_owned(), InputKind::Metadata));
     })?;
     drop(noted);
-    for manager in asked.into_inner().unwrap_or_else(PoisonError::into_inner) {
+    let managers = asked.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let cacheable = managers.is_empty();
+    for manager in managers {
         executable(inputs, manager, paths)?;
     }
-    Ok(found)
+    Ok((found, cacheable))
 }
 
 /// The folder and the search path that a program is looked for with, and the answers of the look

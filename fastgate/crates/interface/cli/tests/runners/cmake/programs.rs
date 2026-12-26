@@ -241,8 +241,14 @@ fn service(early: bool) {
             docker.display()
         ),
     );
-    let extra_env = if early { ", PATH: '/usr/bin:/bin'" } else { "" };
-    programs.config(ALONE, extra_env, "", "    wrap: [sh, wrap.sh]\n");
+    // Not every machine keeps CMake in `/usr/bin`.
+    let path = std::env::var("PATH").expect("a search path");
+    let extra_env = if early {
+        format!(", PATH: '{path}'")
+    } else {
+        String::new()
+    };
+    programs.config(ALONE, &extra_env, "", "    wrap: [sh, wrap.sh]\n");
     let source = test("a").replace(
         "return part_a()",
         &format!(

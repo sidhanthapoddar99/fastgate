@@ -28,6 +28,25 @@ fn a_file_is_hashed_once_while_it_keeps_its_identity() {
 }
 
 #[test]
+fn files_learned_at_once_are_known_and_one_that_is_gone_says_so_later() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let paths: Vec<_> = (0..9).map(|at| dir.path().join(format!("{at}"))).collect();
+    for (at, path) in paths.iter().enumerate().skip(1) {
+        fs::write(path, format!("{at}")).expect("a file");
+    }
+    let moment = later(dir.path());
+    let mut index = Index::load(dir.path());
+    let all: Vec<&Path> = paths.iter().map(|path| &**path).collect();
+    index.learn(&all, moment, 4);
+    assert_eq!((index.known.len(), index.added.len()), (8, 8 * RECORD));
+    let (third, _) = index.hash(&paths[3], moment).expect("a hash");
+    assert_eq!(third, <Hash>::from(Sha256::digest(b"3")));
+    index.learn(&all, moment, 4);
+    assert_eq!(index.added.len(), 8 * RECORD, "none is read again");
+    assert!(index.hash(&paths[0], moment).is_err());
+}
+
+#[test]
 fn a_file_written_at_or_after_the_moment_is_not_remembered() {
     let dir = tempfile::tempdir().expect("a folder");
     let moment = now(dir.path()).expect("the clock");

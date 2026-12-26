@@ -153,7 +153,9 @@ fn a_go_check_with_a_recipe_does_not_reuse_wide_go_cache_while_plain_keeps_it() 
             "plain2/plain2_test.go",
             "package plain2\nimport \"testing\"\nfunc TestPlain2(t *testing.T) {}\n",
         ),
-        (".gitignore", "helper.stamp\nstepped/helper_bin\n"),
+        // Go makes `helper_bin-go-tmp-umask` for a moment beside the program. Listed by Git, it is a
+        // file that changed while `plain` ran, and Go's saved results then count no more.
+        (".gitignore", "helper.stamp\nstepped/helper_bin*\n"),
     ]);
     let (doc, exit) = project.ask(&["run"]);
     assert_eq!(exit, 0, "{doc}");

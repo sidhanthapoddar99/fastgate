@@ -7,7 +7,7 @@ One-line install in PowerShell 5.1 or 7:
   irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1 | iex
 
 With options:
-  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.9.1 -To "$HOME\bin"
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.9.2 -To "$HOME\bin"
 
 Picks the Windows x86_64 or arm64 archive, verifies its SHA-256 against the release's SHA256SUMS,
 starts the new program once, and only then puts it in place. Any failure leaves an existing

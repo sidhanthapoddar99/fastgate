@@ -66,6 +66,8 @@ pub struct Listing<'a> {
     pub(super) observed: Arc<Observation>,
     /// What the paths beside the checkout lead to, shared as `observed` is.
     paths: Arc<AskedPaths>,
+    /// Resolved program inputs per `(cwd, search, name)`, shared by this moment's views.
+    pub(super) resolved_programs: Arc<super::programs::Resolved>,
     /// What targets keyed by the whole checkout share.
     pub(super) whole: Shared,
 }
@@ -126,6 +128,7 @@ impl<'a> Listing<'a> {
             stamps: Arc::default(),
             observed,
             paths: Arc::default(),
+            resolved_programs: Arc::default(),
             whole: Shared::default(),
         }
     }

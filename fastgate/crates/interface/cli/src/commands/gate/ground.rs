@@ -34,6 +34,7 @@ use fastgate_cache::ordinary::Results;
 use fastgate_diag::{Diagnostic, codes::lint};
 use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_lint::run::CommandBaseline;
+use fastgate_run::verdict_cache::Answered;
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
@@ -96,6 +97,8 @@ pub(super) struct Ground {
     native: BTreeMap<String, BTreeSet<String>>,
     /// The tests and the command units that did, one selection for each rung.
     commands: Vec<Picked>,
+    /// Those that were answered by a kept pass in this gate without running.
+    reused: BTreeSet<String>,
     /// Those that the gate will run and has not begun.
     ahead: BTreeSet<String>,
 }
@@ -166,6 +169,7 @@ impl Ground {
             beside: Snapshot::default(),
             native: BTreeMap::new(),
             commands: Vec::new(),
+            reused: BTreeSet::new(),
             ahead: BTreeSet::new(),
         }
     }
@@ -230,6 +234,16 @@ impl Ground {
     pub(super) fn runs(&mut self, picked: &Picked) {
         self.ahead.retain(|name| !picked.targets.contains(name));
         self.commands.push(picked.clone());
+    }
+
+    /// Records parts answered by kept passes in this gate and any unlisted files matched by their
+    /// `reads` globs from the key look.
+    pub(super) fn remember(&mut self, loaded: &Loaded, repo: &Repo, answered: &Answered) {
+        self.reused.extend(answered.passes.keys().cloned());
+        if let Ok(files) = &self.files {
+            self.spelled
+                .remember(loaded, repo, files, &answered.glob_reads);
+        }
     }
 
     /// Looks again at the end of `stage`, and says what the parts did not all read alike.

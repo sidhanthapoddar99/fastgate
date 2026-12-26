@@ -262,3 +262,85 @@ fn an_edit_behind_a_link_during_the_tests_is_never_green() {
         }
     }
 }
+
+#[test]
+fn a_gate_must_recheck_an_untracked_input_named_by_a_glob() {
+    if guard_off() {
+        return;
+    }
+    for ignored in [false, true] {
+        let check = format!("{WAITS} {}", holds("other"));
+        let sample = sample_in(
+            fixture(),
+            (SETTINGS, "notes/*.json"),
+            (&holds("ok"), ""),
+            &check,
+            ignored,
+        );
+        let (warm, _) = sample.json(&["run", "app.tests"]);
+        assert_eq!(warm["ok"], true, "{warm:#}");
+        let doc = paused(&sample, &["--all"], edit);
+        assert!(
+            doc["rungs"][2]["details"]["targets"][0]["reused"].is_object(),
+            "ignored={ignored}: {doc:#}"
+        );
+        refused(&doc, SETTINGS, "checks after the tests");
+    }
+}
+
+/// A reader that ran in this gate may rewrite an untracked, non-code file below its own `reads`
+/// glob as its own report, matching 0.9.1.
+#[test]
+fn a_reader_that_ran_may_rewrite_an_untracked_file_under_its_own_glob() {
+    if guard_off() {
+        return;
+    }
+    let rewrite = format!("echo other > {SETTINGS}");
+    let sample = sample_in(
+        fixture(),
+        (SETTINGS, "notes/*.json"),
+        (&rewrite, ""),
+        "true",
+        false,
+    );
+    let doc = gate(&sample, &["--all"], 0);
+    assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
+}
+
+/// When a reader is reused and another check of the gate rewrites an untracked file under its
+/// `reads` glob without naming it in `writes`, the gate refuses and tells how `writes` helps.
+#[test]
+fn a_reused_reader_refuses_when_another_check_rewrites_a_file_under_its_glob() {
+    if guard_off() {
+        return;
+    }
+    let rewrite = format!("echo other > {SETTINGS}");
+    let sample = sample_in(
+        fixture(),
+        (SETTINGS, "notes/*.json"),
+        (&holds("ok"), ""),
+        &rewrite,
+        false,
+    );
+    let (warm, _) = sample.json(&["run", "app.tests"]);
+    assert_eq!(warm["ok"], true, "{warm:#}");
+    let doc = gate(&sample, &["--all"], 3);
+    assert!(
+        doc["rungs"][2]["details"]["targets"][0]["reused"].is_object(),
+        "{doc:#}"
+    );
+    refused(&doc, SETTINGS, "checks after the tests");
+    let notes = doc["diagnostics"][0]["notes"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    assert!(
+        notes.contains("`writes` of the check that makes it"),
+        "{doc:#}"
+    );
+}

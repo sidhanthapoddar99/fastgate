@@ -178,11 +178,19 @@ impl<'a> Blocks<'a> {
     }
 
     /// Each block that must run again because of one of `changed`, paths from the project's main
-    /// folder, or of a file that Git ignores, with that path.
-    pub fn moved(&self, changed: &[String], look: Option<&Arc<Look>>) -> BTreeMap<String, String> {
+    /// folder, or because of a file that it made or that Git ignores. `untracked` are the paths in
+    /// `changed` that Git does not track.
+    pub fn moved(
+        &self,
+        (changed, untracked): (&[String], &BTreeSet<String>),
+        look: Option<&Arc<Look>>,
+    ) -> BTreeMap<String, String> {
         let moment = Moment::at(look);
         let names = self.config.recipes.blocks.keys();
-        let moved = |name: &String| Some((name.clone(), self.moved_by(name, changed, &moment)?));
+        let moved = |name: &String| {
+            let why = self.moved_by(name, (changed, untracked), &moment)?;
+            Some((name.clone(), why))
+        };
         names.filter_map(moved).collect()
     }
 }

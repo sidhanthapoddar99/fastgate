@@ -57,7 +57,7 @@ Projects that manage tools with mise can pin a release in `mise.toml` via its `g
 
 ```toml
 [tools]
-"github:sidhanthapoddar99/fastgate" = "0.9.1"
+"github:sidhanthapoddar99/fastgate" = "0.9.2"
 ```
 
 Update a mise-managed copy with `mise upgrade`; `fastgate update` refuses to replace it.

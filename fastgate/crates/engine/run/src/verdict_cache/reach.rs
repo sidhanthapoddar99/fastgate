@@ -34,7 +34,16 @@ const DEEPEST: u8 = 4;
 const ELSEWHERE: [&str; 3] = ["kubectl", "scp", "ssh"];
 
 /// Words that ask Git for the name of the branch, which two checkouts of one commit differ in.
-const BRANCH: [&str; 4] = ["--abbrev-ref", "--show-current", "branch", "symbolic-ref"];
+const BRANCH: [&str; 8] = [
+    "--abbrev-ref",
+    "--decorate",
+    "--show-current",
+    "--symbolic",
+    "--symbolic-full-name",
+    "branch",
+    "name-rev",
+    "symbolic-ref",
+];
 
 /// What a command may ask for although no file it reads shows the answer.
 #[derive(Clone, Copy, Debug, Default)]
@@ -309,6 +318,8 @@ impl Reader<'_> {
         };
         if line.origin == Origin::Call && line.started {
             self.found.programs.extend(line.words.first().cloned());
+            let inner = argv::program(&line.words);
+            self.found.programs.extend(inner.first().cloned());
         }
         self.judge(&line);
         self.follow(&line);
@@ -562,7 +573,24 @@ impl Reach {
     /// The answers may name the branch.
     pub(super) fn asks_branch(&self) -> bool {
         BRANCH.iter().any(|word| self.words.contains(*word))
+            || (self.words.contains("status")
+                && (self.words.contains("--branch") || self.words.contains("-sb")))
+            || (self.words.contains("describe") && self.words.contains("--all"))
+            || self.words.iter().any(|word| asks_decorate(word))
     }
+}
+
+/// A format word such as `--format=%D`, `--pretty=format:%d`, or bare `%D` / `%d` that prints ref
+/// decorations (including the checked-out branch name).
+fn asks_decorate(word: &str) -> bool {
+    word == "%D"
+        || word == "%d"
+        || word.contains("%D")
+        || (word.contains("%d")
+            && (word.starts_with("--format=")
+                || word.starts_with("--pretty=")
+                || word.starts_with("format:")
+                || word.starts_with("tformat:")))
 }
 
 /// `text` with the value of each variable that the target's environment has, and without the names

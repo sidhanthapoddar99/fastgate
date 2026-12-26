@@ -93,9 +93,17 @@ impl Judge<'_> {
         let (file, reader) = (format!("`{}`", named.name), format!("`{unit}`"));
         let mut why = mixed(loaded, &file, &reader, self.stage);
         if self.stage.late() && self.own && !loaded.config.checks.contains_key(unit) {
-            why = why.note(format!(
-                "if {reader} writes this file itself, name it in the `writes` of that check"
-            ));
+            let note = match self
+                .parts_for(unit)
+                .iter()
+                .any(|part| self.ground.reused.contains(part))
+            {
+                true => "if a check of this gate writes this file, name it in the `writes` of the check that makes it".to_owned(),
+                false => format!(
+                    "if {reader} writes this file itself, name it in the `writes` of that check"
+                ),
+            };
+            why = why.note(note);
         }
         Mixture {
             why: why.into(),
@@ -116,9 +124,14 @@ impl Judge<'_> {
     /// What the move of a file that `unit` reads means for the gate.
     fn meets(&self, unit: &str, named: &Named<'_>) -> Result<Meets, Failure> {
         let parts = self.parts_for(unit);
-        // What the config spells out for the unit is an input, unless the gate makes the file.
+        // A spelled-out path is always an input unless the gate makes it; a file matched only by a
+        // glob counts as an input only for a part answered by a kept pass in this gate.
         let spelled = self.ground.spelled.by(unit, &named.name);
-        let input = spelled && !(self.own && self.made(named)?);
+        let reused = parts.iter().any(|part| self.ground.reused.contains(part));
+        let glob_input = reused
+            && (self.ground.spelled.by_glob(unit, &named.name)
+                || self.declared_read(unit, named)?);
+        let input = (spelled || glob_input) && !(self.own && self.made(named)?);
         if !named.listed && !input {
             return Ok(Meets::Nothing);
         }
@@ -150,6 +163,17 @@ impl Judge<'_> {
             return Ok(Meets::Nothing);
         }
         Ok(Meets::Unless(parts))
+    }
+
+    /// Whether `named` matches a glob in `unit`'s own `reads`.
+    fn declared_read(&self, unit: &str, named: &Named<'_>) -> Result<bool, Failure> {
+        let Some(target) = self.whose.inputs.loaded.config.model.targets.get(unit) else {
+            return Ok(false);
+        };
+        if target.reads.is_empty() {
+            return Ok(false);
+        }
+        Ok(self.within(&target.reads)?(&self.path(named)))
     }
 
     /// The parts of the gate that do the work of `unit`: itself, or the target that it is a part of.
