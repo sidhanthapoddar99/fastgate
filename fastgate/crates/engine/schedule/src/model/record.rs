@@ -186,8 +186,11 @@ pub struct TempLimits {
 impl TempLimits {
     /// The limits of a run that may use `memory` bytes.
     pub fn for_memory(memory: u64) -> Self {
+        // Keep the quarter on small grants. A build can stage more programs in RAM once
+        // it can leave 2 GiB for a compiler, and never takes more than half for files.
+        let spare = memory.saturating_sub(2 << 30);
         Self {
-            tmpdir: (memory / 4).max(1),
+            tmpdir: spare.clamp(memory / 4, memory / 2).max(1),
             scratch: (memory / 10).clamp(1, 256 << 20),
         }
     }

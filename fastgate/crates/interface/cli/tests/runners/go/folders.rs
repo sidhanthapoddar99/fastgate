@@ -167,3 +167,47 @@ fn a_stopped_run_keeps_the_other_packages_tempdir_result() {
     assert_ne!(exit, 0, "{doc}");
     edit_one(&sample, dir);
 }
+
+/// The sampler charges each name's blocks. Link one real test program under enough names to
+/// exercise a large build without taking a gigabyte of RAM from the other tests.
+#[test]
+fn a_custom_build_can_stage_more_than_a_gib_of_test_programs() {
+    let sample = go_seed::sample();
+    super::config(
+        &sample,
+        "paths: ['**']\ncustom:\n  unit:\n    type: test\n    \
+         run: [go, test, -work, -trimpath, -count=1, .]\n",
+    );
+    let sample = super::committed(sample, MANY_PROGRAMS);
+    sample.machine("cpu=1 memory=4GiB");
+    let out = sample
+        .kept_command()
+        .env_remove("GOTMPDIR")
+        .env_remove("GOCACHEPROG")
+        .env("GOCACHE", go_seed::cache(sample.home.path()))
+        .env("FG_TEST_COLD_MEMORY_MIB", "4096")
+        .env("GOENV", "off")
+        .env("GOFLAGS", "")
+        .env("GOTOOLCHAIN", "local")
+        .args(["run", "go.unit", "--json"])
+        .output()
+        .unwrap();
+    let (doc, exit) = crate::common::document(&out);
+    assert_eq!(exit, 0, "{doc:#}");
+    let usage = &doc["tmpfs"];
+    assert!(usage["tmpdir_peak_bytes"].as_u64().unwrap() > 1 << 30);
+    assert!(usage["tmpdir_limit_bytes"].as_u64().unwrap() <= 2 << 30);
+}
+
+const MANY_PROGRAMS: &str = r#"package fixture
+import ("os"; "path/filepath"; "strconv"; "testing")
+func TestPrograms(t *testing.T) {
+    program, err := os.Executable()
+    if err != nil { t.Fatal(err) }
+    file, err := os.Stat(program)
+    if err != nil { t.Fatal(err) }
+    for n := 0; n < int((1152 << 20) / file.Size()); n++ {
+        path := filepath.Join(filepath.Dir(program), strconv.Itoa(n))
+        if err := os.Link(program, path); err != nil { t.Fatal(err) }
+    }
+}"#;

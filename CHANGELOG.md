@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Fixed
+
+- On Linux, a custom check with 4 GiB of memory can now build up to 2 GiB of test programs in `TMPDIR`. A Go benchmark could stop at 1 GiB with exit 3.
+
 ## 0.9.6
 
 Fixed
