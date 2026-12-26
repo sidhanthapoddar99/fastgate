@@ -126,7 +126,18 @@ impl Step {
         folder: &Path,
         written: &Env,
     ) -> Result<Command, String> {
-        let (tool, args, env) = self.moved(root, folder, written)?;
+        let (mut tool, args, env) = self.moved(root, folder, written)?;
+        // Prefer the version that started the service. Only a missing installed program
+        // named by a bare word may be found again on the saved search path.
+        if let Some((name, _)) = &self.typed
+            && !name.contains('/')
+            && !tool.starts_with(folder)
+            && !tool.starts_with(root)
+            && matches!(tool.try_exists(), Ok(false))
+        {
+            let search = env.get("PATH").ok_or(CHANGED)?;
+            tool = program(folder, search.as_ref(), name)?;
+        }
         Ok(Self::command(&tool, &args, env, folder))
     }
 }

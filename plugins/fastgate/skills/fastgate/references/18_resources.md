@@ -148,6 +148,10 @@ Groups, runs and worktrees use one and the same service when they want the same:
 
 A group with `refresh: true` gets one that nobody else holds, a second one if need be. A service with `writes` stays in its worktree, and one with `background: true` in its run.
 
+## A moved cleanup program
+
+With `cleanup: [db-client, remove, "{DB_NAME}"]`, `fastgate resources gc` can find a missing installed `db-client` again on the saved search path when it uses the saved service files. A command written as a path stays at that path. If the program is gone altogether, restore it and retry. A failed cleanup leaves the service charged.
+
 ## Memory
 
 fastgate can't see how much memory a container needs before it ran once. So the queue keeps 3 GiB free for each service that starts, or `resources.container-memory` of `~/.fastgate/fastgate.yaml`. When it saw a higher use, it keeps that much the next time.
