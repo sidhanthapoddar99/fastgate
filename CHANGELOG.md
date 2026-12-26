@@ -20,7 +20,7 @@ Added
 
 Fixed
 
-- In the default `inherit` mode, agents and plain shells can now share passes across Codex versions, agent settings folders and known shell defaults. Use `checks.variables.keep` if a check needs one of those settings.
+- **Codex, Claude Code and a plain terminal now reuse each other's passes.** An agent's own folder on `PATH`, its session settings and its shell defaults, such as `GIT_EDITOR=true`, no longer make every check run again. Use `checks.variables.keep` if a check needs one of those settings.
 - Native lint, format and type checks now follow `checks.variables.mode: strict`. An agent’s search folder can keep its guard on `PATH` without losing a pass when the programs the check uses stay the same.
 - `fastgate why` can name changed ignored files from another worktree and distinguish changes made by a `wrap` from other toolchain changes.
 - On Linux, fastgate names the temporary filesystem and stops before testing when it has no free space or inodes.
