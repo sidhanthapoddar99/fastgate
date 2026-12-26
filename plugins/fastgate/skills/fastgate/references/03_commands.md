@@ -191,7 +191,7 @@ Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history)
 - `gone` also fits a project on a disk that is not mounted. Check the folder's path before you apply `--gone`.
 - An active project is refused by name (FG1035). With a filter it stays, and the others go.
 - A temporary project goes by itself seven days after its last run, so leave the ones that are not yours.
-- After an interruption run the same `fastgate projects remove` with `--apply` again: it finishes the removal. One for another project deletes only what the stopped one had already taken away.
+- After an interruption run the same `fastgate projects remove` with `--apply` again: it finishes the removal. One for another project deletes only what the stopped one had already taken away. Once the cache moves, the old passes are already out of use.
 - To try fastgate itself, give it a home of its own: `FASTGATE_HOME=$(mktemp -d) fastgate run`. Then the trial leaves nothing in the user's history.
 
 A person can do the same in the live view, so point them there when they want to look through the list and choose:
