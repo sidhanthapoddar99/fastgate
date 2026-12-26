@@ -35,11 +35,19 @@ use std::sync::{Arc, OnceLock};
 #[derive(Default)]
 pub(super) struct Contracts(OnceLock<Result<BTreeSet<String>, Unkeyable>>);
 
+/// The pass counts shared settings by value, including changes not yet in Git.
+fn shared(path: &Path) -> bool {
+    use fastgate_workspace::config::{PROJECT_FOLDER, is_config_file, is_private_file};
+    path.starts_with(PROJECT_FOLDER) && is_config_file(path) && !is_private_file(path)
+}
+
 impl Contracts {
     fn verified(loaded: &Loaded, repo: &Repo) -> Result<BTreeSet<String>, Unkeyable> {
         let names = loaded
             .config_files()
-            .filter_map(|file| fastgate_base::path::slashes(file.strip_prefix(&loaded.root).ok()?))
+            .filter_map(|file| file.strip_prefix(&loaded.root).ok())
+            .filter(|path| !shared(path))
+            .filter_map(fastgate_base::path::slashes)
             .chain(
                 loaded
                     .project
@@ -69,10 +77,8 @@ impl Contracts {
         Ok(verified)
     }
 
-    /// Why no pass of `target` may be reused yet: a file that declares what its key counts is not
-    /// the one at `HEAD`, so nobody reviewed that promise. The key holds the counted files and the
-    /// settings themselves, so the run still stores its pass, and the commit of the same files
-    /// finds it. A `check` declares nothing in a boundary, so only the ignore rules concern it.
+    /// Ignore rules and private overrides still need their own checks. A shared boundary,
+    /// recipe or service already contributes the settings this check uses to the pass key.
     pub(super) fn draft(
         &self,
         loaded: &Loaded,
@@ -129,6 +135,9 @@ impl Contracts {
             true => path.strip_prefix(&loaded.root).map_err(|_| why())?,
             false => path,
         };
+        if shared(own) {
+            return Ok(());
+        }
         let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
         let verified = self.0.get_or_init(|| Self::verified(loaded, repo));
         if !verified.as_ref().map_err(Clone::clone)?.contains(&relative) {

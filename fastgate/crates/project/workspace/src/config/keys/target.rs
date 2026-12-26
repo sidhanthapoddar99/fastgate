@@ -342,7 +342,7 @@ definitions! {
     /// generates again. Each file is an input, counted by its content at the start also where Git
     /// ignores it, and an edit to it selects the target. A fresh run whose file ends as it started
     /// keeps its pass. Only add a file when this target is the only writer of the file during its
-    /// run. No `!` entry, absolute path, `.` or `..`. Like the boundaries, it must be committed.
+    /// run. No `!` entry, absolute path, `.` or `..`.
     #[serde(default)]
     pub rewrites: Vec<Sourced<String>>,
     /// What the target checks.

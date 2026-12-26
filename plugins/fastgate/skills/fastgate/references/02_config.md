@@ -53,7 +53,7 @@ That is enough for lint, format, type check and all tests of `services/api`. `20
 - **A command is a list of words**, the program first: `[bun, run, build]`. No shell reads it. For a pipe or a variable, call a script, or `[sh, -c, "…"]`.
 - **`run` takes one command, or a list of commands** that run in order. When one fails, the later ones do not run.
 - **`args` and `flags` are two things.** `flags` is a list of more words for a tool. `args` is a map of values for `{name}`.
-- **Commit the files.** No pass is reused while the config that a check uses differs from `HEAD`. FG2059 warns when Git ignores one of them.
+- **Commit shared files for the team.** Your own runs can reuse a pass before the commit. FG2059 warns when Git ignores one of them.
 
 ### `{name}` in a text
 

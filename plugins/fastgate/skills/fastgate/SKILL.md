@@ -81,7 +81,7 @@ When this skill and the installed program disagree, follow the program:
 
 ## Prove a change
 
-Commit `.fastgate/` and each `.fastignore` before you rely on reuse, because no pass is reused while they differ from `HEAD`. Run fastgate on the checkout that you edited: from another folder add `--dir <folder>` or `--worktree <branch>`. The verdict line ends with the checkout that it tested, so read it before you report.
+Shared settings in `.fastgate/` count as soon as you write them. Commit each `.fastignore` before you rely on reuse. Run fastgate on the checkout that you edited: from another folder add `--dir <folder>` or `--worktree <branch>`. The verdict line ends with the checkout that it tested, so read it before you report.
 
 ```sh
 fastgate run api.unit --filter TEXT --agent  # some tests, while you edit; repeat --filter for several

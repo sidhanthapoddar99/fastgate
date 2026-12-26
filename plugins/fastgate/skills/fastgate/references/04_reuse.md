@@ -27,7 +27,7 @@ fastgate keeps the pass of each test and each check, with everything that it rea
 
    | The `cache:` line says | Do this |
    |---|---|
-   | commit `x` before relying on its boundaries | read the file, then commit it. The pass of this run answers after the commit |
+   | commit `x` before relying on its boundaries | move the declaration from a private override to the shared boundary |
    | `x` appeared or changed during the command | write `x` to a temporary folder. When no test reads it, name it in `.gitignore` and `.fastignore` |
    | the ignored `x` was read and changed during the command (FG6038) | when these tests alone write it, name it in `writes` of the group. When it is a cache, name it in `.fastignore`. When a recipe makes it, name it in the recipe's `writes` |
    | files were written during the command and hold what they held before | `writes` in the group, when these tests alone write them. Else keep the other program away |
@@ -57,7 +57,7 @@ A check that writes into a shared folder makes every check that reads the folder
 
 A lint, format or type check counts all files that its tool may open: its code, its settings files, and the name of every other file, because an import may lead to a new one. A warning is a finding, so a check that always prints one keeps no pass.
 
-Commit the config. While a file that a check's settings came from differs from `HEAD`, the check runs, and its pass answers after exactly that text is committed.
+Shared settings count by value before and after a commit. For example, after `fastgate init`, a second unchanged `fastgate run` can use the first pass. Adding a path to `reads` changes the key at once. A check that reads the YAML itself as an input still counts its contents. Commit changes to `.fastignore` before relying on them. Private overrides under `.fastgate/local/` that change a boundary can still prevent reuse.
 
 ## Files that a test reads and nobody named
 

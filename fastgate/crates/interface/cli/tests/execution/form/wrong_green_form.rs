@@ -37,10 +37,9 @@ fn a_custom_without_reads_still_selects_on_boundary_reads_and_looks() {
     assert_eq!(planned(), ["app.t"], "custom.looks must select custom");
 }
 
-/// Row 10: an uncommitted edit to a service's YAML file under `.fastgate/resources/` prevents
-/// reusing an earlier pass until committed.
+/// A comment changes no command, setting or file the service reads.
 #[test]
-fn an_uncommitted_service_file_prevents_pass_reuse() {
+fn an_uncommitted_service_comment_keeps_the_pass() {
     let project = Project::new(&[
         (".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n"),
         (
@@ -60,19 +59,13 @@ fn an_uncommitted_service_file_prevents_pass_reuse() {
     let (doc, exit) = project.ask(&["run"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(target(&doc, "app.t")["cache"]["state"], "reused", "{doc}");
-    // A comment-only edit keeps the ServiceDef digest identical, so only uncommitted-declaration
-    // enforcement prevents reusing the old pass.
     project.write(
         ".fastgate/resources/svc.yaml",
         "# uncommitted edit\nservices:\n  api:\n    run: ['true']\n    cleanup: ['true']\n    reads: []\n",
     );
     let (doc, exit) = project.ask(&["run"]);
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(
-        target(&doc, "app.t")["cache"]["state"],
-        "fresh",
-        "uncommitted .fastgate/resources/svc.yaml must prevent reuse: {doc}"
-    );
+    assert_eq!(target(&doc, "app.t")["cache"]["state"], "reused", "{doc}");
 }
 
 /// Row 11: a service that `depends-on` a `reuse: false` service must never allow checks using it
