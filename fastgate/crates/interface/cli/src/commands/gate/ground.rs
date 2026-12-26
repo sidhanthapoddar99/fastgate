@@ -240,6 +240,12 @@ impl Ground {
     /// `reads` globs from the key look.
     pub(super) fn remember(&mut self, loaded: &Loaded, repo: &Repo, answered: &Answered) {
         self.reused.extend(answered.passes.keys().cloned());
+        self.watch(loaded, repo, answered);
+    }
+
+    /// Watch ignored glob inputs from before confirmation. Only a rung that actually
+    /// takes one of these passes counts its files as reused.
+    pub(super) fn watch(&mut self, loaded: &Loaded, repo: &Repo, answered: &Answered) {
         if let Ok(files) = &self.files {
             self.spelled
                 .remember(loaded, repo, files, &answered.glob_reads);

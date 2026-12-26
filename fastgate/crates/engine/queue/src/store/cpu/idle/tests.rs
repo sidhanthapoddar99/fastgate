@@ -110,8 +110,8 @@ fn a_run_that_waited_for_another_looks_only_at_the_last_moments() {
     assert_eq!((admitted.threads(), admitted.waits), (8, vec![81]));
     // After seconds of quiet, a burst that has just begun hides in the average.
     let late = moment(9_000, 30_900, 4);
-    assert_eq!(quiet(&start, &late, Some(4), Some(&start)), None);
-    assert!(quiet(&start, &late, Some(1), Some(&start)).is_some());
+    assert_eq!(quiet(&start, &late, Some(4), Some(&start), 0), None);
+    assert!(quiet(&start, &late, Some(1), Some(&start), 0).is_some());
 }
 
 /// After a slow start of nearly a second, four threads that began 50 ms ago are a small average. The
@@ -120,8 +120,8 @@ fn a_run_that_waited_for_another_looks_only_at_the_last_moments() {
 fn a_burst_at_the_end_of_a_slow_start_is_no_idle_machine() {
     let start = moment(5_000, 30_000, 4);
     let grant = moment(5_950, 30_200, 4);
-    assert_eq!(quiet(&start, &grant, Some(5), Some(&start)), None);
-    assert!(quiet(&start, &grant, Some(1), Some(&start)).is_some());
+    assert_eq!(quiet(&start, &grant, Some(5), Some(&start), 0), None);
+    assert!(quiet(&start, &grant, Some(1), Some(&start), 0).is_some());
 }
 
 /// A child's own child worked before a later reading, and its CPU time shows up only when it ends.
@@ -157,7 +157,7 @@ fn a_run_that_holds_a_lease_takes_its_work_off_once() {
 fn counters_that_jumped_show_no_idle_machine() {
     let start = moment(5_000, 30_000, 0);
     let back = moment(5_100, 29_000, 800);
-    assert_eq!(quiet(&start, &back, Some(1), Some(&start)), None);
+    assert_eq!(quiet(&start, &back, Some(1), Some(&start), 0), None);
     let mut ring = ring_of(sample_at(4_800, 3_000, 3_840));
     let grant = moment(5_100, 29_000, 800);
     let (busy, window) = measure_with(&mut ring, grant, &mut [], 7.4, Some(1), None, Some(&start));
@@ -240,4 +240,37 @@ fn a_command_without_a_start_reading_waits_for_the_whole_window() {
     ];
     let admitted = admit(&mut Ring::default(), None, readings);
     assert_eq!((admitted.threads(), admitted.waits), (8, vec![250]));
+}
+
+/// A whole command start measures one outside thread and two are running now. Both fit
+/// in the reserve. A burst beyond it or a live peer still needs a whole window.
+#[test]
+fn only_a_lone_start_whose_outside_work_fits_the_reserve_can_skip_the_window() {
+    let start = moment(5_000, 30_000, 4);
+    for (peers, running, busy, expected) in [
+        (false, 3, 1, 0),
+        (false, 4, 1, 250),
+        (false, 3, 3, 250),
+        (true, 3, 1, 250),
+    ] {
+        let mut leases: Vec<_> = peers.then(|| live("peer", 2)).into_iter().collect();
+        let waited = std::cell::Cell::new(0);
+        let (outside, window) = measure_from(
+            &mut Ring::default(),
+            &mut leases,
+            (12.0, Some((6, 2))),
+            Some(&start),
+            &mut |_| {
+                let now = 5_400 + waited.get();
+                let reading = moment(now, 30_400 + (now - 5_000) * busy, 404);
+                Ok((reading, Some(running)))
+            },
+            &mut |time| waited.set(waited.get() + time.as_millis() as u64),
+        )
+        .unwrap();
+        assert_eq!(waited.get(), expected);
+        if expected == 0 {
+            assert_eq!((outside, window), (2.0, None));
+        }
+    }
 }

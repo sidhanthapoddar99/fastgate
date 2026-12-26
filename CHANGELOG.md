@@ -2,6 +2,12 @@
 
 ## Next
 
+Changed
+
+- A run alone in the queue can start up to a quarter of a second sooner when other programs fit in the CPU reserve.
+- Before it asks the queue, a gate checks the saved passes of custom lint, format, typecheck and check commands together. It still reads their inputs a second time before reusing a pass.
+- When only part of a gate needs to run, the worker can confirm saved command passes together after its queue wait. A command that runs makes later checks look again.
+
 Fixed
 
 - On Linux, a custom check with 4 GiB of memory can now build up to 2 GiB of test programs in `TMPDIR`. A Go benchmark could stop at 1 GiB with exit 3.

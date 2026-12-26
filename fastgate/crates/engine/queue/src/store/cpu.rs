@@ -3,8 +3,8 @@
 //! a minute. So every admission of a run that has no parent reads `/proc/stat` and each running
 //! lease's cgroup CPU time, keeps the reading in a short ring in `cpu.json`, and measures against
 //! a stored reading. When none serves and the guess it would use instead cuts the grant, it looks
-//! back over the command's own start, and it waits for a window only when that does not show an idle
-//! machine. A reading can also be too old to show how busy the other runs of fastgate are. Then the
+//! back over the command's own start, and it waits for a window only when outside work may cost it threads.
+//! A reading can also be too old to show how busy the other runs of fastgate are. Then the
 //! new run waits for a window itself, after it has released the admission lock.
 
 mod cores;
@@ -459,7 +459,11 @@ fn measure_from(
         let alone = cpu_shares(leases, None).granted == 0.0;
         ring.readings.retain(|r| is_base(r, now.boot_ms, running));
         keep(ring, now.clone());
-        if alone && let Some(outside) = start.and_then(|s| idle::quiet(s, &now, running, start)) {
+        let reserve = unmeasured_cap.map_or(0, |(_, reserve)| reserve);
+        if alone
+            && let Some(first) = start
+            && let Some(outside) = idle::quiet(first, &now, running, start, reserve)
+        {
             return Ok((outside, None));
         }
         match idle::wait_window(&now, start, alone, leases, read, wait)? {

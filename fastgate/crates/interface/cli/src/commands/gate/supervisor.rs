@@ -217,7 +217,11 @@ fn work(
     if worker.files() == ground.began() {
         ground.remember(&inputs.loaded, &inputs.repo, &answered);
     }
-    let ran = work.run(&lease, tests, ground, report);
+    let commands = match worker {
+        crate::frame::WorkerPlan::Gate { commands, .. } => commands.as_deref(),
+        _ => None,
+    };
+    let ran = work.run(&lease, tests, ground, commands, report);
     report.pending_timings = std::mem::take(&mut *lock(&times));
     ran.map(|()| machine.warnings)
 }
@@ -391,8 +395,15 @@ impl Coordinator<'_, '_> {
         }
         let left = tests.left(&answered);
         let mut drawn = BTreeSet::new();
+        let mut commands = None;
         if selected && look::may_be_whole(&tests, &answered) {
-            match self.look(&tests, &answered, (&id, &mut ground), interrupt, report)? {
+            match self.look(
+                &tests,
+                &answered,
+                (&id, &mut ground, &mut commands),
+                interrupt,
+                report,
+            )? {
                 Ok(_) if interrupt.requested() => {
                     report.interrupt_worker();
                     return Ok(None);
@@ -459,6 +470,7 @@ impl Coordinator<'_, '_> {
         answered.waited = in_vain.borrow().clone();
         let plan = crate::frame::WorkerPlan::Gate {
             binding,
+            commands,
             answered,
             drawn,
             seen: self.inputs.seen.clone(),
