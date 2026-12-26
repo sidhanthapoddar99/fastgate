@@ -16,6 +16,7 @@ Changed
 
 Fixed
 
+- **Changed or removed recipe `writes` files now reach changed-only selection:** editing or deleting a file that a recipe makes (whether tracked in Git or ignored) selects the checks behind that recipe in `plan --changed`, `run --changed` and `gate`, matching what their cache keys already count.
 - **An unchanged run of a project with many files is faster:** it no longer looks at each tracked file to find its own output, and no longer sorts all names for test settings that no check of the project has.
 - **`looks` no longer counts as `reads`:** `looks` checks only existence and kind, so editing the content of a file under `looks` keeps earlier passes, adding/removing/renaming triggers the check, and naming a folder in `looks` no longer emits `FG4014`.
 - **Boundary `variables: { keep, remove }` stays scoped to that boundary:** `variables.keep` and the new `variables.remove` in a boundary file apply only to that boundary's tests and `custom`, so other boundaries keep their passes when a kept or removed variable changes.

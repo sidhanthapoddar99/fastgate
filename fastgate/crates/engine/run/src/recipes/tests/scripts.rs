@@ -110,7 +110,9 @@ fn a_file_that_git_ignores_counts_only_by_its_full_name() {
         assert_eq!(project.make(), ["gen"], "{reads}");
         assert_eq!(project.make(), NONE, "{reads}");
         project.write("run.log", "two\n");
-        let selected = project.with(None, |blocks| blocks.moved(&[], None));
+        let selected = project.with(None, |blocks| {
+            blocks.moved((&[], &Default::default()), None)
+        });
         let due = project.due().first().map(|(_, why)| why.clone());
         (due, selected.get("gen").cloned())
     };
@@ -173,12 +175,41 @@ fn an_ignored_script_named_by_a_recipe_selects_and_reruns_it() {
     assert_eq!(project.make(), ["gen"]);
     assert_eq!(project.make(), NONE);
     project.write("build/gen.sh", "echo gen >> \"$1\"\necho two > gen.out\n");
-    let selected = project.with(None, |blocks| blocks.moved(&[], None));
+    let selected = project.with(None, |blocks| {
+        blocks.moved((&[], &Default::default()), None)
+    });
     assert_eq!(
         selected.get("gen").map(String::as_str),
         Some("build/gen.sh")
     );
     assert_eq!(project.make(), ["gen"]);
+}
+
+/// An edit or deletion of a file in a recipe's `writes` selects the recipe, whether tracked or
+/// ignored.
+#[test]
+fn a_changed_output_of_a_recipe_selects_it() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let files = [(".gitignore", "gen.out\n")];
+    let project = reading("reads: [in]", RUN, "echo one > gen.out", &files);
+    assert_eq!(project.make(), ["gen"]);
+    assert_eq!(project.make(), NONE);
+    let clean = project.with(None, |blocks| {
+        blocks.moved((&[], &Default::default()), None)
+    });
+    assert_eq!(clean.get("gen"), None);
+    project.write("gen.out", "tampered\n");
+    let edited = project.with(None, |blocks| {
+        blocks.moved((&[], &Default::default()), None)
+    });
+    assert_eq!(edited.get("gen").map(String::as_str), Some("gen.out"));
+    std::fs::remove_file(project.path("gen.out")).unwrap();
+    let gone = project.with(None, |blocks| {
+        blocks.moved((&[], &Default::default()), None)
+    });
+    assert_eq!(gone.get("gen").map(String::as_str), Some("gen.out"));
 }
 
 /// Most often a command names an ignored folder because it writes there, and a walk through it
