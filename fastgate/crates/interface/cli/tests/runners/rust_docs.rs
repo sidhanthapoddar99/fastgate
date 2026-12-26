@@ -322,3 +322,19 @@ fn doctests_whose_output_is_cut_off_never_pass() {
         assert_eq!(exit, want, "{cut:?}: {json}\n{log}");
     }
 }
+
+#[test]
+fn doc_only_skips_foreign_libraries_and_keeps_mixed_ones() {
+    let sample = workspace();
+    add(&sample, "a/Cargo.toml", "\n[lib]\ncrate-type = ['cdylib']\n");
+    add(
+        &sample,
+        "b/Cargo.toml",
+        "\n[lib]\ncrate-type = ['cdylib', 'rlib']\n",
+    );
+    groups(&sample, "docs: { programs: [doc], packages: [a, b] }");
+    let (exit, json, log) = run_all(&sample, &[]);
+    assert_eq!(exit, 0, "{json}\n{log}");
+    assert_eq!(json["cases"]["passed"], 2, "{json}");
+    assert_eq!(log.matches(OPENS).count(), 1, "{log}");
+}
