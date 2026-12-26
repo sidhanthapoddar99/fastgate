@@ -158,7 +158,7 @@ pub(super) fn named(rules: &[String], path: &str) -> bool {
     rules.is_empty() || marked || rules.iter().any(|rule| rule.contains(&*name))
 }
 
-#[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+#[cfg_attr(not(any(test, target_os = "linux")), expect(dead_code))]
 pub(super) mod commands;
 mod ninja;
 

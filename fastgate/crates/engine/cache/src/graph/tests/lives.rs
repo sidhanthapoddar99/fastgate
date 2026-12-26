@@ -183,9 +183,12 @@ fn an_attempt_whose_run_left_no_sign_ends_when_somebody_meets_it() {
 #[test]
 fn a_run_that_ends_leaves_no_file_and_one_that_starts_nothing_makes_none() {
     let case = Case::new();
-    let signs = || match fs::read_dir(case.graph.join("1-runs")) {
-        Ok(all) => all.count(),
-        Err(why) => panic!("{why}"),
+    // Beside them lies the lock of the folder, where the system has none for a folder itself.
+    let signs = || {
+        let all = fs::read_dir(case.graph.join("1-runs")).unwrap();
+        let names = all.map(|entry| entry.unwrap().file_name());
+        let signs = names.filter(|name| !name.to_string_lossy().starts_with('.'));
+        signs.count()
     };
     let run = case.run(1);
     let row = case.row("one", End::Green);
@@ -193,7 +196,7 @@ fn a_run_that_ends_leaves_no_file_and_one_that_starts_nothing_makes_none() {
     assert_eq!(signs(), 1);
     assert_eq!(run.finish(vec![row]).remove(0).kept, Ok(()));
     assert_eq!(signs(), 0);
-    fs::remove_dir(case.graph.join("1-runs")).unwrap();
+    fs::remove_dir_all(case.graph.join("1-runs")).unwrap();
     proved(case.asks("one"));
     assert!(!case.graph.join("1-runs").exists());
 }

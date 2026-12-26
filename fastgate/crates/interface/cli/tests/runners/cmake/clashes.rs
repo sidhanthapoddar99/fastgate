@@ -102,6 +102,12 @@ fn lists(tests: &str, properties: &str) -> String {
     )
 }
 
+/// An edit of the program that all of these tests are, so that no kept pass answers for one.
+fn edit(project: &Project, time: usize) {
+    let edited = format!("{SHARE}const char edit[] = \"{time}\";\n");
+    project.write("share.c", &edited);
+}
+
 fn log(doc: &Value) -> String {
     let path = doc["targets"][0]["log"].as_str().expect("a log");
     fs::read_to_string(path).expect("the log")
@@ -134,7 +140,8 @@ fn tests_that_share_a_file_pass_with_a_warning_and_then_run_apart() {
     };
     journal(&project);
 
-    // The first run gave no pass to reuse, and the second looks at no test twice.
+    // The next one that runs them all looks at no test twice.
+    edit(&project, 2);
     let second = run();
     passes(&second);
     assert!(!second.0["diagnostics"].to_string().contains("FG6016"));
@@ -166,6 +173,7 @@ fn a_project_that_keeps_its_tests_apart_gets_one_call_again() {
     assert_eq!(calls(), (2, true));
     // The two known ones run apart beside the third, which they may meet: that costs a second
     // attempt, and which of them loses is the machine's choice.
+    edit(&project, 2);
     let (again, _) = calls();
     assert!([2, 3].contains(&again), "{again}");
     let lock = "set_tests_properties(one two three PROPERTIES RESOURCE_LOCK shared)\n";
@@ -184,6 +192,7 @@ fn tests_apart_run_while_the_others_run() {
     passes(&first);
     assert!(first.0["diagnostics"].to_string().contains("FG6016"));
     journal(&project);
+    edit(&project, 2);
     let second = run();
     passes(&second);
     assert!(!second.0.to_string().contains("FG6016"), "{:#}", second.0);
@@ -206,6 +215,7 @@ fn a_test_that_loses_beside_the_others_twice_runs_after_them() {
     let run = || project.run(&["--cache", "c.unit"]);
     let again = |run: &(Value, i32)| log(&run.0).contains("once more");
     for (time, retried) in [(1, true), (2, true), (3, false)] {
+        edit(&project, time);
         let ran = run();
         passes(&ran);
         assert_eq!(again(&ran), retried, "run {time}: {}", log(&ran.0));

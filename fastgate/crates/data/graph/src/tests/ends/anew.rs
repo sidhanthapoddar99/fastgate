@@ -1,12 +1,14 @@
 //! A graph that has grown far beyond what its newest results take, and one whose folder is moved
 //! away while others use it.
 
+#[cfg(unix)]
 use super::damage::read;
 use crate::model::*;
 use crate::tests::before_read;
 use crate::tests::play::make::{self, end, name, outcome, print, starts};
 use crate::{Graph, RunGraph, Trouble};
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
+#[cfg(unix)]
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -192,6 +194,8 @@ fn only_a_long_log_wants_a_fold_and_tells_it_without_being_opened() {
 
 /// The writer waits for the lock of a folder that goes away under it. What it writes must not go
 /// into the folder that nobody looks at any more as if all were well.
+/// Windows moves no folder in which somebody holds a file open.
+#[cfg(unix)]
 #[test]
 fn whoever_waits_while_the_folder_is_moved_away_learns_that_its_graph_is_gone() {
     let place = tempfile::tempdir().expect("a folder");
