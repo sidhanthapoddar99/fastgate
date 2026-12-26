@@ -36,10 +36,6 @@ fastgate update <version>   # installs that release, also an older one
 
 fastgate looks for a newer release by itself at most once a day, only beside a run that a person started on a terminal and in the live view. A live view notices another version put in its program's place, by its own Install or by `fastgate update` in another shell, and says so under the page's title. It then restarts into it by itself, once the user has pressed no key and moved no mouse for 10 seconds, no box or text field is open, and no export, install or save is under way. `R` restarts it at once, except while such an export, install or save still runs: the view then says which. The new program takes the place of the view with the same arguments, folder and terminal, and opens on the same page, row and run, so a view kept open in a tmux or herdr pane gets the new version without a new pane. On Windows it says to quit and open the view again. An agent's run never looks and never prints the line. `check-updates: false` in `~/.fastgate/fastgate.yaml` turns it off. A project's file cannot set it.
 
-## Move an older project
-
-fastgate reads only YAML in `.fastgate/`; for a project or home folder that still has an old `fastgate.toml`, convert it with fastgate 0.9.0 first.
-
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.

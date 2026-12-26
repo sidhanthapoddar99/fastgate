@@ -11,7 +11,7 @@ Go through it after you wrote or changed a config, and when an edit takes longer
 1. **Change nothing.** Run `fastgate run --all` twice. The second one must answer every check from its last pass. For one that ran again: `05_checks-that-never-rest.md`.
 2. **Change one line,** in one source file of each part of the project, and run `fastgate run --changed HEAD`. For each check that ran, say in one sentence how the line could turn it red. When you can't, that check is the trap: `01_find-what-costs.md` finds its cause.
 3. **Compare with the project's own command** for the same change. fastgate may take up to a tenth of a second longer, and never seconds.
-4. **Count the tests and the files.** A config is also fast when it checks less than before. `11_a-new-config-for-an-old-one.md` says how to compare.
+4. **Count the tests and the files.** A config is also fast when it checks less than before. `11_after-a-config-was-rewritten.md` says how to compare.
 5. **Break something** in each part, and see it red. Then undo it.
 
 Name in your reply what you measured: which edit, the seconds before and after, and the number of tests in both.
@@ -30,7 +30,7 @@ Name in your reply what you measured: which edit, the seconds before and after, 
 | `08_rust-builds.md` | a Rust project builds more than once, or tests every crate | one build for all groups, and only the crates that an edit reaches |
 | `09_lint-format-types.md` | lint or type check takes long or runs twice | one call for each folder, and generated code left out |
 | `10_long-suites.md` | one check sets the end of every run | cut it, give it threads, or take it off the daily path |
-| `11_a-new-config-for-an-old-one.md` | a config was converted or written again | prove that it checks the same, and reruns no more |
+| `11_after-a-config-was-rewritten.md` | a config was rewritten, or its groups were cut anew | prove that it checks the same, and reruns no more |
 
 ## Rules behind all of them
 

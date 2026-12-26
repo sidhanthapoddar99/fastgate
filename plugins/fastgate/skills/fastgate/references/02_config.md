@@ -28,7 +28,7 @@ paths: [services/api/**]
 language: rust
 ```
 
-That is enough for lint, format, type check and all tests of `services/api`. `20_boundaries.md` says which of these each language has. Add a line only where the project differs from the normal value. Every option with its normal value stands in `templates/complete/`; look there, and do not copy those files. For a project that still has a `fastgate.toml`, convert it with fastgate 0.9.0 first.
+That is enough for lint, format, type check and all tests of `services/api`. `20_boundaries.md` says which of these each language has. Add a line only where the project differs from the normal value. Every option with its normal value stands in `templates/complete/`; look there, and do not copy those files.
 
 ## Contents
 
