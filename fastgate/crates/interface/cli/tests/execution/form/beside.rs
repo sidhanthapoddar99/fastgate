@@ -320,3 +320,37 @@ fn what_a_check_beside_it_opens_is_not_its_own() {
         ["early.run passed fresh"]
     );
 }
+
+/// The ready recipe waits for the parallel check, so its share cannot go back before the
+/// check reports its width. The recipe behind it needs no thread while it waits.
+#[cfg(unix)]
+#[test]
+fn a_ready_recipe_takes_one_thread_beside_a_parallel_check() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+
+    let mut project = project(
+        &[
+            ("wide", "], parallel: true, limit: 30s"),
+            ("needs", "], recipes: [last]"),
+        ],
+        &[("first", "limit: 30s\n"), ("last", "recipes: [first]\n")],
+    );
+    project.sample.machine("cpu=8");
+    crate::queue::set_home(&project.sample, crate::queue::GLOBAL);
+    project.env.push(crate::common::FIXED_QUEUE);
+    mkfifoat(CWD, project.notes.join("width"), Mode::RUSR | Mode::WUSR).unwrap();
+    project.write(
+        "tools/note",
+        "if [ \"$1\" = wide ]; then echo \"$FASTGATE_LEASE_THREADS\" > NOTES/width; fi\n",
+    );
+    project.write(
+        "tools/make",
+        "mkdir -p gen\nif [ \"$1\" = first ]; then read -r wide < NOTES/width; \
+         echo \"$wide $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS\" > NOTES/log; fi\n\
+         cp tools/seed gen/$1\n",
+    );
+    project.commit("record the widths");
+    let (report, exit) = project.ask(&["run"]);
+    assert_eq!(exit, 0, "{report:#}");
+    assert_eq!(project.noted(), ["7 1 1"]);
+}

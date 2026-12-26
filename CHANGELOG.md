@@ -1,5 +1,12 @@
 # Changelog
 
+## Next
+
+Changed
+
+- When recipes and checks run side by side, each ready recipe command gets one thread. A recipe waiting for another takes none. Parallel checks can use the remaining threads.
+- A recent edit to one generated file no longer makes fastgate read every settled output of its recipe again.
+
 ## 0.9.6
 
 Fixed

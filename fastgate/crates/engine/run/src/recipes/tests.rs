@@ -99,7 +99,9 @@ impl Project {
         let reports = self.with(Some(grant), |blocks| {
             let mut moment = Moment::default();
             let due = blocks.due(["all.t"], (fresh, &moment));
-            blocks.make(&due, &making, (&|_, _| {}, &mut moment))
+            blocks
+                .make(&due, &making, (&|_, _| {}, &mut moment), None, None)
+                .unwrap()
         });
         let failed = reports.iter().filter(|report| !report.passed);
         let log = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();

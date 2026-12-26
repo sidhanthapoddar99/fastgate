@@ -25,6 +25,18 @@ pub enum Told {
 /// Hears of each block that must run. The last word on one is that it ended or that it stays.
 pub type Tells<'a> = &'a dyn Fn(&str, Told);
 
+/// The number of simultaneous commands the run table allows for this many ready or running blocks.
+pub type Share<'a> = &'a dyn Fn(usize) -> Result<usize, String>;
+
+/// Whether a block waits for none of the outstanding work.
+pub fn ready(
+    recipes: &fastgate_workspace::config::Recipes,
+    name: &str,
+    open: impl Fn(&String) -> bool,
+) -> bool {
+    !recipes.blocks[name].after.iter().any(open)
+}
+
 /// What the blocks run in.
 pub struct Making<'a> {
     pub session: &'a Session,
@@ -78,35 +90,26 @@ struct Done {
 }
 
 impl Blocks<'_> {
-    /// Runs every block of `due`, and says how each ended. `moment` is the look that found them due.
-    /// Once the run is stopped, no other block starts.
+    /// Runs every due block. With a read audit, run one at a time and watch only the commands.
+    /// When sharing the run, ask again as dependencies finish and return unused slots before
+    /// telling the coordinator which checks can start.
     pub fn make(
         &self,
         due: &BTreeMap<String, String>,
         making: &Making<'_>,
         (tells, moment): (Tells<'_>, &mut Moment),
-    ) -> Vec<StepReport> {
-        self.make_watching(due, making, (tells, moment), None)
-    }
-
-    /// As [`Self::make`], calling `watch(true)` right before each block's commands start and
-    /// `watch(false)` right after they end, one block at a time, so fastgate's own reads around
-    /// the block stay out of the watch.
-    pub fn make_watching(
-        &self,
-        due: &BTreeMap<String, String>,
-        making: &Making<'_>,
-        (tells, moment): (Tells<'_>, &mut Moment),
         mut watch: Option<&mut dyn FnMut(bool)>,
-    ) -> Vec<StepReport> {
+        share: Option<Share<'_>>,
+    ) -> Result<Vec<StepReport>, String> {
         let mut progress = Progress::of(due.keys());
         let runner = Runner::new(self, making);
-        let most = match watch.is_none() && making.session.can_overlap() {
+        let ceiling = match watch.is_none() && making.session.can_overlap() {
             true => making.width.max(1),
             false => 1,
         };
         let (send, receive) = mpsc::channel::<Done>();
         std::thread::scope(|scope| {
+            let mut most = self.slots(&progress, ceiling, share)?;
             loop {
                 while progress.running.len() < most
                     && !(making.stopped)()
@@ -119,6 +122,7 @@ impl Blocks<'_> {
                         open,
                     }) = self.start(&name, (making, moment), &mut progress)
                     else {
+                        most = self.slots(&progress, ceiling, share)?;
                         tells(&name, Told::Stays);
                         continue;
                     };
@@ -160,11 +164,12 @@ impl Blocks<'_> {
                 // It may have made new files.
                 *moment = std::mem::take(moment).next();
                 self.end(done, (making, moment), &mut progress);
+                most = self.slots(&progress, ceiling, share)?;
                 let ended = progress.reports.last().expect("it was just told");
                 tells(&ended.name, Told::Ends { good: ended.passed });
             }
-        });
-        progress.reports
+            Ok(progress.reports)
+        })
     }
 
     /// What a block that must run starts with, or `None` for one that is kept or cannot run.
@@ -191,12 +196,34 @@ impl Blocks<'_> {
         })
     }
 
-    /// A block that waits for nothing that is still to come.
     fn next(&self, progress: &Progress) -> Option<String> {
+        self.ready(progress).next().cloned()
+    }
+
+    fn ready<'a>(&'a self, progress: &'a Progress) -> impl Iterator<Item = &'a String> {
         let open =
             |name: &String| progress.waiting.contains(name) || progress.running.contains(name);
-        let ready = |name: &&String| !self.block(name).after.iter().any(open);
-        progress.waiting.iter().find(ready).cloned()
+        progress
+            .waiting
+            .iter()
+            .filter(move |name| ready(&self.config.recipes, name, open))
+    }
+
+    fn slots(
+        &self,
+        progress: &Progress,
+        ceiling: usize,
+        share: Option<Share<'_>>,
+    ) -> Result<usize, String> {
+        let Some(share) = share else {
+            return Ok(ceiling);
+        };
+        let held = progress.running.len();
+        let wanted = held + self.ready(progress).take(ceiling - held).count();
+        if wanted == 0 {
+            return Ok(0);
+        }
+        share(wanted)
     }
 
     fn behind(&self, name: &str, progress: &Progress) -> Option<Failure> {
