@@ -206,3 +206,127 @@ fn editing_a_generator_script_without_changing_its_outputs_runs_no_program() {
         );
     }
 }
+
+/// A generator input whose name appears in a program's bytes (e.g. a compiled-in path) counts by
+/// content for THAT program alone, even when the edit changes no generated source.
+#[test]
+fn a_generator_input_named_in_program_bytes_counts_for_that_program_alone() {
+    let Some(programs) = Programs::new() else {
+        return;
+    };
+    let lists = r#"
+cmake_minimum_required(VERSION 3.15)
+project(fixture C)
+enable_testing()
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/gen)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/run_a)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/run_b)
+add_custom_command(
+  OUTPUT ${CMAKE_BINARY_DIR}/gen/a.c
+  COMMAND sh ${CMAKE_SOURCE_DIR}/filter.sh ${CMAKE_SOURCE_DIR}/a.schema ${CMAKE_BINARY_DIR}/gen/a.c
+  DEPENDS a.schema filter.sh
+)
+add_custom_command(
+  OUTPUT ${CMAKE_BINARY_DIR}/gen/b.c
+  COMMAND sh ${CMAKE_SOURCE_DIR}/filter.sh ${CMAKE_SOURCE_DIR}/b.schema ${CMAKE_BINARY_DIR}/gen/b.c
+  DEPENDS b.schema filter.sh
+)
+add_executable(test_a ${CMAKE_BINARY_DIR}/gen/a.c)
+add_executable(test_b ${CMAKE_BINARY_DIR}/gen/b.c)
+target_compile_definitions(test_a PRIVATE SCHEMA_FILE="${CMAKE_SOURCE_DIR}/a.schema")
+add_test(NAME a COMMAND test_a WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/run_a)
+add_test(NAME b COMMAND test_b WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/run_b)
+"#;
+    // Strip comment lines starting with `#@` so editing a `#@` line leaves the generated C identical.
+    let filter_script = "#!/bin/sh\nset -eu\ngrep -v '^#@' \"$1\" > \"$2\"\n";
+    programs.config(ALONE, "", "", "");
+    programs.edit("CMakeLists.txt", lists);
+    programs.edit("filter.sh", filter_script);
+    let a_src = program_source("a", 1, Some("SCHEMA_FILE"));
+    let b_src = program_source("b", 1, None);
+    programs.edit("a.schema", &format!("#@ ok1\n{a_src}"));
+    programs.edit("b.schema", &format!("#@ ok1\n{b_src}"));
+    assert_eq!(programs.ran(&[]), ["a", "b"]);
+
+    // Changing only a `#@` line leaves `gen/a.c` and `test_a`'s binary identical, yet `a` embeds
+    // `a.schema` and must run while `b` keeps its pass.
+    programs.edit("a.schema", &format!("#@ ok2\n{a_src}"));
+    assert_eq!(
+        programs.ran(&[]),
+        ["a"],
+        "a.schema is in a's bytes only: only a runs"
+    );
+    programs.edit("a.schema", &format!("#@ broken\n{a_src}"));
+    super::expect_red(&programs);
+}
+
+/// A non-test executable built by CMake counts only for programs whose bytes name it, not for all.
+#[test]
+fn a_helper_executable_named_in_program_bytes_counts_for_that_program_alone() {
+    let Some(programs) = Programs::new() else {
+        return;
+    };
+    let lists = r#"
+cmake_minimum_required(VERSION 3.15)
+project(fixture C)
+enable_testing()
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/run_a)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/run_b)
+add_executable(helper_tool helper.c)
+add_executable(other_example example.c)
+add_executable(test_a test_a.c)
+add_executable(test_b test_b.c)
+target_compile_definitions(test_b PRIVATE HELPER_BIN="${CMAKE_BINARY_DIR}/helper_tool")
+add_test(NAME a COMMAND test_a WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/run_a)
+add_test(NAME b COMMAND test_b WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/run_b)
+"#;
+    let test_b = "\
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(void) {
+  FILE *ran = fopen(getenv(\"RAN\"), \"a\");
+  fputs(\"b\\n\", ran);
+  fclose(ran);
+  FILE *p = popen(HELPER_BIN, \"r\");
+  if (!p) return 2;
+  char buf[64] = {0};
+  fread(buf, 1, sizeof buf - 1, p);
+  pclose(p);
+  return strstr(buf, \"ok\") ? 0 : 1;
+}
+";
+    programs.config(ALONE, "", "", "");
+    programs.edit("CMakeLists.txt", lists);
+    programs.edit(
+        "helper.c",
+        "#include <stdio.h>\nint main(void) { puts(\"ok\"); return 0; }\n",
+    );
+    programs.edit("example.c", "int main(void) { return 0; }\n");
+    programs.edit("test_a.c", &program_source("a", 1, None));
+    programs.edit("test_b.c", test_b);
+    assert_eq!(programs.ran(&[]), ["a", "b"]);
+
+    // Rebuilding an unrelated non-test executable must run neither test program.
+    programs.edit(
+        "example.c",
+        "int main(void) { volatile int x = 1; return x - 1; }\n",
+    );
+    assert_eq!(
+        programs.ran(&[]),
+        [""; 0],
+        "unrelated helper executable must not trigger any test"
+    );
+
+    // Changing helper_tool must run ONLY b and catch its failure.
+    programs.edit(
+        "helper.c",
+        "#include <stdio.h>\nint main(void) { puts(\"bad\"); return 0; }\n",
+    );
+    let (report, exit) = programs.run(&[]);
+    assert_eq!(exit, 1, "broken helper_tool must fail b: {report:#}");
+    assert!(
+        !programs.said().contains(&"a".to_owned()),
+        "a does not name helper_tool and must keep its pass"
+    );
+}

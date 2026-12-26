@@ -1,6 +1,9 @@
 //! The facts of each test's program, as its key holds them.
 
 use super::super::call::Place;
+use super::super::leftovers::{Before, Notes};
+use super::artifacts::{self, BuildArtifacts};
+use super::bytes::ByteScanner;
 use super::places::{Places, Spot};
 use super::{loader, named};
 use crate::build::{self, Generated};
@@ -32,14 +35,43 @@ const HEAD: u64 = 16 << 10;
 /// The folders whose files are CMake's own or Git's: objects, CTest's logs and the history.
 const CMAKE_FOLDERS: [&str; 3] = ["CMakeFiles", "Testing", ".git"];
 
-/// Parses custom commands in the build folder once per run for commands that produced at least
-/// one compiled file in `place.built.made`.
-pub(super) fn generated(place: &Place<'_>) -> Generated {
-    let root = place.ctx.root;
-    let real_root = canonical(root).unwrap_or_else(|_| root.to_path_buf());
-    let link = place.built.dir.with_file_name(LINK);
-    let roots = [root, real_root.as_path(), link.as_path()];
-    build::generated(&place.built.dir, &place.built.made, &roots)
+/// Per-run build analysis reused between `decide` and `settle` so rules and build artifacts are
+/// parsed once per run and the set of unloaded shared libraries stays fixed across both passes.
+pub(super) struct Context {
+    generated: Generated,
+    artifacts: BuildArtifacts,
+    unloaded_libs: Option<Vec<String>>,
+    leftover_notes: Notes,
+    active_leftovers: BTreeSet<String>,
+}
+
+impl Context {
+    /// Parses custom commands, scans build-folder ELF artifacts, and loads leftover notes once per
+    /// run.
+    pub(super) fn of(place: &Place<'_>) -> Self {
+        let root = place.ctx.root;
+        let real_root = canonical(root).unwrap_or_else(|_| root.to_path_buf());
+        let link = place.built.dir.with_file_name(LINK);
+        let roots = [root, real_root.as_path(), link.as_path()];
+        let generated = build::generated(&place.built.dir, &place.built.made, &roots);
+        let test_programs = place.tests.programs(&place.built.dir);
+        let artifacts = artifacts::scan(&place.built.dir, &test_programs);
+        let leftover_notes = Notes::load(&place.built.dir);
+        let active_leftovers = leftover_notes.skipped().clone();
+        Self {
+            generated,
+            artifacts,
+            unloaded_libs: None,
+            leftover_notes,
+            active_leftovers,
+        }
+    }
+
+    /// Updates and saves `leftovers.json` after CTest finishes, switching `active_leftovers` to
+    /// the post-run leftover set so `settle` skips files created during this run too.
+    pub(super) fn finish_leftovers(&mut self, before: &Before) {
+        self.active_leftovers = self.leftover_notes.finish(before);
+    }
 }
 
 /// The facts of each test of `ids`, or why it can keep no pass. `None` when the build could not
@@ -49,14 +81,14 @@ pub(super) fn gather(
     place: &Place<'_>,
     ids: &[CaseId],
     sources: &BTreeSet<PathBuf>,
-    generated: &Generated,
+    ctx: &mut Context,
 ) -> Option<Gathered> {
     let programs = place.ctx.programs?;
     if place.built.compiled.refusal.is_some() {
         return None;
     }
     let counted = programs.counted.as_deref()?;
-    let built = built_files(place, counted, &generated.built)?;
+    let built = built_files(place, counted, &ctx.generated.built)?;
     let readers = reader_entries(place);
     let hash_dir = place.built.dir.with_file_name(HASHES);
     std::fs::create_dir_all(&hash_dir).ok()?;
@@ -69,27 +101,45 @@ pub(super) fn gather(
             .ok()
             .map(|(hash, _)| hash)
     };
-    let mut extra = Vec::with_capacity(generated.outputs.len());
-    for rel in &generated.outputs {
-        let digest = hash(&place.built.dir.join(rel))?;
-        extra.push((format!("<build>/{rel}"), digest));
-    }
-    let reads = DataReads::build(counted, &built, &readers)
-        .ok()?
-        .with_extra(extra);
-    programs.set_data_reads(reads.clone());
     let places = Places::new(&place.built.dir, place.ctx.root).ok()?;
+    let real_build = canonical(&place.built.dir).unwrap_or_else(|_| place.built.dir.clone());
     let gathered = Gathering {
         place,
         places,
-        reads,
+        real_build,
+        leftovers: &ctx.active_leftovers,
         hash: &hash,
         sources,
         folders: RefCell::new(BTreeMap::new()),
         listed: RefCell::new(BTreeMap::new()),
     };
     let (mut found, started) = collect_facts(&gathered, ids);
-    attach_libraries(place, &gathered, &mut found, started);
+    let loaded = attach_libraries(place, &gathered, &mut found, &started);
+    let is_decide = ctx.unloaded_libs.is_none();
+    let unloaded = ctx.unloaded_libs.get_or_insert_with(|| {
+        artifacts::unloaded_libs(&ctx.artifacts.shared_libs, &place.built.dir, &loaded)
+    });
+    let mut extra = Vec::with_capacity(ctx.generated.outputs.len() + unloaded.len());
+    for rel in ctx.generated.outputs.iter().chain(unloaded.iter()) {
+        let digest = hash(&place.built.dir.join(rel))?;
+        extra.push((format!("<build>/{rel}"), digest));
+    }
+    let mut reads = DataReads::build(counted, &built, &readers)
+        .ok()?
+        .with_extra(extra);
+    attach_byte_names(
+        place, &hash_dir, counted, ctx, &hash, &started, &mut found, &mut reads,
+    );
+    for (id, facts) in &mut found {
+        if let Ok(facts) = facts
+            && let Some(test_name) = place.tests.test_name(id)
+        {
+            facts.reads = reads.digest_for(test_name);
+        }
+    }
+    if is_decide {
+        programs.set_data_reads(reads);
+    }
     // A lost record costs a hash later, never an answer.
     let _ = index.borrow().keep(&hash_dir);
     let folders = gathered.listed.into_inner();
@@ -120,29 +170,96 @@ fn attach_libraries(
     place: &Place<'_>,
     gathered: &Gathering<'_>,
     found: &mut Found,
-    started: Vec<(CaseId, Start)>,
-) {
+    started: &[(CaseId, Start)],
+) -> BTreeSet<PathBuf> {
     let starts: Vec<Start> = started.iter().map(|(_, start)| start.clone()).collect();
     let loads = loader::loads(place, &starts);
+    let mut all_loaded = BTreeSet::new();
     for (id, start) in started {
-        let Some(Ok(facts)) = found.get_mut(&id) else {
+        let Some(Ok(facts)) = found.get_mut(id) else {
             continue;
         };
         let libraries = loads
-            .get(&start)
+            .get(start)
             .cloned()
             .unwrap_or_else(|| Err("the loader said nothing of it".to_owned()));
-        match libraries.and_then(|paths| gathered.libraries(&paths)) {
+        match libraries.and_then(|paths| {
+            for path in &paths {
+                all_loaded.insert(canonical(path).unwrap_or_else(|_| path.clone()));
+            }
+            gathered.libraries(&paths)
+        }) {
             Ok(libraries) => facts.loads = libraries,
             Err(why) => {
-                found.insert(id, Err(why));
+                found.insert(id.clone(), Err(why));
             }
         }
     }
+    all_loaded
 }
 
-/// Project-relative slash paths of every file the build read: compiled/configured files, checkout
-/// inputs of source-generating build commands, plus any counted files matched by `configure-reads`.
+#[expect(clippy::too_many_arguments)]
+fn attach_byte_names(
+    place: &Place<'_>,
+    hash_dir: &Path,
+    counted: &BTreeMap<String, Hash>,
+    ctx: &Context,
+    hash: &dyn Fn(&Path) -> Option<Hash>,
+    started: &[(CaseId, Start)],
+    found: &mut Found,
+    reads: &mut DataReads,
+) {
+    let checkout_candidates = ctx
+        .generated
+        .built
+        .iter()
+        .filter(|rel| !reads.is_claimed(rel))
+        .cloned();
+    let scanner = ByteScanner::new(hash_dir, checkout_candidates, &ctx.artifacts.helper_exes);
+    for (id, start) in started {
+        let Some(slot) = found.get_mut(id) else {
+            continue;
+        };
+        let Ok(facts) = slot else {
+            continue;
+        };
+        let Some((matched_checkout, matched_exes)) = scanner.matched(&start.program, facts.program)
+        else {
+            *slot = Err("its program cannot be read".to_owned());
+            continue;
+        };
+        if let Some(test_name) = place.tests.test_name(id) {
+            for rel in matched_checkout {
+                if let Some(&digest) = counted.get(&rel) {
+                    reads.add_test_file(test_name, rel, digest);
+                }
+            }
+        }
+        let mut missing = None;
+        for rel in matched_exes {
+            let full = place.built.dir.join(&rel);
+            match hash(&full) {
+                Some(digest) => facts.named.push((format!("<build>/{rel}"), Some(digest))),
+                None => {
+                    missing = Some(format!("{} cannot be read", full.display()));
+                    break;
+                }
+            }
+        }
+        if let Some(why) = missing {
+            *slot = Err(why);
+        } else {
+            facts.named.sort();
+            facts.named.dedup();
+        }
+    }
+    scanner.save(hash_dir);
+}
+
+/// Project-relative slash paths of every file the build read that counts through what is built
+/// from it: files compilers actually read, checkout inputs of taken generator commands, CMake's
+/// own files (`CMakeLists.txt`, `*.cmake`), and globs declared in `configure.reads`. Files that
+/// only the configure step read (e.g. `configure_file` data copies) stay in common reads.
 fn built_files(
     place: &Place<'_>,
     counted: &BTreeMap<String, Hash>,
@@ -153,12 +270,18 @@ fn built_files(
     let link = place.built.dir.with_file_name(LINK);
     let prefixes = [root, real_root.as_path(), link.as_path()];
     let mut built = generated_built.clone();
-    for path in place.built.compiled.files.keys() {
+    for path in &place.built.compiler_read {
         let stripped = prefixes
             .iter()
             .find_map(|prefix| path.strip_prefix(prefix).ok());
         if let Some(rel) = stripped.and_then(slashed) {
             built.insert(rel);
+        }
+    }
+    for path in counted.keys() {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if name == "CMakeLists.txt" || path.ends_with(".cmake") {
+            built.insert(path.clone());
         }
     }
     for glob in place.project.configure_reads {
@@ -205,7 +328,8 @@ pub(super) struct Start {
 struct Gathering<'a> {
     place: &'a Place<'a>,
     places: Places,
-    reads: DataReads,
+    real_build: PathBuf,
+    leftovers: &'a BTreeSet<String>,
     hash: program::Hasher<'a>,
     sources: &'a BTreeSet<PathBuf>,
     /// The digest of each working folder, which every test in it shares.
@@ -238,7 +362,7 @@ impl Gathering<'_> {
             .ok_or("CTest changes its variables in a way no `NAME=value` word says")?;
         let interpreter =
             interpreter(program)?.ok_or("its program is not one the system's loader starts")?;
-        let test_name = tests.test_name(id).ok_or("CTest does not list it")?;
+        let _ = tests.test_name(id).ok_or("CTest does not list it")?;
         let folder = tests.folder(id).ok_or("CTest names no folder it runs in")?;
         let required = tests.required(id);
         let words = named::candidates(tests.arguments(id), &env, &required);
@@ -247,7 +371,7 @@ impl Gathering<'_> {
             loads: Vec::new(),
             folder: self.folder(&folder)?,
             named: named::named(&self.places, &folder, &words, self.hash)?,
-            reads: self.reads.digest_for(test_name),
+            reads: Hash::default(),
             definition: self.definition(id, &folder)?,
         };
         let start = Start {
@@ -277,7 +401,24 @@ impl Gathering<'_> {
                     .iter()
                     .filter_map(|path| path.strip_prefix(folder).ok().and_then(slashed))
                     .collect();
-                let skip = |path: &str| cmake_own(path) || programs.iter().any(|it| it == path);
+                let real_folder = canonical(folder).unwrap_or_else(|_| folder.to_path_buf());
+                let in_build = real_folder
+                    .strip_prefix(&self.real_build)
+                    .ok()
+                    .and_then(slashed);
+                let skip = |path: &str| {
+                    if cmake_own(path) || programs.iter().any(|it| it == path) {
+                        return true;
+                    }
+                    let Some(prefix) = &in_build else {
+                        return false;
+                    };
+                    if prefix.is_empty() {
+                        self.leftovers.contains(path)
+                    } else {
+                        self.leftovers.contains(&format!("{prefix}/{path}"))
+                    }
+                };
                 let hash = |path: &Path| match self.sources.contains(path) {
                     true => Some(Hash::default()),
                     false => (self.hash)(path),

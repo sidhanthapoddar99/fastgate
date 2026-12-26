@@ -220,6 +220,17 @@ impl Files {
         }
         inputs
     }
+
+    /// Files that compilers actually read (excluding configure-only files such as `configure_file`
+    /// or `file(READ)` inputs).
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    pub(crate) fn compiler_read(&self) -> BTreeSet<PathBuf> {
+        self.0
+            .iter()
+            .filter(|(_, known)| known.compiled)
+            .map(|(path, _)| PathBuf::from(path))
+            .collect()
+    }
 }
 
 /// Whether CMake reads the file as a part of the project's own description.

@@ -5,6 +5,7 @@ mod around;
 mod concurrent;
 mod generators;
 mod lane;
+mod leftovers;
 mod made;
 mod red;
 mod review;
@@ -144,7 +145,11 @@ fn a_change_in_a_program_s_working_folder_runs_it() {
     };
     assert_eq!(programs.ran(&[]), ["a", "b"]);
     programs.edit("data.txt", "2\n");
-    assert_eq!(programs.ran(&[]), ["b"], "the copy in b's folder changed");
+    assert_eq!(
+        programs.ran(&[]),
+        ["a", "b"],
+        "data.txt is configure-only and counts for all programs"
+    );
 }
 
 #[test]
@@ -175,9 +180,9 @@ fn a_changed_library_that_a_program_loads_runs_it() {
     );
 }
 
-/// `a` leaves a file in `b`'s folder while `b` runs, and the file is gone again by the next run.
-/// `b`'s folder before that run is the folder `b`'s first run started from, but not the one it
-/// ran beside, so that run's pass is not kept.
+/// `a` mutates an existing file in `b`'s folder while `b` runs, and the file is restored by the
+/// next run. `b`'s folder before that run is the folder `b`'s first run started from, but not the
+/// one it ran beside, so that run's pass is not kept.
 #[test]
 fn a_test_that_writes_into_another_s_folder_keeps_it_from_storing_a_pass() {
     let Some(programs) = Programs::new() else {
@@ -185,7 +190,8 @@ fn a_test_that_writes_into_another_s_folder_keeps_it_from_storing_a_pass() {
     };
     let writes = test("a").replace(
         "  fclose(ran);\n",
-        "  fclose(ran);\n  fclose(fopen(\"../b/left\", \"a\"));\n",
+        "  fclose(ran);\n  FILE *f = fopen(\"../b/data.txt\", \"a\");\n  \
+         if (f) { fputs(\"dirty\\n\", f); fclose(f); }\n",
     );
     programs.edit("test_a.c", &writes);
     let (doc, _) = programs.run(&[]);
@@ -197,11 +203,11 @@ fn a_test_that_writes_into_another_s_folder_keeps_it_from_storing_a_pass() {
         .find(|line| line.contains("changed while the tests ran"))
         .unwrap_or_default();
     assert!(
-        why.contains("<build>/b") && why.contains("left"),
+        why.contains("<build>/b") && why.contains("data.txt"),
         "the log names the file: {log}"
     );
     for folder in programs.project.folders() {
-        let _ = fs::remove_file(folder.join("build/b/left"));
+        let _ = fs::write(folder.join("build/b/data.txt"), "1\n");
     }
     programs.edit("part_a.c", CHANGED_A);
     assert_eq!(
@@ -261,4 +267,78 @@ fn service(early: bool) {
     // CTest retries the failed case once. Neither executable was rebuilt.
     assert_eq!(programs.said(), ["a", "a", "b"]);
     assert!(programs.project.compiled().is_empty());
+}
+
+pub(super) fn expect_red(p: &Programs) {
+    let (report, exit) = p.run(&[]);
+    let (fresh, actual) = p.run(&["--no-cache"]);
+    assert_eq!(actual, 1, "{fresh:#}");
+    assert_eq!(exit, actual, "{report:#}");
+}
+
+#[test]
+fn a_copied_input_in_a_sibling_folder_can_break_a_test() {
+    let Some(p) = Programs::new() else { return };
+    let source = test("a").replace(
+        "return part_a()",
+        "FILE *f = fopen(\"../b/data.txt\", \"r\");\n  \
+         if (!f || fgetc(f) != '1') return 1;\n  fclose(f);\n  return part_a()",
+    );
+    p.edit("test_a.c", &source);
+    assert_eq!(p.ran(&[]), ["a", "b"]);
+    p.edit("data.txt", "broken\n");
+    expect_red(&p);
+}
+
+#[test]
+fn a_plugin_opened_after_startup_can_break_an_unchanged_program() {
+    let Some(p) = Programs::new() else { return };
+    let lists = format!(
+        "{LISTS}add_library(codec MODULE codec.c)\n\
+         target_link_libraries(test_b dl)\n"
+    );
+    p.edit("CMakeLists.txt", &lists);
+    p.edit("codec.c", "int decode(void) { return 1; }\n");
+    let source = test("b").replace(
+        "return part_b()",
+        "void *m = dlopen(\"../libcodec.so\", RTLD_NOW);\n  \
+         if (!m) return 1;\n  int (*decode)(void) = dlsym(m, \"decode\");\n  \
+         if (!decode || decode() != 1) return 1;\n  return part_b()",
+    );
+    p.edit("test_b.c", &format!("#include <dlfcn.h>\n{source}"));
+    assert_eq!(p.ran(&[]), ["a", "b"]);
+    p.edit("codec.c", "int decode(void) { return 0; }\n");
+    expect_red(&p);
+}
+
+#[test]
+fn a_save_during_linking_must_not_replay_an_obsolete_program_pass() {
+    let Some(p) = Programs::new() else { return };
+    let root = p.project.sample.dir.path();
+    let data = root.join("notes/b.txt");
+    let source = test("b").replace(
+        "return part_b()",
+        &format!(
+            "FILE *f = fopen(\"{}\", \"r\");\n  \
+             if (!f || fgetc(f) != '1') return 1;\n  return part_b()",
+            data.display()
+        ),
+    );
+    p.edit("test_b.c", &source);
+    // Simulate a save after fastgate's first look, before the program lookup.
+    let flag = p.project.tools.path().join("save");
+    let lists = format!(
+        "{LISTS}add_custom_command(TARGET test_a PRE_LINK COMMAND /bin/sh -c \
+         \"if test -f '{}'; then echo broken > '{}'; fi\" VERBATIM)\n",
+        flag.display(),
+        data.display()
+    );
+    p.edit("CMakeLists.txt", &lists);
+    assert_eq!(p.ran(&[]), ["a", "b"]);
+    fs::write(flag, "save").unwrap();
+    p.edit("part_a.c", CHANGED_A);
+    let (report, exit) = p.run(&[]);
+    assert_eq!(fs::read_to_string(data).unwrap(), "broken\n");
+    assert_eq!(p.run(&["--no-cache"]).1, 1);
+    assert!(matches!(exit, 1 | 3), "{report:#}");
 }

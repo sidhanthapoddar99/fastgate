@@ -41,8 +41,11 @@ pub(crate) struct Built {
     pub ctest: String,
     /// CMake's version.
     pub version: String,
-    /// Every file the compilers read for this build.
+    /// Every file the compilers and configure step read for this build.
     pub compiled: CompiledInputs,
+    /// Only the files that compilers actually read (excluding configure-only files).
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    pub compiler_read: BTreeSet<PathBuf>,
     /// The files among them that the build itself made, by their paths from `dir`.
     #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     pub made: BTreeSet<String>,
@@ -131,6 +134,7 @@ impl Builder<'_> {
             ctest: self.program(&entries, "CMAKE_CTEST_COMMAND", "ctest"),
             version: record.cmake.1,
             compiled,
+            compiler_read: record.files.compiler_read(),
             made: record.made.unwrap_or_default(),
             place: self.place(&folder),
             _folder: folder,

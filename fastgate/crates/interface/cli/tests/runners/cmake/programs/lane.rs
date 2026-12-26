@@ -197,3 +197,19 @@ fn a_folder_that_fastignore_names_is_not_watched() {
     let watched = report["stages"].to_string().contains("cache_input_watch");
     assert!(!watched, "{report}");
 }
+
+#[test]
+fn a_replayed_program_must_pass_its_ignored_input_to_the_group() {
+    let Some(p) = in_a_lane(Some("dist/fixture.json")) else {
+        return;
+    };
+    b_reads(&p, "dist/fixture.json");
+    lane(&p, "    parallel: false\n");
+    p.edit("part_a.c", "int part_a(void) { return 2; }\n");
+    assert_eq!(p.run(&[]).1, 1);
+    assert_eq!(p.said(), ["a", "b"]);
+    p.edit("part_a.c", CHANGED_A);
+    assert_eq!(p.ran(&[]), ["a"]);
+    p.edit("dist/fixture.json", "broken\n");
+    super::expect_red(&p);
+}

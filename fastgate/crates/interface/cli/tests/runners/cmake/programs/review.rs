@@ -35,6 +35,7 @@ fn a_file_that_a_flag_names_runs_the_program_after_an_edit() {
     let Some(programs) = Programs::new() else {
         return;
     };
+    programs.config(ALONE, "", "", "    data-readers:\n      gen.txt: []\n");
     let lists = b_with("--input=${CMAKE_BINARY_DIR}/gen/data.txt");
     let lists =
         format!("{lists}configure_file(gen.txt ${{CMAKE_BINARY_DIR}}/gen/data.txt COPYONLY)\n");
@@ -86,7 +87,8 @@ fn a_required_file_that_is_gone_runs_the_test() {
     );
 }
 
-/// `b` fails on its first attempt, beside `a`, and passes when it runs again alone.
+/// `b` fails on its first attempt, beside `a`, and passes when it runs again alone: `a` keeps its
+/// pass while only `b` (which ran twice) keeps none.
 #[test]
 fn a_call_with_a_second_attempt_keeps_no_pass() {
     let Some(programs) = Programs::new() else {
@@ -105,8 +107,8 @@ fn a_call_with_a_second_attempt_keeps_no_pass() {
     assert_eq!(programs.said(), ["a", "b", "b"], "{doc:#}");
     assert_eq!(
         programs.ran(&[]),
-        ["a", "b"],
-        "neither test kept a pass from that call"
+        ["b"],
+        "only b ran twice and kept no pass; a kept its pass"
     );
 }
 
@@ -152,8 +154,8 @@ fn each_set_of_variables_keys_the_libraries_it_loads() {
 }
 
 /// `a` runs in `b`'s folder and fails each time; on its first attempt it leaves a file there,
-/// which the cleanup before its second attempt removes, so `b`'s folder looks the same after the
-/// run.
+/// which the cleanup before its second attempt removes. Because test leftovers in build working
+/// folders never count, `b` (which passed on attempt 1) keeps its pass while `a` keeps none.
 #[test]
 fn a_call_whose_retried_test_fails_again_keeps_no_pass() {
     let Some(programs) = Programs::new() else {
@@ -183,8 +185,12 @@ fn a_call_whose_retried_test_fails_again_keeps_no_pass() {
     programs.edit("notes/b.txt", "2\n");
     programs.run(&[]);
     assert!(
-        programs.said().contains(&"b".to_owned()),
-        "b kept no pass from that call"
+        programs.said().contains(&"a".to_owned()),
+        "failed retried test a kept no pass"
+    );
+    assert!(
+        !programs.said().contains(&"b".to_owned()),
+        "b passed on attempt 1 and kept its pass"
     );
 }
 

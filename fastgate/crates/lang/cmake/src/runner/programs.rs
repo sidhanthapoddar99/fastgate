@@ -4,6 +4,8 @@
 //! `data-readers` when present), its definition and the target's settings. Any other test runs as
 //! before.
 
+mod artifacts;
+mod bytes;
 mod changed;
 mod facts;
 mod loader;
@@ -12,10 +14,9 @@ mod named;
 mod places;
 mod sources;
 
-use super::apart::Again;
 use super::call::Place;
+use super::leftovers::Before;
 use super::reds::passed_within;
-use crate::build::Generated;
 use fastgate_reuse::program::{Facts, Files, Key, Look, Mode, storable};
 use fastgate_run::contract::ProgramWork;
 use fastgate_run::{CaseId, CaseResult, Replay, Reported};
@@ -31,8 +32,8 @@ pub(super) struct Decided {
     before: BTreeMap<CaseId, Facts>,
     folders: BTreeMap<String, Files>,
     sources: Sources,
-    /// Parsed custom-command inputs and uncompiled outputs, computed once per run in `decide`.
-    generated: Generated,
+    /// Parsed custom commands, build-folder ELF artifacts, and unloaded shared libs (once per run).
+    ctx: facts::Context,
 }
 
 /// Takes each test whose kept pass answers out of `chosen`, and gives its passing row.
@@ -48,9 +49,9 @@ pub(super) fn decide(
     }
     let ids: Vec<CaseId> = chosen.iter().map(|id| (*id).clone()).collect();
     let sources = Sources::of(place, &ids);
-    let generated = facts::generated(place);
+    let mut ctx = facts::Context::of(place);
     let Some(facts::Gathered { found, folders }) =
-        facts::gather(place, &ids, &sources.files, &generated)
+        facts::gather(place, &ids, &sources.files, &mut ctx)
     else {
         return (None, Vec::new());
     };
@@ -71,7 +72,18 @@ pub(super) fn decide(
         .iter()
         .map(|(id, _, key)| (id.0.as_str(), key))
         .collect();
-    let looked_up = programs.look_many(&entries);
+    let mut looked_up = programs.look_many(&entries);
+    let mut lines = Vec::new();
+    if looked_up.iter().any(|(look, _)| *look == Look::Kept)
+        && let Err(why) = programs.confirm_kept()
+    {
+        for (look, _) in &mut looked_up {
+            if *look == Look::Kept {
+                *look = Look::Run;
+            }
+        }
+        lines.push(format!("no test kept its pass: {why}"));
+    }
     let (works, rows, before, starts) = partition(place, chosen, ready, looked_up);
     programs.starts(&starts);
     let checked = works.values().filter(|(_, check)| *check).count();
@@ -79,7 +91,9 @@ pub(super) fn decide(
         .iter()
         .filter(|(_, (_, check))| !check)
         .map(|(id, _)| id);
-    let mut lines = vec![told(programs.mode, rows.len(), checked, &not)];
+    if lines.is_empty() {
+        lines.push(told(programs.mode, rows.len(), checked, &not));
+    }
     lines.extend(looked.lines(place, run));
     say(place, lines);
     let decided = Decided {
@@ -87,7 +101,7 @@ pub(super) fn decide(
         before,
         folders,
         sources: sources.watched(),
-        generated,
+        ctx,
     };
     (Some(decided), rows)
 }
@@ -124,19 +138,23 @@ fn partition(
     (works, rows, before, starts)
 }
 
-/// After CTest ran: stages green graph rows for tests that passed on their first attempt while
-/// their key held, and invalidates any kept pass that failed when run to check it. A run in which
-/// any test ran a second time stores nothing: before that attempt the files the first call left in
-/// the working folders are removed, so the folders after the run no longer show what the tests
-/// that passed beside it may have read.
-pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], again: Again) {
+/// After CTest ran: records any new regular files left in build working folders, stages green
+/// graph rows for tests that passed on their first attempt while their key held, and invalidates
+/// any kept pass that failed when run to check it.
+///
+/// Only the tests that ran twice (`ran_again`) keep no pass from this run: what the first call
+/// left in a working folder inside the build never counts as a working-folder input (whether
+/// cleared before a second attempt or kept on disk after the run), so other tests that passed on
+/// their first attempt still have a sound working-folder key.
+pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], before: &Before) {
     let Decided {
         works,
         before: old,
         folders,
         mut sources,
-        generated,
+        mut ctx,
     } = decided;
+    ctx.finish_leftovers(before);
     let opened = sources.opened(&place.built.dir);
     let mut passed = Vec::new();
     for row in rows {
@@ -144,7 +162,9 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
             continue;
         };
         if passed_within(row, place.ctx.run.budget) {
-            passed.push(row.id.clone());
+            if !ran_again(row) {
+                passed.push(row.id.clone());
+            }
             continue;
         }
         if *checked {
@@ -158,11 +178,6 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
             say(place, vec![line]);
         }
     }
-    if again.0 || rows.iter().any(ran_again) {
-        let line = "kept no pass of a test program: a test ran a second time in this run";
-        say(place, vec![line.to_owned()]);
-        return;
-    }
     if let Some(first) = opened.first() {
         let line = format!(
             "kept no pass of a test program: a test opened `{}`, which the build made and \
@@ -175,7 +190,7 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
     if passed.is_empty() {
         return;
     }
-    if let Some(after) = facts::gather(place, &passed, &sources.files, &generated) {
+    if let Some(after) = facts::gather(place, &passed, &sources.files, &mut ctx) {
         store(place, &works, &old, &folders, after);
     }
 }

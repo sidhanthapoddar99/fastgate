@@ -13,13 +13,15 @@ project(fixture C)
 enable_testing()
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/gen)
 set(copy ${CMAKE_COMMAND} -E copy)
-configure_file(made.h.in ${CMAKE_BINARY_DIR}/gen/made.h COPYONLY)
+add_custom_command(OUTPUT gen/made.h
+  COMMAND ${copy} ${CMAKE_SOURCE_DIR}/made.h.in gen/made.h
+  DEPENDS made.h.in)
 foreach(name a b c)
   add_custom_command(OUTPUT gen/${name}.c gen/${name}.datax
     COMMAND ${copy} ${CMAKE_SOURCE_DIR}/${name}.function gen/${name}.c
     COMMAND ${copy} ${CMAKE_SOURCE_DIR}/${name}.data gen/${name}.datax
     DEPENDS ${name}.function ${name}.data)
-  add_executable(test_${name} gen/${name}.c)
+  add_executable(test_${name} gen/${name}.c gen/made.h)
   add_test(NAME ${name} COMMAND test_${name} WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/gen)
 endforeach()
 ";

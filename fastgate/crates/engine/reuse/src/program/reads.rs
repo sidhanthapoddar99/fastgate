@@ -22,6 +22,8 @@ pub struct DataReads {
     common_digest: Hash,
     /// Checkout files matched by `data-readers` globs, grouped by the named reader test.
     by_test: BTreeMap<String, Vec<(String, Hash)>>,
+    /// Checkout files explicitly claimed by at least one `data-readers` glob (including `[]`).
+    claimed: BTreeSet<String>,
 }
 
 impl DataReads {
@@ -36,6 +38,7 @@ impl DataReads {
         let globs = compile(readers)?;
         let mut common = Vec::new();
         let mut by_test: BTreeMap<String, Vec<(String, Hash)>> = BTreeMap::new();
+        let mut claimed = BTreeSet::new();
         let mut matches = Vec::new();
         for (path, digest) in counted {
             matches.clear();
@@ -48,6 +51,7 @@ impl DataReads {
                 }
                 continue;
             }
+            claimed.insert(path.clone());
             let owners: BTreeSet<&str> = matches
                 .iter()
                 .flat_map(|&idx| readers[idx].1.iter().map(String::as_str))
@@ -65,7 +69,22 @@ impl DataReads {
             extra: Vec::new(),
             common_digest,
             by_test,
+            claimed,
         })
+    }
+
+    /// Whether `path` was explicitly matched by a `data-readers` glob (including `[]`).
+    pub fn is_claimed(&self, path: &str) -> bool {
+        self.claimed.contains(path)
+    }
+
+    /// Adds a checkout file to `test`'s per-test data reads (e.g. a generator input named in the
+    /// program's bytes), so it enters `test`'s digest and [`Self::first_change`].
+    pub fn add_test_file(&mut self, test: &str, path: String, digest: Hash) {
+        let list = self.by_test.entry(test.to_owned()).or_default();
+        if !list.iter().any(|(existing, _)| existing == &path) {
+            list.push((path, digest));
+        }
     }
 
     /// Adds extra common `(name, digest)` entries (such as uncompiled build-folder outputs of

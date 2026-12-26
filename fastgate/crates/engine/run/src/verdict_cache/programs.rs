@@ -81,10 +81,12 @@ impl Run<'_> {
         } else {
             Mode::On
         };
+        let before_inputs = pending.map(|p| p.before.inputs_arc());
         Some(Programs::new(
             mode,
             settled,
             counted,
+            before_inputs,
             graph,
             reds,
             decide::first_rate(),
@@ -116,6 +118,20 @@ impl Run<'_> {
         let told = programs.told();
         let rows = programs.take_rows();
         let reads = programs.take_data_reads();
+        let kept_observed = programs.take_kept_observed();
+        if !kept_observed.is_empty()
+            && let Some(pending) = self.pending.get_mut(&target.name)
+        {
+            for stamp in kept_observed {
+                if !pending
+                    .kept_program_observed
+                    .iter()
+                    .any(|existing| existing.key() == stamp.key())
+                {
+                    pending.kept_program_observed.push(stamp);
+                }
+            }
+        }
         if !rows.is_empty() {
             self.program_rows.insert(target.name.clone(), (rows, reads));
         }

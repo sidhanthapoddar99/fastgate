@@ -4,10 +4,69 @@ use super::super::RunInputs;
 use super::{Outputs, moved_folder};
 use crate::Unkeyable;
 use crate::input::InputStamp;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// Updated counted checkout files and paths whose observations moved since the pre-build look.
+type RefreshedCounted = (BTreeMap<String, [u8; 32]>, BTreeSet<String>);
 
 impl RunInputs {
+    /// Re-checks checkout counted files against `self` right before reusing kept program passes.
+    /// Returns `Ok(None)` when nothing changed (the fast path when `Files::later` sees no move and
+    /// all counted ignored entries keep their revision), or `Ok(Some((now_files, moved)))`
+    /// otherwise.
+    pub fn refresh_counted(&self, until: Instant) -> Result<Option<RefreshedCounted>, Unkeyable> {
+        let later = self.whole.kept.files.later(until)?;
+        let root = self.whole.kept.files.root();
+        let prefix = self.whole.kept.files.prefix();
+        let mut moved = BTreeSet::new();
+        for repo_rel in self.whole.ignored.moved_counted_since(root) {
+            if self.whole.made.target_writes(Path::new(&repo_rel)) {
+                continue;
+            }
+            let rel = crate::declared::from_project(Path::new(&repo_rel), prefix);
+            if let Some(name) = fastgate_base::path::slashes(&rel) {
+                moved.insert(name);
+            }
+        }
+        let Some((later, _)) = later else {
+            if moved.is_empty() {
+                return Ok(None);
+            }
+            let out = self
+                .counted_files()
+                .ok_or_else(|| Unkeyable::new("counted files could not be read".into()))?;
+            return Ok(Some((out, moved)));
+        };
+        let mut out = later
+            .counted_rows(|path| self.whole.opens(path))
+            .ok_or_else(|| Unkeyable::new("counted files could not be read".into()))?;
+        for (repo_rel, digest) in self.whole.ignored.counted_files() {
+            let rel = crate::declared::from_project(Path::new(repo_rel), prefix);
+            if let Some(name) = fastgate_base::path::slashes(&rel) {
+                out.insert(name, *digest);
+            }
+        }
+        for path in later
+            .moved_since(&self.whole.kept.files)
+            .into_iter()
+            .filter(|path| self.whole.opens(path))
+        {
+            if self.whole.made.target_writes(&path) {
+                continue;
+            }
+            let rel = crate::declared::from_project(&path, prefix);
+            if fastgate_workspace::config::is_config_file(&rel) {
+                continue;
+            }
+            if let Some(name) = fastgate_base::path::slashes(&rel) {
+                moved.insert(name);
+            }
+        }
+        Ok(Some((out, moved)))
+    }
+
     /// Project-relative slash paths of counted inputs whose file observation (content or
     /// timestamps) moved between `self` and `now`, excluding files declared in this target's own
     /// `writes` and fastgate's config files.

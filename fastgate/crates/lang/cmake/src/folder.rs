@@ -48,6 +48,9 @@ pub(crate) const OPENED: &str = "opened";
 /// Cached file-content hashes for per-program facts, beside `build`.
 #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
 pub(crate) const HASHES: &str = "hashes";
+/// Regular files left by tests in build working folders, with their stamps, beside `build`.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+pub(crate) const LEFTOVERS: &str = "leftovers.json";
 const MAX_RECORD: usize = 256 << 20;
 
 /// How far the folder's last build came.

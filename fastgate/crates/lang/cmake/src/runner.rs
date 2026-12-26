@@ -232,6 +232,10 @@ impl CmakeRunner<'_> {
             reds: reds::Reds::new(ctx.programs),
             width,
         };
+        let folders = chosen.iter().filter_map(|id| tests.folder(id));
+        let look = fastgate_base::trace::target_span("cmake_folders_look", ctx.target);
+        let before = leftovers::Before::look(&place.built.dir, folders);
+        drop(look);
         #[cfg(target_os = "linux")]
         let (decided, kept) = {
             let _decide = fastgate_base::trace::target_span("cmake_programs_decide", ctx.target);
@@ -241,20 +245,18 @@ impl CmakeRunner<'_> {
         let kept: Vec<CaseResult> = Vec::new();
         // CTest reads a choice of no test as a choice of every test.
         let ran = match chosen.is_empty() {
-            true => Ok((Ended::of_nothing().end, Vec::new(), apart::Again(false))),
-            false => self.run(&place, &chosen, sink),
+            true => Ok((Ended::of_nothing().end, Vec::new())),
+            false => self.run(&place, &chosen, &before, sink),
         };
         place.reds.all_ended();
-        let (mut end, warnings, again) = ran?;
+        let (mut end, warnings) = ran?;
         let rows = end.report.rows().unwrap_or_default();
         place.reds.hear_last(rows, ctx.run.budget);
         #[cfg(target_os = "linux")]
         if let (Some(decided), Some(rows)) = (decided, end.report.rows()) {
             let _settle = fastgate_base::trace::target_span("cmake_programs_settle", ctx.target);
-            programs::settle(&place, decided, rows, again);
+            programs::settle(&place, decided, rows, &before);
         }
-        #[cfg(not(target_os = "linux"))]
-        let apart::Again(_) = again;
         end.no_cases &= kept.is_empty();
         if let Report::Read(rows) = &mut end.report {
             rows.extend(left_out);

@@ -352,6 +352,9 @@ struct Pending {
     watch: boundary::Watch,
     /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
     observed: Vec<InputStamp>,
+    /// Checked observed stamps inherited from kept per-program rows of this target, so the whole
+    /// group row and kept pass carry them even when only other programs ran in this invocation.
+    kept_program_observed: Vec<InputStamp>,
     /// Why per-program rows of this target are withheld (e.g. a new ignored file came during run).
     program_withheld: Option<String>,
     /// The files that a test opened in this run or for an earlier pass.
@@ -984,6 +987,14 @@ impl<'a> Run<'a> {
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extras.into_iter().flat_map(|extras| extras.stamps));
             artifacts.extend(std::mem::take(&mut pending.observed));
+            for stamp in std::mem::take(&mut pending.kept_program_observed) {
+                if !artifacts
+                    .iter()
+                    .any(|existing| existing.key() == stamp.key())
+                {
+                    artifacts.push(stamp);
+                }
+            }
             self.complete(target, &mut pass, names);
             let before = (key, &pending.before);
             let (named, at) = created

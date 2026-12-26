@@ -3,18 +3,19 @@
 //! Language-neutral so any runner that produces per-program [`Facts`] (CMake today, Rust single
 //! binaries later) can keep per-program passes on the existing run graph with no second store.
 
-use fastgate_cache::declared::Stamps;
+use fastgate_cache::declared::{RunInputs, Stamps};
 use fastgate_cache::graph::{
     Asked, Beside, Builds, Built, End, Files, Origin, Purpose, Question, ReadFiles, Row, Things,
     Verdict, Work,
 };
+use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{PassCounts, Results, SampleRate};
 use fastgate_reuse::program::{DataReads, Facts, Hash, Key, Look, Mode};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Opaque handle to one test program's work on the run graph.
 #[derive(Clone)]
@@ -126,32 +127,33 @@ impl ProgramGraph {
         }
     }
 
-    /// Looks up all `(case_id, key)` pairs in one batched graph read.
+    /// Looks up all `(case_id, key)` pairs in one batched graph read, returning each entry's
+    /// decision, graph work, and any checked observed stamps on a matching pass.
     pub fn look_many(
         &self,
         mode: Mode,
         entries: &[(&str, &Key)],
         draw: &mut dyn FnMut() -> bool,
-    ) -> Vec<(Look, Work)> {
+    ) -> Vec<(Look, Work, Vec<InputStamp>)> {
         let works: Vec<Work> = entries
             .iter()
             .map(|(case_id, key)| self.work(case_id, key))
             .collect();
         if mode == Mode::Off || works.is_empty() {
-            return works.into_iter().map(|work| (Look::Run, work)).collect();
+            return works
+                .into_iter()
+                .map(|work| (Look::Run, work, Vec::new()))
+                .collect();
         }
         let questions: Vec<_> = works.iter().cloned().map(|w| self.question(w)).collect();
         let answers = self.beside.answers(questions, (&self.store, &*self.read));
         works
             .into_iter()
             .zip(answers)
-            .map(|(work, answer)| {
-                let look = match answer {
-                    Ok(_) if mode == Mode::On && !draw() => Look::Kept,
-                    Ok(_) => Look::Check,
-                    Err(_) => Look::Run,
-                };
-                (look, work)
+            .map(|(work, answer)| match answer {
+                Ok(answer) if mode == Mode::On && !draw() => (Look::Kept, work, answer.artifacts),
+                Ok(_) => (Look::Check, work, Vec::new()),
+                Err(_) => (Look::Run, work, Vec::new()),
             })
             .collect()
     }
@@ -203,10 +205,13 @@ pub struct Programs {
     /// All files counted by this target's group (project-relative slash path -> digest), `None`
     /// when the target was not keyed or could not supply a complete counted file map.
     pub counted: Option<Arc<BTreeMap<String, Hash>>>,
+    /// Pre-build `RunInputs` so `confirm_kept` can verify counted files did not move during linking.
+    before_inputs: Option<Arc<RunInputs>>,
     graph: Option<ProgramGraph>,
     reds: ProgramReds,
     sample: Mutex<SampleRate>,
     data_reads: Mutex<Option<DataReads>>,
+    kept_observed: Mutex<Vec<InputStamp>>,
     rows: Mutex<Vec<Row>>,
     told: Mutex<Vec<String>>,
 }
@@ -216,6 +221,7 @@ impl Programs {
         mode: Mode,
         settled: String,
         counted: Option<Arc<BTreeMap<String, Hash>>>,
+        before_inputs: Option<Arc<RunInputs>>,
         graph: Option<ProgramGraph>,
         reds: ProgramReds,
         sample: SampleRate,
@@ -224,10 +230,12 @@ impl Programs {
             mode,
             settled,
             counted,
+            before_inputs,
             graph,
             reds,
             sample: Mutex::new(sample),
             data_reads: Mutex::default(),
+            kept_observed: Mutex::default(),
             rows: Mutex::default(),
             told: Mutex::default(),
         }
@@ -240,22 +248,75 @@ impl Programs {
             String::new(),
             None,
             None,
+            None,
             reds,
             SampleRate::NEVER,
         )
     }
 
-    /// Looks up all `(case_id, key)` pairs in one batched graph read.
+    /// Looks up all `(case_id, key)` pairs in one batched graph read and stages checked observed
+    /// stamps of kept passes so the group row inherits them.
     pub fn look_many(&self, entries: &[(&str, &Key)]) -> Vec<(Look, Option<ProgramWork>)> {
         let Some(graph) = &self.graph else {
             return entries.iter().map(|_| (Look::Run, None)).collect();
         };
         let rate = *self.sample.lock().unwrap_or_else(PoisonError::into_inner);
-        graph
-            .look_many(self.mode, entries, &mut || rate.draw(1).is_some())
-            .into_iter()
-            .map(|(look, work)| (look, Some(ProgramWork(work))))
-            .collect()
+        let looked = graph.look_many(self.mode, entries, &mut || rate.draw(1).is_some());
+        let mut observed = self
+            .kept_observed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut out = Vec::with_capacity(looked.len());
+        for (look, work, stamps) in looked {
+            if look == Look::Kept {
+                for stamp in stamps {
+                    if !observed
+                        .iter()
+                        .any(|existing| existing.key() == stamp.key())
+                    {
+                        observed.push(stamp);
+                    }
+                }
+            }
+            out.push((look, Some(ProgramWork(work))));
+        }
+        out
+    }
+
+    /// Verifies once right before any kept program row answers that no counted file held by
+    /// `DataReads` (and no new/deleted counted file) changed while the build ran. On change,
+    /// discards staged `kept_observed` stamps and returns `Err(reason)` so no program is reused.
+    pub fn confirm_kept(&self) -> Result<(), String> {
+        let reject = |why: String| {
+            self.kept_observed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+            Err(why)
+        };
+        let (Some(before_inputs), Some(before_files)) = (&self.before_inputs, &self.counted) else {
+            return reject("pre-build counted files are unavailable".to_owned());
+        };
+        let refreshed =
+            match before_inputs.refresh_counted(Instant::now() + Duration::from_secs(10)) {
+                Ok(refreshed) => refreshed,
+                Err(why) => return reject(why.0),
+            };
+        let Some((now_files, moved)) = refreshed else {
+            return Ok(());
+        };
+        let reads = self
+            .data_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(reads) = reads.as_ref() {
+            if let Some(path) = reads.first_change(before_files, &now_files, &moved) {
+                return reject(format!("`{path}` changed while the build ran"));
+            }
+        } else if **before_files != now_files || !moved.is_empty() {
+            return reject("counted files changed while the build ran".to_owned());
+        }
+        Ok(())
     }
 
     /// Records the start of every program about to run in one batched graph write.
@@ -317,6 +378,15 @@ impl Programs {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
+    }
+
+    pub(crate) fn take_kept_observed(&self) -> Vec<InputStamp> {
+        std::mem::take(
+            &mut *self
+                .kept_observed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
     }
 
     pub(crate) fn take_rows(&self) -> Vec<Row> {
