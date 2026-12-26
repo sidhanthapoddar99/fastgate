@@ -4,7 +4,7 @@
 use crate::asked::Promise;
 use fastgate_base::executable::which;
 use fastgate_run::process::Launcher;
-use fastgate_workspace::config::{Run, Suite, SuiteTool};
+use fastgate_workspace::config::{CDataReaders, Run, Suite, SuiteTool};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -56,6 +56,11 @@ pub(crate) struct Project<'a> {
     pub words: &'a [String],
     /// What the programs that the configure call starts read, when the config says it.
     pub promise: Option<Promise>,
+    /// Globs declared in `configure-reads`, whose matching files count as build-read.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    pub configure_reads: &'a [String],
+    /// Declared `data-readers` on this CMake test group.
+    pub data_readers: Option<&'a CDataReaders>,
     /// Worktrees may share what the compilers made.
     pub share: bool,
 }
@@ -70,7 +75,7 @@ impl<'a> Project<'a> {
             configure_reads,
             configure_looks,
             share_compiles,
-            data_readers: _,
+            data_readers,
         } = &suite.tool
         else {
             return None;
@@ -81,6 +86,8 @@ impl<'a> Project<'a> {
             build_type: build_type.as_deref(),
             words: configure,
             promise: Promise::of(configure_reads, configure_looks),
+            configure_reads,
+            data_readers: data_readers.as_ref(),
             share: *share_compiles,
         })
     }

@@ -338,6 +338,7 @@ fn findings_with_look(
     diagnostics.extend(rungs::warnings(loaded, tracked));
     diagnostics.extend(rungs::stale_waivers(loaded, tracked));
     diagnostics.extend(fastgate_lang_rust::cargo::readers::check(loaded, tracked));
+    diagnostics.extend(fastgate_lang_cmake::check_data_readers(loaded, tracked));
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);
     hints.extend(fastgate_lang_rust::builds::outside::hints(
         &loaded.root,

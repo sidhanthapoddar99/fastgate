@@ -4,6 +4,7 @@
 //! binaries later) can keep per-program passes on the existing run graph with no second store.
 
 use fastgate_cache::declared::Stamps;
+pub use fastgate_cache::graph::Work as ProgramWork;
 use fastgate_cache::graph::{
     Asked, Beside, Builds, Built, End, Files, Origin, Purpose, Question, ReadFiles, Row, Things,
     Verdict, Work,

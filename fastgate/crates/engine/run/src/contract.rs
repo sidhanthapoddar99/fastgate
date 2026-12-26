@@ -3,7 +3,7 @@
 //! types, so a new language is one runner, not a new tool.
 
 mod programs;
-pub use programs::{LazyGraphOpener, ProgramGraph, ProgramReds, Programs};
+pub use programs::{LazyGraphOpener, ProgramGraph, ProgramReds, ProgramWork, Programs};
 
 use crate::case::{CaseId, CaseResult};
 use crate::process::Launcher;

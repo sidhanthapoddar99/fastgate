@@ -8,38 +8,40 @@ use std::path::Path;
 /// Runs a command and gives each line it prints.
 pub(super) type Run<'a> = &'a dyn Fn(&[String], &mut dyn FnMut(&str)) -> Result<(), String>;
 
-/// The files that the compilers of a build in `dir` read, by their whole paths, but for those that
-/// the build itself made there, because the build tool makes them again by its own rules. Only the
-/// objects made since `started` are asked for. Without that moment every object is, as after a
-/// build that was cut off and recorded nothing of the ones it made.
+/// The files that the compilers of a build in `dir` read, for every object made since `started`:
+/// by their whole paths, and apart from them, by their paths from `dir`, those that the build
+/// itself made there. `whole` says that the folder's last build ended and recorded what it read;
+/// otherwise Ninja's list is read for every object.
 pub(super) fn read(
     entries: &BTreeMap<String, String>,
     dir: &Path,
-    started: Option<Moment>,
+    started: Moment,
+    whole: bool,
     run: Run<'_>,
-) -> Result<BTreeSet<String>, String> {
-    let mut read = BTreeSet::new();
+) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
+    let (mut read, mut made) = (BTreeSet::new(), BTreeSet::new());
     let mut add = |path: &str| {
         let path = dir.join(path);
-        if !path.starts_with(dir) {
-            read.extend(path.into_os_string().into_string().ok());
+        match path.strip_prefix(dir) {
+            Ok(own) => made.extend(own.to_str().map(str::to_owned)),
+            Err(_) => read.extend(path.into_os_string().into_string().ok()),
         }
     };
     if dir.join(".ninja_deps").is_file()
         && let Some(ninja) = entries.get("CMAKE_MAKE_PROGRAM")
     {
         // Ninja keeps the compilers' lists in a file of its own.
-        let outputs = started.and_then(|started| ninja::made_since(dir, started));
+        let outputs = whole.then(|| ninja::made_since(dir, started)).flatten();
         ninja::listed(ninja, dir, outputs.as_deref(), run, &mut add)?;
-        return Ok(read);
+        return Ok((read, made));
     }
     let mut lists = Vec::new();
     let _ = walk(dir, &mut |path, meta| {
-        let written = |started| {
+        let written = || {
             let time = meta.modified();
             time.is_ok_and(|time| since(moment(time), started))
         };
-        let new = started.is_none_or(written);
+        let new = !whole || written();
         if new && path.extension().is_some_and(|end| end == "d") {
             lists.push(path);
         }
@@ -50,7 +52,7 @@ pub(super) fn read(
             .iter()
             .for_each(|path| add(path));
     }
-    Ok(read)
+    Ok((read, made))
 }
 
 /// The files that CMake itself read to configure the build in `dir` and that lie in no folder of

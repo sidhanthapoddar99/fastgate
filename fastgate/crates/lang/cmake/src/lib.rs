@@ -21,6 +21,25 @@ pub fn stand_in() -> Option<std::process::ExitCode> {
     sharing::compile::stand_in().or_else(runner::lanes::stand_in)
 }
 
+/// Checks `data-readers` globs on every CMake test group against `tracked` files (`fastgate check`).
+pub fn check_data_readers(
+    loaded: &fastgate_workspace::config::Loaded,
+    tracked: &[String],
+) -> Vec<fastgate_diag::Diagnostic> {
+    let mut found = Vec::new();
+    for run in loaded.config.runs.values() {
+        let Some(SuiteTool::Cmake {
+            data_readers: Some(readers),
+            ..
+        }) = run.kind.suite().map(|suite| &suite.tool)
+        else {
+            continue;
+        };
+        found.extend(readers.unmatched(tracked.iter().map(String::as_str)));
+    }
+    found
+}
+
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::language::{Ask, Language, PassInputs, Setting};
 use fastgate_workspace::config::{Run, SuiteTool};

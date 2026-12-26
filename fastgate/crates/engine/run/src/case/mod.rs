@@ -67,6 +67,8 @@ pub enum Replay {
     No,
     /// The tool answered from a result that it saved.
     Tool,
+    /// Fastgate answered from a per-program pass kept on the run graph.
+    Program,
 }
 
 /// One case's result.

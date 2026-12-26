@@ -41,6 +41,9 @@ pub(crate) struct Built {
     pub version: String,
     /// Every file the compilers read for this build.
     pub compiled: CompiledInputs,
+    /// The files among them that the build itself made, by their paths from `dir`.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    pub made: BTreeSet<String>,
     /// Where the build takes the checkout from, when it shares its compiles.
     pub place: Option<Place>,
     _folder: Folder,
@@ -126,6 +129,7 @@ impl Builder<'_> {
             ctest: self.program(&entries, "CMAKE_CTEST_COMMAND", "ctest"),
             version: record.cmake.1,
             compiled,
+            made: record.made.unwrap_or_default(),
             place: self.place(&folder),
             _folder: folder,
         })
@@ -341,10 +345,12 @@ impl Builder<'_> {
             return Err(Stop::Fault(why));
         }
         let _deps = self.span("cmake_deps_read");
-        let read = deps::read(entries, &dir, whole.then_some(started), &|argv, line| {
+        let since = record.made.as_ref().map_or((0, 0), |_| started);
+        let read = deps::read(entries, &dir, since, whole, &|argv, line| {
             self.lines(argv, line).map_err(|why| why.cause)
         });
-        let read = read.map_err(|why| self.fault(why))?;
+        let (read, made) = read.map_err(|why| self.fault(why))?;
+        record.made.get_or_insert_default().extend(made);
         let configured = self.configured(folder, record, entries);
         record.files.read(&configured, started, false);
         record.files.read(&read, started, true);

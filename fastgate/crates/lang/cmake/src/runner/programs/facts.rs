@@ -1,0 +1,330 @@
+//! The facts of each test's program, as its key holds them.
+
+use super::super::call::Place;
+use super::places::{Places, Spot};
+use super::{loader, named};
+use crate::folder::HASHES;
+use crate::sharing::link::elf;
+use crate::sharing::paths::LINK;
+use crate::sharing::store::{clock, index::Index};
+use fastgate_base::path::canonical;
+use fastgate_reuse::program::{self, DataReads, Facts, Hash};
+use fastgate_run::CaseId;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// The files of a build folder that are CMake's own, not a test's input.
+const CMAKE_FILES: [&str; 9] = [
+    "CTestTestfile.cmake",
+    "cmake_install.cmake",
+    "Makefile",
+    "build.ninja",
+    ".ninja_deps",
+    ".ninja_log",
+    "CMakeCache.txt",
+    "compile_commands.json",
+    "install_manifest.txt",
+];
+/// How much of a program is read for its headers first.
+const HEAD: u64 = 16 << 10;
+/// The folders whose files are CMake's own or Git's: objects, CTest's logs and the history.
+const CMAKE_FOLDERS: [&str; 3] = ["CMakeFiles", "Testing", ".git"];
+
+/// The facts of each test of `ids`, or why it can keep no pass. `None` when the build could not
+/// name all compiled inputs or the target has no complete counted file set, so all tests run.
+/// `sources` are generated files in the build folder whose content the programs already hold.
+pub(super) fn gather(
+    place: &Place<'_>,
+    ids: &[CaseId],
+    sources: &BTreeSet<PathBuf>,
+) -> Option<Gathered> {
+    let programs = place.ctx.programs?;
+    if place.built.compiled.refusal.is_some() {
+        return None;
+    }
+    let counted = programs.counted.as_deref()?;
+    let built = built_files(place, counted)?;
+    let readers = reader_entries(place);
+    let reads = DataReads::build(counted, &built, &readers).ok()?;
+    let hash_dir = place.built.dir.with_file_name(HASHES);
+    std::fs::create_dir_all(&hash_dir).ok()?;
+    let moment = clock::now(&hash_dir).ok()?;
+    let index = RefCell::new(Index::load(&hash_dir));
+    let hash = |path: &Path| {
+        index
+            .borrow_mut()
+            .hash(path, moment)
+            .ok()
+            .map(|(hash, _)| hash)
+    };
+    let places = Places::new(&place.built.dir, place.ctx.root).ok()?;
+    let gathered = Gathering {
+        place,
+        places,
+        reads,
+        hash: &hash,
+        sources,
+        folders: RefCell::new(BTreeMap::new()),
+        listed: RefCell::new(BTreeMap::new()),
+    };
+    let (mut found, started) = collect_facts(&gathered, ids);
+    attach_libraries(place, &gathered, &mut found, started);
+    // A lost record costs a hash later, never an answer.
+    let _ = index.borrow().keep(&hash_dir);
+    let folders = gathered.listed.into_inner();
+    Some(Gathered { found, folders })
+}
+
+/// The facts found for each test, or why it can keep no pass.
+pub(super) type Found = BTreeMap<CaseId, Result<Facts, String>>;
+
+fn collect_facts(gathered: &Gathering<'_>, ids: &[CaseId]) -> (Found, Vec<(CaseId, Start)>) {
+    let mut found = BTreeMap::new();
+    let mut started = Vec::new();
+    for id in ids {
+        match gathered.facts(id) {
+            Ok((facts, start)) => {
+                found.insert(id.clone(), Ok(facts));
+                started.push((id.clone(), start));
+            }
+            Err(why) => {
+                found.insert(id.clone(), Err(why));
+            }
+        }
+    }
+    (found, started)
+}
+
+fn attach_libraries(
+    place: &Place<'_>,
+    gathered: &Gathering<'_>,
+    found: &mut Found,
+    started: Vec<(CaseId, Start)>,
+) {
+    let starts: Vec<Start> = started.iter().map(|(_, start)| start.clone()).collect();
+    let loads = loader::loads(place, &starts);
+    for (id, start) in started {
+        let Some(Ok(facts)) = found.get_mut(&id) else {
+            continue;
+        };
+        let libraries = loads
+            .get(&start)
+            .cloned()
+            .unwrap_or_else(|| Err("the loader said nothing of it".to_owned()));
+        match libraries.and_then(|paths| gathered.libraries(&paths)) {
+            Ok(libraries) => facts.loads = libraries,
+            Err(why) => {
+                found.insert(id, Err(why));
+            }
+        }
+    }
+}
+
+/// Project-relative slash paths of every file the build read: compiled/configured files plus any
+/// counted files matched by `configure-reads`.
+fn built_files(place: &Place<'_>, counted: &BTreeMap<String, Hash>) -> Option<BTreeSet<String>> {
+    let root = place.ctx.root;
+    let real_root = canonical(root).unwrap_or_else(|_| root.to_path_buf());
+    let link = place.built.dir.with_file_name(LINK);
+    let prefixes = [root, real_root.as_path(), link.as_path()];
+    let mut built = BTreeSet::new();
+    for path in place.built.compiled.files.keys() {
+        let stripped = prefixes
+            .iter()
+            .find_map(|prefix| path.strip_prefix(prefix).ok());
+        if let Some(rel) = stripped.and_then(slashed) {
+            built.insert(rel);
+        }
+    }
+    for glob in place.project.configure_reads {
+        let matcher = fastgate_base::glob::path(glob).ok()?.compile_matcher();
+        for path in counted.keys() {
+            if matcher.is_match(path) {
+                built.insert(path.clone());
+            }
+        }
+    }
+    Some(built)
+}
+
+fn reader_entries(place: &Place<'_>) -> Vec<(String, Vec<String>)> {
+    let Some(readers) = place.project.data_readers else {
+        return Vec::new();
+    };
+    readers
+        .entries()
+        .map(|(glob, list)| {
+            let names = list.iter().map(|reader| reader.test.clone()).collect();
+            (glob.glob.clone(), names)
+        })
+        .collect()
+}
+
+/// The facts of each test, or why it can keep no pass.
+pub(super) struct Gathered {
+    pub found: Found,
+    /// The files of each working folder that a key holds, by the folder's name.
+    pub folders: BTreeMap<String, program::Files>,
+}
+
+/// How the system's loader starts one program: with which loader, which variables and in which
+/// folder.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Start {
+    pub interpreter: String,
+    pub env: Vec<String>,
+    pub folder: PathBuf,
+    pub program: PathBuf,
+}
+
+struct Gathering<'a> {
+    place: &'a Place<'a>,
+    places: Places,
+    reads: DataReads,
+    hash: program::Hasher<'a>,
+    sources: &'a BTreeSet<PathBuf>,
+    /// The digest of each working folder, which every test in it shares.
+    folders: RefCell<BTreeMap<PathBuf, Result<Hash, String>>>,
+    /// The files of each working folder that could be told, by its name.
+    listed: RefCell<BTreeMap<String, program::Files>>,
+}
+
+impl Gathering<'_> {
+    /// The facts of one test, but for the libraries its program loads, and how the loader starts it.
+    fn facts(&self, id: &CaseId) -> Result<(Facts, Start), String> {
+        let (tests, dir) = (self.place.tests, &self.place.built.dir);
+        let program = tests
+            .program(id, dir)
+            .ok_or("its command starts no program the build made")?;
+        if !tests.stands_alone(id) {
+            return Err("it shares a fixture or an order with other tests".to_owned());
+        }
+        if !tests.named_once(id) {
+            return Err(
+                "another test has its name, which CTest's report cannot tell apart".to_owned(),
+            );
+        }
+        let env = tests
+            .environment(id)
+            .filter(|env| {
+                env.iter()
+                    .all(|word| word.contains('=') && !word.starts_with('-'))
+            })
+            .ok_or("CTest changes its variables in a way no `NAME=value` word says")?;
+        let interpreter =
+            interpreter(program)?.ok_or("its program is not one the system's loader starts")?;
+        let test_name = tests.test_name(id).ok_or("CTest does not list it")?;
+        let folder = tests.folder(id).ok_or("CTest names no folder it runs in")?;
+        let required = tests.required(id);
+        let words = named::candidates(tests.arguments(id), &env, &required);
+        let facts = Facts {
+            program: (self.hash)(program).ok_or("its program cannot be read")?,
+            loads: Vec::new(),
+            folder: self.folder(&folder)?,
+            named: named::named(&self.places, &folder, &words, self.hash)?,
+            reads: self.reads.digest_for(test_name),
+            definition: self.definition(id, &folder)?,
+        };
+        let start = Start {
+            interpreter,
+            env,
+            folder,
+            program: program.to_owned(),
+        };
+        Ok((facts, start))
+    }
+
+    /// The digest of a working folder inside the build or the checkout, without CMake's files and
+    /// the programs of the tests, which have keys of their own. Of a generated compiled source
+    /// only the name counts.
+    fn folder(&self, folder: &Path) -> Result<Hash, String> {
+        if let Some(known) = self.folders.borrow().get(folder) {
+            return known.clone();
+        }
+        let digest = match self.places.name(folder) {
+            Err(why) => Err(why),
+            Ok(Spot::Outside(_)) => {
+                Err("it runs in a folder outside the build and the checkout".to_owned())
+            }
+            Ok(Spot::Inside(name)) => {
+                let programs = self.place.tests.programs(&self.place.built.dir);
+                let programs: Vec<String> = programs
+                    .iter()
+                    .filter_map(|path| path.strip_prefix(folder).ok().and_then(slashed))
+                    .collect();
+                let skip = |path: &str| cmake_own(path) || programs.iter().any(|it| it == path);
+                let hash = |path: &Path| match self.sources.contains(path) {
+                    true => Some(Hash::default()),
+                    false => (self.hash)(path),
+                };
+                program::files(folder, &skip, &hash).map(|files| {
+                    let digest = files.digest();
+                    self.listed.borrow_mut().insert(name, files);
+                    digest
+                })
+            }
+        };
+        self.folders
+            .borrow_mut()
+            .insert(folder.to_owned(), digest.clone());
+        digest
+    }
+
+    /// The words that say how the test runs: its command and properties as CTest lists them, its
+    /// folder, CMake's version and the target's settings.
+    fn definition(&self, id: &CaseId, folder: &Path) -> Result<Vec<String>, String> {
+        let Place {
+            ctx, built, tests, ..
+        } = *self.place;
+        let link = built.dir.with_file_name(LINK);
+        let places = [built.dir.as_path(), ctx.root, &link];
+        let test = tests
+            .definition(id, places)
+            .ok_or("CTest does not list it")?;
+        let settled = ctx
+            .programs
+            .map(|programs| programs.settled.clone())
+            .unwrap_or_default();
+        let folder = self.places.name(folder)?.name();
+        Ok(vec![test, folder, built.version.clone(), settled])
+    }
+
+    /// Each library the loader found, by where it lies and by its bytes.
+    fn libraries(&self, paths: &[PathBuf]) -> Result<Vec<(String, Hash)>, String> {
+        let mut libraries = Vec::new();
+        for path in paths {
+            let digest =
+                (self.hash)(path).ok_or_else(|| format!("{} cannot be read", path.display()))?;
+            libraries.push((self.places.name(path)?.name(), digest));
+        }
+        Ok(libraries)
+    }
+}
+
+/// The loader the program at `path` names, as [`elf::interpreter`] reads it. An ELF file's headers
+/// and its loader's name lie near its start, so its first bytes are read; the whole file only when
+/// they lie past them, where any reading of the first bytes fails.
+pub(super) fn interpreter(path: &Path) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let cannot = |why: std::io::Error| format!("its program cannot be read: {why}");
+    let mut head = Vec::new();
+    let file = std::fs::File::open(path).map_err(cannot)?;
+    file.take(HEAD).read_to_end(&mut head).map_err(cannot)?;
+    if let Ok(found) = elf::interpreter(&head) {
+        return Ok(found);
+    }
+    elf::interpreter(&std::fs::read(path).map_err(cannot)?)
+}
+
+/// Whether a path, relative with `/`, is CMake's or Git's own.
+pub(super) fn cmake_own(path: &str) -> bool {
+    let mut parts = path.split('/');
+    let last = path.rsplit('/').next().unwrap_or(path);
+    parts.any(|part| CMAKE_FOLDERS.contains(&part)) || CMAKE_FILES.contains(&last)
+}
+
+fn slashed(path: &Path) -> Option<String> {
+    let parts: Option<Vec<&str>> = path.iter().map(|part| part.to_str()).collect();
+    parts.map(|parts| parts.join("/"))
+}
