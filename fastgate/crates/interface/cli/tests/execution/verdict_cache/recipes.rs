@@ -111,3 +111,20 @@ fn a_gate_runs_the_block_once_and_then_keeps_it() {
     let (got, report) = gate();
     assert_eq!((got.0, got.2), (0, 3), "{report:#}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_recipe_output_counts_execute_permission_but_not_its_other_mode_bits() {
+    let project = project();
+    project.write(
+        "seed/types",
+        "echo made >> GIT/made\nmkdir -p made\necho good > made/types\nchmod $(cat seed/input.txt) made/types\n",
+    );
+    project.write("note", "test -x made/types\n");
+    let names = &BOTH[..1];
+    for (mode, want) in [("700", (1, 0, 0)), ("755", (1, 1, 0)), ("644", (1, 0, 1))] {
+        project.write("seed/input.txt", mode);
+        let (got, report) = asked(&project, &["run"], names);
+        assert_eq!(got, want, "mode {mode}: {report:#}");
+    }
+}

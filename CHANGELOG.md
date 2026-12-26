@@ -11,6 +11,7 @@ Changed
 
 Fixed
 
+- On Unix, when a recipe changes whether a generated file can run, checks that use it run again even if its contents stayed the same. Other permission changes alone keep their passes.
 - Editing a local plugin that pytest loads through `pytest_plugins` or `-p` brings the tests back after fastgate has seen it load. Before, an edit outside the boundary could leave the tests green.
 - JUnit reports from `node --test` can mix top-level tests with named suites. A top-level test used to stop the run even when it passed.
 - On Linux, a custom check with 4 GiB of memory can now build up to 2 GiB of test programs in `TMPDIR`. A Go benchmark could stop at 1 GiB with exit 3.

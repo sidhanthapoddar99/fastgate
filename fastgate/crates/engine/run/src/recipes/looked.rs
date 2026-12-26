@@ -64,7 +64,10 @@ impl Blocks<'_> {
     fn rests(&self, name: &str, evidence: &Evidence, moment: &Moment) -> Option<Rests> {
         let block = self.block(name);
         let made = block.after.iter().map(String::as_str).chain([name]);
-        let made = made.map(|name| Some((name.to_owned(), self.seen(name, moment).ok()??)));
+        let made = made.map(|name| {
+            let seen = self.seen(name, moment).ok()?;
+            Some((name.to_owned(), seen.digest.clone()?))
+        });
         let code = evidence.code.as_ref()?;
         let listed = |stamp: &&InputStamp| moment.lists(self.loaded, stamp.key());
         let beside = evidence.inputs.iter().filter(|stamp| !listed(stamp));
@@ -108,7 +111,7 @@ impl Blocks<'_> {
         };
         let made = |(name, was): (&String, &String)| {
             let seen = self.seen(name, moment);
-            seen.is_ok_and(|seen| seen.as_ref() == Some(was))
+            seen.is_ok_and(|seen| seen.digest.as_ref() == Some(was))
         };
         let git = |(branch, was): &(bool, String)| {
             let said = moment.git(self.loaded, *branch);

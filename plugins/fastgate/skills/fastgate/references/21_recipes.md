@@ -85,6 +85,8 @@ When something that a block reads changes while the block runs, the checks go on
 
 Every file that it made, by its content, for each check and block that names it, and for each check behind a recipe that waits for it. So nobody needs `reads` for these files, also when Git ignores them. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count. A link into `node_modules` or another tool's cache counts by where it leads.
 
+On Unix the execute bit counts too. For example, a recipe with `writes: [out/tool]` that changes `out/tool` from mode 755 to 644 brings its checks back even when the bytes match. A change from 755 to 700 alone keeps their passes. A check that depends on other permissions needs `reuse: false`.
+
 For a Rust test group with `recipes: [types]`, a change to the schema may rerun `types`. If the files that count match the last verified whole pass in this checkout, the recipe adds no tests. A separate edit to `store/src/lib.rs` can still run only the packages that use `store`. A changed output or a missing comparison keeps the whole group. A pass of some packages covers only those packages.
 
 A broad `writes: [target/view/**]` skips tool caches inside the copy, including `__pycache__`, `node_modules/.vite`, `node_modules/.vite-temp` and folders with a valid `CACHEDIR.TAG`. Only a `.vite` directly under `node_modules` is a cache, so `dist/.vite/manifest.json` still counts, as do copied sources in `src/coverage/`. To count an output inside a cache, name it directly, for example `writes: [web/node_modules/.vite/deps/**]`.

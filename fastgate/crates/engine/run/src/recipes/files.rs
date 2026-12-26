@@ -235,42 +235,60 @@ fn told(path: &str, why: &std::io::Error) -> String {
     format!("`{path}` could not be read: {why}")
 }
 
-/// The digest of the names, sizes and times of `files`, or `None` while one of them is too new to
-/// rest on these. Ask it before you read them.
-pub(super) fn seen(root: &Path, files: &BTreeSet<String>) -> Result<Option<String>, String> {
+/// A short record can stand only for quiet files. Keep the execute bits in the same
+/// order as the names so the full look needs no second metadata call.
+pub(super) struct Seen {
+    pub digest: Option<String>,
+    executable: Vec<bool>,
+}
+
+pub(super) fn seen(root: &Path, files: &BTreeSet<String>) -> Result<Seen, String> {
     let quiet = file::quiet_before(SystemTime::now());
     let files: Vec<&String> = files.iter().collect();
     let state = |path: &&String| {
         let (mut hash, full) = (Sha256::new(), root.join(path));
         let meta = full.symlink_metadata().map_err(|why| told(path, &why))?;
         let mut steady = feed_state(&mut hash, path, &meta) < quiet;
+        let mut executable = executes(&meta);
         if meta.is_symlink()
             && let Ok(behind) = full.metadata()
             && !behind.is_dir()
         {
+            executable = executes(&behind);
             steady &= feed_state(&mut hash, path, &behind) < quiet;
         }
-        Ok((steady, hash.finalize()))
+        Ok((steady, hash.finalize(), executable))
     };
     let states = on_threads((&files, ASKED), state)?;
-    let mut hash = Sha256::new();
-    states.iter().for_each(|(_, state)| hash.update(state));
-    let steady = states.iter().all(|(steady, _)| *steady);
-    Ok(steady.then(|| hex::encode(hash.finalize())))
+    let mut hash = Sha256::new_with_prefix(b"recipe outputs with execute bits");
+    let mut steady = true;
+    let mut executable = Vec::with_capacity(states.len());
+    for (quiet, state, runs) in states {
+        hash.update(state);
+        steady &= quiet;
+        executable.push(runs);
+    }
+    let digest = steady.then(|| hex::encode(hash.finalize()));
+    Ok(Seen { digest, executable })
+}
+
+fn executes(meta: &std::fs::Metadata) -> bool {
+    meta.is_file() && file::executable(file::attributes(meta))
 }
 
 /// The content of `files`, whose state is `seen`, without reading one when `prior` saw the same.
 pub(super) fn look(
     root: &Path,
-    (files, seen): (&BTreeSet<String>, Option<String>),
+    (files, state): (&BTreeSet<String>, &Seen),
     prior: Option<&Files>,
 ) -> Result<Files, String> {
+    let seen = state.digest.clone();
     if let Some(prior) = prior.filter(|prior| seen.is_some() && prior.seen == seen) {
         return Ok(prior.clone());
     }
-    let files: Vec<&String> = files.iter().collect();
-    let digest = |path: &&String| {
-        let mut hash = Sha256::new();
+    let files: Vec<_> = files.iter().zip(&state.executable).collect();
+    let digest = |(path, runs): &(&String, &bool)| {
+        let mut hash = Sha256::new_with_prefix([u8::from(**runs)]);
         feed_content(&mut hash, &root.join(path)).map_err(|why| told(path, &why))?;
         Ok(((*path).clone(), hex::encode(hash.finalize())))
     };

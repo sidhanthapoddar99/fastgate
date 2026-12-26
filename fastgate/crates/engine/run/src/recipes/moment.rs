@@ -5,6 +5,7 @@ mod listed;
 mod stamps;
 
 use super::evidence::Evidence;
+use super::files::Seen;
 use super::record::{Files, Record};
 use crate::verdict_cache::{Look, Managers, checkout};
 use fastgate_base::started::Mark;
@@ -42,7 +43,7 @@ pub struct Moment {
     evidence: RefCell<BTreeMap<String, Arc<Evidence>>>,
     /// The names of the files that each block made, their state, and what is in them.
     written: RefCell<BTreeMap<String, Arc<BTreeSet<String>>>>,
-    seen: RefCell<BTreeMap<String, Option<String>>>,
+    seen: RefCell<BTreeMap<String, Arc<Seen>>>,
     made: RefCell<BTreeMap<String, Files>>,
     stamps: Known,
 }
@@ -202,9 +203,9 @@ impl Moment {
     pub(super) fn seen(
         &self,
         name: &str,
-        look: impl FnOnce() -> Result<Option<String>, String>,
-    ) -> Result<Option<String>, String> {
-        once(&self.seen, name, look)
+        look: impl FnOnce() -> Result<Seen, String>,
+    ) -> Result<Arc<Seen>, String> {
+        once(&self.seen, name, || look().map(Arc::new))
     }
 
     pub(super) fn made(

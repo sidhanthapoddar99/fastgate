@@ -207,13 +207,13 @@ impl Blocks<'_> {
             let record = self.record(name, moment);
             let prior = record.as_ref().map(|record| &record.made);
             let (names, seen) = (self.written(name, moment)?, self.seen(name, moment)?);
-            files::look(self.root, (&names, seen), prior)
+            files::look(self.root, (&names, &seen), prior)
         })
     }
 
     /// The digest of the names, sizes and times of these files, unless one is too new to rest on
     /// them.
-    pub(super) fn seen(&self, name: &str, moment: &Moment) -> Result<Option<String>, String> {
+    pub(super) fn seen(&self, name: &str, moment: &Moment) -> Result<Arc<files::Seen>, String> {
         moment.seen(name, || {
             files::seen(self.root, &*self.written(name, moment)?)
         })
