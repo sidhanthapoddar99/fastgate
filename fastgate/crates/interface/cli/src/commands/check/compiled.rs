@@ -21,7 +21,9 @@ fn all(loaded: &Loaded) -> Option<Vec<Diagnostic>> {
     let repo = fastgate_workspace::git::Repo::open_kept(&loaded.root).ok()?;
     let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
     let warnings = crate::languages::known(|languages| {
-        let warnings = listed.filter_map(|(target, read)| {
+        let warnings = listed.filter_map(|(target, _)| {
+            let settings = store.fact_part_hex(&loaded.counted(target)?);
+            let read = list.confirmed(target, &settings)?;
             let read: Vec<String> = read.iter().cloned().collect();
             let known = (loaded, languages);
             compiled_warning(known, (target, &read), &repo.prefix, &redactor, usize::MAX)

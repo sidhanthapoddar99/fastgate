@@ -199,7 +199,10 @@ pub(super) fn waits(snap: &Snapshot) -> Option<String> {
         .targets
         .iter()
         .filter_map(|t| Some((&t.name, t.waits.as_ref()?)));
-    let (name, why) = waiting.next()?;
+    let Some((name, why)) = waiting.next() else {
+        let target = snap.targets.iter().find(|t| t.waiting_for_build)?;
+        return Some(format!("{} waits for the build", target.name));
+    };
     let mut said = waits_for_room(name, why);
     match waiting.count() {
         0 => {}

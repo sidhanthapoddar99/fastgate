@@ -321,9 +321,7 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     if !t.untested.is_empty() {
         doc["untested"] = json!(t.untested);
     }
-    if let Some(cached) = super::cached::document(&t.cases) {
-        doc["cached_by_go"] = cached;
-    }
+    super::cached::write(&mut doc, &t.cases);
     if let Some(note) = shown.verdict_notes.get(&t.name) {
         doc["cache"] = json!(note);
     }

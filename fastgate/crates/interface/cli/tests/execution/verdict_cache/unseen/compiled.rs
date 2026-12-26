@@ -98,6 +98,28 @@ fn a_new_worktree_knows_what_the_target_compiled_and_check_names_it() {
     }
 }
 
+#[test]
+fn check_warns_only_for_builds_with_the_current_settings() {
+    let project = lane();
+    let check = || {
+        let mut command = project.sample.kept_command();
+        let (doc, exit) = document(&command.args(["check", "--json"]).output().unwrap());
+        assert_eq!(exit, 0, "{doc}");
+        said(&doc)
+    };
+    project.fresh_once("the first build");
+    assert!(check().concat().contains("loose/data.txt"));
+    let changed = app(OWN, "    env: { MODE: other }\n");
+    project.config(&[("boundaries/app.yaml", &changed), AWAY]);
+    assert!(
+        check().is_empty(),
+        "only the previous build read those files"
+    );
+    let next = project.fresh_once("the new build");
+    assert!(said(&next).concat().contains("loose/data.txt"), "{next}");
+    assert!(check().concat().contains("loose/data.txt"));
+}
+
 /// `reads` closes the gap for a machine with no list, so nothing is left to say.
 #[test]
 fn a_declared_compiled_in_file_is_neither_listed_nor_named() {

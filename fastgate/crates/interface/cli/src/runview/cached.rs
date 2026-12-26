@@ -7,15 +7,26 @@ use fastgate_run::verdict::Judged;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-/// The target's `cached_by_go`, or `None` when every case ran.
-pub(super) fn document(cases: &[Judged]) -> Option<Value> {
-    let replayed = || {
-        cases
-            .iter()
-            .filter(|case| case.result.replayed == Replay::Tool)
-    };
-    let packages: BTreeSet<_> = replayed().map(|case| case.result.id.group()).collect();
-    (!packages.is_empty()).then(|| json!({"packages": packages.len(), "cases": replayed().count()}))
+/// Count tool and per-program passes while the report still has each case.
+pub(super) fn write(target: &mut Value, cases: &[Judged]) {
+    let mut packages = BTreeSet::new();
+    let (mut tool, mut programs) = (0_usize, 0_usize);
+    for case in cases {
+        match case.result.replayed {
+            Replay::No => {}
+            Replay::Tool => {
+                packages.insert(case.result.id.group());
+                tool += 1;
+            }
+            Replay::Program => programs += 1,
+        }
+    }
+    if tool > 0 {
+        target["cached_by_go"] = json!({"packages": packages.len(), "cases": tool});
+    }
+    if programs > 0 {
+        target["reused_program_cases"] = json!(programs);
+    }
 }
 
 /// The `cached_by_go` of a split target, from those of its parts.

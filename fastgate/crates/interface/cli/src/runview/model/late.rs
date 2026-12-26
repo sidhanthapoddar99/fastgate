@@ -115,8 +115,12 @@ impl Model {
         let mut late = t.tests_now((now, now_ms));
         late.retain(far);
         // A command that waits for room says so itself.
-        if late.is_empty() && t.waits.is_empty() {
-            late.extend(t.whole_now((now, now_ms)).filter(far));
+        if late.is_empty() && t.waits.is_empty() && t.builds == 0 {
+            let mut whole = t.whole_now((now, now_ms));
+            if let (Some(whole), Some(ready)) = (&mut whole, t.ready) {
+                whole.started_ms = on_clock(ready, (now, now_ms));
+            }
+            late.extend(whole.filter(far));
         }
         late
     }

@@ -71,6 +71,7 @@ language: typescript
 | Go, C, C++, C# | none yet, use `custom` | none yet | none; the test build compiles the code |
 
 - **They come when the project has the tool:** its settings (`ruff.toml`, `[tool.ruff]`, `.oxlintrc.json`, `[tool.mypy]`, `tsconfig.json`), an entry in its packages, or a name under `tools` in the language's file. Rust always has them. `fastgate check` names the ones that are missing. fastgate installs nothing.
+- With `paths: [src/**, src/lib/**]`, a file listed under both paths counts once. Each path still needs a matching file.
 - **The rules stay in the tool's own settings**, such as `ruff.toml`. fastgate has no key for them.
 - **A tool is looked for** in `node_modules/.bin` and `.venv/bin` at the code's root and above it, then on `PATH`.
 - **Rust packages follow the manifest or a matching `.rs` file.** With `paths: [crates/a/**, crates/b/limits.json]`, an edit to the JSON file selects the boundary and counts when the build reads it. Only `a` joins Clippy and the default test group. Rustfmt checks Rust files. Add `crates/b/Cargo.toml` or a matching Rust source to include `b` too.

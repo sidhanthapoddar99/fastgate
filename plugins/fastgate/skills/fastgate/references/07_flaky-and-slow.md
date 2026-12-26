@@ -37,6 +37,8 @@ Without `--no-cache` only the first run starts the test. Each later one answers 
 
 ## A test that hangs
 
+`app.unit waits for the build` means the Rust tests need Cargo to finish, including any wait for its lock. The group’s `has run` comparison starts after the build.
+
 A run and a gate name a test that goes on far over its usual time: more than twice that time, and at least 10 seconds over it. It is only a message, and nothing is stopped for it.
 
 ```text

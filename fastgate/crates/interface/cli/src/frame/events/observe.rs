@@ -350,6 +350,9 @@ impl Live {
                 self.announce(&mut state, now);
                 self.log(now, format!("start {}", named(&target, part.as_deref())));
             }
+            Seen::Build { target, active, .. } => {
+                self.update(&mut state, |m| m.build(&target, active, now));
+            }
             Seen::Unit { rung, name } => self.update(&mut state, |m| m.unit(&rung, &name)),
             Seen::Tool { why } => self.waiting(&mut state, now, ("a tool", &why)),
             Seen::Systemd => self.systemd_is_slow(&mut state, now),

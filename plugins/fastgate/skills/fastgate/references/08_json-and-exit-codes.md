@@ -79,6 +79,7 @@ The fields of `run` in detail:
 | `failures[]` | `target`, `case`, `why`, `cause`, `location`, `rerun` and `log` of each failed case |
 | `failures[].left_running` | for a case that left processes running: `waited_ms`, how long the run waited for them beside the case's own time, `program`, the file name of the program that the first of them runs, such as `node`, and `stopped`, whether fastgate had to stop them. Make the test end what it starts |
 | `next_action` | the next move, when there is one. `kind` is `fix` (with `location`), `rerun` (with `command`), `wait` or `setup` |
+| `targets[].reused_program_cases` | how many cases a per-program pass answered, such as 2 of a CTest group’s 5 cases. Absent when none did. For a whole reused group use `reused.passed` once |
 | `targets[]` | each check's `name`, `status`, `cases`, `log`, and `cache.why` for why it was reused or ran |
 | `targets[].cache.changed` | the parts of the key that differ from the last decision in this checkout, or in the worktree that `cache.compared_with` names when this one has no earlier run on record. `cache.changed_environment` holds the names of the variables |
 | `cases.overlap`, for the run and for each check | how many of the passed and failed cases an earlier check of the run had judged too: the same ID, runner and folder. The other counts include them. Absent when there is none, null when fastgate did not keep the case IDs |

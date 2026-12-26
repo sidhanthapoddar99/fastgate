@@ -52,6 +52,10 @@ struct Target {
     ended: Option<Instant>,
     /// What the machine lacks for each of its commands that waits for room to start.
     waits: Vec<String>,
+    /// Parts may build at the same time. Compare the whole group with its usual time
+    /// only after the last build releases its tests.
+    builds: usize,
+    ready: Option<Instant>,
     /// The tests that have run for a while.
     long: Vec<Long>,
 }
@@ -67,6 +71,8 @@ impl Target {
             started: None,
             ended: None,
             waits: Vec::new(),
+            builds: 0,
+            ready: None,
             long: Vec::new(),
         }
     }
@@ -144,6 +150,25 @@ impl Model {
                 None => State::Building,
             })
         })
+    }
+
+    pub(crate) fn build(&mut self, name: &str, active: bool, now: Instant) -> bool {
+        let Some(t) = self.target(name).filter(|t| !t.state.ended()) else {
+            return false;
+        };
+        if active {
+            t.builds += 1;
+            t.builds == 1
+        } else if t.builds > 0 {
+            t.builds -= 1;
+            if t.builds == 0 {
+                t.ready = Some(now);
+                return true;
+            }
+            false
+        } else {
+            false
+        }
     }
 
     pub(crate) fn case(&mut self, name: &str, failed: bool, now: Instant) -> bool {
@@ -321,6 +346,7 @@ impl Model {
                     millis(t.ended.unwrap_or(now).saturating_duration_since(started))
                 }),
                 left_ms: Self::target_left(t, now).map(millis),
+                waiting_for_build: t.builds > 0 && !t.state.ended(),
                 waits: t.waits.last().cloned(),
                 late: Self::target_late(t, clock),
             })
@@ -393,6 +419,8 @@ pub(crate) struct TargetSnapshot {
     pub left_ms: Option<u64>,
     /// What the machine lacks, while a command of the target waits for room to start.
     pub waits: Option<String>,
+    #[serde(skip)]
+    pub waiting_for_build: bool,
     /// What of it has gone on far longer than it usually does, on the clock of `spent_ms`.
     pub late: Vec<Late>,
 }

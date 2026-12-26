@@ -19,6 +19,12 @@ pub enum Event<'a> {
         target: &'a str,
         part: Option<&'a str>,
     },
+    /// A build that must finish before the tests can run started or ended.
+    Build {
+        target: &'a str,
+        part: Option<&'a str>,
+        active: bool,
+    },
     /// The first failure's neighbourhood is about to run, in a target or one of its parts.
     Around {
         target: &'a str,
@@ -76,6 +82,14 @@ fn masked(launcher: &Launcher, r: &CaseResult) -> CaseResult {
 }
 
 impl ResultSink for Collect<'_> {
+    fn building(&mut self, active: bool) {
+        (self.progress)(Event::Build {
+            target: &self.target,
+            part: None,
+            active,
+        });
+    }
+
     fn case(&mut self, result: CaseResult) {
         (self.progress)(Event::Case(CaseEvent {
             target: &self.target,

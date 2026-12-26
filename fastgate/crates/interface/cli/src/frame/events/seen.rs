@@ -19,6 +19,11 @@ pub(crate) enum Seen {
         target: String,
         part: Option<String>,
     },
+    Build {
+        target: String,
+        part: Option<String>,
+        active: bool,
+    },
     /// A unit of a gate's own `rung`, such as Clippy on the lint rung, is left to run. Its start
     /// and its end are told as those of a target.
     Unit {
@@ -185,6 +190,15 @@ impl Seen {
             Event::Start { target, part } => Self::Start {
                 target: target.into(),
                 part: part.map(str::to_owned),
+            },
+            Event::Build {
+                target,
+                part,
+                active,
+            } => Self::Build {
+                target: target.into(),
+                part: part.map(str::to_owned),
+                active,
             },
             Event::Around { target, part } => Self::Around {
                 target: target.into(),
