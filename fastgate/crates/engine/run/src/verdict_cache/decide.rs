@@ -375,9 +375,7 @@ impl<'a> Run<'a> {
                 &pending.launched,
                 &confirmations,
             )?;
-            pending
-                .before
-                .verify_unchanged(&after, None, redactor, &|_| None)
+            pending.before.verify_confirmed(&after, redactor, &|_| None)
         });
         let mut confirmed = Vec::new();
         let mut changed = false;

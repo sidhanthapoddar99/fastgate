@@ -9,8 +9,10 @@ Added
 
 Changed
 
-- **The run graph now decides reuse by default (`run-graph: decide`).** `run-graph: beside` and `run-graph: off` in `~/.fastgate/fastgate.yaml` stay as the way back, and passes are still written beside the graph.
-- **`fastgate plan`, `fastgate why`, `--cache-shadow`, lint/format/typecheck/`custom` checks, narrowed `reuse: whole` checks, and a whole gate's 24-hour reuse of always-run checks all ask the run graph when deciding.**
+- **The run graph now decides reuse by default (`run-graph: decide`).** Kept passes are still written beside it. `run-graph: beside` and `run-graph: off` in `~/.fastgate/fastgate.yaml` stay as the way back.
+- **Projects already on 0.9.1 reuse their graph at once.** Tests, lint, format, type checks, and `custom` checks do not run again after the update. Only checks that 0.9.1 did not record in the graph run once more: always-run checks in a whole gate, and projects that had `run-graph: off` or came straight from 0.9.0.
+- **A check runs again while another run of the same work, on the same files, is open.** Once the first run ends green, later runs reuse it.
+- **Every command asks the run graph when it decides.** That covers `fastgate plan`, `fastgate why`, `--cache-shadow`, lint, format, type check, `custom` checks, narrowed `reuse: whole` checks, and a whole gate's 24-hour reuse of always-run checks.
 
 Fixed
 
@@ -35,10 +37,10 @@ Fixed
 - `fastgate plan --explain` now accepts multiple paths and reports the checks triggered by `.fastgate/` config files and scripts instead of marking them ignored.
 - **A gate that started with few cores on a busy machine takes more as other work ends**, and more memory with them, by the same rule as `fastgate run`. Runs that wait still start first. `queue`, `status` and the report show the width it reached.
 - `fastgate queue exec` goes on with a warning when a boundary that it doesn't use has a config fault. `fastgate run` and `fastgate gate` still stop.
-- Narrowed runs of `reuse: whole` checks now ask the run graph for a whole-target green before refusing part passes, while still never storing a pass of a part.
-- `fastgate why --changed` now enters the session environment for resource-bound targets, matching `fastgate plan --changed`.
-- Re-checking a reused Rust group member beside a fresh target now passes the same build-folder placement, and a whole-build declared-write pass is no longer stored under the alone key.
-- Withdrawing passes on a full disk now ends the store era before purging old pass files, so a process killed mid-withdrawal cannot leave a green row behind in the run graph.
+- Narrowed runs of `reuse: whole` checks now ask the run graph for a whole-target green. They still never store a pass for a part.
+- `fastgate why --changed` now enters the session environment for targets with services or resources, matching `fastgate plan --changed`.
+- Reused Rust group checks now refresh build-folder notes during confirmation. When a Cargo compiler cannot be resolved, fastgate assumes the build folder may still hold the group build instead of guessing otherwise.
+- Withdrawing passes on a full disk now ends the store era before removing old pass files. A process killed mid-withdrawal can no longer leave a stale green in the run graph.
 
 ## 0.9.1
 

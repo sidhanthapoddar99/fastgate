@@ -302,6 +302,8 @@ mod tests {
             cwd: None,
             wrap: Vec::new(),
             env: BTreeMap::new(),
+            pass_env: Vec::new(),
+            strip_session_env: Vec::new(),
             budget: None,
             needs: Vec::new(),
             timeout: DEFAULT_TIMEOUT,
