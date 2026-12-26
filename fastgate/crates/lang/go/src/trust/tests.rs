@@ -88,11 +88,11 @@ fn a_go_file_that_tests_read_as_data_counts() {
 }
 
 #[test]
-fn a_run_that_was_killed_counts_as_one_whose_files_changed() {
+fn a_killed_run_retires_results_only_if_its_files_changed() {
     let fixture = Fixture::new();
     let killed = fixture.start().skip();
     let after = fixture.run(|| ()).0;
-    assert_ne!(after, killed);
+    assert_eq!(after, killed);
     drop(fixture.start());
     fixture.write("data.txt", "maybe during the killed run");
     let (skip, _) = fixture.run(|| ());

@@ -131,8 +131,8 @@ fn scope(cwd: &Path, packages: &[String]) -> Result<PathBuf, String> {
     }
 }
 
-/// A killed run may have saved results without checking its inputs afterwards. A live
-/// neighbour keeps its file, and only a change since it started retires its answers.
+/// A killed run may have saved results without checking its inputs afterwards. Retire
+/// answers only if its inputs changed. A live neighbour keeps its file for its own check.
 fn settle_left(folder: &Path, state: &str) -> Result<(), String> {
     let entries = std::fs::read_dir(folder).map_err(|why| at(folder, &why))?;
     for entry in entries {
@@ -142,7 +142,7 @@ fn settle_left(folder: &Path, state: &str) -> Result<(), String> {
             continue;
         };
         let held = flock::held(&entry.path());
-        if held != Some(true) || !started.starts_with(state) {
+        if !started.starts_with(state) {
             mark(folder)?;
         }
         if held == Some(false) {

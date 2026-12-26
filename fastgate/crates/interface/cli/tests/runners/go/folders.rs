@@ -147,3 +147,40 @@ func TestPlace(t *testing.T) {
     assert_ne!(place(&second), first);
     assert_eq!(place(dir), first);
 }
+
+const TEMP_TEST: &str = r#"package fixture
+import "testing"
+func TestTempDir(t *testing.T) { t.TempDir() }
+"#;
+
+fn two_packages() -> crate::common::Sample {
+    let sample = project(TEMP_TEST);
+    let dir = sample.dir.path();
+    crate::common::write(dir, "other/other_test.go", TEMP_TEST);
+    crate::common::commit(dir, "Two packages using temporary folders");
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    sample
+}
+
+fn edit_one(sample: &crate::common::Sample, dir: &std::path::Path) {
+    let edited = TEMP_TEST.replace("TestTempDir", "TestAnotherTempDir");
+    crate::common::write(dir, "fixture_test.go", &edited);
+    let (doc, exit) = run(sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    assert_eq!(doc["targets"][0]["cached_by_go"]["packages"], 1, "{doc}");
+}
+
+#[test]
+fn a_stopped_run_keeps_the_other_packages_tempdir_result() {
+    let sample = two_packages();
+    let tools = tempfile::tempdir().unwrap();
+    let stop = r#"if [ "$1" = test ]; then kill -KILL $$; fi"#;
+    let path = crate::common::fixture::shim(tools.path(), "go", stop);
+    let dir = sample.dir.path();
+    let (doc, exit) = run(&sample, dir, &[], &[("PATH", &path)]);
+    assert_ne!(exit, 0, "{doc}");
+    edit_one(&sample, dir);
+}
