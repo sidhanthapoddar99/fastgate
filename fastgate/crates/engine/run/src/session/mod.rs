@@ -818,15 +818,12 @@ fn start(
         cache.as_deref(),
     );
     if let Some(cache) = cache.as_deref_mut() {
-        #[cfg(target_os = "linux")]
         if cache.auditing() {
             let outputs = audit_output_folders(req, t.name);
             fastgate_reuse::observe::with_output_folders(outputs, || cache.target_starts(t.name));
         } else {
             cache.target_starts(t.name);
         }
-        #[cfg(not(target_os = "linux"))]
-        cache.target_starts(t.name);
     }
     let compiler = cache
         .as_deref()
@@ -881,7 +878,6 @@ fn start(
 
 /// A literal folder and its recursive glob both declare the whole tree. A pattern
 /// naming only some files gives no such assurance when a folder disappears.
-#[cfg(target_os = "linux")]
 fn audit_output_folders(req: &Request<'_>, name: &str) -> Vec<PathBuf> {
     use fastgate_workspace::select::chosen::WILD;
     let model = &req.config.model;
