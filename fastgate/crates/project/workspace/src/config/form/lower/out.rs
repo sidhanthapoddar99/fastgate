@@ -107,6 +107,15 @@ impl Out {
         }
     }
 
+    /// Omission leaves container use unknown. Only a written empty list promises fakes.
+    pub(crate) fn images(&mut self, at: &Place, images: Option<&[Text]>) {
+        match images {
+            Some([]) => self.word(&["fake-containers"], at, true),
+            Some(names) => self.list(&["container-images"], names),
+            None => {}
+        }
+    }
+
     pub(crate) fn list(&mut self, path: &[&str], items: &[Text]) {
         if let Some(list) = list(items) {
             self.node(path, list);

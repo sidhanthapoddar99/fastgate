@@ -467,6 +467,7 @@ impl Reader<'_> {
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
+        let fake = definition.is_some_and(|target| target.value.fake_containers);
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
         facts.extend(looks_fact(&loaded.root, definition)?);
@@ -491,7 +492,7 @@ impl Reader<'_> {
         let inspect = super::behind::inspected(run);
         let everything = check.is_none() && super::always_runs(loaded, target);
         let allowed = Allowed {
-            containers: !images.is_empty(),
+            containers: !images.is_empty() || (fake && fastgate_reuse::observe::AVAILABLE),
             everything,
         };
         let reach = if inspect && check.is_none() {
@@ -499,6 +500,10 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
+        if fake {
+            containers::check_fake(&reach.words)?;
+            facts.push(("container-images".into(), "fake".into()));
+        }
         if let Some(why) = super::behind::forgotten(loaded, target, &reach.words) {
             return Err(Unkeyable::new(why));
         }

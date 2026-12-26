@@ -254,7 +254,7 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
     out.set(&["parallel"], first([&group.parallel, &boundary.parallel]));
     out.set(&["wrap"], wrap([&group.wrap, &boundary.wrap], &checks.wrap));
     out.list(&["rewrites"], &group.writes);
-    out.list(&["container-images"], &group.container_images);
+    out.images(&here, group.container_images.as_deref());
     let reads = boundary.reads.iter().flatten();
     let reads: Vec<Text> = reads.chain(&group.reads).cloned().collect();
     out.list(&["reads"], &reads);

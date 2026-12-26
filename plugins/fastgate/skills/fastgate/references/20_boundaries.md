@@ -165,7 +165,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 | `request` | a free `port`, a `name` that nobody else uses, or an empty `folder`, by the variable that gets it: `request: { API_PORT: port }`. Each program that fastgate starts gets its own. A Rust test is a program; pytest, Vitest and Jest run many tests in one |
 | `env`, `args` | variables, and values for `{name}`. `env: { TEST_DATABASE_URL: "{DATABASE_URL}" }` gives an exported variable another name, and `"{DATABASE_URL}?sslmode=disable"` adds to it. At the top of the boundary it holds for all groups |
 | `flags` | more words for the test program, but none that fastgate sets itself, such as `--nocapture` or `--test-threads`. Not for Go |
-| `container-images` | images that the tests' own code starts, such as `["redis:8"]`. Without it such tests keep no pass (`04_reuse.md` § Containers) |
+| `container-images` | images that the tests' own code starts, such as `["redis:8"]`. Use `[]` only for fakes. Without the key a command that names an engine runs each time (`04_reuse.md` § Containers) |
 
 **Only for an exception:** `description`, `root` (where the tests run; `files` still starts at the main folder; not for C), `limit`, `case-limit`, `parallel`, `reuse`, `wrap` (`[]` drops an outer `wrap`), `build-type` (Rust, C, C#), `target-dir` (Rust), `runtime` (Vitest), `bunfig` and `isolate` (Bun), `split` (pytest), and `when`:
 

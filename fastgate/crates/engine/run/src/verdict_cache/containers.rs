@@ -6,6 +6,7 @@ use super::self_selecting::base;
 use crate::language::ToolQuery;
 use fastgate_cache::Unkeyable;
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long an engine may take to name the images of one target.
@@ -20,6 +21,34 @@ const ENGINES: [(&str, &str); 5] = [
     ("podman-compose", "podman"),
 ];
 const DOCKER: &str = "docker";
+
+/// A direct socket connection need never open an engine executable.
+pub(super) fn check_fake(words: &BTreeSet<String>) -> Result<(), Unkeyable> {
+    let sockets = ["docker.sock", "podman.sock", "containerd.sock"];
+    if words.iter().any(|word| {
+        sockets.iter().any(|socket| word.contains(socket))
+            || (word.contains('/') && engine(word).is_some() && Path::new(word).is_absolute())
+    }) {
+        return Err(Unkeyable::new(
+            "a container socket or an absolute engine path conflicts with `container-images: []`"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Watch only installed clients outside the checkout. A test may put its own fake first in PATH.
+pub(super) fn clients(root: &Path, cwd: &Path, search: &std::ffi::OsStr) -> Vec<PathBuf> {
+    ENGINES
+        .iter()
+        .flat_map(|(name, _)| fastgate_base::executable::candidates(cwd, search, name))
+        .filter(|path| path.is_file())
+        .filter_map(|path| path.canonicalize().ok())
+        .filter(|path| !path.starts_with(root))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
 
 /// The options before a command's name, and the variables, that choose another engine than the one
 /// that a plain call reaches.

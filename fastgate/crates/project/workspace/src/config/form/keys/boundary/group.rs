@@ -89,9 +89,9 @@ pub struct Group {
     #[serde(default)]
     pub flags: Texts,
     /// Images that the tests' own code starts, such as `redis:8`. Another image behind the name
-    /// ends the pass. Normal: none.
-    #[serde(default)]
-    pub container_images: Texts,
+    /// ends the pass.
+    /// `[]` promises that all container commands are fakes. Normal: unknown.
+    pub container_images: Option<Texts>,
 
     /// The folder where the tests start. Normal: the folder of the package.
     pub root: Option<Text>,
@@ -201,9 +201,9 @@ pub struct Custom {
     /// Values for `{name}` in `run` and `env`. Normal: none.
     #[serde(default)]
     pub args: Args,
-    /// Images that the command starts. Normal: none.
-    #[serde(default)]
-    pub container_images: Texts,
+    /// Images that the command starts.
+    /// `[]` promises that all container commands are fakes. Normal: unknown.
+    pub container_images: Option<Texts>,
 
     /// The folder where the command starts. `reads` and `writes` start at the main folder all the
     /// same. Normal: the project's main folder.

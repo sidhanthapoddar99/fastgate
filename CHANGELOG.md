@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4
+
+Added
+
+- **Tests that fake every container command can reuse a pass on Linux.** Write `container-images: []` on the group or custom check. Opening an installed client on its search path costs the pass. Leave the key out to keep running checks that name an engine, or list the images for real containers.
+
 ## 0.9.3
 
 Fixed

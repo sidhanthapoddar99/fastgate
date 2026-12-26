@@ -68,7 +68,7 @@ fn one(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Custom>) -> Out {
     let wide = boundary.case_limit.as_ref().filter(|_| tells);
     out.set(&["budget"], custom.case_limit.as_ref().or(wide));
     out.list(&["rewrites"], &custom.writes);
-    out.list(&["container-images"], &custom.container_images);
+    out.images(&here, custom.container_images.as_deref());
     let recipes = custom.recipes.iter();
     let recipes: Vec<Text> = recipes
         .flat_map(|name| recipe::named(&model.form.recipes, name))

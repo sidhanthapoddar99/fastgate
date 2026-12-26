@@ -130,3 +130,23 @@ fn a_command_that_names_no_engine_still_rests_on_the_images_it_names() {
     engine.holds("db:1 sha256:two\n");
     engine.runs();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_empty_image_list_allows_a_fake_but_not_the_engine_on_the_search_path() {
+    let engine = Engine::new("    container-images: []\n");
+    let suite = engine.f.root().join("suite.sh");
+    write_script(
+        &suite,
+        "#!/bin/sh\nset -e\ndocker() { :; }\ndocker compose up\n./reporter\n",
+    );
+    engine.f.prime();
+    engine.f.assert_reused();
+    assert!(!engine.bin.path().join("calls").exists());
+
+    write_script(&suite, "#!/bin/sh\nset -e\ndocker compose up\n./reporter\n");
+    for _ in 0..2 {
+        let why = engine.runs();
+        assert!(why.contains("container-images: []"), "{why}");
+    }
+}

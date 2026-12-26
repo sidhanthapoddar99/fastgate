@@ -24,6 +24,7 @@ fn planned(root: &Path, uncovered: &[&str], outputs: &Arc<Outputs>) -> Watch {
         &uncovered,
         (outputs, Arc::new(|_| false)),
         &everything,
+        Vec::new(),
     )
 }
 
@@ -140,6 +141,7 @@ mod plans {
                 &uncovered,
                 (&none, std::sync::Arc::new(|_| false)),
                 &reach,
+                Vec::new(),
             ) {
                 Watch::Planned(plan) => plan.entries,
                 _ => Vec::new(),

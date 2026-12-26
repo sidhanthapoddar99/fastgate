@@ -123,6 +123,10 @@ definitions! {
     /// it, a target whose command or script starts containers always runs.
     #[serde(default)]
     pub container_images: Vec<Sourced<String>>,
+    /// An explicitly empty image list promises that the tests fake every engine.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub fake_containers: bool,
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,

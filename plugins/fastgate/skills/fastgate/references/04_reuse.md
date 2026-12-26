@@ -143,6 +143,22 @@ Write it only when this holds:
 
 fastgate asks `docker image inspect`, for 5 seconds at most. It pulls nothing.
 
+When **every** call uses a fake, write an empty list on that group or command. For example, this script defines a shell function in place of Podman.
+
+```yaml
+paths: [tests/**]
+custom:
+  wrapper:
+    type: test
+    run: [sh, tests/wrapper.sh]
+    reads: [tests/**]
+    container-images: []
+```
+
+On Linux, fastgate watches installed container clients on the check's search path while it runs. An open by any process costs the pass. An absolute client path or a known engine socket in the command words can also stop reuse. Other systems keep running checks that name an engine. Leaving out the key keeps that same rule everywhere.
+
+The empty list is a promise. A connection made inside a program, a client installed during the test or a changed search path can escape the watch. Split real calls into another group, even if only one test makes them.
+
 ## A gate with nothing else to run
 
 A check with `reuse: false` runs in every `fastgate run`, and in every gate that has anything to run. A whole gate in which everything else answers from its pass takes the green result of such a check too, for 24 hours after the gate that ran it. So a gate on an unchanged tree ends at once, and says in one line which results it took and how old they are.
