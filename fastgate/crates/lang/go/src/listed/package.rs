@@ -16,6 +16,8 @@ pub(crate) struct Package {
     pub(crate) standard: bool,
     pub(crate) module: Option<Module>,
     pub(crate) imports: Vec<String>,
+    pub(crate) r#match: Vec<String>,
+    pub(crate) for_test: String,
     pub(crate) test_imports: Vec<String>,
     #[serde(rename = "XTestImports")]
     pub(crate) x_test_imports: Vec<String>,

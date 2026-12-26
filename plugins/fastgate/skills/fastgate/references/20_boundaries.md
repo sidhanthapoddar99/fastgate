@@ -343,6 +343,7 @@ A JavaScript boundary takes these too. `javascript.yaml` holds only what differs
 
 - Go links test programs in a short, private folder on disk shared by the project’s worktrees, so tests calling `t.TempDir()` can reuse their saved results. If another project owns that short name, Go uses the longer project folder. If a long home path still puts a socket over the system limit, set `env: { GOTMPDIR: /work/go-tmp }` to a short, private directory you created for that project. A nonempty value in the project or the shell wins. You clean that folder yourself.
 - Go's flags go in `env`: `GOFLAGS: "-race -tags=integration"`. A group takes `packages`, and no `flags`, `only` or `except` yet; `-run` and `-skip` in `GOFLAGS` do nothing. To run some tests by name, write a `custom`.
+- On a repeat such as `fastgate run api.unit` after editing a fixture, packages that can start other programs may run with `-count=1` alongside the rest. The two commands share the group's threads. Their log lines can interleave. A first run, a single thread, a filter, or flags such as `-p`, `-failfast` or `-cover` keep the original order. A source-only `--changed` run can still leave unaffected packages to Go.
 - For lint write a `custom` with `go vet`, as the template `go` does.
 
 ### C and C++

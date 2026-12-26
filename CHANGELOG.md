@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Changed
+
+- On a repeat Go run, packages that must run fresh can start alongside packages that Go can answer from its cache. Both commands share the check's threads.
+
 ## 0.9.7
 
 Changed
