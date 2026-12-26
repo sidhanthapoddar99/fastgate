@@ -161,7 +161,7 @@ A reused pass can be wrong when one of these decides the result. Write `reuse: f
 - the path of the checkout, such as its length or a space in it, because worktrees share passes;
 - the time of a file;
 - another branch (unless a command or script asks Git for it, such as `git branch`, `symbolic-ref`, `rev-parse --symbolic-full-name` or `--abbrev-ref`, `status --branch` or `-sb`, `name-rev`, `describe --all`, or `--format=%D`), and the settings in `.git/config`;
-- a program that a test starts from Cargo's `target/`. Name it: `reads: [target/debug/app]`;
+- a helper program that a Rust test starts from another crate’s build output. Name it in the group’s `reads`, for example `reads: [target/debug/helper]`. Keep other builds out of that folder while tests run, since replacing a program mid-run can change what the test executes;
 - an installed package that a person edited by hand, including one in the `.tox` or `.nox` cache. If a check depends on such edits, name the files it reads, for example `reads: [.tox/py/pkg.py, .nox/py/pkg.py]`;
 - an image behind a tag, when a service starts it. Pin the tag (`18_resources.md` § Docker and Compose).
 
