@@ -163,8 +163,8 @@ impl Driver<'_, '_> {
         Ok(None)
     }
 
-    /// Leave enough threads for a parallel suite to start. A command takes one slot,
-    /// only when ready. Later waves resize the same row as their dependencies finish.
+    /// Leave enough threads for a parallel suite to start. Only ready blocks ask for their
+    /// measured width. Later waves resize the same row as their dependencies finish.
     pub(super) fn cook_beside<'scope, 'env>(
         &'env self,
         scope: &'scope thread::Scope<'scope, 'env>,

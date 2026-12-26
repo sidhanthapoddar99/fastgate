@@ -91,7 +91,7 @@ impl Project {
             check: &|_, _, allow| allow(),
             dir: &dir,
             redactor: &Redactor::default(),
-            env: &[],
+            env: &|_| Vec::new(),
             width: 4,
             fresh,
             stopped: &|| false,

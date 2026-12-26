@@ -123,6 +123,28 @@ impl Moment {
         record.or_insert_with(|| read().map(Arc::new)).clone()
     }
 
+    /// Total slots the ready blocks can use. One without a measurement asks for the limit.
+    pub fn demand<'a>(&self, names: impl Iterator<Item = &'a String>, limit: usize) -> usize {
+        let mut wanted = 0;
+        for name in names {
+            wanted += self.threads(name).min(limit - wanted);
+            if wanted == limit {
+                break;
+            }
+        }
+        wanted
+    }
+
+    pub(super) fn threads(&self, name: &str) -> usize {
+        self.records
+            .borrow()
+            .get(name)
+            .and_then(Option::as_ref)
+            .and_then(|record| record.threads)
+            .unwrap_or(usize::MAX)
+            .max(1)
+    }
+
     pub(super) fn wrote(&self, name: &str, record: Record) {
         let mut known = self.records.borrow_mut();
         known.insert(name.to_owned(), Some(Arc::new(record)));

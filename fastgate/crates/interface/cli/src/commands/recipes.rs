@@ -28,7 +28,7 @@ pub(in crate::commands) struct Kitchen<'a> {
     /// Whether the run reuses nothing, so each block runs once more.
     pub(in crate::commands) fresh: bool,
     pub(in crate::commands) stopped: &'a (dyn Fn() -> bool + Sync),
-    /// How many blocks may run at once.
+    /// Threads available to the recipes.
     pub(in crate::commands) threads: u32,
 }
 
@@ -48,14 +48,14 @@ impl Due {
         self.blocks.len()
     }
 
-    /// One slot per command that can start before any block finishes.
+    /// The share requested by the blocks that can start before any block finishes.
     pub(in crate::commands) fn initial(&self, loaded: &Loaded, limit: u32) -> u32 {
         let open = |name: &String| self.blocks.contains_key(name);
-        self.blocks
+        let names = self
+            .blocks
             .keys()
-            .filter(|name| ready(&loaded.config.recipes, name, open))
-            .take(limit as usize)
-            .count() as u32
+            .filter(|name| ready(&loaded.config.recipes, name, open));
+        self.moment.demand(names, limit as usize) as u32
     }
 
     /// The blocks that must end before each of `targets` of the project starts, for those that wait
@@ -216,9 +216,7 @@ impl Kitchen<'_> {
             check: &check,
             dir,
             redactor: self.redactor,
-            env: &self
-                .lease
-                .env_on(if share.is_some() { 1 } else { self.threads }),
+            env: &|threads| self.lease.env_on(threads),
             width: self.threads as usize,
             fresh: self.fresh,
             stopped: self.stopped,

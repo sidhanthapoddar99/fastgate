@@ -30,6 +30,9 @@ pub(super) struct Record {
     /// The code that its language found, and what says that it is still all of it.
     pub(super) code: Option<Code>,
     pub(super) made: Files,
+    /// Highest mean core use with these settings, rounded up. Never part of its key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) threads: Option<usize>,
     /// The grant under which it ran.
     pub(super) grant: Option<String>,
     /// How its last run failed. Then nothing of it is kept.

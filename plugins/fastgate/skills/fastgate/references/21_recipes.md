@@ -45,7 +45,9 @@ blocks:
 
 Blocks run side by side, unless one depends on another. A boundary names the whole recipe, `engine`, or one block, `engine.words`.
 
-When checks run beside recipes, fastgate budgets one thread per running block. In the example above, `wasm` waits for `words` and takes no thread until it starts. With eight threads and only `words` ready, an independent check with `parallel: true` can take seven. A script that starts its own workers should respect `$FASTGATE_LEASE_THREADS`. When every check waits for recipes, their commands still get the run's width.
+When checks run beside recipes, ready blocks share up to half the run’s threads. A block asks for its highest average core use across successful runs with the same settings, rounded up. This keeps a busy run from permanently slowing a parallel build. Without a CPU measurement it asks for the full half. A waiting block needs none.
+
+For example, on eight threads, `words` can start with four while `wasm` waits. If `words` used one core, next time an independent check with `parallel: true` can take seven. A script that starts workers should respect `$FASTGATE_LEASE_THREADS`. The number can change between runs and stays fixed once the command starts. When all checks wait for recipes, the commands still get the run’s width.
 
 | Key | Meaning |
 |---|---|

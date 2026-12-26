@@ -4,7 +4,7 @@
 
 Changed
 
-- When recipes and checks run side by side, each ready recipe command gets one thread. A recipe waiting for another takes none. Parallel checks can use the remaining threads.
+- When recipes and checks run side by side, ready recipes ask for their highest measured average core use with the same settings, rounded up. Parallel checks can use the rest. Without a measurement, recipes still get up to half the threads.
 - A recent edit to one generated file no longer makes fastgate read every settled output of its recipe again.
 
 ## 0.9.6

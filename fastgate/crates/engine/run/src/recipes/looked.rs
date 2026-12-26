@@ -174,6 +174,7 @@ impl Blocks<'_> {
                 inputs: evidence.inputs.clone(),
                 code: evidence.code.clone(),
                 made,
+                threads: record.threads,
                 grant: self.grant.clone(),
                 last_diff: record.last_diff.clone(),
                 ..Record::default()

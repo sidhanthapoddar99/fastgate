@@ -25,7 +25,7 @@ pub enum Told {
 /// Hears of each block that must run. The last word on one is that it ended or that it stays.
 pub type Tells<'a> = &'a dyn Fn(&str, Told);
 
-/// The number of simultaneous commands the run table allows for this many ready or running blocks.
+/// The slots granted by the run table for the combined requests of ready and running blocks.
 pub type Share<'a> = &'a dyn Fn(usize) -> Result<usize, String>;
 
 /// Whether a block waits for none of the outstanding work.
@@ -45,8 +45,8 @@ pub struct Making<'a> {
     pub dir: &'a Claimed,
     pub redactor: &'a Redactor,
     /// What the commands get of the grant, such as how many threads a build may take.
-    pub env: &'a [(String, String)],
-    /// How many may run at once.
+    pub env: &'a (dyn Fn(u32) -> Vec<(String, String)> + Sync),
+    /// Threads available to the recipes.
     pub width: usize,
     /// Whether each block runs, whatever stands of it, as `--no-cache` asks.
     pub fresh: bool,
@@ -57,16 +57,20 @@ pub struct Making<'a> {
 /// The blocks that ran, those still to come, and those that failed.
 struct Progress {
     waiting: BTreeSet<String>,
-    running: BTreeSet<String>,
+    running: BTreeMap<String, usize>,
     failed: BTreeMap<String, Failure>,
     reports: Vec<StepReport>,
 }
 
 impl Progress {
+    fn used(&self) -> usize {
+        self.running.values().sum()
+    }
+
     fn of<'n>(due: impl IntoIterator<Item = &'n String>) -> Self {
         Self {
             waiting: due.into_iter().cloned().collect(),
-            running: BTreeSet::new(),
+            running: BTreeMap::new(),
             failed: BTreeMap::new(),
             reports: Vec::new(),
         }
@@ -102,19 +106,31 @@ impl Blocks<'_> {
         share: Option<Share<'_>>,
     ) -> Result<Vec<StepReport>, String> {
         let mut progress = Progress::of(due.keys());
-        let runner = Runner::new(self, making);
-        let ceiling = match watch.is_none() && making.session.can_overlap() {
-            true => making.width.max(1),
-            false => 1,
+
+        let overlap = watch.is_none() && making.session.can_overlap();
+        let ceiling = if overlap || share.is_some() {
+            making.width.max(1)
+        } else {
+            1
         };
         let (send, receive) = mpsc::channel::<Done>();
         std::thread::scope(|scope| {
-            let mut most = self.slots(&progress, ceiling, share)?;
+            let mut most = self.slots(&progress, ceiling, share, moment)?;
             loop {
-                while progress.running.len() < most
+                while progress.used() < most
+                    && (overlap || progress.running.is_empty())
                     && !(making.stopped)()
                     && let Some(name) = self.next(&progress)
                 {
+                    let width = share.map(|_| {
+                        let free = most - progress.used();
+                        let count = if overlap {
+                            self.ready(&progress).take(free).count()
+                        } else {
+                            1
+                        };
+                        moment.threads(&name).min(free.div_ceil(count))
+                    });
                     progress.waiting.remove(&name);
                     let Some(Starting {
                         before,
@@ -122,11 +138,12 @@ impl Blocks<'_> {
                         open,
                     }) = self.start(&name, (making, moment), &mut progress)
                     else {
-                        most = self.slots(&progress, ceiling, share)?;
+                        most = self.slots(&progress, ceiling, share, moment)?;
                         tells(&name, Told::Stays);
                         continue;
                     };
                     tells(&name, Told::Starts);
+                    let runner = Runner::new(self, making, width);
                     if let Some(watch) = watch.as_deref_mut() {
                         watch(true);
                         let ended = runner.run(&name, self.block(&name), open);
@@ -143,8 +160,8 @@ impl Blocks<'_> {
                         tells(&ended.name, Told::Ends { good: ended.passed });
                         continue;
                     }
-                    progress.running.insert(name.clone());
-                    let (send, runner) = (send.clone(), &runner);
+                    progress.running.insert(name.clone(), width.unwrap_or(1));
+                    let send = send.clone();
                     scope.spawn(move || {
                         let ended = runner.run(&name, self.block(&name), open);
                         let done = Done {
@@ -164,7 +181,7 @@ impl Blocks<'_> {
                 // It may have made new files.
                 *moment = std::mem::take(moment).next();
                 self.end(done, (making, moment), &mut progress);
-                most = self.slots(&progress, ceiling, share)?;
+                most = self.slots(&progress, ceiling, share, moment)?;
                 let ended = progress.reports.last().expect("it was just told");
                 tells(&ended.name, Told::Ends { good: ended.passed });
             }
@@ -202,7 +219,7 @@ impl Blocks<'_> {
 
     fn ready<'a>(&'a self, progress: &'a Progress) -> impl Iterator<Item = &'a String> {
         let open =
-            |name: &String| progress.waiting.contains(name) || progress.running.contains(name);
+            |name: &String| progress.waiting.contains(name) || progress.running.contains_key(name);
         progress
             .waiting
             .iter()
@@ -214,12 +231,16 @@ impl Blocks<'_> {
         progress: &Progress,
         ceiling: usize,
         share: Option<Share<'_>>,
+        moment: &Moment,
     ) -> Result<usize, String> {
         let Some(share) = share else {
             return Ok(ceiling);
         };
-        let held = progress.running.len();
-        let wanted = held + self.ready(progress).take(ceiling - held).count();
+        let held = progress.used();
+        let ready = self.ready(progress).inspect(|name| {
+            let _ = self.record(name, moment);
+        });
+        let wanted = held + moment.demand(ready, ceiling - held);
         if wanted == 0 {
             return Ok(0);
         }
@@ -269,7 +290,9 @@ impl Blocks<'_> {
             start_wait: None,
         };
         match made {
-            Ok(made) => report.unkept = self.good(&name, before, prior, (made, moment)),
+            Ok(made) => {
+                report.unkept = self.good(&name, before, prior, (made, moment), ended.threads)
+            }
             Err(why) => {
                 let why = why.map(|why| making.redactor.apply(&why));
                 report.why = why.clone();
@@ -294,10 +317,14 @@ impl Blocks<'_> {
         before: Result<Arc<Evidence>, String>,
         prior: Option<Arc<Record>>,
         (made, moment): (Files, &Moment),
+        threads: Option<usize>,
     ) -> Option<String> {
-        let last_diff = prior.and_then(|prior| MadeDiff::between(&prior.made, &made));
+        let last_diff = prior
+            .as_ref()
+            .and_then(|prior| MadeDiff::between(&prior.made, &made));
         let mut record = Record {
             made,
+            threads,
             last_diff,
             grant: self.grant.clone(),
             ..Record::default()
@@ -311,6 +338,11 @@ impl Blocks<'_> {
         };
         // Its stamps are the later ones, so they spare the next run more reads.
         if let Some(now) = &now {
+            // A narrower grant can make a parallel build take two waves, understating
+            // the demand it already demonstrated with the same settings.
+            if let Some(old) = prior.filter(|old| old.settings == now.settings) {
+                record.threads = record.threads.max(old.threads);
+            }
             record.key = Some(now.key.clone());
             record.settings.clone_from(&now.settings);
             record.inputs.clone_from(&now.inputs);

@@ -323,9 +323,9 @@ fn what_a_check_beside_it_opens_is_not_its_own() {
 
 /// The ready recipe waits for the parallel check, so its share cannot go back before the
 /// check reports its width. The recipe behind it needs no thread while it waits.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
-fn a_ready_recipe_takes_one_thread_beside_a_parallel_check() {
+fn a_ready_recipe_starts_wide_then_asks_for_its_measured_share() {
     use rustix::fs::{CWD, Mode, mkfifoat};
 
     let mut project = project(
@@ -351,6 +351,9 @@ fn a_ready_recipe_takes_one_thread_beside_a_parallel_check() {
     );
     project.commit("record the widths");
     let (report, exit) = project.ask(&["run"]);
+    assert_eq!(exit, 0, "{report:#}");
+    assert_eq!(project.noted(), ["4 4 4"]);
+    let (report, exit) = project.ask(&["run", "--no-cache"]);
     assert_eq!(exit, 0, "{report:#}");
     assert_eq!(project.noted(), ["7 1 1"]);
 }

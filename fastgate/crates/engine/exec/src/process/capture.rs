@@ -132,6 +132,20 @@ pub enum Retired {
     Unproved,
 }
 
+impl Session {
+    /// Observe a workload without reading the CPU counter of its process tree.
+    pub fn run_redirected_observed(
+        &self,
+        command: &std::process::Command,
+        startup_limit: Duration,
+        sink: Sink,
+        check: WorkCheck<'_>,
+        observe: &mut dyn FnMut(Option<u32>) -> bool,
+    ) -> ObservedRun {
+        self.run_counted(command, startup_limit, sink, check, observe, None)
+    }
+}
+
 /// What an observed, redirected capture gives: how it ended, the workload's wall time when it
 /// started, and whether its tree was shown retired.
 #[derive(Debug)]
