@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4
+
+Fixed
+
+- When both home settings files exist, the warning tells you to keep the old file while older versions still use it.
+
 ## 0.9.3
 
 Fixed

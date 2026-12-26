@@ -134,7 +134,7 @@ fn old_file(file: &Path, has_new: bool, found: &mut Found) {
 
 fn leftover(file: &Path) -> Diagnostic {
     let why = format!(
-        "{} is not read any more, because `{MAIN}` stands beside it. Delete it",
+        "{} is not read any more by this version because `{MAIN}` stands beside it. Keep it while older versions still use it",
         file.display()
     );
     Diagnostic::warning(&codes::config::OLD_LAYOUT, why)
