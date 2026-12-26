@@ -895,6 +895,12 @@ impl<'a> Run<'a> {
             self.tell_what_it_writes(&target.name, change, &outputs.changed_in);
         }
         unchanged?;
+        // The test could have opened a new input before the last look found its folder.
+        // A pass over the starting files would answer again if the folder disappears.
+        if pass.is_some() && outputs.created == fastgate_cache::declared::Created::NewFolder {
+            self.tell_what_it_left(&target.name, &outputs);
+            return Ok("an ignored input appeared in a new folder, so no pass is stored");
+        }
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
             return Err(Unkeyable::new(format!(
                 "the tool read `{path}`, which the pass key does not hold, so its pass is not stored"
@@ -1142,6 +1148,7 @@ impl<'a> Run<'a> {
             appeared,
             &self.place.exclude,
             written,
+            outputs.created,
             self.redactor(),
         ) else {
             return;
