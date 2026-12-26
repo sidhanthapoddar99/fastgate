@@ -206,13 +206,19 @@ impl<'a> Run<'a> {
     /// Confirm the command passes a gate already settled before admission. Read the
     /// inputs anew and require the same work, result and evidence under one graph view.
     /// Any doubt returns the gate to its ordinary two looks on each rung.
-    pub fn confirm_commands(mut self, asked: &[super::Asked], earlier: &super::Answered) -> bool {
+    /// Only a gate that checks the whole checkout again can offer its opening list.
+    pub fn confirm_commands(
+        mut self,
+        asked: &[super::Asked],
+        earlier: &super::Answered,
+        confirmed_by_gate: bool,
+    ) -> bool {
         if asked.len() != earlier.passes.len() || self.shadow.is_some() || !self.config_matches() {
             return false;
         }
         self.checks = super::check::Checks::Drawn;
         self.graph_prepare();
-        let Ok((listing, jobs, taken)) = self.look(asked, false) else {
+        let Ok((listing, jobs, taken)) = self.look(asked, confirmed_by_gate) else {
             return false;
         };
         let mut keys = BTreeMap::new();

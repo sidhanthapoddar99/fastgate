@@ -41,7 +41,7 @@ pub(in crate::commands::run) fn confirm(
     let Some(run) = run else { return false };
     let keyed = |name: &String| keyed_leaf(name, lease, place);
     let asked: Vec<_> = leaves.iter().filter_map(keyed).collect();
-    run.confirm_commands(&asked, earlier)
+    run.confirm_commands(&asked, earlier, false)
 }
 
 /// Those of `leaves`, which reused a pass, whose pass no longer matches, `since` being when the run was answered.

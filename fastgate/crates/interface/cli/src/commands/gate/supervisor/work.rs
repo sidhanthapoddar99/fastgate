@@ -157,6 +157,7 @@ impl Work<'_, '_> {
             .then(|| self.inputs.native_pair().ok())
             .flatten();
         self.plan_ahead(&mut ground, &tests);
+        let confirmed = commands.and_then(|passes| self.confirm(passes, &mut ground));
         let mut ladder = Ladder {
             lease,
             clippy: picks.as_ref().and_then(|picks| self.shared_clippy(picks)),
@@ -164,7 +165,7 @@ impl Work<'_, '_> {
             tests: Some(tests),
             ground,
             stage: None,
-            confirmed: commands.and_then(|passes| self.confirm(passes)),
+            confirmed,
         };
         // Only a gate that is green so far has to stand on one state of the files. Before the tests,
         // which cost the most, any gate stops on a move.
@@ -230,11 +231,13 @@ impl Work<'_, '_> {
     }
 
     /// One post-admission look covers the commands up to the first possible writer.
-    fn confirm(&self, passes: &Answered) -> Option<(Mark, Answered)> {
+    fn confirm(&self, passes: &Answered, ground: &mut Ground) -> Option<(Mark, Answered)> {
         if !self.answers_hold || !self.inputs.mark.quiet() {
             return None;
         }
         let mark = Mark::now();
+        ground.watch(&self.inputs.loaded, &self.inputs.repo, passes);
+        self.inputs.repo.offer_listing();
         let names: Vec<_> = passes.passes.keys().cloned().collect();
         let picked = crate::runview::named(&self.inputs.loaded, &names).ok()?;
         let tests = self.tests(self.inputs, &picked);

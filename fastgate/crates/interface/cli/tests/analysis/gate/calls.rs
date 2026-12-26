@@ -300,7 +300,7 @@ fn a_gate_with_one_fresh_command_shares_looks_and_sees_edits_through_the_last_on
         .filter(|line| line.contains("--directory --ignored"))
         .count();
     assert!(
-        tracked <= 10 && ignored <= 7,
+        tracked <= 9 && ignored <= 7,
         "{tracked} tracked, {ignored} ignored"
     );
 }

@@ -105,7 +105,7 @@ impl Work<'_> {
                 let leaves = self.picked.targets.iter().map(String::as_str);
                 let lease = (&[][..], Stands::Outside);
                 let asked = self.asked(leaves, lease, (planned, languages), &run);
-                run.confirm_commands(&asked, earlier)
+                run.confirm_commands(&asked, earlier, true)
             },
         )
     }
