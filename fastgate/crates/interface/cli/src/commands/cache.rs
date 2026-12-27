@@ -143,8 +143,7 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     }
 }
 
-fn policy(global: &fastgate_workspace::config::load::LoadedGlobal) -> Policy {
-    let retention = &global.global.retention;
+fn policy(retention: &fastgate_workspace::config::keys::global::RetentionSection) -> Policy {
     Policy {
         max_pass_bytes: retention.max_pass_bytes,
         max_trace_bytes: retention.max_trace_bytes,

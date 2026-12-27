@@ -43,15 +43,6 @@ impl Coordinator<'_, '_> {
     }
 }
 
-/// Whether the grant that a gate holds is enough for what it asks for now.
-pub(super) fn covers(held: &Lease, request: &Request) -> bool {
-    let (ticket, ask) = (&held.record().ticket, &request.ask);
-    ask.memory <= held.memory()
-        && ask.threads_min <= held.threads()
-        && (&ask.slots, &ask.shared_memory) == (&ticket.ask.slots, &ticket.ask.shared_memory)
-        && (request.cap, request.checkout_cap) == (ticket.cap, ticket.checkout_cap)
-}
-
 /// What a gate teaches the next one with the same tests, and the one that runs in its place.
 pub(super) struct Learns<'a> {
     pub(super) queue: &'a Queue,

@@ -372,12 +372,12 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
             ));
             live.daily(super::update::daily::start(live.draws(), s.home.root()));
         }
-        show_run(ctx, s);
+        show_run(ctx, s, true);
     }
 }
 
-/// Shows a run that starts, and opens its log. A command that starts a second one shows that then.
-fn show_run(ctx: &Ctx<'_>, s: Stream<'_>) {
+/// A revised selection keeps the log that was opened before the wait.
+fn show_run(ctx: &Ctx<'_>, s: Stream<'_>, open_log: bool) {
     if let Some(live) = ctx.live {
         live.run_id(s.run_id);
         live.remember(runview::explain::Retention::new(
@@ -386,14 +386,18 @@ fn show_run(ctx: &Ctx<'_>, s: Stream<'_>) {
             s.picked,
             session::run_redactor(&s.loaded.config, s.filter),
         ));
-        let log = runview::log_place(
-            s.loaded,
-            s.home,
-            s.project,
-            s.run_id,
-            s.log,
-            live.headless(),
-        );
+        let log = if open_log {
+            runview::log_place(
+                s.loaded,
+                s.home,
+                s.project,
+                s.run_id,
+                s.log,
+                live.headless(),
+            )
+        } else {
+            None
+        };
         let filter = s.filter.map(|f| session::kept_filter(&s.loaded.config, f));
         let filter = filter.map(|f| f.shown(str::to_owned));
         live.plan(crate::frame::events::Plan {

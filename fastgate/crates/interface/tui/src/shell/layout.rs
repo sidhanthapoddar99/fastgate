@@ -192,7 +192,7 @@ impl Body {
         if app.page.is_setup() && !shown.rows.is_empty() {
             return Some(sheet::body(app, shown, tiled, page));
         }
-        let tiles = match tiled {
+        let mut tiles = match tiled {
             false => Rect { height: 0, ..page },
             true => Rect {
                 height: TILE.min(page.height),
@@ -213,11 +213,18 @@ impl Body {
             .min(rest.height / 2)
             .min(rest.height.saturating_sub(under));
         // A box holds at least two lines, or it is left out.
-        let graph = Rect {
-            height: if height < EDGES + 2 { 0 } else { height },
-            ..rest
+        let graph = if height < EDGES + 2 && app.page == Page::Disk {
+            // In the smallest terminal keep the space warning and the preview command.
+            let area = tiles;
+            tiles.height = 0;
+            area
+        } else {
+            Rect {
+                height: if height < EDGES + 2 { 0 } else { height },
+                ..rest
+            }
         };
-        let rest = down(rest, graph.height);
+        let rest = down(page, tiles.height + graph.height);
         let groups = groups(shown);
         let beside = side && !groups.is_empty();
         let mut body = Self {

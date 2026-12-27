@@ -30,6 +30,7 @@ pub(super) fn read() -> (Analytics, Timings) {
     let analytics = Analytics {
         projects: Some(Vec::new()),
         builds: Part::Read(Shared::from(Builds {
+            storage: Some(Part::Read(storage())),
             bytes: worktrees.iter().filter_map(|w| w.bytes).sum(),
             worktrees,
             unknown: Vec::new(),
@@ -272,4 +273,32 @@ fn times(target: &str) -> Vec<String> {
     ["fastgate", "times", "--slowest", "20", "--", target]
         .map(str::to_owned)
         .into()
+}
+
+fn storage() -> fastgate_status::Storage {
+    use fastgate_status::{Retention, Storage, StoredProject};
+    let project = |id: &str, gb: u64| StoredProject {
+        project: id.into(),
+        bytes: Some(gb * GB),
+        builds: Some((gb - 1) * GB),
+        passes: Some(GB / 2),
+        logs: Some(GB / 4),
+        graph: Some(GB / 4),
+        removed: Some(0),
+        runs: 47,
+        next_bytes: Some(GB / 8),
+        command: None,
+    };
+    Storage {
+        level: Some(fastgate_status::SpaceLevel::Fine),
+        total_bytes: Some(25 * GB),
+        projects: vec![project(HARBOR, 18), project(FASTGATE, 7)],
+        last_cleanup_ms: Some(NOW as u64 - 70 * MINUTE),
+        retention: Some(Retention {
+            history_days: 90,
+            cache_days: 7,
+            old_builds_after_days: 3,
+            old_builds_keep: 2,
+        }),
+    }
 }

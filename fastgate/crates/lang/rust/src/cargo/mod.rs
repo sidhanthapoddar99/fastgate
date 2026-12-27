@@ -10,7 +10,7 @@ mod not_green;
 pub mod readers;
 mod scope;
 
-pub use known::{answers, keep_on_disk, receive};
+pub use known::{answers, keep_on_disk, receive, workspace_moved};
 pub use not_green::{may_narrow, with_not_green};
 pub use scope::{Scopes, scope_changed, scoped_runs};
 

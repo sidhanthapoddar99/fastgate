@@ -67,10 +67,7 @@ fn a_red_case_ends_the_other_groups_and_names_what_did_not_run() {
     assert!(root.join("closed").is_file(), "the fixture was torn down");
     // It taught nothing about the files it left, and kept no pass of them.
     assert_eq!(suite.records()["groups"], groups);
-    suite
-        .quick(&["--no-fail-fast"])
-        .is(1, 3)
-        .cases(21, &["tests/test_a.py test_0"]);
+    ran_every_case(&suite.quick(&["--no-fail-fast"]));
     suite.write("tests/test_a.py", "def test_0():\n    pass\n");
     let ran = suite.quick(&[]);
     assert_eq!(ran.exit, 0, "{:#}", ran.doc);
@@ -104,8 +101,20 @@ fn a_project_that_never_stops_early_runs_every_case() {
     suite.config((never, &boundary(LIMIT, "")));
     suite.write("tests/test_a.py", RED);
     let ran = suite.quick(&[]);
-    ran.is(1, 3).cases(21, &["tests/test_a.py test_0"]);
+    ran_every_case(&ran);
     assert!(ran.doc["stopped"].is_null(), "{:#}", ran.doc);
+}
+
+/// The first run measured how long a worker takes to start. A slow start
+/// can make two groups cheaper than three. Both must finish every case.
+fn ran_every_case(ran: &Ran) {
+    assert_eq!(ran.exit, 1, "{:#}", ran.doc);
+    assert!(
+        ran.log.matches("test session starts").count() >= 2,
+        "{}",
+        ran.log
+    );
+    ran.cases(21, &["tests/test_a.py test_0"]);
 }
 
 #[test]
@@ -205,7 +214,7 @@ fn a_project_that_stops_after_two_failures_still_does() {
     let suite = passed("", &[("pytest.ini", "[pytest]\naddopts = --maxfail=2\n")]);
     suite.write("tests/test_a.py", RED);
     let ran = suite.quick(&[]);
-    ran.is(1, 3).cases(21, &["tests/test_a.py test_0"]);
+    ran_every_case(&ran);
     suite.write(
         "tests/test_a.py",
         &format!("{RED}def test_2():\n    assert 3 == 4\n"),

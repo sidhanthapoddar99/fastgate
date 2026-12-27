@@ -242,6 +242,8 @@ pub(super) fn disks() -> Disks {
         partial: false,
     };
     let folder = |what: &str| DiskFolder {
+        floor_bytes: Some(100 * GB),
+        level: Some(fastgate_status::SpaceLevel::Fine),
         what: what.into(),
         on: Part::Read(OnDisks {
             disks: vec!["nvme2n1".into()],

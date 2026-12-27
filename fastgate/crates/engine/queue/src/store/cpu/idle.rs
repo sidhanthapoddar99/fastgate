@@ -2,7 +2,7 @@
 //! work fits in the reserve. It never lowers a grant, because in a time this short another
 //! command's start, or the end of a run, looks like a program that keeps the machine busy.
 
-use super::{EVERY_MS, KEEP_MS, Read, Reading, enclosing, host_threads, reading};
+use super::{EVERY_MS, KEEP_MS, MIN_MS, Read, Reading, enclosing, host_threads, reading};
 use crate::machine;
 use fastgate_schedule::schedule::Live;
 use std::sync::OnceLock;
@@ -58,7 +58,7 @@ pub(super) fn quiet(
         return None;
     }
     let outside = host_threads(from, now)? - own_threads(from, now, start).unwrap_or(0.0);
-    if age >= super::MIN_MS
+    if age >= MIN_MS
         && reserve > 0
         && let Some(count) = running
     {
@@ -85,12 +85,13 @@ pub(super) fn wait_window(
     now: &Reading,
     start: Option<&Reading>,
     alone: bool,
+    reserve: u32,
     leases: &[Live],
     read: &mut Read<'_>,
     wait: &mut dyn FnMut(Duration),
 ) -> fastgate_diag::Result<Waited> {
     let mut left = EVERY_MS;
-    if alone && start.is_some() {
+    if alone && let Some(first) = start {
         let age = |r: &Reading| now.boot_ms.saturating_sub(r.boot_ms);
         let from = start.filter(|s| age(s) < IDLE_MS).unwrap_or(now);
         // The clock's own rounding must not leave the window one short.
@@ -99,6 +100,16 @@ pub(super) fn wait_window(
         left -= rest;
         let (later, running) = read(leases)?;
         if let Some(outside) = quiet(from, &later, running, start, 0) {
+            return Ok(Waited::Quiet(outside));
+        }
+        // The same reading can complete a full sample from command start. Only
+        // reconsider the reserve if that sample was too short on the first try.
+        if age(first) < MIN_MS
+            && later.boot_ms.saturating_sub(first.boot_ms) >= MIN_MS
+            && running.is_some()
+            && reserve > 0
+            && let Some(outside) = quiet(first, &later, running, start, reserve)
+        {
             return Ok(Waited::Quiet(outside));
         }
     }

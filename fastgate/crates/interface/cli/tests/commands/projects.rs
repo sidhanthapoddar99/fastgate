@@ -76,6 +76,30 @@ fn configure(sample: &Sample, boundary: &str) {
     ]);
 }
 
+#[test]
+fn disk_storage_agrees_with_projects_and_keeps_the_largest_first() {
+    let m = Machine::new();
+    let folder = m.claimed("cache", "shop");
+    std::fs::write(folder.join("large"), vec![0; 65536]).unwrap();
+    std::fs::hard_link(folder.join("large"), folder.join("another")).unwrap();
+    let listed = m.json(&["projects"]);
+    let status = m.json(&["status", "--machine", "--disk"]);
+    let storage = &status["status"]["analytics"]["builds"]["storage"];
+    assert_eq!(storage["state"], "read");
+    assert_eq!(storage["total_bytes"], listed["total_bytes"]);
+    let largest = &storage["projects"][0];
+    assert_eq!(largest["project"], "shop");
+    assert_eq!(largest["builds"], listed["projects"][2]["bytes"]["builds"]);
+    assert_eq!(largest["next_bytes"], 0);
+    assert_eq!(storage["retention"]["history_days"], 90);
+    assert_eq!(storage["last_cleanup_ms"], Value::Null);
+    #[cfg(target_os = "linux")]
+    assert_eq!(largest["command"], "fastgate projects remove shop");
+    #[cfg(not(target_os = "linux"))]
+    assert_eq!(largest["command"], "fastgate projects");
+    assert!(folder.join("large").exists());
+}
+
 fn names(doc: &Value, part: &str) -> Value {
     let rows = doc[part].as_array().expect("rows");
     rows.iter().map(|row| row["project"].clone()).collect()

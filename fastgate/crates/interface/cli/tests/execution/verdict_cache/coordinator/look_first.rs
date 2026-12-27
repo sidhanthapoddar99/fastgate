@@ -297,3 +297,86 @@ print(json.dumps({'payload':'x' * 131072}))
     let report = at_once(child);
     assert_eq!(report["payload"].as_str().unwrap().len(), 131072);
 }
+
+#[test]
+fn a_run_that_waited_checks_the_current_edit_under_the_same_grant() {
+    let project = workspace();
+    let root = project.dir.path();
+    edit(&project, "alpha", "before");
+    let busy = Busy::new(&project);
+    let (run, ticket) = busy.waiting(
+        &["run", "--json", "--changed", "HEAD"],
+        &[("FG_TEST_COLD_MEMORY_MIB", "2048")],
+    );
+    fs::write(source(root, "alpha"), counted("alpha")).unwrap();
+    edit(&project, "beta", "while waiting");
+    fs::write(root.join(".git/fail-beta"), "").unwrap();
+    busy.free();
+    let report = assert_json_exit(&run.wait_with_output().unwrap(), 1);
+    assert_eq!(report["run_id"], ticket["run"], "{report}");
+    assert_eq!(
+        tickets(&project).trim().parse::<u64>().unwrap(),
+        ticket["seq"].as_u64().unwrap() + 1
+    );
+    assert_eq!(executions(&project), ["beta.unit"]);
+    assert_eq!(report["targets"].as_array().unwrap().len(), 1, "{report}");
+    let id = report["run_id"].as_str().unwrap();
+    let why = ["why", "beta.unit", "--run", id, "--json"];
+    let kept = assert_json_exit(&project.kept_command().args(why).output().unwrap(), 0);
+    assert_eq!(kept["explanation"]["selection"]["selected"], true, "{kept}");
+}
+
+#[test]
+fn a_run_that_waited_and_has_no_change_left_reports_the_same_as_a_new_run() {
+    let project = workspace();
+    let args = ["run", "--json", "--changed", "HEAD"];
+    edit(&project, "alpha", "before");
+    let busy = Busy::new(&project);
+    let (run, _) = busy.waiting(&args, &[]);
+    fs::write(source(project.dir.path(), "alpha"), counted("alpha")).unwrap();
+    busy.free();
+    let waited = assert_json_exit(&run.wait_with_output().unwrap(), 3);
+    let fresh = assert_json_exit(&project.kept_command().args(args).output().unwrap(), 3);
+    assert_eq!(fresh["diagnostics"][0]["code"], "FG6026", "{fresh}");
+    assert_eq!(waited["diagnostics"][0]["code"], "FG6026", "{waited}");
+    assert!(executions(&project).is_empty());
+}
+
+#[test]
+fn a_run_that_waited_uses_the_new_default_group() {
+    let project = Sample::new();
+    let configure = |group: &str| {
+        let text = format!(
+            "paths: ['**']\ncustom:\n  {group}: {{ type: test, run: [touch, {group}], reads: [] }}\n"
+        );
+        project.config(&[("boundaries/app.yaml", &text)]);
+    };
+    configure("old");
+    let root = project.dir.path();
+    commit(root, "one group");
+    let busy = Busy::new(&project);
+    let (run, _) = busy.waiting(&["run", "--json"], &[]);
+    configure("new");
+    busy.free();
+    let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+    assert!(root.join("new").exists(), "{report}");
+    assert!(!root.join("old").exists(), "{report}");
+}
+
+#[test]
+fn a_run_that_waited_asks_again_if_it_now_needs_a_build_lane() {
+    let project = workspace();
+    let root = project.dir.path();
+    let busy = Busy::new(&project);
+    let (run, ticket) = busy.waiting(&["run", "alpha.unit", "--json"], &[]);
+    write(
+        root,
+        ".fastgate/languages/rust.yaml",
+        "share-builds: true\n",
+    );
+    busy.free();
+    let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+    assert_eq!(executions(&project), ["alpha.unit"], "{report}");
+    let last = tickets(&project).trim().parse::<u64>().unwrap();
+    assert!(last > ticket["seq"].as_u64().unwrap() + 1, "{report}");
+}

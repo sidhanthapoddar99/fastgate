@@ -18,7 +18,7 @@ struct Build<'a> {
     gap: Option<Gap>,
 }
 
-/// Every row in order: the projects, the one that wrote most in the range first, and the rows
+/// Every row in order: the projects, the one storing most first, and the rows
 /// that make them add up to the whole disk.
 pub(super) fn rows(cx: &Cx<'_>) -> Result<Vec<Row>, Gap> {
     let c = cx.commands()?;
@@ -49,16 +49,45 @@ impl Build<'_> {
         let month = days(self.c, None, Range::Month.window());
         let mut ids: BTreeSet<String> = month.map(|d| d.project.clone()).collect();
         ids.extend(by.keys().flatten().cloned());
+        self.ranked(by, ids, nobody)
+    }
+
+    fn ranked(
+        &self,
+        mut by: BTreeMap<Option<String>, Vec<Folder>>,
+        mut ids: BTreeSet<String>,
+        nobody: Option<Vec<Folder>>,
+    ) -> Vec<Row> {
+        let storage = self
+            .cx
+            .storage()
+            .map(|s| s.projects.as_slice())
+            .unwrap_or_default();
+        let places: BTreeMap<_, _> = storage
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.project.as_str(), i))
+            .collect();
+        ids.extend(places.keys().map(|id| id.to_string()));
         let shown = ids.into_iter().filter(|id| self.cx.shows(id));
         let mut rows: Vec<Row> = shown
             .map(|id| {
                 let own = by.remove(&Some(id.clone())).unwrap_or_default();
-                self.project(&id, own)
+                let mut row = self.project(&id, own);
+                row.stored = places.get(id.as_str()).copied();
+                row
             })
             .collect();
         let at = place(self.cx.scope.range);
         let size = |a: &Amount| Reverse(a.bytes().unwrap_or(0));
-        rows.sort_by_key(|r| (size(&r.wrote[at]), size(&r.wrote[2]), size(&r.folders)));
+        rows.sort_by_key(|r| {
+            (
+                Reverse(r.stored.and_then(|i| storage[i].bytes)),
+                size(&r.wrote[at]),
+                size(&r.wrote[2]),
+                size(&r.folders),
+            )
+        });
         let all = self.cx.scope.project.is_none();
         rows.extend(nobody.filter(|_| all).map(|own| Row {
             folders: size_of(&own),
@@ -197,6 +226,7 @@ fn size_of(own: &[Folder]) -> Amount {
 fn plain(what: What, name: &str, wrote: [Amount; 3]) -> Row {
     Row {
         what,
+        stored: None,
         name: name.to_owned(),
         wrote,
         share: Err(("", String::new())),

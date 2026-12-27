@@ -21,6 +21,8 @@ pub(super) struct Projects {
     hours: Taken<Bucket>,
     buckets: Taken<Bucket>,
     builds: Taken<WorktreeBuild>,
+    storage: Taken<fastgate_status::StoredProject>,
+    total: Option<u64>,
     insights: Taken<InsightProject>,
     packages: Taken<ProjectVulnerabilities>,
 }
@@ -47,6 +49,11 @@ impl Projects {
                 w.project.as_ref().is_some_and(of)
             });
             builds.bytes = builds.bytes.saturating_sub(bytes(&out.builds));
+            if let Some(Part::Read(store)) = &mut builds.storage {
+                out.storage = split(&mut store.projects, |p| of(&p.project));
+                out.total = store.total_bytes;
+                store.total_bytes = store.projects.iter().map(|p| p.bytes).sum();
+            }
         }
         if let Part::Read(i) = &mut doc.insights {
             out.insights = split(&mut i.projects, |p| of(&p.project));
@@ -74,6 +81,10 @@ impl Projects {
         if let Some(builds) = builds(doc) {
             builds.bytes = builds.bytes.saturating_add(bytes(&self.builds));
             join(&mut builds.worktrees, self.builds);
+            if let Some(Part::Read(store)) = &mut builds.storage {
+                join(&mut store.projects, self.storage);
+                store.total_bytes = self.total;
+            }
         }
         if let Part::Read(i) = &mut doc.insights {
             join(&mut i.projects, self.insights);

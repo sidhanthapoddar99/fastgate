@@ -8,21 +8,22 @@ use crate::widgets;
 use ratatui::text::Line;
 
 /// What the document counts, by name.
-pub(in crate::pages::setup) const FACTS: [&str; 2] = ["Build folders", "Room left"];
+pub(in crate::pages::setup) const FACTS: [&str; 3] =
+    ["Build folders", "Room left", "Project storage"];
 
 /// The commands that show or clear what fastgate keeps, with what each does.
 pub(in crate::pages::setup) const COMMANDS: [(&str, &str); 4] = [
     (
         "fastgate cache status",
-        "Shows the bytes each project keeps.",
+        "Shows passes and build folders. Disk shows project totals.",
     ),
     (
         "fastgate cache prune",
-        "Shows what the retention settings would remove, and removes nothing.",
+        "Previews cache cleanup, including idle Rust lanes.",
     ),
     (
         "fastgate cache prune --apply",
-        "Removes it: old passes and old Rust build files past the retention settings.",
+        "Clears eligible files and idle Rust lanes. Later runs may rebuild.",
     ),
     (
         "fastgate resources gc",
@@ -57,6 +58,12 @@ pub(in crate::pages::setup) fn value(cx: &Cx<'_>, at: usize) -> Line<'static> {
             }
             Err(gap) => Line::from(widgets::gap(t, &gap)),
         },
+        2 => cx
+            .storage()
+            .and_then(|s| s.total_bytes)
+            .map_or_else(unknown, |n| {
+                Line::raw(format!("{} in fastgate's home · see Disk", fmt::disk(n)))
+            }),
         _ => {
             let disks = cx.disks().ok();
             let home = disks.and_then(|d| d.folders.iter().find(|f| f.what == "home"));
