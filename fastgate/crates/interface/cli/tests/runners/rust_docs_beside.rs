@@ -162,7 +162,7 @@ impl Project {
 
     /// A run of the project's checkout at `root`.
     fn run_at(&self, root: &Path, args: &[&str], env: &[(&str, &str)]) -> (Value, i32, String) {
-        let _ = fs::remove_dir_all(self.marks());
+        let _ = fs::remove_dir_all(root.join("marks"));
         let args = [&["run", "--json"], args].concat();
         let home = self.0.home.path().join("fastgate");
         let out = fixture::run(root, &home, &args, env);
@@ -423,19 +423,26 @@ fn a_clean_build_folder_or_a_moved_checkout_has_no_record_of_the_doctests() {
     let (doc, exit, log) = project.run(&[], &[]);
     assert_eq!(exit, 0, "{doc}");
     assert!(log.contains(BESIDE), "the record holds: {log}");
+    // A retained hour-long estimate would keep the doctests out of the native pool.
+    project.remember(3_600_000);
     fs::remove_dir_all(root.join("target")).expect("cargo clean");
-    let (doc, exit, log) = project.run(&[], &[]);
-    assert_eq!(exit, 0, "{doc}");
-    assert!(log.contains(BESIDE), "after cargo clean: {log}");
-    project.remember(1);
+    // Require a case and a doctest to meet. An untimed attempt can legitimately
+    // stop when the cases finish and run again at full width.
+    let meet = ("FIXTURE_MEET", "1");
+    let (doc, exit, log) = project.run(&[], &[meet]);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert_eq!(doc["cases"]["passed"], 8, "{doc}");
+    assert!(project.marks().join("doc").exists());
+    project.remember(3_600_000);
     let moved = root.with_extension("moved");
     fs::rename(root, &moved).expect("the checkout moves");
     // The test machine is keyed by the original folder. Keep its width after the move.
     let machine = (fastgate_queue::TEST_MACHINE_ENV, "cpu=2");
-    let (doc, exit, log) = project.run_at(&moved, &[], &[machine]);
+    let (doc, exit, log) = project.run_at(&moved, &[], &[machine, meet]);
     fs::rename(&moved, root).expect("the checkout moves back");
-    assert_eq!(exit, 0, "{doc}");
-    assert!(log.contains(BESIDE), "after a move: {log}");
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert_eq!(doc["cases"]["passed"], 8, "{doc}");
+    assert!(project.marks().join("doc").exists());
 
     project.remember(1);
     let tools = tempfile::tempdir().unwrap();

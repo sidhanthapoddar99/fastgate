@@ -212,9 +212,7 @@ impl Metadata {
     /// The one package `spec` names by its ID, its name or `name@version`, if exactly one.
     pub(super) fn exactly(&self, spec: &str) -> Option<&Package> {
         let mut candidates = self.packages.iter().filter(|package| {
-            spec == package.id
-                || spec == package.name
-                || spec == format!("{}@{}", package.name, package.version)
+            spec == package.id || RustBuild::selects_package(spec, &package.name, &package.version)
         });
         candidates.next().filter(|_| candidates.next().is_none())
     }
@@ -362,9 +360,16 @@ fn alone(
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
     args.extend(super::args::cargo_args(settings));
     args.extend(super::args::cargo_target_args(&settings.targets));
-    let placed = super::args::test_command(ctx, args.clone(), planned.profile_config);
     let extra_env = super::shared::incremental_env_pair(planned.incremental_env);
-    let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
+    let (mut target_dir, mut build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
+    let placed = super::args::helpers::command(
+        ctx,
+        settings,
+        metadata,
+        &args,
+        planned.profile_config,
+        (&mut target_dir, &mut build_dir),
+    )?;
     let guarded = guarded_build(
         ctx,
         &placed,

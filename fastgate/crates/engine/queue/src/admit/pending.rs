@@ -468,7 +468,7 @@ fn patience(waiting_for: WaitFor<'_>, waited: Duration) -> Patience {
 }
 
 /// The answer of a waiter whose time ran out, wherever that happened. Its own deadline also stops
-/// a read of the queue's files, and that is no fault of the files.
+/// a read of the queue or the machine, and that is no fault of the files.
 fn late(
     mut fault: Box<Diagnostic>,
     waiting_for: WaitFor<'_>,
@@ -483,7 +483,8 @@ fn late(
         return fault;
     }
     let stopped_read = fastgate_base::bounded_io::read_timeout().to_string();
-    if fault.code.id == code::QUEUE_IO.id && fault.cause.ends_with(&stopped_read) {
+    let read = [code::QUEUE_IO.id, code::MACHINE_UNREADABLE.id].contains(&fault.code.id);
+    if read && fault.cause.ends_with(&stopped_read) {
         let cause = format!("job {run}: the admission deadline expired");
         *fault = Diagnostic::error(&code::COMMAND_NOT_RUN, cause);
     }

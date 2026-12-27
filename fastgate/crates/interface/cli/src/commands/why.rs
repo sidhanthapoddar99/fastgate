@@ -221,12 +221,14 @@ fn latest_cache(
     }
     let home = fastgate_store::Home::open(&location).ok()?;
     let project = runview::project_id(loaded).ok()?;
-    let mut note = fastgate_cache::ordinary::Results::read_verdict_note(
-        &home,
-        &project,
+    let store = fastgate_cache::ordinary::Results::open_read_only(&home, &project).ok()?;
+    let mut note = store.verdict_note(&loaded.root, target)?;
+    fastgate_run::verdict_cache::DeferredPass::explain_stop(
+        &store,
         &loaded.root,
         target,
-    )?;
+        &mut note.why,
+    );
     // The last decision still describes the run, but a later rule may settle its advice.
     // A request for a specific run uses its original report instead.
     loaded.project.fastignore.refresh_hints(&mut note.why);

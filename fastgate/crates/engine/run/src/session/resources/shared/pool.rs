@@ -201,6 +201,39 @@ impl RunServices {
     pub fn lost(&self) -> bool {
         lost(&self.live)
     }
+
+    /// Every still-live shared copy of this job. A supervised process has no
+    /// cleanup receipt that could prove its health after the owner died.
+    /// Called after a successful release, so an empty set means all its
+    /// services have already ended cleanly in this process.
+    pub fn pending_copies(
+        &self,
+        loaded: &Loaded,
+        id: &JobId,
+    ) -> Option<BTreeSet<fastgate_base::RunId>> {
+        if self.uncertain {
+            return None;
+        }
+        let names = loaded.resource_closure(&loaded.config.runs[id.run_name()].resources);
+        let mut copies = BTreeSet::new();
+        for slot in self.live.iter().filter(|s| names.contains(&s.name)) {
+            let state = lock(&slot.service);
+            let service = state.as_ref()?.as_ref().ok()?;
+            let workers = &service.workers;
+            if !workers.servers.is_empty()
+                || workers.held.is_empty()
+                || workers.uncertain.load(Ordering::Acquire)
+            {
+                return None;
+            }
+            for entry in &workers.held {
+                entry.pin.as_ref()?;
+                copies.insert(entry.token.clone());
+            }
+        }
+        Some(copies)
+    }
+
     pub fn cancel(&self) {
         for slot in &self.live {
             slot.cancel.store(true, Ordering::Release);

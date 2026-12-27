@@ -5,11 +5,18 @@
 Changed
 
 - On Linux, `ram.budget` now keeps only Rust incremental files in memory for private test builds. The first build stays on disk. After a restart the compiler can reuse that copy. The queue keeps the same job and test counts and uses only spare room above the measured build peak and a 25% margin. Test programs, including failed ones, stay on disk. Build lanes still take priority. The setting remains off by default.
+- On Linux, fastgate checks large temporary folders less often when counting their files is expensive. A run can exceed the temporary space limit by more between checks. Its memory limit still applies.
 - Disk shows the largest project first, how much space is left and when a cleanup preview can help. The same figures are available in `fastgate status --machine --disk --json`.
 - A lone run can finish its CPU check up to 169 ms sooner when the first part of the wait completes a full sample and outside work fits in the reserve.
 
 Fixed
 
+- Rust groups can select a package by name and version, such as `app@0.1.0` or `app@0.1`, across workspace roots. FG2069 no longer says that the selected package was left out.
+- Rust integration tests that build the same package with different features now launch their own helper binaries. A later build could replace a program and turn a failure into a pass. The daily cleanup removes marked helper folders after seven days without a build that uses them.
+- A queue deadline that interrupts a read of the computer’s limits now reports the expired wait (FG8011). A cleanup can take a shared build folder again as soon as the previous cleanup releases it.
+- A gate retry or the next run after a memory stop or Ctrl-C can reuse checks that finished while another check still used the same service. Fastgate verifies the service cleanup and the inputs first. `fastgate resources status` explains how long it keeps a service for reuse.
+- Fastgate no longer tells Jest to accept an empty run when a test file is present, correcting a false green in 0.9.9. Vitest and Bun follow the same rule. If the tool fails to discover any tests, the report names a file to check.
+- A fresh project with a plain Vitest, Jest or Bun test script now gets its native test group before the first test exists. A whole pytest or web group can report `no test here yet`. The first failing test turns the gate red without a second `fastgate init`.
 - When files or settings change while `fastgate run` waits, it chooses checks again before starting. It keeps its place if the same grant covers the new work. `fastgate why --run` explains the new selection.
 
 ## 0.9.9

@@ -3,6 +3,7 @@
 
 use super::made::Made;
 use super::usual::{TOOLS, TargetCheck, target_checks};
+use crate::config::RustBuild;
 use crate::config::form::keys::boundary::{Kind, Switch};
 use crate::config::form::keys::words::Language;
 use crate::config::form::lower::Model;
@@ -11,7 +12,7 @@ use crate::config::keys::target::Runner;
 use crate::config::tree::{Node, Value};
 use crate::init::tree::{join, within};
 use fastgate_diag::{Diagnostic, codes::config::UNRUN_TESTS};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 /// As many names as a person reads at once.
 const NAMED: usize = 3;
@@ -94,10 +95,10 @@ fn message(boundary: &str, left: &[String], rust: bool) -> Option<String> {
 }
 
 /// The same package name can occur in two workspaces. Count the manifest with it.
-type Packages<'a> = BTreeSet<(&'a str, &'a str)>;
+type Packages<'a> = BTreeMap<(&'a str, &'a str), Vec<&'a str>>;
 
 fn packages<'a>(model: &'a Model<'_>) -> Packages<'a> {
-    let mut selected = BTreeSet::new();
+    let mut selected = Packages::new();
     let Some(table) = model.out.node.at(&["target"]).and_then(Node::table) else {
         return selected;
     };
@@ -109,8 +110,9 @@ fn packages<'a>(model: &'a Model<'_>) -> Packages<'a> {
         let manifest = super::usual::word(target, "manifest");
         if let Some(Value::Array(names)) = target.at(&["packages"]).map(|n| &n.value) {
             for name in names {
-                if let Value::String(name) = &name.value {
-                    selected.insert((manifest, name.as_str()));
+                if let Value::String(spec) = &name.value {
+                    let (name, _) = RustBuild::package_spec(spec);
+                    selected.entry((manifest, name)).or_default().push(spec);
                 }
             }
         }
@@ -129,7 +131,11 @@ fn missing(
         let manifest = join(&root.value, "Cargo.toml");
         let members = model.facts.cargo_manifests(&root.value, &lane.globs);
         for (name, file) in members {
-            if !selected.contains(&(manifest.as_str(), name.as_str()))
+            let key = (manifest.as_str(), name.as_str());
+            let takes = |spec: &&str| model.facts.cargo_selects(&root.value, &file, &name, spec);
+            if !selected
+                .get(&key)
+                .is_some_and(|specs| specs.iter().any(takes))
                 && !lanes.iter().any(|other| answers(other, lane, &file))
             {
                 left.push(name);

@@ -140,7 +140,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 
 - `test: false` says that fastgate should not run them, as `lint: false` does for lint. A gate still needs one test somewhere in the project, and a `custom` with `type: test` is one.
 - A `custom` with `type: test` in the boundary is an answer too, and so is a group of another boundary that runs the file.
-- **Rust packages left out of every group also get FG2069.** For a boundary with two crates, `test: { unit: { packages: [app, core] } }` includes both. The warning cannot tell which individual tests `only` or `except` leaves out.
+- **Rust packages left out of every group also get FG2069.** For a boundary with two crates, `test: { unit: { packages: [app, core] } }` includes both. To select an exact version, use `packages: [app@0.1.0]`. The prefix `app@0.1` also matches `0.1.2` and leaves out `0.10.0`. A package of the same name in another workspace still needs its own matching group. The warning cannot tell which individual tests `only` or `except` leaves out.
 - **With groups under `test`, a test file that no group takes warns with FG2069** in `fastgate check`, `gate` and `run`. Add its folder to a group's `files` (with `when: asked` if it runs only by name), or set `test: false`.
 
 **Which tests:**
@@ -321,7 +321,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 - Commit `Cargo.lock` (FG6020). `rust-toolchain.toml` is not needed, but an exact release in it, with clippy and rustfmt, gives every computer the same findings (`02_config.md` § Which Rust a run uses).
 - A warning of clippy is red. One clippy run answers lint and type check, so Rust needs no `typecheck` of its own. Another system does: `lint: { also: { wasm: { platform: wasm32-unknown-unknown } } }`, with its standard library installed (`rustup target add`).
 - A snapshot or fixture is counted for the package that it lies in, and for those built from it. When another package reads it, write `reads` in the group.
-- Groups with the same settings share one build. A group with other `features` builds alone.
+- Groups with the same settings share one build. A group with other `features` builds alone. When two groups test one package with different features, fastgate keeps their final programs in separate folders. It shares intermediate builds when Cargo supports a separate build folder. An older Cargo can build the dependencies once per variant. To start a helper, use Cargo’s path, such as `env!("CARGO_BIN_EXE_app")`. A fixed path such as `target/debug/app` can point to another build.
 - A `custom` or a recipe that calls Cargo itself does not see `rust.yaml`. Say what it needs in its `env`, such as `CARGO_PROFILE_TEST_DEBUG: "0"`.
 - A second Cargo workspace in the project, with a `Cargo.lock` of its own, is a boundary of its own.
 

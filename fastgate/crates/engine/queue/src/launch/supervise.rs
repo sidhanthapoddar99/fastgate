@@ -17,7 +17,21 @@ use fastgate_exec::isolation::stop::{StopPlan, StopReason};
 use pressure::SlicePressure;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+fn temp_pause(walk: Duration) -> Duration {
+    POLL.max(walk * 4)
+}
+
+#[test]
+fn a_temp_walk_gets_at_most_one_fifth_of_the_supervisors_time() {
+    for (walk, pause) in [(0, 100), (24, 100), (25, 100), (26, 104), (80, 320)] {
+        assert_eq!(
+            temp_pause(Duration::from_millis(walk)),
+            Duration::from_millis(pause)
+        );
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
@@ -43,6 +57,7 @@ pub(super) fn run(
         owner,
         troubled: false,
         pressure: SlicePressure::Clear,
+        next_temp: Instant::now(),
         elected: None,
         witness,
     };
@@ -71,6 +86,7 @@ struct Supervisor<'a> {
     owner: Option<OwnerLife>,
     troubled: bool,
     pressure: SlicePressure,
+    next_temp: Instant,
     /// Why the machine's memory ended this run. The queue's own record of it can be missing.
     elected: Option<String>,
     witness: Option<GroupWitness>,
@@ -96,6 +112,10 @@ impl Supervisor<'_> {
                 self.end_now(&mut ending, StopReason::OwnerGone);
             }
             if ending.is_none() {
+                // Always take a final sample, even after an expensive walk.
+                if let Some(at) = exited {
+                    self.next_temp = at;
+                }
                 self.end_if_asked(&mut ending);
             }
             if let Some(at) = exited
@@ -246,10 +266,16 @@ impl Supervisor<'_> {
             self.note(&format!("retired {why}"));
             return Ok(Some(StopReason::OverLimit));
         }
-        if let Some(temp) = &mut self.resources.temp {
+        // Leave every other watch on its original clock.
+        let now = Instant::now();
+        if let Some(temp) = &mut self.resources.temp
+            && now >= self.next_temp
+        {
             let over = temp
                 .sample()
                 .map_err(|e| format!("tmpfs use could not be measured: {e}"))?;
+            let end = Instant::now();
+            self.next_temp = end + temp_pause(end.duration_since(now));
             if let Some(why) = over {
                 self.note(&format!("retired {why}"));
                 return Ok(Some(StopReason::OverLimit));

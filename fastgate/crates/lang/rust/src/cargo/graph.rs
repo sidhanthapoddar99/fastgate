@@ -8,7 +8,7 @@ use super::ChangedPath;
 use super::dependencies::{Dependencies, Reach};
 use crate::metadata::graph::{Metadata, Package};
 use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
-use fastgate_workspace::config::DataReaders;
+use fastgate_workspace::config::{DataReaders, RustBuild};
 use fastgate_workspace::select::{Reason, Why};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -186,9 +186,7 @@ pub(super) fn reason(package: &Package, reach: &Reach) -> Reason {
 }
 
 fn matches_spec(package: &Package, spec: &str) -> bool {
-    spec == package.name
-        || spec == package.id
-        || spec.split_once('@') == Some((package.name.as_str(), package.version.as_str()))
+    spec == package.id || RustBuild::selects_package(spec, &package.name, &package.version)
 }
 
 fn normalize_paths(inventory: &mut Metadata) {

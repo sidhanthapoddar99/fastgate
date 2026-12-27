@@ -16,6 +16,14 @@ pub(super) struct Scan {
 
 impl Folder {
     pub(super) fn scan(&self, profile: &Path, rule: Rule, cleaning: bool) -> Scan {
+        if profile.parent() == Some(&self.build.join(super::HELPERS)) {
+            let old = super::helper_age(profile).is_some_and(|age| age > super::WEEK);
+            let all = vec![profile.to_owned()];
+            return Scan {
+                old: if old { all.clone() } else { Vec::new() },
+                all,
+            };
+        }
         let versions = versions::read(profile);
         let mut scan = Scan {
             all: versions.iter().map(|v| v.path.clone()).collect(),

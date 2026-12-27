@@ -368,6 +368,15 @@ impl Session {
         }
     }
 
+    /// Cargo can report a test fresh after the final folder moved, leaving
+    /// the previous absolute path in the test compiled with env!().
+    fn helper_folder(&self, names: &BTreeSet<String>) -> Option<&Path> {
+        names
+            .iter()
+            .any(|name| name.starts_with("CARGO_BIN_EXE_"))
+            .then_some(&self.target_dir)
+    }
+
     fn check_record_header<'a>(
         &self,
         loc: &UnitLocation,
@@ -380,6 +389,9 @@ impl Session {
         }
         if rec.package_root != loc.package_root {
             return Err("package root changed");
+        }
+        if rec.helpers.as_deref() != self.helper_folder(&rec.env) {
+            return Err("Cargo's test binary folder changed");
         }
         match &self.compiler.version {
             None => return Err("compiler version unknown"),

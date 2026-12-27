@@ -253,8 +253,13 @@ pub fn recover_resource(
     automatic: bool,
     capture: &Session,
     check: impl Fn(String) -> WorkCheck,
-) -> Result<(), ResourceFault> {
-    // Whoever a killed service served is long done, so only the retirement counts here.
+) -> Result<bool, ResourceFault> {
+    // A stop can succeed and still report that the service lost a process.
+    // Only the original, complete stop can vouch for earlier borrowers.
+    let fresh = entry.pin.is_some()
+        && entry.stop.as_ref().is_some_and(|s| {
+            matches!(s.phase, Phase::Ready { .. }) && !s.retried && s.cleanup_scope.is_none()
+        });
     if automatic
         && entry
             .stop
@@ -279,7 +284,7 @@ pub fn recover_resource(
         Some(automatic),
         |key| Ok(check(key)),
     )
-    .map(drop)
+    .map(|killed| fresh && killed.is_none())
 }
 
 /// Whether the folder of `entry` is gone, as after somebody deleted the fastgate home. Its commands

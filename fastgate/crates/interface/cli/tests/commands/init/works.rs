@@ -265,3 +265,58 @@ fn a_test_command_that_init_cannot_take_apart_works_at_once() {
     let edit = ("sum.js", "export const sum = 3;\n");
     new(fresh(), &files, edit).works("javascript.test");
 }
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST"]
+fn vitest_before_the_first_test_file() {
+    let sample = fresh();
+    let modules = std::env::var_os("FG_WEB_VITEST").expect("the packages");
+    let mut copy = std::process::Command::new("cp");
+    copy.arg("-a")
+        .arg(modules)
+        .arg(sample.dir.path().join("node_modules"));
+    assert!(copy.status().expect("cp").success());
+    first_test(sample, "vitest run", "vitest");
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn bun_before_the_first_test_file() {
+    first_test(fresh(), "bun test", "bun:test");
+}
+
+fn first_test(sample: Sample, script: &str, module: &str) {
+    let root = sample.dir.path();
+    sample.machine("cpu=2");
+    let manifest = serde_json::json!({ "private": true, "scripts": { "test": script } });
+    write(root, "package.json", &manifest.to_string());
+    write(root, ".gitignore", "node_modules/\n");
+    write(root, "index.js", "export const x = 1;\n");
+    commit(root, "before the first test");
+    let call = |args: &[&str], exit| {
+        let mut cmd = sample.kept_command();
+        let out = cmd
+            .args(args)
+            .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
+            .output()
+            .unwrap();
+        let text = crate::common::stdout(&out);
+        assert_eq!(code(&out), exit, "{args:?}: {text} {}", stderr(&out));
+        text
+    };
+    call(&["init"], 0);
+    commit(root, "the config");
+    for args in [&["gate", "--all"][..], &["run"]] {
+        let text = call(args, 0);
+        assert!(text.contains("no test here yet"), "{text}");
+    }
+    let test = format!(
+        "import {{ test, expect }} from '{module}'; test('first', () => expect(1).toBe(2));\n"
+    );
+    write(root, "first.test.js", &test);
+    let text = call(&["gate", "--all"], 1);
+    assert!(text.contains("first"), "{text}");
+    write(root, "first.test.js", &test.replace("toBe(2)", "toBe(1)"));
+    let text = call(&["run", "--filter", "nothingmatches", "--json"], 2);
+    assert!(text.contains("FG6030"), "{text}");
+}
