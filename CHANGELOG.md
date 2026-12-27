@@ -4,6 +4,7 @@
 
 Changed
 
+- Rust tests in a linked worktree can now reuse a pass from the main checkout or another named branch at the same commit. Cargo still checks the scripts in the receiving lane. A cold lane that needs other packages builds normally.
 - On Linux a fresh linked worktree can reuse a whole Rust test pass when only Git watch paths differ. Cargo checks the build scripts in this worktree first. If their directives or generated files differ, fastgate builds and tests normally.
 - On Linux, C and C++ tests can reuse a pass in another worktree when CMake only checked whether a file or folder was readable. Reading the file still makes its contents count.
 - Removed `--cache-shadow` and its per-target `shadow` report. Use `--no-cache` for a fresh run. Automatic sampling still checks stored passes.
@@ -12,6 +13,7 @@ Changed
 
 Fixed
 
+- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - Ctrl-C ends a merge lock wait promptly. A stopped recipe gets a chance to clean up before the run ends. On Unix a timed-out tool probe also stops descendants in its process group.
 - A CMake build can still start fastgate after its executable was replaced on Linux. During an update an older launcher leaves an unfamiliar memory retirement state to the newer launcher.
 - A single recipe input edit can now explain why a Rust group spans packages. A failed check warns when an existing input changed or disappeared. Files created during the run no longer trigger that warning. A service killed for memory appears once with the checks it affected.

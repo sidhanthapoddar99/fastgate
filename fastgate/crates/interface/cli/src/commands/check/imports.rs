@@ -185,8 +185,8 @@ fn told_of(
         Diagnostic::warning(
             &IMPORT_OUTSIDE,
             format!(
-                "`{}:{}` imports `{}`, {whose}. An edit to it starts no test of `{boundary}`, and \
-                 their old pass answers. {line} in {}",
+                "`{}:{}` imports `{}`, {whose}. An edit can miss the tests of `{boundary}` on a \
+                 machine where the test tool has never reported this file. {line} in {}",
                 first.from,
                 first.line,
                 first.to,

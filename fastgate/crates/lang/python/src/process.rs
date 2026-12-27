@@ -48,6 +48,8 @@ pub(crate) struct Bench<'a> {
     /// The tests' temporary folders, on a short path.
     temp: TempDir,
     started: Cell<usize>,
+    /// Across the initial workers and all follow-up jobs.
+    pub modules: std::cell::RefCell<std::collections::BTreeSet<String>>,
     /// When the target's time is up, on its [`clock`].
     until: Instant,
 }
@@ -79,6 +81,7 @@ impl<'a> Bench<'a> {
             files,
             temp,
             started: Cell::new(0),
+            modules: Default::default(),
             until: clock::now() + ctx.run.timeout,
         })
     }
@@ -131,7 +134,10 @@ impl<'a> Bench<'a> {
             self.ctx.launcher.finish_cases();
         }
         let mut all = Vec::new();
-        for (ran, printed) in left {
+        for (mut ran, printed) in left {
+            let mut modules = self.modules.borrow_mut();
+            modules.extend(ran.modules.drain(..));
+            modules.extend(ran.order.iter().cloned());
             let printed = printed?;
             printed
                 .lines()

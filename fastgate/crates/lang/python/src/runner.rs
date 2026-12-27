@@ -205,6 +205,7 @@ impl PytestRunner<'_> {
             "{files} test files in {} pytest processes",
             done.len()
         ));
+        tally.built.loaded_modules(bench.modules.into_inner());
         if filter.is_none() && !matches!(self.schedule, Schedule::Around(_)) {
             self.keep(ctx, records, &done, whole && tally.faults.is_empty());
         }
