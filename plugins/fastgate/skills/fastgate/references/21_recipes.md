@@ -103,7 +103,9 @@ When a recipe made a check run again, `fastgate why`, the reports, `fastgate ana
 
 **These count by themselves,** by their content: the code that `language` or `packages` finds, and each word of a command or of `env` that names a file or a folder of the project. Of a folder every file counts that Git does not ignore, and a script brings the scripts that it sources or starts. A data file that Git ignores doesn't count by its name alone: for `run: [cp, made/data, out/copy]` write `reads: [made/data]`.
 
-**What a program opens beyond that, fastgate does not see.** Name it, else an edit to it leaves the old result standing:
+**Name every project file the command reads.** Put any input that does not already count in the recipe’s own `reads`, or in the block that opens it. Include settings and data chosen at run time. A check can run again on stale output if only the check’s boundary names the input.
+
+For example, if the script opens a schema, the recipe needs that schema even when the consuming check has `paths: ['**']`.
 
 ```yaml
 language: typescript
@@ -112,7 +114,10 @@ reads: [schema.json]                # the script opens it: readFileSync("schema.
 writes: [web/src/api-types.ts]
 ```
 
-- Look in the program for the files that it opens, and for settings files that a tool finds by itself. Then change one of them and run again: the recipe must run.
+After writing a recipe, audit a check that uses it on Linux. For a check named `web.unit`, run `fastgate check --reads web.unit`. Run it alone in the checkout. Another command’s file opens can appear in the report. Ordinary runs do not check a recipe’s list of reads, even when it always runs beside another job.
+
+The audit compares the combined reads with the check’s inputs. It can miss a recipe input inside the boundary’s `paths`. It can also suggest adding a file to the check when the recipe opened it. In that case add the file to the recipe. Verify by editing the input and running `fastgate run web.unit` again. Confirm that the recipe ran and the generated output changed as expected.
+
 - When a script builds the name of a program only at run time, nobody can follow it, and every file of the checkout counts until the recipe has `reads`. `fastgate check` names the place (FG4024). With `reads`, what you say there holds: a script behind such a name counts only when `reads` holds it. The same goes for a service and a `custom`. `fastgate check --reads <check>` names the files that a check opens.
 - `$FASTGATE_RUN_DIR` is a folder of the run for the command's own files.
 

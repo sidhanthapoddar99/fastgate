@@ -37,6 +37,35 @@ impl Facts<'_> {
             .collect()
     }
 
+    /// The common case of a bare name needs no version lookup.
+    pub(crate) fn cargo_selects(&self, root: &str, file: &str, name: &str, spec: &str) -> bool {
+        name == spec
+            || self.cargo_version(root, file).is_some_and(|version| {
+                crate::config::RustBuild::selects_package(spec, name, &version)
+            })
+    }
+
+    /// Only versioned selectors need this lookup. Both manifests are already
+    /// parsed when the workspace's members were found.
+    fn cargo_version(&self, workspace: &str, file: &str) -> Option<String> {
+        let member = self.toml(file)?;
+        let package = member.get("package")?;
+        let Some(version) = package.get("version") else {
+            return Some("0.0.0".into());
+        };
+        if version.get("workspace").and_then(Value::as_bool) == Some(true) {
+            let root = self.toml(&join(workspace, MANIFEST))?;
+            return Some(
+                root.get("workspace")?
+                    .get("package")?
+                    .get("version")?
+                    .as_str()?
+                    .to_owned(),
+            );
+        }
+        version.as_str().map(str::to_owned)
+    }
+
     /// As [`Self::cargo_packages`], leaving out any package whose whole code `except` excludes.
     pub(crate) fn cargo_packages_except(
         &self,
