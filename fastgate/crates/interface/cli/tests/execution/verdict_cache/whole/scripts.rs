@@ -1,6 +1,8 @@
 //! A script watches a different Git file in each worktree. Only its result
 //! can show whether the two builds have the same inputs to compilation.
 
+mod routing;
+
 use super::{CARGO, CHECK, Project, own};
 use crate::common::{assert_reused, commit, document, git};
 use std::fs;
@@ -34,20 +36,42 @@ impl Pair {
     }
 
     fn with(config: &str, body: &str) -> Self {
+        Self::checkouts(config, WATCH, body, false, false)
+    }
+
+    fn checkouts(config: &str, script: &str, body: &str, main: bool, packed: bool) -> Self {
         let project = Project::cargo(config);
         project.write(".gitignore", "/target\n/secret-input\n");
-        project.write("build.rs", &format!("{WATCH}\n{body}\n}}\n"));
+        project.write("build.rs", &format!("{script}\n{body}\n}}\n"));
         commit(project.root(), "Watch the worktree's own HEAD");
         let parent = tempfile::tempdir().unwrap();
         let [a, b] = ["one", "two"].map(|name| {
             let dir = parent.path().join(name);
             let path = dir.to_str().unwrap();
             git(project.root(), &["worktree", "add", "-qb", name, path]);
+            fs::write(
+                project.git.join("worktrees").join(name).join("extra"),
+                "same",
+            )
+            .unwrap();
             fs::write(dir.join("secret-input"), "same").unwrap();
             dir
         });
+        if packed {
+            git(project.root(), &["pack-refs", "--all", "--prune"]);
+        }
+        let a = if main {
+            fs::write(project.root().join("secret-input"), "same").unwrap();
+            project.root().to_path_buf()
+        } else {
+            a
+        };
         let first = project.run_in(&a);
-        assert_eq!(own(&first)["build_placement"], "lane", "{first}");
+        assert_eq!(
+            own(&first)["build_placement"],
+            if main { "disk" } else { "lane" },
+            "{first}"
+        );
         assert_reused(&project.run_in(&a), &[CHECK]);
         Self {
             project,

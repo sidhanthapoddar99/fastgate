@@ -4,7 +4,7 @@
 use super::{Kind, Session};
 use fastgate_base::{fs::regular, path::canonical};
 use fastgate_reuse::compiled::Scripts;
-use fastgate_workspace::git::routing::Routing;
+use fastgate_workspace::git::routing::{Routing, Watch};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -17,21 +17,21 @@ impl Session {
         }
         let root = &self.workspace_root;
         let pointer = root.join(".git");
+        let head = pointer.join("HEAD");
         let watches = self.observed.iter().any(|(key, (_, read))| {
-            read.files
-                .keys()
-                .any(|p| p.ends_with(".git") && fastgate_base::path::lexical(p) == pointer)
-                && self
-                    .call_trusted
-                    .get(key)
-                    .or_else(|| self.all_compiled.get(key))
-                    .is_some_and(|unit| unit.kind == Kind::ScriptRun)
+            read.files.keys().any(|p| {
+                (p.ends_with(".git") && fastgate_base::path::lexical(p) == pointer)
+                    || (p.ends_with(".git/HEAD") && fastgate_base::path::lexical(p) == head)
+            }) && self
+                .call_trusted
+                .get(key)
+                .or_else(|| self.all_compiled.get(key))
+                .is_some_and(|unit| unit.kind == Kind::ScriptRun)
         });
         if !watches {
             return None;
         }
-        if let Err(why) = fastgate_base::path::checkout_id(root) {
-            refusal.get_or_insert(why);
+        if !can_compare(&pointer, fastgate_base::path::checkout_id(root), refusal) {
             return None;
         }
         self.script_outputs(&Routing::of(root)?)
@@ -64,10 +64,11 @@ impl Session {
                 }
             }
         }
-        if !watched.contains(&git.head) || !watched.contains(&git.pointer) {
+        if !watched.contains(&git.head) {
             return None;
         }
         let mut hash = Sha256::new();
+        feed(&mut hash, git.commit.as_bytes());
         for (name, digest) in hashes {
             feed(&mut hash, name.as_os_str().as_encoded_bytes());
             hash.update(digest);
@@ -77,6 +78,22 @@ impl Session {
             watched,
         })
     }
+}
+
+fn can_compare(
+    pointer: &Path,
+    identity: Result<[u8; 16], String>,
+    refusal: &mut Option<String>,
+) -> bool {
+    if let Err(why) = identity {
+        // A linked checkout needs the lane's identity even for a local match.
+        // The main checkout can still rely on its literal Git file stamps.
+        if pointer.is_file() {
+            refusal.get_or_insert(why);
+        }
+        return false;
+    }
+    true
 }
 
 fn feed(hash: &mut Sha256, bytes: &[u8]) {
@@ -104,8 +121,13 @@ fn output(
                     return None;
                 }
                 watched.insert(clean);
-                hash.update([1]);
-                feed(&mut hash, role.as_bytes());
+                // A linked worktree has extra indirections. Its script must
+                // still watch the same logical HEAD and branch as the producer.
+                match role {
+                    Watch::Link => {}
+                    Watch::Head => hash.update([1, 0]),
+                    Watch::Branch => hash.update([1, 1]),
+                }
                 continue;
             }
         }
@@ -145,4 +167,26 @@ fn files(hash: &mut Sha256, folder: &Path, remaining: &mut usize, depth: usize) 
         }
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_birth_time_only_refuses_a_linked_checkouts_local_pass() {
+        let root = tempfile::tempdir().unwrap();
+        let pointer = root.path().join(".git");
+        fs::create_dir(&pointer).unwrap();
+        let missing = || Err("no birth time".to_owned());
+        let mut refusal = None;
+        assert!(!can_compare(&pointer, missing(), &mut refusal));
+        assert_eq!(refusal, None);
+        fs::remove_dir(&pointer).unwrap();
+        fs::write(&pointer, "gitdir: elsewhere").unwrap();
+        assert!(can_compare(&pointer, Ok([1; 16]), &mut refusal));
+        assert_eq!(refusal, None);
+        assert!(!can_compare(&pointer, missing(), &mut refusal));
+        assert_eq!(refusal.as_deref(), Some("no birth time"));
+    }
 }
