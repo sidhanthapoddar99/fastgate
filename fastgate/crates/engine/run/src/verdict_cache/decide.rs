@@ -584,6 +584,7 @@ impl<'a> Run<'a> {
         let Some(learned) = self.check_recipe_scope(&target, &mut keys) else {
             return Err((target, "the whole target has no key".into()));
         };
+        self.returned_borrower(&target, before.key());
         self.note_start(&target, &before, snapshots);
         let sample = match self.always_runs(&target) {
             true => SampleRate::NEVER,

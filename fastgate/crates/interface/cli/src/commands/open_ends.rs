@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+pub(in crate::commands) mod borrowed;
 pub(crate) mod failed;
 
 const FOLDER: &str = "open-ends";

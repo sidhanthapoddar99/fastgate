@@ -968,7 +968,7 @@ impl<'a> Run<'a> {
             });
             if borrows {
                 self.defer(&pending, record);
-                return Ok("pass awaits shared resource retirement");
+                return Ok(DeferredPass::WAITING);
             }
             if self
                 .keep_counted(&target.name, record.as_ref(), || Some(()))
