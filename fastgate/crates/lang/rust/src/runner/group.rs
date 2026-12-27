@@ -59,14 +59,16 @@ pub(super) fn build(
             .note("fastgate: this build folder does not hold the target's whole build");
         return Ok(None);
     }
+    // The held-build hint is keyed by the configured folder, as it is at lookup.
+    let mut build_dir = build_dir.clone();
     let argv = super::args::helpers::command(
         ctx,
         settings,
         metadata,
         &words,
         planned.profile_config,
-        (&mut target_dir, &build_dir),
-    );
+        (&mut target_dir, &mut build_dir),
+    )?;
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
     // Alone in this run, the target has nobody to leave Cargo's answer to.
     let shared_out = if !group.is_shared() || group.only_held && group.guests.is_empty() {

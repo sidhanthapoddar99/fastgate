@@ -363,15 +363,15 @@ fn alone(
     args.extend(super::args::cargo_args(settings));
     args.extend(super::args::cargo_target_args(&settings.targets));
     let extra_env = super::shared::incremental_env_pair(planned.incremental_env);
-    let (mut target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
+    let (mut target_dir, mut build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
     let placed = super::args::helpers::command(
         ctx,
         settings,
         metadata,
         &args,
         planned.profile_config,
-        (&mut target_dir, &build_dir),
-    );
+        (&mut target_dir, &mut build_dir),
+    )?;
     let guarded = guarded_build(
         ctx,
         &placed,

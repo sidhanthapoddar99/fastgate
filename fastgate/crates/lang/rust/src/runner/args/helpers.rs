@@ -65,43 +65,65 @@ fn competing(ctx: &RunCtx<'_>, build: &RustBuild, metadata: &Metadata, words: &[
     })
 }
 
-/// Use the words before placement and the profile settings instead of the
-/// temporary profile filename. Members of the same Cargo call get one path.
+/// Packages and test names come and go when a group shares its Cargo call.
+/// Only build options and wrappers distinguish the resulting programs. The
+/// stale guard already rechecks the compiler when toolchains change.
+fn key(ctx: &RunCtx<'_>, build: &RustBuild, words: &[String]) -> String {
+    let mut options = Vec::new();
+    let mut args = words.iter();
+    while let Some(word) = args.next() {
+        match word.as_str() {
+            "--features" | "--profile" | "--target" => {
+                options.push(word.clone());
+                options.extend(args.next().cloned());
+            }
+            "--no-default-features" | "--all-features" => options.push(word.clone()),
+            _ => {}
+        }
+    }
+    shared::key(
+        &held::profile_key(build),
+        (Path::new(""), Path::new("")),
+        &options,
+        &ctx.run.wrap,
+        &ctx.run.env,
+        &Default::default(),
+    )
+}
+
+/// Preserve the intermediate build cache when Cargo exposes it separately.
 pub(in crate::runner) fn command(
     ctx: &RunCtx<'_>,
     build: &RustBuild,
     metadata: &Metadata,
     words: &[String],
     profile: Option<&str>,
-    (target, cache): (&mut PathBuf, &Path),
-) -> Vec<String> {
+    (target, cache): (&mut PathBuf, &mut PathBuf),
+) -> fastgate_diag::Result<Vec<String>> {
     let mut argv = args::test_command(ctx, words.to_vec(), profile);
     let named = |flag: &str| words.iter().any(|word| word == flag);
     if !named("--tests") && !named("--test") && (named("--lib") || named("--bins")) {
-        return argv;
+        return Ok(argv);
     }
     if !competing(ctx, build, metadata, words) {
-        return argv;
+        return Ok(argv);
     }
-    let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
-    let key = shared::key(
-        &held::profile_key(build),
-        (cwd.strip_prefix(ctx.root).unwrap_or(cwd), Path::new("")),
-        words,
-        &ctx.run.wrap,
-        &ctx.run.env,
-        &Default::default(),
-    );
-    if *target == cache {
+    if metadata.build_directory.is_some() && target == cache {
         argv.extend(crate::builds::lane::config("build-dir", cache));
     }
-    target.push("fastgate-bins");
-    target.push(key);
+    if args::build_dir_override(ctx).is_some() {
+        target.clone_from(cache);
+    }
+    *target = crate::builds::old::helper_folder(target, &key(ctx, build, words))?;
+    if metadata.build_directory.is_none() {
+        // Before build.build-dir, the final folder holds the whole build.
+        cache.clone_from(target);
+    }
     let path = target.to_string_lossy().into_owned();
     if let Some(i) = argv.iter().position(|word| word == "--target-dir") {
         argv[i + 1] = path;
     } else {
         argv.extend(["--target-dir".into(), path]);
     }
-    argv
+    Ok(argv)
 }
