@@ -204,7 +204,7 @@ In about one run in a hundred it runs one reused check again and compares. When 
 | FG6037 | a fresh run gave another result than the pass | trust the fresh one. Correct the flaky test, or find the cause under § What fastgate does not see |
 | FG6038 | an ignored file changed while a test could read it | § Files that a run writes |
 | FG2048 | a test opened an ignored file that nobody named | name it in `reads` when tests need it. When it is a cache, name its folder in `.fastignore` |
-| FG2051 | some ignored files could not be watched | name the files that tests read in `reads`. The pass is stored all the same |
+| FG2051 | some ignored files could not be watched | if the watch failed, hit the kernel quota or lost events, the check runs again. A folder warning alone still allows reuse. Name ignored inputs in `reads`, for example `reads: [dist/schema.json]` |
 
 ## Cargo's blind spots
 

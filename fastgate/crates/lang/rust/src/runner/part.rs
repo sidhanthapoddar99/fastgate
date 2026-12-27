@@ -86,7 +86,7 @@ fn whole_has_tests(
     let cargo::Build::Ready { binaries, .. } = build else {
         return Ok(false);
     };
-    let runtime = cargo::runtime(ctx, planned.metadata)?;
+    let runtime = cargo::runtime(ctx, planned)?;
     let binaries = super::native::configured(binaries, &runtime, planned.width);
     let choice = runner.choice(filter, ctx.left_out);
     let inventory = harness::discover(

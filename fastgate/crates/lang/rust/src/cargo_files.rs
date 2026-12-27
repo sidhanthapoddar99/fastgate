@@ -59,6 +59,24 @@ pub(crate) fn patches(doc: &Value) -> impl Iterator<Item = (&String, &Value)> {
         .flatten()
 }
 
+/// Each target selector and its runner, in one file before Cargo merges its settings.
+pub(crate) fn runners(doc: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    doc.get("target")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, table)| Some((key, table.get("runner")?)))
+}
+
+pub(crate) fn runner_words(value: &Value) -> Vec<&str> {
+    match value.as_array() {
+        Some(words) => words.iter().filter_map(Value::as_str).collect(),
+        None => value
+            .as_str()
+            .map_or_else(Vec::new, |text| text.split_whitespace().collect()),
+    }
+}
+
 /// The folder from which Cargo takes a relative path in `config`: the one that holds the config's
 /// own folder.
 pub(crate) fn config_base(config: &Path) -> Option<&Path> {

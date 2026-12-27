@@ -115,10 +115,7 @@ fn watch_then_list(
             return None;
         }
         Err(error) => {
-            gaps.push(Gap::Folder {
-                folder: path,
-                why: watch_error(error),
-            });
+            gaps.push(watch_error(path, error));
             return None;
         }
     };
@@ -217,10 +214,7 @@ fn register(inotify: impl AsFd, folder: Folder, table: &mut Table, gaps: &mut Ve
             true
         }
         Err(error) => {
-            gaps.push(Gap::Folder {
-                folder: folder.path,
-                why: watch_error(error),
-            });
+            gaps.push(watch_error(folder.path, error));
             false
         }
     }
@@ -262,10 +256,7 @@ pub(super) fn files(
                 });
                 seen.files.entry(name.to_owned()).or_default();
             }
-            Err(error) => gaps.push(Gap::Folder {
-                folder: folder.to_path_buf(),
-                why: watch_error(error),
-            }),
+            Err(error) => gaps.push(watch_error(folder.to_path_buf(), error)),
         }
     }
     if more == 0 {
@@ -352,10 +343,14 @@ fn entry_type(
     }
 }
 
-fn watch_error(error: Errno) -> String {
+fn watch_error(folder: PathBuf, error: Errno) -> Gap {
     if error == Errno::NOSPC {
-        return "the account's inotify watch limit is reached (fs.inotify.max_user_watches)"
-            .to_owned();
+        return Gap::Lost(
+            "the account's inotify watch limit is reached (fs.inotify.max_user_watches)".into(),
+        );
     }
-    io::Error::from(error).to_string()
+    Gap::Folder {
+        folder,
+        why: io::Error::from(error).to_string(),
+    }
 }

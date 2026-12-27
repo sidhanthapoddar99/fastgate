@@ -434,17 +434,8 @@ fn programs(config: &toml::Value) -> Vec<Vec<&str>> {
         .iter()
         .filter_map(|name| config.get("build")?.get(*name)?.as_str())
         .map(|program| vec![program]);
-    let targets = config.get("target").and_then(toml::Value::as_table);
-    let runners = targets
-        .into_iter()
-        .flat_map(|targets| targets.values())
-        .filter_map(|target| target.get("runner"));
-    let words = runners.map(|runner| match runner.as_array() {
-        Some(words) => words.iter().filter_map(toml::Value::as_str).collect(),
-        None => runner
-            .as_str()
-            .map_or_else(Vec::new, |text| text.split_whitespace().collect()),
-    });
+    let words = crate::cargo_files::runners(config)
+        .map(|(_, value)| crate::cargo_files::runner_words(value));
     build.chain(words).collect()
 }
 
