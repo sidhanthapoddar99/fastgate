@@ -42,7 +42,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - On Unix, when a recipe changes whether a generated file can run, checks that use it run again even if its contents stayed the same. Other permission changes alone keep their passes.
 - Editing a local plugin that pytest loads through `pytest_plugins` or `-p` brings the tests back after fastgate has seen it load. Before, an edit outside the boundary could leave the tests green.
 - JUnit reports from `node --test` can mix top-level tests with named suites. A top-level test used to stop the run even when it passed.
@@ -57,7 +56,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - On Linux, a custom check with 4 GiB of memory can now build up to 2 GiB of test programs in `TMPDIR`. A Go benchmark could stop at 1 GiB with exit 3.
 - `fastgate check --reads` can finish when a check removes and rebuilds a folder declared in `writes`. Losing a watch outside that output still gives FG2056.
 - `fastgate init` sets `min-version` to the oldest config version this release reads unchanged. When they match, `fastgate check` no longer repeats that version.
@@ -66,7 +64,6 @@ Fixed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - With Jest's `testRegex`, `fastgate init` now writes the test folders from `roots` or lets Jest find the full suite. A nested project could make `fastgate check` stop with FG2013.
 - `fastgate init` turns off the automatic TypeScript check when it cannot find a `tsconfig.json` at the boundary root or above it. It explains how to add the project's own command.
 - Rust groups with `programs: [doc]` no longer expect doctest reports from libraries that Cargo cannot doctest, such as a `cdylib` on its own.
@@ -86,7 +83,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - On Linux, stopping a run could end a shell's child first if another process exited during cleanup. The shell now gets its turn to handle `SIGTERM` before its child.
 
 ## 0.9.4
@@ -109,7 +105,6 @@ Added
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **Codex, Claude Code and a plain terminal now reuse each other's passes.** An agent's own folder on `PATH`, its session settings and its shell defaults, such as `GIT_EDITOR=true`, no longer make every check run again. Use `checks.variables.keep` if a check needs one of those settings.
 - Native lint, format and type checks now follow `checks.variables.mode: strict`. An agent’s search folder can keep its guard on `PATH` without losing a pass when the programs the check uses stay the same.
 - `fastgate why` can name changed ignored files from another worktree and distinguish changes made by a `wrap` from other toolchain changes.
@@ -133,7 +128,6 @@ Fixed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **`fastgate plan` respects exclusions in `reads`.** With `reads: ["data/**", "!data/generated/**"]`, editing a generated file no longer selects the check through that list. A later matching line can include it again.
 - **A test group's `root` now guides project selection.** With no boundary root, Rust looks for the Cargo project where the group starts. Go names packages from that folder. Two groups in one boundary can run in different projects.
 - **Slow cleanup no longer fills a service with used copies.** With `refresh: each-test`, copies waiting for cleanup share the space for copies made ahead. With `at-once: 40` on 64 cores, at most 80 copies live at once across all groups and runs.
@@ -161,7 +155,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **Changed or removed recipe `writes` files now reach changed-only selection:** editing or deleting a file that a recipe makes (whether tracked in Git or ignored) selects the checks behind that recipe in `plan --changed`, `run --changed` and `gate`, matching what their cache keys already count.
 - **Programs named inside `sh -c` and project scripts count in the pass key:** replacing a tool named at the start of a simple command (by absolute path or on `PATH`) invalidates stored passes, with each program resolved once per run. Checks whose command or script starts programs outside the built-in tool list get a new key and run once more after updating.
 - **Untracked and ignored files matched by a glob in `reads` count as inputs for reused parts in a gate:** editing one while the gate runs now refuses with `FG9013` when a reader was answered by a kept pass without running (unless the check that writes it names it in `writes` or a recipe); parts that ran in the gate keep the previous rule.
@@ -223,7 +216,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **A line with `!` in the `paths` of a boundary could stop the gate with exit 3** (`FG4021`), when the file that it takes out belongs to another boundary. Now the checks of that other boundary run, and no error comes.
 - `fastgate why` says when a check has no `reads` instead of claiming `reuse: false`.
 - `fastgate check` warns (`FG6024`) for a missing path-based service program when no earlier `run` step or recipe builds it.
@@ -305,7 +297,6 @@ Removed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **A password in a service's file that is a plain word**, such as `test`, was hidden in all output, also inside the names of tests. It is now hidden only inside a URL. What only the running service knows, such as a token that its start writes, stays hidden everywhere.
 - **What a command names counts by itself.** After an edit to a file or a folder that only a command names, such as `sh tools/run.sh tools/words.txt`, 0.8.1 answered with the old pass, and for the script its gate did not ask for the check. Now each of them counts by its content, in a recipe, a service and a `custom`, and so does each script behind it. `fastgate check` names what it can't follow. What a program opens beyond that has to stand in `reads`.
 - **CMake configures again only for what `configure` names.** With `reads` or `looks` under `configure` in `c.yaml`, an edit of any other file no longer configures the project again.
@@ -372,7 +363,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **A run in one worktree of a Go project no longer makes the packages of the others run again.** Go finds the result of a package by the list of files that its tests opened last, and worktrees share the place of that list. So after a run elsewhere, a small edit ran every package again that reads a file: in Prometheus it took 53 s instead of 9. Each checkout now gets its own lists back before a run. A new worktree still takes the results that hold for it.
 - **One cold build no longer makes every later run look slow to the queue.** fastgate planned with the time of the run that had kept the most cores busy, and that was often a cold build: it expected 209 s of a run that takes 45. So a run that was about to end counted as one that still takes minutes, and the next one started on the few threads that were free just then and kept them to its end. Now it expects the time of the last run.
 - When a fresh run contradicts a kept pass (`FG6037`), a run that was already going on can no longer keep its own result from before that.
@@ -461,7 +451,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **A very busy machine no longer ends a run with a write limit as "could not run"** (`FG8011`, "the owned cgroup counter could not be read"). fastgate gave the read of the counter only 50 ms. It now waits for it as long as for any other file of the system.
 - **A red run says what failed, also when systemd is busy.** When a test fails, fastgate stops the other targets, and it asked systemd to end them. When systemd took more than a few seconds to answer, the run ended as "could not run" (exit 3, `FG8011` for each stopped target), and the test that had failed stood behind those messages. Now the kernel ends the processes and says when they are gone, and systemd only clears up after them. A process that is still there after 2 minutes is reported as before.
 - **A very busy machine no longer ends a run as "could not run" where fastgate has no systemd slice,** as in most containers (`FG8011`, "process group listing deadline elapsed"). fastgate then lists the processes of the machine to know which ones a target left, and gave that list 2 seconds. It now has the whole time of the check that it belongs to.
@@ -522,7 +511,6 @@ Fixed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **`fastgate gate` and `run --changed` no longer pass over a test whose data file only a `parts` target names.** It took three things at once: a target with `runner = "parts"` names a file in its `reads`, none of its parts names it, and one change held both that file and a Rust file of another package. The run then built and tested only the packages that the Rust file reaches, so a test that reads the data file did not run, and the gate could end green where a plain run was red. This is so since 0.3.0. Now such a file counts for each Rust part, as it already did for the stored passes, and the part runs whole. On an older version, name the file in the `reads` of the Rust part too, or run `fastgate gate --all`. A plain `fastgate run` always found it.
 
 ## 0.7.3
@@ -545,7 +533,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **A changed `[wrappers]` entry of mise no longer keeps an old pass** when it stands in a `mise.toml` above the project or in the user's config. Where such an entry puts another program in place of a command, every config file that mise reads now counts. What the wrapper's own program does is not followed, so each run names the wrapper once (`FG4027`).
 - **A changed variable of mise's `[env]` no longer keeps an old pass** when a tool starts through mise's shims. A shim sets these variables only inside itself, so an edit in `mise.local.toml`, in a `mise.toml` above the project, in the user's config or in a file that `_.file` names went unseen. Now mise is asked which variables it sets, once for each folder and environment, and only in a project where one of its config files can set some. The pass keeps one keyed digest and no value. The first run after the update starts such targets again. A mise older than 2024.10.8 cannot list its config files, so it is asked for its variables in every project.
 - Both also hold for a mise whose file has another name than `mise`, such as a downloaded `mise-v2026.12.15-linux-x64` with a link `mise` to it. fastgate knew mise only by the name of the file.
@@ -596,7 +583,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - The PostgreSQL and Docker recipes now say that a server was killed for memory right after the kill. They asked Docker, which can hear of it later than the test does. They now read the kernel's own count. A PostgreSQL server that is kept between runs says it too when it lives on, and only of the runs it served at that moment. Copy `postgres.sh` or `docker.sh` from the skill again to get it.
 - The check of a stored pass by a second run no longer takes a pass away because a case's name moved by itself, such as `test[{'b', 'a'}]` for a set or `<object at 0x7f…>`. Any other part of a name still counts, such as a plain number `0xdeadbeef`. A case that is missing, new or red still ends the pass.
 - A lint or type check no longer ends with `FG9013` when another command makes a folder that Git ignores, such as `logs/`, at the same moment. The folder still counts when it holds something for a tool of the check, such as a source file, a type stub, a config or a package, and so does every folder that was there before.
@@ -670,7 +656,6 @@ Changed
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - **A Rust target that names its tests, such as `lib = true`, no longer answers from a pass of another build.** Beside targets that test the same package, it takes its tests from their shared build, where another target's features can reach it. Alone, it builds only its own packages. A pass of one build answered a run of the other, so a test that needs a feature on or off could read as passed. Now each build has its own pass, for whole targets and with `--filter`. Run with only one of several such targets, it now runs each time, unless `[rust.test] one-target` is `"group"` or `"alone"`. Other Rust targets reuse as before.
 - **A pass no longer describes a file that its step did not see.** When several targets ran one after another behind one step, and somebody edited a file while the step or an earlier target ran, a later target could store a pass for the new file although the step had read the old one. Now it stores none, and the next run starts it again. That holds for a file Git ignores too, when a step names it in its `inputs`, also beside a step that names none.
 - **A run says when a result may not fit the files** (`FG6046`): one warning that names a file which changed after a step may have read it, before the targets that need the step started.
@@ -1072,7 +1057,6 @@ When a resource fails
 
 Fixed
 
-- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - On macOS and Windows, a run of two or more targets could stop with FG8011, "the execution recipe changed while the job waited". Such runs now finish, and every release is tried with two targets on each system.
 - A filtered pytest run whose Python died before the tests were collected now shows that failure, instead of saying that the filter matched no test.
 - The first run in a new worktree makes the missing build folders before it reads the inputs, so its passes are stored and the next run reuses them.

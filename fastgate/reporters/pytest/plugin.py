@@ -440,7 +440,6 @@ def collect_worker_modules(channel):
 previous = None
 
 
-
 def pytest_configure(config):
     if previous is None:
         os.environ.pop("PYTEST_PLUGINS", None)
