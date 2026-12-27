@@ -177,25 +177,12 @@ pub(crate) struct LeafWork {
 /// Where every Cargo build of a run goes, decided once for all of its targets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum BuildFolder {
-    /// In this RAM folder, which may take `growth` more bytes of the run's grant.
-    Ram {
-        path: std::path::PathBuf,
-        growth: u64,
-    },
+    /// The pinned folder for optional incremental copies inside the run's spare memory.
+    Ram(std::path::PathBuf),
     /// In the build lane the run holds.
     Lane(fastgate_run::placement::Lane),
     /// Where Cargo puts them on disk, and why.
     Disk(String),
-}
-
-impl BuildFolder {
-    /// What the builds' folder leaves of the grant's `memory`: one in RAM takes its growth.
-    pub(crate) fn leaves(&self, memory: u64) -> u64 {
-        match self {
-            Self::Ram { growth, .. } => memory.saturating_sub(*growth),
-            Self::Lane(_) | Self::Disk(_) => memory,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -415,17 +402,6 @@ impl Recipe {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_build_folder_in_ram_takes_its_growth_from_the_grant() {
-        let ram = |growth| BuildFolder::Ram {
-            path: "ram".into(),
-            growth,
-        };
-        assert_eq!(ram(3).leaves(10), 7);
-        assert_eq!(ram(11).leaves(10), 0);
-        assert_eq!(BuildFolder::Disk("no RAM".into()).leaves(10), 10);
-    }
 
     fn job() -> TargetJob {
         TargetJob {

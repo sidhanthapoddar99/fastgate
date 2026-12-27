@@ -6,7 +6,7 @@ use fastgate_base::fs::flock::{self, FileLock};
 use fastgate_base::fs::tree::{DIRECTORY, WITHIN};
 use rustix::fs::{self as rx, Mode, OFlags};
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -26,8 +26,9 @@ pub(super) fn folder(dir: &Path, source: &Path, name: &str) -> io::Result<PathBu
     if dest.try_exists()? {
         return checked(dest);
     }
+    let file = selected(dir.parent().expect("cache entry"), &dest)?;
     let plan = Plan::for_crate(source, name)?;
-    reserve(dir.parent().expect("cache entry"), plan.bytes)?;
+    reserve(file, dir, plan.bytes)?;
     let stage = tempfile::Builder::new()
         .prefix(&format!(".{name}."))
         .tempdir_in(dir)?;
@@ -48,16 +49,30 @@ fn checked(path: PathBuf) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("unverified incremental folder"))
 }
 
-/// The queue has already subtracted this allowance from the run. Hold the counter lock
-/// only during the debit. A killed copier spends its credit until the next claim.
-fn reserve(root: &Path, bytes: u64) -> io::Result<()> {
-    let space = rx::statvfs(root)?;
-    let free = space.f_bavail.saturating_mul(space.f_frsize);
+fn selected(root: &Path, dest: &Path) -> io::Result<File> {
     let file = flock::open_private(
         File::options().read(true).write(true),
         &root.join(CREDIT),
         "invalid copy allowance",
     )?;
+    if file.metadata()?.len() > 8 {
+        let mut input = &file;
+        let mut counter = [0; 8];
+        input.read_exact(&mut counter)?;
+        let selection: std::collections::BTreeSet<PathBuf> =
+            serde_json::from_reader(input.take(1024 * 1024))?;
+        if !selection.contains(dest) {
+            return Err(io::Error::other("the crate was left on disk"));
+        }
+    }
+    Ok(file)
+}
+
+/// All compilers share the credit left by the measured peak and margin. A killed
+/// copier spends its credit until the next claim.
+fn reserve(file: File, root: &Path, bytes: u64) -> io::Result<()> {
+    let space = rx::statvfs(root)?;
+    let free = space.f_bavail.saturating_mul(space.f_frsize);
     let lock = FileLock::exclusive(file)?;
     let mut old = [0; 8];
     lock.file().read_exact_at(&mut old, 0)?;
@@ -163,7 +178,7 @@ mod tests {
             fs::create_dir_all(&session).unwrap();
             fs::write(session.join("work.o"), b"contents").unwrap();
         }
-        super::super::begin(cache.path(), 8192).unwrap();
+        super::super::begin(cache.path(), 8192, None).unwrap();
         let load = |name| folder(&dir, source.path(), name);
         let loaded = load("a").expect("room for the first crate");
         assert_eq!(
@@ -173,7 +188,7 @@ mod tests {
         assert_eq!(load("a").unwrap(), loaded);
         assert!(load("b").is_err());
         assert!(!dir.join("b").exists());
-        super::super::begin(cache.path(), 8192).unwrap();
+        super::super::begin(cache.path(), 8192, None).unwrap();
         std::os::unix::fs::symlink(&loaded, source.path().join("b-123/foreign")).unwrap();
         assert!(load("b").is_err());
         assert!(!dir.join("b").exists());

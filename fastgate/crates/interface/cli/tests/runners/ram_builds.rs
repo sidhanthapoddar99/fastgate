@@ -133,7 +133,7 @@ fn a_gate_builds_its_tests_in_ram() {
     let Some(sample) = project() else { return };
     let root = sample.dir.path();
     commit(root, "workspace");
-    assert_eq!(finish(command(&sample, None, &BOTH)).1, 0);
+    assert_eq!(finish(command(&sample, None, &["run", "rust.beta"])).1, 0);
     let (doc, exit) = finish(command(&sample, None, &["gate", "--test-all"]));
     assert_eq!(exit, 0, "{doc:#}");
     let tests = &doc["rungs"][2]["details"];
@@ -145,7 +145,7 @@ fn a_gate_builds_its_tests_in_ram() {
 fn a_full_ram_folder_is_no_verdict_on_the_code() {
     let Some(sample) = project() else { return };
     let tools = tempfile::tempdir().expect("tools");
-    assert_eq!(finish(command(&sample, None, &BOTH)).1, 0);
+    assert_eq!(finish(command(&sample, None, &["run", "rust.beta"])).1, 0);
     let full = r#"
 case "$*" in *--no-run*)
     echo '{"reason":"build-finished","success":false}'

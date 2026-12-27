@@ -11,12 +11,13 @@ use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, CANNOT_START};
 use fastgate_lang_rust::builds::lane::{self, Held, Lanes};
 use fastgate_lang_rust::builds::{locked_folder, native};
-use fastgate_lang_rust::jobs::CASE_BYTES;
+use fastgate_lang_rust::jobs::{CASE_BYTES, JOB_BYTES};
 use fastgate_queue::Queue;
 use fastgate_queue::builds::{Budget, Cache};
 use fastgate_run::contract::BUILT;
 use fastgate_schedule::model::Builds;
 use fastgate_schedule::request::Request;
+use fastgate_schedule::run_table::{Allowance, Table};
 use fastgate_schedule::schedule::Reason;
 use fastgate_store::{Area, CacheShare, Home};
 use fastgate_workspace::config::{Config, Loaded, RunKind, ShareBuilds};
@@ -133,6 +134,7 @@ pub(super) fn place(
     home: &Path,
     (loaded, checkout): (&Loaded, &Checkout),
     targets: &[String],
+    capacity: Capacity,
 ) -> Placed {
     let no_lane = match plan {
         _ if !shares(&loaded.config, targets, checkout) => None,
@@ -145,11 +147,8 @@ pub(super) fn place(
         _ if super::is_gate(lease) => Some("a gate waits for no build lane".into()),
         _ => Some("a run inside another run waits for no build lane".into()),
     };
-    match claim(lease, plan, home, loaded, targets) {
-        Ok(cache) => {
-            let (path, growth) = (cache.directory().to_owned(), cache.growth());
-            (BuildFolder::Ram { path, growth }, Some(cache))
-        }
+    match claim(lease, plan, home, loaded, targets, capacity) {
+        Ok(cache) => (BuildFolder::Ram(cache.directory().to_owned()), Some(cache)),
         Err(no_ram) => {
             let why = no_lane.map(|no_lane| format!("{no_lane}. No RAM folder: {no_ram}"));
             (BuildFolder::Disk(why.unwrap_or(no_ram)), None)
@@ -165,6 +164,7 @@ fn claim(
     home: &Path,
     loaded: &Loaded,
     targets: &[String],
+    capacity: Capacity,
 ) -> Result<Cache, String> {
     if plan.is_none() || lease.is_child_allocation() || lease.is_explicit_share() {
         return Err("checkout builds preserve memory in the enclosing grant".into());
@@ -177,7 +177,10 @@ fn claim(
         &loaded.root,
         &cargo_runs(&loaded.config, targets),
     )?;
-    let cache = lease.ram_builds(budget, spare(lease.runner_memory(), super::is_gate(lease))?)?;
+    let peak = super::forecast::builds_on_disk(lease, capacity.jobs)
+        .and_then(|history| history.highest_peak());
+    let grant = capacity.memory.min(lease.runner_memory());
+    let cache = lease.ram_builds(budget, surplus(grant, peak)?)?;
     seeds.start(cache)
 }
 
@@ -213,13 +216,40 @@ fn ram_budget(home: &Path) -> Result<u64, String> {
     }
 }
 
-/// What a grant can spare for build files. They are charged to it, so half stays with the
-/// compilers and the tests, and a gate, which sizes its tests by its grant, keeps room for one.
-fn spare(grant: u64, gate: bool) -> Result<u64, String> {
-    let kept = if gate { CASE_BYTES } else { 0 };
-    let spare = (grant / 2).min(grant.saturating_sub(kept));
+/// The job count the same Cargo invocation would receive on disk.
+pub(super) struct Capacity {
+    memory: u64,
+    jobs: u32,
+}
+
+impl Capacity {
+    pub(super) fn alone(disk: Allowance, width: u32) -> Self {
+        Self::from_disk(disk, width, 0)
+    }
+
+    pub(super) fn beside(disk: Allowance, width: u32) -> Self {
+        Self::from_disk(disk, width, CASE_BYTES)
+    }
+
+    fn from_disk(disk: Allowance, width: u32, beside: u64) -> Self {
+        let jobs = Table::new(disk, width).compiles(width, (JOB_BYTES, beside));
+        Self {
+            memory: disk.memory,
+            jobs,
+        }
+    }
+}
+
+fn surplus(grant: u64, peak: Option<u64>) -> Result<u64, String> {
+    let peak = peak
+        .filter(|n| *n > 0)
+        .ok_or("no measured disk build at this compiler width")?;
+    let kept = peak.saturating_add(peak.div_ceil(4));
+    let spare = grant.saturating_sub(kept);
     if spare < LEAST {
-        return Err("the grant has no memory to spare for a RAM build folder".into());
+        return Err(
+            "the grant has no memory to spare above the disk build's peak and margin".into(),
+        );
     }
     Ok(spare)
 }
@@ -238,11 +268,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_gate_keeps_room_for_a_test_beside_its_build_files() {
+    fn copies_fit_only_above_a_measured_peak_and_its_margin() {
         let gib = 1 << 30;
-        assert_eq!(spare(8 * gib, true), Ok(4 * gib));
-        assert_eq!(spare(2 * gib, true), Ok(gib / 2));
-        assert!(spare(CASE_BYTES, true).is_err());
-        assert_eq!(spare(CASE_BYTES, false), Ok(CASE_BYTES / 2));
+        assert!(surplus(32 * gib, None).is_err());
+        assert!(surplus(32 * gib, Some(26 * gib)).is_err());
+        assert_eq!(surplus(32 * gib, Some(12 * gib)), Ok(17 * gib));
+    }
+
+    #[test]
+    fn the_compilers_and_tests_keep_the_same_width_with_a_ram_folder() {
+        let disk = Allowance {
+            memory: 32 << 30,
+            most: Some(2 << 30),
+        };
+        let shared = Capacity::beside(disk, 16);
+        assert_eq!(shared.jobs, 15);
+        assert_eq!(Capacity::alone(disk, 16).jobs, 16);
+        assert_eq!(surplus(shared.memory, Some(12 << 30)), Ok(17 << 30));
+        assert_eq!(disk.width(16, CASE_BYTES), 16);
     }
 }

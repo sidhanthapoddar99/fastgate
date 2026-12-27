@@ -136,6 +136,11 @@ pub struct WorkloadHistory {
 }
 
 impl WorkloadHistory {
+    /// Highest whole-scope measurement kept for this workload, including file cache.
+    pub fn highest_peak(&self) -> Option<u64> {
+        self.peaks.runs.iter().map(|run| run.measured.peak).max()
+    }
+
     /// The median recent wall time, or `None` before the first measured run.
     pub fn usual_ms(&self) -> Option<u64> {
         let runs = self.peaks.runs.iter().map(|sample| sample.measured);

@@ -68,6 +68,7 @@ pub(in crate::commands::run) fn gate(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Judged {
     exit: u8,
+    disk_jobs: Option<u32>,
     /// The targets that reused an earlier pass, for all of their parts or for some.
     reused: Vec<String>,
     /// Go's own cache answered cases, which used no memory.
@@ -92,6 +93,7 @@ impl Judged {
         let cached = targets.iter().any(cached_by_go);
         whole.then_some(Self {
             exit,
+            disk_jobs: disk_jobs(targets),
             reused,
             cached,
         })
@@ -103,6 +105,42 @@ impl Judged {
     fn fresh(&self, picked: &[String]) -> bool {
         !picked.iter().any(|name| self.reused.contains(name))
     }
+}
+
+/// A queue thread count can differ from the jobs Cargo actually got. Keep only
+/// one steady compiler width, with no RAM load already in the measured peak.
+fn disk_jobs(targets: &[serde_json::Value]) -> Option<u32> {
+    let mut width = None;
+    for target in targets {
+        if target["build_placement"] == "ram" {
+            return None;
+        }
+        let jobs = &target["compiler_jobs"];
+        if jobs.is_null() {
+            continue;
+        }
+        let start = u32::try_from(jobs["start"].as_u64()?).ok()?;
+        if start == 0
+            || jobs["most"] != start
+            || target["build_placement"] != "disk"
+            || width.is_some_and(|n| n != start)
+        {
+            return None;
+        }
+        width = Some(start);
+    }
+    width
+}
+
+/// A project-wide series per compiler width, including filtered builds. These
+/// samples must never change the queue's requests for its regular workloads.
+pub(super) fn builds_on_disk(lease: &fastgate_queue::Lease, jobs: u32) -> Option<WorkloadHistory> {
+    let project = &lease.record().ticket.who.project;
+    let name = format!("cargo-disk-v1-{jobs}");
+    lease
+        .store()
+        .workload_history(project, &name, fastgate_schedule::model::Class::Suite)
+        .ok()
 }
 
 /// Whether the target reused no pass, and none of its parts did. Its own row names a pass only when
@@ -150,9 +188,16 @@ pub(super) fn record(
     (picked, threads): (&[String], Option<u32>),
     lease: &fastgate_queue::Lease,
 ) {
-    if let (Some(history), Some(judged)) = (history, judged)
+    if let Some(judged) = judged
         && let Some(sample) = MeasuredRun::judged(finished, judged.exit.into())
     {
+        if let Some(jobs) = judged.disk_jobs
+            && finished.kernel_memory_peak.is_some()
+            && let Some(disk) = builds_on_disk(lease, jobs)
+        {
+            let _ = disk.record_pass(sample.clone());
+        }
+        let Some(history) = history else { return };
         let sample = sample.without_loan(lease).started_on(lease.threads());
         let _ = if judged.fresh(picked) {
             history.record_whole(sample, threads.filter(|_| !judged.cached))

@@ -4,7 +4,7 @@
 
 Changed
 
-- On Linux, `ram.budget` now keeps only Rust incremental files in memory for private test builds. The first build stays on disk. After a restart the compiler can reuse that copy. Test programs, including failed ones, stay on disk. Build lanes still take priority. The setting remains off by default.
+- On Linux, `ram.budget` now keeps only Rust incremental files in memory for private test builds. The first build stays on disk. After a restart the compiler can reuse that copy. The queue keeps the same job and test counts and uses only spare room above the measured build peak and a 25% margin. Test programs, including failed ones, stay on disk. Build lanes still take priority. The setting remains off by default.
 - Disk shows the largest project first, how much space is left and when a cleanup preview can help. The same figures are available in `fastgate status --machine --disk --json`.
 - A lone run can finish its CPU check up to 169 ms sooner when the first part of the wait completes a full sample and outside work fits in the reserve.
 

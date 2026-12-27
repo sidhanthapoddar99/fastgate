@@ -5,9 +5,10 @@
 #[cfg(test)]
 mod nested;
 mod seed;
+mod selection;
 
 use super::{Config, Entry, cargo_config, free_choice, namespace, namespace_key, rust_build};
-use fastgate_base::fs::{atomic, memory, size};
+use fastgate_base::fs::{atomic, memory};
 use fastgate_queue::builds::Cache;
 use fastgate_workspace::config::Run;
 use std::collections::BTreeSet;
@@ -54,28 +55,17 @@ impl Seeds {
     }
 
     fn reserve(self, cache: &mut Cache) -> Result<(), String> {
-        let mut needed = 0_u64;
-        for (workspace, src) in self.0 {
-            let name = cache.directory().join(namespace_key(&workspace, &src));
-            let bytes = match size::read(&name) {
-                Some(bytes) => bytes,
-                None => {
-                    let bytes = size::allocated(&src).map_err(|e| e.to_string())?;
-                    size::set(&name, bytes).map_err(|e| e.to_string())?;
-                    bytes
-                }
-            };
-            needed = needed.saturating_add(bytes);
-        }
-        cache.reserve_for_load(needed).map_err(|e| e.to_string())?;
-        begin(cache.directory(), cache.growth())
+        let selected = selection::reserve(self, cache).map_err(|e| e.to_string())?;
+        begin(cache.directory(), cache.growth(), selected)
     }
 }
 
-/// One counter for all workspaces and compilers sharing the pinned checkout. Leave room
-/// for rustc's next generation as well as the copies.
-fn begin(dir: &Path, growth: u64) -> Result<(), String> {
-    let bytes = (growth / 2).to_le_bytes();
+/// One counter and, for a partial load, one selection across the pinned checkout.
+fn begin(dir: &Path, growth: u64, selected: Option<BTreeSet<PathBuf>>) -> Result<(), String> {
+    let mut bytes = (growth / 2).to_le_bytes().to_vec();
+    if let Some(selected) = selected {
+        serde_json::to_writer(&mut bytes, &selected).map_err(|e| e.to_string())?;
+    }
     atomic::write_unflushed(&dir.join(CREDIT), &bytes).map_err(|error| error.cause)
 }
 

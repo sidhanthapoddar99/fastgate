@@ -104,15 +104,13 @@ impl Cache {
 
     /// A small edit says little about the other units a later one may need. Reserve unused
     /// space for their copies and the compiler's next generation, within the original grant.
-    /// Leave other checkouts alone. If the whole load cannot fit, stay on disk.
+    /// Leave other checkouts alone. Only whole crates fitting our own spare bytes may load.
     pub fn reserve_for_load(&mut self, bytes: u64) -> io::Result<()> {
         let left = bytes.saturating_sub(self.retained);
-        let wanted = left.saturating_mul(2);
-        if wanted > self.grant {
-            return Err(io::Error::other(
-                "loading the incremental files exceeds the grant",
-            ));
-        }
+        let wanted = left
+            .saturating_mul(2)
+            .min(self.grant)
+            .min(self.budget.saturating_sub(self.retained));
         if wanted > self.growth {
             bounded_io::within_cutoff(Some(cache_cutoff()), || self.extend(wanted))?;
         }
@@ -793,13 +791,11 @@ mod tests {
         assert!(active.reserve_for_load(260 * MIB).is_err());
         assert_eq!(active.growth(), EDIT, "a partial reservation is not useful");
         drop(held);
-        assert!(active.reserve_for_load(800 * MIB).is_err());
-        assert_eq!(active.growth(), EDIT, "never exceed this grant");
         let busy = disk::lock_catalogue(&disk::root(&store).unwrap()).unwrap();
         assert!(active.reserve_for_load(260 * MIB).is_err());
         drop(busy);
-        active.reserve_for_load(260 * MIB).unwrap();
-        assert_eq!(active.growth(), 512 * MIB);
+        active.reserve_for_load(800 * MIB).unwrap();
+        assert_eq!(active.growth(), 512 * MIB, "never exceed this grant");
         let entry = disk::entry(active.directory().parent().unwrap(), &active.boot).unwrap();
         assert_eq!(entry.growth, active.growth());
     }
