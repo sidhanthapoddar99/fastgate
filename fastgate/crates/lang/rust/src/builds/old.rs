@@ -16,6 +16,7 @@ use super::{cargo_config, native_settings, workspace};
 use crate::clippy;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_base::fs::upkeep::{self, bytes};
+use fastgate_base::fs::{atomic, regular};
 use fastgate_base::ignored::{CACHE_TAG, CARGO_LOCKS};
 use fastgate_base::time::now_ms;
 use fastgate_workspace::config::Run;
@@ -79,6 +80,33 @@ pub struct Cleaned {
     /// What could not be removed, and why.
     #[serde(skip)]
     pub failed: Vec<String>,
+}
+
+const HELPERS: &str = "fastgate-bins";
+const MARKER: &str = ".fastgate-helper";
+const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// Publish before Cargo takes its locks. Only claim a folder we created.
+/// An interrupted first write leaves an unmarked folder that cleanup skips.
+pub(crate) fn helper_folder(root: &Path, key: &str) -> fastgate_diag::Result<PathBuf> {
+    let parent = root.join(HELPERS);
+    let _ = atomic::create_dir(&parent)?;
+    let dir = parent.join(key);
+    if atomic::private_dir_builder().create(&dir).is_ok() || helper_age(&dir).is_some() {
+        atomic::write_unflushed(&dir.join(MARKER), key.as_bytes())?;
+    }
+    Ok(dir)
+}
+
+fn helper_age(dir: &Path) -> Option<Duration> {
+    let key = dir.file_name()?.to_str()?;
+    if !upkeep::is_key(key, 32) || !versions::is_folder(dir) {
+        return None;
+    }
+    let marker = regular::open(&dir.join(MARKER)).ok()??;
+    let when = marker.metadata().ok()?.modified().ok()?;
+    (regular::read_from(marker, 32).ok()? == key.as_bytes())
+        .then(|| when.elapsed().unwrap_or_default())
 }
 
 /// The build folders that `runs` of the checkout at `root` use and that lie in the checkout.
@@ -225,7 +253,13 @@ impl Folder {
         let mut builds = versions::folders(&self.build);
         builds.retain(|dir| clippy::is_own(dir));
         builds.push(self.build.clone());
-        builds.iter().flat_map(|build| profiles(build)).collect()
+        let mut all: Vec<_> = builds.iter().flat_map(|build| profiles(build)).collect();
+        let helpers = self.build.join(HELPERS);
+        if versions::is_folder(&helpers) {
+            let idle = |dir: &PathBuf| helper_age(dir).is_some_and(|age| age > WEEK);
+            all.extend(versions::folders(&helpers).into_iter().filter(idle));
+        }
+        all
     }
 
     /// Makes the folder for what is moved aside. No when something else has its name.
@@ -237,7 +271,7 @@ impl Folder {
 
     /// Moves a profile's old versions aside, or says no when a build holds the profile or the lane.
     fn move_aside(&self, profile: &Path, number: usize, rule: Rule) -> bool {
-        let lane = self.lane.as_deref().map(lane::locked);
+        let lane = self.lane.as_deref().map(hold_lane);
         if lane.as_ref().is_some_and(Option::is_none) {
             return false;
         }
@@ -303,10 +337,24 @@ fn profiles(build: &Path) -> Vec<PathBuf> {
     all
 }
 
+/// A cleanup ends its own lock even if a concurrent fork still has a copy.
+/// Only the lock held by a build should outlive its owner.
+fn hold_lane(dir: &Path) -> Option<FileLock> {
+    upkeep::locked(dir).ok()?.map(FileLock::from_locked)
+}
+
 /// Holds the profile's folder as a build does, or says that a build has it. The caller saw a lock
 /// file there. One that cannot be opened counts as held.
 fn hold(profile: &Path) -> Option<Vec<FileLock>> {
     let lock = |path: PathBuf| FileLock::try_exclusive(File::open(path).ok()?).ok();
+    if helper_age(profile).is_some() {
+        // A final profile lies directly below the helper folder or its target triple.
+        let dirs = versions::folders(profile);
+        let nested = dirs.iter().flat_map(|dir| versions::folders(dir));
+        let profiles = dirs.iter().cloned().chain(nested);
+        let nested = profiles.flat_map(|dir| locks(&dir));
+        return locks(profile).into_iter().chain(nested).map(lock).collect();
+    }
     locks(profile).into_iter().map(lock).collect()
 }
 

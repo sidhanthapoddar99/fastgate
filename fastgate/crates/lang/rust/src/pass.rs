@@ -87,7 +87,7 @@ pub(crate) fn inputs_with(
     let mut found = Found::default();
     let workspace = canonical(&metadata.workspace_root)?;
     let members = local::members(&metadata)?;
-    local::packages(
+    let helpers = local::packages(
         &metadata,
         &members,
         &manifest,
@@ -113,6 +113,11 @@ pub(crate) fn inputs_with(
         doctested(ask, listed, (root, &cwd, &manifest), &metadata, &mut found);
     }
     let mut facts = vec![Fact::plain("cargo", cargo?), Fact::plain("rustc", rustc)];
+    // Older passes can describe an integration test that started another
+    // build's binary. Retire those passes even when this run selects it alone.
+    if helpers && !test.doc_only && crate::runner::args::integration(&test.build.targets) {
+        facts.push(Fact::plain("Cargo binary helpers", "1"));
+    }
     if !runtime.is_empty() {
         // The config files already key the values. Record which defaults actually
         // apply without binding relative paths to this checkout's absolute root.

@@ -2,6 +2,8 @@
 //! them take turns: a build on every thread of the run, a doctest pass on its check's own. A check
 //! that is done gives its threads back while another still tests.
 
+mod helpers;
+
 use super::rust_group::wide as run;
 use super::rust_pool::{boundary, log, workspace, workspace_of};
 use crate::common::cargo::{generate_lockfile, write_crate};

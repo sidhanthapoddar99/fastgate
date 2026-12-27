@@ -3,6 +3,13 @@
 
 use fastgate_workspace::config::{RustBuild, RustTargets};
 
+pub(super) mod helpers;
+
+/// A call may build the programs that its integration tests start.
+pub(crate) fn integration(targets: &RustTargets) -> bool {
+    targets.is_default() || targets.tests || !targets.named.is_empty()
+}
+
 /// The same Cargo build inputs for the Rust targets and the doctest pass.
 pub(super) fn cargo_args(build: &RustBuild) -> Vec<String> {
     let mut args = cargo_selection_args(build);

@@ -1,6 +1,7 @@
 //! Green build days, independent of file times and the current checkout.
 
 use super::*;
+use std::os::fd::AsFd;
 
 impl Fixture {
     fn lane(&self) -> Folder {
@@ -58,7 +59,9 @@ fn building_days_keep_active_worktrees_and_matching_incremental_versions() {
     f.versions("debug", "app", 4, 24);
     f.days(10, &[(&a, 8), (&b, 10), (&expired, 5)]);
     let lane = f.lane();
-    let held = lane::locked(f.root.path()).unwrap();
+    let held = hold_lane(f.root.path()).unwrap();
+    // A fork in another thread duplicates the descriptor until the child calls exec.
+    let _child = held.as_fd().try_clone_to_owned().unwrap();
     assert!(lane.clean(None, RULE).busy);
     assert!(expired.exists());
     drop(held);
@@ -136,4 +139,36 @@ fn building_days_alternate_compilers_and_features_across_a_holiday() {
         assert_eq!(lane.clean(None, RULE).versions, 0);
         assert!(units.keys().all(|key| lane.build.join(key).exists()));
     }
+}
+
+#[test]
+fn only_idle_marked_helper_folders_go_and_a_build_protects_them() {
+    let f = Fixture::new();
+    let folder = f.lane();
+    let make = |digit: &str, age: u64, valid: bool| {
+        let key = digit.repeat(32);
+        let name = format!("target/fastgate-bins/{key}");
+        let marker = f.write(
+            &format!("{name}/.fastgate-helper"),
+            if valid { &key } else { "other" },
+        );
+        let then = SystemTime::now() - std::time::Duration::from_secs(age * 24 * HOUR);
+        File::open(marker).unwrap().set_modified(then).unwrap();
+        f.write(&format!("{name}/debug/.cargo-lock"), "");
+        f.path(&name)
+    };
+    let old = make("a", 8, true);
+    let recent = make("b", 6, true);
+    let wrong = make("?", 8, true);
+    let foreign = make("c", 8, false);
+    let missing = make("d", 8, true);
+    fs::remove_file(missing.join(".fastgate-helper")).unwrap();
+    assert_eq!(folder.size(RULE).old_versions, 1);
+    let held = hold(&old.join("debug")).unwrap();
+    assert!(folder.clean(None, RULE).busy);
+    assert!(old.exists());
+    drop(held);
+    assert_eq!(folder.clean(None, RULE).versions, 1);
+    assert!(!old.exists());
+    assert!(recent.exists() && wrong.exists() && foreign.exists() && missing.exists());
 }

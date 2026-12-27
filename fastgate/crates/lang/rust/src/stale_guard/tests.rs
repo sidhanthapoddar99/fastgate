@@ -79,6 +79,7 @@ fn compact_unit_record_round_trips_every_variant_and_special_paths() {
         wrappers: "w=/usr/bin/sccache|1|2|3|4.5|6.7|493".to_owned(),
         dep_info: Some((out.join("debug/build/a/1111111111111111/out/a.d"), stat)),
         inputs,
+        helpers: Some(out.join("helper binaries")),
         env: BTreeSet::from(["NAME\twith tab".to_owned(), "PLAIN".to_owned()]),
         named: true,
     };
@@ -121,6 +122,7 @@ fn clock_going_backwards_forgets_only_that_checkouts_records_in_shared_build_dir
         wrappers: String::new(),
         dep_info: None,
         inputs: BTreeMap::new(),
+        helpers: None,
         env: BTreeSet::new(),
         named: false,
     };

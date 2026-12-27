@@ -201,7 +201,7 @@ pub(crate) fn group_is_held(
     Some(held.is_there())
 }
 
-fn profile_key(build: &RustBuild) -> String {
+pub(super) fn profile_key(build: &RustBuild) -> String {
     if build.profile.is_some() || build.settings.profile.is_empty() {
         return String::new();
     }

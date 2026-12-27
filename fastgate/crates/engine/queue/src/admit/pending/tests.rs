@@ -194,3 +194,26 @@ fn a_deadline_that_cuts_a_read_short_is_no_fault_of_the_files() {
     let real = answer(crate::store::io(dir.path(), "read", &denied), now, None);
     assert_eq!(real.code.id, code::QUEUE_IO.id, "a real fault");
 }
+
+/// A machine sample can run out of the very same time as a queue file.
+#[test]
+fn an_expired_wait_interrupting_a_machine_read_reports_the_admission_deadline() {
+    let now = Instant::now();
+    let run = RunId::new("late").expect("id");
+    let answer = |end, error: std::io::Error| {
+        let cause = format!("memory.max could not be read: {error}");
+        let fault = fastgate_diag::Diagnostic::error(&code::MACHINE_UNREADABLE, cause);
+        super::late(
+            fault.boxed(),
+            super::WaitFor(Wait::Until(end), None),
+            &run,
+            None,
+        )
+    };
+    let timeout = fastgate_base::bounded_io::read_timeout;
+    assert_eq!(answer(now, timeout()).code.id, code::COMMAND_NOT_RUN.id);
+    let early = answer(now + Duration::from_secs(60), timeout());
+    assert_eq!(early.code.id, code::MACHINE_UNREADABLE.id);
+    let denied = answer(now, std::io::ErrorKind::PermissionDenied.into());
+    assert_eq!(denied.code.id, code::MACHINE_UNREADABLE.id);
+}

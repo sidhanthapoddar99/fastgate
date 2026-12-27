@@ -247,6 +247,7 @@ impl Session {
             wrappers,
             dep_info,
             inputs,
+            helpers: self.helper_folder(&read.env).map(Path::to_owned),
             env: read.env,
             named: read.named,
         })
