@@ -127,7 +127,11 @@ fn the_projects_own_xdist_is_reported_by_its_controller() {
         .collect();
     expected.insert(0, ("tests/test_a.py test_dies".to_owned(), Failed, Some(0)));
     assert_eq!(found, expected);
-    assert!(loaded(&ran.events).is_empty());
+    assert!(loaded(&ran.events).contains(&"tests/test_a.py"));
+    let worker = "import importlib, os\nimportlib.import_module(os.environ['PYTEST_XDIST_WORKER'])\n\ndef test_one(): pass\n";
+    let distinct = Project::new(&[("test_one.py", worker), ("gw0.py", ""), ("gw1.py", "")]);
+    let both = distinct.run_pytest(json!({}), &["-n", "2"]);
+    assert_eq!(loaded(&both.events), ["gw0.py", "gw1.py", "test_one.py"]);
     let ran = project.run_pytest(json!({ "mine": ["tests/test_a.py"] }), &["-n", "2"]);
     assert!(!ran.success && results(&ran.events).is_empty());
 }

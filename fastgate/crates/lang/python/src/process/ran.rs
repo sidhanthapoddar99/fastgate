@@ -24,6 +24,7 @@ const PAST_CAP: &str = "Timeout (";
 pub(crate) struct Ran {
     /// Each file in the order its first case started.
     pub order: Vec<String>,
+    pub modules: Vec<String>,
     /// Local plugins registered in this process.
     pub plugins: Vec<(PathBuf, [u8; 32])>,
     /// Its files in the order it runs them, when it said so, and how many of the last ones it gave to
@@ -119,6 +120,7 @@ impl Ran {
                 }
             }
             Event::File(end) if end.finished => drop(self.files.insert(end.file, end.ms)),
+            Event::Modules { paths, .. } => self.modules.extend(paths),
             Event::Plugin { path, digest } => {
                 if let Some(bytes) = fastgate_base::hex::decode32(&digest) {
                     self.plugins.push((path.into(), bytes));

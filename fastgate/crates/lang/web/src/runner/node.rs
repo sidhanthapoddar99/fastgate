@@ -225,6 +225,7 @@ fn take(results: &mut Results<'_>, now: &mut Option<CaseKey>, event: Event) {
     match event {
         Event::Now(it) if it.own => *now = Some(it.key),
         Event::File(_) => *now = None,
+        Event::Modules { paths, .. } => results.built.loaded_modules(paths),
         Event::Start(start) => results.tool = Some(format!("{} {}", start.tool, start.version)),
         Event::Case(case) => results.case(case.result()),
         Event::Fault { message } => results.errors.push(message),

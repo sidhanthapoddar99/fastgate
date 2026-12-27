@@ -206,3 +206,51 @@ fn settings_around_the_project_leave_its_pass() {
         state(&project, name, "fresh");
     }
 }
+
+fn outside(tool: &str, modules: &str, test: &str) {
+    let web = boundary(&format!(
+        "paths: [web/**]\ntest: {{ unit: {{ tool: {tool} }} }}\n"
+    ));
+    let manifest = format!("{{ \"devDependencies\": {{ \"{tool}\": \"*\" }} }}\n");
+    let other = test.replace("value", "second");
+    let project = Project::of(
+        Sample::new(),
+        &[
+            (".fastgate/fastgate.yaml", ALL),
+            (".fastgate/boundaries/web.yaml", &web),
+            (".gitignore", "node_modules\n"),
+            ("package.json", &manifest),
+            ("web/a.test.js", test),
+            ("web/b.test.js", &other),
+            ("shared/second.js", "module.exports = 1;"),
+            ("shared/value.js", "module.exports = 1;"),
+            ("shared/unused.js", "module.exports = 1;"),
+        ],
+    );
+    let packages = std::env::var(modules).expect("the packages of the tool");
+    std::os::unix::fs::symlink(packages, project.root().join("node_modules")).expect("a link");
+    state(&project, "before", "fresh");
+    project.write("shared/unused.js", "module.exports = 33;");
+    state(&project, "unrelated module", "reused");
+    for file in ["shared/value.js", "shared/second.js"] {
+        super::loaded_edit(&project, "web.unit", file, "module.exports = 33;");
+    }
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST"]
+fn jest_counts_loaded_modules_outside_the_boundary() {
+    outside(
+        "jest",
+        "FG_WEB_JEST",
+        "test('value', () => expect(require('../shared/value')).toBe(1));",
+    );
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST"]
+fn vitest_counts_loaded_modules_outside_the_boundary() {
+    let test = "import { expect, test } from 'vitest';\nimport value from '../shared/value.js';\n\
+                test('value', () => expect(value).toBe(1));";
+    outside("vitest", "FG_WEB_VITEST", test);
+}

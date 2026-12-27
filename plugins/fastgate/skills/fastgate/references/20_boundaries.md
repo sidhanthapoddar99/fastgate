@@ -24,7 +24,7 @@ This gives `api.lint`, `api.format`, `api.typecheck` and `api.unit`, the group w
 ## Cut the code into boundaries
 
 - **One language for each boundary.** A frontend and a backend are two boundaries. JavaScript files may lie in a TypeScript boundary. Two boundaries of different languages may name the same paths.
-- **`uses` names the boundaries whose files its checks need too.** An edit in `shared` runs the checks of each boundary with `uses: [shared]`, and not the other way round. It follows further: when `shared` uses `schema`, an edit in `schema` runs them as well. **Python, TypeScript and JavaScript tests need the line for each boundary that they import**, because nobody asks their test tools what they loaded. `fastgate check` names a line that is missing (FG2068): run it after a new import across boundaries.
+- **`uses` names the boundaries whose files its checks need too.** An edit in `shared` runs the checks of each boundary with `uses: [shared]`, and not the other way round. It follows further: when `shared` uses `schema`, an edit in `schema` runs them as well. **Python, TypeScript and JavaScript tests need the line for each boundary that they import**, because the files learned from pytest, Vitest or Jest can be incomplete and a new machine has no record. `fastgate check` names a line that is missing (FG2068): run it after a new import across boundaries.
 - **Leave ignored folders out of `paths`** where you can. `apps/**` also reaches a folder of output that Git ignores, and when something writes there while tests run, they can lose their pass.
 - **A boundary may have no language**, only `paths`: for files that others use, such as a lockfile, a schema or a toolchain file. Without a language it can hold `custom` commands.
 - Leave files out with `!`: `paths: [services/api/**, "!services/api/tmp/**"]`. The last match wins.
@@ -201,7 +201,7 @@ With no boundary `root`, Rust looks for `Cargo.toml` in the group's folder and i
 
 fastgate sees by itself the files of the boundary and of `uses`, what a Rust or C build read, and on Linux many files that a test opens. Name the rest, because an edit to a file that nobody counts leaves an old pass standing:
 
-- `reads: [docs/**, testdata/orders.json]`: the content of these files counts. **A doc counts only here, never through `paths`,** also when it lies in the own boundary. `02_config.md` § What counts for a pass, and `.fastignore` says what a doc is. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing.
+- `reads: [docs/**, testdata/orders.json]`: the content of these files counts. A document in `paths` alone does not count. A file that pytest collected cases from counts after that run. `02_config.md` § What counts for a pass, and `.fastignore` says what a doc is. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing.
 - Use `reads: ["data/**", "!data/generated/**", "data/generated/keep.json"]` to leave out generated files except one. The last matching line wins, including a line that names a parent folder. A file that also counts through `paths` or `uses` still counts that way.
 - `looks: [.insta.yaml]`: plain paths (files or folders) where only whether something is there and its kind count, not its content.
 - `writes: [api/snapshots/**]`: files of the project that the tests write again. Without it a test that changes a counted file loses its pass (FG6038).

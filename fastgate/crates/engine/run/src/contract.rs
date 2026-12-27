@@ -312,6 +312,13 @@ pub struct Built {
 }
 
 impl Built {
+    /// Whole-group additions only. Failure to see a module in one worker says
+    /// nothing about what the other workers read.
+    pub fn loaded_modules(&mut self, paths: impl IntoIterator<Item = String>) {
+        let inputs = self.compiled_inputs.get_or_insert_default();
+        inputs.loaded.extend(paths.into_iter().map(PathBuf::from));
+    }
+
     /// A project file the runner loaded, checked and saved like a compiler input.
     pub fn loaded_file(&mut self, root: &Path, path: &Path, digest: [u8; 32]) {
         use std::path::Component;
