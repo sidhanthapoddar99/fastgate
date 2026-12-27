@@ -3,6 +3,8 @@
 //! Language-neutral so any runner that produces per-program [`Facts`] (CMake today, Rust single
 //! binaries later) can keep per-program passes on the existing run graph with no second store.
 
+mod sample;
+
 use fastgate_cache::declared::{RunInputs, Stamps};
 use fastgate_cache::graph::{
     Asked, Beside, Builds, Built, End, Files, Origin, Purpose, Question, ReadFiles, Row, Things,
@@ -126,11 +128,10 @@ impl ProgramGraph {
 
     /// Looks up all `(case_id, key)` pairs in one batched graph read, returning each entry's
     /// decision, graph work, and any checked observed stamps on a matching pass.
-    pub fn look_many(
+    fn look_many(
         &self,
         mode: Mode,
         entries: &[(&str, &Key)],
-        draw: &mut dyn FnMut() -> bool,
     ) -> Vec<(Look, Work, Vec<InputStamp>)> {
         let works: Vec<Work> = entries
             .iter()
@@ -148,8 +149,7 @@ impl ProgramGraph {
             .into_iter()
             .zip(answers)
             .map(|(work, answer)| match answer {
-                Ok(answer) if !draw() => (Look::Kept, work, answer.artifacts),
-                Ok(_) => (Look::Check, work, Vec::new()),
+                Ok(answer) => (Look::Kept, work, answer.artifacts),
                 Err(_) => (Look::Run, work, Vec::new()),
             })
             .collect()
@@ -205,7 +205,7 @@ pub struct Programs {
     before_inputs: Option<Arc<RunInputs>>,
     graph: Option<ProgramGraph>,
     reds: ProgramReds,
-    sample: Mutex<SampleRate>,
+    sample: (SampleRate, Option<fastgate_schedule::run_table::Allowance>),
     data_reads: Mutex<Option<DataReads>>,
     kept_observed: Mutex<Vec<InputStamp>>,
     rows: Mutex<Vec<Row>>,
@@ -220,7 +220,7 @@ impl Programs {
         before_inputs: Option<Arc<RunInputs>>,
         graph: Option<ProgramGraph>,
         reds: ProgramReds,
-        sample: SampleRate,
+        sample: (SampleRate, Option<fastgate_schedule::run_table::Allowance>),
     ) -> Self {
         Self {
             mode,
@@ -229,7 +229,7 @@ impl Programs {
             before_inputs,
             graph,
             reds,
-            sample: Mutex::new(sample),
+            sample,
             data_reads: Mutex::default(),
             kept_observed: Mutex::default(),
             rows: Mutex::default(),
@@ -246,18 +246,37 @@ impl Programs {
             None,
             None,
             reds,
-            SampleRate::NEVER,
+            (SampleRate::NEVER, None),
         )
     }
 
     /// Looks up all `(case_id, key)` pairs in one batched graph read and stages checked observed
     /// stamps of kept passes so the group row inherits them.
-    pub fn look_many(&self, entries: &[(&str, &Key)]) -> Vec<(Look, Option<ProgramWork>)> {
+    pub fn look_many(
+        &self,
+        entries: &[(&str, &Key)],
+        history: &[super::CasePriority],
+        width: u32,
+        independent: impl Fn(usize) -> bool,
+    ) -> Vec<(Look, Option<ProgramWork>)> {
         let Some(graph) = &self.graph else {
             return entries.iter().map(|_| (Look::Run, None)).collect();
         };
-        let rate = *self.sample.lock().unwrap_or_else(PoisonError::into_inner);
-        let looked = graph.look_many(self.mode, entries, &mut || rate.draw(1).is_some());
+        let (rate, memory) = self.sample;
+        let mut looked = graph.look_many(self.mode, entries);
+        if rate != SampleRate::NEVER {
+            let hits = entries
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| looked[*i].0 == Look::Kept)
+                .map(|(i, (name, _))| (i, *name));
+            let checks = sample::checks(hits, history, width, memory, independent, || {
+                rate.sample().unwrap_or(true)
+            });
+            for index in checks {
+                looked[index].0 = Look::Check;
+            }
+        }
         let mut observed = self
             .kept_observed
             .lock()
