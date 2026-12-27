@@ -89,6 +89,10 @@ pub struct Table {
     more: Option<More>,
     /// The cases that run beyond the run's slots, on the cores that the others leave idle.
     beyond: u32,
+    /// Cases started beyond a plain run's slots, in arrival order. Each saves
+    /// these bytes once it takes a slot. A gate always pays the full charge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extras: Vec<(String, u64)>,
     /// Why nothing of the run may start any more. It never changes back.
     refused: Option<String>,
 }
@@ -146,6 +150,7 @@ impl Table {
             waiting: BTreeMap::new(),
             more: None,
             beyond: 0,
+            extras: Vec::new(),
             refused: None,
         }
     }
@@ -269,6 +274,7 @@ impl Table {
 
     fn gone(&mut self, member: &str) {
         self.cases.remove(member);
+        self.extras.retain(|(who, _)| who != member);
         self.long_ended(member);
         self.held.remove(member);
         self.waiting.retain(|_, (who, ..)| who != member);

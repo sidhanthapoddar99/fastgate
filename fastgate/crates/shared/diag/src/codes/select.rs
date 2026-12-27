@@ -128,6 +128,15 @@ change the exit code.",
     next: Some("fastgate run --no-cache"),
 };
 
+pub const CARGO_OFFLINE: Code = Code {
+    id: "FG4028",
+    exit: ExitClass::Usage,
+    title: "Cargo could not supply the dependency graph offline",
+    explain: "Without the resolved graph fastgate cannot tell which packages a source edit reaches. \
+It keeps the full package selection. Check that Cargo can resolve the workspace offline.",
+    next: Some("cargo metadata --offline --all-features --format-version 1"),
+};
+
 pub const ALL: &[&Code] = &[
     &BAD_GLOB,
     &RULE_MATCHES_NOTHING,
@@ -140,4 +149,5 @@ pub const ALL: &[&Code] = &[
     &STALE_DATA_NAME,
     &TOOL_UNANSWERED,
     &WRAPPER_UNSEEN,
+    &CARGO_OFFLINE,
 ];

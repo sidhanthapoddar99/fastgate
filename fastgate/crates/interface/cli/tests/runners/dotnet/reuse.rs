@@ -247,6 +247,7 @@ fn a_pass_rests_on_the_settings_above_the_boundary() {
     assert!(reused(&project, dir));
     for (file, text) in [
         ("Directory.Build.props", "<Project></Project>"),
+        ("Directory.Build.targets", "<Project/>"),
         ("Directory.Packages.props", "<Project/>"),
         ("nuget.config", "<configuration/>"),
         ("global.json", "{}"),

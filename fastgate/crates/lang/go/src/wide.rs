@@ -34,7 +34,11 @@ impl Package {
 }
 
 /// The wide packages of one target, each with why.
-pub(crate) struct Wide(BTreeMap<String, Reason>);
+pub(crate) struct Wide {
+    reasons: BTreeMap<String, Reason>,
+    /// Original packages matched by the command, including packages with no tests.
+    pub(crate) selected: Vec<String>,
+}
 
 struct Reason {
     why: String,
@@ -64,17 +68,30 @@ impl Wide {
                 wide.insert(tested.to_owned(), why);
             }
         }
-        Ok(Self(wide))
+        let selected = packages
+            .values()
+            .filter(|p| !p.r#match.is_empty() && p.for_test.is_empty())
+            .map(|p| p.import_path.clone())
+            .collect();
+        Ok(Self {
+            reasons: wide,
+            selected,
+        })
+    }
+
+    /// Whether a later run might save time by listing the packages before it starts testing.
+    pub(crate) fn mixed(&self) -> bool {
+        !self.reasons.is_empty() && self.reasons.len() < self.selected.len()
     }
 
     /// Why the package's tests run again each time, when they do.
     pub(crate) fn why(&self, package: &str) -> Option<&str> {
-        self.0.get(package).map(|reason| reason.why.as_str())
+        self.reasons.get(package).map(|reason| reason.why.as_str())
     }
 
     /// Whether the package's tests read no Go source but what they are built from.
     pub(crate) fn reads_no_other_source(&self, package: &str) -> bool {
-        self.0
+        self.reasons
             .get(package)
             .is_none_or(|reason| !reason.reads_source)
     }

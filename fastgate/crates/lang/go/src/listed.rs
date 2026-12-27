@@ -21,7 +21,7 @@ EmbedFiles,EmbedPatterns,TestEmbedPatterns,XTestEmbedPatterns",
 /// pass probe, which only reads file names.
 pub(crate) const IMPORTS: &[&str] = &[
     "-json=ImportPath,Name,Dir,Standard,Module,Imports,CgoFiles,SwigFiles,\
-SwigCXXFiles,GoFiles,TestImports,XTestImports",
+SwigCXXFiles,GoFiles,TestImports,XTestImports,Match,ForTest",
 ];
 
 /// List the packages of the test programs and their dependencies, with the output the caller reads.

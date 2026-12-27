@@ -181,8 +181,8 @@ fn a_doctest_call_starts_on_a_slot_of_its_own() {
     let mut table = full(64 * CASE, 2);
     let call = Ask::Case {
         place: 2,
-        next: ANY,
-        each: CASE,
+        next: Next::Doctest,
+        each: JOB,
         job: Some(JOB),
     };
     look(&mut table, (0, 0, 2));
@@ -192,6 +192,29 @@ fn a_doctest_call_starts_on_a_slot_of_its_own() {
         granted(&mut table, "b", call).map(|room| room.jobs),
         Some(1)
     );
+}
+
+#[test]
+fn a_doctest_on_one_slot_only_borrows_a_free_build_turn() {
+    let mut table = table(32 * JOB, 8);
+    let either = |place| Ask::Case {
+        place,
+        next: ANY,
+        each: CASE,
+        job: Some(JOB),
+    };
+    assert_eq!(jobs(&mut table, "builder", build(0, 4)), Some(4));
+    let native = granted(&mut table, "first", either(1)).unwrap();
+    assert_eq!(native.jobs, 0, "only native cases may join the build");
+    granted(&mut table, "builder", Ask::LongEnded);
+    let doc = granted(&mut table, "first", either(1)).unwrap();
+    assert_eq!(doc.jobs, 1);
+    assert_eq!(jobs(&mut table, "other", either(3)), Some(0));
+    assert!(!starts(&mut table, "late", build(2, 4)));
+    granted(&mut table, "first", Ask::CaseEnded { room: native });
+    assert!(!starts(&mut table, "late", build(2, 4)));
+    granted(&mut table, "first", Ask::CaseEnded { room: doc });
+    assert_eq!(jobs(&mut table, "late", build(2, 4)), Some(4));
 }
 
 /// A case that failed the last time meets no more load than the run's threads allow: it waits for a
@@ -370,4 +393,86 @@ fn memory_of_its_own_takes_the_place_of_a_loan() {
     let table = table.raised(gate(3 * CASE));
     assert_eq!((table.allowance.memory, table.lent), (3 * CASE, CASE));
     assert_eq!(table.raised(gate(8 * CASE)).lent, 0);
+}
+
+#[test]
+fn a_case_taking_the_doctest_slot_returns_the_extra_memory_at_once() {
+    let gib = 1024 * MIB;
+    let mut table = Table::new(plain_run(2 * gib, 2), 2);
+    let either = Ask::Case {
+        place: 0,
+        next: ANY,
+        each: CASE,
+        job: Some(JOB),
+    };
+    let doc = granted(&mut table, "a", either).unwrap();
+    assert_eq!(doc.jobs, 1);
+    let native = granted(&mut table, "a", case(0)).unwrap();
+    assert!(!starts(&mut table, "b", case(1)));
+    assert_eq!(uses(&mut table), 1);
+    lend(&mut table, 1);
+    let extra = granted(&mut table, "b", case(1)).unwrap();
+    assert_eq!(extra.bytes, CASE);
+    assert!(!starts(&mut table, "b", case(1)));
+    granted(&mut table, "a", Ask::CaseEnded { room: doc });
+    assert_eq!(table.held(true).bytes, 2 * gib);
+    assert_eq!(uses(&mut table), 1, "one loan still covers the next case");
+    let last = granted(&mut table, "b", case(1)).unwrap();
+    assert_eq!(table.held(true).bytes, 2 * gib + CASE);
+    granted(&mut table, "b", Ask::CaseEnded { room: extra });
+    assert_eq!(lend(&mut table, 0), 0);
+    assert_eq!(table.held(true).bytes, 2 * gib);
+    granted(&mut table, "a", Ask::CaseEnded { room: native });
+    granted(&mut table, "b", Ask::CaseEnded { room: last });
+    assert_eq!(table.held(true), Room::default());
+}
+
+#[test]
+fn a_doctest_never_requests_or_consumes_a_loan() {
+    let mut table = table(2 * CASE, 3);
+    assert!(starts(&mut table, "a", case(0)));
+    assert!(starts(&mut table, "a", case(0)));
+    let only = Ask::Case {
+        place: 1,
+        next: Next::Doctest,
+        each: JOB,
+        job: Some(JOB),
+    };
+    assert!(!starts(&mut table, "b", only));
+    assert_eq!(granted(&mut table, "run", IDLE).unwrap().bytes, 0);
+    lend(&mut table, 2);
+    assert!(!starts(&mut table, "b", only));
+    let either = Ask::Case {
+        place: 1,
+        next: ANY,
+        each: CASE,
+        job: Some(JOB),
+    };
+    assert_eq!(jobs(&mut table, "b", either), Some(0));
+}
+
+#[test]
+fn a_case_can_use_an_idle_core_when_its_doctest_cannot() {
+    let mut table = full(64 * CASE, 2);
+    let either = Ask::Case {
+        place: 2,
+        next: ANY,
+        each: CASE,
+        job: Some(JOB),
+    };
+    look(&mut table, (0, 0, 2));
+    assert_eq!(jobs(&mut table, "b", either), Some(0));
+}
+
+#[test]
+fn a_compiler_job_cannot_displace_two_native_cases() {
+    let mut table = table(2 * CASE, 2);
+    let either = Ask::Case {
+        place: 0,
+        next: ANY,
+        each: CASE,
+        job: Some(JOB),
+    };
+    assert_eq!(jobs(&mut table, "a", either), Some(0));
+    assert_eq!(jobs(&mut table, "a", either), Some(0));
 }

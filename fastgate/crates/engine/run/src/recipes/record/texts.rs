@@ -61,12 +61,19 @@ pub(in crate::recipes) mod digests {
         to.serialize_str(&all)
     }
 
-    pub(in crate::recipes) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(in crate::recipes) fn deserialize<
+        'de,
+        D: Deserializer<'de>,
+        T: From<BTreeMap<String, String>>,
+    >(
         from: D,
-    ) -> Result<BTreeMap<String, String>, D::Error> {
+    ) -> Result<T, D::Error> {
         let all = String::deserialize(from)?;
         let entry = |entry| pair(entry).map(|(digest, path)| (path.to_owned(), digest.to_owned()));
-        each(&all).map(entry).collect()
+        each(&all)
+            .map(entry)
+            .collect::<Result<BTreeMap<_, _>, _>>()
+            .map(T::from)
     }
 }
 
@@ -124,7 +131,7 @@ mod tests {
             inputs: names.map(sealed).into(),
             made: Files {
                 each: made.into(),
-                seen: None,
+                ..Files::default()
             },
             ..Record::default()
         };

@@ -10,7 +10,6 @@ use super::{
 };
 use crate::commands::recipes::{Due, Kitchen, shown, unkept};
 use crate::frame::events::seen::Seen;
-use awaited::parts;
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_queue::run_table::Suite;
@@ -44,11 +43,6 @@ impl Awaited {
     /// Whether recipes run beside the leaves now.
     pub(super) fn cooking(&self) -> bool {
         self.inner.cooking()
-    }
-
-    /// How many parts of the run's threads the recipes still hold.
-    pub(super) fn parts(&self) -> usize {
-        self.inner.parts()
     }
 
     /// Whether the leaf may not start yet.
@@ -89,13 +83,12 @@ impl Awaited {
         self.inner.looks_later()
     }
 
-    fn ended(&mut self, recipe: &str) -> Option<String> {
+    pub(super) fn ended(&mut self, recipe: &str) {
         let before = self.inner.free.clone();
-        let part = self.inner.ended(recipe);
+        self.inner.ended(recipe);
         for id in self.inner.free.difference(&before) {
             self.fresh_after_recipe.insert(id.clone());
         }
-        part
     }
 
     fn all_ended(&mut self) {
@@ -158,7 +151,7 @@ impl Driver<'_, '_> {
             .map(|id| (*id).clone())
             .collect();
         let ran = self.kitchen((dir, self.width), &stopped, |kitchen| {
-            kitchen.cook(due, &|name, told| self.show(name, told))
+            kitchen.cook(due, &|name, told| self.show(name, told), None)
         })?;
         add(batch, &ran);
         if !ran.is_empty() {
@@ -170,9 +163,8 @@ impl Driver<'_, '_> {
         Ok(None)
     }
 
-    /// Starts the recipes on a thread of their own. They hold half of the run's threads, rounded
-    /// down, because a suite starts on no less than half beside work whose end nobody knows. Each
-    /// recipe may use as many as that, and its part of them goes back as soon as it has ended.
+    /// Leave enough threads for a parallel suite to start. Only ready blocks ask for their
+    /// measured width. Later waves resize the same row as their dependencies finish.
     pub(super) fn cook_beside<'scope, 'env>(
         &'env self,
         scope: &'scope thread::Scope<'scope, 'env>,
@@ -180,8 +172,14 @@ impl Driver<'_, '_> {
         (due, dir): (Due, &'env Folder),
         (send, abort): (mpsc::Sender<WorkerEvent>, &'env AtomicBool),
     ) -> Result<(), Failure> {
-        let (run, width) = (RunId::generate(), batch.width / 2);
-        Self::fund_recipes(batch, &run, width)?;
+        let run = RunId::generate();
+        let width = batch.width / 2;
+        let slots = due.initial(self.work.loaded, width);
+        let table = batch
+            .suites
+            .table()
+            .ok_or_else(|| fault("the run table is missing"))?;
+        Self::fund_recipes(batch, &run, slots)?;
         let cook = move || {
             let stopped = || self.stop_for(&run) || abort.load(Ordering::Acquire);
             let tells = |name: &str, told| {
@@ -192,7 +190,20 @@ impl Driver<'_, '_> {
             };
             let cook = || {
                 panic_for_test();
-                self.kitchen((dir, width), &stopped, |kitchen| kitchen.cook(due, &tells))
+                // The first request was paid before the checks started. Ask again after
+                // a change, or when there was room for only part of the last request.
+                let held = std::cell::Cell::new(Some(slots as usize));
+                let share = |wanted: usize| {
+                    if held.get() == Some(wanted) {
+                        return Ok(wanted);
+                    }
+                    let got = table.processes(run.as_str(), (wanted as u32, 0))? as usize;
+                    held.set((got == wanted).then_some(got));
+                    Ok(got)
+                };
+                self.kitchen((dir, width), &stopped, |kitchen| {
+                    kitchen.cook(due, &tells, Some(&share))
+                })
             };
             let ended = catch_unwind(AssertUnwindSafe(cook));
             let ended = ended.unwrap_or_else(|_| Err(fault("the recipes' supervisor panicked")));
@@ -202,41 +213,26 @@ impl Driver<'_, '_> {
         started.map(drop).map_err(output_fault)
     }
 
-    /// Takes the threads of the recipes of `run`, in [`parts`]. They start before every target, so
-    /// the threads are free.
-    fn fund_recipes(batch: &mut Batch, run: &RunId, width: u32) -> Result<(), Failure> {
-        for (at, slots) in parts(width, batch.recipes.inner.left).enumerate() {
-            let name = format!("{run}.{at}");
-            let part = Suite {
-                place: 0,
-                slots,
-                processes: 0,
-                each: 0,
-                passes: false,
-            };
-            let begun = batch.suites.begin(&name, part).map_err(fault)?;
-            begun.map_err(|_| fault("the shared recipes found the run's threads in use"))?;
-            batch.recipes.inner.parts.push(name);
-        }
+    /// Register the ready commands before any suite can take their slots.
+    fn fund_recipes(batch: &mut Batch, run: &RunId, slots: u32) -> Result<(), Failure> {
+        let suite = Suite {
+            place: 0,
+            slots,
+            processes: 0,
+            each: 0,
+            passes: false,
+        };
+        let begun = batch.suites.begin(run.as_str(), suite).map_err(fault)?;
+        begun.map_err(|_| fault("the shared recipes found the run's threads in use"))?;
+        batch.recipes.inner.run = Some(run.to_string());
         Ok(())
     }
 
-    /// A recipe ended or stays as it is, so its part of the threads goes back. Behind one that
-    /// failed, a leaf's own worker says so.
-    pub(super) fn recipe_ended(batch: &mut Batch, recipe: &str) -> Result<(), Failure> {
-        match batch.recipes.ended(recipe) {
-            Some(part) => batch.suites.end(&part, None).map_err(fault),
-            None => Ok(()),
-        }
-    }
-
-    /// All recipes have ended, so the rest of their threads is free. An error leaves these held,
-    /// because a process of a recipe may live on.
+    /// A fault leaves the row held because a command may live on.
     pub(super) fn recipes_ended(batch: &mut Batch, ended: Cooked) -> Result<(), Failure> {
-        let parts = std::mem::take(&mut batch.recipes.inner.parts);
         add(batch, &ended?);
-        for part in parts {
-            batch.suites.end(&part, None).map_err(fault)?;
+        if let Some(run) = batch.recipes.inner.run.take() {
+            batch.suites.end(&run, None).map_err(fault)?;
         }
         batch.recipes.all_ended();
         Ok(())
@@ -366,7 +362,7 @@ mod tests {
                 all: [id("one"), id("both")].into(),
                 left: 2,
                 free: BTreeSet::new(),
-                parts: Vec::new(),
+                run: None,
             },
             fresh_after_recipe: BTreeSet::new(),
         };

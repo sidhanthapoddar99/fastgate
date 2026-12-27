@@ -16,7 +16,7 @@ use crate::process::{Bench, Job, Outcome, Ran};
 use crate::records::Records;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
-    Capabilities, Executed, Filter, Grain, ResultSink, RunCtx, Runner, Schedule,
+    Built, Capabilities, Executed, Filter, Grain, ResultSink, RunCtx, Runner, Schedule,
 };
 use fastgate_run::language::ToolQuery;
 use fastgate_run::session::{Move, NativeStop, Phase};
@@ -41,6 +41,7 @@ pub(crate) struct PytestRunner<'a> {
 /// What the whole target came to so far.
 struct Tally<'s> {
     sink: &'s mut dyn ResultSink,
+    built: Built,
     rows: Vec<CaseResult>,
     /// The failures that were told while their processes still ran.
     told: BTreeSet<CaseId>,
@@ -103,6 +104,7 @@ impl Runner for PytestRunner<'_> {
     ) -> Executed {
         let mut tally = Tally {
             sink,
+            built: Built::default(),
             rows: Vec::new(),
             told: BTreeSet::new(),
             faults: Vec::new(),
@@ -320,6 +322,9 @@ fn ended(
     left: Left,
     tally: &mut Tally<'_>,
 ) -> Option<Job> {
+    for (path, digest) in &ran.plugins {
+        tally.built.loaded_file(bench.ctx.root, path, *digest);
+    }
     tally.version = ran.version.clone().or(tally.version.take());
     tally.killed |= ran.ended.killed;
     if job.worker.is_some() && ran.alone.is_some() {

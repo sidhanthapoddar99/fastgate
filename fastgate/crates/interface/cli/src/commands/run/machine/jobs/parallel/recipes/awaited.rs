@@ -1,5 +1,4 @@
-//! The leaves that wait for recipes which run beside the others, and the parts of the run's threads
-//! that these recipes hold.
+//! The leaves that wait for recipes which run beside the others, and their place in the run table.
 
 use fastgate_workspace::config::JobId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,20 +14,13 @@ pub(in super::super) struct Awaited {
     pub(super) all: BTreeSet<JobId>,
     /// How many recipes have not ended yet.
     pub(super) left: usize,
-    /// The parts of the run's threads that the recipes hold, each under its name in the run's table:
-    /// one for each recipe that is still to end, as far as the threads go.
-    pub(super) parts: Vec<String>,
+    /// One suite in the run table. Each command asks it for a slot.
+    pub(super) run: Option<String>,
 }
 
 impl Awaited {
-    /// Whether recipes run beside the leaves now.
     pub(in super::super) fn cooking(&self) -> bool {
-        !self.parts.is_empty()
-    }
-
-    /// How many parts of the run's threads the recipes still hold.
-    pub(in super::super) fn parts(&self) -> usize {
-        self.parts.len()
+        self.run.is_some()
     }
 
     /// Whether the leaf may not start yet.
@@ -55,37 +47,25 @@ impl Awaited {
         !self.free.is_empty()
     }
 
-    /// Notes that the recipe ended, and gives the part of the threads that the others leave.
+    /// Notes that the recipe ended.
     ///
     /// What waits for the last one starts once all threads are back, a moment later. Otherwise it
     /// would have the few that are free now for as long as it runs.
-    pub(super) fn ended(&mut self, recipe: &str) -> Option<String> {
+    pub(super) fn ended(&mut self, recipe: &str) {
         self.left = self.left.saturating_sub(1);
         if self.left == 0 {
-            return None;
+            return;
         }
         let free = self.open.extract_if(.., |_, recipes| {
             recipes.remove(recipe);
             recipes.is_empty()
         });
         self.free.extend(free.map(|(id, _)| id));
-        let left = self.left;
-        let more = self.parts.len() > left;
-        more.then(|| self.parts.pop()).flatten()
     }
 
     pub(super) fn all_ended(&mut self) {
         self.free.extend(std::mem::take(&mut self.open).into_keys());
     }
-}
-
-/// The `width` threads of so many `recipes` in even parts, the largest first, because the last part
-/// to go back is the first one. Each has a thread at least, so there can be fewer parts than recipes.
-pub(super) fn parts(width: u32, recipes: usize) -> impl Iterator<Item = u32> {
-    let recipes = u32::try_from(recipes).unwrap_or(u32::MAX);
-    let count = recipes.clamp(1, width.max(1));
-    let (each, over) = (width / count, width % count);
-    (0..count).map(move |at| each + u32::from(at < over))
 }
 
 #[cfg(test)]
@@ -94,7 +74,7 @@ impl Awaited {
     pub(in super::super) fn beside() -> Self {
         Self {
             left: 1,
-            parts: vec!["recipes".into()],
+            run: Some("recipes".into()),
             ..Self::default()
         }
     }
@@ -112,34 +92,18 @@ mod tests {
             open: [(id("one"), waits(&["a"])), (id("both"), waits(&["a", "b"]))].into(),
             all: [id("one"), id("both")].into(),
             left: 2,
-            parts: vec!["first".into(), "second".into()],
+            run: Some("recipes".into()),
             free: BTreeSet::new(),
         };
         assert!(awaited.looks_at(&id("other")) && !awaited.looks_at(&id("one")));
-        assert_eq!(awaited.ended("a").as_deref(), Some("second"));
+        awaited.ended("a");
         assert!(awaited.looks_at(&id("one")) && !awaited.looks_at(&id("both")));
         assert!(!awaited.looks_at(&id("other")), "it was looked at before");
         awaited.free.clear();
         assert!(!awaited.holds(&id("one")) && awaited.holds(&id("both")));
-        assert_eq!(awaited.ended("b"), None, "its part goes back at the end");
+        awaited.ended("b");
         assert!(awaited.cooking() && !awaited.looks_later());
         awaited.all_ended();
         assert!(awaited.looks_at(&id("both")));
-    }
-
-    #[test]
-    fn the_threads_of_the_recipes_go_back_with_each_one_that_no_other_needs() {
-        let of = |width, recipes| parts(width, recipes).collect::<Vec<_>>();
-        assert_eq!(of(8, 3), [3, 3, 2]);
-        assert_eq!(of(8, 1), [8]);
-        assert_eq!(of(2, 5), [1, 1], "each part is one thread at least");
-        let mut awaited = Awaited {
-            left: 4,
-            parts: vec!["first".into(), "second".into()],
-            ..Awaited::default()
-        };
-        let ended = ["a", "b", "c", "d"].map(|recipe| awaited.ended(recipe));
-        assert_eq!(ended, [None, None, Some("second".to_owned()), None]);
-        assert!(awaited.cooking());
     }
 }

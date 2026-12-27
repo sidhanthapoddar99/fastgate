@@ -6,10 +6,10 @@ use std::time::Instant;
 
 pub(super) struct Charge {
     events: Option<CapacityEvents>,
-    /// What the last look saw: how many leaves had settled, how many parts of the threads the recipes
-    /// held, and how often a running suite had got more or fewer. Each change can end a charge, so the
+    /// What the last look saw: how many leaves had settled, whether recipes were running,
+    /// and how often a running suite had got more or fewer. Each change can end a charge, so the
     /// demand is counted again.
-    settled: Option<(usize, usize, usize)>,
+    settled: Option<(usize, bool, usize)>,
     /// The threads the queue still charged the run for at the last look, while they are more than its
     /// width. It never charges what the run holds beyond them, as the jobs of a build beside cases.
     over: Option<u32>,
@@ -176,8 +176,8 @@ fn is_gate(driver: &Driver<'_, '_>) -> bool {
 }
 
 /// What says that the demand has to be counted again, as [`Charge::settled`] keeps it.
-fn settled(batch: &Batch) -> (usize, usize, usize) {
-    let (leaves, recipes) = (batch.results.len(), batch.recipes.parts());
+fn settled(batch: &Batch) -> (usize, bool, usize) {
+    let (leaves, recipes) = (batch.results.len(), batch.recipes.cooking());
     (leaves, recipes, batch.suites.moves())
 }
 

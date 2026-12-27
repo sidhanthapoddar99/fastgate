@@ -28,6 +28,11 @@ pub enum Event {
         ms: f64,
         times: u32,
     },
+    /// A local plugin at the time the test tool registered it.
+    Plugin {
+        path: String,
+        digest: String,
+    },
     /// Project modules first loaded while `file` was collected or ran, or outside any file.
     Modules {
         file: Option<String>,

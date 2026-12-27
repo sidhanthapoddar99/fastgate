@@ -14,6 +14,13 @@ const WORTH_MS: u64 = 5_000;
 const LOST_UNOPENED_MS: u64 = 10_000;
 
 impl Costs {
+    /// Use the measured admission and build-folder stages, as in the stored command.
+    /// The queue's sample timestamps also include setup before the wait.
+    pub(super) fn queue_wait(&self) -> Option<Value> {
+        let ms = self.command.parts.as_ref().ok()?.waited.as_millis();
+        (ms >= WORTH_MS.into()).then(|| json!({"ms": ms, "kind": self.command.wait_kind}))
+    }
+
     /// The work that set the end, and the same in words. `None` where it was short, where only one
     /// work ran, which the verdict tells whole, and for a run that was stopped.
     pub(super) fn end_set_by(&self) -> Option<Value> {
@@ -86,8 +93,26 @@ fn work(link: &Link<'_>) -> Value {
     }
 }
 
-/// The line of a report that has it.
+/// The gate prints the same closing lines on screen and in its log.
 pub(crate) fn line(doc: &Value) -> Option<String> {
+    match (chain_line(doc), queue_wait_line(doc)) {
+        (Some(end), Some(wait)) => Some(format!("{end}\n{wait}")),
+        (end, wait) => end.or(wait),
+    }
+}
+
+pub(crate) fn queue_wait_line(doc: &Value) -> Option<String> {
+    let wait = &doc["queue_wait"];
+    let time = duration(wait["ms"].as_u64()?);
+    let why = wait["kind"]
+        .as_str()
+        .and_then(fastgate_status::wait::for_what)
+        .unwrap_or("in line");
+    Some(format!("waited {time} {why}"))
+}
+
+/// The critical path, when it was measured.
+pub(crate) fn chain_line(doc: &Value) -> Option<String> {
     let said = doc["end_set_by"]["text"].as_str()?;
     Some(crate::runview::verdict::single_line(said))
 }

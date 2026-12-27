@@ -1,6 +1,7 @@
 """Gives a pytest process its own files and reports each case to fastgate as it ends."""
 
 import faulthandler
+from hashlib import sha256
 import json
 import os
 import sys
@@ -70,6 +71,27 @@ class Plugin:
         if not path.startswith(self.root):
             path = real(path)
         return (path[len(self.root) :] if path.startswith(self.root) else path).replace(os.sep, "/")
+
+    def pytest_plugin_registered(self, plugin):
+        """pytest replays early registrations too, including plugins loaded with -p."""
+        path = origin(plugin) if isinstance(plugin, type(sys)) else None
+        if not isinstance(path, str) or not path.endswith(".py"):
+            return
+        if path.startswith(self.prefix):
+            return
+        source = real(path)
+        if not source.startswith(self.root) or source.startswith(self.prefix):
+            return
+        if not source.endswith(".py"):
+            return
+        if os.path.basename(source) == "conftest.py":
+            return  # Already counted as a setting of the suite.
+        try:
+            with opened(source, "rb") as stream:
+                digest = sha256(stream.read()).hexdigest()
+        except OSError:
+            return  # Leave unknown reads to the normal file observer.
+        self.send("plugin", path=self.path(path), digest=digest)
 
     def owns(self, file):
         # The group without a list takes all that no other group got, so no file is lost.

@@ -268,6 +268,11 @@ pub fn time_of(at: SystemTime) -> (i64, i64) {
     unix(at).unwrap_or((i64::MIN, 0))
 }
 
+/// Whether any Unix execute bit is set in the file's [`attributes`].
+pub fn executable(mode: u32) -> bool {
+    cfg!(unix) && mode & 0o111 != 0
+}
+
 /// Unix permissions and type, or Windows file attributes.
 pub fn attributes(meta: &Metadata) -> u32 {
     #[cfg(unix)]

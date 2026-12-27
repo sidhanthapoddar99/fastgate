@@ -147,13 +147,14 @@ impl Session {
     /// the output is drained, within the capture's largest output, and reaches `sink` at the end. A
     /// report is kept only when it starts with the seal its file holds, which a workload on a pipe
     /// writes first.
-    pub fn run_redirected_observed(
+    pub fn run_counted(
         &self,
         command: &Command,
         startup_limit: Duration,
         sink: Sink,
         check: WorkCheck<'_>,
         observe: &mut dyn FnMut(Option<u32>) -> bool,
+        cpu: Option<&mut Option<Duration>>,
     ) -> ObservedRun {
         let failed = |why: Failed| ObservedRun {
             exit: Err(why),
@@ -240,6 +241,12 @@ impl Session {
                 };
             }
         };
+        if let Some(cpu) = cpu {
+            *cpu = match home.cpu() {
+                crate::producer::Cpu::Usec(us) => Some(Duration::from_micros(us)),
+                _ => None,
+            };
+        }
         let mut seen = settled.drained;
         let wall = seen.wall.map(|wall| wall.saturating_sub(spawned - started));
         let stopped = seen.termination == drain::Termination::Stopped;

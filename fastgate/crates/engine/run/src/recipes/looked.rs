@@ -4,7 +4,7 @@
 use super::Blocks;
 use super::evidence::{Evidence, Stamps};
 use super::moment::Moment;
-use super::record::Record;
+use super::record::{Files, Record};
 use fastgate_cache::input::{InputKind, InputStamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,7 +64,12 @@ impl Blocks<'_> {
     fn rests(&self, name: &str, evidence: &Evidence, moment: &Moment) -> Option<Rests> {
         let block = self.block(name);
         let made = block.after.iter().map(String::as_str).chain([name]);
-        let made = made.map(|name| Some((name.to_owned(), self.seen(name, moment).ok()??)));
+        let made = made.map(|name| {
+            Some((
+                name.to_owned(),
+                self.seen(name, moment).ok()?.whole.clone()?,
+            ))
+        });
         let code = evidence.code.as_ref()?;
         let listed = |stamp: &&InputStamp| moment.lists(self.loaded, stamp.key());
         let beside = evidence.inputs.iter().filter(|stamp| !listed(stamp));
@@ -108,7 +113,7 @@ impl Blocks<'_> {
         };
         let made = |(name, was): (&String, &String)| {
             let seen = self.seen(name, moment);
-            seen.is_ok_and(|seen| seen.as_ref() == Some(was))
+            seen.is_ok_and(|seen| seen.whole.as_ref() == Some(was))
         };
         let git = |(branch, was): &(bool, String)| {
             let said = moment.git(self.loaded, *branch);
@@ -157,15 +162,19 @@ impl Blocks<'_> {
         &self,
         name: &str,
         evidence: &Evidence,
+        made: Files,
         (record, moment): (&Record, &Moment),
-    ) -> Result<(), String> {
-        if evidence.news || record.made.seen.is_none() {
+    ) {
+        let changed = made.seen != record.made.seen
+            || made.seen.is_none() && made.stable != record.made.stable;
+        if evidence.news || changed {
             let record = Record {
                 key: Some(evidence.key.clone()),
                 settings: evidence.settings.clone(),
                 inputs: evidence.inputs.clone(),
                 code: evidence.code.clone(),
-                made: self.made(name, moment)?,
+                made,
+                threads: record.threads,
                 grant: self.grant.clone(),
                 last_diff: record.last_diff.clone(),
                 ..Record::default()
@@ -173,7 +182,6 @@ impl Blocks<'_> {
             let _ = self.keep(name, record, moment);
         }
         self.remember(name, Some((evidence, moment)));
-        Ok(())
     }
 }
 

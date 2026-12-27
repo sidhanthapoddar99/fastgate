@@ -189,6 +189,8 @@ test:
   smoke: { root: apps/api, packages: [server], programs: [lib] }
 ```
 
+With a Rust group such as `unit: { packages: [core, bridge] }`, an unfiltered run can start doctests alongside native tests after the build and discovery. A one-slot doctest call needs a free build turn and enough of the run’s own memory. A native case can use an idle core or borrowed memory while the doctest waits. When that case takes a freed slot, its memory charge drops to the slot’s limit. For example, if another group becomes ready to build, even a previously timed one-slot call stops and retries after its native tests. Without timings, fastgate tries one slot until the last native case ends. If the doctests are still running, fastgate stops that call and waits for its processes to exit. It then runs the complete suite with all available threads. Only the complete run supplies results and timing, so a doctest can execute twice. If Cargo reused no artifacts and a selected library disables both tests and doctests, the explicit doctest call waits for all compiler jobs because Cargo can still build that library. A later run can wait for all threads when the measured doctests would take longer on one. A filter, one thread or a process guard that cannot stop doctests separately keeps them after the tests.
+
 A Rust group such as `docs: { programs: [doc], packages: [core, bridge] }` expects suites only from libraries Cargo can doctest. A `cdylib` alone has none. A library that also builds an `rlib` still runs. A group with no cases fails with FG6013.
 
 With no boundary `root`, Rust looks for `Cargo.toml` in the group's folder and its parents. A working folder outside the Cargo project can still use the boundary's manifest. Go package paths start at the group's folder. Lint, format and type checks still follow the boundary. Keep the code in `paths` or `uses` so edits count for the pass.
@@ -252,6 +254,18 @@ custom:
 | `each` | globs: one run for each file, whose path is `{file}` |
 | `report` | `junit`: the command writes its list of tests to `{junit}`, which is `$FASTGATE_JUNIT`. Then each test is judged, timed and kept by itself. Without it the exit code decides |
 | `reads` | what counts besides the files of the boundary and of `uses`. What the command names counts by itself, but not a data file that Git ignores: name that here. **Without `reads` it runs every time**, because nobody knows what else it opens. `reads: []` says "nothing else", and then its pass is kept |
+
+Node's own test runner can report both top-level `test()` calls and suites made with `describe()`. Give the JUnit reporter its destination so the XML goes into the file fastgate reads. For example, in `.fastgate/boundaries/node.yaml`:
+
+```yaml
+paths: [src/**, tests/**, package.json]
+custom:
+  unit:
+    type: test
+    run: [node, --test, --test-reporter=junit, "--test-reporter-destination={junit}", tests/unit.test.mjs]
+    report: junit
+    reads: []
+```
 
 It takes these of a group of tests too, with the same meaning: `description`, `when`, `recipes`, `resources`, `after`, `looks`, `writes`, `request`, `env`, `args`, `container-images`, `root`, `wrap`, `limit`, `case-limit`, `parallel` and `reuse`. `parallel: true` means that it uses the threads in `$FASTGATE_LEASE_THREADS`. With `each` it runs for several files side by side, unless `parallel` is `false`.
 
@@ -343,6 +357,7 @@ A JavaScript boundary takes these too. `javascript.yaml` holds only what differs
 
 - Go links test programs in a short, private folder on disk shared by the project’s worktrees, so tests calling `t.TempDir()` can reuse their saved results. If another project owns that short name, Go uses the longer project folder. If a long home path still puts a socket over the system limit, set `env: { GOTMPDIR: /work/go-tmp }` to a short, private directory you created for that project. A nonempty value in the project or the shell wins. You clean that folder yourself.
 - Go's flags go in `env`: `GOFLAGS: "-race -tags=integration"`. A group takes `packages`, and no `flags`, `only` or `except` yet; `-run` and `-skip` in `GOFLAGS` do nothing. To run some tests by name, write a `custom`.
+- On a repeat such as `fastgate run api.unit` after editing a fixture, packages that can start other programs may run with `-count=1` alongside the rest. The two commands share the group's threads. Their log lines can interleave. A first run, a single thread, a filter, or flags such as `-p`, `-failfast` or `-cover` keep the original order. A source-only `--changed` run can still leave unaffected packages to Go.
 - For lint write a `custom` with `go vet`, as the template `go` does.
 
 ### C and C++

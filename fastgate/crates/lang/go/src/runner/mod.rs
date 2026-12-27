@@ -1,7 +1,7 @@
-//! Runs a target with one `go test`, which builds each test program once, starts the first while
-//! others still build, and answers an unchanged package from its saved results. What Go cannot
-//! vouch for runs again in a second `go test` after it.
+//! Go can answer unchanged packages from its saved results. Packages whose inputs Go cannot
+//! see run fresh, beside the others when the two sets are known ahead of time.
 
+mod beside;
 mod command;
 pub(crate) mod protocol;
 mod report;

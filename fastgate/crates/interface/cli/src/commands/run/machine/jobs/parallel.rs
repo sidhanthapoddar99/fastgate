@@ -870,7 +870,7 @@ impl Driver<'_, '_> {
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
         match event {
             WorkerEvent::Capacity => batch.capacity_changed = true,
-            WorkerEvent::Made(recipe) => Self::recipe_ended(batch, &recipe)?,
+            WorkerEvent::Made(recipe) => batch.recipes.ended(&recipe),
             WorkerEvent::Cooked(ended) => Self::recipes_ended(batch, *ended)?,
             WorkerEvent::Stopping(id) => {
                 batch.stopping.insert(id);

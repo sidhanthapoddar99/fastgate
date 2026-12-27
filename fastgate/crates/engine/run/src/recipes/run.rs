@@ -8,6 +8,7 @@ use fastgate_base::env::RUN_DIR_ENV;
 use fastgate_base::time::now_ms;
 use fastgate_exec::process::capture::{Failed, ObservedExit, Sink};
 use fastgate_workspace::config::{Block, Filled};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -27,12 +28,15 @@ pub(super) struct Ended {
     pub(super) why: Option<Option<String>>,
     pub(super) started_ms: u64,
     pub(super) wall: Duration,
+    pub(super) threads: Option<usize>,
     pub(super) log: PathBuf,
 }
 
 pub(super) struct Runner<'a> {
     blocks: &'a Blocks<'a>,
     making: &'a Making<'a>,
+    width: Option<usize>,
+    usage: Cell<Option<(Duration, Duration)>>,
 }
 
 /// Where one run of a block writes that is no part of the project.
@@ -47,8 +51,17 @@ struct Place<'a> {
 type Bad = Option<String>;
 
 impl<'a> Runner<'a> {
-    pub(super) fn new(blocks: &'a Blocks<'a>, making: &'a Making<'a>) -> Self {
-        Self { blocks, making }
+    pub(super) fn new(
+        blocks: &'a Blocks<'a>,
+        making: &'a Making<'a>,
+        width: Option<usize>,
+    ) -> Self {
+        Self {
+            blocks,
+            making,
+            width,
+            usage: Cell::new(Some((Duration::ZERO, Duration::ZERO))),
+        }
     }
 
     pub(super) fn run(&self, name: &str, block: &Block, open: Open) -> Ended {
@@ -60,9 +73,16 @@ impl<'a> Runner<'a> {
             Ok(writer) => self.with_folder(name, block, (&open, &writer)).err(),
             Err(why) => Some(Some(format!("its log could not be made: {why}"))),
         };
+        // Compare the same intervals. Setup and retirement add no command CPU time.
+        let threads = self
+            .usage
+            .get()
+            .filter(|(cpu, wall)| !cpu.is_zero() && !wall.is_zero())
+            .map(|(cpu, wall)| cpu.as_nanos().div_ceil(wall.as_nanos()) as usize);
         Ended {
             why,
             started_ms,
+            threads,
             wall: started.elapsed(),
             log,
         }
@@ -159,7 +179,10 @@ impl<'a> Runner<'a> {
 
     /// A block's own variables win over what the grant says.
     fn environment(&self, filled: &Filled, place: Place<'_>) -> BTreeMap<String, String> {
-        let mut env: BTreeMap<_, _> = self.making.env.iter().cloned().collect();
+        let mut env: BTreeMap<_, _> =
+            (self.making.env)(self.width.unwrap_or(self.making.width) as u32)
+                .into_iter()
+                .collect();
         env.extend(self.blocks.environment(filled));
         let folder = place.folder.to_string_lossy().into_owned();
         env.insert(RUN_DIR_ENV.into(), folder);
@@ -178,8 +201,21 @@ impl<'a> Runner<'a> {
         let mut stop = |_| over();
         let left = until.saturating_duration_since(Instant::now());
         let session = self.making.session;
-        let ran =
-            session.run_redirected_observed(&command, left, sink, self.making.check, &mut stop);
+        let mut cpu = None;
+        let ran = session.run_counted(
+            &command,
+            left,
+            sink,
+            self.making.check,
+            &mut stop,
+            Some(&mut cpu),
+        );
+        self.usage.set(
+            self.usage
+                .get()
+                .zip(cpu.zip(ran.wall))
+                .map(|((work, time), (cpu, wall))| (work + cpu, time + wall)),
+        );
         let _ = last.recv_timeout(LAST_LINES);
         match ran.exit {
             Ok(ObservedExit::Exited(Some(0))) => Ok(()),

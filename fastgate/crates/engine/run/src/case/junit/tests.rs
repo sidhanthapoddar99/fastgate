@@ -402,3 +402,86 @@ fn a_case_can_be_named_by_the_suites_it_lies_in() {
         ["top", "inner > outer one"]
     );
 }
+
+/// Node 24's JUnit reporter, with paths and host removed and the error stack shortened.
+#[test]
+fn node_reports_top_level_tests_alone_and_beside_a_suite() {
+    let alone = r#"<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+    <testcase name="alone" time="0.000361" classname="test" file="alone.mjs"/>
+    <!-- tests 1 -->
+    <!-- suites 0 -->
+    <!-- pass 1 -->
+    <!-- fail 0 -->
+    <!-- cancelled 0 -->
+    <!-- skipped 0 -->
+    <!-- todo 0 -->
+    <!-- duration_ms 33.546236 -->
+</testsuites>"#;
+    let cases = parse(alone).unwrap();
+    assert_eq!(cases.len(), 1);
+    assert_eq!(cases[0].id.0, "test alone");
+    assert_eq!(cases[0].reported, Reported::Passed);
+    let cases = parse(NODE_MIXED).unwrap();
+    let results: Vec<_> = cases
+        .iter()
+        .map(|c| (c.id.0.as_str(), c.reported))
+        .collect();
+    assert_eq!(
+        results,
+        [
+            ("test top", Reported::Passed),
+            ("group inside", Reported::Passed),
+            ("test later", Reported::Skipped),
+            ("test broken", Reported::Failed),
+        ]
+    );
+    assert_eq!(cases[3].message.as_deref(), Some("failed"));
+    let missing = NODE_MIXED
+        .lines()
+        .filter(|line| !line.contains("name=\"top\""))
+        .collect::<String>();
+    assert!(parse(&missing).is_err());
+}
+
+const NODE_MIXED: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+    <testcase name="top" time="0.000370" classname="test" file="mixed.mjs"/>
+    <testsuite name="group" time="0.000175" disabled="0" errors="0" tests="1" failures="0" skipped="0">
+        <testcase name="inside" time="0.000056" classname="group" file="mixed.mjs"/>
+    </testsuite>
+    <testcase name="later" time="0.000040" classname="test" file="mixed.mjs">
+        <skipped type="skipped" message="true"/>
+    </testcase>
+    <testcase name="broken" time="0.000099" classname="test" file="mixed.mjs" failure="failed">
+        <failure type="testCodeFailure" message="failed">[Error [ERR_TEST_FAILURE]: failed]</failure>
+    </testcase>
+    <!-- tests 4 -->
+    <!-- suites 1 -->
+    <!-- pass 2 -->
+    <!-- fail 1 -->
+    <!-- cancelled 0 -->
+    <!-- skipped 1 -->
+    <!-- todo 0 -->
+    <!-- duration_ms 35.103456 -->
+</testsuites>"#;
+
+#[test]
+fn a_mixed_report_must_be_whole_and_match_each_total() {
+    let declared = NODE_MIXED.replace(
+        "<testsuites>",
+        r#"<testsuites tests="4" failures="1" skipped="1" errors="0">"#,
+    );
+    assert_eq!(parse(&declared).unwrap().len(), 4);
+    for bad in [
+        declared.replace("tests=\"4\"", "tests=\"5\""),
+        declared.replace("failures=\"1\"", "failures=\"0\""),
+        declared.replace("skipped=\"1\"", "skipped=\"0\""),
+        declared.replace("tests=\"1\"", "tests=\"2\""),
+        declared.replace("</testsuites>", ""),
+        declared.replace("name=\"top\"", ""),
+        declared.replace("name=\"top\"", "name=\"top\" name=\"other\""),
+    ] {
+        assert!(parse(&bad).is_err(), "{bad}");
+    }
+}

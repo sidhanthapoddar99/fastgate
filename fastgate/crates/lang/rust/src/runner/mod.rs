@@ -113,6 +113,8 @@ struct Planned<'p> {
     metadata: &'p crate::metadata::runner::Metadata,
     automatic_docs: bool,
     doc_packages: &'p [DocPackage],
+    /// Cargo can build extra libraries for an explicit doctest call.
+    extra_libraries: bool,
     /// The packages whose tests the target takes from its group's build, when it has a group.
     own: Option<BTreeSet<String>>,
     width: u32,
@@ -218,7 +220,7 @@ impl RustRunner<'_> {
             cargo::metadata(ctx, &self.settings.build, deadline)?
         };
         let compiler_cell = std::sync::OnceLock::new();
-        let (automatic_docs, doc_packages, profile_config) = {
+        let (automatic_docs, (doc_packages, extra_libraries), profile_config) = {
             let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
             let automatic_docs = asks_doctests(self.settings, filter)
                 && !matches!(self.schedule, Schedule::Around(_));
@@ -230,7 +232,7 @@ impl RustRunner<'_> {
                     deadline,
                 )?
             } else {
-                Vec::new()
+                (Vec::new(), false)
             };
             let profile = test_profile::prepare(
                 ctx,
@@ -245,6 +247,7 @@ impl RustRunner<'_> {
             metadata: &metadata,
             automatic_docs,
             doc_packages: &doc_packages,
+            extra_libraries,
             own: None,
             width,
             deadline,

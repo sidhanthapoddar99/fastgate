@@ -31,8 +31,8 @@ impl RustRunner<'_> {
         let compiled = cargo::build(ctx, build, planned, &libdir, funding);
         sink.building(false);
         let cargo::BuiltTarget { build, mut built } = compiled?;
-        let binaries = match build {
-            cargo::Build::Ready(binaries) => binaries,
+        let (binaries, cold) = match build {
+            cargo::Build::Ready { binaries, cold } => (binaries, cold),
             cargo::Build::Failed(why) => {
                 let mut unbuilt = unbuilt(why);
                 unbuilt.built = built;
@@ -51,8 +51,11 @@ impl RustRunner<'_> {
             let choice = self.choice(filter, ctx.left_out);
             harness::discover(ctx, &binaries, choice, (planned.width, member), deadline)?
         };
-        let beside = (!ctx.exclusive_case_setup())
-            .then(|| docs::beside::Doctests::new(self.settings, ctx, planned, filter))
+        // A cold dependency chain needs the full compiler allocation. On a case slot
+        // Cargo would build it one job at a time and keep the build folder locked.
+        let needs_build = cold && planned.extra_libraries;
+        let beside = (!needs_build && !ctx.exclusive_case_setup())
+            .then(|| docs::beside::Doctests::new(self, ctx, planned, filter))
             .flatten();
         let edited = pool::edited::folders(ctx.root, ctx.changed, metadata);
         let pool = pool::Pool {

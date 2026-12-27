@@ -45,6 +45,7 @@ pub(super) fn executed(target: &str, filter: Option<&Filter>, tally: Tally<'_>) 
         crashed: false,
     };
     let mut executed = Executed::new(inventory, Some(end), tally.faults);
+    executed.built = tally.built;
     executed.warnings = tally.warnings;
     if let Some(version) = tally.version {
         executed.tool = ToolObservation::Read(version);

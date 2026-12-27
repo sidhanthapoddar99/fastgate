@@ -126,7 +126,7 @@ impl Stamp {
     }
 
     pub(super) fn executable(&self) -> bool {
-        cfg!(unix) && self.mode & 0o111 != 0
+        file::executable(self.mode)
     }
 
     /// What stands for a file that is never opened.

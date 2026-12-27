@@ -11,7 +11,7 @@ use crate::runner::{clock, incomplete};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
-use fastgate_schedule::run_table::{Next, Takes};
+use fastgate_schedule::run_table::Next;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
@@ -31,12 +31,6 @@ impl Work {
         launch
     }
 }
-
-/// The turn of a doctest call that has no case beside it to start.
-const UNTIMED: Next = Next::Case {
-    failed: false,
-    takes: Takes::Unknown,
-};
 
 /// The parts of one target's pool that its workers share.
 #[derive(Clone, Copy)]
@@ -111,8 +105,7 @@ impl<'e> Desk<'e> {
         let job = self.doctests_wait().then_some(JOB_BYTES);
         let (next, each) = match (choice.next(), job) {
             (Some(next), _) => (next, CASE_BYTES),
-            // No run times the call, so it counts as long.
-            (None, Some(job)) => (UNTIMED, job),
+            (None, Some(job)) => (Next::Doctest, job),
             (None, None) => return Ok(None),
         };
         let Some(launch) = self.asker.launch(next, each, job)? else {
@@ -193,7 +186,16 @@ impl<'e> Desk<'e> {
             self.unused(launch);
             return true;
         };
-        let fault = doctests.run(launch, &|| self.queue.stopped());
+        // Stop an untimed try when the last case ends. Compared with running the
+        // full-width call after the cases, we risk only one slot while they run.
+        let stop = || {
+            if doctests.alone.is_none() {
+                !self.queue.has_cases()
+            } else {
+                self.queue.stopped()
+            }
+        };
+        let fault = doctests.run(launch, &stop);
         let whole = fault.is_none();
         if let Some(why) = fault {
             lock(&self.counts.faults).push(why);

@@ -10,7 +10,7 @@ use fastgate_diag::codes::run::RECIPE_UNKEPT;
 use fastgate_exec::process::capture::Session;
 use fastgate_queue::Lease;
 use fastgate_run::process::redact::Redactor;
-use fastgate_run::recipes::{Blocked, Blocks, Making, Moment, Tells, Told, awaited};
+use fastgate_run::recipes::{Blocked, Blocks, Making, Moment, Share, Tells, Told, awaited, ready};
 use fastgate_run::session::StepReport;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
@@ -28,7 +28,7 @@ pub(in crate::commands) struct Kitchen<'a> {
     /// Whether the run reuses nothing, so each block runs once more.
     pub(in crate::commands) fresh: bool,
     pub(in crate::commands) stopped: &'a (dyn Fn() -> bool + Sync),
-    /// How many blocks may run at once, and what their commands are told that they may take.
+    /// Threads available to the recipes.
     pub(in crate::commands) threads: u32,
 }
 
@@ -46,6 +46,16 @@ impl Due {
 
     pub(in crate::commands) fn count(&self) -> usize {
         self.blocks.len()
+    }
+
+    /// The share requested by the blocks that can start before any block finishes.
+    pub(in crate::commands) fn initial(&self, loaded: &Loaded, limit: u32) -> u32 {
+        let open = |name: &String| self.blocks.contains_key(name);
+        let names = self
+            .blocks
+            .keys()
+            .filter(|name| ready(&loaded.config.recipes, name, open));
+        self.moment.demand(names, limit as usize) as u32
     }
 
     /// The blocks that must end before each of `targets` of the project starts, for those that wait
@@ -93,7 +103,7 @@ impl Kitchen<'_> {
         }
         self.with_blocks(|blocks| {
             let mut due = self.due(blocks, &targets);
-            let steps = self.run_watching(blocks, &mut due, tells, watch)?;
+            let steps = self.run_watching(blocks, &mut due, tells, watch, None)?;
             let blocked = targets.iter().filter_map(|target| {
                 let blocked = blocks.blocked(target, &due.moment)?;
                 Some(((*target).to_owned(), blocked))
@@ -129,8 +139,9 @@ impl Kitchen<'_> {
         &self,
         mut due: Due,
         tells: Tells<'_>,
+        share: Option<Share<'_>>,
     ) -> Result<Vec<StepReport>, Failure> {
-        self.with_blocks(|blocks| self.run(blocks, &mut due, tells))
+        self.with_blocks(|blocks| self.run_watching(blocks, &mut due, tells, None, share))
     }
 
     /// Those of `targets` that name a block.
@@ -172,21 +183,13 @@ impl Kitchen<'_> {
         })
     }
 
-    fn run(
-        &self,
-        blocks: &Blocks<'_>,
-        due: &mut Due,
-        tells: Tells<'_>,
-    ) -> Result<Vec<StepReport>, Failure> {
-        self.run_watching(blocks, due, tells, None)
-    }
-
     fn run_watching(
         &self,
         blocks: &Blocks<'_>,
         due: &mut Due,
         tells: Tells<'_>,
         watch: Option<&mut dyn FnMut(bool)>,
+        share: Option<Share<'_>>,
     ) -> Result<Vec<StepReport>, Failure> {
         if due.is_empty() {
             return Ok(Vec::new());
@@ -213,12 +216,14 @@ impl Kitchen<'_> {
             check: &check,
             dir,
             redactor: self.redactor,
-            env: &self.lease.env_on(self.threads),
+            env: &|threads| self.lease.env_on(threads),
             width: self.threads as usize,
             fresh: self.fresh,
             stopped: self.stopped,
         };
-        Ok(blocks.make_watching(&due.blocks, &making, (tells, &mut due.moment), watch))
+        blocks
+            .make(&due.blocks, &making, (tells, &mut due.moment), watch, share)
+            .map_err(fault)
     }
 }
 

@@ -35,6 +35,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG5020, FG5021 | 3 | something could not be checked for known vulnerabilities | Each line names what settles it, most often `fastgate vulnerabilities refresh`. Never report the project as safe while one is left |
 | FG5022 | 1 | a package has a vulnerability as bad as `fail-on` | Move to the version that the line names. Where that is not possible yet: `02_config.md` § Known vulnerabilities |
 | FG6011 | warning | a test passed over `case-limit` | The pass counts. Check its usual time with `fastgate times --slowest 10` before changing the limit |
+| FG6013 | 1 | the group found no cases | If `programs: [doc]` names only packages without doctests, such as a lone `cdylib`, remove the doctest group. Otherwise check the selected packages and filters. |
 | FG6020 | 3 | `cannot create the lock file … because --locked was passed` | Run `cargo generate-lockfile`, then `git add Cargo.lock` |
 | FG6020 | 3 | `toolchain '…' is not installed` | fastgate never installs one. Run `rustup toolchain install` in the project |
 | FG6021 | 3 | the tool wrote no report | Fix what the tool says at the end of the cause, such as a syntax error in its settings. A `custom` with `report` must write its report to `{junit}` |
@@ -114,4 +115,5 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG4025 | a name in `checks.data-names` is gone | Remove it |
 | FG4026 | a tool or mise did not say its version, so no pass is stored | Repair what the message quotes. For a new clone that is often `mise trust <file>`: read the file first, because mise then runs commands that it holds |
 | FG4027 | mise puts another program in place of a command | After a change to that program, run once with `--no-cache` |
+| FG4028 | Cargo could not supply the dependency graph offline | The Rust group keeps all its packages. Try `cargo metadata --offline --all-features --format-version 1` in its workspace and check for missing dependencies. |
 | FG8035 | the run filled its memory limit with files | Nothing. The result is right |

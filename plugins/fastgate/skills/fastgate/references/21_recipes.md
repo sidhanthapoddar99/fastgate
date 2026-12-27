@@ -45,6 +45,10 @@ blocks:
 
 Blocks run side by side, unless one depends on another. A boundary names the whole recipe, `engine`, or one block, `engine.words`.
 
+When checks run beside recipes, ready blocks share up to half the run’s threads. A block asks for its highest average core use across successful runs with the same settings, rounded up. This keeps a busy run from permanently slowing a parallel build. Without a CPU measurement it asks for the full half. A waiting block needs none.
+
+For example, on eight threads, `words` can start with four while `wasm` waits. If `words` used one core, next time an independent check with `parallel: true` can take seven. A script that starts workers should respect `$FASTGATE_LEASE_THREADS`. The number can change between runs and stays fixed once the command starts. When all checks wait for recipes, the commands still get the run’s width.
+
 | Key | Meaning |
 |---|---|
 | `description` | what it makes |
@@ -75,6 +79,8 @@ At the top, `language`, `platform`, `args`, `env`, `limit` and `root` hold for a
 
 **It runs every time** without `reads`, `packages` and a `language`, because nobody knows what it opens, and without `writes`, because nobody can say that the files are still there. The second case also gives a warning.
 
+A recent output is read again even when its size and timestamp match. Settled outputs with unchanged metadata can reuse their saved digests.
+
 Keep inputs stable until the recipe finishes. A temporary file that appears and disappears inside an ignored input folder between the two file checks can go unnoticed.
 
 When something that a block reads changes while the block runs, the checks go on with what it made, and the next run makes it again.
@@ -84,6 +90,8 @@ When something that a block reads changes while the block runs, the checks go on
 ## What it counts for a check
 
 Every file that it made, by its content, for each check and block that names it, and for each check behind a recipe that waits for it. So nobody needs `reads` for these files, also when Git ignores them. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count. A link into `node_modules` or another tool's cache counts by where it leads.
+
+On Unix the execute bit counts too. For example, a recipe with `writes: [out/tool]` that changes `out/tool` from mode 755 to 644 brings its checks back even when the bytes match. A change from 755 to 700 alone keeps their passes. A check that depends on other permissions needs `reuse: false`.
 
 For a Rust test group with `recipes: [types]`, a change to the schema may rerun `types`. If the files that count match the last verified whole pass in this checkout, the recipe adds no tests. A separate edit to `store/src/lib.rs` can still run only the packages that use `store`. A changed output or a missing comparison keeps the whole group. A pass of some packages covers only those packages.
 

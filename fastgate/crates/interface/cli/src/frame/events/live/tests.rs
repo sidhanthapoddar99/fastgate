@@ -345,3 +345,16 @@ fn the_summary_of_a_stopped_run_names_the_tests_that_ran() {
     let tail = format!("the run was interrupted · in unknown\nnote: {ran}\nnote: a: b\nlog: /l\n");
     assert!(shown.ends_with(&tail), "{shown}");
 }
+
+#[test]
+fn the_live_summary_names_the_admission_wait_beside_the_critical_path() {
+    let mut doc = settled("green", false);
+    doc["queue_wait"] = json!({"ms": 95_816, "kind": "floor"});
+    doc["end_set_by"] = json!({"text": "work set the end"});
+    let lines = text(&run::summary(&summary(&doc, None), 120, &theme()));
+    assert!(lines.contains("end: work set the end\n"), "{lines}");
+    assert!(
+        lines.contains("queue: waited 1m35s for memory\n"),
+        "{lines}"
+    );
+}

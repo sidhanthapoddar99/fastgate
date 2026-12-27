@@ -11,7 +11,7 @@
         "run_id": { "type": ["string", "null"] },
         "checker": {
           "type": "string",
-          "description": "For a TypeScript type-check unit: the checker it runs. Bun's version, path and source (the pin file, or PATH) when Bun was chosen; otherwise the tool, version and program as configured, with the reason for any fallback. Such a unit has no test selection, so its explanation is null."
+          "description": "For a TypeScript type-check unit: the checker it runs. Bun's version, path and source (the pin file, or PATH) when Bun was chosen; otherwise the tool, version and program as configured, with the reason for any fallback."
         },
         "cache": {
           "oneOf": [{ "type": "null" }, { "$ref": "envelope.json#/$defs/verdict_cache" }],
@@ -19,7 +19,7 @@
         },
         "explanation": {
           "type": ["object", "null"],
-          "description": "Null when this checkout has no retained explanation for the requested run and target, or when the target is a check unit, which has no test selection.",
+          "description": "Null when this checkout has no retained explanation for the requested run and target, or for a lint, format or type check without --changed.",
           "required": ["selection", "execution", "waits"],
           "properties": {
             "selection": {

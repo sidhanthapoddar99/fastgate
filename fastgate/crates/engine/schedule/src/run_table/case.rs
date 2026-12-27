@@ -18,7 +18,7 @@ impl Table {
         (place, next): (u32, Next),
         (each, job): (u64, Option<u64>),
     ) -> Result<Answer, String> {
-        if self.allowance.charge(each) > self.allowance.memory {
+        if next != Next::Doctest && self.allowance.charge(each) > self.allowance.memory {
             let each = each >> 20;
             return Err(format!(
                 "the run's memory cannot fund a launch of {each} MiB"
@@ -29,13 +29,16 @@ impl Table {
         if next != Next::Listing && self.held.contains(member) {
             return Ok(Answer::Wait(Lack::Threads));
         }
-        let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
-        let mut now = self.free(true);
-        now.bytes = self.allowance.memory.saturating_add(self.lent);
-        now.bytes = now.bytes.saturating_sub(self.held(true).bytes);
-        now.bytes = now.bytes.saturating_sub(self.lacks_bytes());
-        let beyond = now.slots == 0 && job.is_none() && self.may_go_beyond(next);
-        now.slots += u32::from(beyond);
+        let held = self.held(true);
+        let used = held.bytes.saturating_add(self.lacks_bytes());
+        let slots = self.slots.saturating_sub(held.slots);
+        let job = self.compiler_job(slots, used, each, job);
+        if next == Next::Doctest && job.is_none() {
+            return Ok(Answer::Wait(Lack::Threads));
+        }
+        let beyond = slots == 0 && self.may_go_beyond(next, held);
+        let free = self.allowance.memory.saturating_add(self.lent);
+        let fits = |bytes| (slots > 0 || beyond) && free.saturating_sub(used) >= bytes;
         // A process counts for less than it takes only so that no thread of the run stays idle, and
         // a case beyond the threads has none.
         let charge = |each| match beyond {
@@ -46,37 +49,69 @@ impl Table {
         let turn = self.turn_of(member, place, next);
         let first = !self.waiting.iter().any(|(place, (member, next, each))| {
             let earlier = self.turn_of(member, *place, *next) > turn;
-            earlier && fits(now, charge(*each)) && !(beyond && self.sits_out(*next))
+            earlier && fits(charge(*each)) && !(beyond && self.sits_out(*next))
         });
-        if self.keeper().is_some() || !first || !fits(now, bytes) {
-            self.waiting.insert(place, (member.to_owned(), next, each));
-            return Ok(Answer::Wait(match now.slots {
-                0 => Lack::Threads,
-                _ => Lack::Memory,
+        if self.keeper().is_some() || !first || !fits(bytes) {
+            // Only a case can ask for a loan or hold a place in line.
+            if next != Next::Doctest {
+                self.waiting.insert(place, (member.to_owned(), next, each));
+            }
+            return Ok(Answer::Wait(if slots == 0 && !beyond {
+                Lack::Threads
+            } else {
+                Lack::Memory
             }));
         }
-        let job = job.map(|each| self.allowance.charge(each));
-        let job = job.filter(|bytes| fits(now, *bytes));
-        let bytes = job.unwrap_or(bytes);
+        Ok(self.launch(member, next, job.unwrap_or(bytes), job.is_some(), beyond))
+    }
+
+    /// A compiler job must fit a real slot and the run's own memory. Declining
+    /// it still leaves a native case eligible for an idle core or a loan.
+    fn compiler_job(&self, slots: u32, used: u64, each: u64, job: Option<u64>) -> Option<u64> {
+        let bytes = self.allowance.charge(job?);
+        let own = self.allowance.memory.checked_sub(used)?;
+        if slots == 0 || bytes > own || self.build_waiting() || self.build_busy() {
+            return None;
+        }
+        // The job may replace one case, but its larger charge must not cost a second one.
+        let case = self.allowance.charge(each);
+        if bytes > case && slots > 1 && case > 0 {
+            let free = own.saturating_add(self.lent);
+            let cases = (free / case).min(u64::from(slots));
+            if (free - bytes) / case < cases - 1 {
+                return None;
+            }
+        }
+        Some(bytes)
+    }
+
+    fn launch(&mut self, member: &str, next: Next, bytes: u64, job: bool, beyond: bool) -> Answer {
+        let saving = beyond
+            .then(|| bytes - self.allowance.charge(bytes))
+            .filter(|amount| *amount > 0 || !self.extras.is_empty());
+        if let Some(amount) = saving {
+            self.extras.push((member.to_owned(), amount));
+        }
         let again = failed(next).into();
         let held = self.cases.entry(member.to_owned()).or_default();
         held.slots += 1;
+        held.jobs += u32::from(job);
         held.bytes += bytes;
         held.again += again;
         self.beyond += u32::from(beyond);
-        Ok(Answer::Granted(Room {
+        Answer::Granted(Room {
             slots: 1,
             bytes,
-            jobs: job.is_some().into(),
+            jobs: job.into(),
             again,
             guest: beyond && !self.only_cases(),
-        }))
+            saving,
+        })
     }
 
     /// Whether the launch `next` may start although every slot is held. While the run has more cases
     /// than threads because it lost some, it has to give those back first.
-    fn may_go_beyond(&self, next: Next) -> bool {
-        let held = self.held(true);
+    fn may_go_beyond(&self, next: Next, held: Room) -> bool {
         let more = self.more.is_some_and(|more| held.slots < more.slots);
         let own = held.slots == self.slots.saturating_add(self.beyond);
         more && own && self.has_room_beyond() && held.again == 0 && !failed(next)
@@ -133,7 +168,7 @@ impl Table {
         let waits = waits.max_by_key(first);
         let next = waits.map_or(0, |(_, (_, next, each))| match held.slots < self.slots {
             true => self.allowance.charge(*each),
-            false if self.may_go_beyond(*next) => *each,
+            false if self.may_go_beyond(*next, held) => *each,
             false => 0,
         });
         let bytes = held.bytes.saturating_add(next);
@@ -162,10 +197,19 @@ impl Table {
 
     pub(super) fn case_ended(&mut self, member: &str, room: Room) -> Result<(), String> {
         let fault = || format!("{} bytes came back that nothing held", room.bytes);
+        if let Some(amount) = room.saving {
+            let index = self
+                .extras
+                .iter()
+                .position(|(who, saved)| who == member && *saved == amount)
+                .ok_or_else(fault)?;
+            self.extras.remove(index);
+        }
         let held = self.cases.get_mut(member).ok_or_else(fault)?;
         held.bytes = held.bytes.checked_sub(room.bytes).ok_or_else(fault)?;
         held.again = held.again.checked_sub(room.again).ok_or_else(fault)?;
         held.slots -= 1;
+        held.jobs = held.jobs.checked_sub(room.jobs).ok_or_else(fault)?;
         if held.slots == 0 {
             let left = self.cases.remove(member).map_or(0, |room| room.bytes);
             if left > 0 {

@@ -381,6 +381,7 @@ pub(super) fn changed_from(
         .is_some_and(|inputs| inputs.all.is_empty())
         && changed.skipped_untracked == 0
         && fastgate_lang_go::changes_are_only_source(&changes);
+    let mut warnings = changed.hidden.iter().map(Hidden::warning).collect();
     let (plan, mut rust_scopes) = match unverified {
         Some(unverified) => fastgate_lang_rust::cargo::scope_changed(
             loaded,
@@ -389,6 +390,7 @@ pub(super) fn changed_from(
             unverified.without_recipes(),
             tracked,
             plan,
+            &mut warnings,
         )?,
         None => (plan, Default::default()),
     };
@@ -410,7 +412,7 @@ pub(super) fn changed_from(
         rust_scopes,
         only_go_source,
         skipped_untracked: Some(changed.skipped_untracked),
-        warnings: changed.hidden.iter().map(Hidden::warning).collect(),
+        warnings,
         depth: repo.prefix.matches('/').count(),
     })
 }

@@ -6,6 +6,8 @@ A fastgate run takes a share of threads and memory, called a lease, before it bu
 
 A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself. Do not kill it and start it again, because a new run goes to the back of the queue.
 
+After at least five seconds of measured waiting, the result of `fastgate run` or `fastgate gate` and its `run.log` include a line such as `waited 1m35s for memory`. This includes waiting for a shared build folder. If the reason changed, the line names the last reason recorded. For a memory wait, check the other runs' current grants in `fastgate status --machine`. A run can grow beyond its starting grant.
+
 | Command | Shows |
 |---|---|
 | `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |

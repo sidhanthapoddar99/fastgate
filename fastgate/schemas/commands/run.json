@@ -39,6 +39,7 @@
           "description": "Verified reason an empty run passed, when there was one."
         },
         "widths": { "$ref": "envelope.json#/$defs/widths" },
+        "queue_wait": { "$ref": "envelope.json#/$defs/queue_wait" },
         "end_set_by": { "$ref": "envelope.json#/$defs/end_set_by" },
         "unopened_recipes": { "$ref": "envelope.json#/$defs/unopened_recipes" },
         "stopped": {

@@ -5,6 +5,7 @@ mod listed;
 mod stamps;
 
 use super::evidence::Evidence;
+use super::files::Seen;
 use super::record::{Files, Record};
 use crate::verdict_cache::{Look, Managers, checkout};
 use fastgate_base::started::Mark;
@@ -42,7 +43,7 @@ pub struct Moment {
     evidence: RefCell<BTreeMap<String, Arc<Evidence>>>,
     /// The names of the files that each block made, their state, and what is in them.
     written: RefCell<BTreeMap<String, Arc<BTreeSet<String>>>>,
-    seen: RefCell<BTreeMap<String, Option<String>>>,
+    seen: RefCell<BTreeMap<String, Arc<Seen>>>,
     made: RefCell<BTreeMap<String, Files>>,
     stamps: Known,
 }
@@ -120,6 +121,28 @@ impl Moment {
         let mut known = self.records.borrow_mut();
         let record = known.entry(name.to_owned());
         record.or_insert_with(|| read().map(Arc::new)).clone()
+    }
+
+    /// Total slots the ready blocks can use. One without a measurement asks for the limit.
+    pub fn demand<'a>(&self, names: impl Iterator<Item = &'a String>, limit: usize) -> usize {
+        let mut wanted = 0;
+        for name in names {
+            wanted += self.threads(name).min(limit - wanted);
+            if wanted == limit {
+                break;
+            }
+        }
+        wanted
+    }
+
+    pub(super) fn threads(&self, name: &str) -> usize {
+        self.records
+            .borrow()
+            .get(name)
+            .and_then(Option::as_ref)
+            .and_then(|record| record.threads)
+            .unwrap_or(usize::MAX)
+            .max(1)
     }
 
     pub(super) fn wrote(&self, name: &str, record: Record) {
@@ -202,8 +225,8 @@ impl Moment {
     pub(super) fn seen(
         &self,
         name: &str,
-        look: impl FnOnce() -> Result<Option<String>, String>,
-    ) -> Result<Option<String>, String> {
+        look: impl FnOnce() -> Result<Arc<Seen>, String>,
+    ) -> Result<Arc<Seen>, String> {
         once(&self.seen, name, look)
     }
 

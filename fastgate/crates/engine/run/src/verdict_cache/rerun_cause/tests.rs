@@ -6,7 +6,7 @@ fn files(paths: &[&str]) -> Files {
             .iter()
             .map(|p| ((*p).to_owned(), "digest".to_owned()))
             .collect(),
-        seen: None,
+        ..Files::default()
     }
 }
 

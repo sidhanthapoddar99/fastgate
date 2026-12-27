@@ -424,6 +424,7 @@ fn read(
     }
     Some(GuardedBuild {
         captured: Captured {
+            stopped: false,
             end: Ended {
                 exit: record.exit,
                 signal: None,

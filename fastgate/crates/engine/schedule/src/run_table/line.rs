@@ -150,6 +150,18 @@ impl Table {
         .map(|(place, (_, work, _))| (place, *work))
     }
 
+    /// A one-slot doctest call borrows the build turn only until a regular call asks.
+    pub fn build_waiting(&self) -> bool {
+        self.line
+            .values()
+            .any(|(_, work, _)| matches!(work, Long::Build { .. }))
+    }
+
+    /// A one-slot call stays charged as a launch until its processes are gone.
+    pub(super) fn build_busy(&self) -> bool {
+        self.turn.is_some() || self.cases.values().any(|room| room.jobs != 0)
+    }
+
     /// The room that `work` takes, if that is free now, or once no case runs when not `now`.
     fn fits(&self, work: Long, now: bool) -> Option<Room> {
         let free = self.free(now);
@@ -163,7 +175,7 @@ impl Table {
                 bytes: self.suite_bytes(processes, each),
                 ..Room::default()
             },
-            Long::Build { .. } if self.turn.is_some() => return None,
+            Long::Build { .. } if self.build_busy() => return None,
             Long::Build {
                 width,
                 slots: 0,

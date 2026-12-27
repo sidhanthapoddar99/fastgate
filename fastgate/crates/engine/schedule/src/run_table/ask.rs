@@ -15,6 +15,10 @@ pub struct Room {
     pub jobs: u32,
     pub again: u32,
     pub guest: bool,
+    /// For an extra case, how much less it costs on a slot. Its grant still
+    /// returns the original bytes, whichever case finishes first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saving: Option<u64>,
 }
 
 /// The cores that worked in the time since the last look, in hundredths of a core.
@@ -71,6 +75,8 @@ pub enum Grows {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Next {
+    /// A doctest call beside the last cases, with no native case left to take its place.
+    Doctest,
     Case {
         /// Whether it failed the last time.
         failed: bool,
