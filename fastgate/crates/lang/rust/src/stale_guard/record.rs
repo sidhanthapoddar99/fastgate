@@ -15,14 +15,24 @@ use std::path::{Path, PathBuf};
 use steady::{PathWalk, Rules};
 
 impl Session {
-    pub(super) fn locate(&self, msg: &FirstPartyMessage) -> Result<UnitLocation, String> {
+    pub(super) fn locate(&mut self, msg: &FirstPartyMessage) -> Result<UnitLocation, String> {
         let packages = &self.first_party.packages;
-        locate::locate_unit(msg, packages, &self.target_dir, &self.build_dir)
+        let unit = locate::locate_unit(msg, packages, &self.target_dir, &self.build_dir)?;
+        if let Some(usage) = &mut self.usage
+            && let FirstPartyMessage::Artifact { target, .. } = msg
+        {
+            for found in std::iter::once(&unit).chain(&unit.equal) {
+                if found.unit_dir.is_some() {
+                    usage.keep(&found.unit_key, &target.name);
+                }
+            }
+        }
+        Ok(unit)
     }
 
     /// The unit that Cargo compiled in this call. Of several with equal files it is the one that
     /// Cargo started last, and an older one must not get the record of this build.
-    fn locate_compiled(&self, msg: &FirstPartyMessage) -> Result<UnitLocation, String> {
+    fn locate_compiled(&mut self, msg: &FirstPartyMessage) -> Result<UnitLocation, String> {
         let mut loc = self.locate(msg)?;
         let several = !std::mem::take(&mut loc.equal).is_empty();
         let started = state::read_mtime(&loc.invoked_path);
@@ -90,7 +100,7 @@ impl Session {
     }
 
     /// The unit, when Cargo started it in this call and has written its fingerprint since.
-    fn settled(&self, msg: &FirstPartyMessage) -> Option<UnitLocation> {
+    fn settled(&mut self, msg: &FirstPartyMessage) -> Option<UnitLocation> {
         let mut loc = self.locate_compiled(msg).ok()?;
         loc.ensure_resolved().ok()?;
         let started = state::read_mtime(&loc.invoked_path)? >= self.call_mark?;

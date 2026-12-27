@@ -28,14 +28,13 @@ pub struct RetentionSection {
     /// because no pass answers for longer.
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 30)))]
     pub cache_days: u32,
-    /// After a run, a gate or a lint, at most once a day, remove the old versions that the compiler
-    /// keeps for incremental builds in the checkout's target folder, in the project's build lanes
-    /// and in its lint builds: those that no build wrote for this many days. Linux only. Zero turns
-    /// off every cleanup of builds, also of the build folders in fastgate's home whose checkout is
-    /// gone or that nobody used for `cache-days`. Then `fastgate cache prune` shows and removes them.
+    /// After a run, a gate or a lint on Linux, remove incremental copies unused for this many
+    /// days in checkouts and lint builds. Shared Rust build lanes use a separate rule. They
+    /// keep units used in the last five days on which the lane compiled code. Zero turns off
+    /// automatic cleanup of both kinds and of unused build folders in fastgate's home.
     #[cfg_attr(feature = "schema", schemars(range(max = 30)))]
     pub old_builds_after_days: u32,
-    /// How many versions of each crate the cleanup always keeps, whatever their age.
+    /// How many incremental versions per crate to keep in checkouts and lint builds.
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 32)))]
     pub old_builds_keep: u32,
     /// How many of the newest commands the live view reads with each document, of the project it

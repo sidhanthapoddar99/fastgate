@@ -493,6 +493,7 @@ pub(super) fn guarded_build(
     };
     let compiler_version = compiler.version.clone();
     session.compiler = compiler;
+    session.track_lane(ctx.placement);
     let session = Arc::new(Mutex::new(session));
     let guard = || session.lock().unwrap_or_else(PoisonError::into_inner);
 
@@ -552,6 +553,9 @@ pub(super) fn guarded_build(
     guard.record();
     drop(retry_lock);
     let passed = captured.end.exit == Some(0);
+    if passed {
+        guard.keep_units();
+    }
     Ok(GuardedBuild {
         captured,
         compiler: compiler_version,

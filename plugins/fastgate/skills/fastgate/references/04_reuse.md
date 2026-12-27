@@ -248,7 +248,7 @@ When upgrading, delete the entire `run-graph: off` or `run-graph: beside` line i
 
 ## Cleaning up
 
-fastgate cleans up by itself, once a day after an answer: unused graphs, logs and reports, build folders in its home that nobody used, old incremental Rust builds, and the test databases that an older fastgate left running in Docker.
+fastgate cleans up by itself, once a day after an answer: unused graphs, logs and reports, build folders in its home that nobody used, old Rust build files, and the test databases that an older fastgate left running in Docker.
 
 - `fastgate cache status` lists what each project stores. `fastgate cache prune` shows what a cleanup by hand would remove, and `--apply` does it. `--project <id>` limits both.
 - `fastgate projects` lists the projects, with what goes at the next cleanup. `fastgate projects remove` takes a whole one out (`03_commands.md`).
@@ -256,5 +256,6 @@ fastgate cleans up by itself, once a day after an answer: unused graphs, logs an
   - `max-pass-bytes`: the limit on result files for manual pruning. Graphs follow `cache-days` independently.
   - `cache-days` (`30`, 1 to 30): what a later run makes again, when nobody used it so long;
   - `history-days` (`90`, 7 to 365): runs and their failures, which `fastgate analyze` and the live view read;
-  - `old-builds-after-days` (`2`) and `old-builds-keep` (`8`): old builds in `target/incremental`. `0` days switches this cleanup off.
+  - `old-builds-after-days` (`2`) and `old-builds-keep` (`8`): incremental copies in checkout and lint folders. Set the days to `0` to turn off all automatic build cleanup, including shared lanes.
+  - On Linux a shared Rust lane keeps a Cargo unit until five later building days pass without a successful build naming it. Only a day when a successful build compiled code counts. Cargo finding a unit fresh keeps it, too. For example, if you build on Friday and Monday, the weekend does not age Friday's files. A pass hit adds no record. The newest incremental copies stay according to how many units of their crate remain. Returning to an old compiler or feature set may need another build. `fastgate cache status` shows the space. A manual prune can remove a whole lane.
 - When a disk is below `reserve.disk-floor`, the run that would be refused cleans up first. If that is not enough, the message names `fastgate cache prune`.

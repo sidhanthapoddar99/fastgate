@@ -124,7 +124,7 @@ fn switched_off_old_builds_go_only_with_a_prune() {
 }
 
 #[test]
-fn in_a_lane_each_checkout_keeps_its_own_newest_builds() {
+fn in_a_lane_all_checkouts_keep_their_versions_during_the_first_five_building_days() {
     let Some(lab) = Lab::new() else { return };
     let (a, b) = (lab.first(), lab.checkout("b", 2));
     let build = lab.lanes().join("1/build");
@@ -140,12 +140,58 @@ fn in_a_lane_each_checkout_keeps_its_own_newest_builds() {
         aged(&version, 24 * 30);
     }
     plant(&build);
+    let planted = versions(&build);
     a_day_later(&lab, &lab.lanes().join("1"));
     lab.run(&b).built_in(1, 0);
     let left = versions(&build);
     assert!(of_a.is_subset(&left), "{of_a:?} {left:?}");
-    assert_eq!(left.len(), of_a.len() + 8);
+    assert_eq!(left, planted);
     let outside = lab.outside_builds();
     lab.run(a).built_in(1, 0);
+    assert_eq!(lab.outside_builds(), outside);
+}
+
+/// Calendar time alone never advances a lane. Move the saved calendar
+/// back instead of making the test wait for the next building day.
+fn previous_building_day(path: &Path) -> Value {
+    let mut days: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    days["calendar"] = Value::from(days["calendar"].as_u64().unwrap() - 1);
+    fs::write(path, days.to_string()).unwrap();
+    days
+}
+
+#[test]
+fn building_days_keep_two_checkouts_and_refresh_a_fresh_only_build() {
+    let Some(lab) = Lab::new() else { return };
+    let a = lab.first();
+    let b = lab.checkout("b", 2);
+    let lane = lab.lanes().join("1");
+    let path = lane.join("building-days.json");
+    lab.run(a).built_in(1, 0);
+    let first = previous_building_day(&path);
+    let units = first["units"].as_object().unwrap();
+    assert!(!units.is_empty());
+    assert!(
+        units
+            .keys()
+            .any(|key| lane.join("build").join(key).join("run").is_dir())
+    );
+    lab.run(&b).built_in(1, 0);
+    let second = previous_building_day(&path);
+    assert_eq!(second["day"], 2);
+    assert!(units.keys().any(|key| second["units"][key][0] == 1));
+    let outside = lab.outside_builds();
+    lab.run(a).built_in(1, 0);
+    let kept = fs::read(&path).unwrap();
+    let fresh: Value = serde_json::from_slice(&kept).unwrap();
+    assert_eq!(fresh["day"], 2);
+    assert!(
+        units.keys().all(|key| fresh["units"][key][0] == 2),
+        "{fresh}"
+    );
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(120);
+    File::open(&path).unwrap().set_modified(old).unwrap();
+    lab.run(a).built_in(1, 0);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), old);
     assert_eq!(lab.outside_builds(), outside);
 }

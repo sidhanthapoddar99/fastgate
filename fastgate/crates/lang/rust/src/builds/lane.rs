@@ -360,7 +360,15 @@ fn enter(dir: &Path, checkout: &Checkout, fill: bool) -> Result<bool, String> {
 
 /// Empties the lane at `dir`. Its record goes first, so that nobody takes what is left for whole.
 fn empty(dir: &Path) -> Result<(), String> {
-    let parts = [STATE, KEY, COLD, WAITS, "ids", "build"];
+    let parts = [
+        STATE,
+        KEY,
+        COLD,
+        WAITS,
+        super::old::days::FILE,
+        "ids",
+        "build",
+    ];
     parts
         .iter()
         .try_for_each(|part| search::remove(&dir.join(part)))
@@ -430,13 +438,6 @@ fn wrapper(dir: &Path, id: &str) -> Result<(), String> {
             Ok(())
         }
     }
-}
-
-/// The ID of the checkout that each part of the lane at `dir` was made for, by the part's path below
-/// the build folder. What the last run made is not there yet.
-pub(super) fn owners(dir: &Path) -> BTreeMap<PathBuf, String> {
-    let state: Option<State> = read(&dir.join(STATE));
-    state.unwrap_or_default().made
 }
 
 /// Cargo's build folder in the lane at `dir`.

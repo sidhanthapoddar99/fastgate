@@ -183,5 +183,5 @@ fn line(size: &Size) -> String {
         old_bytes,
         ..
     } = size;
-    format!("incremental Rust builds in {folder} — {bytes} bytes, {old_bytes} of them old")
+    format!("Rust builds in {folder} — {bytes} bytes, {old_bytes} of them old")
 }

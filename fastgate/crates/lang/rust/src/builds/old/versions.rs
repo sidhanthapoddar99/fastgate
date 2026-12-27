@@ -21,33 +21,24 @@ const SESSION: &str = "s-";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Version {
     pub path: PathBuf,
-    pub name: String,
-    /// The crate, and in a lane the checkout it was built for.
-    pub of: (Option<String>, String),
+    pub krate: String,
     /// When a build last wrote it, in milliseconds of Unix time.
     pub written: u64,
 }
 
-impl Version {
-    pub(super) fn bytes(&self) -> u64 {
-        super::bytes(&self.path)
-    }
-}
-
 /// The versions in `profile`. What does not look like one is left out.
-pub(super) fn read(profile: &Path, owner: &dyn Fn(&Path) -> Option<String>) -> Vec<Version> {
+pub(super) fn read(profile: &Path) -> Vec<Version> {
     let incremental = profile.join(INCREMENTAL);
     let device = |path: &Path| Some(device(&fs::symlink_metadata(path).ok()?));
     let here = device(profile);
     let version = |path: PathBuf| {
         let name = path.file_name()?.to_str()?.to_owned();
-        let of = (owner(&path), krate(&name)?.to_owned());
+        let krate = krate(&name)?.to_owned();
         let same_disk = here.is_some() && device(&path) == here;
         let written = same_disk.then(|| written(&path)).flatten()?;
         Some(Version {
             path,
-            name,
-            of,
+            krate,
             written,
         })
     };
@@ -65,9 +56,9 @@ pub(super) fn old(mut versions: Vec<Version>, now: u64, rule: Rule) -> Vec<Versi
     let day = |version: &Version| version.written / DAY_MS;
     let days: BTreeSet<u64> = versions.iter().map(day).collect();
     versions.sort_by_key(|version| std::cmp::Reverse(version.written));
-    let mut newer: BTreeMap<(Option<String>, String), usize> = BTreeMap::new();
+    let mut newer: BTreeMap<String, usize> = BTreeMap::new();
     let is_old = |version: &Version| {
-        let newer = newer.entry(version.of.clone()).or_default();
+        let newer = newer.entry(version.krate.clone()).or_default();
         *newer += 1;
         let since = |other: &&u64| **other > day(version) && **other <= now / DAY_MS;
         let later = days.iter().filter(since).count();

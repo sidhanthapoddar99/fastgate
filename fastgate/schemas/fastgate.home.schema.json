@@ -233,7 +233,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0,
-          "description": "After a run, a gate or a lint, at most once a day, remove the old versions that the compiler\nkeeps for incremental builds in the checkout's target folder, in the project's build lanes\nand in its lint builds: those that no build wrote for this many days. Linux only. Zero turns\noff every cleanup of builds, also of the build folders in fastgate's home whose checkout is\ngone or that nobody used for `cache-days`. Then `fastgate cache prune` shows and removes them.",
+          "description": "After a run, a gate or a lint on Linux, remove incremental copies unused for this many\ndays in checkouts and lint builds. Shared Rust build lanes use a separate rule. They\nkeep units used in the last five days on which the lane compiled code. Zero turns off\nautomatic cleanup of both kinds and of unused build folders in fastgate's home.",
           "maximum": 30,
           "default": 2
         },
@@ -241,7 +241,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "How many versions of each crate the cleanup always keeps, whatever their age.",
+          "description": "How many incremental versions per crate to keep in checkouts and lint builds.",
           "maximum": 32,
           "default": 8
         },
