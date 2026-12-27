@@ -29,6 +29,8 @@
 mod key;
 mod reasons;
 pub(super) mod search;
+#[cfg(target_os = "linux")]
+pub(super) mod seeds;
 mod wait;
 
 use fastgate_base::fs::upkeep::{self, How, Look, Pruned, Rule};
@@ -253,6 +255,7 @@ impl Lanes {
                 dir,
                 id: checkout.id.clone(),
                 lock: id,
+                ram: None,
             },
             _lock: lock,
         }))
@@ -415,7 +418,7 @@ fn own_dir(dir: &Path, id: &str) -> PathBuf {
     dir.join("ids").join(id)
 }
 
-fn wrapper_path(dir: &Path, id: &str) -> PathBuf {
+pub(super) fn wrapper_path(dir: &Path, id: &str) -> PathBuf {
     own_dir(dir, id).join(WRAPPER)
 }
 
@@ -475,6 +478,7 @@ mod tests {
             dir: dir.clone(),
             id,
             lock,
+            ram: None,
         };
         assert!(still_there(&lane).is_ok() && locked(&dir).is_none());
         fs::rename(&dir, home.path().join("aside")).expect("a prune");

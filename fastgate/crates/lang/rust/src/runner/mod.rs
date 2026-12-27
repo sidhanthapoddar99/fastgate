@@ -85,7 +85,7 @@ fn had_room(
     build: &fastgate_run::process::Captured,
 ) -> fastgate_diag::Result<()> {
     let full = |text: &Vec<u8>| String::from_utf8_lossy(text).contains("No space left on device");
-    if matches!(ctx.placement, Some(Placement::Ram(_)))
+    if ctx.placement.and_then(Placement::ram).is_some()
         && [&build.stdout, &build.stderr].into_iter().any(full)
     {
         return Err(incomplete(

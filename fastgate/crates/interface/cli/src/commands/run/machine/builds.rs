@@ -1,6 +1,5 @@
-//! The one folder a run's Cargo builds share: in RAM, in a build lane, or the checkout's own.
-//! Targets that share a build must all write to the same folder, so the run settles it once, for
-//! every target. A lane the run's starter took for it comes first, then RAM.
+//! A run settles its Cargo build folder once. Either the lane or the checkout's
+//! own disk folder can seed a private incremental session in spare memory.
 
 use super::starter::BuildLane;
 use super::{Lease, Work};
@@ -15,6 +14,7 @@ use fastgate_lang_rust::jobs::{CASE_BYTES, JOB_BYTES};
 use fastgate_queue::Queue;
 use fastgate_queue::builds::{Budget, Cache};
 use fastgate_run::contract::BUILT;
+use fastgate_run::placement::Lane;
 use fastgate_schedule::model::Builds;
 use fastgate_schedule::request::Request;
 use fastgate_schedule::run_table::{Allowance, Table};
@@ -136,28 +136,38 @@ pub(super) fn place(
     targets: &[String],
     capacity: Capacity,
 ) -> Placed {
-    let no_lane = match plan {
+    let lane = match plan {
         _ if !shares(&loaded.config, targets, checkout) => None,
         Some(WorkerPlan::Run {
             lane: Some(lane), ..
-        }) => match lane.clone().and_then(|lane| lane::still_there(&lane)) {
-            Ok(lane) => return (BuildFolder::Lane(lane), None),
-            Err(why) => Some(why),
-        },
-        _ if super::is_gate(lease) => Some("a gate waits for no build lane".into()),
-        _ => Some("a run inside another run waits for no build lane".into()),
+        }) => Some(
+            lane.as_ref()
+                .map_err(Clone::clone)
+                .and_then(lane::still_there),
+        ),
+        _ if super::is_gate(lease) => Some(Err("a gate waits for no build lane".into())),
+        _ => Some(Err(
+            "a run inside another run waits for no build lane".into()
+        )),
     };
-    match claim(lease, plan, home, loaded, targets, capacity) {
-        Ok(cache) => (BuildFolder::Ram(cache.directory().to_owned()), Some(cache)),
-        Err(no_ram) => {
-            let why = no_lane.map(|no_lane| format!("{no_lane}. No RAM folder: {no_ram}"));
-            (BuildFolder::Disk(why.unwrap_or(no_ram)), None)
+    let held = lane.as_ref().and_then(|result| result.as_ref().ok());
+    let claim = claim(lease, plan, home, loaded, targets, capacity, held);
+    match (lane, claim) {
+        (Some(Ok(mut lane)), claim) => {
+            let cache = claim.ok();
+            lane.ram = cache.as_ref().map(|c| c.directory().to_owned());
+            (BuildFolder::Lane(lane), cache)
         }
+        (_, Ok(cache)) => (BuildFolder::Ram(cache.directory().to_owned()), Some(cache)),
+        (Some(Err(why)), Err(no_ram)) => (
+            BuildFolder::Disk(format!("{why}. No RAM folder: {no_ram}")),
+            None,
+        ),
+        (None, Err(why)) => (BuildFolder::Disk(why), None),
     }
 }
 
-/// Claims the checkout's RAM folder for the builds of `targets`, or says why they go to disk.
-/// `worker` says whether this process runs in a lease of the run's own.
+/// Claims the checkout's RAM folder, or says why the compiler stays on disk.
 fn claim(
     lease: &Lease,
     plan: Option<&WorkerPlan>,
@@ -165,6 +175,7 @@ fn claim(
     loaded: &Loaded,
     targets: &[String],
     capacity: Capacity,
+    lane: Option<&Lane>,
 ) -> Result<Cache, String> {
     if plan.is_none() || lease.is_child_allocation() || lease.is_explicit_share() {
         return Err("checkout builds preserve memory in the enclosing grant".into());
@@ -176,6 +187,7 @@ fn claim(
     let seeds = fastgate_lang_rust::builds::incremental::available(
         &loaded.root,
         &cargo_runs(&loaded.config, targets),
+        lane,
     )?;
     let peak = super::forecast::builds_on_disk(lease, capacity.jobs)
         .and_then(|history| history.highest_peak());

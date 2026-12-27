@@ -62,8 +62,10 @@ fn command(
     if build.targets.is_default() {
         words.push("--tests".into());
     }
+    // The proof must intercept the compiler even when the lane offers RAM.
+    let mut words = args::test_command(ctx, words, profile);
     words.extend(crate::builds::lane::config("rustc-wrapper", wrapper));
-    args::test_command(ctx, words, profile)
+    words
 }
 
 /// A real compiler failure, a failed script or an outside compile cannot

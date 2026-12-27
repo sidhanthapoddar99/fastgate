@@ -7,9 +7,10 @@ mod nested;
 mod seed;
 mod selection;
 
-use super::{Config, Entry, cargo_config, free_choice, namespace, namespace_key, rust_build};
+use super::{Config, Entry, cargo_config, free_choice, lane, namespace, namespace_key, rust_build};
 use fastgate_base::fs::{atomic, memory};
 use fastgate_queue::builds::Cache;
+use fastgate_run::placement::Lane;
 use fastgate_workspace::config::Run;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -23,24 +24,32 @@ pub(super) const WRAPPER: &str = "fastgate-incremental-rustc";
 const CREDIT: &str = "copy-credit";
 
 /// The different disk seeds the run's targets can use.
-pub struct Seeds(BTreeSet<(PathBuf, PathBuf)>);
+pub struct Seeds {
+    sources: BTreeSet<(PathBuf, PathBuf)>,
+    /// In a lane, the folders there that are this checkout's.
+    own: Option<lane::seeds::Seeds>,
+}
 
 /// The cold build leaves rustc a disk seed. Skip even the queue claim until a seed exists.
-pub fn available(root: &Path, runs: &[&Run]) -> Result<Seeds, String> {
+pub fn available(root: &Path, runs: &[&Run], lane: Option<&Lane>) -> Result<Seeds, String> {
     let mut last = "this run has no private Cargo build".to_owned();
     let mut seeds = BTreeSet::new();
     for run in runs {
-        match source(root, run) {
+        match free_choice(root, run).and_then(|choice| source(choice, run, lane)) {
             Ok(pair) => {
                 seeds.insert(pair);
             }
             Err(why) => last = why,
         }
     }
-    if seeds.is_empty() {
-        return Err(last);
-    }
-    Ok(Seeds(seeds))
+    // All builds of a lane are of one workspace.
+    let (workspace, folder) = seeds.first().ok_or(last)?;
+    let own = lane.map(|lane| lane::seeds::Seeds::of(lane, workspace, folder));
+    let own = own.transpose()?;
+    Ok(Seeds {
+        sources: seeds,
+        own,
+    })
 }
 
 impl Seeds {
@@ -69,12 +78,19 @@ fn begin(dir: &Path, growth: u64, selected: Option<BTreeSet<PathBuf>>) -> Result
     atomic::write_unflushed(&dir.join(CREDIT), &bytes).map_err(|error| error.cause)
 }
 
-fn source(root: &Path, run: &Run) -> Result<(PathBuf, PathBuf), String> {
-    let (config, workspace) = free_choice(root, run)?;
+fn source(
+    (config, workspace): (Config, PathBuf),
+    run: &Run,
+    lane: Option<&Lane>,
+) -> Result<(PathBuf, PathBuf), String> {
     if rust_build(run).is_some_and(|build| build.profile.is_some()) || custom(&config, run) {
         return Err("Cargo has a custom profile or compiler".into());
     }
-    let src = workspace.join("target/debug/incremental");
+    let build = lane.map_or_else(
+        || workspace.join("target"),
+        |lane| lane::build_dir(&lane.dir),
+    );
+    let src = build.join("debug/incremental");
     if !directory(&src, false) || !fs::read_dir(&src).is_ok_and(|mut d| d.next().is_some()) {
         return Err("the first build keeps its incremental files on disk for recovery".into());
     }
@@ -95,12 +111,13 @@ fn custom(config: &Config, run: &Run) -> bool {
 }
 
 pub(super) fn prepare(
-    root: &Path,
+    choice: (Config, PathBuf),
     run: &Run,
     cache: &Path,
+    lane: Option<&Lane>,
     entry: Entry,
 ) -> Result<PathBuf, String> {
-    let (workspace, src) = source(root, run)?;
+    let (workspace, src) = source(choice, run, lane)?;
     let dir = namespace(cache, &workspace, &src, entry)?;
     if !directory(&dir, true) {
         return Err("the private incremental folder is unavailable".into());
@@ -140,7 +157,12 @@ pub fn stand_in_for_rustc() -> Option<ExitCode> {
     let compiler = argv.next()?;
     let mut words: Vec<_> = argv.collect();
     if let Some(manifest) = std::env::var_os("CARGO_MANIFEST_DIR") {
-        redirect(wrapper.parent()?, Path::new(&manifest), &mut words);
+        redirect(
+            wrapper.parent()?,
+            Path::new(&manifest),
+            Path::new(&compiler),
+            &mut words,
+        );
     }
     let why = crate::toolchain::become_it(Command::new(&compiler).args(words));
     eprintln!(
@@ -157,15 +179,24 @@ fn argument<'a>(words: &'a [OsString], key: &str) -> Option<&'a OsStr> {
         .map(|pair| pair[1].as_os_str())
 }
 
-fn redirect(dir: &Path, manifest: &Path, words: &mut [OsString]) -> Option<()> {
+fn redirect(dir: &Path, manifest: &Path, compiler: &Path, words: &mut [OsString]) -> Option<()> {
     let index = words
         .windows(2)
         .position(|p| p[0] == "-C" && p[1].as_encoded_bytes().starts_with(b"incremental="))?
         + 1;
     let src = Path::new(words[index].to_str()?.strip_prefix("incremental=")?);
-    let workspace = src.ancestors().nth(3)?;
-    if !src.ends_with("target/debug/incremental")
-        || !manifest.starts_with(workspace)
+    // In a lane Cargo starts the checkout's own workspace wrapper, whose path sets its units apart.
+    let own = selection::own(dir);
+    let workspace = match &own {
+        Some(own) => {
+            let wrapper = lane::wrapper_path(src.ancestors().nth(3)?, &own.id);
+            (src.ends_with("build/debug/incremental") && compiler == wrapper)
+                .then_some(&*own.workspace)?
+        }
+        None if src.ends_with("target/debug/incremental") => src.ancestors().nth(3)?,
+        None => return None,
+    };
+    if !manifest.starts_with(workspace)
         || !Path::new(argument(words, "--out-dir")?).starts_with(src.parent()?)
         || dir.file_name()?.to_str()? != namespace_key(workspace, src)
         || !directory(dir, true)
@@ -174,7 +205,7 @@ fn redirect(dir: &Path, manifest: &Path, words: &mut [OsString]) -> Option<()> {
         return None;
     }
     let name = argument(words, "--crate-name")?.to_str()?;
-    let path = seed::folder(dir, src, name).ok()?;
+    let path = seed::folder(dir, src, name, own.as_ref().map(|own| &own.units)).ok()?;
     words[index] = format!("incremental={}", path.to_str()?).into();
     Some(())
 }

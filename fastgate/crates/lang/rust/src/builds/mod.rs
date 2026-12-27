@@ -1,4 +1,4 @@
-//! Place Cargo builds on disk or in a lane. A private disk build can keep rustc's
+//! Place Cargo builds on disk or in a lane. Either can keep rustc's
 //! incremental sessions in a RAM folder the queue admitted.
 
 mod cargo_config;
@@ -29,16 +29,17 @@ pub type Entry<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
 /// The command line with Cargo's CLI override for a RAM placement or a lane, before the harness's
 /// own arguments, so it affects this invocation without reaching the tests it runs.
 pub fn cargo_command(placement: &Placement, mut args: Vec<String>) -> Vec<String> {
-    let chosen = match placement {
-        #[cfg(target_os = "linux")]
-        Placement::Ram(path) => {
-            lane::config("rustc-wrapper", &path.join(incremental::WRAPPER)).to_vec()
-        }
-        #[cfg(not(target_os = "linux"))]
-        Placement::Ram(_) => return args,
+    let mut chosen = match placement {
         Placement::Lane(lane) => lane::cargo_args(lane),
+        Placement::Ram(_) => Vec::new(),
         Placement::Disk(_) | Placement::Mixed => return args,
     };
+    if let Some(path) = placement.ram() {
+        chosen.extend(lane::config(
+            "rustc-wrapper",
+            &path.join(incremental::WRAPPER),
+        ));
+    }
     let before_harness = args
         .iter()
         .position(|arg| arg == "--")
@@ -153,15 +154,17 @@ pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Pla
     if !native(run) {
         return Placement::Disk("this runner has no managed native Cargo entry".into());
     }
+    let ram = |choice, cache: &Path, lane| incremental::prepare(choice, run, cache, lane, entry);
     let placed = match cache {
-        #[cfg(target_os = "linux")]
-        Placement::Ram(cache) => incremental::prepare(root, run, cache, entry).map(Placement::Ram),
-        #[cfg(not(target_os = "linux"))]
-        Placement::Ram(_) => {
-            let _ = entry;
-            Err("incremental files in RAM require Linux".into())
-        }
-        Placement::Lane(_) => free_choice(root, run).map(|_| cache.clone()),
+        Placement::Ram(cache) => free_choice(root, run)
+            .and_then(|choice| ram(choice, cache, None))
+            .map(Placement::Ram),
+        Placement::Lane(lane) => free_choice(root, run).map(|choice| {
+            let mut placed = lane.clone();
+            let cache = placed.ram.take();
+            placed.ram = cache.and_then(|cache| ram(choice, &cache, Some(lane)).ok());
+            Placement::Lane(placed)
+        }),
         Placement::Disk(_) | Placement::Mixed => Ok(cache.clone()),
     };
     placed.unwrap_or_else(Placement::Disk)

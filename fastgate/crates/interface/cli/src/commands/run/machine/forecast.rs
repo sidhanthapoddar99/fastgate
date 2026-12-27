@@ -122,7 +122,7 @@ fn disk_jobs(targets: &[serde_json::Value]) -> Option<u32> {
         let start = u32::try_from(jobs["start"].as_u64()?).ok()?;
         if start == 0
             || jobs["most"] != start
-            || target["build_placement"] != "disk"
+            || !matches!(target["build_placement"].as_str(), Some("disk" | "lane"))
             || width.is_some_and(|n| n != start)
         {
             return None;

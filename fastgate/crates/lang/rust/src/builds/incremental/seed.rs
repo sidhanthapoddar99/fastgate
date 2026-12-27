@@ -5,18 +5,24 @@ use super::{CREDIT, directory};
 use fastgate_base::fs::flock::{self, FileLock};
 use fastgate_base::fs::tree::{DIRECTORY, WITHIN};
 use rustix::fs::{self as rx, Mode, OFlags};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::symlink;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
-pub(super) fn folder(dir: &Path, source: &Path, name: &str) -> io::Result<PathBuf> {
+pub(super) fn folder(
+    dir: &Path,
+    source: &Path,
+    name: &str,
+    units: Option<&BTreeSet<PathBuf>>,
+) -> io::Result<PathBuf> {
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
         return Err(io::Error::other("unknown crate name"));
     }
     let dest = dir.join(name);
-    if dest.try_exists()? {
+    if dest.try_exists()? && lost(&dest).is_ok_and(|lost| lost.is_empty()) {
         return checked(dest);
     }
     let lock = dir.join(format!(".{name}.lock"));
@@ -25,10 +31,13 @@ pub(super) fn folder(dir: &Path, source: &Path, name: &str) -> io::Result<PathBu
     // seeding this crate, for example its library and test harness.
     let _guard = FileLock::exclusive(lock)?;
     if dest.try_exists()? {
+        for unit in lost(&dest)? {
+            renew((dir, source), &dest, &unit)?;
+        }
         return checked(dest);
     }
     let file = selected(dir.parent().expect("cache entry"), &dest)?;
-    let plan = Plan::for_crate(source, name)?;
+    let plan = Plan::for_crate(source, name, units)?;
     reserve(file, dir, plan.bytes)?;
     let stage = tempfile::Builder::new()
         .prefix(&format!(".{name}."))
@@ -42,6 +51,41 @@ pub(super) fn folder(dir: &Path, source: &Path, name: &str) -> io::Result<PathBu
         rx::RenameFlags::NOREPLACE,
     )?;
     checked(dest)
+}
+
+/// The units below `dest` with a link to a disk session that is gone. A compile that failed leaves
+/// its link, and the next build on disk replaces the session. rustc would stop at such a link.
+fn lost(dest: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut lost = Vec::new();
+    for unit in fs::read_dir(dest)? {
+        let unit = unit?;
+        for session in fs::read_dir(unit.path())? {
+            // A compiler of the same crate that ends now removes its own link, which is no loss.
+            if let Ok(target) = fs::read_link(session?.path())
+                && !target.try_exists()?
+            {
+                lost.push(unit.file_name().into());
+                break;
+            }
+        }
+    }
+    Ok(lost)
+}
+
+/// Links `unit` to the sessions that the disk has now. Without any, rustc compiles from the start.
+fn renew((dir, source): (&Path, &Path), dest: &Path, unit: &Path) -> io::Result<()> {
+    let stage = tempfile::tempdir_in(dir)?;
+    let there = source.join(unit).try_exists()?;
+    if there {
+        let mut plan = Plan::at(source)?;
+        plan.add(unit.to_owned(), 0)?;
+        plan.link(source, stage.path())?;
+    }
+    fs::remove_dir_all(dest.join(unit))?;
+    if there {
+        fs::rename(stage.path().join(unit), dest.join(unit))?;
+    }
+    Ok(())
 }
 
 fn checked(path: PathBuf) -> io::Result<PathBuf> {
@@ -92,21 +136,25 @@ struct Plan {
 }
 
 impl Plan {
-    fn for_crate(source: &Path, name: &str) -> io::Result<Self> {
-        let base = File::from(rx::open(source, DIRECTORY, Mode::empty())?);
-        let mut plan = Self {
-            base,
+    fn at(source: &Path) -> io::Result<Self> {
+        Ok(Self {
+            base: File::from(rx::open(source, DIRECTORY, Mode::empty())?),
             dirs: vec![],
             locks: vec![],
             bytes: 0,
-        };
+        })
+    }
+
+    fn for_crate(source: &Path, name: &str, units: Option<&BTreeSet<PathBuf>>) -> io::Result<Self> {
+        let mut plan = Self::at(source)?;
         let prefix = format!("{name}-");
         for entry in fs::read_dir(source)? {
             let entry = entry?;
-            if entry
-                .file_name()
-                .as_encoded_bytes()
-                .starts_with(prefix.as_bytes())
+            if units.is_none_or(|mine| mine.contains(Path::new(&entry.file_name())))
+                && entry
+                    .file_name()
+                    .as_encoded_bytes()
+                    .starts_with(prefix.as_bytes())
             {
                 plan.add(PathBuf::from(entry.file_name()), 0)?;
             }
@@ -194,7 +242,7 @@ mod tests {
             fs::write(session.with_extension("lock"), b"").unwrap();
         }
         super::super::begin(cache.path(), 8192, None).unwrap();
-        let load = |name| folder(&dir, source.path(), name);
+        let load = |name| folder(&dir, source.path(), name, None);
         let loaded = load("a").expect("room for the first crate");
         assert_eq!(
             fs::read_link(loaded.join("a-123/s-456")).unwrap(),
@@ -206,6 +254,13 @@ mod tests {
             b"contents"
         );
         assert_eq!(load("a").unwrap(), loaded);
+        let old = source.path().join("a-123/s-456");
+        fs::rename(&old, old.with_file_name("s-789")).unwrap();
+        fs::rename(old.with_extension("lock"), old.with_file_name("s-789.lock")).unwrap();
+        assert_eq!(load("a").unwrap(), loaded);
+        let now = fs::read_link(loaded.join("a-123/s-789")).unwrap();
+        assert_eq!(now, old.with_file_name("s-789"));
+        assert!(loaded.join("a-123/s-456").symlink_metadata().is_err());
         assert!(load("b").is_err());
         assert!(!dir.join("b").exists());
         super::super::begin(cache.path(), 8192, None).unwrap();

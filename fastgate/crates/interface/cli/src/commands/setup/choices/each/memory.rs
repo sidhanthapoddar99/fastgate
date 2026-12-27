@@ -41,10 +41,10 @@ pub(in crate::commands::setup) fn ram(gib: u64, machine: &Machine) -> Def {
         spot: Spot::Home("ram.budget"),
         title: "Rust builds in memory",
         short: "Memory",
-        helps: "A private Rust test build can keep incremental files in memory on Linux. \
+        helps: "Rust test builds can keep incremental files in memory on Linux, so edits write \
+                less to your drive. This also works in linked worktrees that share build lanes. \
                 The first build and all test programs stay on disk. After a restart rustc \
-                can reuse the disk copy. Shared build lanes take priority. Use `fastgate doctor` \
-                to size the budget from your runs."
+                can reuse the disk copy. Use `fastgate doctor` to size the budget from your runs."
             .to_owned(),
         shows: shows(gib, machine),
         options: [off, suggested].into_iter().chain(manual).collect(),
