@@ -33,14 +33,7 @@ impl Installs {
     }
 
     fn file(&self, path: PathBuf, text: &str, mode: u32) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        // Another test can fork while we write. It would inherit the writer until exec,
-        // making the first probe fail with ETXTBSY. Let a child own the writer instead.
-        let mut write = std::process::Command::new("sh");
-        write.args(["-c", r#"printf %s "$1" > "$2""#, "sh", text]);
-        let written = fastgate_base::launch::status(write.arg(&path)).unwrap();
-        assert!(written.success());
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        fastgate_base::executable::write_for_test(&path, text, mode);
         path
     }
 

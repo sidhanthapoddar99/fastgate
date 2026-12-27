@@ -8,6 +8,19 @@ use std::{
     sync::Mutex,
 };
 
+/// Write a fixture program from a child. A concurrent fork in the test
+/// process could otherwise inherit a writable descriptor until its exec,
+/// so starting this file immediately can fail with ETXTBSY.
+#[cfg(all(unix, feature = "test-tools"))]
+pub fn write_for_test(path: &Path, text: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut write = std::process::Command::new("sh");
+    write.args(["-c", r#"printf %s "$1" > "$2""#, "sh", text]);
+    let written = crate::launch::status(write.arg(path)).unwrap();
+    assert!(written.success());
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
 /// The file the system's own search starts for the bare helper name `name` under this process's
 /// `PATH`, looked up once per process for each name and `PATH`. Starting that file spares the
 /// failed start the system makes in every `PATH` folder before it, on each start. The name comes
