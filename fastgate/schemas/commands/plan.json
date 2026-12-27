@@ -8,6 +8,7 @@
     {
       "type": "object",
       "properties": {
+        "wide_selection": { "type": "string" },
         "root": {
           "type": "string",
           "description": "The project root, the root of every path in the plan."

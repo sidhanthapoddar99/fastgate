@@ -21,6 +21,7 @@ pub(super) fn origin(home: &Path) -> Origin {
         grant_threads: Some(8),
         widths: None,
         picked: vec!["api".into()],
+        wide: None,
         leaves: Vec::new(),
         ended: Default::default(),
         saved: LastSave::default(),

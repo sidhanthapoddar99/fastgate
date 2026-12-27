@@ -54,6 +54,7 @@ pub(crate) struct Origin {
     pub widths: Option<Widths>,
     /// The targets it was to run.
     pub picked: Vec<String>,
+    pub wide: Option<crate::selection::inputs::Wide>,
     /// The same targets, each part of one by itself.
     pub leaves: Vec<Leaf>,
     /// The cases that were seen to end.
@@ -80,6 +81,7 @@ impl Origin {
             grant_threads: None,
             widths: None,
             picked: Vec::new(),
+            wide: None,
             leaves: Vec::new(),
             ended: Ended::default(),
             saved: LastSave::default(),
@@ -148,6 +150,9 @@ impl Costs {
         }
         if let Some(line) = self.previously_passed() {
             doc["previous_pass"] = json!(line);
+        }
+        if let Some(hint) = self.wide_selection() {
+            doc["wide_selection"] = json!(hint);
         }
         if let Some(unopened) = self.unopened_recipes() {
             doc["unopened_recipes"] = unopened;

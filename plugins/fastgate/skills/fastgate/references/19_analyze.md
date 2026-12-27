@@ -1,5 +1,7 @@
 # What the kept runs say: `fastgate analyze`
 
+Core time excludes containers outside the run's process tree. For example, a database started by a separate container daemon may use CPU beyond the total you see here. Build sizes in `fastgate status` and `fastgate doctor` include `target` beside tracked Cargo manifests in nested folders.
+
 `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <check>` since when, and `fastgate analyze reuse` why checks ran again. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
 
 The tables and live view call a job a check, or a test group when it only runs tests. Keep using `fastgate analyze time --by target` for a row per check and `fastgate analyze --target api.unit` for one check. The JSON keys still use `target` and `targets`.

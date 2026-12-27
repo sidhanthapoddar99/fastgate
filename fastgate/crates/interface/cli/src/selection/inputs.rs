@@ -14,6 +14,7 @@ pub(super) type Inputs = BTreeMap<String, BTreeSet<String>>;
 pub(crate) struct Unverified {
     pub all: Vec<UnverifiedInput>,
     before_recipes: usize,
+    pub(crate) wide: Option<Wide>,
 }
 
 impl Unverified {
@@ -31,7 +32,7 @@ pub(crate) fn unverified_with_tracked(
     let mut inputs = Inputs::new();
     runners(loaded, tracked, changes, &mut inputs);
     let mut recipes = Inputs::new();
-    super::counted::add(
+    let wide = super::counted::add(
         loaded,
         candidates.repo(),
         (changes, tracked),
@@ -45,6 +46,7 @@ pub(crate) fn unverified_with_tracked(
     Unverified {
         all,
         before_recipes,
+        wide,
     }
 }
 
@@ -232,4 +234,44 @@ pub(super) fn add(inputs: &mut Inputs, target: &str, path: &Path) {
         .entry(path.display().to_string())
         .or_default()
         .insert(target.to_owned());
+}
+
+/// An edit to a recipe input that selects a Rust check spanning packages.
+#[derive(Clone, Debug)]
+pub(crate) struct Wide {
+    pub target: String,
+    pub reason: String,
+}
+
+impl Wide {
+    pub(super) fn recipe(
+        loaded: &Loaded,
+        changes: &Changes,
+        target: &str,
+        block: &str,
+        path: &str,
+    ) -> Option<Self> {
+        use fastgate_workspace::config::RunKind;
+
+        if changes.paths.len() != 1 || changes.paths[0] != path || !changes.outside.is_empty() {
+            return None;
+        }
+        let RunKind::Rust(rust) = &loaded.config.runs.get(target)?.kind else {
+            return None;
+        };
+        if rust.build.packages.len() == 1
+            || rust.doc_only
+            || fastgate_base::forbidden(Path::new(path))
+        {
+            return None;
+        }
+        let path = crate::runview::verdict::single_line(path);
+        let reason = format!(
+            "`{path}` reaches every package in `{target}` through `recipes: [{block}]`. Check which packages need its output"
+        );
+        Some(Self {
+            target: target.to_owned(),
+            reason,
+        })
+    }
 }

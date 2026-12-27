@@ -100,7 +100,10 @@ pub(super) fn place(told: &Told) -> String {
 pub(super) fn three_numbers(cost: &Cost) -> String {
     let used = maybe(cost.utilisation, percent);
     let (core, wall) = (time_of_targets(&cost.core), time(&cost.wall));
-    format!("core time {core}, from command to verdict {wall}, granted threads used {used}")
+    format!(
+        "core time {core}, from command to verdict {wall}, granted threads used {used}\n\
+         Core time excludes containers outside the run's process tree."
+    )
 }
 
 pub(super) const STAGES: [Column; 3] = [

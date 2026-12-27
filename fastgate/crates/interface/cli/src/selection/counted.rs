@@ -2,7 +2,7 @@
 //! script that a command leads to, a setting of a test tool, or a module that ty can find. The code
 //! that makes the keys says which files these are.
 
-use super::inputs::{Inputs, add as select};
+use super::inputs::{Inputs, Wide, add as select};
 use fastgate_run::recipes::Blocks;
 use fastgate_run::verdict_cache as keys;
 use fastgate_workspace::check::Tool;
@@ -21,12 +21,12 @@ pub(super) fn add(
     (changes, tracked): (&Changes, Option<&[String]>),
     inputs: &mut Inputs,
     mut due: Option<&mut Inputs>,
-) {
+) -> Option<Wide> {
     let blocks = &loaded.config.recipes;
     let changed = super::unseen::from_top(repo, changes);
     searching(loaded, changes, inputs);
     if changed.is_empty() && blocks.blocks.is_empty() {
-        return;
+        return None;
     }
     let look = (!changed.is_empty()).then(|| look(loaded, repo, changes, tracked));
     let look = look.flatten().map(Arc::new);
@@ -41,6 +41,7 @@ pub(super) fn add(
         })
     });
     let settings = settings.unwrap_or_default();
+    let mut wide = None;
     let recipes = moved(loaded, repo, look.as_ref(), changes);
     for name in loaded.config.runs.keys().chain(loaded.config.checks.keys()) {
         for part in loaded.config.execution_names(name) {
@@ -56,9 +57,13 @@ pub(super) fn add(
         for block in blocks.needed(loaded.config.execution_names(name)) {
             if let Some(why) = recipes.get(block) {
                 select(due.as_deref_mut().unwrap_or(inputs), name, Path::new(why));
+                if wide.is_none() && due.is_some() {
+                    wide = Wide::recipe(loaded, changes, name, block, why);
+                }
             }
         }
     }
+    wide
 }
 
 /// The first changed Python file, for each type check that says which folders it searches and not
