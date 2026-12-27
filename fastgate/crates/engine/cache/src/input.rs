@@ -38,6 +38,8 @@ pub enum InputKind {
     CompiledDir,
     /// One symlink hop on the way to a compiled file or watched folder, keyed by its target text.
     CompiledLink,
+    /// A build checked read access without taking the contents.
+    CompiledReadable,
     Metadata,
 }
 
@@ -51,6 +53,7 @@ impl InputKind {
             Self::Executable => "Executable",
             Self::CompiledBytes => "CompiledBytes",
             Self::CompiledDir => "CompiledDir",
+            Self::CompiledReadable => "CompiledReadable",
             Self::CompiledLink => "CompiledLink",
             Self::Metadata => "Metadata",
         }
@@ -59,7 +62,7 @@ impl InputKind {
     pub fn is_compiled(self) -> bool {
         matches!(
             self,
-            Self::CompiledBytes | Self::CompiledDir | Self::CompiledLink
+            Self::CompiledBytes | Self::CompiledDir | Self::CompiledLink | Self::CompiledReadable
         )
     }
 }
@@ -162,6 +165,7 @@ impl InputStamp {
             InputKind::CompiledDir => 8,
             InputKind::CompiledLink => 9,
             InputKind::Named => 10,
+            InputKind::CompiledReadable => 11,
         };
         hash.update([kind]);
         hash.update(self.digest);
@@ -246,6 +250,15 @@ impl InputStamp {
         Ok((stamp, look.entries))
     }
 
+    /// Checks a build's read-access answer again before storing it.
+    pub fn compiled_readable(root: &Path, path: &Path, answer: bool) -> io::Result<Self> {
+        let stamp = declared_input(root, path.to_owned(), InputKind::CompiledReadable)?;
+        if stamp.digest != fingerprint::readable_digest(answer) {
+            return Err(io::Error::other("read access changed during the build"));
+        }
+        Ok(stamp)
+    }
+
     /// Stamps one symlink hop on the way to a compiled input by its own path and raw target text.
     pub fn compiled_link(path: PathBuf, target: &std::ffi::OsStr) -> Self {
         Self {
@@ -327,6 +340,7 @@ mod tests {
             InputKind::CompiledBytes,
             InputKind::CompiledDir,
             InputKind::CompiledLink,
+            InputKind::CompiledReadable,
             InputKind::Metadata,
         ];
         for kind in kinds {
@@ -339,6 +353,7 @@ mod tests {
                 | InputKind::CompiledBytes
                 | InputKind::CompiledDir
                 | InputKind::CompiledLink
+                | InputKind::CompiledReadable
                 | InputKind::Metadata => {}
             }
             assert_eq!(kind.name(), format!("{kind:?}"));

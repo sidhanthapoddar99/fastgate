@@ -8,6 +8,8 @@ mod trace;
 pub(crate) use promise::Promise;
 
 use crate::changes::{Configure, Moment, Stamp, walk};
+use fastgate_base::fs::beneath::readable;
+use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,6 +59,9 @@ pub(crate) fn tree(root: &Path, promise: Option<&Promise>) -> Result<Tree, Strin
 pub(crate) struct Asked {
     /// Each file or folder, `None` when there was none.
     files: BTreeMap<String, Option<Stamp>>,
+    /// Literal EXISTS calls inside the checkout, by absolute operand and read access.
+    #[serde(default)]
+    probes: BTreeMap<PathBuf, bool>,
     /// The hash of the names below a folder, and whether those of its folders count too.
     names: BTreeMap<String, (bool, String)>,
     /// The hash of the whole checkout, or of what `promise` names, when a program that the project
@@ -96,8 +101,11 @@ impl Asked {
         started: Moment,
         mut before: Tree,
     ) -> Result<Self, String> {
-        let seen = trace::read(trace, own.root, own.cmake)?;
-        let mut asked = Self::default();
+        let mut seen = trace::read(trace, own.root, own.cmake)?;
+        let mut asked = Self {
+            probes: take_probes(&mut seen, own, &before, started),
+            ..Self::default()
+        };
         for path in seen.read.iter().filter(|path| own.counts(path)) {
             let stamp = Stamp::of(path);
             // Changed while the call ran, so which of its contents the call read is not known.
@@ -130,7 +138,8 @@ impl Asked {
     ) -> Result<Configure, String> {
         let moved = |(path, then): (&String, &Option<Stamp>)| Stamp::of(Path::new(path)) != *then;
         // The cache keeps what the project set from the old contents.
-        if self.files.iter().any(moved) {
+        let changed = |(path, then): (&PathBuf, &bool)| readable(root, path).ok() != Some(*then);
+        if self.files.iter().any(moved) || self.probes.iter().any(changed) {
             return Ok(Configure::FreshCache);
         }
         let renamed = |(folder, (deep, then)): (&String, &(bool, String))| {
@@ -154,10 +163,52 @@ impl Asked {
         Ok(Configure::Keep)
     }
 
+    /// A compiler or another configure input may already have supplied stronger evidence.
+    pub(crate) fn add_probes(&self, compiled: &mut CompiledInputs) {
+        for (path, answer) in &self.probes {
+            compiled
+                .files
+                .entry(path.clone())
+                .or_insert(CompiledDigest::Readable(*answer));
+        }
+    }
+
     /// The files that the call read, which a pass rests on too.
     pub(crate) fn files_read(&self) -> impl Iterator<Item = &String> {
         self.files.keys().filter(|path| Path::new(path).is_file())
     }
+}
+
+/// Keep a byte stamp for a read, a writer, an unobserved child or a path that
+/// could have changed during configure. Never infer a probe from a filename.
+fn take_probes(
+    seen: &mut trace::Seen,
+    own: &Own<'_>,
+    before: &Tree,
+    started: Moment,
+) -> BTreeMap<PathBuf, bool> {
+    let mut probes = BTreeMap::new();
+    for path in std::mem::take(&mut seen.probes) {
+        if seen.read.contains(&path) || !own.counts(&path) {
+            continue;
+        }
+        let old = before.files.get(&path);
+        if !seen.starts
+            && !seen.written.contains(&path)
+            && let Ok(answer) = readable(own.root, &path)
+            && old.is_some() == answer
+            && old.is_none_or(|stamp| {
+                stamp.is_some_and(|stamp| {
+                    !stamp.touched_since(started) && Stamp::of(&path) == Some(stamp)
+                })
+            })
+        {
+            probes.insert(path, answer);
+        } else {
+            seen.read.insert(path);
+        }
+    }
+    probes
 }
 
 /// A name that is not UTF-8 cannot stand in a trace.

@@ -199,6 +199,13 @@ impl<'a> Stamps<'a> {
             return Ok(());
         }
         match digest {
+            CompiledDigest::Readable(then) => {
+                let stamp = InputStamp::compiled_readable(self.root, path, *then)
+                    .map_err(|_| changed(path))?;
+                self.extras
+                    .insert((path.to_owned(), InputKind::CompiledReadable), stamp);
+                Ok(())
+            }
             CompiledDigest::Dir => self.folder(path, resolved.path),
             CompiledDigest::Link(text) => {
                 let now = std::fs::read_link(path);

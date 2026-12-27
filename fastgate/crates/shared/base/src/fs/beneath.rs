@@ -15,6 +15,29 @@ use std::path::Path;
 #[cfg(not(target_os = "linux"))]
 use std::path::PathBuf;
 
+/// A read-access probe inside a checkout. A link, a special file or an unexpected
+/// error cannot vouch for a result in a different checkout.
+pub fn readable(root: &Path, path: &Path) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{Access, access};
+        let name = path.strip_prefix(root).map_err(io::Error::other)?;
+        match Beneath::open(root)?.regular(name)? {
+            None => Ok(false),
+            Some(true) => {
+                access(path, Access::READ_OK)?;
+                Ok(true)
+            }
+            Some(false) => Err(io::Error::other("expected a regular file")),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (root, path);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// A folder held open, so a name inside it is resolved from the folder that was opened.
 #[derive(Debug)]
 pub struct Beneath {
