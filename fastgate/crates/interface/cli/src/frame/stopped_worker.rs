@@ -39,6 +39,16 @@ fn stopped(report: owned::StopReport) -> Printed {
     emit::job_failed("run", &[super::events::stopped(report)], exit)
 }
 
+fn publish(printed: &Printed) -> u8 {
+    if printed.exit != 0
+        && let Err(why) = fastgate_link::report::before_refusal()
+    {
+        eprintln!("fastgate: could not prepare the worker's report: {why}");
+        return 3;
+    }
+    emit::write(printed)
+}
+
 /// Writes the worker's settled report, unless a signal's stop is under way: then the stop's thread
 /// writes the report and ends the process, so this never returns.
 pub(super) fn write(printed: &Printed) -> u8 {
@@ -49,7 +59,7 @@ pub(super) fn write(printed: &Printed) -> u8 {
         unreachable!("a stop under way never ends but by exiting");
     }
     *written = true;
-    emit::write(printed)
+    publish(printed)
 }
 
 /// Writes `printed` if no report was written yet. True when it was, so the stop ends the process.
@@ -59,7 +69,7 @@ fn write_once(printed: &Printed) -> bool {
         return false;
     }
     *written = true;
-    emit::write(printed);
+    publish(printed);
     true
 }
 

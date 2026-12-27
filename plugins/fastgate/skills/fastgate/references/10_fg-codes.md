@@ -53,6 +53,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6048 | warning | a recipe has no `writes`, so it and each check behind it run every time | Name the files that it makes in `writes`. Commands that make no files are a `custom`, not a recipe. `21_recipes.md` |
 | FG6049 | warning | fastgate could not write down what a recipe read and made, often because it is too many files | Name fewer in its `reads` and `writes`, or leave some out with a `!` line. Until then it may run again for nothing |
 | FG8006 | 2 | a `fastgate queue exec` inside a run asks for more threads than the run holds | Ask for a range, such as `--threads 1-4` |
+| FG8011 | 3 | a worker report could not be relayed | Run the named check alone, for example `fastgate run api.unit`, then read `fastgate last`. A partial or second document cannot prove a pass |
 | FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works here. Wait for it to end |
 | FG8011 | 3 | `the admission deadline expired` | The `limit` ended while the run still waited. Run again when `fastgate queue` shows room |
 | FG8011 | 3 | `stopped at its memory limit` | With exit 1, fix the test that it names first. Otherwise do what the note says (`06_queue-and-status.md` § Threads and memory) |

@@ -22,15 +22,23 @@ pub(super) struct Packet {
     pub(super) untimed: Vec<CaseRow>,
 }
 
+fn unreadable(target: &str, why: std::io::Error) -> Failure {
+    fault(format!(
+        "check `{target}`: the runner's final report could not be relayed: {why}. \
+         Run `fastgate run {target}` on its own and inspect the run log"
+    ))
+}
+
 impl Packet {
     pub(super) fn read(report: File, job: (&RunId, &str), exit: u8) -> Result<Self, Failure> {
-        let read = emit::read_job_packet(report).map_err(output_fault)?;
+        let read = emit::read_job_packet(report).map_err(|why| unreadable(job.1, why))?;
         Self::checked(read, job, exit)
     }
 
     /// The job report a worker would have written as `encoded`, checked as a worker's is.
     pub(super) fn parse(encoded: &str, job: (&RunId, &str), exit: u8) -> Result<Self, Failure> {
-        let parsed = emit::parse_job_packet(encoded.as_bytes()).map_err(output_fault)?;
+        let parsed =
+            emit::parse_job_packet(encoded.as_bytes()).map_err(|why| unreadable(job.1, why))?;
         Self::checked(parsed, job, exit)
     }
 

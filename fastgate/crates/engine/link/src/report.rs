@@ -159,6 +159,16 @@ pub(super) fn verify_portable(mut report: File, seal: &[u8; SEAL]) -> io::Result
     }
 }
 
+/// An early refusal can precede verification, leaving the coordinator's input at offset zero.
+/// Never truncate a pipe or output a writer has already started. A reader must see extra output.
+pub fn before_refusal() -> io::Result<()> {
+    let mut report = stdout_file()?;
+    if reads_back(&report)? && report.stream_position()? == 0 {
+        report.set_len(0)?;
+    }
+    Ok(())
+}
+
 fn stdout_file() -> io::Result<File> {
     #[cfg(unix)]
     let handle = {

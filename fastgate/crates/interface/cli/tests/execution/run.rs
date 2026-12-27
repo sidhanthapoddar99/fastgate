@@ -810,6 +810,32 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
     assert_eq!(doc["document"]["ok"], false);
     let said = doc.to_string();
     assert!(said.contains("enclosing lease"), "{said}");
+
+    // The coordinator hands a worker its tools' answers in the same file as the result.
+    // A refusal before the worker checks the recipe must replace even a much larger input.
+    use std::io::Seek;
+    let report = fastgate_link::report::Report::create(
+        fastgate_link::Link::host(),
+        c"early-refusal",
+        &[7; 32],
+        &[b'x'; 65536],
+    )
+    .unwrap();
+    let out = s
+        .command()
+        .args(["__run", file, "run", "api.unit", "--json"])
+        .stdout(report.stdout().unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 3);
+    let mut file = report.into_file();
+    file.rewind().unwrap();
+    let packet: Value = serde_json::from_reader(file).expect("exactly one refusal");
+    assert!(
+        packet["document"]["diagnostics"]
+            .to_string()
+            .contains("enclosing lease")
+    );
 }
 
 #[test]
