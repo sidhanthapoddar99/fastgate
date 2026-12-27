@@ -72,8 +72,6 @@ impl Run<'_> {
         let checking = pending.is_some_and(|p| p.choice.sampled.is_some());
         let mode = if checking || counted.is_none() || graph.is_none() {
             Mode::Off
-        } else if self.shadow.is_some() {
-            Mode::Shadow
         } else {
             Mode::On
         };

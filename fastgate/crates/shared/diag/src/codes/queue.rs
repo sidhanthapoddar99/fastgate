@@ -109,7 +109,9 @@ pub const COMMAND_NOT_RUN: Code = Code {
     title: "the command under the lease could not run to its end",
     explain: "`fastgate queue exec` was granted its lease, but the command could not be started, or \
 a signal ended it before it exited on its own, so nothing it checks is known. The message names the \
-command and the reason.",
+command and the reason. A worker that could not send one complete report also stops the run. \
+Run the named check alone and inspect its log with `fastgate last`. A gate with tests but no \
+automatic group needs a group that runs without being asked.",
     next: Some("fastgate queue"),
 };
 

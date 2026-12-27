@@ -1,7 +1,6 @@
 //! Whether a run reuses verified passes: it does unless `--no-cache` or `[cache] reuse = false` says
 //! not to. `--cache` asks for nothing more, and stays so the scripts that pass it keep working.
-//! `--cache-shadow` reuses nothing and records what reuse would have done. The hidden
-//! `--reads-audit` makes the run a read audit for `fastgate check --reads`: it reuses nothing,
+//! The hidden `--reads-audit` runs a read audit for `fastgate check --reads`: it reuses nothing,
 //! keeps nothing, and leaves what it found in the folder it names.
 
 use super::{Folder, Home, Started};
@@ -18,7 +17,7 @@ use fastgate_workspace::config::{Config, Loaded, Run};
 use std::{borrow::Cow, cell::RefCell, collections::BTreeMap};
 
 /// The run's reuse flags.
-pub(super) fn args() -> [Arg; 5] {
+pub(super) fn args() -> [Arg; 4] {
     [
         Arg::new("cache")
             .long("cache")
@@ -29,21 +28,16 @@ pub(super) fn args() -> [Arg; 5] {
             .action(ArgAction::SetTrue)
             .conflicts_with("cache")
             .help("Run every check and chosen case fresh, such as to look for a flaky test. An unchanged one otherwise answers from its last pass and starts nothing. In a gate that is also a check with `reuse: false`. It saves no pass, so the next run answers only from passes saved before"),
-        Arg::new("cache-shadow")
-            .long("cache-shadow")
-            .action(ArgAction::SetTrue)
-            .conflicts_with("no-cache")
-            .help("Run every check fresh, and record which ones a verified pass would have skipped and whether the fresh run agreed"),
         Arg::new(AUDIT)
             .long(AUDIT)
             .value_name("FOLDER")
             .value_parser(clap::value_parser!(std::path::PathBuf))
-            .conflicts_with_all(["no-cache", "cache-shadow"])
+            .conflicts_with("no-cache")
             .hide(true),
         Arg::new(KEEPS)
             .long(KEEPS)
             .action(ArgAction::SetTrue)
-            .conflicts_with_all(["no-cache", "cache-shadow", AUDIT])
+            .conflicts_with_all(["no-cache", AUDIT])
             .hide(true),
     ]
 }
@@ -70,22 +64,12 @@ pub(in crate::commands) fn audit(m: &ArgMatches) -> Option<&std::path::Path> {
     folder.map(std::path::PathBuf::as_path)
 }
 
-/// Whether the run looks at stored passes without answering from them: a shadow run or a read
-/// audit.
+/// A read audit looks at the keys without answering from them.
 pub(super) fn looks_only(m: &ArgMatches) -> bool {
-    shadow(m) || audit(m).is_some()
+    audit(m).is_some()
 }
 
-/// Whether the run reuses nothing and records, for each target, what reuse would have done.
-pub(super) fn shadow(m: &ArgMatches) -> bool {
-    // `gate` has no such flag.
-    matches!(m.try_get_one::<bool>("cache-shadow"), Ok(Some(true)))
-}
-
-/// Whether the run may reuse a pass, so one that reuses nothing opens no results store. A shadow run
-/// always opens it, so every target gets its shadow record, even one that could never reuse, and
-/// even where `[cache] reuse = false` turns reuse off. A read audit opens it to learn what each
-/// target's key counts.
+/// A read audit opens the results store to learn what each target's key counts.
 pub(super) fn asked(m: &ArgMatches, config: &Config) -> bool {
     looks_only(m) || !reuses_nothing(m, config)
 }
@@ -156,7 +140,6 @@ impl<'a> Keyed<'a> {
             run_id: self.work.run_id,
             dir: self.dir,
             languages: self.languages,
-            shadow: shadow(args),
             repo: self.work.checkout.repo().ok()?.clone(),
         };
         let reload = Box::new(move || {

@@ -17,7 +17,7 @@ mod sources;
 use super::call::Place;
 use super::leftovers::Before;
 use super::reds::reusable;
-use fastgate_reuse::program::{Facts, Files, Key, Look, Mode, storable};
+use fastgate_reuse::program::{Facts, Files, Key, Look, storable};
 use fastgate_run::contract::ProgramWork;
 use fastgate_run::{CaseId, CaseResult, Replay, Reported};
 use looked::Looked;
@@ -92,7 +92,7 @@ pub(super) fn decide(
         .filter(|(_, (_, check))| !check)
         .map(|(id, _)| id);
     if lines.is_empty() {
-        lines.push(told(programs.mode, rows.len(), checked, &not));
+        lines.push(told(rows.len(), checked, &not));
     }
     lines.extend(looked.lines(place, run));
     say(place, lines);
@@ -276,15 +276,13 @@ fn kept(id: CaseId) -> CaseResult {
 }
 
 /// The log line that says what the run did with its programs' passes.
-fn told(mode: Mode, kept: usize, checked: usize, not: &BTreeMap<String, usize>) -> String {
-    let mut line = match mode {
-        Mode::Shadow => {
-            format!("{checked} test(s) would have kept their pass, and run to check it")
-        }
-        _ if kept == 0 => "no test kept its pass".to_owned(),
-        _ => format!("{kept} test(s) kept their pass: their programs and reads did not change"),
+fn told(kept: usize, checked: usize, not: &BTreeMap<String, usize>) -> String {
+    let mut line = if kept == 0 {
+        "no test kept its pass".to_owned()
+    } else {
+        format!("{kept} test(s) kept their pass: their programs and reads did not change")
     };
-    if mode != Mode::Shadow && checked > 0 {
+    if checked > 0 {
         line.push_str(&format!("; {checked} ran to check a kept pass"));
     }
     for (why, count) in not {

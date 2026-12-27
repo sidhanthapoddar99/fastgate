@@ -175,7 +175,6 @@ impl Plan<'_> {
         let set_overrides = loaded.options.set_args();
         let shown = Shown {
             verdict_notes: &verdicts.notes,
-            shadow: &verdicts.shadow,
             explain_cache: work.explain_cache,
             runs: &loaded.config.runs,
             setting_sources: loaded.setting_sources(),

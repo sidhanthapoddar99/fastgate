@@ -74,12 +74,8 @@ fn a_target_that_sets_its_own_width_has_one_key_on_every_grant() {
         let (exit, report) = run_targets(&project, &[], &[name], &[RUN_MEMORY]);
         assert_eq!(exit, 0, "{report}");
     }
-    // Each worker looks the pass up itself, on a narrower share than the one that stored it.
-    let workers = narrow(&project, &["--cache-shadow"]);
-    for name in KINDS {
-        let shadow = &target(&workers, name)["shadow"];
-        assert_eq!(shadow["would_reuse"], true, "{name}: {workers}");
-    }
+    let workers = narrow(&project, &[]);
+    assert_reused(&workers, &KINDS);
     // The starter has no grant at all.
     let starter = run(&project, &[], 0);
     assert_reused(&starter, &KINDS);

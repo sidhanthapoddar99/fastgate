@@ -83,7 +83,7 @@ fn suggestions_are_worked_out_when_somebody_asks_and_never_for_a_runs_document()
     let (improve, _) = sample.json(&["improve"]);
     check(&validator(&bundled("improve.json")), &improve, "followed");
     let (status, _) = sample.json(&["status", "--machine"]);
-    let version = &status["status"]["fast_gate"];
+    let version = &status["status"]["fastgate"];
     let by = |doc: &Value| json!({"fastgate": version, "short_id": doc["short_id"]});
     let project = &status["status"]["insights"]["projects"][0];
     for tracked in [&improve["tracked"][0], &project["tracked"][0]] {

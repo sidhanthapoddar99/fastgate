@@ -264,7 +264,11 @@ fn cargo_programs(cwd: &Path, get: &Get<'_>) -> Programs {
     }
 }
 
-fn resolve_config_prog(base: &Path, value: &str) -> String {
+pub(crate) fn cargo_rustc(cwd: &Path, get: &Get<'_>) -> String {
+    cargo_programs(cwd, get).rustc
+}
+
+pub(crate) fn resolve_config_prog(base: &Path, value: &str) -> String {
     if value.is_empty() {
         return String::new();
     }

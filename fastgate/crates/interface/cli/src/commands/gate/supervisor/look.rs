@@ -205,7 +205,7 @@ impl Work<'_, '_> {
     /// The row of the test rung, which the gate's first look settled whole.
     fn told_tests(&self, picked: &Picked) -> Row {
         let start = Instant::now();
-        let outcome = run_selected_tests(picked, || {
+        let outcome = run_selected_tests(&self.inputs.loaded, picked, || {
             self.tests(self.inputs, picked)
                 .reused(self.ctx, self.answered)
         });

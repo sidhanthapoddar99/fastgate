@@ -192,7 +192,6 @@ impl Run<'_> {
         mut accepts: impl FnMut(&str) -> bool,
     ) -> Option<BeforeHandoff> {
         if self.audit
-            || self.shadow.is_some()
             || !self.checked.is_empty()
             || self.answers.has_unshareable_probe()
             || self.pending.is_empty()
@@ -285,12 +284,7 @@ impl Run<'_> {
         asked: &[(String, BTreeMap<String, String>)],
         decided: &mut Decided,
     ) -> bool {
-        if self.audit
-            || self.shadow.is_some()
-            || !self.checked.is_empty()
-            || self.files.is_some()
-            || asked.is_empty()
-        {
+        if self.audit || !self.checked.is_empty() || self.files.is_some() || asked.is_empty() {
             return false;
         }
         let Some(handoff) = self.handoff.take() else {

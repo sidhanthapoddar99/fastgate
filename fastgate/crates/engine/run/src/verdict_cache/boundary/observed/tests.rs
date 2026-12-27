@@ -135,10 +135,21 @@ fn files_past_the_bound_are_counted_and_left_out() {
     assert_eq!((stamped.count, stamped.left_out), (2, 3), "two bytes each");
 }
 
-/// A folder that could not be watched and events that were lost each say so once, and neither
-/// keeps the pass from being stored.
 #[test]
-fn gaps_warn_once_and_never_withhold() {
+fn a_failed_watch_cannot_supply_a_pass() {
+    let checkout = Checkout::new(&["a"]);
+    for gap in [
+        Gap::Unavailable("inotify_init1: EMFILE".into()),
+        Gap::Lost("the kernel's event queue overflowed".into()),
+    ] {
+        let mut observed = seen(&[], &[]);
+        observed.gaps.push(gap);
+        assert!(checkout.conclude(observed, &[], BOUND).withhold.is_some());
+    }
+}
+
+#[test]
+fn partial_folder_coverage_still_warns_once() {
     let checkout = Checkout::new(&["a"]);
     let mut observed = seen(&[checkout.at("a")], &[]);
     observed.gaps = vec![
@@ -146,7 +157,7 @@ fn gaps_warn_once_and_never_withhold() {
             folder: checkout.root.join("dist/locked"),
             why: "permission denied".into(),
         },
-        Gap::Lost("the kernel's event queue overflowed".into()),
+        Gap::DiscoveryLimit,
     ];
     let done = checkout.conclude(observed, &[], BOUND);
     assert!(done.withhold.is_none(), "{done:?}");

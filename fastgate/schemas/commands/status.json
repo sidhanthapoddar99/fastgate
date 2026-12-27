@@ -249,7 +249,7 @@
         "started_ms",
         "commit",
         "filter",
-        "fast_gate",
+        "fastgate",
         "whole_ms",
         "parts",
         "wait_reason",
@@ -268,7 +268,7 @@
         "started_ms": {"type": "integer"},
         "commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "filter": {"oneOf": [{"type": "string"}, {"type": "null"}]},
-        "fast_gate": {"type": "string"},
+        "fastgate": {"type": "string"},
         "whole_ms": {"type": "integer", "minimum": 0},
         "parts": {
           "oneOf": [
@@ -712,7 +712,7 @@
       "required": [
         "format",
         "at_ms",
-        "fast_gate",
+        "fastgate",
         "host",
         "folder",
         "machine",
@@ -734,7 +734,7 @@
           "type": "integer",
           "minimum": 0
         },
-        "fast_gate": {
+        "fastgate": {
           "type": "string"
         },
         "host": {
@@ -1588,7 +1588,7 @@
         "started_ms",
         "commit",
         "filter",
-        "fast_gate",
+        "fastgate",
         "targets",
         "failures"
       ],
@@ -1625,7 +1625,7 @@
             }
           ]
         },
-        "fast_gate": {
+        "fastgate": {
           "type": "string"
         },
         "targets": {
@@ -2238,8 +2238,8 @@
         "at_ms",
         "busy_threads",
         "memory_available",
-        "fast_gate_cpu",
-        "fast_gate_memory"
+        "fastgate_cpu",
+        "fastgate_memory"
       ],
       "properties": {
         "at_ms": {
@@ -2267,7 +2267,7 @@
             }
           ]
         },
-        "fast_gate_cpu": {
+        "fastgate_cpu": {
           "oneOf": [
             {
               "type": "number"
@@ -2277,7 +2277,7 @@
             }
           ]
         },
-        "fast_gate_memory": {
+        "fastgate_memory": {
           "oneOf": [
             {
               "type": "integer",

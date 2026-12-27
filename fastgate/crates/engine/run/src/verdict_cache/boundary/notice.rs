@@ -20,7 +20,7 @@ use fastgate_workspace::config::FastIgnore;
 use std::path::{Path, PathBuf};
 
 impl Run<'_> {
-    /// One warning per run for what could not be watched. It never keeps a pass from being stored.
+    /// One warning per run for what could not be watched.
     pub(super) fn warn_gaps(&mut self, gaps: &[Gap]) {
         let said = self.wrong.iter().any(|d| d.code.id == UNWATCHED_FOLDER.id);
         if said || !self.loaded.project.warnings.unwatched_folder {
@@ -231,9 +231,13 @@ pub(super) fn gaps_text(gaps: &[Gap], root: &Path, redactor: &Redactor) -> Optio
         1 => String::new(),
         n => format!(" ({} more)", n - 1),
     };
+    let effect = if super::observed::failed(gaps) {
+        "No pass is stored for this check."
+    } else {
+        "A stored pass misses those files. Name the ones tests read in `reads`."
+    };
     Some(format!(
-        "Not every ignored file a test may read was watched: {first}{more}. A pass stored now \
-         does not check those files; name the ones tests read in `reads`."
+        "Not every ignored file a test may read was watched: {first}{more}. {effect}"
     ))
 }
 

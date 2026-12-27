@@ -3,7 +3,7 @@ use crate::common::{interrupt, stderr, stdout};
 use std::fs;
 
 #[test]
-fn a_clean_project_without_automatic_tests_cannot_report_green() {
+fn a_clean_project_with_only_native_checks_reports_no_test_work() {
     if guard_off() {
         return;
     }
@@ -13,11 +13,9 @@ fn a_clean_project_without_automatic_tests_cannot_report_green() {
     let (native, _) = app.split_once("custom:").unwrap();
     sample.write(APP, native);
     git(root, &["commit", "-qam", "keep native checks only"]);
-    let doc = gate(&sample, &["--changed"], 3);
-    assert_eq!(
-        statuses(&doc),
-        ["no-work", "no-work", "could-not-run", "passed"]
-    );
+    let doc = gate(&sample, &["--changed"], 0);
+    assert_eq!(statuses(&doc), ["no-work", "no-work", "no-work", "passed"]);
+    assert_eq!(doc["rungs"][2]["details"]["no_work"], "no_tests");
 }
 
 #[test]

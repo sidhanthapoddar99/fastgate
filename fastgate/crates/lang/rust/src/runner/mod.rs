@@ -19,12 +19,11 @@ pub(crate) mod shared;
 pub(crate) mod test_profile;
 
 use crate::builds::turn;
-use fastgate_base::fs::inspect::Identity;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
-    BuiltBinary, Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
-    RunEnd, Runner, Schedule, ToolObservation,
+    Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx, RunEnd, Runner,
+    Schedule, ToolObservation,
 };
 use fastgate_run::placement::Placement;
 use fastgate_run::process::clock;
@@ -379,18 +378,6 @@ impl RustRunner<'_> {
             warnings: run.warnings,
             ..result(ids, run.rows, run.faults)
         }
-    }
-}
-
-/// A test executable as its build left it. An identity that cannot be read is `None`, so whoever
-/// compares it later knows the file was never pinned.
-fn pinned(binary: &cargo::Binary) -> BuiltBinary {
-    let path = std::path::PathBuf::from(&binary.executable);
-    let identity = Identity::of_plain_file(&path);
-    BuiltBinary {
-        id: binary.id.clone(),
-        path,
-        identity,
     }
 }
 

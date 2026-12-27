@@ -3,21 +3,15 @@
 use super::graph::Held;
 use super::told::{Asks, Case};
 use super::*;
-use crate::contract::BuiltBinary;
 use crate::verdict_cache::Mark;
 use fastgate_graph::{Name, Print, Proof, RunGraph, Snapshot, Worktree};
-use std::path::PathBuf;
 
 /// Lets the target start and end green in a run that asks for all of it. Its build made one program
 /// and read nothing beside the checkout.
 fn ran(case: &Case) {
     let green = || {
         let mut report = passing_report(&["t.unit"]).targets.remove(0);
-        report.binaries = vec![BuiltBinary {
-            id: "t".into(),
-            path: PathBuf::from("target/debug/deps/t"),
-            identity: None,
-        }];
+        report.binaries = vec!["t".into()];
         report
     };
     let start = |run: &mut Run<'_>| {

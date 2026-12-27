@@ -126,7 +126,6 @@ fn a_server_that_died_ends_the_pass_of_every_check_that_used_it() {
     let (one, two) = (&["api.a"][..], &["api.a", "api.b"][..]);
     for (names, end, more) in [
         (one, "exit 1", &["--no-cache"][..]),
-        (one, "exit 1", &["--cache-shadow"]),
         (one, "sleep 60", &["--no-cache"]),
         (two, "exit 0", &["--no-cache"]),
         (two, "sleep 60", &["--no-cache"]),

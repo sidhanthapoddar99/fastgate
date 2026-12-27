@@ -148,7 +148,7 @@ impl ProgramGraph {
             .into_iter()
             .zip(answers)
             .map(|(work, answer)| match answer {
-                Ok(answer) if mode == Mode::On && !draw() => (Look::Kept, work, answer.artifacts),
+                Ok(answer) if !draw() => (Look::Kept, work, answer.artifacts),
                 Ok(_) => (Look::Check, work, Vec::new()),
                 Err(_) => (Look::Run, work, Vec::new()),
             })

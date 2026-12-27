@@ -47,7 +47,6 @@ pub(crate) use resources::{ending_files, resource_names, service_folders};
 mod rewrites;
 mod self_selecting;
 mod settings;
-mod shadow;
 mod snapshot;
 mod start;
 mod told;
@@ -74,7 +73,6 @@ pub use programs::lazy_program_reds;
 pub use reach::check_data_names;
 pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use settings::{moved as moved_settings, no_settings};
-pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub(crate) use tools::Probes;
 pub(crate) use tools::managers::Managers;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
@@ -129,8 +127,6 @@ pub struct Scope<'a> {
     pub run_id: &'a str,
     pub dir: &'a fastgate_base::fs::claimed::Claimed,
     pub languages: &'a Languages<'a>,
-    /// Run every target fresh, and record which ones a verified pass would have let the run skip.
-    pub shadow: bool,
     /// The checkout that holds the project root, as the command opened it.
     pub repo: Repo,
 }
@@ -181,8 +177,6 @@ pub struct Run<'a> {
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
     /// The targets whose fresh pass this run stored.
     stored: BTreeSet<String>,
-    /// `Some` in shadow mode, which reuses nothing.
-    shadow: Option<shadow::Ledger>,
     /// Which matching passes are run fresh to verify them.
     checks: Checks,
     /// Whether this run only asks if passes that it already used or stored still match. A
@@ -300,8 +294,7 @@ pub struct StaleSharedBuild {
 pub type Notes = BTreeMap<String, VerdictNote>;
 
 /// What a run's verdict decisions left: each considered target's note, any targets that used
-/// another target's build after their own inputs or compiler changed, and in shadow mode every
-/// target's shadow record.
+/// another target's build after their own inputs or compiler changed.
 #[derive(Default)]
 pub struct Finished {
     pub deferred: Option<DeferredPass>,
@@ -311,7 +304,6 @@ pub struct Finished {
     pub notes: Notes,
     /// The targets whose fresh pass the run stored.
     pub stored: BTreeSet<String>,
-    pub shadow: BTreeMap<String, Shadow>,
     pub stale_shared_build: Vec<(String, StaleSharedBuild)>,
     /// What a read audit found for each target it watched.
     pub audits: Vec<Audit>,
@@ -432,7 +424,6 @@ impl<'a> Run<'a> {
             stored: BTreeSet::new(),
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
-            shadow: run.shadow.then(shadow::Ledger::default),
             checks: Checks::One(decide::first_rate()),
             confirms: false,
             wrong: Vec::new(),
@@ -762,22 +753,6 @@ impl<'a> Run<'a> {
             .filter(|target| target.reused.is_some());
         let kept = reused.map(|target| &target.name).chain(&self.stored);
         self.wrong.extend(ctest_warning(self.loaded, kept));
-        let redactor = self.redactor();
-        let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
-            report
-                .targets
-                .iter()
-                .map(|target| {
-                    let why = self.decisions.get(&target.name).map_or_else(
-                        || "the target is not eligible for reuse".to_owned(),
-                        |(_, note)| redactor.apply(&note.why),
-                    );
-                    let run = self.loaded.config.runs.get(&target.name);
-                    let record = ledger.record(&self.store, &self.loaded.root, target, run, why);
-                    (target.name.clone(), record)
-                })
-                .collect()
-        });
         let decisions = std::mem::take(&mut self.decisions);
         let stale_shared_build = std::mem::take(&mut self.stale_shared_build);
         let notes = {
@@ -789,7 +764,6 @@ impl<'a> Run<'a> {
             wrong: std::mem::take(&mut self.wrong),
             notes,
             stored: std::mem::take(&mut self.stored),
-            shadow,
             stale_shared_build,
             audits: Vec::new(),
         }

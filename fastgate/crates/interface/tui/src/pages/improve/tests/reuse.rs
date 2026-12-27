@@ -19,7 +19,7 @@ fn a_target_that_never_reuses_gets_the_line_its_place_and_its_danger() {
         "Set so reuse: false in .fastgate/boundaries/fastgate.yaml:7",
         "One way Delete that line.",
         "fastgate does not see it",
-        "Try it with fastgate run --cache-shadow --json fastgate",
+        "Try it with fastgate run --no-cache --json fastgate",
     ] {
         assert!(screen.contains(says), "{says}\n{screen}");
     }

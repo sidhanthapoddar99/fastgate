@@ -1,7 +1,7 @@
-//! `plan`, `why`, `--cache-shadow`, native checks, custom checks, and the gate under `decide`.
+//! `plan`, `why`, native checks, custom checks, and the gate under `decide`.
 
 use super::whole::{CHECK, CUSTOM, Project};
-use crate::common::{Sample, assert_json_exit, commit, stdout, target};
+use crate::common::{Sample, assert_json_exit, commit, stdout};
 use serde_json::Value;
 use std::fs;
 
@@ -108,21 +108,10 @@ fn plan_and_why_changed_ask_the_graph_for_resource_bound_targets() {
 }
 
 #[test]
-fn cache_shadow_asks_the_graph_and_why_reports_its_decision() {
+fn why_reports_a_reused_pass_from_the_graph() {
     let project = Project::custom(CUSTOM);
     project.fresh("first run");
 
-    let shadow = || {
-        assert_json_exit(
-            &project
-                .sample
-                .kept_command()
-                .args(["run", "--cache-shadow", "--json", CHECK])
-                .output()
-                .expect("shadow"),
-            0,
-        )
-    };
     let why = || {
         stdout(
             &project
@@ -134,22 +123,7 @@ fn cache_shadow_asks_the_graph_and_why_reports_its_decision() {
         )
     };
 
-    let report = shadow();
-    assert_eq!(
-        target(&report, CHECK)["shadow"]["would_reuse"],
-        true,
-        "shadow mode must ask the graph when deciding: {report}"
-    );
-    let text = why();
-    assert!(text.contains("origin run "), "{text}");
-    assert!(!text.contains("would have"), "{text}");
-
-    let report = shadow();
-    assert_eq!(
-        target(&report, CHECK)["shadow"]["would_reuse"],
-        true,
-        "{report}"
-    );
+    project.reused("unchanged");
     let text = why();
     assert!(text.contains("origin run "), "{text}");
     assert!(!text.contains("would have"), "{text}");

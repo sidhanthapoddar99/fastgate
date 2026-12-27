@@ -337,7 +337,7 @@ pub const UNWATCHED_FOLDER: Code = Code {
     id: "FG2051",
     exit: ExitClass::Usage,
     title: "some ignored files could not be watched",
-    explain: "On Linux, fastgate watches the ignored files that a boundary's key leaves out while its test runs. A folder could not be watched, more folders were found than one watch takes, or events were lost, so a read there can go unseen. The pass is still stored. If tests read such files, name them in `reads`. Add `unwatched-folder` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
+    explain: "On Linux, fastgate watches the ignored files that a boundary's key leaves out while its test runs. A folder could not be watched, more folders were found than one watch takes, or events were lost, so a read there can go unseen. If the watch fails, runs out of kernel watches or loses events, fastgate stores no pass for that check. For a partial folder warning it still stores a pass. If tests read such files, name them in `reads`. Add `unwatched-folder` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
     next: Some("fastgate config show"),
 };
 

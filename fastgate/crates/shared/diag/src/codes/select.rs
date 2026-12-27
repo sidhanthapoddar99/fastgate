@@ -59,7 +59,7 @@ pub const NO_DEFAULT_TARGETS: Code = Code {
     explain: "A full run and a change whose effect is not known run every default target, because \
 a guess would be worse than a full run. The config has none: each group of tests says `when: \
 asked`. That run would check nothing, and a check that could not run never passes. Take `when: \
-asked` out of the groups that a full run needs.",
+asked` out of the groups that a full run needs. A project with no test groups can still pass.",
     next: Some("fastgate help selection"),
 };
 

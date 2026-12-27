@@ -398,7 +398,6 @@ custom:
                     run_id: "1-1",
                     dir: &logs,
                     languages,
-                    shadow: false,
                     repo: repo.clone(),
                 };
                 let reload = Box::new(|| Some(loaded.options.clone()));
