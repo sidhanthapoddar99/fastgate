@@ -24,8 +24,6 @@ pub fn worth_waiting(least: u64, most: u64) -> bool {
 
 /// What a run asks for before anything has measured it.
 const FIRST_MEMORY: u64 = 4 << 30;
-/// What each thread it is granted adds, once that is more than the first ask.
-const THREAD_MEMORY: u64 = 2 << 30;
 const FIRST_SETTING: &str = "FG_TEST_COLD_MEMORY_MIB";
 const THREAD_SETTING: &str = "FG_TEST_THREAD_MEMORY_MIB";
 
@@ -56,9 +54,9 @@ impl crate::Queue {
         let first = fixture.unwrap_or(FIRST_MEMORY);
         request.ask.memory = self.cold_memory_for_run(first)?;
         // A fixture that sets its own first ask grows only with a thread's memory of its own.
-        let per_thread = self
-            .fixture_setting(THREAD_SETTING)
-            .or(fixture.is_none().then_some(THREAD_MEMORY));
+        let per_thread = self.fixture_setting(THREAD_SETTING).or(fixture
+            .is_none()
+            .then_some(fastgate_schedule::run_table::Allowance::THREAD_MEMORY));
         if let Some(per_thread) = per_thread.filter(|_| self.child_memory_budget().is_none()) {
             let most = self.most_memory(request)?;
             request.ask.grow = Some(Growth {

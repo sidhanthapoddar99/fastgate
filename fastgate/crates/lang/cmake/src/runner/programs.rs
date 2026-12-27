@@ -40,6 +40,7 @@ pub(super) struct Decided {
 pub(super) fn decide(
     place: &Place<'_>,
     chosen: &mut BTreeSet<&CaseId>,
+    clashes: Option<&crate::clashes::Clashes<'_>>,
 ) -> (Option<Decided>, Vec<CaseResult>) {
     let Some(programs) = place.ctx.programs else {
         return (None, Vec::new());
@@ -72,7 +73,24 @@ pub(super) fn decide(
         .iter()
         .map(|(id, _, key)| (id.0.as_str(), key))
         .collect();
-    let mut looked_up = programs.look_many(&entries);
+    let mut restricted = place.tests.restricted();
+    // An earlier clash can put one CTest on a slot of its own.
+    let mut width = place.width;
+    if let Some(clashes) = clashes {
+        let mut apart = chosen
+            .iter()
+            .copied()
+            .filter(|id| clashes.has(id))
+            .peekable();
+        if apart.peek().is_some() {
+            width = width.saturating_sub(1);
+            // A test bound to any other test has no program pass.
+            restricted.extend(apart);
+        }
+    }
+    let mut looked_up = programs.look_many(&entries, place.ctx.case_order, width, |i| {
+        !restricted.contains(&ready[i].0)
+    });
     let mut lines = Vec::new();
     if looked_up.iter().any(|(look, _)| *look == Look::Kept)
         && let Err(why) = programs.confirm_kept()
