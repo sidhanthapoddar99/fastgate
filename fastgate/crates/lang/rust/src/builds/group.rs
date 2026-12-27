@@ -252,7 +252,7 @@ fn features_stay_own(share: &RustShare, shares: &[RustShare]) -> bool {
 /// The package name a spec names: the spec itself or the name before its `@version`. `None` for a
 /// URL or a path.
 pub(crate) fn name_of(spec: &str) -> Option<&str> {
-    let name = spec.split_once('@').map_or(spec, |(name, _)| name);
+    let (name, _) = RustBuild::package_spec(spec);
     plain(name).then_some(name)
 }
 

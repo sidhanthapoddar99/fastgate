@@ -1,6 +1,7 @@
 //! A group of Rust tests: which packages, test programs and tests.
 
 use super::At;
+use crate::config::RustBuild;
 use crate::config::form::keys::boundary::Ignored;
 use crate::config::form::keys::words::Text;
 use crate::config::form::lower::Model;
@@ -60,12 +61,23 @@ fn packages(model: &Model<'_>, at: &At<'_>, single: bool) -> Vec<Text> {
     if single && !own.is_empty() {
         return own.clone();
     }
-    let found = model.facts.cargo_packages(&at.root.value, &at.lane.globs);
     if own.is_empty() {
-        let found = found.into_iter();
-        return found.map(|name| placed(&at.place(), name)).collect();
+        let found = model.facts.cargo_packages(&at.root.value, &at.lane.globs);
+        return found
+            .into_iter()
+            .map(|name| placed(&at.place(), name))
+            .collect();
     }
-    let here = |name: &&Text| found.contains(&name.value);
+    let found = model.facts.cargo_manifests(&at.root.value, &at.lane.globs);
+    let here = |spec: &&Text| {
+        let (name, _) = RustBuild::package_spec(&spec.value);
+        found.iter().any(|(member, file)| {
+            name == member
+                && model
+                    .facts
+                    .cargo_selects(&at.root.value, file, member, &spec.value)
+        })
+    };
     own.iter().filter(here).cloned().collect()
 }
 
