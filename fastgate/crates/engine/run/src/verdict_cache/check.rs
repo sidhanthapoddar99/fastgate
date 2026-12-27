@@ -58,9 +58,6 @@ impl Run<'_> {
                 && now.counts.skipped == stored.counts.skipped
                 && now.cases.same(&stored.cases)
         });
-        if let Some(ledger) = self.shadow.as_mut() {
-            ledger.compared(&target.name, held);
-        }
         if held {
             return None;
         }

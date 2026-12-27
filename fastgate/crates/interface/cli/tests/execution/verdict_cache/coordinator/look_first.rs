@@ -7,9 +7,7 @@ mod gates;
 mod metadata;
 
 use super::super::{CHECK, Fixture};
-use super::{
-    CRATES, NAMES, assert_only_ran, counted, executions, run_all, workspace, workspace_with,
-};
+use super::{CRATES, NAMES, counted, executions, run_all, workspace, workspace_with};
 use crate::common::busy::{Busy, piped, tickets};
 use crate::common::{Sample, assert_json_exit, assert_reused, commit, target, write};
 use fastgate_base::test_wait::HUNG;
@@ -81,18 +79,6 @@ fn a_fully_reused_run_ends_while_another_run_holds_the_machine() {
     let why = assert_json_exit(&project.kept_command().args(why).output().unwrap(), 0);
     let note = &why["explanation"]["cache"];
     assert_eq!(note["state"], "reused", "{why}");
-
-    // The starter has no lease or funding. A shadow run sends the same targets to workers with
-    // both, so their keys must find the very passes the starter used.
-    let (exit, workers) = super::run_in_shell(&project, &["--cache-shadow"], &[]);
-    assert_eq!(exit, 0, "{workers}");
-    assert_only_ran(&workers, &executions(&project)[3..], &NAMES);
-    for name in NAMES {
-        let reused = &target(&report, name)["reused"];
-        let shadow = &target(&workers, name)["shadow"];
-        assert_eq!(shadow["would_reuse"], true, "{name}: {workers}");
-        assert_eq!(shadow["origin"], reused["origin"], "{name}: {workers}");
-    }
 }
 
 #[test]

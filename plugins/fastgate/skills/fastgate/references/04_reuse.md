@@ -196,7 +196,7 @@ On Windows, if you edit an ignored file in place without changing its size, keep
 
 ## How fastgate checks itself
 
-In about one run in a hundred it runs one reused check again and compares. When the two differ, it deletes every stored pass of the check, and after a second time within 30 days the check reuses nothing for 30 days. `fastgate run --cache-shadow` runs everything fresh and says for each check whether its pass would have been right. Use it before you trust reuse on a new project.
+In about one run in a hundred it runs one reused check again and compares. When the two differ, it deletes every stored pass of the check, and after a second time within 30 days the check reuses nothing for 30 days. To compare a result yourself, run `fastgate run api.unit --no-cache`. It runs fresh and saves no pass.
 
 | Code | What happened | Do |
 |---|---|---|

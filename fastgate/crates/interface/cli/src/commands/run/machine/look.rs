@@ -17,7 +17,6 @@ use fastgate_diag::{Diagnostic, Severity};
 use fastgate_run::session::{self, Report, TargetReport};
 use fastgate_run::verdict_cache::{Answered, Notes};
 use fastgate_store::Area;
-use std::collections::BTreeMap;
 
 /// The most bytes of settled passes that travel in a worker's arguments, which every platform
 /// limits. The worker looks up each target past it itself.
@@ -139,7 +138,6 @@ impl Work<'_> {
         let set_overrides = self.loaded.options.set_args();
         let shown = Shown {
             verdict_notes: notes,
-            shadow: &BTreeMap::new(),
             explain_cache: self.explain_cache,
             runs: &self.loaded.config.runs,
             setting_sources: self.loaded.setting_sources(),

@@ -9,7 +9,7 @@ exit: Some(0)
   "status": {
     "format": 1,
     "at_ms": <live>,
-    "fast_gate": "<version>",
+    "fastgate": "<version>",
     "host": <live>,
     "system": <live>,
     "local": {
@@ -77,7 +77,7 @@ exit: Some(0)
           "started_ms": <live>,
           "commit": <live>,
           "filter": null,
-          "fast_gate": "<version>",
+          "fastgate": "<version>",
           "targets": [
             {
               "target": "app.pass",
@@ -182,7 +182,7 @@ exit: Some(0)
           "started_ms": <live>,
           "commit": <live>,
           "filter": null,
-          "fast_gate": "<version>",
+          "fastgate": "<version>",
           "whole_ms": <live>,
           "parts": {
             "state": "read",
@@ -651,8 +651,8 @@ exit: Some(0)
         "at_ms": <live>,
         "busy_threads": <live>,
         "memory_available": <live>,
-        "fast_gate_cpu": <live>,
-        "fast_gate_memory": <live>
+        "fastgate_cpu": <live>,
+        "fastgate_memory": <live>
       }
     ]
   },

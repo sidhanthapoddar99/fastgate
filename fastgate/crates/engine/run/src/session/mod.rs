@@ -140,8 +140,8 @@ pub struct TargetReport {
     pub first_red_ms: Option<u64>,
     /// Present when the target used a build another target of the run made.
     pub shared_build: Option<crate::contract::SharedBuild>,
-    /// The test executables the runner built and ran, as each was when its build ended.
-    pub binaries: Vec<crate::contract::BuiltBinary>,
+    /// The names of the test programs that ran.
+    pub binaries: Vec<String>,
     /// Files that say that the build folder still holds the build of the tests, each with the digest
     /// of its content then.
     pub held_by: Vec<(PathBuf, [u8; 32])>,

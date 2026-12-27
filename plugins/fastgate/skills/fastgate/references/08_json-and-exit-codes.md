@@ -4,6 +4,8 @@ Parse `--json` instead of the text, because the text is for people and may chang
 
 When `fastgate run --json` finds no configured tests, `no_work` is `no_tests`. A target that listed zero tests has `untested: []` and zero selected cases. A nonempty `untested` lists packages built for a change that reached no tests. Neither stores a pass.
 
+In `fastgate status --machine --json`, read the version from `.status.fastgate`. History and command records also use `fastgate`. Machine samples use `fastgate_cpu` and `fastgate_memory`. Update readers together with the CLI. These fields have no aliases.
+
 ## Use the result in a script
 
 Branch on the exit code, or on `exit_code` in the document. They are always the same number.

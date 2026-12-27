@@ -341,7 +341,6 @@ impl<'a> Ground<'a> {
             run_id: self.scope.run.as_str(),
             dir: &self.dir,
             languages: &self.languages,
-            shadow: false,
             scoped: &NARROWED,
             filters: Default::default(),
             repo: self.repo.clone(),

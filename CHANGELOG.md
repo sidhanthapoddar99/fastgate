@@ -4,6 +4,8 @@
 
 Changed
 
+- Removed `--cache-shadow` and its per-target `shadow` report. Use `--no-cache` for a fresh run. Automatic sampling still checks stored passes.
+- JSON consumers must switch from `fast_gate`, `fast_gate_cpu` and `fast_gate_memory` to `fastgate`, `fastgate_cpu` and `fastgate_memory`. The old names are gone.
 - A project without tests can pass `fastgate gate` and `fastgate run`. Both say "no test here yet". A missed filter, a skipped suite or a missing report still fails. A new Rust crate keeps its test group so the first test runs automatically.
 
 Fixed

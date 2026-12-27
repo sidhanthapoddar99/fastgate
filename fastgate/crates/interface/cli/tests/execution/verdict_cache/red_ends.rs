@@ -23,9 +23,6 @@ const ENDS: &str = "if [ -e 'GIT/left' ]; then sleep 60 </dev/null >/dev/null 2>
 /// It holds two runs at once.
 const MACHINE: &str = "cpu=4 memory=2GiB";
 
-/// A run that checks the stored pass, and one that looks for none.
-const WAYS: [&str; 2] = ["--cache-shadow", "--no-cache"];
-
 pub(super) fn project(app: &str) -> Project {
     ending(Project::custom(app))
 }
@@ -79,14 +76,12 @@ fn a_target_that_leaves_a_process_running_ends_its_pass_with_or_without_a_failed
     let mut project = project(CUSTOM);
     // Every run here gives up on a leftover soon. The variable is part of the pass's key.
     project.capacity = Some(("FG_TEST_SHORT_RETIREMENT", "1"));
-    for way in WAYS {
-        for marks in [&["left"][..], &["left", "fail"]] {
-            project.write("data/input.txt", &format!("{way} {marks:?}"));
-            project.fresh_once("before the run that goes wrong");
-            let report = run(&project, &[way, CHECK], marks, 3);
-            assert!(report.to_string().contains("left running"), "{report}");
-            project.fresh_once(&format!("{way} went wrong with {marks:?}"));
-        }
+    for marks in [&["left"][..], &["left", "fail"]] {
+        project.write("data/input.txt", &format!("--no-cache {marks:?}"));
+        project.fresh_once("before the run that goes wrong");
+        let report = run(&project, &["--no-cache", CHECK], marks, 3);
+        assert!(report.to_string().contains("left running"), "{report}");
+        project.fresh_once(&format!("--no-cache went wrong with {marks:?}"));
     }
 }
 
@@ -95,12 +90,10 @@ fn a_target_that_leaves_a_process_running_ends_its_pass_with_or_without_a_failed
 fn a_target_that_ran_into_its_time_cap_unjudged_ends_its_pass() {
     let mut project = project(&format!("{CUSTOM}    limit: 2s\n"));
     project.capacity = Some(("FG_TEST_LOAD_PER_CPU", "2"));
-    for way in WAYS {
-        project.write("data/input.txt", way);
-        project.fresh_once("before the slow run");
-        run(&project, &[way, CHECK], &["slow"], 3);
-        project.fresh_once(&format!("{way} reached the cap"));
-    }
+    project.write("data/input.txt", "--no-cache");
+    project.fresh_once("before the slow run");
+    run(&project, &["--no-cache", CHECK], &["slow"], 3);
+    project.fresh_once("--no-cache reached the cap");
 }
 
 /// The files as they were have a pass, and a run that looked for none does not know them any more
@@ -108,13 +101,11 @@ fn a_target_that_ran_into_its_time_cap_unjudged_ends_its_pass() {
 #[test]
 fn a_failure_that_writes_an_input_ends_the_pass_of_the_files_as_they_were() {
     let project = project(CUSTOM);
-    for way in WAYS {
-        project.write("data/input.txt", way);
-        project.fresh_once("before the failure");
-        run(&project, &[way, CHECK], &["writes"], 1);
-        project.write("data/input.txt", way);
-        project.fresh_once(&format!("{way} failed and wrote its input"));
-    }
+    project.write("data/input.txt", "--no-cache");
+    project.fresh_once("before the failure");
+    run(&project, &["--no-cache", CHECK], &["writes"], 1);
+    project.write("data/input.txt", "--no-cache");
+    project.fresh_once("--no-cache failed and wrote its input");
 }
 
 /// The checkout's index is as old as the first run, so it holds the very text that the test writes
@@ -280,17 +271,6 @@ fn a_target_stopped_by_the_failure_of_another_one_keeps_its_pass() {
     project.reused(&format!("only the other target failed: {report}"));
 }
 
-/// A run that found the pass and starts the target all the same has the last word, stopped or not.
-#[test]
-fn a_run_stopped_while_it_checks_a_pass_leaves_none() {
-    let project = project(CUSTOM);
-    project.fresh_once("the first run");
-    run(&project, &["--cache-shadow", CHECK], &[], 0);
-    project.reused("a green check stores the pass again");
-    stopped(&project, "--cache-shadow");
-    project.fresh_once("the check never ended");
-}
-
 /// Interrupts a run while its test runs.
 fn stopped(project: &Project, way: &str) {
     project.write(".git/hold", "");
@@ -385,11 +365,7 @@ fn a_green_run_that_began_before_another_one_failed_stores_no_pass() {
 #[test]
 fn a_red_run_over_a_draft_ends_the_pass_that_its_commit_would_reuse() {
     let project = project(CUSTOM);
-    for way in [
-        &[CHECK][..],
-        &["--cache-shadow", CHECK],
-        &["--no-cache", CHECK],
-    ] {
+    for way in [&[CHECK][..], &["--no-cache", CHECK]] {
         project.write(".fastignore", &format!("/logs/\n# {way:?}\n"));
         project.fresh("the draft");
         run(&project, way, &["fail"], 1);

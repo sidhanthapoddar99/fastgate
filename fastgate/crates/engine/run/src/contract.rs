@@ -298,9 +298,8 @@ pub struct Built {
     /// Present when the target used a build another target of the run made (read back from its
     /// shared record or followed live), with the compiler answer that builder recorded.
     pub shared: Option<SharedBuild>,
-    /// The test executables the runner built and ran, as each was when its build ended. Empty when
-    /// the runner builds none or does not name them.
-    pub binaries: Vec<BuiltBinary>,
+    /// The names of the programs built for the run graph.
+    pub binaries: Vec<String>,
     /// What the stale-build guard emptied and rebuilt, when any fresh unit was untrusted.
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party inputs compiled into or named by build scripts of this target's build.
@@ -360,16 +359,6 @@ pub struct MadeBuild {
     pub cpu_ms: Option<u64>,
     /// Whether it ended without an error.
     pub passed: bool,
-}
-
-/// One test executable a runner built.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BuiltBinary {
-    /// The runner's name for it, stable across builds of the same code.
-    pub id: String,
-    pub path: PathBuf,
-    /// The file as it was when the build ended; `None` when it could not be read then.
-    pub identity: Option<fastgate_base::fs::inspect::Identity>,
 }
 
 impl Executed {

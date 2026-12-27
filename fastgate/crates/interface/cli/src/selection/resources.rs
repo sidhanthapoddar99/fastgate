@@ -100,7 +100,6 @@ fn confirmed(loaded: &Loaded, repo: &Repo, candidates: &[&str]) -> Option<BTreeS
             run_id: "plan",
             dir: &dir,
             languages,
-            shadow: false,
             repo: repo.clone(),
         };
         let place = (loaded.root.as_path(), &loaded.config, languages);

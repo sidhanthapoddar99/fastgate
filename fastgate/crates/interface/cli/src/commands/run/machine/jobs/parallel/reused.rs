@@ -32,8 +32,7 @@ impl Settled {
 impl Driver<'_, '_> {
     /// Settles each target the run's starter found a verified pass for, then each ready one that
     /// reuses one now. It records each snapshotted target's starting digest, and marks each one
-    /// drawn for a verification sample. A run in shadow mode reuses nothing, so the coordinator
-    /// only records starting digests and lets workers decide.
+    /// drawn for a verification sample.
     pub(super) fn settle_reused(&self, batch: &mut Batch, dir: &Folder) -> Result<(), Failure> {
         let _span = fastgate_base::trace::span("coordinator_reuse");
         if self.work.reuse.is_none() {

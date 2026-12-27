@@ -40,8 +40,7 @@ impl RustRunner<'_> {
                 return Ok(unbuilt);
             }
         };
-        // Pinned before the case width joins each binary's variables, as the build left them.
-        built.binaries = binaries.iter().map(super::pinned).collect();
+        built.binaries = binaries.iter().map(|binary| binary.id.clone()).collect();
         let part = funding.map_or(u32::MAX, crate::jobs::Funding::told);
         let part = part.min(planned.width);
         let binaries = configured(binaries, &runtime, part);
