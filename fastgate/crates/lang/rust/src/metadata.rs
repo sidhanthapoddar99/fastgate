@@ -187,6 +187,8 @@ pub mod runner {
     pub struct Dependency {
         pub name: String,
         #[serde(default)]
+        pub kind: Option<String>,
+        #[serde(default)]
         pub rename: Option<String>,
         #[serde(default)]
         pub path: Option<PathBuf>,

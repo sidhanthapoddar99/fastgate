@@ -481,6 +481,11 @@ fn details(row: &Row) -> Vec<(u8, NewDetail)> {
         all.push((Says::Facts, json(&row.facts)));
     }
     all.extend(row.built.words().map(|words| (Says::Built, words)));
+    all.extend(
+        row.scripts
+            .iter()
+            .map(|value| (Says::ScriptOutput, json(value))),
+    );
     let verdict = row.verdict.iter();
     all.extend(verdict.map(|verdict| (Says::Verdict, json(verdict))));
     all.extend(row.held.iter().map(|held| (Says::Held, json(held))));

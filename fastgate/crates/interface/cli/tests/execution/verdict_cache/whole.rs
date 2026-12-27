@@ -4,6 +4,8 @@
 mod budget;
 mod explicit_reads;
 mod hints;
+#[cfg(target_os = "linux")]
+mod scripts;
 
 pub(super) use hints::assert_hint;
 

@@ -15,6 +15,8 @@ mod native;
 mod part;
 mod pool;
 mod pretty;
+#[cfg(target_os = "linux")]
+mod proof;
 pub(crate) mod shared;
 pub(crate) mod test_profile;
 
@@ -148,6 +150,11 @@ pub fn stand_in_for_rustdoc() -> Option<std::process::ExitCode> {
 }
 
 impl Runner for RustRunner<'_> {
+    #[cfg(target_os = "linux")]
+    fn script_output(&self, ctx: &RunCtx<'_>) -> Option<[u8; 32]> {
+        proof::run(self, ctx)
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             grain: Grain::Case,

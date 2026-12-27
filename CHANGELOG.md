@@ -4,6 +4,7 @@
 
 Changed
 
+- On Linux a fresh linked worktree can reuse a whole Rust test pass when only Git watch paths differ. Cargo checks the build scripts in this worktree first. If their directives or generated files differ, fastgate builds and tests normally.
 - On Linux, C and C++ tests can reuse a pass in another worktree when CMake only checked whether a file or folder was readable. Reading the file still makes its contents count.
 - Removed `--cache-shadow` and its per-target `shadow` report. Use `--no-cache` for a fresh run. Automatic sampling still checks stored passes.
 - JSON consumers must switch from `fast_gate`, `fast_gate_cpu` and `fast_gate_memory` to `fastgate`, `fastgate_cpu` and `fastgate_memory`. The old names are gone.

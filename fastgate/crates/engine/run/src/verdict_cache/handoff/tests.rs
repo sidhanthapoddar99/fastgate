@@ -387,6 +387,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
         key
     };
     pending.choice = Choice {
+        scripts: None,
         matched: true,
         key: key("own"),
         grouped: Some(key("grouped")),
@@ -446,7 +447,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 6), ("/choice", 6), ("/before", 9)] {
+    for (part, count) in [("", 6), ("/choice", 7), ("/before", 9)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {
@@ -460,7 +461,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let mut older = handoff.to_bytes().expect("encode");
     assert!(BeforeHandoff::from_bytes(&older).is_some());
-    older[..WIRE_MAGIC.len()].copy_from_slice(b"fgbh2");
+    older[..WIRE_MAGIC.len()].copy_from_slice(b"fgbh5");
     assert!(BeforeHandoff::from_bytes(&older).is_none());
 }
 

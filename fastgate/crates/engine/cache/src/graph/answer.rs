@@ -213,16 +213,23 @@ fn stands(
 ) -> Result<Answer, String> {
     const UNNAMED: &str = "a file with a name that is masked or no text may have changed since";
     let Candidate {
+        scripts,
         proved,
-        rests,
+        mut rests,
         verdict,
         chosen,
     } = candidate;
+    if scripts.is_some() {
+        rests.retain(|seen| !matches!(seen.place, Some((Role::ScriptWatch, _))));
+    }
     let artifacts = known.stamps(store, files, &rests).ok_or(UNNAMED)?;
     let checked = verify_artifacts(&files.root, &files.stamps, artifacts.clone());
     // A file that is another one now was read all the same.
     known.learn(files, &artifacts);
     checked?;
+    if let Some(digest) = scripts {
+        files.check_scripts(store, digest)?;
+    }
     Ok(Answer {
         proved,
         verdict,

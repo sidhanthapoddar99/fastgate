@@ -40,7 +40,7 @@ use key::Key;
 use reasons::Crates;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -322,12 +322,8 @@ fn write(path: &Path, record: &impl Serialize) -> Result<(), String> {
     atomic::write_unflushed(path, &bytes).map_err(|why| why.cause)
 }
 
-/// The ID of the checkout at `workspace`: its path and when its folder was made.
 fn id(workspace: &Path) -> Result<String, String> {
-    let made = fs::metadata(workspace).and_then(|meta| meta.created());
-    let made = made.map_err(|why| format!("the checkout's age cannot be told: {why}"))?;
-    let name = format!("{}\0{made:?}", workspace.display());
-    Ok(fastgate_base::hex::encode(&Sha256::digest(name)[..16]))
+    fastgate_base::path::checkout_id(workspace).map(fastgate_base::hex::encode)
 }
 
 /// Prepares the lane at `dir`, which this run holds, for the builds of `checkout`. Says no when the

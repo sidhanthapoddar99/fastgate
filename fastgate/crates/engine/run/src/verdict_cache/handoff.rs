@@ -29,7 +29,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const WIRE_MAGIC: &[u8] = b"fgbh5";
+const WIRE_MAGIC: &[u8] = b"fgbh6";
 
 type MatchedHandoff<'h> = (
     String,
