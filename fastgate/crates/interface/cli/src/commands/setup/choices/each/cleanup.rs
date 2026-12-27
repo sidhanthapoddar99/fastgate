@@ -108,11 +108,10 @@ pub(in crate::commands::setup) fn old_builds_after() -> Def {
         spot: Spot::Home("retention.old-builds-after-days"),
         title: "Clean old Rust builds: after how many days",
         short: "Clean-up",
-        helps: "For incremental builds, the Rust compiler keeps old copies of each crate, and \
-                `target/` grows by gigabytes. Once a day, fastgate removes the copies no build \
-                wrote for this many days, and its own build folders of checkouts that are gone. \
-                Stored passes and your finished builds are never touched; a crate whose copy \
-                went builds a little longer once."
+        helps: "Once a day, fastgate removes old incremental copies in checkouts and lint builds. \
+                Shared Rust lanes keep units named in the last five days of compiling. \
+                Switching back to an old compiler or set of packages can require a rebuild. \
+                Stored test passes stay in place."
             .to_owned(),
         shows: "How long an old copy stays, out of the 30 days you can set".to_owned(),
         options: [
@@ -153,7 +152,7 @@ pub(in crate::commands::setup) fn old_builds_keep() -> Def {
         spot: Spot::Home("retention.old-builds-keep"),
         title: "Clean old Rust builds: copies of each crate always kept",
         short: "Kept",
-        helps: "The cleanup never removes the newest copies of a crate, whatever their age. Each \
+        helps: "Checkouts and lint builds keep the newest copies of each crate. Each \
                 way you build a crate makes its own copy: one round of `build`, `check` and \
                 `clippy`, each also for the tests, makes six."
             .to_owned(),

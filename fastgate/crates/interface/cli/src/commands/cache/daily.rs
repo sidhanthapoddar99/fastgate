@@ -412,7 +412,7 @@ fn old_versions(
     if versions > 0 {
         let (bytes, rest) = (format::bytes(bytes), rest(!ended));
         said.push(format!(
-            "removed {bytes} of old incremental Rust builds in fastgate's home{rest}"
+            "removed {bytes} of old Rust builds in fastgate's home{rest}"
         ));
     }
     ended

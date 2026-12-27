@@ -4,6 +4,7 @@
 
 Changed
 
+- On Linux, shared Rust build lanes now remove Cargo units after five later days of compiling without using them. Units Cargo finds fresh stay in use. Switching back to an older compiler or set of packages can require a rebuild.
 - Rust tests in a linked worktree can now reuse a pass from the main checkout or another named branch at the same commit. Cargo still checks the scripts in the receiving lane. A cold lane that needs other packages builds normally.
 - On Linux a fresh linked worktree can reuse a whole Rust test pass when only Git watch paths differ. Cargo checks the build scripts in this worktree first. If their directives or generated files differ, fastgate builds and tests normally.
 - On Linux, C and C++ tests can reuse a pass in another worktree when CMake only checked whether a file or folder was readable. Reading the file still makes its contents count.
