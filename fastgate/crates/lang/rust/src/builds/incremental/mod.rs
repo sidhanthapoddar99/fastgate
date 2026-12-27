@@ -7,8 +7,10 @@ mod nested;
 mod seed;
 
 use super::{Config, Entry, cargo_config, free_choice, namespace, namespace_key, rust_build};
-use fastgate_base::fs::{atomic, memory};
+use fastgate_base::fs::{atomic, memory, size};
+use fastgate_queue::builds::Cache;
 use fastgate_workspace::config::Run;
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -19,21 +21,60 @@ use std::process::{Command, ExitCode};
 pub(super) const WRAPPER: &str = "fastgate-incremental-rustc";
 const CREDIT: &str = "copy-credit";
 
+/// The different disk seeds the run's targets can use.
+pub struct Seeds(BTreeSet<(PathBuf, PathBuf)>);
+
 /// The cold build leaves rustc a disk seed. Skip even the queue claim until a seed exists.
-pub fn available(root: &Path, runs: &[&Run]) -> Result<(), String> {
+pub fn available(root: &Path, runs: &[&Run]) -> Result<Seeds, String> {
     let mut last = "this run has no private Cargo build".to_owned();
+    let mut seeds = BTreeSet::new();
     for run in runs {
         match source(root, run) {
-            Ok(_) => return Ok(()),
+            Ok(pair) => {
+                seeds.insert(pair);
+            }
             Err(why) => last = why,
         }
     }
-    Err(last)
+    if seeds.is_empty() {
+        return Err(last);
+    }
+    Ok(Seeds(seeds))
+}
+
+impl Seeds {
+    /// Size the disk state once per cache fill, outside the queue locks. This is a hint
+    /// for the reservation only. Every actual copy spends its measured bytes.
+    pub fn start(self, mut cache: Cache) -> Result<Cache, String> {
+        if let Err(reason) = self.reserve(&mut cache) {
+            cache.decline().map_err(|e| e.to_string())?;
+            return Err(reason);
+        }
+        Ok(cache)
+    }
+
+    fn reserve(self, cache: &mut Cache) -> Result<(), String> {
+        let mut needed = 0_u64;
+        for (workspace, src) in self.0 {
+            let name = cache.directory().join(namespace_key(&workspace, &src));
+            let bytes = match size::read(&name) {
+                Some(bytes) => bytes,
+                None => {
+                    let bytes = size::allocated(&src).map_err(|e| e.to_string())?;
+                    size::set(&name, bytes).map_err(|e| e.to_string())?;
+                    bytes
+                }
+            };
+            needed = needed.saturating_add(bytes);
+        }
+        cache.reserve_for_load(needed).map_err(|e| e.to_string())?;
+        begin(cache.directory(), cache.growth())
+    }
 }
 
 /// One counter for all workspaces and compilers sharing the pinned checkout. Leave room
 /// for rustc's next generation as well as the copies.
-pub fn begin(dir: &Path, growth: u64) -> Result<(), String> {
+fn begin(dir: &Path, growth: u64) -> Result<(), String> {
     let bytes = (growth / 2).to_le_bytes();
     atomic::write_unflushed(&dir.join(CREDIT), &bytes).map_err(|error| error.cause)
 }

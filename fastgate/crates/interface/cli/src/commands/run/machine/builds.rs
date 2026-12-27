@@ -173,13 +173,12 @@ fn claim(
         return Err("this run has no guarded native Cargo target".into());
     }
     let budget = ram_budget(home)?;
-    fastgate_lang_rust::builds::incremental::available(
+    let seeds = fastgate_lang_rust::builds::incremental::available(
         &loaded.root,
         &cargo_runs(&loaded.config, targets),
     )?;
     let cache = lease.ram_builds(budget, spare(lease.runner_memory(), super::is_gate(lease))?)?;
-    fastgate_lang_rust::builds::incremental::begin(cache.directory(), cache.growth())?;
-    Ok(cache)
+    seeds.start(cache)
 }
 
 /// Disk placement before admission when this run takes neither a build lane nor RAM.
