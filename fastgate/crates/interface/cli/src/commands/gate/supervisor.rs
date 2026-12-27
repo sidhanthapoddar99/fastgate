@@ -35,7 +35,7 @@ mod settle;
 mod work;
 mod worker;
 pub(super) use crate::commands::run::fault;
-use admission::{Before, Learns, covers};
+use admission::{Before, Learns};
 use work::Work;
 
 pub(super) fn run(
@@ -433,7 +433,7 @@ impl Coordinator<'_, '_> {
         let timeout = fastgate_run::session::start_budget(&loaded.config, &left.targets);
         let asked = (request.clone(), timeout);
         let granted = match held {
-            Some(held) if covers(&held, &request) => Some((held, false)),
+            Some(held) if held.covers(&request) => Some((held, false)),
             held => {
                 give_back(held, report);
                 self.admit(request, timeout, interrupt)?

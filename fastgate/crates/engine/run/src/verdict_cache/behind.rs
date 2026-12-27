@@ -281,6 +281,15 @@ pub fn look_names(loaded: &Loaded) -> Result<Look, String> {
     }
 }
 
+/// Whether an admission that waited must select again. An unreadable
+/// checkout needs a fresh selection too.
+pub fn checkout_moved(loaded: &Loaded, since: std::time::SystemTime) -> bool {
+    let Ok(files) = checkout(loaded) else {
+        return true;
+    };
+    !files.written_since(since).is_empty() || files.names_moved_since(since)
+}
+
 /// The files of the checkout, outside a run.
 pub(crate) fn checkout(loaded: &Loaded) -> Result<Files, String> {
     let repo = Repo::open_kept(&loaded.root).map_err(|why| why.cause)?;
