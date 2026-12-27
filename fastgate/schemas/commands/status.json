@@ -564,6 +564,8 @@
                 "required": ["what", "on", "free", "total"],
                 "properties": {
                   "what": {"enum": ["home", "folder"]},
+                  "floor_bytes": {"$ref": "#/$defs/count"},
+                  "level": {"enum": ["fine", "watch", "critical"], "description": "Absent when the floor, free space or capacity is unknown."},
                   "on": {
                     "oneOf": [
                       {
@@ -1930,6 +1932,48 @@
         }
       }
     },
+    "storage_size": {"oneOf": [{"$ref": "#/$defs/count"}, {"type": "null"}]},
+    "project_storage": {
+      "type": "object",
+      "required": ["project", "runs", "bytes", "builds", "passes", "logs", "graph", "removed", "next_bytes", "command"],
+      "properties": {
+        "project": {"type": "string"},
+        "runs": {"$ref": "#/$defs/count"},
+        "bytes": {"$ref": "#/$defs/storage_size"},
+        "builds": {"$ref": "#/$defs/storage_size"},
+        "passes": {"$ref": "#/$defs/storage_size"},
+        "logs": {"$ref": "#/$defs/storage_size"},
+        "graph": {"$ref": "#/$defs/storage_size"},
+        "removed": {"$ref": "#/$defs/storage_size"},
+        "next_bytes": {"$ref": "#/$defs/storage_size"},
+        "command": {"type": "string"}
+      }
+    },
+    "storage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "total_bytes", "projects", "last_cleanup_ms", "retention"],
+          "properties": {
+            "state": {"const": "read"},
+            "total_bytes": {"$ref": "#/$defs/storage_size"},
+            "last_cleanup_ms": {"$ref": "#/$defs/storage_size"},
+            "projects": {"type": "array", "items": {"$ref": "#/$defs/project_storage"}},
+            "retention": {
+              "type": ["object", "null"],
+              "required": ["history_days", "cache_days", "old_builds_after_days", "old_builds_keep"],
+              "properties": {
+                "history_days": {"$ref": "#/$defs/count"},
+                "cache_days": {"$ref": "#/$defs/count"},
+                "old_builds_after_days": {"$ref": "#/$defs/count"},
+                "old_builds_keep": {"$ref": "#/$defs/count"}
+              }
+            }
+          }
+        },
+        {"$ref": "#/$defs/not_read"}
+      ]
+    },
     "builds": {
       "type": "object",
       "required": [
@@ -1939,6 +1983,7 @@
         "measured_at_ms"
       ],
       "properties": {
+        "storage": {"$ref": "#/$defs/storage"},
         "worktrees": {
           "type": "array",
           "items": {

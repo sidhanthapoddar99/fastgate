@@ -153,7 +153,7 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
         whole: true,
         runs: Runs::Exactly(runs(m)),
     };
-    let mut gatherer = Gatherer::new(setup);
+    let mut gatherer = Gatherer::new(setup).with_storage(super::projects::storage::read);
     // The sums behind the view's Activity page come only when asked: they can be megabytes on a
     // busy store, and the read adds up every kept command.
     let days = m.get_one::<String>("activity");

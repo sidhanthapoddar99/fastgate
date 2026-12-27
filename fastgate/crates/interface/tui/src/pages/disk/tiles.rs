@@ -1,6 +1,8 @@
 //! The key numbers: what fastgate wrote, what the whole disk took, its wear, and the build
 //! folders.
 
+pub(super) mod storage;
+
 use super::columns::head;
 use super::life;
 use crate::cx::{Cx, Gap};

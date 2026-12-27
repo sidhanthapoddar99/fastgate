@@ -104,25 +104,31 @@ pub(crate) struct Preview<'a> {
     /// The commands of each project that go.
     runs: Option<BTreeMap<String, u64>>,
     builds: Look,
+    pub(crate) last_cleanup_ms: Option<u64>,
 }
 
 impl<'a> Preview<'a> {
     /// `None` when the global settings cannot be read, because then nothing is cleared.
     pub(crate) fn of(home: &'a Home) -> Option<Self> {
         let set = fastgate_workspace::config::load_global(home.root()).ok()?;
-        let set = set.global.retention;
+        Some(Self::with(home, set.global.retention))
+    }
+
+    pub(crate) fn with(home: &'a Home, set: RetentionSection) -> Self {
+        let (last_cleanup_ms, notes) = daily::last_look(home);
         let runs = timings::open_reader(home).and_then(|reader| {
             let runs = reader.map(|it| commands::would_clear(&it, set.history_days, now()));
             Ok(runs.transpose()?.unwrap_or_default())
         });
         let cache = home.path(Area::Cache);
         let look = (now_ms(), kept(&set));
-        Some(Self {
+        Self {
             home,
+            last_cleanup_ms,
             runs: runs.ok(),
-            builds: Look::new(&cache, How::Preview, daily::notes(home), look).at_once(),
+            builds: Look::new(&cache, How::Preview, notes, look).at_once(),
             set,
-        })
+        }
     }
 
     /// What goes of `project`, whose size was measured.

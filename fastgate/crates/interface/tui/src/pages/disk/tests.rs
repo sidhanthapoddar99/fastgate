@@ -71,6 +71,24 @@ fn row_rest<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 }
 
 #[test]
+fn disk_storage_gives_one_preview_and_never_promises_an_unknown_size() {
+    let screen = at(&story(), "5", WIDE);
+    assert!(screen.contains("Project storage"), "{screen}");
+    let small = at(&story(), "5", (80, 24));
+    assert!(small.contains("fastgate projects remove "), "{small}");
+    assert!(screen.contains("fastgate projects remove "), "{screen}");
+    assert_eq!(screen.matches("fastgate projects remove ").count(), 1);
+    assert!(!screen.contains("--apply"));
+    let mut doc = story();
+    disks(&mut doc)
+        .folders
+        .iter_mut()
+        .for_each(|f| f.free = None);
+    let screen = at(&doc, "5", WIDE);
+    assert!(screen.contains("Space unknown"), "{screen}");
+}
+
+#[test]
 fn the_screens_are_as_committed() {
     let one = |doc: &Status, name: &str, size: (u16, u16)| {
         let name = format!("{name} {}x{}", size.0, size.1);

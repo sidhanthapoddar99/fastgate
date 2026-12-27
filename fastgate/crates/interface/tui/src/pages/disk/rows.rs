@@ -80,6 +80,7 @@ pub(super) fn together(parts: impl Iterator<Item = Sum>) -> Sum {
 
 pub(super) struct Row {
     pub(super) what: What,
+    pub(super) stored: Option<usize>,
     pub(super) name: String,
     /// In the order of [`RANGES`].
     pub(super) wrote: [Amount; 3],

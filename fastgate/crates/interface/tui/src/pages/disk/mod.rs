@@ -26,6 +26,7 @@ use crate::widgets::filled;
 use columns::NAMES;
 use ratatui::text::{Line, Span};
 use rows::{Amount, Row, What, place, together};
+use tiles::storage;
 
 struct Disk {
     rows: Vec<Row>,
@@ -125,6 +126,15 @@ impl PageModel for Disk {
         tiles::tiles(cx)
     }
 
+    fn graph_rows(&self, cx: &Cx<'_>) -> u16 {
+        if cx.storage().is_some() { 8 } else { 4 }
+    }
+
+    fn graph(&self, cx: &Cx<'_>, room: Room, at: Option<usize>) -> Option<Detail> {
+        let stored = at.and_then(|i| self.rows[i].stored);
+        Some(storage::summary(cx, room, stored))
+    }
+
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
         let section = |title: &str, head| Section::new(Some(title.into()), head, columns::all(cx));
         vec![section("Who wrote", true), section("This disk", false)]
@@ -201,9 +211,15 @@ impl PageModel for Disk {
         }
     }
 
-    fn copy(&self, _: &Cx<'_>, _: usize) -> Copied {
+    fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied {
+        let project = self.rows[at]
+            .stored
+            .and_then(|i| cx.storage()?.projects.get(i));
         Copied::Text {
-            text: "fastgate status --machine --disk".into(),
+            text: project.map_or_else(
+                || "fastgate status --machine --disk".into(),
+                |p| p.command.clone(),
+            ),
             folder: None,
             note: None,
         }

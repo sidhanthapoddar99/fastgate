@@ -49,6 +49,9 @@ pub struct TemporaryProjects {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Builds {
+    /// Project data inside fastgate's home, separate from checkout folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<super::Part<Storage>>,
     pub worktrees: Vec<WorktreeBuild>,
     /// The sum over the worktrees that were measured: the whole only while `unknown` is empty.
     pub bytes: u64,
@@ -85,4 +88,38 @@ pub struct ConfigRow {
     pub source: String,
     /// How many lower layers it overrides.
     pub overrides: u32,
+}
+
+/// Project storage, excluding the shared database. An unknown size stays unknown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Storage {
+    pub total_bytes: Option<u64>,
+    /// Largest measured project first, then projects whose total is unknown.
+    pub projects: Vec<StoredProject>,
+    pub last_cleanup_ms: Option<u64>,
+    pub retention: Option<Retention>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Retention {
+    pub history_days: u32,
+    pub cache_days: u32,
+    pub old_builds_after_days: u32,
+    pub old_builds_keep: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredProject {
+    pub project: String,
+    pub runs: u64,
+    pub bytes: Option<u64>,
+    pub builds: Option<u64>,
+    pub passes: Option<u64>,
+    pub logs: Option<u64>,
+    pub graph: Option<u64>,
+    pub removed: Option<u64>,
+    /// The next automatic cleanup's estimate, independent of the manual preview.
+    pub next_bytes: Option<u64>,
+    /// One read-only command, never an instruction to confirm removal.
+    pub command: String,
 }

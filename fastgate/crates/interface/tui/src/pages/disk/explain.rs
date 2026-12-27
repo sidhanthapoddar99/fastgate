@@ -13,6 +13,14 @@ pub(super) const ABOUT: &str = "Who writes to the disk. fastgate counts each run
 
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
+        "Project storage",
+        "In fastgate's home, the largest project first. Builds include lint. Next estimates the daily cleanup. The command only previews. Project removal includes all its kept history.",
+    ),
+    (
+        "Space",
+        "Critical at or below the configured floor. Watch below 5% free. Otherwise fine. This is the disk holding fastgate's home.",
+    ),
+    (
         "GB",
         "1,000,000,000 bytes, as disk makers count. Memory on the other pages is in GiB.",
     ),

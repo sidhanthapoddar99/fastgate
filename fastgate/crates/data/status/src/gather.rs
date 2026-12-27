@@ -35,6 +35,7 @@ use fastgate_base::time::{millis, now_ms};
 use fastgate_queue::CpuWindow;
 use fastgate_schedule::Limits;
 use fastgate_workspace::config::LoadOptions;
+use fastgate_workspace::config::keys::global::RetentionSection;
 use fastgate_workspace::config::keys::vulnerabilities::GlobalVulnerabilitiesSection;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -90,9 +91,12 @@ pub struct Setup {
     pub runs: Runs,
 }
 
+type Measure = fn(&std::path::Path, Option<RetentionSection>) -> Result<crate::Storage, String>;
+
 /// Keeps the readers' state between ticks.
 pub struct Gatherer {
     setup: Setup,
+    storage: Option<Measure>,
     window: CpuWindow,
     queue: read::queue::QueueReader,
     /// The last look at the queue and when it was taken, kept until its clock says read again.
@@ -156,6 +160,7 @@ fn one_left(before: &Part<crate::doc::QueueView>, now: &Part<crate::doc::QueueVi
 struct Slow {
     at: Instant,
     limits: Result<Limits, String>,
+    retention: Option<RetentionSection>,
     vulnerabilities: Result<GlobalVulnerabilitiesSection, String>,
     config: Part<ConfigView>,
 }
@@ -183,6 +188,7 @@ impl Gatherer {
             runs_window: window::Reader::default(),
             disks: disks::Reader::default(),
             local: local::Reader::default(),
+            storage: None,
             builds: Arc::new(Mutex::new(None)),
             builds_started: None,
             walking: Arc::new(AtomicBool::new(false)),
@@ -238,6 +244,12 @@ impl Gatherer {
         self.runs_window.want(ask);
     }
 
+    /// Measure the project's part of the home with the build folders, on their clock.
+    pub fn with_storage(mut self, measure: Measure) -> Self {
+        self.storage = Some(measure);
+        self
+    }
+
     /// The document now.
     pub fn gather(&mut self) -> Status {
         let now = Instant::now();
@@ -252,7 +264,19 @@ impl Gatherer {
             ("home", home),
             ("folder", Some(self.setup.folder.as_path())),
         ];
-        let disks = self.disks.get(&folders, self.commands.disks(), now, at_ms);
+        let mut disks = self.disks.get(&folders, self.commands.disks(), now, at_ms);
+        let floor = self
+            .slow
+            .as_ref()
+            .and_then(|s| s.limits.as_ref().ok())
+            .map(|l| l.disk_floor);
+        if self.setup.disk != Disk::Skip
+            && let Some(read) = disks.read_mut()
+        {
+            for folder in &mut read.folders {
+                folder.assess(floor);
+            }
+        }
         let insights = self.insights.get(&self.setup.home, now, at_ms);
         let set = self.slow.as_ref().map(|s| &s.vulnerabilities);
         let vulnerabilities = (self.vulnerabilities).get(&self.setup.home, set, now, at_ms);
@@ -427,6 +451,7 @@ impl Gatherer {
             },
         };
         self.slow = Some(Slow {
+            retention: global.ok().map(|g| g.global.retention),
             at: now,
             limits,
             vulnerabilities,
@@ -500,10 +525,19 @@ impl Gatherer {
             .and_then(|s| s.read.as_ref().ok())
             .and_then(Option::as_ref);
         let roots = roots::roots(&self.setup.folder, queue, read);
+        let home = self.setup.home.clone();
+        let retention = self.slow.as_ref().and_then(|s| s.retention.clone());
+        let storage = self.storage;
+        let measure = move |at| {
+            let mut builds = crate::builds::measure(&roots, at);
+            builds.storage =
+                storage.map(|read| Part::from_result(home.and_then(|path| read(&path, retention))));
+            Part::Read(Shared::from(builds))
+        };
         match self.setup.disk {
             Disk::Skip => {}
             Disk::Wait => {
-                let measured = Part::Read(crate::builds::measure(&roots, at_ms).into());
+                let measured = measure(at_ms);
                 *lock(&self.builds) = Some(measured);
             }
             Disk::Background => {
@@ -513,8 +547,8 @@ impl Gatherer {
                 let started = std::thread::Builder::new()
                     .name("fastgate-builds".into())
                     .spawn(move || {
-                        let measured = crate::builds::measure(&roots, now_ms());
-                        *lock(&slot) = Some(Part::Read(measured.into()));
+                        let measured = measure(now_ms());
+                        *lock(&slot) = Some(measured);
                         walking.store(false, Ordering::Release);
                     });
                 if let Err(why) = started {
