@@ -13,6 +13,7 @@ Changed
 
 Fixed
 
+- A pytest group that starts on one thread can now give waiting files to another worker when a second thread comes free. Tests within each file keep their order.
 - On Linux the queue now counts busy time on the CPUs a run can use. Two runs on separate CPU sets can use their cores together. Runs that share a limited set no longer get its full width twice.
 - A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - Ctrl-C ends a merge lock wait promptly. A stopped recipe gets a chance to clean up before the run ends. On Unix a timed-out tool probe also stops descendants in its process group.
