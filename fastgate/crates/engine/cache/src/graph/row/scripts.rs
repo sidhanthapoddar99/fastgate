@@ -22,7 +22,7 @@ impl Row {
     ) -> Self {
         if self.asked != Asked::All
             || matches!(self.built, Built::Group(_))
-            || self.tied != checkout(root)
+            || (self.tied != fastgate_graph::Print::ABSENT && self.tied != checkout(root))
         {
             return self;
         }
