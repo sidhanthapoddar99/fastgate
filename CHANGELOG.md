@@ -10,6 +10,7 @@ Changed
 
 Fixed
 
+- Rust integration tests that build the same package with different features now launch their own helper binaries. A later build could replace a program and turn a failure into a pass.
 - A queue deadline that interrupts a read of the computer’s limits now reports the expired wait (FG8011). A cleanup can take a shared build folder again as soon as the previous cleanup releases it.
 - A gate retry or the next run after a memory stop or Ctrl-C can reuse checks that finished while another check still used the same service. Fastgate verifies the service cleanup and the inputs first. `fastgate resources status` explains how long it keeps a service for reuse.
 - Fastgate no longer tells Jest to accept an empty run when a test file is present, correcting a false green in 0.9.9. Vitest and Bun follow the same rule. If the tool fails to discover any tests, the report names a file to check.

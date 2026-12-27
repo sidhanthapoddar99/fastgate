@@ -321,7 +321,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 - Commit `Cargo.lock` (FG6020). `rust-toolchain.toml` is not needed, but an exact release in it, with clippy and rustfmt, gives every computer the same findings (`02_config.md` § Which Rust a run uses).
 - A warning of clippy is red. One clippy run answers lint and type check, so Rust needs no `typecheck` of its own. Another system does: `lint: { also: { wasm: { platform: wasm32-unknown-unknown } } }`, with its standard library installed (`rustup target add`).
 - A snapshot or fixture is counted for the package that it lies in, and for those built from it. When another package reads it, write `reads` in the group.
-- Groups with the same settings share one build. A group with other `features` builds alone.
+- Groups with the same settings share one build. A group with other `features` builds alone. When two groups test one package with different features, fastgate keeps their final programs in separate folders and shares intermediate builds. To start a helper, use Cargo’s path, such as `env!("CARGO_BIN_EXE_app")`. A fixed path such as `target/debug/app` can point to another build.
 - A `custom` or a recipe that calls Cargo itself does not see `rust.yaml`. Say what it needs in its `env`, such as `CARGO_PROFILE_TEST_DEBUG: "0"`.
 - A second Cargo workspace in the project, with a `Cargo.lock` of its own, is a boundary of its own.
 

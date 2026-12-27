@@ -13,17 +13,21 @@ pub(super) type Members<'a> = BTreeMap<PathBuf, &'a Package>;
 
 /// Adds to `folders` the folder of each package the target tests and of each local package they
 /// depend on. `manifest` is the target's resolved manifest and `specs` its `packages`.
+/// Reports whether a selected package can build a helper for an integration test.
 pub(super) fn packages(
     metadata: &Metadata,
     members: &Members<'_>,
     manifest: &Path,
     specs: &[String],
     folders: &mut BTreeSet<PathBuf>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let workspace = super::canonical(&metadata.workspace_root)?;
     let mut outside = BTreeMap::new();
     patches(&workspace, &mut outside)?;
     let mut pending = selected(metadata, members, &workspace, manifest, specs)?;
+    let helpers = pending.iter().any(|package| {
+        crate::metadata::has_helpers(package.targets.iter().map(|target| target.kind.as_slice()))
+    });
     let mut seen = BTreeSet::new();
     while let Some(package) = pending.pop() {
         if !seen.insert(package.id.as_str()) {
@@ -59,7 +63,8 @@ pub(super) fn packages(
         }
     }
     let names: Vec<&str> = placed.into_values().collect();
-    locked(&workspace.join("Cargo.lock"), &names)
+    locked(&workspace.join("Cargo.lock"), &names)?;
+    Ok(helpers)
 }
 
 /// The build targets of the group's packages `specs`, which decide the test harnesses a call's kind
