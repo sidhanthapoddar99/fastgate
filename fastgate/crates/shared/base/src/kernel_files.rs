@@ -24,29 +24,47 @@ pub fn load1(text: &str) -> Option<f64> {
 /// the whole, and the number of CPUs (`cpuN` lines). Busy is user, nice, system, irq, softirq and
 /// steal; idle and iowait are not busy. Guest time is already inside user and nice.
 pub fn cpu_stat(text: &str) -> Option<CpuTicks> {
+    cpu_stat_on(text, &[])
+}
+
+/// Sum only the named online CPUs. An empty list means the whole machine.
+/// The kernel can leave gaps in the numbering when a CPU goes offline.
+pub fn cpu_stat_on(text: &str, allowed: &[u32]) -> Option<CpuTicks> {
     let mut lines = text.lines();
     let first = lines.next()?.strip_prefix("cpu ")?;
-    let f: Vec<u64> = first
-        .split_whitespace()
-        .take(8)
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let [user, nice, system, idle, iowait, irq, softirq, steal] = f[..] else {
-        return None;
+    let mut ticks = CpuTicks {
+        busy: 0,
+        total: 0,
+        cpus: 0,
     };
-    let cpus = text
-        .lines()
-        .filter(|l| {
-            l.strip_prefix("cpu")
-                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
-        })
-        .count();
-    Some(CpuTicks {
-        busy: user + nice + system + irq + softirq + steal,
-        total: user + nice + system + idle + iowait + irq + softirq + steal,
-        cpus: u32::try_from(cpus).ok().filter(|n| *n > 0)?,
-    })
+    if allowed.is_empty() {
+        ticks.add(first)?;
+    }
+    for line in lines.map_while(|line| line.strip_prefix("cpu")) {
+        let (number, fields) = line.split_once(char::is_whitespace)?;
+        if allowed.is_empty() {
+            ticks.cpus += 1;
+        } else if allowed.binary_search(&number.parse().ok()?).is_ok() {
+            ticks.cpus += 1;
+            ticks.add(fields)?;
+        }
+    }
+    (ticks.cpus > 0 && (allowed.is_empty() || ticks.cpus as usize == allowed.len()))
+        .then_some(ticks)
+}
+
+impl CpuTicks {
+    fn add(&mut self, fields: &str) -> Option<()> {
+        let mut fields = fields.split_whitespace();
+        for i in 0..8 {
+            let ticks: u64 = fields.next()?.parse().ok()?;
+            self.total += ticks;
+            if !matches!(i, 3 | 4) {
+                self.busy += ticks;
+            }
+        }
+        Some(())
+    }
 }
 
 /// The threads that run or wait for a CPU at this moment, from `/proc/stat`.
@@ -170,6 +188,15 @@ mod tests {
             cpu_usage_usec("usage_usec 1234\nuser_usec 1000\n"),
             Some(1234)
         );
+    }
+
+    #[test]
+    fn allowed_cores_count_only_the_named_rows_of_proc_stat() {
+        let stat = "cpu  30 0 0 70 0 0 0 0\ncpu0 30 0 0 0 0 0 0 0\n\
+                    cpu2 0 0 0 25 0 0 0 0\ncpu9 0 0 0 45 0 0 0 0\n";
+        let ticks = cpu_stat_on(stat, &[2, 9]).unwrap();
+        assert_eq!((ticks.busy, ticks.total, ticks.cpus), (0, 70, 2));
+        assert!(cpu_stat_on(stat, &[1, 2]).is_none());
     }
 
     #[test]

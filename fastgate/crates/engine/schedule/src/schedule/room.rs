@@ -86,11 +86,13 @@ impl Share {
 
 impl Room {
     pub(super) fn new(budget: &Budget, machine: &Machine, leases: &[Live]) -> Self {
+        let cores = machine.allowed.unwrap_or(machine.threads);
+        let budget = &budget.on_cores(cores);
         let (held_threads, other_threads) = cpu_charges(machine, leases);
         let over_threads = (other_threads - i64::from(budget.reserve_threads)).max(0);
         let mut room = Self {
             budget: *budget,
-            cores: machine.threads,
+            cores,
             other_threads,
             cpu_window_ms: machine.cpu_window_ms,
             available: machine.memory_available,
@@ -155,7 +157,7 @@ impl Room {
     /// An idle lease's exit frees no more CPU. Without its own counter there is no
     /// evidence that waiting for it will give the next run a better width.
     pub(super) fn ending_threads(&self, live: &Live) -> u32 {
-        let width = live.charged_threads();
+        let width = live.common_threads();
         if covered(self.cpu_window_ms, live) {
             width.min(live.cpu_threads.unwrap_or_default().round() as u32)
         } else {
@@ -198,6 +200,7 @@ impl Room {
     /// A different waiter may have a tighter budget. Keep all existing debits and rebase the
     /// remaining resources onto its own policy plus every committed or projected grant's reserve.
     pub(super) fn set_budget(&mut self, next: Budget) {
+        let next = next.on_cores(self.cores);
         let previous = self.budget;
         let change = |old: u64, new: u64| as_i64(new) - as_i64(old);
         let delta = change(u64::from(previous.threads), u64::from(next.threads));
@@ -398,7 +401,7 @@ impl Room {
         let mut debit = 0;
         if top {
             if new {
-                self.threads -= threads;
+                self.threads -= i64::from(t.on_common(threads as u32));
             }
             debit = as_i64(self.paid.take(t, memory));
             self.memory = self.memory.saturating_sub(debit);
@@ -465,7 +468,11 @@ fn cpu_charges(machine: &Machine, leases: &[Live]) -> (i64, i64) {
     let shares = cpu_shares(leases, window);
     let (busy, measured) = (machine.busy_threads, shares.measured);
     let outside = shares::outside_cores(machine, &shares).round() as i64;
-    let held = if window.is_some() {
+    let held = if machine.allowed.is_some() {
+        // A restricted set cannot lend a grant that its holder could resume
+        // on the same CPUs. Other work still counts beyond the reserve.
+        shares.granted.max(busy - outside as f64).round() as i64
+    } else if window.is_some() {
         // Round the total once. Several small fractions can add up to a whole thread.
         (busy.max(measured) + shares.starting).round() as i64 - outside
     } else {

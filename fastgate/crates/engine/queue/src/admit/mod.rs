@@ -184,8 +184,8 @@ impl Queue {
         a: &Admission,
         scan: &mut Scan,
     ) -> fastgate_diag::Result<Machine> {
-        self.machine_with(scan, |leases, load1, cap| {
-            self.store.sample_cpu(a, leases, load1, cap)
+        self.machine_with(scan, true, |leases, load1, cap, allowed| {
+            self.store.sample_cpu(allowed, a, leases, load1, cap)
         })
     }
 
@@ -195,16 +195,16 @@ impl Queue {
         a: &Admission,
         scan: &mut Scan,
     ) -> fastgate_diag::Result<Machine> {
-        self.machine_with(scan, |leases, load1, cap| {
-            self.store.sample_own_window(a, leases, load1, cap)
+        self.machine_with(scan, true, |leases, load1, cap, allowed| {
+            self.store.sample_own_window(allowed, a, leases, load1, cap)
         })
     }
 
     /// As [`Queue::measured`], for a reader that shows the queue: one reading against the stored
     /// ring, never admission's short window, so it holds up no admission.
     pub(crate) fn looked(&self, a: &Admission, scan: &mut Scan) -> fastgate_diag::Result<Machine> {
-        self.machine_with(scan, |leases, load1, cap| {
-            self.store.look_cpu(a, leases, load1, cap)
+        self.machine_with(scan, false, |leases, load1, cap, allowed| {
+            self.store.look_cpu(allowed, a, leases, load1, cap)
         })
     }
 
@@ -222,19 +222,28 @@ impl Queue {
     fn machine_with(
         &self,
         scan: &mut Scan,
+        admission: bool,
         sample: impl FnOnce(
             &mut [fastgate_schedule::schedule::Live],
             f64,
             Option<(u32, u32)>,
+            &[u32],
         ) -> fastgate_diag::Result<(f64, Option<u64>)>,
     ) -> fastgate_diag::Result<Machine> {
         let mut machine = self.machine_beside(&mut scan.leases)?;
         if self.counts_cpu() {
-            let budget = plan::budget(&self.limits, &machine, &scan.leases)?;
+            let allowed = if admission && matches!(self.probe, Probe::Live) {
+                machine::affinity::restrict(&mut machine, scan)
+            } else {
+                Vec::new()
+            };
+            let budget = plan::budget(&self.limits, &machine, &scan.leases)?
+                .on_cores(machine.allowed.unwrap_or(machine.threads));
             (machine.busy_threads, machine.cpu_window_ms) = sample(
                 &mut scan.leases,
                 machine.load1,
                 Some((budget.threads, budget.reserve_threads)),
+                &allowed,
             )?;
         }
         Ok(machine)
@@ -471,11 +480,9 @@ impl Queue {
         present.extend(scan.damaged.iter().filter_map(|d| RunId::new(&d.run).ok()));
         present.insert(own.run.clone());
         self.store.forget_cancels(&present)?;
-        let tickets = waiting_with(own, &scan);
-        self.store.sample_child_rooms(&mut scan, &tickets);
-        // A child's grant comes out of its parent's, so what else keeps the machine busy changes
-        // nothing for it, and a look at that can take a quarter second.
-        let machine = match own.allocation_parent() {
+        // A child takes threads from its parent. A supplemental claim such as
+        // retaining the output folders takes none. Neither needs a CPU sample.
+        let machine = match &own.parent {
             Some(_) => self.machine_beside(&mut scan.leases)?,
             None if measured => self.measured_after_window(a, &mut scan)?,
             None => self.measured(a, &mut scan)?,
@@ -483,6 +490,8 @@ impl Queue {
         if matches!(self.probe, Probe::Live) {
             self.store.observe_pressure(machine.memory_full10)?;
         }
+        let tickets = waiting_with(own, &scan);
+        self.store.sample_child_rooms(&mut scan, &tickets);
         scan.require_complete()?;
         #[cfg(test)]
         let recorded = tickets.clone();

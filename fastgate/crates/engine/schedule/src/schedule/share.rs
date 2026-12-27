@@ -55,6 +55,9 @@ impl Walk<'_> {
         let mut widest = vec![offered];
         let mut memories = Vec::new();
         for (other, budget) in behind {
+            if other.ticket.on_common(other.ticket.ask.threads_max) == 0 {
+                continue;
+            }
             ahead.room.builds_apart();
             if widest.len() >= (threads / floor).max(1) as usize {
                 break;
@@ -67,7 +70,7 @@ impl Walk<'_> {
             let memory = ahead.settled(other);
             memories.push(ahead.room.incremental(&other.ticket, ahead.bound(other)));
             ahead.start(other, ask.threads_min, memory);
-            widest.push(ask.threads_max);
+            widest.push(other.ticket.on_common(ask.threads_max));
         }
         widest.truncate(sharers(pace, threads, widest.len()));
         let kept = memories

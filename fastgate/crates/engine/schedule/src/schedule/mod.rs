@@ -81,6 +81,12 @@ impl Live {
         self.had_ms() >= window_ms.max(1_000) && self.charged_threads() > 0
     }
 
+    /// Charge the full width to project caps and children. Only the CPU
+    /// ledger is local to the caller's set of cores.
+    fn common_threads(&self) -> u32 {
+        self.lease.ticket.on_common(self.charged_threads())
+    }
+
     pub fn charged_threads(&self) -> u32 {
         let grant = self.lease.grant.threads;
         self.remaining_threads

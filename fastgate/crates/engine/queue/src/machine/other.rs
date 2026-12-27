@@ -129,7 +129,9 @@ pub(crate) fn own_cpu_us() -> Option<u64> {
 }
 
 /// Machine CPU counters with no live runnable-thread count on this platform.
-pub fn cpu_ticks_and_running() -> Result<(fastgate_base::kernel_files::CpuTicks, Option<u32>)> {
+pub(crate) fn cpu_ticks_and_running(
+    _: &mut Vec<u32>,
+) -> Result<(fastgate_base::kernel_files::CpuTicks, Option<u32>)> {
     Ok((cpu_ticks()?, None))
 }
 

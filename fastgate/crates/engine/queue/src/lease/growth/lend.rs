@@ -143,10 +143,10 @@ impl CapacityEvents {
         }
         let borrowed = self.borrows();
         let own = scan.registered(&self.registration)?;
-        let alone = alone(&scan, own);
+        let initially_alone = alone(&scan, own);
         // It took its usual part already. Only a run that gave threads back takes them again below,
         // so the machine is not measured twice.
-        if !borrowed && !alone && own.remaining_threads.is_none() {
+        if !borrowed && !initially_alone && own.remaining_threads.is_none() {
             return Some(Fit {
                 width: now.width,
                 why: Why::Usual,
@@ -160,6 +160,7 @@ impl CapacityEvents {
         let leases: Vec<Live> = scan.charged_leases().cloned().collect();
         let saw = Some(schedule::saw(&machine, &leases, Some(&self.registration)));
         let waiting = waiting(&scan, &leases);
+        let alone = waiting.is_empty() && schedule::beside(&leases, &own).next().is_none();
         // A loan brings no memory of its own.
         let ceiling = now.wanted.min(self.ceiling).min(lease.width_limit());
         let usual = own.lease.ticket.policy.budget(&machine).threads;
@@ -247,7 +248,11 @@ fn waiting(scan: &Scan, leases: &[Live]) -> Vec<Ticket> {
     let tickets = scan.tickets.iter().cloned().chain(scan.returned_tickets());
     tickets
         .filter(|ticket| !scan.cancels.contains(&ticket.run))
-        .filter(|ticket| !ticket.ask.claims_only() && schedule::machine_charge(ticket, leases))
+        .filter(|ticket| {
+            ticket.on_common(ticket.ask.threads_max) > 0
+                && !ticket.ask.claims_only()
+                && schedule::machine_charge(ticket, leases)
+        })
         .collect()
 }
 

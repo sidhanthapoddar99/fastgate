@@ -11,6 +11,7 @@ fn at(ms: u64, busy: u64, total: u64) -> Reading {
         },
         before: BTreeMap::new(),
         after: BTreeMap::new(),
+        allowed: Vec::new(),
         own_us: None,
     }
 }
@@ -18,15 +19,24 @@ fn at(ms: u64, busy: u64, total: u64) -> Reading {
 #[test]
 fn the_newest_reading_a_window_old_is_the_reference() {
     let ring = [at(1_000, 0, 0), at(9_000, 0, 0), at(9_800, 0, 0)];
-    assert_eq!(pick(&ring, 10_000).map(|r| r.boot_ms), Some(9_000));
-    assert_eq!(pick(&ring[2..], 10_000).map(|r| r.boot_ms), Some(9_800));
+    assert_eq!(pick(&ring, 10_000, &[]).map(|r| r.boot_ms), Some(9_000));
+    assert_eq!(
+        pick(&ring[2..], 10_000, &[]).map(|r| r.boot_ms),
+        Some(9_800)
+    );
     // A reading younger than MIN_MS is skipped in favour of an older stored reading rather than waiting.
     let young_and_old = [at(1_000, 0, 0), at(9_950, 0, 0)];
-    assert_eq!(pick(&young_and_old, 10_000).map(|r| r.boot_ms), Some(1_000));
-    assert!(pick(&ring[2..], 9_900).is_none(), "100 ms is too short");
+    assert_eq!(
+        pick(&young_and_old, 10_000, &[]).map(|r| r.boot_ms),
+        Some(1_000)
+    );
+    assert!(
+        pick(&ring[2..], 9_900, &[]).is_none(),
+        "100 ms is too short"
+    );
     // Older than KEEP_MS must be dropped rather than averaged over an arbitrarily long gap.
     assert!(
-        pick(&ring[..1], 20_000).is_none(),
+        pick(&ring[..1], 20_000, &[]).is_none(),
         "reading older than KEEP_MS must not be picked"
     );
 }
@@ -104,6 +114,7 @@ pub(super) fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {
         },
         before: BTreeMap::new(),
         after: BTreeMap::new(),
+        allowed: Vec::new(),
         own_us: None,
     }
 }
@@ -158,6 +169,7 @@ fn schedule_ticket(
         load1,
         busy_threads: busy,
         cpu_window_ms: window,
+        allowed: None,
         memory_full10: None,
     };
     let waiter = Waiter {
@@ -1014,7 +1026,7 @@ fn a_pause_inside_a_reading_gives_a_lease_no_extra_credit() {
     used(&mut from, &mut to);
     assert_eq!(lease_rate(&from, &to, "run"), Some(4.0));
 
-    let taken = reading(&[]).expect("a reading").0;
+    let taken = reading(&[], &[]).expect("a reading").0;
     let since = taken.since_ms.expect("the clock before the ticks");
     assert!(since <= taken.boot_ms, "{taken:?}");
 }
@@ -1052,7 +1064,7 @@ fn a_lease_granted_inside_the_window_is_credited_with_all_it_used() {
 fn wall_clock_cache_entries_cannot_be_used_as_boot_time_readings() {
     let legacy = r#"{"format":1,"readings":[{"at_ms":1234,"ticks":{"busy":4,"total":8,"cpus":2},"runs":{}}]}"#;
     assert!(serde_json::from_str::<Ring>(legacy).is_err());
-    assert!(pick(&[at(2_000, 0, 0)], 1_000).is_none());
+    assert!(pick(&[at(2_000, 0, 0)], 1_000, &[]).is_none());
 }
 
 #[test]
@@ -1240,6 +1252,7 @@ mod machine_counters {
             ticks,
             before: BTreeMap::new(),
             after: BTreeMap::new(),
+            allowed: Vec::new(),
             own_us: None,
         };
         let ring = Ring {
@@ -1250,7 +1263,7 @@ mod machine_counters {
         store.write_ring(&ring, None).expect("seed");
         let before = pauses();
         let (_, window) = store
-            .sample_cpu(&admission, &mut [], 0.0, None)
+            .sample_cpu(&[], &admission, &mut [], 0.0, None)
             .expect("sample");
         assert_eq!(pauses(), before, "delta from stored reading must not sleep");
         assert!(window.is_some_and(|w| w >= MIN_MS), "{window:?}");
@@ -1272,6 +1285,7 @@ mod machine_counters {
             ticks: machine::cpu_ticks().expect("ticks"),
             before: BTreeMap::new(),
             after: BTreeMap::new(),
+            allowed: Vec::new(),
             own_us: None,
         };
         let ring = Ring {
@@ -1283,7 +1297,7 @@ mod machine_counters {
         let looked_at = crate::clock::boot_ms();
         let before = pauses();
         store
-            .look_cpu(&admission, &mut [], 1_000_000.0, None)
+            .look_cpu(&[], &admission, &mut [], 1_000_000.0, None)
             .expect("look");
         assert_eq!(pauses(), before, "a reader waited");
         let kept = parse_ring(store.read_stored().as_deref(), boot);
@@ -1299,7 +1313,7 @@ mod machine_counters {
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let admission = store.admission().expect("admission");
         store
-            .sample_cpu(&admission, &mut [], 0.0, None)
+            .sample_cpu(&[], &admission, &mut [], 0.0, None)
             .expect("first look");
         let boot = crate::store::boot_id().expect("boot");
         let kept = parse_ring(store.read_stored().as_deref(), boot);
@@ -1309,7 +1323,7 @@ mod machine_counters {
         let looks = 20;
         for _ in 0..looks {
             store
-                .sample_cpu(&admission, &mut [], 0.0, None)
+                .sample_cpu(&[], &admission, &mut [], 0.0, None)
                 .expect("look");
         }
         let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1319,4 +1333,19 @@ mod machine_counters {
             "{written} writes in {looks} looks over {elapsed} ms"
         );
     }
+}
+
+#[test]
+fn allowed_cores_of_equal_width_cannot_mix_samples() {
+    let mut ring = Ring::default();
+    let mut first = at(1_000, 0, 0);
+    first.allowed = vec![0, 1];
+    let mut other = at(1_001, 80, 100);
+    other.allowed = vec![2, 3];
+    assert_eq!(host_threads(&first, &other), None);
+    keep(&mut ring, first);
+    keep(&mut ring, other);
+    assert_eq!(pick(&ring.readings, 1_500, &[0, 1]).unwrap().boot_ms, 1_000);
+    assert_eq!(pick(&ring.readings, 1_500, &[2, 3]).unwrap().boot_ms, 1_001);
+    assert!(pick(&ring.readings, 1_500, &[]).is_none());
 }

@@ -37,6 +37,9 @@ pub(crate) const SHORT_WINDOW: std::time::Duration = std::time::Duration::from_m
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Reading {
+    /// Empty for the host. Equal counts alone do not identify the same CPUs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    allowed: Vec<u32>,
     /// The boot clock just before the machine's ticks were read. A reading of an older version has
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,12 +104,13 @@ impl Store {
     /// started, or else a window of `EVERY_MS`.
     pub fn sample_cpu(
         &self,
+        allowed: &[u32],
         _: &Admission,
         leases: &mut [Live],
         load1: f64,
         unmeasured_cap: Option<(u32, u32)>,
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
-        self.with_stored(|ring| measure(ring, leases, load1, unmeasured_cap))
+        self.with_stored(|ring| measure(ring, leases, load1, unmeasured_cap, allowed))
     }
 
     /// As [`Store::sample_cpu`], for a run that has waited for a window of its own: it measures from
@@ -114,6 +118,7 @@ impl Store {
     /// short, and one that waits for its turn can wait for a longer one.
     pub(crate) fn sample_own_window(
         &self,
+        allowed: &[u32],
         _: &Admission,
         leases: &mut [Live],
         load1: f64,
@@ -121,7 +126,7 @@ impl Store {
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
         self.with_stored(|ring| {
             let early = ring.take_early(boot_ms(), leases);
-            let measured = measure(ring, leases, load1, unmeasured_cap);
+            let measured = measure(ring, leases, load1, unmeasured_cap, allowed);
             // The other runs measure from them.
             ring.readings.splice(0..0, early);
             measured
@@ -133,12 +138,17 @@ impl Store {
     /// lock while it reads.
     pub fn look_cpu(
         &self,
+        allowed: &[u32],
         _: &Admission,
         leases: &mut [Live],
         load1: f64,
         unmeasured_cap: Option<(u32, u32)>,
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
-        self.with_stored(|ring| look(ring, leases, load1, unmeasured_cap, reading))
+        self.with_stored(|ring| {
+            look(ring, leases, load1, unmeasured_cap, |leases| {
+                reading(leases, allowed)
+            })
+        })
     }
 
     /// Runs `measure` on the stored ring of this boot, and stores the ring it leaves.
@@ -203,26 +213,28 @@ fn registration_key(l: &Live) -> String {
     format!("{}+{}", l.lease.run(), l.lease.ticket.seq)
 }
 
-fn reading(leases: &[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
+fn reading(leases: &[Live], allowed: &[u32]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
     #[cfg(test)]
     if let Some(set) = fake::reading(leases) {
         return Ok(set);
     }
-    reading_with(|| lease_counters(leases))
+    reading_with(|| lease_counters(leases), allowed.to_vec())
 }
 
 /// One reading of the machine, with what `counters` gives just before and just after it.
 fn reading_with(
     counters: impl Fn() -> BTreeMap<String, u64>,
+    mut allowed: Vec<u32>,
 ) -> fastgate_diag::Result<(Reading, Option<u32>)> {
     let own_us = machine::own_cpu_us();
     let before = counters();
     let since_ms = Some(boot_ms());
-    let (ticks, running) = machine::cpu_ticks_and_running()?;
+    let (ticks, running) = machine::cpu_ticks_and_running(&mut allowed)?;
     let boot_ms = boot_ms();
     let after = counters();
     Ok((
         Reading {
+            allowed,
             since_ms,
             boot_ms,
             ticks,
@@ -247,9 +259,9 @@ fn lease_counters(leases: &[Live]) -> BTreeMap<String, u64> {
 /// The newest reading at least a window old within `KEEP_MS`, else the oldest at least `MIN_MS`
 /// within `KEEP_MS`. Readings older than `KEEP_MS` are never used, because averaging across a long
 /// idle gap hides recent load. Readings younger than `MIN_MS` are skipped rather than waiting.
-fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
+fn pick<'a>(readings: &'a [Reading], boot_ms: u64, allowed: &[u32]) -> Option<&'a Reading> {
     let age = |r: &Reading| boot_ms.checked_sub(r.boot_ms).unwrap_or(u64::MAX);
-    let fresh = |r: &&Reading| age(r) <= KEEP_MS;
+    let fresh = |r: &&Reading| age(r) <= KEEP_MS && r.allowed == allowed;
     readings
         .iter()
         .filter(fresh)
@@ -281,7 +293,13 @@ fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> (f64, Option<u64>
         // What a child used is a part of its parent's.
         let gave_back = l.narrowed_at_ms.is_some_and(|at| at > from.boot_ms)
             && l.lease.ticket.allocation_parent().is_none();
-        if gave_back && let Some(used) = l.cpu_threads {
+        if l.lease
+            .ticket
+            .overlap
+            .is_some_and(|(common, total)| common < total)
+        {
+            l.cpu_threads = None;
+        } else if gave_back && let Some(used) = l.cpu_threads {
             let kept = used.min(f64::from(l.charged_threads()));
             busy = (busy - used + kept).max(0.0);
             l.cpu_threads = Some(kept);
@@ -295,6 +313,9 @@ fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> (f64, Option<u64>
 /// The threads the whole machine kept busy between two readings, or `None` when its counters did not
 /// run on from one to the other.
 fn host_threads(from: &Reading, to: &Reading) -> Option<f64> {
+    if from.allowed != to.allowed {
+        return None;
+    }
     let ticks = to.ticks.total.saturating_sub(from.ticks.total);
     let busy = to.ticks.busy.checked_sub(from.ticks.busy)?;
     (ticks > 0 && busy <= ticks && from.ticks.cpus == to.ticks.cpus)
@@ -358,7 +379,7 @@ impl CpuWindow {
             };
         }
         let load1 = machine::probe().map_or(0.0, |m| m.load1);
-        self.look(leases, load1, reading)
+        self.look(leases, load1, |leases| reading(leases, &[]))
     }
 
     /// Measures one reading from `read` against this reader's ring as it is.
@@ -408,14 +429,15 @@ fn measure(
     leases: &mut [Live],
     load1: f64,
     unmeasured_cap: Option<(u32, u32)>,
+    allowed: &[u32],
 ) -> fastgate_diag::Result<(f64, Option<u64>)> {
-    let machine = (load1, unmeasured_cap);
+    let machine = (if allowed.is_empty() { load1 } else { 0.0 }, unmeasured_cap);
     measure_from(
         ring,
         leases,
         machine,
         idle::start(),
-        &mut reading,
+        &mut |leases| reading(leases, allowed),
         &mut pause,
     )
 }
@@ -449,7 +471,9 @@ fn measure_from(
     // taken off a second time as the process's own use.
     let start = start.filter(|_| !holds_a_lease(leases));
     let (mut now, mut running) = read(leases)?;
-    let base = pick(&ring.readings, now.boot_ms).is_some_and(|r| is_base(r, now.boot_ms, running));
+    let start = start.filter(|s| s.allowed == now.allowed);
+    let base = pick(&ring.readings, now.boot_ms, &now.allowed)
+        .is_some_and(|r| is_base(r, now.boot_ms, running));
     if !base && guess_would_lower(&now, load1, running, leases, unmeasured_cap) {
         // The load average trails the machine by a minute, so it still carries a run that just
         // ended, and a platform without a runnable count gives half its threads. Such a guess must
@@ -457,7 +481,8 @@ fn measure_from(
         // that nothing else works, and the run starts at once. Otherwise measure a short window. A
         // quiet machine, or a ring with a reading to measure from, is admitted at once.
         let alone = cpu_shares(leases, None).granted == 0.0;
-        ring.readings.retain(|r| is_base(r, now.boot_ms, running));
+        ring.readings
+            .retain(|r| r.allowed != now.allowed || is_base(r, now.boot_ms, running));
         keep(ring, now.clone());
         let reserve = unmeasured_cap.map_or(0, |(_, reserve)| reserve);
         if alone
@@ -490,7 +515,7 @@ fn measure_with(
     start: Option<&Reading>,
 ) -> (f64, Option<u64>) {
     keep_last_counters(&ring.readings, &mut now, leases);
-    let busy = match pick(&ring.readings, now.boot_ms) {
+    let busy = match pick(&ring.readings, now.boot_ms, &now.allowed) {
         Some(reference) => {
             let (measured, window) = rates(reference, &now, leases);
             // This command's own start is no work outside fastgate. Counters that did not run on say
@@ -624,6 +649,7 @@ fn keep(ring: &mut Ring, now: Reading) {
     let should_push = ring
         .readings
         .iter()
+        .filter(|r| r.allowed == now.allowed)
         .map(|r| r.boot_ms)
         .max()
         .is_none_or(|newest| at.saturating_sub(newest) >= EVERY_MS);

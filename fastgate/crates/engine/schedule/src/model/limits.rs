@@ -168,6 +168,14 @@ pub struct Budget {
 }
 
 impl Budget {
+    /// The reserve is machine-wide. Cores the caller cannot use already
+    /// leave that much room for the rest of the machine.
+    pub fn on_cores(mut self, cores: u32) -> Self {
+        self.threads = self.threads.min(cores);
+        self.reserve_threads = self.reserve_threads.min(cores - self.threads);
+        self
+    }
+
     /// What this budget keeps free, as a lease records it.
     pub fn kept(&self) -> Kept {
         Kept {
