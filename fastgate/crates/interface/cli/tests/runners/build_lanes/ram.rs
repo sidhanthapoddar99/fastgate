@@ -4,6 +4,7 @@ use super::{Lab, RUN, Report};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn budget(lab: &Lab, gib: u32) {
     lab.settings(&format!(
@@ -11,11 +12,20 @@ fn budget(lab: &Lab, gib: u32) {
     ));
 }
 
+/// Runs the tests as most people's shells do, whose new folders others may read.
 fn build(lab: &Lab, tree: &Path) -> Report {
-    Report::of(
-        lab.command(tree, &RUN)
-            .env("FG_TEST_COLD_MEMORY_MIB", "2048"),
-    )
+    let run = lab.command(tree, &RUN);
+    let mut shell = Command::new("sh");
+    shell.args(["-c", "umask 022; exec \"$0\" \"$@\""]);
+    shell.arg(run.get_program()).args(run.get_args());
+    shell.current_dir(tree);
+    for (name, value) in run.get_envs() {
+        match value {
+            Some(value) => shell.env(name, value),
+            None => shell.env_remove(name),
+        };
+    }
+    Report::of(shell.env("FG_TEST_COLD_MEMORY_MIB", "2048"))
 }
 
 fn sessions(root: &Path) -> BTreeSet<PathBuf> {

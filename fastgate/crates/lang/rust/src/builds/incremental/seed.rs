@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::symlink;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub(super) fn folder(
@@ -41,6 +41,7 @@ pub(super) fn folder(
     reserve(file, dir, plan.bytes)?;
     let stage = tempfile::Builder::new()
         .prefix(&format!(".{name}."))
+        .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(dir)?;
     plan.link(source, stage.path())?;
     rx::renameat_with(
