@@ -27,6 +27,13 @@ pub struct DiskView {
     pub days: Vec<DiskDay>,
 }
 
+/// The disk that holds the project cache.
+impl Disks {
+    pub fn home(&self) -> Option<&DiskFolder> {
+        self.folders.iter().find(|folder| folder.what == "home")
+    }
+}
+
 /// What a disk says of its own life.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskWear {
@@ -53,6 +60,10 @@ pub struct DiskDay {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiskFolder {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<SpaceLevel>,
     /// `home` for fastgate's own, or `folder` for the one in view.
     pub what: String,
     /// The names of the disks it is on, or why they are unknown.
@@ -65,4 +76,64 @@ pub struct DiskFolder {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnDisks {
     pub disks: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpaceLevel {
+    Fine,
+    Watch,
+    Critical,
+}
+
+impl DiskFolder {
+    /// Admission blocks strictly below the floor. A disk at the floor has no margin.
+    pub(crate) fn assess(&mut self, floor: Option<fastgate_base::amount::Amount>) {
+        let size = self.total.filter(|size| *size != 0);
+        self.floor_bytes = size.zip(floor).map(|(size, floor)| floor.of(size));
+        self.level = self
+            .free
+            .zip(self.floor_bytes)
+            .zip(size)
+            .map(|((free, floor), size)| {
+                if free <= floor {
+                    SpaceLevel::Critical
+                } else if u128::from(free) * 20 < u128::from(size) {
+                    SpaceLevel::Watch
+                } else {
+                    SpaceLevel::Fine
+                }
+            });
+    }
+}
+
+#[test]
+fn disk_storage_levels_need_the_floor_capacity_and_current_room() {
+    use fastgate_base::amount::Amount;
+    let mut folder = DiskFolder {
+        what: "home".into(),
+        free: None,
+        total: Some(1000),
+        floor_bytes: None,
+        level: None,
+        on: Part::Unknown {
+            why: "no drive".into(),
+        },
+    };
+    for (free, level) in [
+        (50, SpaceLevel::Fine),
+        (49, SpaceLevel::Watch),
+        (21, SpaceLevel::Watch),
+        (20, SpaceLevel::Critical),
+        (0, SpaceLevel::Critical),
+    ] {
+        folder.free = Some(free);
+        folder.assess(Some(Amount::Percent(2)));
+        assert_eq!(folder.level, Some(level));
+    }
+    folder.assess(None);
+    assert_eq!(folder.level, None);
+    folder.total = None;
+    folder.assess(Some(Amount::Count(20)));
+    assert_eq!(folder.level, None);
 }

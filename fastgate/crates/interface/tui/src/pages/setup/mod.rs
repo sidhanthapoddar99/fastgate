@@ -345,6 +345,7 @@ impl PageModel for Setup {
             Some(Place::Theme) => format!("fastgate tui theme {}", cx.theme.scheme.name()),
             Some(Place::Choice(_) | Place::Offer) => "fastgate setup".into(),
             Some(Place::Entry(at)) => explain(&self.entries[at].key),
+            Some(Place::Fact(2)) => "fastgate projects".into(),
             Some(Place::Fact(_)) => storage::COMMANDS[0].0.into(),
             Some(Place::Command(at)) => storage::COMMANDS[at].0.into(),
             Some(Place::Look) => updates::LOOKS.0.into(),

@@ -39,7 +39,7 @@ pub struct Project {
     pub bytes: Option<Bytes>,
     /// Its last run or its last check for vulnerabilities.
     #[serde(skip)]
-    pub(crate) last_use_ms: Option<i64>,
+    pub last_use_ms: Option<i64>,
 }
 
 impl Project {

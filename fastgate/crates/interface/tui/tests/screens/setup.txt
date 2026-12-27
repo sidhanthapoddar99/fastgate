@@ -90,7 +90,7 @@
  │ Project          · │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Project local    · │ │ Cores tests may use                                      24 cores (75%)    ✓ recommended  90%  global                               │▐
  │ Export           · │ │ The cores kept free, while one run is alone              keep              ✓ recommended                                            │▐
- │                    │ │ Priority of builds and tests                             normal            ✓ recommended                                            │▐
+ │                    │ │ Priority of builds and tests                             normal            ✓ recommended                                            │
  │ Help             ? │ │ Rust builds in memory                                    off               ✓ recommended                                            │
  │ Integrations     · │ │ memory                                                   ·                 ✓ recommended  unset                                     │
  │                    │ │ resources.container-memory                               ·                 ✓ recommended  unset                                     │
@@ -117,10 +117,10 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ │ Room left                     429 GB free on fastgate's disk                                │
- │ Errors        ✗2 3 │ │ fastgate cache status         Shows the bytes each project keeps.                           │
- │                    │ │ fastgate cache prune          Shows what the retention settings would remove, and removes … │
- │ Resources          │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the ret… │
+ │ Runs             2 │ │ Project storage               25 GB in fastgate's home · see Disk                           │
+ │ Errors        ✗2 3 │ │ fastgate cache status         Shows passes and build folders. Disk shows project totals.    │
+ │                    │ │ fastgate cache prune          Previews cache cleanup, including idle Rust lanes.            │
+ │ Resources          │ │ fastgate cache prune --apply  Clears eligible files and idle Rust lanes. Later runs may re… │
  │ Speed            4 │ │ fastgate resources gc         Ends the services of test runs that are over.                 │
  │ Disk             5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Activity         6 │ ╭ Projects · Space or a click on [ ] chooses one ────────────────────────────────── 10 of 17 ─╮

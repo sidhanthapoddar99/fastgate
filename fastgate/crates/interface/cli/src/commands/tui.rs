@@ -274,17 +274,20 @@ pub(crate) fn view(json: bool, opens: Opens) -> Result<Vec<Diagnostic>, Failure>
         (Opens::LastPage, Ok(home)) => place::kept(home),
         (Opens::LastPage, Err(_)) | (Opens::Now, _) => None,
     };
-    let source = Live(Gatherer::new(Setup {
-        home: home.clone(),
-        folder,
-        config: Some(options),
-        version: crate::version::shown().to_owned(),
-        disk: Disk::Background,
-        // No page lists the finished runs, and the view asks for the case lists while Speed shows
-        // them.
-        whole: false,
-        runs: fastgate_status::Runs::Setting,
-    }));
+    let source = Live(
+        Gatherer::new(Setup {
+            home: home.clone(),
+            folder,
+            config: Some(options),
+            version: crate::version::shown().to_owned(),
+            disk: Disk::Background,
+            // No page lists the finished runs, and the view asks for the case lists while Speed shows
+            // them.
+            whole: false,
+            runs: fastgate_status::Runs::Setting,
+        })
+        .with_storage(super::projects::storage::read),
+    );
     let scheme = scheme.unwrap_or(Scheme::Violet);
     let failed =
         |e: std::io::Error| Diagnostic::error(&code::TERMINAL, format!("the live view ended: {e}"));

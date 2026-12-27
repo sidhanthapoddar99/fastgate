@@ -141,7 +141,7 @@ pub(super) fn prune(
     let global =
         fastgate_workspace::config::load_global(home.map_or(path, Home::root)).map_err(Failure)?;
     let projects = home
-        .map(|home| maintenance::prune(home, project, policy(&global), apply))
+        .map(|home| maintenance::prune(home, project, policy(&global.global.retention), apply))
         .transpose()
         .map_err(|error| fault("prune", error))?
         .unwrap_or_default();
@@ -243,7 +243,7 @@ pub(super) fn prune(
 }
 
 /// Every build lane that no run has goes when a person asks for it.
-const ANY: Rule<'static> = Rule {
+pub(super) const ANY: Rule<'static> = Rule {
     all: true,
     ..Rule::OWNED
 };

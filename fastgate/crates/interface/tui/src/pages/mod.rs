@@ -137,7 +137,7 @@ impl Page {
             Self::Runs => "How did each run go, and where did its time go?",
             Self::Errors => "What fails, how often, and since when?",
             Self::Speed => "What is slow, and is it getting slower?",
-            Self::Disk => "What writes to my disk, and how much?",
+            Self::Disk => "What takes space and what writes to disk?",
             Self::Activity => "Who runs fastgate, how often, and what?",
             Self::Improve => "What should I change first?",
             Self::Vulnerabilities => "Which packages have a known vulnerability?",

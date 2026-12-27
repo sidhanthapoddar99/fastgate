@@ -114,6 +114,13 @@ fn the_shared_compiled_files_are_no_build_folder_and_go_when_nobody_uses_them() 
     let all = tempfile::tempdir().expect("a folder");
     assert_eq!(shared(all.path()), None);
     let objects = all.path().join(OBJECTS);
+    fastgate_base::fs::size::set(&objects, 12).unwrap();
+    clean(all.path(), How::Preview);
+    assert_eq!(
+        fastgate_base::fs::size::read(&objects),
+        Some(12),
+        "a status preview keeps even an orphan counter"
+    );
     fs::create_dir_all(objects.join("files")).expect("a folder");
     fs::write(objects.join("files/object"), "12345").expect("an object");
     let used = File::create(objects.join(USED)).expect("the time of use");

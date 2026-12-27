@@ -104,25 +104,64 @@ pub(crate) struct Preview<'a> {
     /// The commands of each project that go.
     runs: Option<BTreeMap<String, u64>>,
     builds: Look,
+    manual: Option<Look>,
+    pub(crate) last_cleanup_ms: Option<u64>,
 }
 
 impl<'a> Preview<'a> {
     /// `None` when the global settings cannot be read, because then nothing is cleared.
     pub(crate) fn of(home: &'a Home) -> Option<Self> {
         let set = fastgate_workspace::config::load_global(home.root()).ok()?;
-        let set = set.global.retention;
+        Some(Self::with(home, set.global.retention, false))
+    }
+
+    pub(crate) fn with(home: &'a Home, set: RetentionSection, pressure: bool) -> Self {
+        let (last_cleanup_ms, notes) = daily::last_look(home);
         let runs = timings::open_reader(home).and_then(|reader| {
             let runs = reader.map(|it| commands::would_clear(&it, set.history_days, now()));
             Ok(runs.transpose()?.unwrap_or_default())
         });
         let cache = home.path(Area::Cache);
         let look = (now_ms(), kept(&set));
-        Some(Self {
+        Self {
             home,
+            last_cleanup_ms,
             runs: runs.ok(),
-            builds: Look::new(&cache, How::Preview, daily::notes(home), look).at_once(),
+            manual: pressure.then(|| Look::new(&cache, How::Preview, notes.clone(), look)),
+            builds: Look::new(&cache, How::Preview, notes, look).at_once(),
             set,
-        })
+        }
+    }
+
+    /// The manual command includes idle lanes even if today's automatic cleanup
+    /// would leave them. Only offer it when a scoped preview found bytes.
+    pub(crate) fn can_prune(&mut self, name: &str) -> bool {
+        let Some(look) = &mut self.manual else {
+            return false;
+        };
+        let Ok(id) = ProjectId::explicit(name) else {
+            return false;
+        };
+        let Ok(rows) = fastgate_cache::maintenance::prune(
+            self.home,
+            Some(&id),
+            super::policy(&self.set),
+            false,
+        ) else {
+            return false;
+        };
+        let Some(row) = rows.get(name) else {
+            return false;
+        };
+        if row.bytes > 0 {
+            return true;
+        }
+        let cache = self.home.path(Area::Cache).join(id.folder_name());
+        let gone = Builds::at(&cache).clean(&super::inspect::ANY, look);
+        gone.shared.is_some_and(|s| s.bytes > 0)
+            || [gone.lanes, gone.cmake, gone.lint]
+                .into_iter()
+                .any(|g| g.of_parts > 0 || g.folders.iter().any(|f| f.bytes > 0))
     }
 
     /// What goes of `project`, whose size was measured.
