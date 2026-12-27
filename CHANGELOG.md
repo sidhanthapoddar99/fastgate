@@ -4,7 +4,7 @@
 
 Changed
 
-- On a first Rust run, doctests can start alongside native tests on one thread. If the native tests finish first or another Rust check needs to build, fastgate stops that attempt and runs the doctests again with all available threads after the native tests. Cold builds that need extra libraries wait for all threads. Later runs use measured times to decide.
+- On a first Rust run, doctests can start alongside native tests on one thread using the run’s own memory. If the native tests finish first or another Rust check needs to build, fastgate stops that attempt and runs the doctests again with all available threads after the native tests. Cold builds that need extra libraries wait for all threads. Later runs use measured times to decide.
 - On a repeat Go run, packages that must run fresh can start alongside packages that Go can answer from its cache. Both commands share the check's threads.
 - When recipes and checks run side by side, ready recipes ask for their highest measured average core use with the same settings, rounded up. Parallel checks can use the rest. Without a measurement, recipes still get up to half the threads.
 - A recent edit to one generated file no longer makes fastgate read every settled output of its recipe again.

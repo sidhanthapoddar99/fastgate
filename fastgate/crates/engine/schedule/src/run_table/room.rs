@@ -10,13 +10,22 @@ impl Table {
             .suites
             .values()
             .chain(self.turn.iter().map(|turn| &turn.room));
-        long.chain(cases).fold(Room::default(), |sum, room| Room {
+        let mut held = long.chain(cases).fold(Room::default(), |sum, room| Room {
             slots: sum.slots.saturating_add(room.slots),
             bytes: sum.bytes.saturating_add(room.bytes),
             jobs: sum.jobs.saturating_add(room.jobs),
             again: sum.again.saturating_add(room.again),
-            guest: false,
-        })
+            ..Room::default()
+        });
+        // The oldest extra cases take returned slots first. Keep the original
+        // grants intact so an exit or a worker loss gives back exactly its own.
+        if with_cases {
+            let on_slots = self.extras.len().saturating_sub(self.beyond as usize);
+            for (_, saving) in &self.extras[..on_slots] {
+                held.bytes -= saving;
+            }
+        }
+        held
     }
 
     /// The slots and bytes that are free now, or once no case runs when not `now`. What the running
