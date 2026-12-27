@@ -79,6 +79,7 @@ pub fn build_folders(root: &Path) -> Vec<PathBuf> {
 /// the folder is listed, so a partial sum never reads as the whole.
 pub fn measure(roots: &BTreeMap<PathBuf, String>, now_ms: u64) -> Builds {
     let mut builds = Builds {
+        storage: None,
         worktrees: Vec::new(),
         bytes: 0,
         unknown: Vec::new(),

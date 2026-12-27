@@ -116,6 +116,7 @@ pub(crate) fn fresh() -> Status {
     doc.analytics = Part::Read(Analytics {
         projects: Some(Vec::new()),
         builds: Part::Read(Shared::from(Builds {
+            storage: None,
             worktrees: Vec::new(),
             bytes: 0,
             unknown: Vec::new(),
@@ -146,6 +147,10 @@ pub(crate) fn busy() -> Status {
     let Part::Read(c) = &mut doc.commands else {
         panic!("the story has its commands");
     };
+    // These runs replace the story's projects, so the story's storage is no longer theirs.
+    if let Some(builds) = doc.analytics.read_mut().and_then(|a| a.builds.read_mut()) {
+        builds.storage = None;
+    }
     let project = |n: usize| format!("project-{:02}-{:012x}", n % 14, n % 14);
     let days: Vec<_> = c.days.clone();
     c.days = (0..14 * 30)

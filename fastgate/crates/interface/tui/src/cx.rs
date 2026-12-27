@@ -311,6 +311,10 @@ impl<'a> Cx<'a> {
         part(&self.doc.disks)
     }
 
+    pub(crate) fn storage(&self) -> Option<&'a fastgate_status::Storage> {
+        self.builds().ok()?.storage.as_ref()?.read()
+    }
+
     pub(crate) fn builds(&self) -> Result<&'a Builds, Gap> {
         shared(&part(&self.doc.analytics)?.builds)
     }

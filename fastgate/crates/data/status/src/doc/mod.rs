@@ -21,7 +21,7 @@ pub use commands::{
     Commands, Cpu, FailureCause, Held, Listed, ReusedPass, Spread, SpreadBucket, TargetCost,
     TargetDay, TargetPhases, Writes,
 };
-pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks};
+pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks, SpaceLevel};
 pub use graph::{BuildUser, RunGraph, ScriptCost, SharedBuild, TargetNeeds, UnitCost};
 pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
@@ -33,7 +33,8 @@ pub use machine::{
     Capability, LocalTime, Machine, Point, Pressure, Remote, Share, ShareRow, Switch, UtcOffset,
 };
 pub use project::{
-    Analytics, Builds, ConfigRow, ConfigView, ProjectStats, TemporaryProjects, WorktreeBuild,
+    Analytics, Builds, ConfigRow, ConfigView, ProjectStats, Retention, Storage, StoredProject,
+    TemporaryProjects, WorktreeBuild,
 };
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
 pub use shared::Shared;

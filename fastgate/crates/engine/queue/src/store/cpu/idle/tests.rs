@@ -247,11 +247,17 @@ fn a_command_without_a_start_reading_waits_for_the_whole_window() {
 #[test]
 fn only_a_lone_start_whose_outside_work_fits_the_reserve_can_skip_the_window() {
     let start = moment(5_000, 30_000, 4);
-    for (peers, running, busy, expected) in [
-        (false, 3, 1, 0),
-        (false, 4, 1, 250),
-        (false, 3, 3, 250),
-        (true, 3, 1, 250),
+    for (age, peers, running, busy, expected) in [
+        (400, false, 3, 1, 0),
+        (400, false, 4, 1, 250),
+        (400, false, 3, 3, 250),
+        (400, true, 3, 1, 250),
+        // Only the intermediate reading completes the minimum sample.
+        (150, false, 3, 1, 81),
+        (150, false, 4, 1, 250),
+        (150, false, 3, 3, 250),
+        (150, true, 3, 1, 250),
+        (110, false, 3, 1, 250),
     ] {
         let mut leases: Vec<_> = peers.then(|| live("peer", 2)).into_iter().collect();
         let waited = std::cell::Cell::new(0);
@@ -261,15 +267,15 @@ fn only_a_lone_start_whose_outside_work_fits_the_reserve_can_skip_the_window() {
             (12.0, Some((6, 2))),
             Some(&start),
             &mut |_| {
-                let now = 5_400 + waited.get();
-                let reading = moment(now, 30_400 + (now - 5_000) * busy, 404);
+                let now = 5_000 + age + waited.get();
+                let reading = moment(now, 30_000 + age + (now - 5_000) * busy, 4 + age);
                 Ok((reading, Some(running)))
             },
             &mut |time| waited.set(waited.get() + time.as_millis() as u64),
         )
         .unwrap();
         assert_eq!(waited.get(), expected);
-        if expected == 0 {
+        if expected < 250 {
             assert_eq!((outside, window), (2.0, None));
         }
     }

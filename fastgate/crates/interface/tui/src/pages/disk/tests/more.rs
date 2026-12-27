@@ -148,7 +148,29 @@ fn enter_opens_the_runs_of_a_project_and_copy_gives_the_command() {
     s.press("5 end enter");
     assert_eq!(s.app().page, Page::Disk);
     s.press("c");
-    assert!(format!("{:?}", s.did).contains("fastgate status --machine --disk"));
+    assert!(s.screen(120, 40).contains("Nothing to do"));
+    let mut doc = story();
+    let level = Some(fastgate_status::SpaceLevel::Watch);
+    let home = disks(&mut doc)
+        .folders
+        .iter_mut()
+        .find(|f| f.what == "home")
+        .unwrap();
+    home.level = level;
+    let storage = builds(&mut doc)
+        .storage
+        .as_mut()
+        .unwrap()
+        .read_mut()
+        .unwrap();
+    storage.level = level;
+    let first = &mut storage.projects[0];
+    let command = format!("fastgate cache prune --project {}", first.project);
+    first.command = Some(command.clone());
+    let mut s = Stage::new(doc);
+    s.press("5 c");
+    assert!(s.screen(120, 40).contains(&command));
+    assert!(format!("{:?}", s.did).contains(&command));
 }
 
 #[test]

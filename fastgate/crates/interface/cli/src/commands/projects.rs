@@ -1,6 +1,7 @@
 //! `fastgate projects`: every project that fastgate keeps something of on this machine, and
 //! `fastgate projects remove`, which shows what would go and removes it with `--apply`.
 
+pub(super) mod storage;
 mod text;
 
 use super::analyze::period;
@@ -156,20 +157,32 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         (Some((_, m)), home) => remove(home.as_ref(), all.unwrap_or_default(), m),
         (None, home) => {
             let mut preview = home.as_ref().and_then(Preview::of);
-            let listed = |mut project: Project| {
-                home.iter().for_each(|home| project.measure(home));
-                Listed {
-                    next_cleanup: preview.as_mut().map(|it| it.next(&project)),
-                    project,
-                }
-            };
-            let all: Vec<Listed> = all.unwrap_or_default().into_iter().map(listed).collect();
+            let all = measured(home.as_ref(), all.unwrap_or_default(), preview.as_mut());
             Ok(Outcome::new()
                 .text(text::list(&all))
                 .field("total_bytes", total(all.iter().map(|one| &one.project)))
                 .field("projects", &all))
         }
     }
+}
+
+fn measured(
+    home: Option<&Home>,
+    projects: Vec<Project>,
+    mut preview: Option<&mut Preview<'_>>,
+) -> Vec<Listed> {
+    projects
+        .into_iter()
+        .map(|mut project| {
+            if let Some(home) = home {
+                project.measure(home);
+            }
+            Listed {
+                next_cleanup: preview.as_mut().map(|it| it.next(&project)),
+                project,
+            }
+        })
+        .collect()
 }
 
 fn remove(home: Option<&Home>, all: Vec<Project>, m: &ArgMatches) -> Result<Outcome, Failure> {

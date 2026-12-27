@@ -491,7 +491,7 @@ fn measure_from(
         {
             return Ok((outside, None));
         }
-        match idle::wait_window(&now, start, alone, leases, read, wait)? {
+        match idle::wait_window(&now, start, alone, reserve, leases, read, wait)? {
             idle::Waited::Quiet(outside) => return Ok((outside, None)),
             idle::Waited::Whole(later, count) => (now, running) = (later, count),
         }
