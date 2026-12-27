@@ -297,7 +297,7 @@ fn resolve_platforms(
     platforms
 }
 
-fn read_build_targets(doc: &Value, out: &mut Vec<String>) {
+pub(super) fn read_build_targets(doc: &Value, out: &mut Vec<String>) {
     let Some(target) = doc.get("build").and_then(|b| b.get("target")) else {
         return;
     };

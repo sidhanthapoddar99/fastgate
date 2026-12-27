@@ -6,7 +6,7 @@ use crate::init::{scan, uncovered};
 use fastgate_base::config_files::PROJECT;
 
 #[test]
-fn python_needs_settings_or_the_dependency_and_a_test_file() {
+fn python_keeps_pytest_before_its_first_test() {
     let of = |manifest: &str, test: &str| {
         boundaries(&given(&[("pyproject.toml", manifest), (test, "")]))
     };
@@ -19,7 +19,7 @@ fn python_needs_settings_or_the_dependency_and_a_test_file() {
         "[dependency-groups]\ndev = [{include-group = 'x'}, 'pytest']\n",
     ] {
         assert_eq!(of(manifest, "tests/test_a.py"), pytest, "{manifest}");
-        assert_eq!(of(manifest, "tests/a.py"), "", "{manifest}");
+        assert_eq!(of(manifest, "tests/a.py"), pytest, "{manifest}");
     }
     for manifest in [
         "",
@@ -69,25 +69,25 @@ language: rust
 == shell
 paths: [shell/**]
 language: rust
-test: false  # it has no test yet; take this line out once it has one
 ";
     assert_eq!(boundaries(&found), want);
 }
 
 #[test]
-fn go_needs_a_test_file_of_the_module_itself() {
+fn go_needs_a_source_file_of_the_module_itself() {
     for file in ["sub/a_test.go", "_x/a_test.go", ".x/a_test.go", "a.go"] {
         let found = given(&[
             ("go.mod", "module x\n"),
             ("sub/go.mod", "module y\n"),
             (file, GO_TEST),
         ]);
-        assert!(found.parts.iter().all(|part| part.name != "go"), "{file}");
+        let own = found.parts.iter().any(|part| part.name == "go");
+        assert_eq!(own, file == "a.go", "{file}");
     }
 }
 
 #[test]
-fn cmake_gives_its_top_project_when_the_tree_declares_tests() {
+fn cmake_gives_its_top_project_even_before_the_first_test() {
     let top = (
         "CMakeLists.txt",
         "project(x)\n# enable_testing()\nadd_subdirectory(t)\n",
@@ -96,7 +96,7 @@ fn cmake_gives_its_top_project_when_the_tree_declares_tests() {
         given(&[top, ("t/CMakeLists.txt", "add_library(a)\n")])
             .parts
             .len(),
-        0
+        1
     );
     let tests = ("t/CMakeLists.txt", "  Add_Test (NAME a COMMAND a)\n");
     assert_eq!(

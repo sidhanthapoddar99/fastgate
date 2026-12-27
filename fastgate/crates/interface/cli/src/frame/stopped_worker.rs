@@ -6,11 +6,22 @@ use fastgate_base::sync::lock;
 use fastgate_exec::process::owned;
 use std::sync::Mutex;
 
-/// Whether the worker's own report was written. Held while either side writes, so only one does.
-static WRITTEN: Mutex<bool> = Mutex::new(false);
+/// Only run workers receive input at offset zero. Other workers have fixed-size captures.
+struct Output {
+    handed: bool,
+    written: bool,
+}
+
+/// Held while either side writes, so only one does.
+static OUTPUT: Mutex<Output> = Mutex::new(Output {
+    handed: false,
+    written: false,
+});
 
 /// Has a signal's stop write the worker's job report, saying the run was interrupted.
-pub(super) fn report_on_stop() {
+pub(super) fn report_on_stop(plan: &super::WorkerPlan) {
+    use super::WorkerPlan;
+    lock(&OUTPUT).handed = matches!(plan, WorkerPlan::Run { .. } | WorkerPlan::Target { .. });
     owned::on_stop(|report| write_once(&stopped(report)));
 }
 
@@ -39,27 +50,37 @@ fn stopped(report: owned::StopReport) -> Printed {
     emit::job_failed("run", &[super::events::stopped(report)], exit)
 }
 
+fn publish(printed: &Printed, output: &mut Output) -> u8 {
+    output.written = true;
+    if output.handed
+        && printed.exit != 0
+        && let Err(why) = fastgate_link::report::before_refusal()
+    {
+        eprintln!("fastgate: could not prepare the worker's report: {why}");
+        return 3;
+    }
+    emit::write(printed)
+}
+
 /// Writes the worker's settled report, unless a signal's stop is under way: then the stop's thread
 /// writes the report and ends the process, so this never returns.
 pub(super) fn write(printed: &Printed) -> u8 {
-    let mut written = lock(&WRITTEN);
-    if owned::stopping() && !*written {
-        drop(written);
+    let mut output = lock(&OUTPUT);
+    if owned::stopping() && !output.written {
+        drop(output);
         owned::hold_if_stopping();
         unreachable!("a stop under way never ends but by exiting");
     }
-    *written = true;
-    emit::write(printed)
+    publish(printed, &mut output)
 }
 
 /// Writes `printed` if no report was written yet. True when it was, so the stop ends the process.
 fn write_once(printed: &Printed) -> bool {
-    let mut written = lock(&WRITTEN);
-    if *written {
+    let mut output = lock(&OUTPUT);
+    if output.written {
         return false;
     }
-    *written = true;
-    emit::write(printed);
+    publish(printed, &mut output);
     true
 }
 

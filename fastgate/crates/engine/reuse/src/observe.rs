@@ -15,8 +15,7 @@
 //! costs nothing to the pass of the target, which made it. Only a caller that keeps the pass of one
 //! test beside another asks for it (`came`). Change time decides "unchanged", never write time,
 //! because copies and unpacked archives keep an old write time on new bytes. Nothing here ever
-//! refuses: whatever cannot be watched is a `Gap`, which the caller shows once and which never
-//! withholds a target's pass.
+//! refuses: whatever cannot be watched is a `Gap`, and the caller decides which gaps withhold a pass.
 
 use std::{
     collections::{BTreeMap, BTreeSet},

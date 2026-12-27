@@ -328,7 +328,7 @@ fn is_toolchain_fact(key: &str) -> bool {
 }
 
 /// The read-only, thread-safe view of a run that taking a snapshot reads. `Run` itself holds a
-/// `Reload` box and a shadow ledger that need not be `Sync`.
+/// `Reload` box that need not be `Sync`.
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
     audit: bool,

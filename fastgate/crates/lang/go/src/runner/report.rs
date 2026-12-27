@@ -52,7 +52,7 @@ fn ended(ctx: &RunCtx<'_>, filter: Option<&Filter>, results: Results, ran: &Ran)
         killed: ran.end.killed,
         report: Report::Read(results.rows),
         crashed: ran.end.exit.is_none() && !ran.end.killed,
-        no_cases: false,
+        no_cases: nothing_ran && results.packages.no_tests(),
     };
     Executed::new(inventory, Some(end), faults)
 }

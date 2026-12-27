@@ -178,9 +178,7 @@ impl<'a> Run<'a> {
             !found.place.checkable || self.always_runs(&found.looked.target)
         });
         let others: Vec<_> = others.collect();
-        if self.shadow.is_none()
-            && let Some(place) = self.draw_match(&matched)
-        {
+        if let Some(place) = self.draw_match(&matched) {
             let Matched { looked, pass, .. } = matched.remove(place);
             self.verify(looked, pass);
         }
@@ -213,7 +211,7 @@ impl<'a> Run<'a> {
         earlier: &super::Answered,
         confirmed_by_gate: bool,
     ) -> bool {
-        if asked.len() != earlier.passes.len() || self.shadow.is_some() || !self.config_matches() {
+        if asked.len() != earlier.passes.len() || !self.config_matches() {
             return false;
         }
         self.checks = super::check::Checks::Drawn;
@@ -269,7 +267,7 @@ impl<'a> Run<'a> {
     }
 
     /// Takes only the starting snapshot digest of each target in `asked`, sharing one listing and
-    /// touching no cached verdicts. Used by shadow mode and serial runs, where targets still need
+    /// touching no cached verdicts. Used by serial runs, where targets still need
     /// starting snapshots to guard shared builds.
     pub fn snapshots(
         &mut self,
@@ -482,18 +480,12 @@ impl<'a> Run<'a> {
             let target = found.looked.target.clone();
             let cases = found.pass.cases.exact.clone();
             let glob_reads = found.looked.pending.before.ignored().read_files();
-            match self.settle(found, (&artifacts, since)) {
-                Some(reused) => {
-                    if !glob_reads.is_empty() {
-                        decided.glob_reads.insert(target.clone(), glob_reads);
-                    }
-                    decided.cases.insert(target.clone(), cases);
-                    decided.reused.insert(target, reused);
-                }
-                None => {
-                    decided.sampled.insert(target);
-                }
+            let reused = self.settle(found, (&artifacts, since));
+            if !glob_reads.is_empty() {
+                decided.glob_reads.insert(target.clone(), glob_reads);
             }
+            decided.cases.insert(target.clone(), cases);
+            decided.reused.insert(target, reused);
         }
         if changed {
             // Discard settled probes from a changed snapshot while preserving coordinator records.
@@ -562,7 +554,7 @@ impl<'a> Run<'a> {
     }
 
     /// Keys one target's first snapshot and queries the store on the calling thread. A miss, or a
-    /// match drawn for a sample outside shadow mode, is decided here.
+    /// match drawn for a sample, is decided here.
     fn finish_lookup(
         &mut self,
         job: LookupJob,
@@ -708,7 +700,7 @@ impl<'a> Run<'a> {
             self.wait(looked, None);
             return None;
         }
-        if sample.draw(1).is_some() && self.shadow.is_none() {
+        if sample.draw(1).is_some() {
             if place.checkable {
                 self.verify(looked, pass);
             } else {
@@ -818,13 +810,13 @@ impl<'a> Run<'a> {
         self.pending.insert(target, pending);
     }
 
-    /// A confirmed match: reused, or in shadow mode run fresh to compare with it. The checkout that
+    /// Reuse a confirmed match. The checkout that
     /// reuses a pass of another one, or of an earlier state, records what that pass counts here.
     fn settle(
         &mut self,
         found: Matched,
         (artifacts, since): (&[InputStamp], (i64, i64)),
-    ) -> Option<Reused> {
+    ) -> Reused {
         let Matched {
             mut looked,
             pass,
@@ -833,15 +825,6 @@ impl<'a> Run<'a> {
         looked.note.origin = Some(pass.origin.clone());
         let evidence = self.store.evidence(&self.loaded.root, artifacts);
         self.graph_matched(&looked.target, &looked.pending.choice);
-        if let Some(ledger) = self.shadow.as_mut() {
-            looked.note.state = VerdictState::Sampled;
-            looked.note.why = "shadow mode: a matching verified pass was found, and the target \
-                               runs fresh to check it"
-                .into();
-            ledger.would_reuse(&looked.target, &pass.origin);
-            self.wait(looked, Some(pass));
-            return None;
-        }
         if !self.selecting && !self.checked.contains_key(&looked.target) {
             self.warn_platform_once();
         }
@@ -890,7 +873,7 @@ impl<'a> Run<'a> {
             passed: pass.counts.passed.get(),
             chosen,
         };
-        Some((reused, pass.counts.skipped))
+        (reused, pass.counts.skipped)
     }
 }
 

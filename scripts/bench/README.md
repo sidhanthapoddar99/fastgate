@@ -9,7 +9,7 @@
 | `runner.py`, `jobs.py` | the order of a plan's cells; one set-up, warm-up or sample, with its time limit |
 | `measure.py`, `sampler.py`, `sweep.py` | measure one command, sample the machine, find and end everything a sample started |
 | `adapter.py`, `checkouts.py`, `broken.py` | ask a project's adapter and prove its config; make the checkouts and worktrees; edit a checkout, and judge a broken edit |
-| `preflight.py`, `check-sample.py`, `summarise.py`, `shadow-summary.py` | refuse a bad setup, check a sample, sum up a run |
+| `preflight.py`, `check-sample.py`, `summarise.py` | refuse a bad setup, check a sample, sum up a run |
 | `samples.py`, `counts.py`, `compare.py` | read a sample's reports, read the case counts an own command prints, compare fastgate with the own command |
 | `db-parity.py`, `db_service.py`, `db_project.py`, `db_runs.py` | the private PostgreSQL database that the skill's `pg.sh` gives each test as a service, on a made-up project: isolation, copies killed at random moments, and the time of each copy. It runs by itself, not in a plan |
 | `tests/` | the harness against a toy project and a fake fastgate: `python3 -I scripts/bench/tests/test_harness.py` and `test_reading.py` |
@@ -130,7 +130,6 @@ A name after `fastgate-` picks a variant, each with its own config, checkout and
 |---|---|
 | `fastgate-<label>` | the config `<repo>-<label>/`, with reuse on. Two build profiles are two configs, each with its own `languages/rust.yaml` |
 | `fastgate-…-nocache` | every target fresh |
-| `fastgate-…-shadow` | `--cache-shadow`: every target runs, and the report says what would have been reused. `shadow-summary.py` sums it up |
 
 The runner sets `CELL` to the scenario as a plain shell variable, and `fastgate_run` reads it to pass `--no-cache` in the cold cell. A block with `"as_user": true` runs the cold cell with `--cache` in its empty home, so fastgate pays for saving its passes as it does for a user, and its edits change code and not comments. An adapter that starts a new Bash must hand `CELL` on.
 

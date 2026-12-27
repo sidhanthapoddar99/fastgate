@@ -97,8 +97,6 @@ phase() {
 # `fastgate-nocache` runs every selected target fresh. Each has its own checkout and home.
 # An adapter may add labelled variants, such as `fastgate-canary` with its own config: every
 # `fastgate-*` tool is fastgate, and each runs with --cache unless its name ends in -nocache.
-# A name ending in -shadow runs with --cache-shadow instead: every target runs fresh, and each target's
-# JSON row records whether a verified pass would have let the run skip it.
 # Rust targets reuse passes by default since 0.1.204, so a fresh run must say --no-cache. The cold
 # cell is always fresh. With AS_USER it keeps --cache: its home is empty, so it can reuse nothing, and it
 # pays for saving its passes as a user's first run does. The truth cell is the fresh run that a
@@ -108,7 +106,6 @@ is_fastgate() { [[ $1 == fastgate || $1 == fastgate-* ]]; }
 fastgate_cache_flag() { # $1 = tool
   is_fastgate "$1" || return 0
   case $1:${CELL:-} in
-    *-shadow:*) echo --cache-shadow ;;
     *-nocache:*|*:truth) echo --no-cache ;;
     *:cold) if [[ -n ${AS_USER:-} ]]; then echo --cache; else echo --no-cache; fi ;;
     *) echo --cache ;;

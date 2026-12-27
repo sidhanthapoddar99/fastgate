@@ -76,7 +76,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Run every test fresh, also those with `when: asked`, and stream JSON Lines",
             },
             Example {
-                run: "fastgate run --changed HEAD~1 --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
+                run: "fastgate run --changed HEAD~1 --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false --cache --agent --headless --log ~/.fastgate/logs/run.log",
                 does: "Run the tests that the last commit reaches, and record which checks could have reused a pass. Headless mode sends the output to the managed log.",
             },
             Example {

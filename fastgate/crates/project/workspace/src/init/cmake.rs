@@ -1,4 +1,4 @@
-//! C and C++: each top `CMakeLists.txt` whose tree declares tests.
+//! C and C++: each top `CMakeLists.txt` including one without tests yet.
 
 use super::tree::{folder, join, within};
 use super::{Scan, Suite};
@@ -15,9 +15,6 @@ pub(super) fn find(scan: &mut Scan<'_>) {
             continue;
         }
         tops.push(at);
-        if !declares_tests(scan, at) {
-            continue;
-        }
         let presets = scan
             .tree
             .read(&join(at, "CMakePresets.json"))
@@ -31,19 +28,4 @@ pub(super) fn find(scan: &mut Scan<'_>) {
         }
         scan.suite(Language::C, file, Runner::Cmake, Suite::default());
     }
-}
-
-fn declares_tests(scan: &Scan<'_>, at: &str) -> bool {
-    let calls = ["enable_testing(", "include(ctest", "add_test("];
-    let mut lists = scan.tree.under(at).filter(|file| file.ends_with(MANIFEST));
-    lists.any(|file| {
-        let text = scan
-            .tree
-            .read(file)
-            .unwrap_or_default()
-            .to_lowercase()
-            .replace([' ', '\t'], "");
-        text.lines()
-            .any(|line| calls.iter().any(|call| line.starts_with(call)))
-    })
 }

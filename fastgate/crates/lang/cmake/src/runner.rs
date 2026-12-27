@@ -217,11 +217,9 @@ impl CmakeRunner<'_> {
         }
         if ids.is_empty() {
             let nothing = Ended::of_nothing().end;
-            return Ok(Executed::new(
-                Listing::Cases(ids),
-                Some(nothing),
-                vec![no_tests(ctx, &built.dir)],
-            ));
+            let mut empty = Executed::new(Listing::Cases(ids), Some(nothing), Vec::new());
+            empty.warnings.push(no_tests(ctx, &built.dir));
+            return Ok(empty);
         }
         let left_out = left_out(ctx, &tests, &mut chosen)?;
         let place = Place {
@@ -315,7 +313,7 @@ fn no_tests(ctx: &RunCtx<'_>, dir: &std::path::Path) -> Diagnostic {
                  [-D<option>=ON] }` in the language's file"
             .to_owned(),
     };
-    Diagnostic::error(
+    Diagnostic::warning(
         &code::NO_TESTS,
         format!("target `{}`: CTest lists no test; {why}", ctx.target),
     )

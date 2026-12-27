@@ -173,8 +173,8 @@ pub(crate) fn main() -> std::process::ExitCode {
     folder::take(&mut args);
     // A run's worker stopped by a signal still writes its report, saying it was interrupted.
     let is_worker = run_worker.is_some();
-    if is_worker {
-        stopped_worker::report_on_stop();
+    if let Some(plan) = &run_worker {
+        stopped_worker::report_on_stop(plan);
     }
     let (stream, after_answer) = (OnceCell::new(), OnceLock::new());
     panic::set_json(wants_json(&args));

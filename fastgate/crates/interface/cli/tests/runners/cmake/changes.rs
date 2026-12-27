@@ -239,7 +239,7 @@ fn an_unchanged_project_is_not_configured_again() {
 fn has_no_test((doc, exit): &(Value, i32)) {
     assert_eq!(
         (*exit, &doc["cases"]["selected"]),
-        (1, &0.into()),
+        (0, &0.into()),
         "{doc:#}"
     );
     assert_eq!(doc["diagnostics"][0]["code"], "FG6013", "{doc:#}");

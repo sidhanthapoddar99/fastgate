@@ -1,5 +1,5 @@
-//! Python: each folder with pytest's own settings, or with pytest among its dependencies, and a
-//! test file, and each other project that a tool of the repository checks. A `conftest.py` and a list
+//! Python: each folder with pytest's own settings, or with pytest among its dependencies,
+//! and each other project that a tool of the repository checks. A `conftest.py` and a list
 //! of requirements show pytest too.
 
 use super::links::Project;
@@ -40,10 +40,8 @@ pub(super) fn find(scan: &mut Scan<'_>) {
             continue;
         };
         let source = join(at, file);
-        if scan.tree.under(at).any(is_test_file) {
-            taken.push(at);
-            scan.suite(Language::Python, &source, Runner::Pytest, Suite::default());
-        }
+        taken.push(at);
+        scan.suite(Language::Python, &source, Runner::Pytest, Suite::default());
     }
     for &file in lists.iter().filter(|file| project_of(file) == folder(file)) {
         let at = folder(file);

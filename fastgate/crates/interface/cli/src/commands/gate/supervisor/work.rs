@@ -573,7 +573,7 @@ impl Work<'_, '_> {
     ) -> Result<run::GateRun, Failure> {
         let picked = picked?;
         let mut reserve = false;
-        let outcome = run_selected_tests(&picked, || {
+        let outcome = run_selected_tests(&self.inputs.loaded, &picked, || {
             let before = self.ctx.gate_times.map_or(0, |times| lock(times).len());
             let tests = self.tests(self.inputs, &picked);
             let looked = Mark::now();

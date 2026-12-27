@@ -98,9 +98,9 @@ fn a_rust_project_works_at_once() {
     new(sample, &files, edit).works("rust.unit");
 }
 
-/// `cargo new` makes no test, and `fastgate run` alone would have nothing to do.
+/// The first test in a new binary crate must run without a second init.
 #[test]
-fn a_project_without_a_test_is_told_what_to_run_first() {
+fn a_project_without_a_test_picks_up_its_first_failure() {
     let sample = fresh();
     let root = sample.dir.path();
     fixture::lock(root, "app");
@@ -110,27 +110,30 @@ fn a_project_without_a_test_is_told_what_to_run_first() {
     commit(root, "a project");
     let (doc, out) = sample.json(&["init"]);
     assert_eq!(code(&out), 0, "{doc:#}");
-    let hints = doc["hints"].as_array().expect("hints");
-    let said = |hint: &Value| {
-        hint.as_str()
-            .is_some_and(|hint| hint.contains("no check here runs tests"))
-    };
-    assert!(hints.iter().any(said), "{hints:?}");
-
-    let next = doc["next"].as_array().and_then(|all| all.last());
-    assert_eq!(next.expect("a next step"), "fastgate gate --all");
     commit(root, "its config");
-    let mut gate = sample.kept_command();
-    gate.args(["gate", "--all", "--json"])
-        .env(LIGHT_JOBS.0, "6144");
-    let gate = gate.output().expect("fastgate runs").stdout;
-    let gate: Value = serde_json::from_slice(&gate).expect("a document");
-    let states = rungs(&gate).map(|rung| (rung["name"].as_str(), rung["status"].as_str()));
-    let states: Vec<_> = states.collect();
-    assert!(
-        states.contains(&(Some("lint"), Some("passed"))),
-        "{states:?}"
+    for args in [&["gate", "--all"][..], &["run"]] {
+        let out = sample
+            .kept_command()
+            .args(args)
+            .env(LIGHT_JOBS.0, "6144")
+            .output()
+            .unwrap();
+        let text = crate::common::stdout(&out);
+        assert_eq!(code(&out), 0, "{text} {}", stderr(&out));
+        assert!(text.contains("no test here yet"), "{text}");
+    }
+    write(
+        root,
+        "src/main.rs",
+        "fn main() {}\n#[test]\nfn first() {\n    panic!();\n}\n",
     );
+    let out = sample
+        .kept_command()
+        .args(["gate", "--all"])
+        .env(LIGHT_JOBS.0, "6144")
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 1, "{}", crate::common::stdout(&out));
 }
 
 /// A fresh Rust project without `Cargo.lock` is told to generate it before running fastgate.

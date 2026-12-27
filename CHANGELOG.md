@@ -1,5 +1,19 @@
 # Changelog
 
+## Next
+
+Changed
+
+- Removed `--cache-shadow` and its per-target `shadow` report. Use `--no-cache` for a fresh run. Automatic sampling still checks stored passes.
+- JSON consumers must switch from `fast_gate`, `fast_gate_cpu` and `fast_gate_memory` to `fastgate`, `fastgate_cpu` and `fastgate_memory`. The old names are gone.
+- A project without tests can pass `fastgate gate` and `fastgate run`. Both say "no test here yet". A missed filter, a skipped suite or a missing report still fails. A new Rust crate keeps its test group so the first test runs automatically.
+
+Fixed
+
+- Rust test discovery and individual cases now run through Cargo's configured target runner. A runner that changes a result can no longer be skipped.
+- On Linux, a check that needed a file watch stores no pass if the watch failed, exhausted the account's watches or lost events. A later change to an ignored input could previously leave it green.
+- An early worker refusal could leave old input after its report and hide the reason for stopping behind FG8011. An unreadable report now names the check.
+
 ## 0.9.8
 
 Changed

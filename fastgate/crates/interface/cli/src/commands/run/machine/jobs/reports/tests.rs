@@ -44,6 +44,20 @@ fn assert_refused(document: Value) {
     assert!(matches!(checked, Err(refusal) if refusal.exit_code() == 3));
 }
 
+#[test]
+fn a_second_document_refuses_the_named_check() {
+    let file = captured_file(&format!("{CAPTURED}{{}}"));
+    let checked = Packet::read(file, (&RunId::new("job").unwrap(), "alpha.unit"), 0);
+    let Err(refusal) = checked else {
+        panic!("a second document passed")
+    };
+    assert_eq!(refusal.exit_code(), 3);
+    let reason = &refusal.0[0];
+    assert_eq!(reason.code.id, "FG8011");
+    assert!(reason.cause.contains("alpha.unit"), "{}", reason.cause);
+    assert!(reason.cause.contains("trailing characters"));
+}
+
 /// The packet of a worker that passed and reported `diags`.
 fn reporting(diags: &[&Diagnostic]) -> Packet {
     let mut worker = JobPacket {

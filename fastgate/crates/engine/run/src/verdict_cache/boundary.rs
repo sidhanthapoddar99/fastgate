@@ -471,7 +471,7 @@ impl Run<'_> {
             let file = self.redactor().ignored_description(own);
             pending.program_withheld = Some(format!("{file} came while they ran"));
         }
-        if observed.stable.is_empty() && observed.changed.is_empty() {
+        if observed.stable.is_empty() && observed.changed.is_empty() && observed.gaps.is_empty() {
             return None;
         }
         let claims = match self.claims(target, pending) {

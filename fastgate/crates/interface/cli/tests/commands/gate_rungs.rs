@@ -250,3 +250,24 @@ fn a_check_whose_files_are_all_left_out_by_except_needs_no_tool_and_does_not_run
     assert!(!text.contains("pyctl.typecheck"), "{gate}");
     assert!(!text.contains("FG9002"), "{gate}");
 }
+
+#[test]
+fn a_project_without_a_test_runs_its_other_checks() {
+    let sample = Sample::with_config(&[
+        ("fastgate.yaml", "gate: { without: [lint, typecheck] }\n"),
+        (
+            "boundaries/api.yaml",
+            "paths: [api/**]\nlanguage: python\ntest: false\ncustom:\n  check: { type: check, run: ['true'], reads: [] }\n",
+        ),
+    ]);
+    sample.write("api/app.py", "pass\n");
+    commit(sample.dir.path(), "only a check");
+    for args in [&["gate", "--all"][..], &["run"]] {
+        let out = sample.run(args);
+        let text = crate::common::stdout(&out);
+        assert_eq!(code(&out), 0, "{text} {}", crate::common::stderr(&out));
+        assert!(text.contains("no test here yet"), "{text}");
+    }
+    let miss = sample.run(&["run", "--filter", "absent"]);
+    assert_ne!(code(&miss), 0);
+}

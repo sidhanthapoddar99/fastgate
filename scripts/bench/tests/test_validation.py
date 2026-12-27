@@ -68,13 +68,6 @@ class Validation(unittest.TestCase):
                 (self.sample.parent / f"01.lanes-{lane}.log").write_text(json.dumps(self.report, indent=2))
             self.assertNotIn("REPORT", self.flags())
 
-    def test_a_shadow_tool_runs_everything_in_each_cell(self):
-        for cell in ("cold", "unchanged", "leaf-edit"):
-            command = 'source "$1"; CELL=$2; fastgate_cache_flag fastgate-shadow'
-            flag = subprocess.check_output(["bash", "-c", command, "_", BENCH / "projects/repos/_common.sh", cell],
-                                           text=True)
-            self.assertEqual(flag.strip(), "--cache-shadow")
-
 
 if __name__ == "__main__":
     unittest.main()

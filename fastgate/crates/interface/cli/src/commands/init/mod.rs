@@ -266,9 +266,8 @@ fn described(found: &Found) -> Outcome {
         .field("boundaries", files)
 }
 
-/// `fastgate run` alone runs tests, and a gate that ran none is not green.
-const NO_TESTS: &str = "no check here runs tests yet, so `fastgate run` has nothing to do; \
-                        `fastgate gate --all` runs the others, and is green once one runs tests";
+const NO_TESTS: &str = "no check here runs tests yet. `fastgate gate --all` checks the other \
+                        rungs and says `no test here yet`";
 
 /// What a person must know about the files, and cannot see in them.
 const ADVICE: &str = "\

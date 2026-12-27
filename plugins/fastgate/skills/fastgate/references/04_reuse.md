@@ -196,7 +196,7 @@ On Windows, if you edit an ignored file in place without changing its size, keep
 
 ## How fastgate checks itself
 
-In about one run in a hundred it runs one reused check again and compares. When the two differ, it deletes every stored pass of the check, and after a second time within 30 days the check reuses nothing for 30 days. `fastgate run --cache-shadow` runs everything fresh and says for each check whether its pass would have been right. Use it before you trust reuse on a new project.
+In about one run in a hundred it runs one reused check again and compares. When the two differ, it deletes every stored pass of the check, and after a second time within 30 days the check reuses nothing for 30 days. To compare a result yourself, run `fastgate run api.unit --no-cache`. It runs fresh and saves no pass.
 
 | Code | What happened | Do |
 |---|---|---|
@@ -204,7 +204,7 @@ In about one run in a hundred it runs one reused check again and compares. When 
 | FG6037 | a fresh run gave another result than the pass | trust the fresh one. Correct the flaky test, or find the cause under § What fastgate does not see |
 | FG6038 | an ignored file changed while a test could read it | § Files that a run writes |
 | FG2048 | a test opened an ignored file that nobody named | name it in `reads` when tests need it. When it is a cache, name its folder in `.fastignore` |
-| FG2051 | some ignored files could not be watched | name the files that tests read in `reads`. The pass is stored all the same |
+| FG2051 | some ignored files could not be watched | if the watch failed, hit the kernel quota or lost events, the check runs again. A folder warning alone still allows reuse. Name ignored inputs in `reads`, for example `reads: [dist/schema.json]` |
 
 ## Cargo's blind spots
 

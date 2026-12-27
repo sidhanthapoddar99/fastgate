@@ -2,6 +2,8 @@
 
 `fastgate init` writes the smallest config that runs the tests it finds. A real project needs more: several languages, a database, shared files, generated code, slow suites and a CI to match. Follow these steps in order, because each one feeds the next. The facts about each key stand in `02_config.md`, `20_boundaries.md`, `21_recipes.md` and `18_resources.md`.
 
+For a new project, keep the default test group. For example, after `cargo new app`, run `fastgate init` in the crate, commit the config and run `fastgate gate --all`. A successful empty inventory says `no test here yet`. Add a test and run the same gate again. Setting `test: false` disables the first test too.
+
 ## Contents
 
 - 1. Survey the project

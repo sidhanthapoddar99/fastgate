@@ -86,6 +86,13 @@ pub(super) fn conclude(observed: Observed, view: &View<'_>, bound: Bound) -> Con
             ..Concluded::default()
         };
     }
+    if failed(&gaps) {
+        return Concluded {
+            withhold: Some("the file watch failed or lost events, so no pass is stored".into()),
+            gaps,
+            ..Concluded::default()
+        };
+    }
     let opened: Vec<PathBuf> = stable
         .iter()
         .filter_map(|path| view.unclaimed(path))
@@ -93,6 +100,11 @@ pub(super) fn conclude(observed: Observed, view: &View<'_>, bound: Bound) -> Con
     let mut done = stamp_all(&opened, view, before, bound);
     done.gaps = gaps;
     done
+}
+
+pub(super) fn failed(gaps: &[Gap]) -> bool {
+    gaps.iter()
+        .any(|gap| matches!(gap, Gap::Unavailable(_) | Gap::Lost(_)))
 }
 
 /// The `first` of `count` files, and how many more there are.

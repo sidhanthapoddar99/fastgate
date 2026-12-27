@@ -2,6 +2,7 @@
 
 pub(super) mod compile_error;
 mod loader;
+mod runner;
 
 use super::ids::rust_binary_id;
 use super::shared::turn::Funded;
@@ -29,6 +30,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Binary {
     pub id: String,
     pub executable: String,
+    pub runner: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
 }
@@ -843,6 +845,7 @@ impl BuildMessages {
                 Ok(Binary {
                     id,
                     executable: path_text(ctx, &executable)?,
+                    runner: Vec::new(),
                     cwd,
                     env,
                 })
@@ -851,15 +854,23 @@ impl BuildMessages {
     }
 }
 
-/// The variables Cargo's config and the workspace give every test binary.
+pub(super) struct Runtime {
+    pub env: Vec<(String, String)>,
+    pub runner: Vec<String>,
+}
+
+/// Cargo's environment and runner for every test binary.
 pub(super) fn runtime(
     ctx: &RunCtx<'_>,
-    metadata: &Metadata,
-) -> fastgate_diag::Result<Vec<(String, String)>> {
+    planned: &super::Planned<'_>,
+) -> fastgate_diag::Result<Runtime> {
+    let metadata = planned.metadata;
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let given = |key: &str| ctx.launcher.variable_os(key);
-    let mut env = crate::inputs::runtime::additions(cwd, given, |_, _| Ok(()))
-        .map_err(|why| incomplete(ctx, why))?;
+    let mut runners = runner::Settings::default();
+    let mut env =
+        crate::inputs::runtime::additions(cwd, given, |file, doc| runners.take(file, doc))
+            .map_err(|why| incomplete(ctx, why))?;
     // Avoid running cargo metadata in every snapshot test unless the project has
     // already supplied its own workspace root.
     const NAME: &str = "INSTA_WORKSPACE_ROOT";
@@ -874,7 +885,10 @@ pub(super) fn runtime(
     {
         env.insert(NAME.into(), path_text(ctx, &metadata.workspace_root)?);
     }
-    Ok(env.into_iter().collect())
+    Ok(Runtime {
+        env: env.into_iter().collect(),
+        runner: runners.resolve(ctx, planned)?,
+    })
 }
 
 pub(super) fn path_text(ctx: &RunCtx<'_>, path: &Path) -> fastgate_diag::Result<String> {

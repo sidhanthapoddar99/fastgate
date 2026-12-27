@@ -342,13 +342,16 @@ fn a_filter_asks_the_tool_and_leaves_the_other_results_out() {
 }
 
 #[test]
-fn a_run_without_a_passed_case_does_not_pass() {
+fn an_empty_report_requires_success_and_no_skipped_cases() {
     let project = Project::new("tool: vitest");
     project.reports(&[&case("a", "skipped", 1)]);
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 1, "{doc:#}");
     says(&doc, "FG6013", "no test case");
     project.reports(&[]);
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(doc["targets"][0]["untested"], serde_json::json!([]));
     project.ends(1, "");
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 1, "{doc:#}");
