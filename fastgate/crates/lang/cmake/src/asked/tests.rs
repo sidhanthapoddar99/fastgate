@@ -365,3 +365,42 @@ fn a_change_a_started_program_may_have_seen_drops_the_cache() {
         Ok(Configure::FreshCache)
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn literal_exists_keeps_its_answer_and_refuses_a_redirect() {
+    let dir = folder();
+    let root = dir.path();
+    let file = root.join("input");
+    let other = root.join("other");
+    let missing = root.join("missing");
+    fs::write(&file, "first").unwrap();
+    fs::write(&other, "second").unwrap();
+    let list = "CMakeLists.txt";
+    seen(
+        root,
+        &[
+            (list, 1, "if", &["EXISTS", file.to_str().unwrap()]),
+            (list, 1, "elseif", &["EXISTS", missing.to_str().unwrap()]),
+        ],
+    );
+    let own = Own {
+        root,
+        build: &root.join("build"),
+        cmake: None,
+    };
+    let started = (crate::changes::now().0 + 5, 0);
+    let before = tree(root, None).unwrap();
+    let asked = Asked::read(&root.join("trace.json"), &own, started, before).unwrap();
+    let now = || asked.configure(root, None).unwrap();
+    fs::write(&file, "new contents").unwrap();
+    assert_eq!(now(), Configure::Keep);
+    fs::write(&missing, "arrived").unwrap();
+    assert_eq!(now(), Configure::FreshCache);
+    fs::remove_file(missing).unwrap();
+    assert_eq!(now(), Configure::Keep);
+    fs::remove_file(&file).unwrap();
+    assert_eq!(now(), Configure::FreshCache);
+    std::os::unix::fs::symlink(other, file).unwrap();
+    assert_eq!(now(), Configure::FreshCache);
+}

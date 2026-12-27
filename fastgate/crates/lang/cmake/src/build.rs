@@ -361,6 +361,9 @@ impl Builder<'_> {
         record.files.read(&configured, started, false);
         record.files.read(&read, started, true);
         let mut compiled = record.files.compiled(&read, &configured);
+        if let Some(asked) = &record.asked {
+            asked.add_probes(&mut compiled);
+        }
         compiled.output_dirs.insert(dir);
         record.build = Build::Ended(now());
         folder.write(record).map_err(|why| self.fault(why))?;

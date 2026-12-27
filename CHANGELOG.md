@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Changed
+
+- On Linux, C and C++ tests can reuse a pass in another worktree when CMake only checked whether a file was readable. Reading the file still makes its contents count.
+
 ## 0.9.8
 
 Changed

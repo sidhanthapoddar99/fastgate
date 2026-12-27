@@ -50,6 +50,7 @@ pub(crate) enum Role {
     OpenedLink = 21,
     /// A retained JUnit report written by a command, kept in fastgate's home.
     Report = 22,
+    BuiltIfReadable = 23,
     // What the run found.
     Passed = 32,
     Skipped = 33,
@@ -86,6 +87,7 @@ impl Role {
     /// It says how the run looked at it too.
     pub(super) const fn beside(kind: InputKind, built: bool) -> Self {
         match (kind, built) {
+            (InputKind::CompiledReadable, _) => Self::BuiltIfReadable,
             (InputKind::CompiledDir, true) => Self::BuiltFromFolder,
             (InputKind::CompiledLink, true) => Self::BuiltThroughLink,
             (_, true) => Self::BuiltFrom,
@@ -100,6 +102,7 @@ impl Role {
         match self {
             Self::BuiltFromFolder | Self::OpenedFolder => InputKind::CompiledDir,
             Self::BuiltThroughLink | Self::OpenedLink => InputKind::CompiledLink,
+            Self::BuiltIfReadable => InputKind::CompiledReadable,
             Self::Report => InputKind::NativeContent,
             _ => InputKind::CompiledBytes,
         }
@@ -127,6 +130,7 @@ impl Role {
             Self::OpenedFolder,
             Self::OpenedLink,
             Self::Report,
+            Self::BuiltIfReadable,
         ];
         all.into_iter().find(|role| *role as u8 == number)
     }
@@ -185,6 +189,7 @@ fn a_number_keeps_its_meaning() {
         (R::OpenedFolder, 20),
         (R::OpenedLink, 21),
         (R::Report, 22),
+        (R::BuiltIfReadable, 23),
         (R::Passed, 32),
         (R::Skipped, 33),
         (R::Failed, 34),

@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 pub(super) struct Seen {
     /// The files and folders that it read or looked for.
     pub read: BTreeSet<PathBuf>,
+    /// Unambiguous read-access questions, before subtracting real reads.
+    pub probes: BTreeSet<PathBuf>,
     /// The folders whose names it listed, and whether it went below them.
     pub listed: BTreeMap<PathBuf, bool>,
     /// The files that it wrote.
@@ -83,6 +85,7 @@ impl Reader<'_> {
         let args: Vec<&str> = line.args.iter().flat_map(|arg| arg.split(';')).collect();
         match &*line.cmd.to_ascii_lowercase() {
             "file" => self.file(&args),
+            "if" | "elseif" | "while" if self.probe(line) => {}
             "if" | "elseif" | "while" => {
                 let asks = |arg: &&str| *arg == "EXISTS" || arg.starts_with("IS_");
                 if args.iter().any(asks) {
@@ -112,6 +115,26 @@ impl Reader<'_> {
             }
             _ => {}
         }
+    }
+
+    /// Keep the original arguments. Splitting a list can turn a compound condition
+    /// into a different question, or change the spelling of the file being tested.
+    fn probe(&mut self, line: &Line<'_>) -> bool {
+        let [op, operand] = line.args.as_slice() else {
+            return false;
+        };
+        let path = Path::new(&**operand);
+        if op != "EXISTS" || operand.contains(';') || !path.starts_with(&self.root) {
+            return false;
+        }
+        if !path.is_absolute()
+            || path.components().any(|part| part == Component::ParentDir)
+            || path.components().collect::<PathBuf>().as_os_str() != path.as_os_str()
+        {
+            return false;
+        }
+        self.seen.probes.insert(path.to_owned());
+        true
     }
 
     fn file(&mut self, args: &[&str]) {

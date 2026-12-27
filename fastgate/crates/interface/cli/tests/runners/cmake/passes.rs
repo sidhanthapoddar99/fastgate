@@ -212,3 +212,48 @@ fn a_pass_rests_on_what_cmake_read_above_the_boundary() {
         passes(&project.run(&["c.unit"]));
     }
 }
+
+/// Two worktrees have different Git pointers. Only a reader can tell them apart.
+#[cfg(target_os = "linux")]
+#[test]
+fn cmake_exists_distinguishes_a_probe_from_a_read_in_another_worktree() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let root = project.sample.dir.path();
+    fs::remove_dir_all(root.join(".fastgate-settings")).expect("removed");
+    let beside = tempfile::tempdir().expect("a folder");
+    let lists = super::project::CXX_LISTS;
+    let probe = r#"if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")"#;
+    for (name, body) in [
+        (
+            "read",
+            r#"file(READ "${CMAKE_CURRENT_SOURCE_DIR}/.git" contents)"#,
+        ),
+        ("probe", "set(found TRUE)"),
+    ] {
+        project.write(
+            "CMakeLists.txt",
+            &format!("{lists}\n{probe}\n{body}\nendif()\n"),
+        );
+        commit(root, name);
+        let trees = ["one", "two"].map(|side| {
+            let tree = beside.path().join(format!("{name}-{side}"));
+            git(
+                root,
+                &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()],
+            );
+            tree
+        });
+        let run = |index: usize| project.run_in(&trees[index], &["c.unit"], &[]);
+        passes(&run(0));
+        assert_reused(&run(0).0, &["c.unit"]);
+        let there = run(1);
+        passes(&there);
+        if name == "probe" {
+            assert_reused(&there.0, &["c.unit"]);
+        } else {
+            assert!(there.0["targets"][0]["reused"].is_null(), "{:#}", there.0);
+        }
+    }
+}
