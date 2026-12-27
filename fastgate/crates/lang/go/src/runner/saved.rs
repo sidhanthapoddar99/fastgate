@@ -16,7 +16,7 @@ pub(super) fn run(
     (results, sink): (&mut Results, &mut dyn ResultSink),
 ) -> fastgate_diag::Result<Ran> {
     let started = Instant::now();
-    let lists = trust.lists();
+    let mut lists = trust.lists();
     let back = lists.put_back();
     if back > 0 {
         ctx.launcher.note(&format!(
@@ -24,10 +24,11 @@ pub(super) fn run(
         ));
     }
     let start = SystemTime::now();
-    let split = !only_source && beside::candidate(ctx, options, selection);
+    let split = lists.mixed && !only_source && beside::candidate(ctx, options, selection);
     let input = (&trust, split);
     let (end, wide) = first(ctx, options, selection, input, started, (results, sink))?;
     let stopped = end.exit.is_none() || end.killed;
+    lists.mixed = wide.as_ref().is_ok_and(Wide::mixed);
     lists.keep(start, &results.savings);
     look_again(ctx, trust, stopped || results.saved());
     let again = withdrawn(ctx, only_source, results, &wide);

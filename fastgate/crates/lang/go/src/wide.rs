@@ -79,6 +79,11 @@ impl Wide {
         })
     }
 
+    /// Whether a later run might save time by listing the packages before it starts testing.
+    pub(crate) fn mixed(&self) -> bool {
+        !self.reasons.is_empty() && self.reasons.len() < self.selected.len()
+    }
+
     /// Why the package's tests run again each time, when they do.
     pub(crate) fn why(&self, package: &str) -> Option<&str> {
         self.reasons.get(package).map(|reason| reason.why.as_str())

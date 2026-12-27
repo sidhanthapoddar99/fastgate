@@ -173,3 +173,35 @@ fi"#,
     );
     crate::common::fixture::shim(root, "go", &body)
 }
+
+/// A target with only ordinary packages should still start Go while it asks what they import.
+#[test]
+fn ordinary_packages_do_not_wait_for_the_import_list() {
+    let sample = project(PLAIN);
+    sample.machine("cpu=4");
+    let tmp = tempfile::tempdir().unwrap();
+    let pipe = tmp.path().join("ready");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let body = format!(
+        r#"if [ -f '{0}/arm' ]; then
+    case "$*" in
+        list*XTestImports*) cat '{0}/ready' > '{0}/met' ;;
+        test*) echo started > '{0}/ready' ;;
+    esac
+fi"#,
+        tmp.path().display()
+    );
+    let path = crate::common::fixture::shim(tmp.path(), "go", &body);
+    let dir = sample.dir.path();
+    let check = || {
+        let (doc, exit) = run(&sample, dir, &["--limit", "15s"], &[("PATH", &path)]);
+        assert_eq!(exit, 0, "{doc}");
+    };
+    write(dir, "other/other_test.go", PLAIN);
+    check();
+    write(tmp.path(), "arm", "");
+    write(dir, "fixture_test.go", &PLAIN.replace("Quiet", "New"));
+    check();
+    assert_eq!(std::fs::read(tmp.path().join("met")).unwrap(), b"started\n");
+}
