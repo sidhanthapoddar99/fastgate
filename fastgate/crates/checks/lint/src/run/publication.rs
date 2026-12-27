@@ -1,11 +1,66 @@
 //! Discover the inputs checked before and after a native command.
 
-use super::{WatchPaths, invoke, normalized};
-use crate::inputs;
+use super::{invoke, normalized, observed_configs, verify_configs};
+use crate::inputs::{self, Paths};
 use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::OnceLock;
+
+pub(super) struct WatchPaths {
+    pub(super) names: BTreeSet<String>,
+    pub(super) candidates: BTreeSet<String>,
+    pub(super) configs: BTreeSet<String>,
+}
+
+impl WatchPaths {
+    pub(super) fn of(
+        unit: &Unit,
+        root: &Path,
+        paths: &Paths,
+        project_files: &[String],
+    ) -> invoke::Result<Self> {
+        let candidates = inputs::baseline::candidates(unit, root, paths)
+            .map_err(|why| invoke::unreadable(unit, &why))?;
+        Self::with_candidates(unit, root, paths, project_files, candidates)
+    }
+
+    fn with_candidates(
+        unit: &Unit,
+        root: &Path,
+        paths: &Paths,
+        project_files: &[String],
+        candidates: BTreeSet<String>,
+    ) -> invoke::Result<Self> {
+        let whole = crate::language::of(unit.tool)
+            .filter(|language| language.whole_inputs_known(unit.tool));
+        let (configs, config_sources) = if let Some(language) = whole {
+            let (configs, sources) = language
+                .whole_inputs(unit, root, project_files)
+                .map_err(|why| invoke::unreadable(unit, &why))?;
+            verify_configs(unit, root, &configs)?;
+            (configs, sources)
+        } else {
+            let sources = paths
+                .tree
+                .iter()
+                .chain(&candidates)
+                .cloned()
+                .collect::<Vec<_>>();
+            (observed_configs(unit, root, &sources)?, sources)
+        };
+        let names = config_sources
+            .into_iter()
+            .chain(paths.folders.iter().cloned())
+            .chain(configs.iter().cloned())
+            .collect();
+        Ok(Self {
+            names,
+            candidates,
+            configs,
+        })
+    }
+}
 
 /// One observation of the checkout. A walk of the whole checkout is shared by the units whose
 /// tool takes it for its candidates, and what it saw of each file by every unit. Its units may

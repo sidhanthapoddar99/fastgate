@@ -117,13 +117,18 @@ pub(crate) fn chain_line(doc: &Value) -> Option<String> {
     Some(crate::runview::verdict::single_line(said))
 }
 
-/// Unopened-recipe rerun hints attached to a run that lost over 10 s this way.
-pub(crate) fn unopened_lines(doc: &Value) -> Vec<String> {
-    doc["unopened_recipes"]["lines"]
-        .as_array()
+/// Run-end notices supported by the history or the recipe report.
+pub(crate) fn notice_lines(doc: &Value) -> Vec<String> {
+    doc["previous_pass"]
+        .as_str()
         .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
+        .chain(
+            doc["unopened_recipes"]["lines"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
         .map(crate::runview::verdict::single_line)
         .collect()
 }
@@ -237,7 +242,7 @@ mod tests {
     fn unopened_recipe_hint_appears_only_above_ten_seconds() {
         assert_eq!(unopened_of(&sample_unopened_command(10_000)), None);
         let doc = json!({"unopened_recipes": unopened_of(&sample_unopened_command(10_001))});
-        let lines = unopened_lines(&doc);
+        let lines = notice_lines(&doc);
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("recipe `sync`"), "{}", lines[0]);
         assert!(lines[0].contains("reads: ['copy/used/**']"), "{}", lines[0]);

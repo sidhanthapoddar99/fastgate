@@ -850,8 +850,11 @@ impl<'a> Run<'a> {
         let proved = pass.as_ref().map(|proved| &proved.pass);
         // A red check deletes the pass although the run moved a file, because the files as they
         // were still have the key of that pass.
-        if (unchanged.is_ok() || target.status == TargetStatus::Failed)
-            && let Some(why) = self.check(target, &pending, (proved, unchanged.is_ok()))
+        let checked = (unchanged.is_ok() || target.status == TargetStatus::Failed)
+            .then(|| self.check(target, &pending, (proved, unchanged.is_ok())))
+            .flatten();
+        if let Some(why) = checked
+            && (target.status != TargetStatus::Failed || unchanged.is_err())
         {
             return Ok(why);
         }
@@ -913,6 +916,10 @@ impl<'a> Run<'a> {
         let some_cases = self.filters.on(&target.name).is_some();
         self.list_read((&target.name, some_cases), &pending.before, extras.as_ref());
         self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
+        // A sampled failure also tells the history which inputs it ran on.
+        if let Some(why) = checked {
+            return Ok(why);
+        }
         let key = match (&pending.choice.grouped, target.build_mode) {
             (Some(grouped), Some("group" | "whole")) => grouped,
             _ => &pending.choice.key,

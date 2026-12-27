@@ -30,7 +30,7 @@ pub(super) fn run(
     if files.is_empty() {
         return Ok(None);
     }
-    watch.require(unit, ctx, &files)?;
+    watch.require_sources(unit, ctx, paths, &files)?;
     let report = check_selected(unit, ctx, argv, &files)?;
     verified(unit, result, files, report, &[]).map(Some)
 }

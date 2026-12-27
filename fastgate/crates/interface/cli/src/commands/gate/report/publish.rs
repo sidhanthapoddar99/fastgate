@@ -71,7 +71,7 @@ impl Report {
             costs.tell_end(exit);
         }
         let end = runview::costs::run_end_line(&document);
-        let unopened = runview::costs::run_unopened_lines(&document);
+        let unopened = runview::costs::run_notice_lines(&document);
         let mut text = self.text(exit, false, end.as_deref(), &unopened);
         let kept = self.kept.take().map(|kept| {
             let tests = self.rungs[Step::Test]

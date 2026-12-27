@@ -1,6 +1,7 @@
 //! Find files that native discovery could select before launching any tool process.
 
 use super::{Paths, snapshot::Snapshot};
+use fastgate_diag::findings::finding::slashed;
 use fastgate_workspace::check::Discovery;
 use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
@@ -91,7 +92,7 @@ fn walk(
                         let shown = path.display();
                         format!("could not represent the native input candidate `{shown}`")
                     })?;
-                let relative = fastgate_diag::findings::finding::slashed(relative);
+                let relative = slashed(relative);
                 if includes(&relative) {
                     files.insert(relative);
                 }
@@ -133,8 +134,8 @@ fn listing_inputs(
             .map_err(|_| "could not verify a native operand")?;
         match entry {
             Some(entry) if entry.is_dir() => dirs.push(absolute),
-            Some(entry) if entry.is_file() => {
-                files.insert(fastgate_diag::findings::finding::slashed(relative));
+            Some(entry) if entry.is_file() || paths.links.contains(&slashed(relative)) => {
+                files.insert(slashed(relative));
             }
             _ => {
                 return Err(

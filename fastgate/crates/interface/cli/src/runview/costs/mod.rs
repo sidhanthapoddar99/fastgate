@@ -18,7 +18,7 @@ mod why_ran;
 pub(crate) use asked::own_args;
 pub(crate) use proofs::{Leaf, leaves};
 pub(crate) use run_end::{
-    chain_line, line as run_end_line, queue_wait_line, unopened_lines as run_unopened_lines,
+    chain_line, line as run_end_line, notice_lines as run_notice_lines, queue_wait_line,
 };
 pub(crate) use rungs::Rung;
 pub(crate) use saved::LastSave;
@@ -145,6 +145,9 @@ impl Costs {
         }
         if let Some(end) = self.end_set_by() {
             doc["end_set_by"] = end;
+        }
+        if let Some(line) = self.previously_passed() {
+            doc["previous_pass"] = json!(line);
         }
         if let Some(unopened) = self.unopened_recipes() {
             doc["unopened_recipes"] = unopened;

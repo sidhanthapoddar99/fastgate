@@ -48,17 +48,14 @@ pub(crate) fn run(
     paths
         .ensure_covered(unit, &files)
         .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
-    if files
-        .iter()
-        .any(|file| paths.tree.binary_search(file).is_err() && !watch.native_source(file))
-    {
+    if files.iter().any(|file| !watch.native_source(paths, file)) {
         return Err(invoke::unreadable(
             unit,
             "reported a source outside the observed inputs",
         ));
     }
     operands::require_covered(unit, &supplied, &files)?;
-    watch.require(unit, ctx, &files)?;
+    watch.require_sources(unit, ctx, paths, &files)?;
     let observed = outside_environments(&report.report.dependencies, place);
     let imports = watch.native.namespaces.imports(unit, &observed, place)?;
     watch.require(unit, ctx, &imports)?;

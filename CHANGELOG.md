@@ -10,10 +10,14 @@ Changed
 
 Fixed
 
+- `fastgate improve` names checks with conflicting results even when they cost less than one percent of run time. It compares clean worktrees at the same commit. A failure can also name a previous pass of that case on the same recorded inputs.
 - Rust test discovery and individual cases now run through Cargo's configured target runner. A runner that changes a result can no longer be skipped.
 - On Linux, a check that needed a file watch stores no pass if the watch failed, exhausted the account's watches or lost events. A later change to an ignored input could previously leave it green.
 - An early worker refusal could leave old input after its report and hide the reason for stopping behind FG8011. An unreadable report now names the check.
 - A new worktree can start Go packages that need a fresh run alongside packages that Go can answer from its cache. It learns when to try this from another worktree and checks the current package list before splitting the work.
+- Lint checks files compiled only on macOS or Windows in fastgate's own workspace.
+- Ruff, mypy and oxlint reports can include new JSON fields. A missing required field still stops the check. Settings for other tools in `setup.cfg` no longer count as mypy settings.
+- A symbolic link in a checked folder no longer stops lint before the tool runs. Fastgate watches linked files and leaves a pass unsaved when it cannot account for a file the tool read.
 
 ## 0.9.8
 

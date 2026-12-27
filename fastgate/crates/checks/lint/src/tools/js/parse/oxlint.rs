@@ -7,7 +7,6 @@ use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Json {
     diagnostics: Vec<Item>,
     number_of_files: usize,
@@ -20,7 +19,6 @@ struct Json {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Item {
     message: String,
     code: Option<String>,
@@ -34,7 +32,6 @@ struct Item {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Label {
     span: Span,
     #[serde(rename = "label")]
@@ -42,7 +39,6 @@ struct Label {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Span {
     line: u32,
     column: u32,
@@ -108,7 +104,7 @@ mod tests {
             cwd: Path::new("/p/apps/web"),
         };
         let text = include_str!("../../../../tests/fixtures/oxlint-1.95.0.json");
-        let report = read(text, place).expect("read");
+        let report = crate::parse::check_fields(text, "number_of_files", |s| read(s, place));
         let found = report.findings;
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].file.as_deref(), Some("apps/web/src/bad.ts"));

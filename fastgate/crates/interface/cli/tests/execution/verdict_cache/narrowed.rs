@@ -522,3 +522,24 @@ fn the_first_pass_of_a_part_in_a_checkout_hides_no_edit_to_the_rest() {
         project.run_in(&tree, &CHANGED, (0, &["alpha", "beta"]));
     }
 }
+
+#[test]
+fn only_a_previous_pass_of_this_case_on_these_inputs_is_named() {
+    let config = [("fastgate.yaml", SETTINGS), ("boundaries/app.yaml", APP)];
+    let project = Project::of(&config, &["alpha"]);
+    project.run(&WHOLE, &["alpha"]);
+    project.draw_checks(true);
+    project.fail_alpha(true);
+    let red = || project.run_in(project.root(), &WHOLE, (1, &["alpha"]));
+    let failed = red();
+    let hint = failed["previous_pass"].as_str().unwrap_or_default();
+    assert!(
+        hint.contains("alpha") && hint.contains("passed before"),
+        "{failed}"
+    );
+    let advice = crate::common::stdout(&project.sample.run(&["improve"]));
+    assert!(advice.contains("Failed case: alpha alpha"), "{advice}");
+    project.edit("alpha", "a different input");
+    let changed = red();
+    assert!(changed["previous_pass"].is_null(), "{changed}");
+}

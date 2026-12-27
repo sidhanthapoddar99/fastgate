@@ -167,3 +167,42 @@ fn cases(row: &Row<'_>) -> rusqlite::Result<Listed> {
         cases: marks(7)?,
     })
 }
+
+/// Cases proved at the first attempt in a recent execution with the same inputs. Look back
+/// only among the last 100 commands of this project, even when no other run matches.
+pub fn passed_before(
+    reader: &Reader,
+    project: &str,
+    before_ms: i64,
+    proof: &Proof,
+) -> fastgate_diag::Result<std::collections::BTreeSet<u64>> {
+    let (Some(work), Some(evidence)) = (proof.work, proof.evidence) else {
+        return Ok(Default::default());
+    };
+    if reader.schema().written < RECORDS_SCHEMA || proof.kind != Proof::TEST {
+        return Ok(Default::default());
+    }
+    let query = "WITH recent AS (
+        SELECT id, started_ms FROM command_run
+        WHERE project = ?1 AND started_ms < ?2 AND edited IS NULL
+        ORDER BY started_ms DESC LIMIT 100
+    )
+    SELECT c.command_id, c.target, c.part, c.ended_ms, c.whole, c.unproved, c.project, l.names
+    FROM recent r JOIN command_proof p ON p.command_id = r.id
+    JOIN command_cases c ON c.command_id = p.command_id AND c.target = p.target AND c.part = p.part
+    JOIN case_list l ON l.id = c.list_id
+    WHERE p.kind = 'test' AND p.target = ?3 AND p.part = ?4 AND p.work = ?5 AND p.evidence = ?6
+      AND p.checked IN ('stored', 'not_stored') AND c.ended_ms < ?2 AND c.project = ?1
+    ORDER BY r.started_ms DESC LIMIT 1";
+    let part = proof.part.as_deref().unwrap_or_default();
+    let args = params![project, before_ms, proof.target, part, work, evidence];
+    let found = reader
+        .connection()
+        .query_row(query, args, cases)
+        .optional()
+        .map_err(read_error)?;
+    Ok(found.map_or_else(Default::default, |mut listed| {
+        listed.cases.retain(|case| !listed.unproved.contains(case));
+        listed.cases
+    }))
+}

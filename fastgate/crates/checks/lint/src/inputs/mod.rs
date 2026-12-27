@@ -38,9 +38,68 @@ pub struct Paths {
     /// Every file under the paths, as project-root paths, sorted: what a snapshot covers.
     pub tree: Vec<String>,
     entries: Vec<Entry>,
+    links: BTreeSet<String>,
+    pub(crate) folders: BTreeSet<String>,
 }
 
 impl Paths {
+    /// Native inventories decide which links are read. A formatter needs file names and
+    /// must never receive a folder as a file operand.
+    fn candidate(
+        &mut self,
+        root: &Path,
+        discovery: Discovery,
+        path: &str,
+        found: Found,
+    ) -> Result<bool, String> {
+        if found == Found::Link && discovery == Discovery::ProjectFile {
+            return Ok(false);
+        }
+        if path.contains(['\n', '\r']) {
+            return Err(
+                "a newline in a selected filename cannot be passed to this tool safely".into(),
+            );
+        }
+        match found {
+            Found::Nothing => Ok(false),
+            Found::File => Ok(true),
+            Found::Other => Err(format!("`{path}`: expected a regular file")),
+            Found::Link => match root.join(path).metadata() {
+                Ok(meta) if meta.is_file() => {
+                    self.links.insert(path.to_owned());
+                    Ok(true)
+                }
+                Ok(meta) if meta.is_dir() => {
+                    self.folders.insert(path.to_owned());
+                    Ok(false)
+                }
+                Ok(_) => Err(format!("`{path}` links to a special file")),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(err) => Err(format!("`{path}`: {err}")),
+            },
+        }
+    }
+
+    pub(crate) fn link_receipt(&self, root: &Path) -> Result<Option<receipt::FileReceipt>, String> {
+        if self.links.is_empty() {
+            return Ok(None);
+        }
+        let names = self.links.iter().map(|path| root.join(path));
+        let names: Vec<_> = names.map(|path| path.display().to_string()).collect();
+        receipt::FileReceipt::take(names.iter().map(String::as_str))
+            .map(Some)
+            .map_err(|why| why.to_string())
+    }
+
+    /// A native walk can report a file below a folder link that Git lists as one entry.
+    pub(crate) fn through_folder(&self, file: &str) -> bool {
+        !self.folders.is_empty()
+            && Path::new(file)
+                .ancestors()
+                .skip(1)
+                .any(|dir| dir.to_str().is_some_and(|dir| self.folders.contains(dir)))
+    }
+
     /// Each path entry must contribute at least one file in the tool's listing.
     pub fn ensure_covered(&self, unit: &Unit, files: &[String]) -> Result<(), String> {
         for entry in &self.entries {
@@ -164,23 +223,8 @@ pub fn paths_seen(
     for entry in &entries {
         let mut matched = Vec::new();
         for path in project_files.iter().filter(|p| entry.matches(unit, p)) {
-            match seen.at(&reader, path)? {
-                // The tool lists each file that it reads through a link, so a link alone stops
-                // nothing.
-                Found::Link if discovery == Discovery::ProjectFile => {}
-                _ if path.contains(['\n', '\r']) => {
-                    return Err(
-                        "a newline in a selected filename cannot be passed to this tool safely"
-                            .into(),
-                    );
-                }
-                Found::Nothing => {}
-                Found::File => matched.push(path.clone()),
-                Found::Link | Found::Other => {
-                    return Err(format!(
-                        "`{path}`: expected a regular file without symbolic links"
-                    ));
-                }
+            if out.candidate(root, discovery, path, seen.at(&reader, path)?)? {
+                matched.push(path.clone());
             }
         }
         let explicit = entry.is_glob() || discovery == Discovery::GivenFiles;
@@ -353,11 +397,10 @@ mod tests {
         assert_eq!(f.given, ["src/a.ts", "src/c.json"]);
     }
 
-    /// A tool that lists its own files may read one through a link. A tool that is given files may
-    /// not, and no file may stand below a linked folder.
+    /// A formatter takes file links. Git never gives us children of a linked directory.
     #[cfg(unix)]
     #[test]
-    fn a_link_stops_only_a_tool_that_is_given_it() {
+    fn a_file_link_is_an_operand_only_for_a_tool_that_takes_files() {
         use std::os::unix::fs::symlink;
         let (dir, mut files) = project(&["w/src/a.ts", "w/tsconfig.json"]);
         symlink("a.ts", dir.path().join("w/src/b.ts")).expect("link");
@@ -367,11 +410,9 @@ mod tests {
         let listed = paths(&lists, dir.path(), &files).expect("a linked file");
         assert_eq!(listed.tree, ["w/src/a.ts", "w/tsconfig.json"]);
         let given = unit(Tool::Oxfmt, "w", &["src"]);
-        let why = paths(&given, dir.path(), &files).expect_err("a linked file");
-        assert!(
-            why.contains("`w/src/b.ts`: expected a regular file"),
-            "{why}"
-        );
+        let given = paths(&given, dir.path(), &files).unwrap();
+        assert_eq!(given.given, ["src/a.ts", "src/b.ts"]);
+        assert!(given.links.contains("w/src/b.ts"));
 
         files.pop();
         files.push("w/more/a.ts".to_owned());

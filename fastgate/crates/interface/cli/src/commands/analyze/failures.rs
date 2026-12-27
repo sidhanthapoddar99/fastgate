@@ -48,7 +48,7 @@ pub(super) fn command() -> Command {
         .long_about(
             "Show each cause that made a run red once, with how many runs met it, what they took, \
              when it was met first and last and in how many worktrees. Then the checks that were \
-             red and green for the same command in the same worktree at the same commit, with no \
+             red and green for the same command at the same commit in one worktree or in clean worktrees, with no \
              newer uncommitted file. The records do not say whether a file was reverted or \
              deleted in between, so that is a hint at an unsteady test and no proof. It reads \
              the records only and changes nothing.",
@@ -185,7 +185,7 @@ fn both_ways(page: &mut Page, failures: &Failures, several: bool) {
     page.table(title, &columns, &rows);
     page.line(match rows.is_empty() {
         true => "",
-        false => "  one state: the same command in the same worktree at the same commit, with no newer uncommitted file and no change that a run itself found. The records do not say whether a file was reverted or deleted in between",
+        false => "  one state: the same command at the same commit in one worktree or in clean worktrees, with no newer uncommitted file and no change that a run itself found. The records do not say whether a file was reverted or deleted in between",
     });
     if failures.without_state > 0 {
         page.line(format!(
