@@ -9,17 +9,17 @@ pub(super) struct Options {
     /// How many packages build and run at once, and how many parallel tests each runs. Go takes
     /// both from `GOMAXPROCS`. A `-parallel` flag would be in the key of each saved result, so a
     /// run of another width would find none.
-    width: String,
+    pub(super) width: u32,
     trimpath: Trimpath,
     /// Whether Go compiles every package again, whatever its build cache holds.
     pub rebuild: bool,
-    goflags: Vec<u8>,
+    pub(super) goflags: Vec<u8>,
 }
 
 impl Options {
     pub(super) fn of(go: &GoTest, ctx: &RunCtx<'_>) -> Self {
         Self {
-            width: fastgate_run::width::test_width(go.parallel, ctx.width).to_string(),
+            width: fastgate_run::width::test_width(go.parallel, ctx.width),
             trimpath: Trimpath::of(go.trimpath, &ctx.run.env),
             rebuild: false,
             goflags: goflags::of(&ctx.run.env),
@@ -27,7 +27,7 @@ impl Options {
     }
 
     pub(super) fn environment(&self) -> [(String, String); 1] {
-        [("GOMAXPROCS".into(), self.width.clone())]
+        [("GOMAXPROCS".into(), self.width.to_string())]
     }
 
     /// The flag in `GOFLAGS` that would leave cases out, if any. Each target runs all its cases,

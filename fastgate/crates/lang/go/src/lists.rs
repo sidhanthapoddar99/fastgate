@@ -23,6 +23,9 @@ use std::time::{Duration, SystemTime};
 
 /// The file with a checkout's entries, beside its mark in Go's cache.
 const FILE: &str = "lists";
+/// Scheduling hint after the fixed-size entries. Older readers ignore the short last chunk.
+/// It can only change when Go is asked, never which packages run or which answers count.
+const MIXED: &[u8] = b"mixed";
 /// How Go starts a list of what a test opened.
 const MAGIC: &[u8] = b"# test log\n";
 /// An index entry: `v1`, the ID of what was asked, the ID of the answer, its size and the time.
@@ -41,6 +44,8 @@ pub(crate) type Saving = (u64, u64);
 /// The index entries of one checkout, taken from its file for the time of a run. So a run that is
 /// killed leaves none, and no later one puts an older list over what that run left.
 pub(crate) struct Lists {
+    /// The last list had both packages that can rest and packages that must run fresh.
+    pub(crate) mixed: bool,
     /// Go's build cache.
     cache: PathBuf,
     file: PathBuf,
@@ -103,9 +108,14 @@ impl Lists {
         let file = folder.join(FILE);
         let kept = fs::read(&file).unwrap_or_default();
         let taken = fs::remove_file(&file).is_ok();
-        let entries = kept.chunks(ENTRY).filter(|_| taken).map(<[u8]>::to_vec);
+        let (entries, hint) = kept.as_chunks::<ENTRY>();
         Self {
-            entries: entries.collect(),
+            mixed: taken && hint == MIXED,
+            entries: entries
+                .iter()
+                .filter(|_| taken)
+                .map(|e| e.to_vec())
+                .collect(),
             cache: cache.to_owned(),
             file,
         }
@@ -155,8 +165,11 @@ impl Lists {
         let mut kept: Vec<_> = kept.into_values().collect();
         kept.sort_unstable_by(|(one, _), (other, _)| other.cmp(one));
         kept.truncate(MOST);
-        if !kept.is_empty() {
-            let bytes: Vec<u8> = kept.into_iter().flat_map(|(_, bytes)| bytes).collect();
+        if !kept.is_empty() || self.mixed {
+            let mut bytes: Vec<u8> = kept.into_iter().flat_map(|(_, bytes)| bytes).collect();
+            if self.mixed {
+                bytes.extend_from_slice(MIXED);
+            }
             let _ = atomic::write_unflushed(&self.file, &bytes);
         }
         let checkouts = self.file.ancestors().nth(2).map(fs::read_dir);

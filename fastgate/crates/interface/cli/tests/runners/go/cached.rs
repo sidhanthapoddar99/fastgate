@@ -94,3 +94,114 @@ fn service_guard_keeps_ordinary_substring_results() {
     assert_eq!(passes(&sample, &args), Value::Null);
     assert_eq!(passes(&sample, &args), json!({"packages": 1, "cases": 1}));
 }
+
+/// The two test binaries must meet at the pipe. With the original wildcard command the shim
+/// leaves both alone and there is no meeting. The limit only bounds a broken handshake.
+#[test]
+fn a_warm_wide_package_runs_beside_the_packages_go_can_answer() {
+    let sample = project(PLAIN);
+    sample.machine("cpu=4");
+    let dir = sample.dir.path();
+    let tmp = tempfile::tempdir().unwrap();
+    let pipe = tmp.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let path = paired_go(tmp.path());
+    let run = |exit| {
+        let out = sample
+            .kept_command()
+            .env("PATH", &path)
+            .env("GOCACHE", crate::common::go_seed::cache(sample.home.path()))
+            .env_remove("GOCACHEPROG")
+            .args(["run", "go.unit", "--json", "--limit", "30s"])
+            .output()
+            .unwrap();
+        let (doc, code) = crate::common::document(&out);
+        assert_eq!(code, exit, "{doc}");
+        doc
+    };
+    write(dir, "wide/wide_test.go", WIDE);
+    write(dir, "other/other_test.go", PLAIN);
+    run(0);
+    std::fs::remove_file(tmp.path().join("whole")).unwrap();
+    write(dir, "fixture_test.go", READER);
+    let doc = run(0);
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+    assert_eq!(doc["targets"][0]["cached_by_go"]["packages"], 1, "{doc}");
+    assert!(tmp.path().join("pipe.ok").exists());
+    assert!(!run(0)["targets"][0]["reused"].is_null());
+    let broken = WIDE.replace("// fail", "t.Fatal()");
+    let edited = READER.replace("TestRead", "TestAgain");
+    write(dir, "wide/wide_test.go", &broken);
+    write(dir, "fixture_test.go", &edited);
+    let doc = run(1);
+    assert_eq!(doc["cases"]["failed"], 1, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+}
+
+const PLAIN: &str = "package fixture\nimport \"testing\"\nfunc TestQuiet(t *testing.T) {}\n";
+const READER: &str = r#"package fixture
+import ("os"; "testing")
+func TestRead(t *testing.T) {
+    if p := os.Getenv("PAIR"); p != "" {
+        b, err := os.ReadFile(p)
+        if err != nil || string(b) != "met" { t.Fatal(err) }
+        if err := os.WriteFile(p + ".ok", b, 0600); err != nil { t.Fatal(err) }
+    }
+}
+"#;
+const WIDE: &str = r#"package wide
+import ("os"; "os/exec"; "testing")
+func TestWrite(t *testing.T) {
+    if err := exec.Command("true").Run(); err != nil { t.Fatal(err) }
+    if p := os.Getenv("PAIR"); p != "" {
+        if err := os.WriteFile(p, []byte("met"), 0600); err != nil { t.Fatal(err) }
+    }
+    // fail
+}
+"#;
+
+fn paired_go(root: &std::path::Path) -> String {
+    let body = format!(
+        r#"if [ "$1" = test ]; then
+    case " $* " in
+        *" ./... "*) touch '{0}/whole' ;;
+        *) if [ ! -f '{0}/whole' ]; then export PAIR='{0}/pipe'; fi ;;
+    esac
+fi"#,
+        root.display()
+    );
+    crate::common::fixture::shim(root, "go", &body)
+}
+
+/// A target with only ordinary packages should still start Go while it asks what they import.
+#[test]
+fn ordinary_packages_do_not_wait_for_the_import_list() {
+    let sample = project(PLAIN);
+    sample.machine("cpu=4");
+    let tmp = tempfile::tempdir().unwrap();
+    let pipe = tmp.path().join("ready");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let body = format!(
+        r#"if [ -f '{0}/arm' ]; then
+    case "$*" in
+        list*XTestImports*) cat '{0}/ready' > '{0}/met' ;;
+        test*) echo started > '{0}/ready' ;;
+    esac
+fi"#,
+        tmp.path().display()
+    );
+    let path = crate::common::fixture::shim(tmp.path(), "go", &body);
+    let dir = sample.dir.path();
+    let check = || {
+        let (doc, exit) = run(&sample, dir, &["--limit", "15s"], &[("PATH", &path)]);
+        assert_eq!(exit, 0, "{doc}");
+    };
+    write(dir, "other/other_test.go", PLAIN);
+    check();
+    write(tmp.path(), "arm", "");
+    write(dir, "fixture_test.go", &PLAIN.replace("Quiet", "New"));
+    check();
+    assert_eq!(std::fs::read(tmp.path().join("met")).unwrap(), b"started\n");
+}
