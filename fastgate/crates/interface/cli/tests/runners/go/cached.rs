@@ -95,6 +95,45 @@ fn service_guard_keeps_ordinary_substring_results() {
     assert_eq!(passes(&sample, &args), json!({"packages": 1, "cases": 1}));
 }
 
+/// A new checkout can plan both calls immediately. Its packages can have changed since the
+/// other checkout ran, so only the current list may decide which ones have to run fresh.
+#[test]
+fn a_new_worktree_uses_the_mixed_hint_but_rechecks_the_packages() {
+    let sample = project(PLAIN);
+    sample.machine("cpu=4");
+    let dir = sample.dir.path();
+    let reader = r#"package reader
+import ("os/exec"; "testing")
+func TestInput(t *testing.T) {
+    data, err := exec.Command("cat", "input").Output()
+    if err != nil || string(data) != "good" { t.Fatal("child saw bad input") }
+}
+"#;
+    write(dir, "reader/reader_test.go", reader);
+    write(dir, "reader/input", "good");
+    crate::common::commit(dir, "Two packages");
+    let (seed, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "{seed}");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let tree = tmp.path().join("new");
+    let path = tree.to_str().unwrap();
+    crate::common::git(dir, &["worktree", "add", "-q", "--detach", path]);
+    write(&tree, "reader/input", "bad");
+    let (doc, exit) = run(&sample, &tree, &["--no-fail-fast"], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["cases"]["failed"], 1, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+
+    // No ordinary package remains. A stale hint must fall back to the full selection.
+    std::fs::remove_file(tree.join("fixture_test.go")).unwrap();
+    let (only, exit) = run(&sample, &tree, &[], &[]);
+    assert_eq!(exit, 1, "{only}");
+    assert_eq!(only["cases"]["failed"], 1, "{only}");
+    assert!(log.contains("1 packages run fresh beside 1"), "{log}");
+}
+
 /// The two test binaries must meet at the pipe. With the original wildcard command the shim
 /// leaves both alone and there is no meeting. The limit only bounds a broken handshake.
 #[test]

@@ -47,6 +47,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6027 | 3 | a command left a process running | Make it wait for everything that it starts. A server belongs into a resource. The log names the program |
 | FG6030 | 2 | a `--filter` or `--case` fits no test | Read the names in `fastgate last`, or in the log |
 | FG6031 | 3 | fastgate can't start its memory guard | In CI: `09_wiring.md` § In CI. On a person's machine ask the user, because the user's systemd is broken there |
+| FG6034 | warning | a failed check lost an input or its contents changed, or a shared build's inputs or compiler changed | Run again to test the current code. A new file alone does not date a failed result |
 | FG6036 to FG6038, FG6042, FG2048, FG2051 | 3 or a warning | a file changed or was read behind a pass | `04_reuse.md` § How fastgate checks itself and § Files that a run writes |
 | FG6039 | warning | a line of `.fastgate/skip.yaml` names no test | The test was renamed or removed. Correct the line or remove it |
 | FG6045 | warning | the shell chose another Rust than `rust-toolchain.toml` pins | The pinned one ran. `02_config.md` § Which Rust a run uses |
@@ -112,7 +113,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2063 | a build or type check with the current settings read a file that the boundary does not have, such as one that `include_str!` names or a type of another boundary | Add it to `reads`, or its boundary to `uses`. Until then a new machine checks nothing for an edit to it. After a settings change, `fastgate check` waits for evidence from a matching build. Earlier reads still select tests |
 | FG2068 | a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or of none | Write the line that the message names, `uses` or `reads`. Until then an edit to that file leaves the old pass standing. Only `fastgate check` looks for it, not the gate |
 | FG2064 | a `custom` calls `ctest`, so its pass counts no header | Give the boundary `language: c` |
-| FG2069 | no group selects a test file or Rust package | Add the folder to `files` or the crate name to `packages`. `when: asked` for one that runs only by name |
+| FG2069 | a test file, Rust package or listed case has no group, or Vitest coverage is uncertain | Check `files`, `packages`, `only` and `except`. If the Vitest config imports `include`, compare the resolved list with the selected folders. `when: asked` for one that runs only by name |
 | FG4024 | a script computes the name of a program, so the whole checkout counts | Say in `reads` what it opens (a recipe, a service, a `custom`), or write the name as it is |
 | FG4025 | a name in `checks.data-names` is gone | Remove it |
 | FG4026 | a tool or mise did not say its version, so no pass is stored | Repair what the message quotes. For a new clone that is often `mise trust <file>`: read the file first, because mise then runs commands that it holds |

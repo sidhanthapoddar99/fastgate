@@ -229,3 +229,27 @@ fn a_gate_after_an_edit_shares_one_listing_between_the_looks_before_the_queue() 
     let listed = calls.lines().filter(ignored).count();
     assert!(listed <= 6, "{listed} times:\n{calls}");
 }
+
+#[test]
+fn a_formatter_pass_follows_a_link_and_an_external_directory_keeps_no_pass() {
+    let project = Project::new();
+    let root = project.0.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("other.ts");
+    fs::write(&file, "export {}\n").unwrap();
+    std::os::unix::fs::symlink(&file, root.join("web/src/link.ts")).unwrap();
+    project.answers(false, "a file link");
+    project.answers(true, "unchanged");
+    fs::write(&file, "ugly\n").unwrap();
+    let (units, _) = project.gate(1);
+    assert!(units.iter().any(|unit| unit["status"] == "failed"));
+    fs::write(&file, "export {}\n").unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("web/src/external")).unwrap();
+    for _ in 0..2 {
+        let (units, _) = project.gate(0);
+        let format = units.iter().find(|unit| unit["tool"] == "oxfmt").unwrap();
+        assert!(format["reused"].is_null());
+        let reason = format["cache"]["why"].as_str().unwrap();
+        assert!(reason.contains("web/src/external"), "{reason}");
+    }
+}

@@ -72,7 +72,7 @@ impl Landing<'_> {
         let refused = |why| Stop::Refused { stage, why };
         match stage {
             Stage::Resolve => self.resolve().map_err(refused),
-            Stage::Lease => self.lease().map_err(refused),
+            Stage::Lease => self.lease().map_err(|why| self.wait_stop(stage, why)),
             Stage::Merge => self.merge().map_err(refused),
             Stage::Place => self.place(stage),
             Stage::Version => self.version().map_err(refused),
@@ -143,6 +143,9 @@ impl Landing<'_> {
         bound::holds(lease.lock(), &crate::lease::path(&common))?;
         bound::same(&common, found.common_id)?;
         git::require_real_history(&found.main, &common)?;
+        if self.driver.interrupted() {
+            return Ok(());
+        }
         lease.announce(&common, &holder);
         self.lease = Some(lease);
         Ok(())
@@ -197,7 +200,9 @@ impl Landing<'_> {
     fn place(&mut self, stage: Stage) -> Result<(), Stop> {
         let refused = |why| Stop::Refused { stage, why };
         let checkout = self.found().checkout.clone();
-        let held = self.lock(&checkout).map_err(refused)?;
+        let held = self
+            .lock(&checkout)
+            .map_err(|why| self.wait_stop(stage, why))?;
         if self.driver.interrupted() {
             return Err(Stop::Interrupted { stage });
         }
@@ -235,6 +240,14 @@ impl Landing<'_> {
         let lease = self.lease.as_ref().map(Lease::lock);
         let held = self.held.as_ref().map(|held| &held.lock);
         lease.into_iter().chain(held).collect()
+    }
+
+    fn wait_stop(&self, stage: Stage, why: Box<fastgate_diag::Diagnostic>) -> Stop {
+        if self.driver.interrupted() {
+            Stop::Interrupted { stage }
+        } else {
+            Stop::Refused { stage, why }
+        }
     }
 
     /// Takes `checkout`'s lock alone, after any run or gate there ends.

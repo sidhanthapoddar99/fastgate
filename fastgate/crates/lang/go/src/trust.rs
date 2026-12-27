@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 const FOLDER: &str = "fastgate";
 /// Holds the pattern's word since the last change that Go could not see.
 const MARK: &str = "mark";
+/// An empty file says a run of this module once found both kinds of package.
+const MIXED: &str = "mixed";
 /// A run that goes on, or was killed, with the state of the files when it started in its name.
 const OPEN: &str = "open-";
 
@@ -36,6 +38,7 @@ pub(crate) struct Trust {
     folder: PathBuf,
     /// File stamps, in-flight runs and lists of opened files belong to one worktree.
     local: PathBuf,
+    first: bool,
     root: PathBuf,
     before: Files,
     word: String,
@@ -78,6 +81,7 @@ impl Trust {
             cache: cache.to_owned(),
             folder,
             local,
+            first: !known,
             root,
             before,
             open,
@@ -85,9 +89,22 @@ impl Trust {
         })
     }
 
-    /// Go's lists of opened files that this checkout keeps.
+    /// A new checkout borrows only the order of work. Never open the marker or
+    /// follow a link in its place. A missing or stale hint can only cost time.
     pub(crate) fn lists(&self) -> Lists {
-        Lists::take(&self.cache, &self.local)
+        let mut lists = Lists::take(&self.cache, &self.local);
+        if self.first {
+            lists.mixed |= self
+                .folder
+                .join(MIXED)
+                .symlink_metadata()
+                .is_ok_and(|file| file.is_file() && file.len() == 0);
+        }
+        lists
+    }
+
+    pub(crate) fn note_mixed(&self) {
+        let _ = std::fs::File::create_new(self.folder.join(MIXED));
     }
 
     /// The flag that keeps Go from results saved before the last change it could not see. A `:` is

@@ -153,7 +153,7 @@ fn weakening(patch: &str) -> Vec<Diagnostic> {
         } else if number != 0
             && let Some(added) = line.strip_prefix('+')
         {
-            if let Some(why) = weakened(added, &removed) {
+            if let Some(why) = weakened(file, added, &removed) {
                 findings.push(
                     Diagnostic::error(&WEAKENED_TEST, why).at(Location::file(file).at(number, 1)),
                 );
@@ -164,13 +164,14 @@ fn weakening(patch: &str) -> Vec<Diagnostic> {
     findings
 }
 
-fn weakened(added: &str, removed: &BTreeMap<&str, (i128, &str)>) -> Option<String> {
+fn weakened(file: &str, added: &str, removed: &BTreeMap<&str, (i128, &str)>) -> Option<String> {
     let added = added.trim();
     if !["//", "# ", "--"]
         .into_iter()
         .any(|comment| added.starts_with(comment))
         && let Some(marker) = ["#[ignore]", "#[ignore =", ".skip", "xfail"]
             .into_iter()
+            .filter(|marker| *marker != ".skip" || !file.ends_with(".rs"))
             .find(|marker| {
                 added.match_indices(marker).any(|(at, token)| {
                     !added[at + token.len()..]
@@ -216,6 +217,16 @@ fn limit(line: &str) -> Option<(&str, (i128, &str))> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rust_iterators_skip_items_without_skipping_tests() {
+        let patch = "+++ b/lib.rs\n@@ -0,0 +1,2 @@\n+let tail = iter.skip(1);\n+#[ignore]\n\
+                     diff --git a/a.test.ts b/a.test.ts\n+++ b/a.test.ts\n@@ -0,0 +1 @@\n+test.skip()\n";
+        let got = weakening(patch);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[0].cause.contains("#[ignore]"));
+        assert!(got[1].cause.contains(".skip"));
+    }
 
     #[test]
     fn exclusions_and_relaxed_bounds_are_reported_at_the_added_lines() {

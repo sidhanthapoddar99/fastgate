@@ -4,15 +4,27 @@
 
 Changed
 
+- On Linux, C and C++ tests can reuse a pass in another worktree when CMake only checked whether a file or folder was readable. Reading the file still makes its contents count.
 - Removed `--cache-shadow` and its per-target `shadow` report. Use `--no-cache` for a fresh run. Automatic sampling still checks stored passes.
 - JSON consumers must switch from `fast_gate`, `fast_gate_cpu` and `fast_gate_memory` to `fastgate`, `fastgate_cpu` and `fastgate_memory`. The old names are gone.
 - A project without tests can pass `fastgate gate` and `fastgate run`. Both say "no test here yet". A missed filter, a skipped suite or a missing report still fails. A new Rust crate keeps its test group so the first test runs automatically.
 
 Fixed
 
+- Ctrl-C ends a merge lock wait promptly. A stopped recipe gets a chance to clean up before the run ends. On Unix a timed-out tool probe also stops descendants in its process group.
+- A CMake build can still start fastgate after its executable was replaced on Linux. During an update an older launcher leaves an unfamiliar memory retirement state to the newer launcher.
+- A single recipe input edit can now explain why a Rust group spans packages. A failed check warns when an existing input changed or disappeared. Files created during the run no longer trigger that warning. A service killed for memory appears once with the checks it affected.
+- Rust lists a test excluded by every group's name filters. A restricted Vitest group warns when an imported include prevents a coverage check.
+- Build size reports find nested Cargo workspaces. Core time reports flag external containers only when a run used a service whose commands name a container engine. Rust iterator calls to `skip` no longer look like disabled tests.
+- `fastgate improve` names checks with conflicting results even when they cost less than one percent of run time. It compares clean worktrees at the same commit and lists the failed case below the title. A failure can also name a previous pass of that case on the same recorded inputs.
 - Rust test discovery and individual cases now run through Cargo's configured target runner. A runner that changes a result can no longer be skipped.
 - On Linux, a check that needed a file watch stores no pass if the watch failed, exhausted the account's watches or lost events. A later change to an ignored input could previously leave it green.
 - An early worker refusal could leave old input after its report and hide the reason for stopping behind FG8011. An unreadable report now names the check.
+- A new worktree can start Go packages that need a fresh run alongside packages that Go can answer from its cache. It learns when to try this from another worktree and checks the current package list before splitting the work.
+- Lint checks files compiled only on macOS or Windows in fastgate's own workspace.
+- Ruff, mypy and oxlint reports can include new JSON fields. A missing required field still stops the check. Settings for other tools in `setup.cfg` no longer count as mypy settings.
+- A symbolic link in a checked folder no longer stops lint before the tool runs. Fastgate watches linked files and leaves a pass unsaved when it cannot account for a file the tool read.
+- A run can start with fewer threads and less memory when checks have to wait for earlier checks. It asks for more when those checks can start. A build waiting for another build in the same folder no longer makes a running check ask for more threads.
 
 ## 0.9.8
 

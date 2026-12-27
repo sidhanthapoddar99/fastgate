@@ -4,7 +4,6 @@ use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Item {
     code: Option<String>,
     filename: String,
@@ -25,14 +24,12 @@ struct Item {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Spot {
     row: u32,
     column: u32,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct FixItem {
     applicability: String,
     #[serde(rename = "edits")]
@@ -42,7 +39,6 @@ struct FixItem {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Edit {
     #[serde(rename = "content")]
     _content: String,
@@ -100,7 +96,7 @@ mod tests {
             cwd: Path::new("/tmp/fx"),
         };
         let text = include_str!("../../../../tests/fixtures/ruff-0.17.6.json");
-        let found = read(text, place).expect("read");
+        let found = crate::parse::check_fields(text, "filename", |s| read(s, place));
         assert_eq!(found.len(), 3);
         assert_eq!(found[0].file.as_deref(), Some("bad.py"));
         assert_eq!((found[0].line, found[0].column), (Some(1), Some(8)));

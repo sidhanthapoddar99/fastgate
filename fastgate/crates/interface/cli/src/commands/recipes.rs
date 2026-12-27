@@ -214,6 +214,7 @@ impl Kitchen<'_> {
         let making = Making {
             session: &session,
             check: &check,
+            cleanup_check: &self.lease.work_check(),
             dir,
             redactor: self.redactor,
             env: &|threads| self.lease.env_on(threads),

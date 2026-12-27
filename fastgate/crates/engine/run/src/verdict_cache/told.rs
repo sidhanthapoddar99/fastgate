@@ -81,3 +81,34 @@ impl Run<'_> {
         note.told.kept = Some(kept);
     }
 }
+
+impl Run<'_> {
+    /// Compare the two existing snapshots only on a failure that lost its input check.
+    /// A timestamp alone cannot show that the failing case ran against different code.
+    pub(super) fn tell_edits(
+        &mut self,
+        target: &str,
+        before: &super::Snapshot,
+        after: &super::Snapshot,
+    ) {
+        use super::{SharedChange, StaleSharedBuild, shown_changes};
+        use std::path::{Path, PathBuf};
+
+        let (before, after) = (before.inputs(), after.inputs());
+        let changed: Vec<PathBuf> = before
+            .edited_counted(after)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let (files, unnamed) = shown_changes(changed, |path: &Path| self.visible_ignored(path));
+        let stale = StaleSharedBuild {
+            change: SharedChange::Files,
+            files,
+            unnamed,
+        };
+        self.stale_shared_build.push((target.to_owned(), stale));
+    }
+}

@@ -66,6 +66,7 @@ pub(crate) struct Picked {
     pub(crate) changed: Vec<String>,
     /// Whether the run is over a change that holds Go source alone.
     pub(crate) only_go_source: bool,
+    pub(crate) wide: Option<crate::selection::inputs::Wide>,
     /// What the change set warns of, such as an index flag that can hide an edit from it.
     pub(crate) warnings: Vec<Diagnostic>,
     /// What the selection found out about the files that Git does not list, over a change set.
@@ -201,6 +202,7 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
         changed: Vec::new(),
         asked: Vec::new(),
         only_go_source: false,
+        wide: None,
         warnings: Vec::new(),
         tracked: None,
         seen: None,
@@ -239,6 +241,7 @@ pub(crate) fn from_plan(
         changed: plan.paths.iter().map(|trace| trace.path.clone()).collect(),
         asked: asked(loaded, plan),
         only_go_source: false,
+        wide: None,
         warnings: Vec::new(),
         tracked: None,
         seen: None,
@@ -525,6 +528,7 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
     picked.rust_scopes = made.rust_scopes;
     picked.tracked = made.tracked;
     picked.only_go_source = made.only_go_source;
+    picked.wide = made.wide;
     picked.warnings = made.warnings;
     picked.seen = made.seen;
     picked.rust_scopes.retain(|leaf, _| {
@@ -692,6 +696,7 @@ mod tests {
             changed: Vec::new(),
             asked: Vec::new(),
             only_go_source: false,
+            wide: None,
             warnings: Vec::new(),
             tracked: None,
             seen: None,

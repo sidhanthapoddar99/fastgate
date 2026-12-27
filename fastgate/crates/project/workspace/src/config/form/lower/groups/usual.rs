@@ -41,12 +41,15 @@ pub(super) struct TargetCheck<'a> {
 
 impl TargetCheck<'_> {
     pub(super) fn runs(&self, facts: &Facts<'_>, test: &str) -> bool {
-        if !within(test, self.cwd) || !facts.takes(self.tool, test) {
-            return false;
-        }
-        self.paths
-            .as_ref()
-            .is_none_or(|names| names.iter().any(|name| within(test, name)))
+        self.includes(test) && facts.takes(self.tool, test)
+    }
+
+    pub(super) fn includes(&self, test: &str) -> bool {
+        within(test, self.cwd)
+            && self
+                .paths
+                .as_ref()
+                .is_none_or(|names| names.iter().any(|name| within(test, name)))
     }
 
     pub(super) fn runs_all(&self, folder: &str) -> bool {

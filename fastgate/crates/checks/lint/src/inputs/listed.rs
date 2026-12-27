@@ -77,6 +77,8 @@ fn one(
     }
     match fastgate_base::fs::inspect::metadata(place.root, relative) {
         Ok(Some(entry)) if entry.is_file() => Ok(Some(shown)),
+        Ok(Some(entry)) if entry.is_symlink() && joined.is_file() => Ok(Some(shown)),
+        Err(_) if joined.is_file() => Ok(Some(shown)),
         Ok(Some(_)) => Err(format!("`{}` is not a regular file", slashed(relative))),
         Err(e) if e.kind() == std::io::ErrorKind::Other => {
             Err(format!("`{}`: {e}", slashed(relative)))

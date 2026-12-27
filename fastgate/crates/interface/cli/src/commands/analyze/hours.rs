@@ -126,7 +126,7 @@ fn page(told: &Told, asked: &Asked, read: &Read, (hours, by): (&Hours, &str)) ->
         return page.into_text();
     }
     page.line("");
-    page.line(three_numbers(&hours.cost));
+    three_numbers(&mut page, &hours.cost);
     match hours.by {
         By::Target => of_targets(&mut page, hours, read.projects.len() > 1),
         _ => of_runs(&mut page, hours, by),

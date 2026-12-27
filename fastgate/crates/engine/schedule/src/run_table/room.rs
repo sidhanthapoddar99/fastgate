@@ -67,6 +67,23 @@ impl Table {
         slots.saturating_add(jobs)
     }
 
+    /// A pool with spare slots and only running cases has nothing to start at this
+    /// look. A waiting case can stand for an entire backlog. A live build can still
+    /// gain compiler jobs. In either case keep the caller's ceiling.
+    pub fn quiet_width(&self) -> Option<u32> {
+        if self.cases.is_empty()
+            || self.turn.is_some()
+            || !self.waiting.is_empty()
+            || !self.silent.is_empty()
+            || !self.line.is_empty()
+            || self.wishes()
+        {
+            return None;
+        }
+        let held = self.in_use();
+        (held < self.slots).then_some(held)
+    }
+
     /// One slot kept free for Rust tests while a build compiles or a Rust target is starting and
     /// holds no test slot yet.
     pub(super) fn rust_kept(&self) -> u32 {

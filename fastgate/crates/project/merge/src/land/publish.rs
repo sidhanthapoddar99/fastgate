@@ -21,7 +21,10 @@ impl Landing<'_> {
         let found = self.found().clone();
         let receiving = owner::holder(&found.main, &found.into).map_err(refused)?;
         let held = match &receiving {
-            Some(checkout) => Some(self.lock(checkout).map_err(refused)?),
+            Some(checkout) => Some(
+                self.lock(checkout)
+                    .map_err(|why| self.wait_stop(stage, why))?,
+            ),
             None => None,
         };
         if self.driver.interrupted() {

@@ -69,6 +69,69 @@ fn a_run_that_waits_starts_and_grows_says_so_in_its_report_and_in_the_history() 
     assert_eq!(json!(kept[0].widths), doc["widths"]);
 }
 
+/// The two one-thread commands need each other. A wide command waits for both to end.
+/// With a peer, its exit must wake the second command without funding the third early.
+#[test]
+fn blocked_work_waits_to_take_threads_and_their_memory() {
+    blocked_pair(true);
+}
+
+#[test]
+fn blocked_work_does_not_inflate_the_first_grant() {
+    blocked_pair(false);
+}
+
+fn blocked_pair(beside: bool) {
+    if crate::common::guard_off() {
+        return;
+    }
+    let s = sample();
+    let app = GROW[0].1.replace("parallel: true", "parallel: false")
+        + r#"  later:
+    type: test
+    after: [app.first, app.second]
+    parallel: true
+    run: [sh, -ec, 'echo "$FASTGATE_LEASE_THREADS" > later']
+    reads: []
+"#;
+    s.config(&[(GROW[0].0, &app)]);
+    let peer = beside.then(|| held(&s, "peer", "15"));
+    let ready = start_signal(&s);
+    let run = s
+        .command()
+        .env(FIXED.0, FIXED.1)
+        .env("FG_TEST_THREAD_MEMORY_MIB", "256")
+        .args([
+            "run",
+            "--no-cache",
+            "--json",
+            "app.first",
+            "app.second",
+            "app.later",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = wait_for_first(ready);
+    drop(peer);
+    let output = run.wait_with_output().unwrap();
+    let doc: Value = serde_json::from_slice(&output.stdout).expect("a report");
+    assert!(started && output.status.success(), "{doc}");
+    let entries = doc["widths"]["entries"].as_array().unwrap();
+    let grants: Vec<_> = entries.iter().filter(|e| e["threads"] != 0).collect();
+    let pair = grants[usize::from(beside)];
+    assert_eq!(pair["threads"], 2, "{entries:?}");
+    assert_eq!(pair["memory_bytes"], 512_u64 << 20, "{entries:?}");
+    assert_eq!(
+        grants.last().unwrap()["memory_bytes"],
+        4_u64 << 30,
+        "{entries:?}"
+    );
+    let later = std::fs::read_to_string(s.dir.path().join("later")).unwrap();
+    assert_eq!(later.trim(), "16", "{entries:?}");
+}
+
 /// Its numbers would be those of the run that holds the grant.
 #[test]
 fn a_run_inside_another_run_has_no_widths_of_its_own() {

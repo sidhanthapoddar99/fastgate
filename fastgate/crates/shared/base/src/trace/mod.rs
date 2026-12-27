@@ -166,6 +166,9 @@ pub fn agg_target_span(name: &'static str, target: impl Into<String>) -> AggSpan
     }
 }
 
+/// Time verifying the inputs of a service that uses a container engine, after it served a check.
+pub const CONTAINER_SERVICE: &str = "container_service_proof";
+
 pub fn observe_command(command: &Command) {
     if let Some(rec) = RECORDER.get() {
         classify::observe_command(rec, command);

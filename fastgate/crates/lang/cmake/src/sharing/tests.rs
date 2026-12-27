@@ -163,3 +163,39 @@ fn the_linker_a_driver_runs_is_named_by_what_it_says_or_not_at_all() {
     assert!(linker_said("Frob linker 1.0\n").is_none());
     assert!(linker_said("").is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_replaced_executable_still_makes_a_startable_build_link() {
+    use std::time::{Duration, Instant};
+
+    const COPY: &str = "FG_CMAKE_REPLACED_COPY";
+    let temp = tempfile::tempdir().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    if std::env::var_os(COPY).as_deref() == Some(exe.as_os_str()) {
+        fs::remove_file(exe).unwrap();
+        let root = temp.path();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let folder = Folder::take(root, "build", root, deadline, &|| {}).unwrap();
+        Sharing::find(root).unwrap().prepare(&folder, root).unwrap();
+        assert!(folder.fastgate().is_file());
+        return;
+    }
+    let copy = temp.path().join("local-copy");
+    let mut cp = std::process::Command::new("cp");
+    assert!(
+        fastgate_base::launch::status(cp.arg(exe).arg(&copy))
+            .unwrap()
+            .success()
+    );
+    let mut command = std::process::Command::new(&copy);
+    command
+        .env(COPY, &copy)
+        .arg("a_replaced_executable_still_makes_a_startable_build_link");
+    let output = fastgate_base::launch::output(&mut command).unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && text.contains("1 passed"),
+        "{text}"
+    );
+}

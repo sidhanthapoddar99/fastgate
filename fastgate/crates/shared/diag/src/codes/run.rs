@@ -211,9 +211,9 @@ pub const SHARED_BUILD_CHANGED: Code = Code {
     id: "FG6034",
     exit: ExitClass::Failed,
     title: "inputs or compiler changed while the run was going",
-    explain: "One or more targets used a build another target of this run made after their own \
-inputs or compiler changed. Their result is for the code before the change and was not stored as \
-a reusable pass. Run again to test the current code.",
+    explain: "An input of a failed check changed or disappeared while it ran, or a check used a \
+shared build whose inputs or compiler changed. The result can be for older code. No pass was \
+stored for it. Run again to test the current code.",
     next: Some("fastgate run"),
 };
 

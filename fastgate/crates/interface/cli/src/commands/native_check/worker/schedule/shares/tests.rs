@@ -86,6 +86,27 @@ fn checks_run_side_by_side_only_as_far_as_the_memory_holds_them() {
 }
 
 #[test]
+fn only_one_build_can_start_in_a_folder() {
+    let mut needs = [need(Tool::Clippy, "a"), need(Tool::Clippy, "a")];
+    for item in &mut needs {
+        item.takes.threads = 4;
+    }
+    let rows = Rows::new(vec![0, 1], &needs, shared(8, 32));
+    assert_eq!(rows.wanted(), 4);
+}
+
+/// A waiting build cannot use more threads until the one writing its folder retires.
+#[test]
+fn a_busy_build_folder_does_not_ask_for_growth() {
+    let needs = [need(Tool::Clippy, "a"), need(Tool::Clippy, "a")];
+    let mut rows = Rows::new(vec![0, 1], &needs, shared(4, 32));
+    assert_eq!(rows.start(), Some((0, on(4))));
+    assert_eq!(rows.wanted(), 4);
+    rows.ended(0, false);
+    assert!(rows.wanted() > 4);
+}
+
+#[test]
 fn a_second_build_gets_the_jobs_left_by_the_first_and_by_one_large_crate() {
     let two = [need(Tool::Clippy, "a"), need(Tool::Clippy, "b")];
     let jobs = |threads, gib| {

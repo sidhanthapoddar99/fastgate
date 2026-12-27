@@ -41,6 +41,7 @@ pub(super) struct Case {
 pub(super) struct Inventory {
     pub cases: Vec<Arc<Case>>,
     pub skipped: Vec<CaseResult>,
+    pub uncovered: Option<String>,
 }
 
 /// Which of a binary's listed cases a target runs and which it reports as skipped.
@@ -126,6 +127,14 @@ fn choose(
     for name in all {
         let ignored = ignored.contains(&name);
         if !choice.selects(modules, &name, ignored) {
+            if !ignored
+                && choice.filter.is_none()
+                && !matches!(choice.mode, RunIgnored::Only)
+                && inventory.uncovered.is_none()
+                && !another_group(ctx, &name)
+            {
+                inventory.uncovered = Some(format!("{} {name}", binary.id));
+            }
             continue;
         }
         let id = CaseId(format!("{} {name}", binary.id));
@@ -151,6 +160,28 @@ fn choose(
         }
     }
     Ok(())
+}
+
+/// When another group of this workspace could take the name, leave it to that group.
+/// A different build or package selection may make the same name mean another case.
+fn another_group(ctx: &RunCtx<'_>, name: &str) -> bool {
+    let RunKind::Rust(here) = &ctx.run.kind else {
+        return true;
+    };
+    ctx.config.runs.values().any(|run| {
+        let RunKind::Rust(other) = &run.kind else {
+            return false;
+        };
+        if other.build.manifest_declared != here.build.manifest_declared
+            || other.doc_only
+            || matches!(other.run_ignored, RunIgnored::Only)
+        {
+            return false;
+        }
+        let prefixes = &other.case_prefixes;
+        let selected = (!prefixes.is_empty()).then(|| prefixes.iter().any(|p| name.starts_with(p)));
+        other.names.select(name, selected)
+    })
 }
 
 /// One listing call as it ended: its stderr, kept for the log, and its names or why it has none.

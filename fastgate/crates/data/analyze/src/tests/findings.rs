@@ -603,3 +603,41 @@ fn a_suggestion_wins_the_end_of_its_target_or_no_more_than_was_measured_of_it() 
     let old = costs.can_win(("FG6914:test:api:", 5), 6, None);
     assert_eq!(old, Err(NoTime::Older));
 }
+
+#[test]
+fn a_small_or_overlapping_failure_still_names_the_check() {
+    let mut red = failed(saved(run("r", 1), 7), "random_text", "no");
+    red.targets[0].status = "failed".into();
+    let mut green = saved(run("g", 2), 7);
+    green.whole = secs(20_000);
+    let pair = |red: Command| {
+        let found = find(&[red, green.clone()]);
+        of(&found, Rule::RedAndGreen, Some("api")).expect("even below one percent")
+    };
+    assert_eq!(pair(red.clone()).time_ms, 80_000);
+    red.targets.push(target("web", 0, 100));
+    let finding = pair(red);
+    assert_eq!(finding.time_ms, 0);
+    assert!(finding.evidence.contains("random_text"));
+}
+
+#[test]
+fn only_known_clean_checkouts_share_failure_evidence() {
+    let mut red = failed(run("r", 1), "race", "no");
+    red.targets[0].status = "failed".into();
+    let mut green = run("g", 2);
+    green.worktree = "other".into();
+    for run in [&mut red, &mut green] {
+        run.commit = Some("c0ffee".into());
+        run.uncommitted = Some(0);
+        run.saved_ms = None;
+    }
+    let both = |red, green| of(&find(&[red, green]), Rule::RedAndGreen, Some("api"));
+    assert!(both(red.clone(), green.clone()).is_some());
+    let mut absent = green.clone();
+    absent.targets[0].wall = Duration::ZERO;
+    assert!(both(red.clone(), absent).is_none());
+    red.uncommitted = Some(1);
+    green.uncommitted = Some(1);
+    assert!(both(saved(red, 7), saved(green, 7)).is_none());
+}

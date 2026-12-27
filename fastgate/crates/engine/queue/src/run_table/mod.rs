@@ -223,6 +223,11 @@ impl Turns {
         Ok((held.collect(), table.wishes()))
     }
 
+    /// Only growth decisions need this snapshot. It never gives a slot back.
+    pub fn quiet_width(&self) -> Result<Option<u32>, String> {
+        Ok(read(&self.store.lock()?)?.quiet_width())
+    }
+
     /// The suite `member` waits no more, so it keeps no room.
     pub fn no_suite(&self, member: &str) -> Result<(), String> {
         self.ask(member, Ask::LongEnded).map(drop)

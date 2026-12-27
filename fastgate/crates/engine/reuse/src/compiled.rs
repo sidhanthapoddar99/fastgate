@@ -10,6 +10,8 @@ use std::path::PathBuf;
 pub enum CompiledDigest {
     #[serde(with = "hex32")]
     File([u8; 32]),
+    /// A read-access question, with its answer.
+    Readable(bool),
     Absent,
     Dir,
     Link(String),

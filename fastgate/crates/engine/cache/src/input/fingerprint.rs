@@ -126,6 +126,10 @@ fn capture(root: &Path, path: &Path, kind: InputKind) -> io::Result<Snapshot> {
     capture_at(root, path, kind, None, SystemTime::now())
 }
 
+pub(super) fn readable_digest(answer: bool) -> [u8; 32] {
+    [u8::from(answer); 32]
+}
+
 pub(super) fn capture_at(
     root: &Path,
     path: &Path,
@@ -134,6 +138,14 @@ pub(super) fn capture_at(
     now: SystemTime,
 ) -> io::Result<Snapshot> {
     match kind {
+        InputKind::CompiledReadable => {
+            let answer = fastgate_base::fs::beneath::readable(root, path)?;
+            return Ok(Snapshot {
+                digest: readable_digest(answer),
+                revision: None,
+                memo: None,
+            });
+        }
         InputKind::CompiledBytes => return compiled::capture_compiled_bytes(path, hint, now),
         InputKind::CompiledDir => return compiled::capture_compiled_dir(root, path, hint, now),
         InputKind::CompiledLink => return compiled::capture_compiled_link(path),

@@ -79,8 +79,6 @@ fn inspect<'a>(config: &str, keys: impl IntoIterator<Item = &'a str>) -> Result<
 }
 
 fn ini_keys(text: &str) -> impl Iterator<Item = &str> {
-    // ConfigParser accepts indented assignments and default values inherited by [mypy].
-    // Watch all assignments since a plugin can read and import files outside the source graph.
     ini_lines(text)
         .filter_map(|line| {
             line.trim()
@@ -91,9 +89,17 @@ fn ini_keys(text: &str) -> impl Iterator<Item = &str> {
 }
 
 fn ini_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().filter(|line| {
+    // ConfigParser inherits DEFAULT options. Other tools also use keys such as plugins.
+    let mut mypy = false;
+    text.lines().filter(move |line| {
         let trimmed = line.trim_start();
-        !trimmed.is_empty() && !trimmed.starts_with(['#', ';'])
+        if let Some(header) = trimmed.strip_prefix('[')
+            && let Some((section, _)) = header.rsplit_once(']')
+        {
+            mypy = matches!(section, "mypy" | "DEFAULT") || section.starts_with("mypy-");
+            return false;
+        }
+        mypy && !trimmed.is_empty() && !trimmed.starts_with(['#', ';'])
     })
 }
 
@@ -139,4 +145,24 @@ fn literal_path(config: &Path, cwd: &Path, path: &str) -> Option<PathBuf> {
 
 fn report_key(key: &str) -> bool {
     key.ends_with("_report") || matches!(key, "timing_stats" | "line_checking_stats")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_cfg_keeps_mypy_and_inherited_settings_only() {
+        let text = "[coverage:run]\nplugins = other\nmypy_path = discard\n\
+                    [mypy]\nmypy_path = src,\n    stubs\n[other]\nhtml_report = tmp\n";
+        assert!(inspect("setup.cfg", ini_keys(text)).is_ok());
+        assert_eq!(ini_paths(text), ["src", "stubs"]);
+        for section in ["DEFAULT", "mypy", "mypy-package.*"] {
+            let text = format!("[{section}]\n  plugins: real\n[mypy-app]\n");
+            assert!(matches!(
+                inspect("setup.cfg", ini_keys(&text)),
+                Err(MypyFault::Unverified(_))
+            ));
+        }
+    }
 }

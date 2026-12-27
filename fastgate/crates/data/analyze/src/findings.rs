@@ -28,15 +28,14 @@ use std::time::Duration;
 
 /// How many findings the answer about many runs has at most.
 pub const MOST: usize = 5;
-/// One part in so many of the time of all the runs is the least that is worth a line.
+/// The minimum fraction for timing advice. A check with conflicting results always matters.
 const WORTH: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Findings {
     /// The one with the most hours first.
     pub first: Vec<Finding>,
-    /// How many more there are, each with fewer hours. One below a hundredth of the time of the
-    /// runs is none.
+    /// How many more there are, each with fewer hours.
     pub more: usize,
 }
 
@@ -191,7 +190,10 @@ pub fn findings(runs: &[&Command], days: &[Day], most: usize) -> Findings {
         all.extend(found.map(|found| (project.clone(), found)));
     }
     let whole: Duration = runs.iter().map(|run| run.whole).sum();
-    all.retain(|(_, found)| !found.time().is_zero() && found.time() >= whole / WORTH);
+    all.retain(|(_, found)| {
+        let time = found.time();
+        found.rule == Rule::RedAndGreen || !time.is_zero() && time >= whole / WORTH
+    });
     all.sort_by_cached_key(|(project, found)| {
         let about = found
             .about

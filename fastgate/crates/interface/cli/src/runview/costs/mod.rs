@@ -18,7 +18,7 @@ mod why_ran;
 pub(crate) use asked::own_args;
 pub(crate) use proofs::{Leaf, leaves};
 pub(crate) use run_end::{
-    chain_line, line as run_end_line, queue_wait_line, unopened_lines as run_unopened_lines,
+    chain_line, line as run_end_line, notice_lines as run_notice_lines, queue_wait_line,
 };
 pub(crate) use rungs::Rung;
 pub(crate) use saved::LastSave;
@@ -54,6 +54,7 @@ pub(crate) struct Origin {
     pub widths: Option<Widths>,
     /// The targets it was to run.
     pub picked: Vec<String>,
+    pub wide: Option<crate::selection::inputs::Wide>,
     /// The same targets, each part of one by itself.
     pub leaves: Vec<Leaf>,
     /// The cases that were seen to end.
@@ -80,6 +81,7 @@ impl Origin {
             grant_threads: None,
             widths: None,
             picked: Vec::new(),
+            wide: None,
             leaves: Vec::new(),
             ended: Ended::default(),
             saved: LastSave::default(),
@@ -145,6 +147,12 @@ impl Costs {
         }
         if let Some(end) = self.end_set_by() {
             doc["end_set_by"] = end;
+        }
+        if let Some(line) = self.previously_passed() {
+            doc["previous_pass"] = json!(line);
+        }
+        if let Some(hint) = self.wide_selection() {
+            doc["wide_selection"] = json!(hint);
         }
         if let Some(unopened) = self.unopened_recipes() {
             doc["unopened_recipes"] = unopened;
@@ -310,6 +318,13 @@ pub(crate) fn of(
     };
     let whole_boot_ms = u64::try_from(whole.as_millis()).unwrap_or(u64::MAX);
     let began_ms = fastgate_base::time::boot_ms().saturating_sub(whole_boot_ms);
+    if let Some(widths) = &mut origin.widths {
+        widths.container_service = stages
+            .trace
+            .stages
+            .iter()
+            .any(|s| s.name == fastgate_base::trace::CONTAINER_SERVICE);
+    }
     let mut costs = Costs {
         code: rows(doc, "diagnostics")
             .find(|row| row["severity"] == "error")

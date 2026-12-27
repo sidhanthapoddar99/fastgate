@@ -1,6 +1,6 @@
 //! Reconsider CPU funding when a peer releases work or a worker settles.
 
-use super::{Batch, Driver, Failure, State, WorkerEvent, mpsc};
+use super::{Batch, Driver, Failure, JobId, State, WorkerEvent, mpsc};
 use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
 use std::time::Instant;
 
@@ -15,6 +15,8 @@ pub(super) struct Charge {
     over: Option<u32>,
     /// When it last looked for more threads.
     looked: Instant,
+    /// Demand at the previous dispatch. A newly ready command reads its width only once.
+    ready: u32,
 }
 
 impl Charge {
@@ -32,6 +34,7 @@ impl Charge {
             settled: None,
             over: None,
             looked: Instant::now(),
+            ready: 0,
         }
     }
 
@@ -45,16 +48,25 @@ impl Charge {
         &mut self,
         driver: &Driver<'_, '_>,
         batch: &mut Batch,
+        ready: &[JobId],
     ) -> Result<(), Failure> {
         let due = self.events.is_some() && self.looked.elapsed() >= LOOKS_AGAIN;
         let released = std::mem::take(&mut batch.capacity_changed) || due;
         let settled = settled(batch);
-        let changed = released || self.settled != Some(settled);
+        let config = &driver.work.loaded.config;
+        let available = self.events.as_ref().map_or(0, |_| {
+            ready.iter().fold(0u32, |total, id| {
+                total.saturating_add(ceiling(config, batch, id))
+            })
+        });
+        let newly_ready = available > self.ready;
+        self.ready = available;
+        let changed = released || newly_ready || self.settled != Some(settled);
         if !follows_queue(driver) || !changed && self.over.is_none() {
             return Ok(());
         }
         self.settled = Some(settled);
-        let needed = demand(&driver.work.loaded.config, batch);
+        let needed = demand(config, batch);
         if needed == 0 {
             return Ok(());
         }
@@ -76,8 +88,11 @@ impl Charge {
                 self.over = None;
                 batch.width = kept;
             }
-        } else if lends || released {
-            self.adjust(driver, batch, needed, released)?;
+        } else if self.events.is_some() && (lends || released || newly_ready) {
+            let wanted = runnable(config, batch, available).min(needed);
+            if lends || wanted > batch.width || released {
+                self.adjust(driver, batch, wanted, released || newly_ready)?;
+            }
         }
         Ok(())
     }
@@ -186,6 +201,41 @@ fn follows_queue(driver: &Driver<'_, '_>) -> bool {
     driver.owns_grant()
 }
 
+/// What can use more threads now. A fixed suite keeps just its slots. A running pool
+/// can have a backlog beyond the one launch visible in the table, so keep its ceiling.
+pub(super) fn runnable(
+    config: &fastgate_workspace::config::Config,
+    batch: &Batch,
+    ready: u32,
+) -> u32 {
+    let wishes = batch.suites.wishes();
+    let rust = |id: &JobId| super::super::super::is_rust(&config.runs[id.run_name()].kind);
+    if batch.active.keys().any(rust)
+        && let Some(table) = batch.suites.table()
+    {
+        match table.quiet_width() {
+            Ok(Some(held)) => return held.saturating_add(ready),
+            Err(_) => return batch.width,
+            Ok(None) => {}
+        }
+    }
+    let mut wanted = ready.saturating_add(batch.suites.held());
+    for (id, run) in &batch.active {
+        if rust(id) || wishes {
+            let held = batch.suites.slots(run.as_str());
+            wanted = wanted.saturating_add(ceiling(config, batch, id).saturating_sub(held));
+        }
+    }
+    wanted
+}
+
+fn ceiling(config: &fastgate_workspace::config::Config, batch: &Batch, id: &JobId) -> u32 {
+    let cases = super::order::cases(&batch.times, id);
+    fastgate_run::width::useful_width(&config.runs[id.run_name()].kind, cases)
+}
+
+/// The width we must retain the ability to reach. Narrowing permanently gives
+/// threads back, even those a blocked successor will need later.
 /// A queued job can use its ceiling. An already running command keeps
 /// exactly its initial width. A Rust target's cases can use every slot of the run, and so can a suite
 /// that has work for one more process.
@@ -193,6 +243,8 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
     let mut pending = 0u32;
     let mut pool = false;
     let mut demand = 0u32;
+    // Successors can become ready together. Conflicting build folders, in
+    // contrast, still take turns even after every predecessor has finished.
     let mut taken = batch.turns.taken(batch.active.keys());
     for id in batch.graph.nodes() {
         let state = batch.graph.state(id);
@@ -200,15 +252,13 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
             let kind = &config.runs[id.run_name()].kind;
             // Each case of a Rust target takes its own slot, so the run keeps them all.
             pool |= super::super::super::is_rust(kind);
-            let cases = super::order::cases(&batch.times, id);
-            let ceiling = fastgate_run::width::useful_width(kind, cases);
+            let ceiling = ceiling(config, batch, id);
             demand = demand.saturating_add(ceiling);
             if state == Some(State::Ready) {
-                let starts = !batch.graph.waits(id) && batch.turns.take(id, &mut taken);
-                pending = match starts {
-                    true => pending.saturating_add(ceiling),
-                    // It starts once another one ends, whose threads it then has.
-                    false => pending.max(ceiling),
+                pending = if batch.turns.take(id, &mut taken) {
+                    pending.saturating_add(ceiling)
+                } else {
+                    pending.max(ceiling)
                 };
             }
         }

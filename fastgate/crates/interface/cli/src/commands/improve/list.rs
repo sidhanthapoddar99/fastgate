@@ -114,7 +114,10 @@ impl List {
                 no_time: advice.wins.and_then(Result::err),
                 sure: advice.sure,
                 left_out: advice.aside,
-                message: finding.map(|(finding, _)| finding.message.clone()),
+                message: finding.map(|(finding, _)| match finding.rule {
+                    Rule::RedAndGreen => finding.evidence.clone(),
+                    _ => finding.message.clone(),
+                }),
                 next: finding.map(|(_, next)| next.clone()),
             }
         };

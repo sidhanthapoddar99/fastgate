@@ -6,7 +6,7 @@ use fastgate_diag::blocked::{Blocked, Step};
 use fastgate_diag::codes::run as code;
 use serde_json::Value;
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The faults a plain-text view prints. The log holds the others.
 const MOST: usize = 3;
@@ -14,7 +14,8 @@ const MOST: usize = 3;
 /// One line per fault that neither the verdict line nor a failed case shows, each followed by its
 /// notes when `noted`, and one line that counts the faults left out.
 pub(crate) fn lines(doc: &Value, noted: bool) -> Vec<String> {
-    let faults: Vec<(&Value, Cow<'_, str>)> = untold(doc).collect();
+    let mut faults: Vec<_> = untold(doc).collect();
+    faults.sort_by_key(|(fault, _)| killed(fault).is_none());
     let mut lines = Vec::new();
     for (fault, cause) in faults.iter().take(MOST) {
         lines.push(format!("✗ {}", text(fault, cause)));
@@ -72,17 +73,50 @@ pub(crate) fn of_target(doc: &Value, name: &str) -> Option<String> {
 
 /// The causes of a run's errors in the words of a reader. A target that needed a step that failed
 /// has no fault of its own, so its cause is that step, with all the targets it kept from running.
-pub(crate) struct Causes<'a>(Vec<Step<'a>>);
+pub(crate) struct Causes<'a> {
+    steps: Vec<Step<'a>>,
+    kills: BTreeMap<&'a str, BTreeSet<&'a str>>,
+}
+
+/// One service can stop several checks. Their individual diagnostics keep their target.
+fn killed(fault: &Value) -> Option<(&str, &str)> {
+    if fault["code"] != code::CANNOT_START.id {
+        return None;
+    }
+    resource_kill(fault["cause"].as_str()?)
+}
+
+fn resource_kill(cause: &str) -> Option<(&str, &str)> {
+    let (name, rest) = cause
+        .strip_prefix("target ")?
+        .split_once(" needs resources ")?;
+    let (_, why) = rest.split_once(": ")?;
+    fastgate_exec::isolation::killed_for_memory(why).then_some((name, why))
+}
 
 impl<'a> Causes<'a> {
     pub(crate) fn of(doc: &'a Value) -> Self {
         let errors = rows(doc, "diagnostics").filter(|d| d["severity"] == "error");
-        Self(Step::all(errors.filter_map(|d| d["cause"].as_str())))
+        let mut kills = BTreeMap::<_, BTreeSet<_>>::new();
+        for (name, why) in errors.clone().filter_map(killed) {
+            kills.entry(why).or_default().insert(name);
+        }
+        let steps = Step::all(errors.filter_map(|d| d["cause"].as_str()));
+        Self { steps, kills }
     }
 
     pub(crate) fn say<'b>(&self, cause: &'b str) -> Cow<'b, str> {
-        let step = Blocked::read(cause)
-            .and_then(|blocked| self.0.iter().find(|step| step.by.step == blocked.by.step));
+        if let Some((_, why)) = resource_kill(cause)
+            && let Some(names) = self.kills.get(why)
+        {
+            let names = names.iter().copied().collect::<Vec<_>>().join(", ");
+            return format!("{why}. Affected checks: {names}").into();
+        }
+        let step = Blocked::read(cause).and_then(|blocked| {
+            self.steps
+                .iter()
+                .find(|step| step.by.step == blocked.by.step)
+        });
         step.map_or(Cow::Borrowed(cause), |step| step.to_string().into())
     }
 }
@@ -110,11 +144,11 @@ fn untold(doc: &Value) -> impl Iterator<Item = (&Value, Cow<'_, str>)> {
         let own = fault["cause"].as_str().unwrap_or_default();
         let cause = causes.say(own);
         // A step that failed is why its targets have no result, whatever failed beside it.
-        let is_step = matches!(cause, Cow::Owned(_));
+        let grouped = matches!(cause, Cow::Owned(_));
         let shown = fault["severity"] == "error"
             && (no_case_failed
                 || tool.is_some()
-                || is_step
+                || grouped
                 || (fault["code"] == code::INTERRUPTED.id && !waited(fault, own)))
             && said != Some(&*cause)
             && seen.insert(tool.map_or_else(|| cause.clone().into_owned(), str::to_owned));
@@ -235,6 +269,24 @@ mod tests {
             lines(&doc("red", "", &[plain], &[]), true),
             ["✗ target `x` failed"]
         );
+    }
+
+    #[test]
+    fn a_killed_resource_comes_first_once_with_every_affected_check() {
+        let mut faults = vec![fault("a", "one"), fault("b", "two"), fault("c", "three")];
+        for name in ["api", "web", "api"] {
+            let cause = format!(
+                "target {name} needs resources db: resource `db` was killed for memory. Raise `container-memory`"
+            );
+            faults
+                .push(json!({"severity": "error", "code": code::CANNOT_START.id, "cause": cause}));
+        }
+        let red = doc("red", "", &faults, &[json!({})]);
+        let shown = lines(&red, true);
+        assert!(shown[0].contains("killed for memory"), "{shown:?}");
+        assert!(shown[0].contains("api, web"), "{shown:?}");
+        assert_eq!(shown.join(" ").matches("killed for memory").count(), 1);
+        assert!(shown.last().unwrap().contains("1 more"));
     }
 
     fn blocked(target: &str, step: &str) -> Value {

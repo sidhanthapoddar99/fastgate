@@ -24,7 +24,16 @@ pub(super) fn kept(service: &ServiceDef) -> Env {
 /// variables they see and the services it depends on. Two checkouts with the same answer can share
 /// it.
 pub fn service_content(loaded: &Loaded, name: &str, home: &Path) -> Result<String, String> {
-    content(loaded, name, home, &mut Vec::new())
+    content(loaded, name, home, &mut Vec::new(), false)
+}
+
+/// This service actually served a borrower. A reservation alone says nothing about CPU use.
+pub(in crate::session::resources) fn served(
+    loaded: &Loaded,
+    name: &str,
+    home: &Path,
+) -> Result<String, String> {
+    content(loaded, name, home, &mut Vec::new(), true)
 }
 
 fn content(
@@ -32,6 +41,7 @@ fn content(
     name: &str,
     home: &Path,
     open: &mut Vec<String>,
+    used: bool,
 ) -> Result<String, String> {
     let service = definition(loaded, name)?;
     if open.iter().any(|outer| outer == name) {
@@ -40,12 +50,14 @@ fn content(
     open.push(name.to_owned());
     let spec = &loaded.project.resource[name].value;
     let before = service.depends_on.iter();
-    let before = before.map(|other| content(loaded, &other.value, home, open));
+    let before = before.map(|other| content(loaded, &other.value, home, open, used));
     let before = before.collect::<Result<Vec<_>, _>>()?;
     open.pop();
     let root = &loaded.root;
     let until = Instant::now() + LOOK;
-    let files = files(loaded, name, home, until)?;
+    let (files, container) = files(loaded, name, home, until)?;
+    let _span = (used && container)
+        .then(|| fastgate_base::trace::span(fastgate_base::trace::CONTAINER_SERVICE));
     let files = proof::fingerprint(root, files, until, None)?;
     let place = (!service.writes.is_empty()).then_some(root);
     let all = (
@@ -68,7 +80,7 @@ fn files(
     name: &str,
     home: &Path,
     until: Instant,
-) -> Result<BTreeSet<PathBuf>, String> {
+) -> Result<(BTreeSet<PathBuf>, bool), String> {
     let (root, spec) = (&loaded.root, &loaded.project.resource[name].value);
     let private = crate::resource_command::private_area(root, home);
     let reads = spec.input_patterns(root);
@@ -77,8 +89,9 @@ fn files(
     let vars = spec.bindings();
     files.extend(crate::verdict_cache::resource_names(root, spec, &vars));
     files.extend(crate::verdict_cache::service_folders(loaded, spec)?);
-    files.extend(crate::verdict_cache::service_files(loaded, name)?);
-    Ok(files)
+    let (scripts, container) = crate::verdict_cache::service_files(loaded, name)?;
+    files.extend(scripts);
+    Ok((files, container))
 }
 
 /// The files that count for a service, as they were at one moment.
@@ -90,7 +103,7 @@ impl Files {
         name: &str,
         home: &Path,
     ) -> Result<Self, String> {
-        let files = files(loaded, name, home, Instant::now() + LOOK)?;
+        let (files, _) = files(loaded, name, home, Instant::now() + LOOK)?;
         let each = files.into_iter().map(|file| {
             let there = inspect::identity(&loaded.root, &file).ok().flatten();
             (file, there)

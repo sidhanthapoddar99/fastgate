@@ -3,8 +3,8 @@
 use super::{
     Ctx, Diagnostic, Failure, File, Graph, Home, Lease, Outcome, Queue, Request, Role, RunId,
     Settled, StartWait, Supervised, Work, WorkerPlan, builds, code, fault, finish, forecast,
-    interrupted_outcome, jobs, keep_timings, launch_graph, launch_role, look, output_fault,
-    queue_fault, request, serial_width, supervised, with_handoff_waits,
+    interrupted_outcome, keep_timings, launch_graph, launch_role, look, output_fault, queue_fault,
+    request, serial_width, supervised, with_handoff_waits,
 };
 use crate::commands::cache::daily::make_room;
 use crate::commands::resources::funding;
@@ -98,7 +98,7 @@ impl Starter<'_> {
         let mut request = request(queue, work)?;
         serial_width(work, &mut request.ask);
         if let Some(graph) = &graph {
-            request.ask.threads_max = jobs::max_width(work, graph).max(request.ask.threads_min);
+            work.size_threads(&mut request.ask, Some(graph));
             let (threads, memory) = queue.stable_capacity(&request)?;
             (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
         }

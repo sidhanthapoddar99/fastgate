@@ -184,3 +184,29 @@ fn a_rust_package_left_out_of_every_group_is_named_once() {
     assert!(warnings(other).is_empty());
     assert!(warnings("language: rust\npaths: [b/**]\ntest: false\n").is_empty());
 }
+
+#[test]
+fn restricted_vitest_groups_say_when_imported_names_hide_coverage() {
+    let settings =
+        "import { names } from './patterns'; export default { test: { include: names } };";
+    let group = "language: typescript\npaths: [src/**]\nlint: false\nformat: false\n\
+                 typecheck: false\ntest: { unit: { files: [src/unit] } }\n";
+    let loaded = Project::new(&[
+        (".fastgate/boundaries/web.yaml", group),
+        ("package.json", r#"{"devDependencies":{"vitest":"1"}}"#),
+        ("vitest.config.ts", settings),
+        ("patterns.ts", "export const names = ['**/*.check.ts'];"),
+        ("src/unit/a.test.ts", ""),
+        ("src/other/b.check.ts", ""),
+    ])
+    .loaded();
+    assert!(
+        loaded.warnings.iter().any(|d| {
+            d.code.id == "FG2069"
+                && d.cause.contains("vitest.config.ts")
+                && d.cause.contains("include")
+        }),
+        "{:?}",
+        loaded.warnings
+    );
+}

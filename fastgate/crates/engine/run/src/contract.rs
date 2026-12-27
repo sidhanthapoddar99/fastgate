@@ -63,6 +63,8 @@ pub struct RunCtx<'a> {
     pub root: &'a Path,
     pub target: &'a str,
     pub run: &'a Run,
+    /// The full set of configured checks, including ones that run only by name.
+    pub config: &'a fastgate_workspace::config::Config,
     /// This target's folder for this run, made by this run alone: its report and any tool config.
     pub folder: &'a fastgate_base::fs::claimed::Claimed,
     /// The run's own folder, which its coordinator made and every worker of the run verified. Work

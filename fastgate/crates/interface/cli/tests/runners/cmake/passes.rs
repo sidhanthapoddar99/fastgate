@@ -212,3 +212,104 @@ fn a_pass_rests_on_what_cmake_read_above_the_boundary() {
         passes(&project.run(&["c.unit"]));
     }
 }
+
+/// Two worktrees have different Git pointers. Only a reader can tell them apart.
+#[cfg(target_os = "linux")]
+#[test]
+fn cmake_exists_distinguishes_a_probe_from_a_read_in_another_worktree() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let root = project.sample.dir.path();
+    fs::remove_dir_all(root.join(".fastgate-settings")).expect("removed");
+    let beside = tempfile::tempdir().expect("a folder");
+    let lists = super::project::CXX_LISTS;
+    let probe = r#"if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")"#;
+    for (name, body) in [
+        (
+            "read",
+            r#"file(READ "${CMAKE_CURRENT_SOURCE_DIR}/.git" contents)"#,
+        ),
+        ("probe", "set(found TRUE)"),
+    ] {
+        project.write(
+            "CMakeLists.txt",
+            &format!("{lists}\n{probe}\n{body}\nendif()\n"),
+        );
+        commit(root, name);
+        let trees = ["one", "two"].map(|side| {
+            let tree = beside.path().join(format!("{name}-{side}"));
+            git(
+                root,
+                &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()],
+            );
+            tree
+        });
+        let run = |index: usize| project.run_in(&trees[index], &["c.unit"], &[]);
+        passes(&run(0));
+        assert_reused(&run(0).0, &["c.unit"]);
+        let there = run(1);
+        passes(&there);
+        if name == "probe" {
+            assert_reused(&there.0, &["c.unit"]);
+        } else {
+            assert!(there.0["targets"][0]["reused"].is_null(), "{:#}", there.0);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cmake_exists_accepts_a_git_folder_and_a_worktree_pointer_in_either_order() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let root = project.sample.dir.path();
+    fs::remove_dir_all(root.join(".fastgate-settings")).unwrap();
+    let beside = tempfile::tempdir().unwrap();
+    for first in [true, false] {
+        let probe = r#"if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+  set(found TRUE)
+endif()"#;
+        let lists = super::project::CXX_LISTS;
+        project.write("CMakeLists.txt", &format!("{lists}\n{probe}\n# {first}\n"));
+        commit(root, "A Git folder or pointer");
+        let tree = beside.path().join(first.to_string());
+        let path = tree.to_str().unwrap();
+        git(root, &["worktree", "add", "-q", "--detach", path]);
+        let (from, to) = if first {
+            (root, &*tree)
+        } else {
+            (&*tree, root)
+        };
+        let run = |dir| project.run_in(dir, &["c.unit"], &[]);
+        passes(&run(from));
+        assert_reused(&run(to).0, &["c.unit"]);
+    }
+}
+
+/// The program takes the bytes, even though the configure step only checked readability.
+#[cfg(target_os = "linux")]
+#[test]
+fn cmake_exists_does_not_hide_a_tracked_runtime_input() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let lists = super::project::CXX_LISTS;
+    let probe = r#"if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/input")
+  target_compile_definitions(limit_test PRIVATE DATA="${CMAKE_CURRENT_SOURCE_DIR}/input")
+endif()"#;
+    project.write("CMakeLists.txt", &format!("{lists}\n{probe}\n"));
+    project.write("input", "1");
+    project.write(
+        "limit_test.cpp",
+        "#include <cstdio>\nint main() { auto f = fopen(DATA, \"r\"); return !f || fgetc(f) != '1'; }\n",
+    );
+    commit(project.sample.dir.path(), "A runtime input");
+    let run = || project.run(&["c.unit"]);
+    passes(&run());
+    assert_reused(&run().0, &["c.unit"]);
+    project.write("input", "2");
+    let (doc, exit) = run();
+    assert_eq!(exit, 1, "{doc:#}");
+}
