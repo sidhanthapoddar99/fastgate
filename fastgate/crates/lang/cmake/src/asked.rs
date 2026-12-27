@@ -196,12 +196,7 @@ fn take_probes(
         if !seen.starts
             && !seen.written.contains(&path)
             && let Ok(answer) = readable(own.root, &path)
-            && old.is_some() == answer
-            && old.is_none_or(|stamp| {
-                stamp.is_some_and(|stamp| {
-                    !stamp.touched_since(started) && Stamp::of(&path) == Some(stamp)
-                })
-            })
+            && stable(&path, old, answer, started)
         {
             probes.insert(path, answer);
         } else {
@@ -209,6 +204,23 @@ fn take_probes(
         }
     }
     probes
+}
+
+/// The checkout walk lists files. A folder needs its own proof that it
+/// predates configure, since a newly created one could reverse a missing answer.
+fn stable(path: &Path, old: Option<&Option<Stamp>>, answer: bool, started: Moment) -> bool {
+    match old {
+        Some(Some(stamp)) => {
+            answer && !stamp.touched_since(started) && Stamp::of(path) == Some(*stamp)
+        }
+        Some(None) => false,
+        None if !answer => true,
+        None => fs::symlink_metadata(path).is_ok_and(|meta| {
+            meta.is_dir()
+                && fastgate_base::fs::file::changed(&meta)
+                    .is_some_and(|when| !crate::changes::since(when, started))
+        }),
+    }
 }
 
 /// A name that is not UTF-8 cannot stand in a trace.

@@ -22,14 +22,17 @@ pub fn readable(root: &Path, path: &Path) -> io::Result<bool> {
     {
         use rustix::fs::{Access, access};
         let name = path.strip_prefix(root).map_err(io::Error::other)?;
-        match Beneath::open(root)?.regular(name)? {
-            None => Ok(false),
-            Some(true) => {
-                access(path, Access::READ_OK)?;
-                Ok(true)
-            }
-            Some(false) => Err(io::Error::other("expected a regular file")),
+        let file = match resolve(&Beneath::open(root)?, name, OFlags::PATH) {
+            Ok(file) => file,
+            Err(Errno::NOENT) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let meta = file.metadata()?;
+        if !meta.is_file() && !meta.is_dir() {
+            return Err(io::Error::other("expected a regular file or directory"));
         }
+        access(path, Access::READ_OK)?;
+        Ok(true)
     }
     #[cfg(not(target_os = "linux"))]
     {
