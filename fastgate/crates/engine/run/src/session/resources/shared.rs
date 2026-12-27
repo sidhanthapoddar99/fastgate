@@ -39,7 +39,7 @@ impl Batch<'_> {
         let exports: Exports =
             serde_json::from_slice(&bytes).map_err(|_| "invalid shared resource handoff")?;
         let spec = &self.loaded.project.resource[name].value;
-        let content = super::service::service_content(self.loaded, name, self.grant.home())?;
+        let content = super::service::served(self.loaded, name, self.grant.home())?;
         if content != exports.generation
             || exports.name != name
             || spec.share != fastgate_workspace::config::keys::resource::Share::Run

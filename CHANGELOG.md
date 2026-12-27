@@ -12,7 +12,7 @@ Fixed
 
 - A single recipe input edit can now explain why a Rust group spans packages. A failed run warns when its recorded files changed. A service killed for memory appears once with the checks it affected.
 - Rust lists a test excluded by every group's name filters. A restricted Vitest group warns when an imported include prevents a coverage check.
-- Build size reports find nested Cargo workspaces. Core time reports explain which containers are excluded. Rust iterator calls to `skip` no longer look like disabled tests.
+- Build size reports find nested Cargo workspaces. Core time reports flag external containers only when a run used a service whose commands name a container engine. Rust iterator calls to `skip` no longer look like disabled tests.
 - `fastgate improve` names checks with conflicting results even when they cost less than one percent of run time. It compares clean worktrees at the same commit and lists the failed case below the title. A failure can also name a previous pass of that case on the same recorded inputs.
 - Rust test discovery and individual cases now run through Cargo's configured target runner. A runner that changes a result can no longer be skipped.
 - On Linux, a check that needed a file watch stores no pass if the watch failed, exhausted the account's watches or lost events. A later change to an ignored input could previously leave it green.

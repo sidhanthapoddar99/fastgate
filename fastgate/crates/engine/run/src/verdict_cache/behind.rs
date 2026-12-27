@@ -321,7 +321,7 @@ fn index(loaded: &Loaded, repo: &Repo) -> PathBuf {
 
 /// The scripts behind the commands of a service, or every file of the checkout where one hides a
 /// name and the service has no `reads`, from the project's main folder.
-pub(crate) fn service_files(loaded: &Loaded, name: &str) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn service_files(loaded: &Loaded, name: &str) -> Result<(Vec<PathBuf>, bool), String> {
     // The files are those of the first look, and what stands in a script is read now.
     let look = Look::new(loaded, Box::new(super::looked::files(loaded)?));
     let said = loaded.project.resource[name].value.says_reads();
@@ -331,7 +331,10 @@ pub(crate) fn service_files(loaded: &Loaded, name: &str) -> Result<Vec<PathBuf>,
         false => look.checkout.paths().map(|path| look.whole(path)).collect(),
     };
     let own = |path: PathBuf| Some(path.strip_prefix(&loaded.root).ok()?.to_owned());
-    Ok(paths.into_iter().filter_map(own).collect())
+    Ok((
+        paths.into_iter().filter_map(own).collect(),
+        !behind.engines.is_empty(),
+    ))
 }
 
 /// The scripts behind the commands of `spec`, a part of a service, from the project's main folder.

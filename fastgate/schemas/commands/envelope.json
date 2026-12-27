@@ -186,6 +186,7 @@
           "description": "In the order in which they came. Each holds until the next one.",
           "items": { "$ref": "#/$defs/width" }
         },
+        "container_service": { "type": "boolean", "description": "A service used a container engine whose CPU use may be outside the run." },
         "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." }
       }
     },

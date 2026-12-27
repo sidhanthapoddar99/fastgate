@@ -73,8 +73,11 @@ fn the_core_time_that_nobody_measured_is_one_number_of_targets() {
     kept.extend([("bbbb00000002", 8), ("cccc00000003", 7)].map(|(id, at)| whole(id, at)));
     sample.keep(&kept);
     let text = stdout(&sample.run(&["analyze"]));
+    assert!(
+        !text.contains("excludes containers outside the run"),
+        "{text}"
+    );
     for part in [
-        "excludes containers outside the run",
         "(2 checks unknown)",
         "of these runs, 2 checks lack their core time",
     ] {

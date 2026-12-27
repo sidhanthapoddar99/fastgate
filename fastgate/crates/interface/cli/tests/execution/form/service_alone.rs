@@ -150,3 +150,22 @@ fn two_worktrees_that_change_the_data_of_a_service_have_one_each() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn core_time_warns_only_for_a_container_service_that_was_used() {
+    use crate::common::stdout;
+
+    let service = "services:\n  s:\n    run: [sh, start]\n    reads: []\n";
+    let note = "excludes containers outside the run";
+    for (start, expected) in [("true\n", false), ("./docker run db\n", true)] {
+        let project = project(service, &[("start", start)], "['true']");
+        std::os::unix::fs::symlink("/bin/true", project.root().join("docker")).unwrap();
+        project.commit("fake engine");
+        let (report, exit) = project.ask(&["run", "api.t"]);
+        assert_eq!(exit, 0, "{report}");
+        let analyze = || stdout(&project.sample.run(&["analyze"]));
+        let text = analyze();
+        assert_eq!(text.contains(note), expected, "{text}");
+    }
+}
