@@ -7,6 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+default = ["bundled-sqlite"]
+bundled-sqlite = ["fastgate-analytics/bundled-sqlite"]
 # Made-up runs and what the analyzer says of them, for the tests of who shows it.
 test-example = []
 
