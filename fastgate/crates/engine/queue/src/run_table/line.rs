@@ -15,8 +15,8 @@ pub(super) const GIVES_WAY: Duration = Duration::from_millis(200);
 /// The memory that a build plans with, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub struct Sizes {
-    /// What each of its compiler jobs takes.
-    pub job: u64,
+    /// The charge for one job given the bytes left for compilers and the test slots requested.
+    pub job: fn(u64, u32) -> u64,
     /// What it leaves free for a case of another target.
     pub beside: u64,
 }
@@ -64,21 +64,23 @@ impl<'t> Line<'t> {
     /// The turn and the memory of a build of at most `width` jobs, with `slots` test slots for the
     /// doctests it runs itself, or `None` while it waits.
     pub fn ready(&mut self, width: u32, slots: u32) -> Result<Option<Grant>, String> {
-        let work = Long::Build {
-            width,
-            slots,
-            each: self.sizes.job,
-            beside: self.sizes.beside,
-            yields: self.since.elapsed() < GIVES_WAY,
-            grows: self.grows,
-        };
-        let ask = Ask::Long {
-            place: self.place,
-            work,
-            passes: false,
-        };
-        let Changed { answer, pipe, .. } =
-            self.turns.change(|table| table.next(self.member, ask))?;
+        let beside = self.sizes.beside;
+        let Changed { answer, pipe, .. } = self.turns.change(|table| {
+            let work = Long::Build {
+                width,
+                slots,
+                each: (self.sizes.job)(table.compiler_memory(beside), slots),
+                beside,
+                yields: self.since.elapsed() < GIVES_WAY,
+                grows: self.grows,
+            };
+            let ask = Ask::Long {
+                place: self.place,
+                work,
+                passes: false,
+            };
+            table.next(self.member, ask)
+        })?;
         let Answer::Granted(room) = answer else {
             return Ok(None);
         };

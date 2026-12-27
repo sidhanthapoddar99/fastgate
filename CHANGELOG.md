@@ -4,6 +4,7 @@
 
 Changed
 
+- Cargo can compile more jobs at once when at least 15 GiB remains for compilation. The run keeps the same memory limit.
 - On Linux, fastgate checks large temporary folders less often when counting their files is expensive. A run can exceed the temporary space limit by more between checks. Its memory limit still applies.
 - Disk shows the largest project first, how much space is left and when a cleanup preview can help. The same figures are available in `fastgate status --machine --disk --json`.
 - A lone run can finish its CPU check up to 169 ms sooner when the first part of the wait completes a full sample and outside work fits in the reserve.
