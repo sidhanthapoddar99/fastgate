@@ -95,8 +95,9 @@ pub(super) fn execute(pool: &Pool<'_, '_>, jobs: Vec<Arc<Case>>, sink: &mut dyn 
     run
 }
 
-/// Untimed work can take the first available slot. A measured call waits for all slots
-/// if it would outlast the cases on one thread.
+/// Without timings, compare full rounds of native cases with the serial Cargo and rustdoc
+/// calls. A short queue leaves the doctests all threads, since one suite can contain many
+/// programs. Once measured, compare durations instead.
 fn outlast_doctests(
     pool: &Pool<'_, '_>,
     queue: &Queue<'_, Arc<Case>>,
@@ -106,13 +107,14 @@ fn outlast_doctests(
     let Some(doctests) = pool.doctests.filter(|_| width > 1) else {
         return false;
     };
-    doctests.alone.is_none_or(|alone| {
-        let times = cases.iter().filter_map(|case| queue.recorded(&case.id));
-        let (sum, longest) = times.fold((Duration::ZERO, Duration::ZERO), |(sum, longest), one| {
-            (sum.saturating_add(one), longest.max(one))
-        });
-        alone <= longest.max(sum / width)
-    })
+    let Some(alone) = doctests.alone else {
+        return cases.len() / width as usize > doctests.calls();
+    };
+    let times = cases.iter().filter_map(|case| queue.recorded(&case.id));
+    let (sum, longest) = times.fold((Duration::ZERO, Duration::ZERO), |(sum, longest), one| {
+        (sum.saturating_add(one), longest.max(one))
+    });
+    alone <= longest.max(sum / width)
 }
 
 /// What the pool's workers count while they run.

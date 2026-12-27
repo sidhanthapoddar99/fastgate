@@ -132,8 +132,11 @@ impl Project {
     /// Writes the record of doctests that take `alone` milliseconds on one thread, under the token
     /// of the build folder.
     fn remember(&self, alone: u32) {
-        let token = build_notes::token(&self.record());
-        fs::write(self.record(), format!("{token}\n{alone}\n1\nbeside")).unwrap();
+        let record = self.record();
+        let token = build_notes::token(&record);
+        let saved = fs::read_to_string(&record).unwrap();
+        let packages = saved.lines().skip(3).collect::<Vec<_>>().join("\n");
+        fs::write(record, format!("{token}\n{alone}\n1\n{packages}")).unwrap();
     }
 
     /// The record of the doctests' time, in the notes that fastgate's home keeps of the build
@@ -184,6 +187,56 @@ fn untimed_doctests_share_the_first_run_with_native_cases() {
     assert_eq!(doc["cases"]["passed"], 8, "{doc}");
     assert!(log.contains(BESIDE), "{log}");
     assert!(project.record().exists());
+}
+
+#[test]
+fn five_native_cases_finish_before_the_untimed_doctest_call() {
+    let project = Project::new("");
+    let mut source = String::from("//! ```\n//! assert!(true);\n//! ```\n");
+    for i in 0..5 {
+        source.push_str(&format!(
+            "#[test] fn t{i}() {{ std::fs::write(\"../case-{i}\", \"\").unwrap(); }}\n"
+        ));
+    }
+    write(project.0.dir.path(), "beside/src/lib.rs", &source);
+    let tools = tempfile::tempdir().unwrap();
+    let script = r#"
+case " $* " in
+    *" --doc "*) printf '%s\n' case-* > at-doctests ;;
+esac
+"#;
+    let path = fixture::cargo_shim(tools.path(), script);
+    let (doc, exit, log) = project.run(&[], &[GUARDS[0], ("PATH", &path)]);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert_eq!(doc["cases"]["passed"], 6, "{doc}");
+    let started = fs::read_to_string(project.0.dir.path().join("at-doctests")).unwrap();
+    assert_eq!(started.lines().count(), 5, "{log}");
+    assert!(!log.contains(BESIDE), "{log}");
+}
+
+#[test]
+fn untimed_suites_wait_for_all_threads_when_the_cases_fit_in_one_round_each() {
+    let project = Project::new("");
+    let root = project.0.dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nresolver = '3'\nmembers = ['beside', 'first', 'second']\n",
+    );
+    for name in ["first", "second"] {
+        let example = "//! ```\n//! assert!(true);\n//! ```\n";
+        write_crate(root, name, "[lib]\ntest = false\n", example);
+    }
+    generate_lockfile(root);
+    // Six cases on two threads, and three packages with doctests.
+    let (doc, exit, log) = project.run(&["--no-fail-fast"], &GUARDS);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert_eq!(doc["cases"]["passed"], 10, "{doc}");
+    assert!(!log.contains(BESIDE), "{log}");
+    project.remember(1);
+    let (doc, exit, log) = project.run(&["--no-cache"], &GUARDS);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert!(log.contains(BESIDE), "{log}");
 }
 
 #[test]
@@ -363,7 +416,9 @@ fn a_clean_build_folder_or_a_moved_checkout_has_no_record_of_the_doctests() {
     project.remember(1);
     let moved = root.with_extension("moved");
     fs::rename(root, &moved).expect("the checkout moves");
-    let (doc, exit, log) = project.run_at(&moved, &[], &[]);
+    // The test machine is keyed by the original folder. Keep its width after the move.
+    let machine = (fastgate_queue::TEST_MACHINE_ENV, "cpu=2");
+    let (doc, exit, log) = project.run_at(&moved, &[], &[machine]);
     fs::rename(&moved, root).expect("the checkout moves back");
     assert_eq!(exit, 0, "{doc}");
     assert!(log.contains(BESIDE), "after a move: {log}");

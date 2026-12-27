@@ -74,6 +74,11 @@ impl<'p, 'c> Doctests<'p, 'c> {
         })
     }
 
+    /// One Cargo invocation followed by one rustdoc per selected package.
+    pub(in crate::runner) fn calls(&self) -> usize {
+        1 + self.planned.doc_packages.len() - self.stand_in.skipped.len()
+    }
+
     /// Runs the call on the slot and memory of `launch` until `stop` says so, and keeps its answer when that is whole. By
     /// the end its processes are gone, or the fault it gives says that this could not be shown.
     pub(in crate::runner) fn run(&self, launch: Launch, stop: Stop<'_>) -> Option<Diagnostic> {
