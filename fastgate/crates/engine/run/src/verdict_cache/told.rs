@@ -95,16 +95,9 @@ impl Run<'_> {
         use std::path::{Path, PathBuf};
 
         let (before, after) = (before.inputs(), after.inputs());
-        let moved = before.moved_counted(after);
-        if moved.is_empty() {
-            return;
-        }
-        let Some((was, now)) = before.counted_files().zip(after.counted_files()) else {
-            return;
-        };
-        let changed: Vec<PathBuf> = moved
+        let changed: Vec<PathBuf> = before
+            .edited_counted(after)
             .into_iter()
-            .filter(|path| was.get(path) != now.get(path))
             .map(PathBuf::from)
             .collect();
         if changed.is_empty() {

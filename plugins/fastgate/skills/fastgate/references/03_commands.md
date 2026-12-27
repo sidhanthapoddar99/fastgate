@@ -15,7 +15,7 @@ These two options work on every command. The result is the one after `cd`: the s
 - `--worktree <name>` takes the worktree that has the branch `<name>` checked out, or whose folder has that name. A name that fits no worktree (FG3010) or two (FG3009) exits 2 and lists them.
 - A relative path in another option counts from the new folder, as with `git -C`.
 - If a single edit to a recipe input reaches a whole Rust group, `plan --changed HEAD` can name the recipe. A fresh run can add a count, for example `24 tests ran. page.txt reaches every package in app.unit through recipes: [assets]`. See `wide_selection` in JSON. Check which packages read the output before narrowing the group.
-- A failed run can report that its inputs changed while it ran. Rerun on the current files. When a shared service was killed for memory, look for its affected checks together before investigating individual cases.
+- A failed check can report FG6034 when a file it started with changed or went away. A new file alone gives no warning. Rerun on the current files. When a shared service was killed for memory, look for its affected checks together before investigating individual cases.
 - Every command that fastgate prints, such as `rerun:` and `next:`, carries `--dir` with the full path, so it works from where you stand.
 - The verdict line names the checkout, such as `in slot-3 (my-branch)`.
 
