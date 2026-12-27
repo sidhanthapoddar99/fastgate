@@ -93,7 +93,7 @@ impl Told {
         }
         if self.more > 0 {
             page.line(format!(
-                "  {} with fewer hours. Below a hundredth of the time of the runs is no finding",
+                "  {} with fewer hours. Only red and green checks appear below a hundredth of the time of the runs",
                 count(self.more, "more finding")
             ));
         }

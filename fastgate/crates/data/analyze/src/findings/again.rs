@@ -1,7 +1,8 @@
 //! Work done again in the same state: a green command repeated, a test that never reuses its pass,
 //! and a target that is red one time and green the next.
 //!
-//! Two runs are in the same state when they are the same command in the same worktree at the same
+//! For red and green results, clean checkouts at one commit may differ in their path.
+//! Otherwise two runs are in the same state when they are the same command in the same worktree at the same
 //! commit, with the same version of fastgate and as many uncommitted files, and the newest of these
 //! was saved at the same moment. That does not prove that nothing changed: nobody recorded a file
 //! that was reverted or deleted. So each finding says what is the same, and not that nothing
@@ -283,10 +284,18 @@ fn both<'a>(known: &[Stated<'a>]) -> BTreeMap<About<'a>, Vec<Both<'a>>> {
     // How often a run found a change, after which it is another state whatever the rest says.
     let mut changes: HashMap<_, usize> = HashMap::new();
     for (run, state) in known {
+        let mut state = *state;
+        if state.uncommitted.files == Some(0) && state.uncommitted.saved_ms.is_none() {
+            state.worktree = "";
+        }
+        let reused = answered(run);
         for target in &run.targets {
-            let what = (About::of(target), *state);
+            let what = (About::of(target), state);
             let changed = changes.entry(what).or_default();
             *changed += usize::from(names_a_change(run, target));
+            if target.wall.is_zero() || reused {
+                continue;
+            }
             let both = states.entry((what, *changed)).or_default();
             match target.status.as_str() {
                 outcome::PASSED => both.green += 1,
@@ -310,18 +319,30 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
         red.sort_by_key(|run| run.started_ms);
         let ends = red.iter().filter_map(|run| at_the_end(run, about));
         let claims: Vec<Claim<'a>> = ends.collect();
-        let (n, last) = (claims.len(), claims.last()?.run);
+        let n = claims.len();
+        let last = red.last()?;
+        let (cases, most) = red_cases(about.target, &red);
+        let mut title = format!("{about}: red and green in the same state");
+        if let Some((case, _)) = most {
+            title.push_str(&format!(". Failed case: {case}"));
+        }
         let all = count(red.len(), "red run");
         Some(Found {
             rule: Rule::RedAndGreen,
             about: Some(about),
-            title: format!("{about}: red and green in the same state"),
+            title,
             message: Box::new(move |time| {
+                let same = format!(
+                    "{about} was red and green for the same command at the same commit, with no newer uncommitted file."
+                );
+                if n == 0 {
+                    return format!("{same} No time running alone was recorded for its {all}.");
+                }
                 format!(
-                    "{about} was red and green for the same command at the same commit, with no newer uncommitted file. It set the end of {n} of its {all}: {time} in which nothing else still ran"
+                    "{same} It set the end of {n} of its {all}: {time} in which nothing else still ran"
                 )
             }),
-            evidence: most_red(about.target, &red),
+            evidence: most_red(cases, most),
             sure: Sure::Likely,
             why: format!("{NOT_SAID}. How busy the machine was can be the difference too"),
             next: Next::Run(id(last)),
@@ -350,8 +371,7 @@ pub(crate) fn red_cases<'a>(
     (differ, most)
 }
 
-fn most_red(target: &str, red: &[&Command]) -> String {
-    let (cases, most) = red_cases(target, red);
+fn most_red(cases: usize, most: Option<(&str, usize)>) -> String {
     match most {
         Some((case, runs)) => format!(
             "{} failed in them, the most often {case}, {}",
