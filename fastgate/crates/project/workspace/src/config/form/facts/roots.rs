@@ -140,6 +140,18 @@ impl Facts<'_> {
         files
     }
 
+    /// First matching name in the same project folders used for group discovery.
+    pub(crate) fn first_file(&self, wanted: impl Fn(&str) -> bool) -> Option<String> {
+        let mut first = None;
+        self.walk(("", usize::MAX), &mut |path| {
+            if wanted(path) {
+                first = Some(path.to_owned());
+            }
+            first.is_none()
+        });
+        first
+    }
+
     /// Goes through the files below `folder` for as long as `next` wants more.
     fn walk(&self, (folder, depth): (&str, usize), next: &mut dyn FnMut(&str) -> bool) {
         if self.is_file(folder) {

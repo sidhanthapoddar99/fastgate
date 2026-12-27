@@ -79,11 +79,11 @@ fn failed(row: &CaseResult) -> bool {
 }
 
 pub(super) fn executed(
-    ctx: &RunCtx<'_>,
-    tool: &str,
+    start: &super::Start<'_>,
     ended: &Ended,
-    results: Results<'_>,
+    mut results: Results<'_>,
 ) -> Executed {
+    let (ctx, tool) = (start.ctx, start.suite.tool.name());
     let Results { filter, rows, .. } = results;
     let outside = outside(ctx, tool, &results.errors);
     let silent = rows.is_empty() && outside.is_none() && results.fault.is_none() && !ended.killed;
@@ -96,6 +96,25 @@ pub(super) fn executed(
         Some(1) if outside.is_some() && !rows.iter().any(failed) => Some(0),
         exit => exit,
     };
+    let mut faults: Vec<_> = outside.into_iter().collect();
+    if ended.exit == Some(1)
+        && !ended.killed
+        && rows.is_empty()
+        && faults.is_empty()
+        && let super::Discovery::Candidate(file) = &start.discovery
+    {
+        let file = ctx.launcher.redact(file);
+        match &mut results.fault {
+            Some(why) => why.push_str(&format!(". Check whether {tool} includes {file}")),
+            None => faults.push(Diagnostic::error(
+                &code::NO_TESTS,
+                format!(
+                    "target {}: {tool} found no tests. Check whether it includes {file}",
+                    ctx.target
+                ),
+            )),
+        }
+    }
     let end = RunEnd {
         exit,
         killed: ended.killed,
@@ -106,7 +125,7 @@ pub(super) fn executed(
             None => Report::Read(rows),
         },
     };
-    let mut executed = Executed::new(inventory, Some(end), outside.into_iter().collect());
+    let mut executed = Executed::new(inventory, Some(end), faults);
     executed.built = results.built;
     executed.tool = ToolObservation::Read(results.tool.unwrap_or_else(|| tool.to_owned()));
     executed.warnings.extend(results.warning.map(|why| {

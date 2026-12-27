@@ -25,7 +25,7 @@ pub(super) fn run(
         "--reporter=junit".to_owned(),
         format!("--reporter-outfile={}", report.display()),
     ];
-    if start.unrestricted() {
+    if start.allow_empty() {
         ours.push("--pass-with-no-tests".to_owned());
     }
     // Bun's parallel workers load the default config beside a named one, and it can import modules
@@ -77,37 +77,13 @@ pub(super) fn run(
         told_by(&header, parallel, results);
     }
     let retired = ctx.launcher.freeze().map(drop);
-    let empty = results.tool.is_some()
-        && printed.empty()
-        && start.unrestricted()
-        && ended.exit == Some(0)
-        && whole_folder(start.cwd, bunfig);
+    let empty =
+        results.tool.is_some() && printed.empty() && start.allow_empty() && ended.exit == Some(0);
     let rows = retired
         .map_err(|fault| fault.cause)
         .and_then(|()| rows(&report, empty));
     take(start, rows, printed, &ended, results);
     Ok(ended)
-}
-
-/// Without a report, an empty search below a configured test root says
-/// nothing about tests elsewhere in the project.
-fn whole_folder(cwd: &Path, bunfig: Option<&str>) -> bool {
-    let file = cwd.join(bunfig.unwrap_or("bunfig.toml"));
-    let bytes = match fastgate_base::fs::regular::read(&file, 1 << 20) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return bunfig.is_none(),
-        Err(_) => return false,
-    };
-    let Some(config) = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| text.parse::<toml::Table>().ok())
-    else {
-        return false;
-    };
-    let Some(test) = config.get("test") else {
-        return true;
-    };
-    test.get("root").is_none() && test.get("pathIgnorePatterns").is_none()
 }
 
 /// The variables that every start of Bun gets.

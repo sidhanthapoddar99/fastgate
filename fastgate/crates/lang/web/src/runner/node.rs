@@ -39,6 +39,9 @@ pub(super) fn run(
         None => vitest(start)?,
         Some(cache) => jest(start, cache, fresh)?,
     };
+    if start.allow_empty() {
+        ours.push("--passWithNoTests".to_owned());
+    }
     let events = start.folder.join("events");
     let root = fastgate_base::path::canonical(ctx.root)
         .map_err(|e| stopped(ctx, &format!("the project's folder could not be read: {e}")))?;
@@ -91,16 +94,13 @@ type Command = (Vec<String>, Vec<String>);
 fn vitest(start: &Start<'_>) -> fastgate_diag::Result<Command> {
     let mut program = program(start, OLDEST_VITEST)?;
     program.push("run".to_owned());
-    let mut ours = vec![
+    let ours = vec![
         format!("--reporter={}", reporter(start, "vitest.mjs", VITEST)?),
         "--reporter=default".to_owned(),
         format!("--maxWorkers={}", start.width),
         // Vitest refuses a forgotten `.only` by itself only where it finds `CI`.
         "--allowOnly=false".to_owned(),
     ];
-    if start.unrestricted() {
-        ours.push("--passWithNoTests".to_owned());
-    }
     Ok((program, ours))
 }
 
@@ -111,8 +111,6 @@ fn jest(start: &Start<'_>, cache: &Path, fresh: bool) -> fastgate_diag::Result<C
         format!("--cacheDirectory={}", cache.display()),
         // A missing snapshot fails, and none is written.
         "--ci".to_owned(),
-        // Without it, Jest ends before it opens a reporter when it finds no test file.
-        "--passWithNoTests".to_owned(),
         // Jest would start Watchman's server, which outlives the run.
         "--watchman=false".to_owned(),
         format!("--reporters={}", reporter(start, "jest.cjs", JEST)?),

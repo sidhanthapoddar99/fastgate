@@ -37,10 +37,30 @@ struct Start<'a> {
     cwd: &'a Path,
     suite: &'a Suite,
     chosen: &'a Chosen,
+    /// Only complete discovery with no test-looking file may ask the tool for an empty pass.
+    discovery: Discovery,
     paths: &'a [String],
     /// A folder of this start alone, for its report.
     folder: &'a Path,
     width: u32,
+}
+
+enum Discovery {
+    Restricted,
+    Empty,
+    Candidate(String),
+}
+
+impl Discovery {
+    fn of(suite: &Suite, cwd: &Path, filter: Option<&Filter>) -> Self {
+        if filter.is_some() || !suite.paths.is_empty() || !suite.args.is_empty() {
+            return Self::Restricted;
+        }
+        match suite.tool.first_test_file(cwd) {
+            Some(file) => Self::Candidate(file),
+            None => Self::Empty,
+        }
+    }
 }
 
 impl Runner for WebRunner<'_> {
@@ -100,6 +120,7 @@ impl WebRunner<'_> {
             cwd,
             suite: self.suite,
             chosen: &chosen,
+            discovery: Discovery::of(self.suite, cwd, filter),
             paths,
             folder: temp.path(),
             width: fastgate_run::width::test_width(self.suite.parallel, ctx.width),
@@ -114,18 +135,13 @@ impl WebRunner<'_> {
             } => bun::run(&start, isolate, bunfig.as_deref(), &mut results)?,
             _ => node::run(&start, self.jest_cache, self.fresh, &mut results)?,
         };
-        Ok(report::executed(
-            ctx,
-            self.suite.tool.name(),
-            &ended,
-            results,
-        ))
+        Ok(report::executed(&start, &ended, results))
     }
 }
 
 impl Start<'_> {
-    fn unrestricted(&self) -> bool {
-        self.paths.is_empty() && self.suite.args.is_empty() && *self.chosen == Chosen::default()
+    fn allow_empty(&self) -> bool {
+        matches!(self.discovery, Discovery::Empty)
     }
 
     /// The chosen files when a `--case` filter narrowed the run, or the target's configured paths.
