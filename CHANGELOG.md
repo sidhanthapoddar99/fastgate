@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Changed
+
+- A run can start with fewer threads and less memory when checks have to wait for earlier checks. It asks for more when those checks can start. A build waiting for another build in the same folder no longer makes a running check ask for more threads.
+
 ## 0.9.8
 
 Changed

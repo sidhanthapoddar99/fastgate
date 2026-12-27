@@ -142,6 +142,10 @@ fn unmeasured(memory: &u64) -> bool {
 /// threads needs about a quarter of the memory. The run waits only for `Ask::memory`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Growth {
+    /// The threads the first ready jobs can use, when fewer than the whole run may need.
+    /// Older planners ignore the hint and can offer the full width as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_threads: Option<u32>,
     /// The indivisible part of the request, even when a forecast may settle lower.
     #[serde(default)]
     pub min_memory: u64,

@@ -39,11 +39,53 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
     Ok(graph)
 }
 
-pub(super) fn max_width(work: &Work<'_>, graph: &Graph<RunId>) -> u32 {
-    graph
-        .nodes()
-        .map(|id| fastgate_run::width::leaf_width(&work.loaded.config.runs[id.run_name()].kind))
-        .fold(0, u32::saturating_add)
+impl Work<'_> {
+    /// Keep the ceiling of the whole selection for later growth. Only jobs without
+    /// predecessors can use the first grant. Recipes and services have their own work
+    /// before the tests, whose width the selected leaves alone cannot tell us.
+    pub(in crate::commands::run) fn size_threads(
+        &self,
+        ask: &mut super::Ask,
+        graph: Option<&Graph<RunId>>,
+    ) {
+        let config = &self.loaded.config;
+        let selected;
+        let jobs = if let Some(graph) = graph {
+            graph
+        } else {
+            // A test-only gate has not selected its worker's graph yet.
+            let Ok(gate) = select(self) else {
+                return;
+            };
+            selected = gate;
+            &selected
+        };
+        let mut whole = 0u32;
+        let mut ready = 0u32;
+        let mut known = true;
+        for id in jobs.nodes() {
+            let name = id.run_name();
+            let run = &config.runs[name];
+            let width = fastgate_run::width::leaf_width(&run.kind);
+            whole = whole.saturating_add(width);
+            known &= run.resources.is_empty()
+                && run.needs.is_empty()
+                && config.recipes.of(name).is_empty();
+            if !jobs.waits(id) {
+                ready = ready.saturating_add(width);
+            }
+        }
+        if graph.is_some() {
+            ask.threads_max = whole.max(ask.threads_min);
+        }
+        if known
+            && ready > 0
+            && ready < ask.threads_max
+            && let Some(growth) = &mut ask.grow
+        {
+            growth.first_threads = Some(ready);
+        }
+    }
 }
 
 pub(super) fn dispatch(

@@ -147,9 +147,14 @@ impl Grows<'_> {
     /// The width of the run from now on. What it borrowed and no longer may use goes back to the queue
     /// as the cases on it end.
     fn adjusted(&self, runs: &dyn Fn() -> bool) -> u32 {
+        // Do not expand a tail with unused slots. Keep listening for later work.
+        let wanted = match self.turns.quiet_width() {
+            Ok(None) => self.most,
+            Ok(Some(_)) | Err(_) => self.width,
+        };
         let now = Use {
             width: self.width,
-            wanted: self.most,
+            wanted,
         };
         let settle = |next| self.turns.width(Some(next)).map_err(fault);
         let next: Result<u32, Failure> = self.events.adjust_while(self.lease, now, runs, settle);

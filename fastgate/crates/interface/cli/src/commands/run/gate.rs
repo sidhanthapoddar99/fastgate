@@ -89,6 +89,9 @@ fn size_suite(
         return Ok(());
     }
     request.ask.fund_leaves(count, threads, memory);
+    if test_only && count > 1 {
+        work.size_threads(&mut request.ask, None);
+    }
     Ok(())
 }
 
