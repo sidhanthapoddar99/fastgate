@@ -52,7 +52,15 @@ fn counted(name: &str, work: impl FnOnce()) {
 }
 pub fn doctest(name: &str) {
     counted(name, || {
-        if name == "doc-a" { meet("doc", "case"); }
+        if env::var_os("FIXTURE_HOLD").is_some() {
+            if name == "doc-b" {
+                let lock = fs::File::create(marks().join("lock")).unwrap();
+                lock.lock().unwrap();
+                meet("doc", "never");
+            }
+        } else if name == "doc-a" && env::var_os("FIXTURE_RETRY").is_none() {
+            meet("doc", "case");
+        }
         sleep("FIXTURE_DOC_MS", 100);
     });
 }
@@ -132,11 +140,8 @@ impl Project {
     /// Writes the record of doctests that take `alone` milliseconds on one thread, under the token
     /// of the build folder.
     fn remember(&self, alone: u32) {
-        let record = self.record();
-        let token = build_notes::token(&record);
-        let saved = fs::read_to_string(&record).unwrap();
-        let packages = saved.lines().skip(3).collect::<Vec<_>>().join("\n");
-        fs::write(record, format!("{token}\n{alone}\n1\n{packages}")).unwrap();
+        let token = build_notes::token(&self.record());
+        fs::write(self.record(), format!("{token}\n{alone}\n1\nbeside")).unwrap();
     }
 
     /// The record of the doctests' time, in the notes that fastgate's home keeps of the build
@@ -189,54 +194,63 @@ fn untimed_doctests_share_the_first_run_with_native_cases() {
     assert!(project.record().exists());
 }
 
-#[test]
-fn five_native_cases_finish_before_the_untimed_doctest_call() {
-    let project = Project::new("");
-    let mut source = String::from("//! ```\n//! assert!(true);\n//! ```\n");
-    for i in 0..5 {
-        source.push_str(&format!(
-            "#[test] fn t{i}() {{ std::fs::write(\"../case-{i}\", \"\").unwrap(); }}\n"
-        ));
-    }
-    write(project.0.dir.path(), "beside/src/lib.rs", &source);
-    let tools = tempfile::tempdir().unwrap();
-    let script = r#"
+// The first Cargo call has one thread. The second must see its processes gone,
+// its lock free and no timing from it, before starting the real full-width run.
+const WATCH_RESTART: &str = r#"
 case " $* " in
-    *" --doc "*) printf '%s\n' case-* > at-doctests ;;
+  *" --doc "*)
+    for arg in "$@"; do
+      case "$arg" in --test-threads=*) echo "${arg#*=}" >> widths ;; esac
+    done
+    if [ ! -f first-pid ]; then
+        echo $$ > first-pid
+        export FIXTURE_HOLD=1
+    else
+        test ! -e "/proc/$(cat first-pid)" || exit 71
+        test ! -e "/proc/$(cat marks/doc)" || exit 72
+        flock -n marks/lock true || exit 73
+        notes=$(find "$FIXTURE_HOME" -path '*/doctests/rust.all' -print -quit) || exit 74
+        test -z "$notes" || exit 75
+        export FIXTURE_RETRY=1
+    fi ;;
 esac
 "#;
-    let path = fixture::cargo_shim(tools.path(), script);
-    let (doc, exit, log) = project.run(&[], &[GUARDS[0], ("PATH", &path)]);
-    assert_eq!(exit, 0, "{doc}\n{log}");
-    assert_eq!(doc["cases"]["passed"], 6, "{doc}");
-    let started = fs::read_to_string(project.0.dir.path().join("at-doctests")).unwrap();
-    assert_eq!(started.lines().count(), 5, "{log}");
-    assert!(!log.contains(BESIDE), "{log}");
-}
 
 #[test]
-fn untimed_suites_wait_for_all_threads_when_the_cases_fit_in_one_round_each() {
-    let project = Project::new("");
-    let root = project.0.dir.path();
-    write(
-        root,
-        "Cargo.toml",
-        "[workspace]\nresolver = '3'\nmembers = ['beside', 'first', 'second']\n",
-    );
-    for name in ["first", "second"] {
-        let example = "//! ```\n//! assert!(true);\n//! ```\n";
-        write_crate(root, name, "[lib]\ntest = false\n", example);
+fn the_last_native_case_ends_only_the_untimed_try_and_all_doctests_run_once_in_the_report() {
+    for fail in [false, true] {
+        let project = Project::new(", limit: 15s");
+        let root = project.0.dir.path();
+        let mut source = LIBRARY.to_owned();
+        for i in 0..100 {
+            source.push_str(&format!("#[test] fn quick_{i}() {{}}\n"));
+        }
+        write(root, "beside/src/lib.rs", &source);
+        let tools = tempfile::tempdir().unwrap();
+        let path = fixture::cargo_shim(tools.path(), WATCH_RESTART);
+        let mut env = vec![
+            GUARDS[0],
+            ("PATH", &path),
+            ("FG_TEST_COLD_MEMORY_MIB", "6144"),
+            ("FIXTURE_HOME", project.0.home.path().to_str().unwrap()),
+            ("FIXTURE_MEET", "1"),
+            ("FIXTURE_CASE_MS", "0"),
+        ];
+        if fail {
+            env.push(("FIXTURE_DOC_FAIL", "1"));
+        }
+        let (doc, exit, log) = project.run(&["--no-fail-fast"], &env);
+        let widths = fs::read_to_string(root.join("widths")).unwrap();
+        assert_eq!(widths, "1\n2\n", "{log}");
+        assert_eq!(exit, i32::from(fail), "{doc}\n{log}");
+        assert!(project.doctest_is_gone());
+        assert!(log.contains("the untimed doctest call stopped"), "{log}");
+        assert!(project.record().exists());
+        assert_eq!(doc["cases"]["selected"], 108, "{doc}");
+        assert_eq!(doc["cases"]["passed"], 108 - i32::from(fail), "{doc}");
+        assert_eq!(doc["failures"].as_array().unwrap().len(), usize::from(fail));
+        assert!(!log.contains(BESIDE), "{log}");
     }
-    generate_lockfile(root);
-    // Six cases on two threads, and three packages with doctests.
-    let (doc, exit, log) = project.run(&["--no-fail-fast"], &GUARDS);
-    assert_eq!(exit, 0, "{doc}\n{log}");
-    assert_eq!(doc["cases"]["passed"], 10, "{doc}");
-    assert!(!log.contains(BESIDE), "{log}");
-    project.remember(1);
-    let (doc, exit, log) = project.run(&["--no-cache"], &GUARDS);
-    assert_eq!(exit, 0, "{doc}\n{log}");
-    assert!(log.contains(BESIDE), "{log}");
 }
 
 #[test]

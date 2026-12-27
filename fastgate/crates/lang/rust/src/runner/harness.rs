@@ -394,6 +394,7 @@ impl Case {
         let output = output.finished?;
         let forced = output.leaked || output.survivors;
         let captures = Captured {
+            stopped: false,
             end: fastgate_run::process::Ended {
                 exit: output.exit,
                 signal: output.signal,

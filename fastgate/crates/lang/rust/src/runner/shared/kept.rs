@@ -56,6 +56,7 @@ pub(super) fn question(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> 
 pub(super) fn recalled(question: &Question) -> Option<Captured> {
     let said: Said = question.recall()?;
     Some(Captured {
+        stopped: false,
         end: Ended {
             exit: Some(0),
             signal: None,

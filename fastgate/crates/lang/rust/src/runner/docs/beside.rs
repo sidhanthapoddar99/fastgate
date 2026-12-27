@@ -74,11 +74,6 @@ impl<'p, 'c> Doctests<'p, 'c> {
         })
     }
 
-    /// One Cargo invocation followed by one rustdoc per selected package.
-    pub(in crate::runner) fn calls(&self) -> usize {
-        1 + self.planned.doc_packages.len() - self.stand_in.skipped.len()
-    }
-
     /// Runs the call on the slot and memory of `launch` until `stop` says so, and keeps its answer when that is whole. By
     /// the end its processes are gone, or the fault it gives says that this could not be shown.
     pub(in crate::runner) fn run(&self, launch: Launch, stop: Stop<'_>) -> Option<Diagnostic> {
@@ -97,22 +92,37 @@ impl<'p, 'c> Doctests<'p, 'c> {
         let faulted =
             || owned::launches_blocked() || turns.as_ref().is_some_and(|t| t.kept().is_some());
         let begun = match begun {
+            // A natural exit can win the race with the stop. Only discard a call
+            // the launcher actually stopped, before reading its partial output.
+            Ok(begun) if begun.captured.stopped && self.alone.is_none() => {
+                if let Err(why) = begun.retired {
+                    return Some(*why);
+                }
+                self.ctx
+                    .launcher
+                    .note("fastgate: the untimed doctest call stopped when the cases ended");
+                return None;
+            }
             Ok(begun) => self.whole(begun, stop),
             Err(why) if faulted() => return Some(*why),
             Err(_) => None,
         };
         if begun.is_none() && !stop() {
-            // A failed attempt cannot vouch for the old timing.
-            if let Some(notes) = Cost::notes(self.ctx, self.settings, self.planned, false) {
-                notes.forget(Cost::KIND, self.ctx.target);
-            }
-            self.ctx.launcher.note(
-                "fastgate: the doctests run again after the cases, because what ran beside them \
-                 could not be used",
-            );
+            self.unusable();
         }
         *lock(&self.begun) = begun;
         None
+    }
+
+    /// A failed attempt cannot vouch for the old timing.
+    fn unusable(&self) {
+        if let Some(notes) = Cost::notes(self.ctx, self.settings, self.planned, false) {
+            notes.forget(Cost::KIND, self.ctx.target);
+        }
+        self.ctx.launcher.note(
+            "fastgate: the doctests run again after the cases, because what ran beside them \
+             could not be used",
+        );
     }
 
     /// The call `begun`, when its answer is whole or its time was up.
@@ -123,7 +133,7 @@ impl<'p, 'c> Doctests<'p, 'c> {
         let verified = begun.verify();
         let text = String::from_utf8_lossy(&begun.captured.stdout);
         let whole = text.contains(stand_in::OPENS) || text.contains(stand_in::SKIPS);
-        (verified && whole && !stop()).then_some(begun)
+        (verified && whole && (self.alone.is_none() || !stop())).then_some(begun)
     }
 
     pub(in crate::runner) fn into_begun(self) -> Option<Begun> {

@@ -4,7 +4,7 @@
 
 Changed
 
-- On a first Rust run, doctests can run alongside a long queue of native tests. A short queue or a cold doctest build that needs extra libraries leaves doctests all threads after the tests. Later runs use measured times to decide.
+- On a first Rust run, doctests can start alongside native tests on one thread. If the native tests finish first, fastgate stops that attempt and runs the doctests again with all available threads. Cold builds that need extra libraries wait for all threads. Later runs use measured times to decide.
 - When recipes and checks run side by side, ready recipes ask for their highest measured average core use with the same settings, rounded up. Parallel checks can use the rest. Without a measurement, recipes still get up to half the threads.
 - A recent edit to one generated file no longer makes fastgate read every settled output of its recipe again.
 - `fastgate why api.lint --changed HEAD` shows which file selected a lint, format or type check. Its last cache decision still appears separately.

@@ -150,6 +150,8 @@ pub struct Ended {
 /// How one bounded child ended, and its output.
 pub struct Captured {
     pub end: Ended,
+    /// The observer stopped the process before it exited on its own.
+    pub stopped: bool,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
 }
@@ -656,6 +658,7 @@ impl Launcher {
         let [stdout, stderr] = drained.take_captured();
         Ok(Captured {
             end: ended,
+            stopped: drained.termination == drain::Termination::Stopped,
             stdout,
             stderr,
         })

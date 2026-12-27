@@ -193,7 +193,16 @@ impl<'e> Desk<'e> {
             self.unused(launch);
             return true;
         };
-        let fault = doctests.run(launch, &|| self.queue.stopped());
+        // Stop an untimed try when the last case ends. Compared with running the
+        // full-width call after the cases, we risk only one slot while they run.
+        let stop = || {
+            if doctests.alone.is_none() {
+                !self.queue.has_cases()
+            } else {
+                self.queue.stopped()
+            }
+        };
+        let fault = doctests.run(launch, &stop);
         let whole = fault.is_none();
         if let Some(why) = fault {
             lock(&self.counts.faults).push(why);
