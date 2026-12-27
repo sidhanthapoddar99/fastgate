@@ -31,8 +31,7 @@ impl Session {
         if !watches {
             return None;
         }
-        if let Err(why) = fastgate_base::path::checkout_id(root) {
-            refusal.get_or_insert(why);
+        if !can_compare(&pointer, fastgate_base::path::checkout_id(root), refusal) {
             return None;
         }
         self.script_outputs(&Routing::of(root)?)
@@ -79,6 +78,22 @@ impl Session {
             watched,
         })
     }
+}
+
+fn can_compare(
+    pointer: &Path,
+    identity: Result<[u8; 16], String>,
+    refusal: &mut Option<String>,
+) -> bool {
+    if let Err(why) = identity {
+        // A linked checkout needs the lane's identity even for a local match.
+        // The main checkout can still rely on its literal Git file stamps.
+        if pointer.is_file() {
+            refusal.get_or_insert(why);
+        }
+        return false;
+    }
+    true
 }
 
 fn feed(hash: &mut Sha256, bytes: &[u8]) {
@@ -152,4 +167,26 @@ fn files(hash: &mut Sha256, folder: &Path, remaining: &mut usize, depth: usize) 
         }
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_birth_time_only_refuses_a_linked_checkouts_local_pass() {
+        let root = tempfile::tempdir().unwrap();
+        let pointer = root.path().join(".git");
+        fs::create_dir(&pointer).unwrap();
+        let missing = || Err("no birth time".to_owned());
+        let mut refusal = None;
+        assert!(!can_compare(&pointer, missing(), &mut refusal));
+        assert_eq!(refusal, None);
+        fs::remove_dir(&pointer).unwrap();
+        fs::write(&pointer, "gitdir: elsewhere").unwrap();
+        assert!(can_compare(&pointer, Ok([1; 16]), &mut refusal));
+        assert_eq!(refusal, None);
+        assert!(!can_compare(&pointer, missing(), &mut refusal));
+        assert_eq!(refusal.as_deref(), Some("no birth time"));
+    }
 }
