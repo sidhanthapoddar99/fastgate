@@ -62,8 +62,12 @@ impl Journal for Retired<'_> {
     }
 }
 
+const IDLE_MINUTES: u64 = 30;
+
 #[derive(Serialize)]
 struct Row {
+    #[serde(skip)]
+    warm: bool,
     run: String,
     name: String,
     memory: u64,
@@ -114,6 +118,8 @@ pub(super) struct Report {
     pressure: bool,
     returned: bool,
     rows: Vec<Row>,
+    /// Copies the supervisor itself returned, without a reported kill.
+    clean: BTreeSet<fastgate_base::RunId>,
     elsewhere: Vec<Elsewhere>,
     errors: Vec<Diagnostic>,
     stuck: Vec<stuck::Stuck>,
@@ -279,11 +285,8 @@ impl Report {
             } else if gc {
                 check()?;
                 match self.retire(root, &entry, retired) {
-                    Ok(()) => {
-                        self.returned = true;
-                        if entry.kept.is_some() {
-                            self.ended(root, retired.store, &entry);
-                        }
+                    Ok(clean) => {
+                        self.returned(root, retired.store, &entry, clean);
                         "retired"
                     }
                     Err(why) => {
@@ -324,6 +327,8 @@ impl Report {
                 "creating"
             };
             self.rows.push(Row {
+                warm: state == "registered"
+                    && entry.kept.as_ref().is_some_and(|kept| kept.proof.is_some()),
                 run: owner.run.to_string(),
                 name: entry.name,
                 memory: entry.memory,
@@ -332,6 +337,16 @@ impl Report {
             });
         }
         Ok(())
+    }
+
+    fn returned(&mut self, root: &str, store: &Store, entry: &Entry, clean: bool) {
+        self.returned = true;
+        if clean {
+            self.clean.insert(entry.token.clone());
+        }
+        if entry.kept.is_some() {
+            self.ended(root, store, entry);
+        }
     }
 
     /// Whether it gave back what nobody can end any more, because its folder is gone. A run that
@@ -376,7 +391,7 @@ impl Report {
             if self.automatic && !self.pressure && kept.proof.is_some() {
                 let area = fastgate_store::Area::Resources.path(root.as_ref());
                 let age = fastgate_resources::Pin::for_service(entry)?.idle(&area)?;
-                return Ok(age >= std::time::Duration::from_secs(30 * 60));
+                return Ok(age >= std::time::Duration::from_mins(IDLE_MINUTES));
             }
             Ok(true)
         };
@@ -391,14 +406,15 @@ impl Report {
         root: &str,
         entry: &Entry,
         retired: &Retired<'_>,
-    ) -> Result<(), ResourceFault> {
+    ) -> Result<bool, ResourceFault> {
         if let Some((capture, check)) = self.inside.as_ref().filter(|_| entry.kept.is_some()) {
             return fastgate_run::session::end_inside(
                 root.as_ref(),
                 entry,
                 retired,
                 (capture, check),
-            );
+            )
+            .map(|()| false);
         }
         helper::with_grant(root, entry, retired, self.automatic, |capture, funding| {
             fastgate_run::session::recover_resource(
@@ -438,12 +454,18 @@ impl Report {
         for row in &self.rows {
             let _ = writeln!(
                 text,
-                "{}  {}  {}  {}  pending",
+                "{}  {}  {}  {}",
                 row.run,
                 row.name,
                 row.state,
                 fastgate_base::format::bytes(row.memory)
             );
+            if row.warm {
+                let _ = writeln!(
+                    text,
+                    "  kept for reuse until idle for {IDLE_MINUTES} min, or released sooner if memory is needed"
+                );
+            }
         }
         if self.rows.is_empty() {
             let kind = if gc { "abandoned" } else { "registered" };

@@ -27,7 +27,7 @@ pub(super) fn finish(
         .map_err(|d| d.cause)
 }
 
-pub(super) fn with_grant(
+pub(super) fn with_grant<T>(
     root: &str,
     entry: &Entry,
     retired: &Retired<'_>,
@@ -35,8 +35,8 @@ pub(super) fn with_grant(
     run: impl FnOnce(
         &Session,
         Option<fastgate_schedule::model::Registration>,
-    ) -> Result<(), ResourceFault>,
-) -> Result<(), ResourceFault> {
+    ) -> Result<T, ResourceFault>,
+) -> Result<T, ResourceFault> {
     let capture = Session::new().map_err(|_| "cannot supervise stop")?;
     let Some(stop) = entry.stop.as_ref().filter(|s| {
         entry.kept.is_some() && matches!(s.phase, Phase::Ready { .. }) && !(automatic && s.retried)

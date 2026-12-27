@@ -81,7 +81,8 @@ A service with `run` stays on between runs, so the next run does not wait for it
 - A service that needs a program or a file makes it in its own `run`. It can't wait for a recipe.
 - Write a `cleanup` for everything that `run` starts, else nothing ends it.
 - Find what you end by the `name` of `request`. A fixed name such as `test-db` can belong to somebody else.
-- `fastgate resources status` lists what is on, `fastgate resources gc` ends what nobody uses.
+- `fastgate resources status` shows which services fastgate keeps for reuse. A service can stay up for 30 minutes after its last use. The queue can reclaim its memory sooner. Run `fastgate resources gc` to end idle services now.
+- When two checks share a service, the first can finish before a memory stop or Ctrl-C stops the second. Run the same command again. A gate retries once by itself after a memory stop when it can get more memory or run fewer checks at once. The retry can reuse the first result once fastgate verifies the cleanup and the inputs. A reported memory kill in the service or an unconfirmed cleanup means another run. Check `fastgate why api.unit` for the most recent decision.
 - Services need Linux with systemd. On macOS only a service whose program has `background: true` works. On Windows none does.
 - A service with `background: true` is one for the whole run and gives no fresh copies, on any system. A group that asks it for `refresh` is refused when the config is read (`FG2013`); take `refresh` off the group, or start the service with `run` and `cleanup` instead of `background: true`.
 

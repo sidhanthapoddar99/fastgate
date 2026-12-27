@@ -910,7 +910,7 @@ fn supervised(
     // cannot make its finished report read as interrupted.
     let interrupted = interrupt.requested();
     let cleanup = match recovery::finish(lease) {
-        Ok(()) => Vec::new(),
+        Ok(_) => Vec::new(),
         // A run that started keeps its report, and the failure is added beside its verdicts.
         Err(failure) if started(&finished) => failure.0,
         Err(failure) => return Err(recovery::with_launch_error(&finished, failure)),

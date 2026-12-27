@@ -9,13 +9,15 @@ use std::collections::BTreeSet;
 
 /// Retires what the worker of `lease` left. A caller whose worker left a report adds a failure here
 /// to that report, so the verdicts that finished stay beside it.
-pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
+pub(in crate::commands) fn finish(
+    lease: &Lease,
+) -> Result<BTreeSet<fastgate_base::RunId>, Failure> {
     if lease.external_memory() == 0 {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let keys = lease.services_to_retire()?;
     if keys.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let home = Home::open(&fastgate_store::locate()?)?;
     let retired = Retired {
@@ -27,8 +29,10 @@ pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
         ..Default::default()
     };
     report.inspect(root(home.root())?, &retired, keys, true, &|| Ok(()))?;
+    let clean = std::mem::take(&mut report.clean);
     report.checked()?;
-    none_left(&lease.services_to_retire()?)
+    none_left(&lease.services_to_retire()?)?;
+    Ok(clean)
 }
 
 /// Every service of this home has ended or was told by now, so each receipt in `left` is of a home

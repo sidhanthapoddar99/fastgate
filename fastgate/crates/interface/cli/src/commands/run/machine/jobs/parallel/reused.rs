@@ -280,6 +280,28 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
+    /// Only the outer process can see the end of a gate worker killed by the cap.
+    pub(super) fn note_borrower(&self, batch: &Batch, id: &JobId, result: &Settled) {
+        let Settled::Judged(packet) = result else {
+            return;
+        };
+        let Some(proof) = packet.worker.leaf().and_then(|leaf| leaf.deferred.as_ref()) else {
+            return;
+        };
+        if packet.exit == 0
+            && batch.results.len() + 1 < batch.places.len()
+            && super::super::super::is_gate(self.lease)
+            && !self.interrupt.requested()
+            && fastgate_diag::exit_code(&batch.warnings) == 0
+            && let Some(copies) = batch.services.pending_copies(self.work.loaded, id)
+            && super::super::super::cap_clear(self.lease).is_ok()
+        {
+            self.work
+                .open_ends(self.home, self.lease)
+                .waiting(copies, proof);
+        }
+    }
+
     pub(super) fn publish_retired(&self, batch: &mut Batch, dir: &Folder) {
         let Some(args) = self.work.reuse else { return };
         let pending: Vec<_> = batch
@@ -293,10 +315,17 @@ impl Driver<'_, '_> {
                 (packet.exit == 0).then(|| (id.run_name().to_owned(), proof))
             })
             .collect();
-        if pending.is_empty()
-            || batch.interrupted
-            || super::super::super::cap_clear(self.lease).is_err()
-        {
+        if pending.is_empty() || super::super::super::cap_clear(self.lease).is_err() {
+            return;
+        }
+        if batch.interrupted || self.interrupt.requested() {
+            if let Ok(store) =
+                fastgate_cache::ordinary::Results::open_verdict(self.home, self.work.project)
+            {
+                for (_, proof) in pending {
+                    proof.returned(&store, &self.work.loaded.root);
+                }
+            }
             return;
         }
         let lease = (&self.lease.env()[..], Stands::Inside);

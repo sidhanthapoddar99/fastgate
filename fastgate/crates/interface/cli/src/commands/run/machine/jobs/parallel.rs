@@ -336,7 +336,7 @@ impl Driver<'_, '_> {
             batch.warnings.extend(more.0);
         }
         self.take_back_moved(&mut batch, &dir);
-        if safe && !self.interrupt.requested() && fastgate_diag::exit_code(&batch.warnings) == 0 {
+        if safe && fastgate_diag::exit_code(&batch.warnings) == 0 {
             self.publish_retired(&mut batch, &dir);
         }
         if !batch.interrupted
@@ -933,6 +933,7 @@ impl Driver<'_, '_> {
                             span.reason.word().into();
                     }
                 }
+                self.note_borrower(batch, &id, &result);
                 batch.results.insert(id, result);
                 self.still_counts(batch)?;
             }
