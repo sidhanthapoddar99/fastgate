@@ -348,6 +348,18 @@ impl Tests {
         (!changed).then(|| test.words("ENVIRONMENT"))
     }
 
+    /// Only tests already independent of fixtures and ordering can have
+    /// program passes. Keep a separate draw for each remaining constraint.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn restricted(&self) -> BTreeSet<&CaseId> {
+        self.tests
+            .iter()
+            .filter_map(|(test, id)| {
+                (test.holds_the_machine() || test.property("RESOURCE_LOCK").is_some()).then_some(id)
+            })
+            .collect()
+    }
+
     /// Whether the test's result rests on no other test: it needs and gives no fixture, runs after
     /// no test, and no test runs after it.
     pub(crate) fn stands_alone(&self, id: &CaseId) -> bool {

@@ -13,7 +13,6 @@ use super::call::{Ended, Place, TESTS_FAILED};
 use super::leftovers::Before;
 use super::{CmakeRunner, failed};
 use crate::clashes::{Clashes, Why};
-use crate::sharing::paths::LINK;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{Report, ResultSink, RunEnd};
 use fastgate_run::{CaseId, CaseResult, Reported};
@@ -31,15 +30,16 @@ impl CmakeRunner<'_> {
         place: &Place<'_>,
         chosen: &BTreeSet<&CaseId>,
         before: &Before,
+        clashes: Option<Clashes<'_>>,
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<(RunEnd, Vec<Diagnostic>)> {
-        if place.width < 2 {
+        let Some(clashes) = clashes else {
             let ended = self.call(place, chosen, 1, &mut |row| sink.case(row))?;
             return Ok((ended.end, Vec::new()));
-        }
+        };
         // A second attempt may follow a failure, so it is not final yet.
         let mut held = Vec::new();
-        let ran = self.parts(place, chosen, before, &mut held, sink);
+        let ran = self.parts(place, chosen, before, clashes, &mut held, sink);
         held.into_iter().for_each(|row| sink.case(row));
         let (end, cured) = ran?;
         let warnings = warning(place.ctx.target, &cured).into_iter().collect();
@@ -55,13 +55,11 @@ impl CmakeRunner<'_> {
         place: &Place<'_>,
         chosen: &BTreeSet<&CaseId>,
         before: &Before,
+        mut clashes: Clashes<'_>,
         held: &mut Vec<CaseResult>,
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<(RunEnd, Vec<CaseResult>)> {
         let Place { ctx, tests, .. } = *place;
-        let link = place.built.dir.with_file_name(LINK);
-        let places = [place.built.dir.as_path(), ctx.root, &link];
-        let mut clashes = Clashes::load(&(self.builds)()?, ctx.target, tests, places);
         let known = chosen.iter().copied().filter(|id| clashes.has(id));
         let known = tests.with_bound(known.collect());
         let (apart, beside): (BTreeSet<&CaseId>, BTreeSet<&CaseId>) =

@@ -144,6 +144,8 @@ impl Drop for Activity {
             {
                 let _ = stamp::restart(&self.root, now);
             }
+            // A child that starts in this moment has the open file too, as in `clear`.
+            let _ = self.lock.unlock();
         }
     }
 }
@@ -482,6 +484,36 @@ mod tests {
         assert!(left() == 1 && run.join("6.log").exists());
         assert_eq!(clear(root, day, soon()).unwrap(), went(4, false));
         assert!(!run.exists() && root.exists(), "an empty folder goes too");
+    }
+
+    /// A child has its parent's open files until its own program runs. The lock must not wait for that.
+    #[cfg(unix)]
+    #[test]
+    fn a_writer_that_ended_holds_no_lock_while_programs_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("logs");
+        fs::create_dir(root).unwrap();
+        let ended = std::sync::atomic::AtomicBool::new(false);
+        let held = std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !ended.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::process::Command::new("true").status().unwrap();
+                    }
+                });
+            }
+            let held = (0..500).filter(|_| {
+                drop(Activity::start(root).unwrap());
+                let lock = flock::open_private_lock(&root.join(LOCK), "not plain").unwrap();
+                let free = lock.try_lock().is_ok();
+                lock.unlock().unwrap();
+                !free
+            });
+            let held = held.count();
+            ended.store(true, std::sync::atomic::Ordering::Relaxed);
+            held
+        });
+        assert_eq!(held, 0, "of 500 writers");
     }
 
     /// Starts and ends one writer on `root`, after `wrote` bytes were added to the stamp.
