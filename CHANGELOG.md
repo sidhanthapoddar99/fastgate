@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Fixed
+
+- Lint checks files compiled only on macOS or Windows in fastgate's own workspace.
+
 ## 0.9.8
 
 Changed
