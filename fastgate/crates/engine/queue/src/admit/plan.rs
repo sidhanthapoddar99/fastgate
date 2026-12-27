@@ -125,6 +125,17 @@ pub(crate) fn plan_budget(
             refused.push((run, super::Verdict::Waits { reason, place: 0 }));
             continue;
         }
+        // Only the planning copy starts narrower. The lease keeps the original ceiling
+        // so it can grow when the next jobs become ready.
+        if let Some(first) = ticket.ask.grow.and_then(|growth| growth.first_threads)
+            && ticket.parent.is_none()
+            && !ticket.explicit_share()
+            && ticket.ask.slots.is_empty()
+            && !ticket.ask.alone
+        {
+            let ask = &mut ticket.ask;
+            ask.threads_max = ask.threads_max.min(first.max(ask.threads_min));
+        }
         let bounds = ticket
             .bounds
             .iter()

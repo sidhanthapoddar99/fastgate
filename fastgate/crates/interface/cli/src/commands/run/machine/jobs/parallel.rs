@@ -416,8 +416,9 @@ impl Driver<'_, '_> {
                     {
                         self.settle_free(batch, dir)?;
                         batch.suites.look().map_err(fault)?;
-                        charge.update(self, batch)?;
-                        self.start_ready(batch, logs, |id, job, demand, table| {
+                        let ready = self.may_start(batch);
+                        charge.update(self, batch, &ready)?;
+                        self.start_ready(batch, ready, logs, |id, job, demand, table| {
                             let (job, leaf) = job;
                             let send = send.clone();
                             let abort = &abort;
@@ -550,6 +551,7 @@ impl Driver<'_, '_> {
     fn start_ready(
         &self,
         batch: &mut Batch,
+        candidates: Vec<JobId>,
         logs: LogDirectory,
         mut launch: impl FnMut(
             JobId,
@@ -566,7 +568,7 @@ impl Driver<'_, '_> {
         if batch.suites.closed().map_err(fault)? {
             return Ok(());
         }
-        let ready = self.fund(batch)?;
+        let ready = self.fund(batch, candidates)?;
         // A refusal written while the wave took its memory stops the whole wave, and what it took
         // goes back: no leaf of it starts, a Rust one included.
         if batch.suites.closed().map_err(fault)? {
@@ -669,8 +671,8 @@ impl Driver<'_, '_> {
     /// The leaves that start now. A Rust target starts at once and is told how many cases it may run
     /// at a time, because its builds and cases take their room themselves. Any other leaf asks the
     /// run's table for its threads and its memory, and starts once it has both.
-    fn fund(&self, batch: &mut Batch) -> Result<Funded, Failure> {
-        let ready = self.may_start(batch).into_iter();
+    fn fund(&self, batch: &mut Batch, candidates: Vec<JobId>) -> Result<Funded, Failure> {
+        let ready = candidates.into_iter();
         let (mut rust, suites): (Vec<_>, Vec<_>) = ready.partition(|id| self.is_rust(id));
         // A place of a worker goes first to a target that can run its tests.
         rust.sort_by_key(|id| batch.graph.waits(id));

@@ -118,7 +118,7 @@ pub(super) fn run(
                 Event::Ended(unit, panicked) => {
                     rows.ended(unit, panicked);
                     if let Some((lease, events)) = &watch
-                        && events.lends()
+                        && (events.lends() || !rows.waiting.is_empty())
                     {
                         rows.grow(lease, events);
                     }
@@ -215,8 +215,7 @@ impl<'a> Rows<'a> {
     /// The longest build whose folder nobody writes to. The first one that runs waits for the memory
     /// of all its compilers, and one beside it takes what is left.
     fn build(&mut self) -> Option<(usize, Share)> {
-        let mut waits = self.waiting.iter().copied();
-        let unit = waits.find(|unit| self.builds(*unit) && self.has_its_folder(*unit))?;
+        let unit = self.next_build()?;
         let takes = self.needs[unit].takes;
         let others = self.waiting.iter().any(|unit| !self.builds(*unit));
         let yields = others || self.free() < self.shared.threads;
@@ -231,6 +230,13 @@ impl<'a> Rows<'a> {
             self.takes_row(unit, slots, (*jobs, takes.job.unwrap_or(takes.bytes)))
         })?;
         Some((unit, Share { threads, yields }))
+    }
+
+    fn next_build(&self) -> Option<usize> {
+        self.waiting
+            .iter()
+            .copied()
+            .find(|unit| self.builds(*unit) && self.has_its_folder(*unit))
     }
 
     fn builds(&self, unit: usize) -> bool {
@@ -341,12 +347,24 @@ impl<'a> Rows<'a> {
 
     fn wanted(&self) -> u32 {
         let running = self.table.in_use();
-        let waiting = self
-            .waiting
-            .iter()
-            .map(|unit| self.needs[*unit].takes.threads)
-            .fold(0u32, u32::saturating_add);
-        running.saturating_add(waiting)
+        if !self.shared.apart && !self.running.is_empty() {
+            return running;
+        }
+        let mut threads = running;
+        for &unit in self.waiting.iter().filter(|unit| !self.builds(**unit)) {
+            threads = threads.saturating_add(self.needs[unit].takes.threads);
+            if !self.shared.apart {
+                return threads;
+            }
+        }
+        if threads > 0 && !self.shared.low {
+            return threads;
+        }
+        // The first eligible build can use every compiler job the run gets.
+        threads.saturating_add(
+            self.next_build()
+                .map_or(0, |unit| self.needs[unit].takes.threads),
+        )
     }
 
     fn set_width(&mut self, slots: u32) {
