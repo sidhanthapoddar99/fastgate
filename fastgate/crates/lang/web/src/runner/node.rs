@@ -91,13 +91,16 @@ type Command = (Vec<String>, Vec<String>);
 fn vitest(start: &Start<'_>) -> fastgate_diag::Result<Command> {
     let mut program = program(start, OLDEST_VITEST)?;
     program.push("run".to_owned());
-    let ours = vec![
+    let mut ours = vec![
         format!("--reporter={}", reporter(start, "vitest.mjs", VITEST)?),
         "--reporter=default".to_owned(),
         format!("--maxWorkers={}", start.width),
         // Vitest refuses a forgotten `.only` by itself only where it finds `CI`.
         "--allowOnly=false".to_owned(),
     ];
+    if start.unrestricted() {
+        ours.push("--passWithNoTests".to_owned());
+    }
     Ok((program, ours))
 }
 

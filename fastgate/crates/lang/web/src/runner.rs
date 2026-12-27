@@ -124,6 +124,10 @@ impl WebRunner<'_> {
 }
 
 impl Start<'_> {
+    fn unrestricted(&self) -> bool {
+        self.paths.is_empty() && self.suite.args.is_empty() && *self.chosen == Chosen::default()
+    }
+
     /// The chosen files when a `--case` filter narrowed the run, or the target's configured paths.
     fn selected_paths(&self) -> Vec<String> {
         match self.chosen.files.as_slice() {

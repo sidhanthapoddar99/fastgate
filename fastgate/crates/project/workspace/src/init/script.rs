@@ -14,6 +14,12 @@ pub(super) struct Call<'s> {
     pub(super) checks: Vec<&'s str>,
 }
 
+impl Call<'_> {
+    pub(super) fn plain(&self) -> bool {
+        self.suite.files.is_empty() && self.suite.flags.is_empty() && self.checks.is_empty()
+    }
+}
+
 /// `None` for any other script: a step before the tests may make what they read, and a word that is
 /// not understood may choose other tests.
 pub(super) fn call<'s>(tree: &Tree<'_>, at: &str, script: &'s str) -> Option<Call<'s>> {
@@ -24,13 +30,7 @@ pub(super) fn call<'s>(tree: &Tree<'_>, at: &str, script: &'s str) -> Option<Cal
         return None;
     }
     let words: Vec<&str> = last.split_whitespace().collect();
-    let (runner, tool, words) = match words[..] {
-        ["vitest", "run", ..] => (Runner::Vitest, TestTool::Vitest, &words[2..]),
-        ["vitest", ..] => (Runner::Vitest, TestTool::Vitest, &words[1..]),
-        ["jest", ..] => (Runner::Jest, TestTool::Jest, &words[1..]),
-        ["bun", "test", ..] => (Runner::Bun, TestTool::Bun, &words[2..]),
-        _ => return None,
-    };
+    let (runner, tool, words) = tool(&words)?;
     let mut suite = Suite {
         tool: Some(tool),
         ..Suite::default()
@@ -57,6 +57,23 @@ pub(super) fn call<'s>(tree: &Tree<'_>, at: &str, script: &'s str) -> Option<Cal
         runner,
         suite,
         checks,
+    })
+}
+
+/// The script alone, with no flags, paths or other commands.
+pub(crate) fn plain_runner(script: &str) -> Option<Runner> {
+    let words: Vec<_> = script.split_whitespace().collect();
+    let (runner, _, rest) = tool(&words)?;
+    rest.is_empty().then_some(runner)
+}
+
+fn tool<'a>(words: &'a [&'a str]) -> Option<(Runner, TestTool, &'a [&'a str])> {
+    Some(match words {
+        ["vitest", "run", ..] => (Runner::Vitest, TestTool::Vitest, &words[2..]),
+        ["vitest", ..] => (Runner::Vitest, TestTool::Vitest, &words[1..]),
+        ["jest", ..] => (Runner::Jest, TestTool::Jest, &words[1..]),
+        ["bun", "test", ..] => (Runner::Bun, TestTool::Bun, &words[2..]),
+        _ => return None,
     })
 }
 
