@@ -65,6 +65,7 @@ impl Counters {
             ticks,
             before: used.clone(),
             after: used,
+            allowed: Vec::new(),
             own_us: None,
         }
     }

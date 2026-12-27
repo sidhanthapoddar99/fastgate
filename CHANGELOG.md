@@ -15,6 +15,7 @@ Changed
 
 Fixed
 
+- On Linux the queue now counts busy time on the CPUs a run can use. Two runs on separate CPU sets can use their cores together. Runs that share a limited set no longer get its full width twice.
 - A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - Ctrl-C ends a merge lock wait promptly. A stopped recipe gets a chance to clean up before the run ends. On Unix a timed-out tool probe also stops descendants in its process group.
 - A CMake build can still start fastgate after its executable was replaced on Linux. During an update an older launcher leaves an unfamiliar memory retirement state to the newer launcher.

@@ -10,7 +10,10 @@ pub fn beside<'a>(leases: &'a [Live], own: &'a Live) -> impl Iterator<Item = &'a
     let own = own.lease.ticket.registration();
     leases.iter().filter(move |live| {
         let ticket = &live.lease.ticket;
-        ticket.registration() != own && !ticket.ask.claims_only() && machine_charge(ticket, leases)
+        live.common_threads() > 0
+            && ticket.registration() != own
+            && !ticket.ask.claims_only()
+            && machine_charge(ticket, leases)
     })
 }
 
@@ -51,16 +54,21 @@ pub fn even_part(
 ) -> u32 {
     let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
     let budget = own.lease.ticket.policy.budget(machine).strictest(kept);
+    let budget = budget.on_cores(machine.allowed.unwrap_or(machine.threads));
     let room = Room::new(&budget, machine, leases);
     let over = u32::try_from(room.over_threads).unwrap_or(0);
     let holds = beside(leases, own).map(|live| match live.remaining_threads {
         // It gave the rest back, so it can use no more.
-        Some(_) => live.charged_threads(),
-        None => live.lease.width_limit(live.lease.grant.memory),
+        Some(_) => live.common_threads(),
+        None => live
+            .lease
+            .ticket
+            .on_common(live.lease.width_limit(live.lease.grant.memory)),
     });
     let waits = waiting
         .iter()
-        .map(|ticket| room.reachable(ticket).max(ticket.ask.threads_min));
+        .map(|ticket| ticket.on_common(room.reachable(ticket).max(ticket.ask.threads_min)))
+        .filter(|&width| width > 0);
     let widest: Vec<u32> = [wanted].into_iter().chain(holds).chain(waits).collect();
     first_part(budget.threads.saturating_sub(over), &widest).max(1)
 }

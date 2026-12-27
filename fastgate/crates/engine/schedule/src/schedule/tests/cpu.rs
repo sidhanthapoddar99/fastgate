@@ -203,3 +203,41 @@ fn a_new_child_is_funded_inside_the_measured_parent() {
     );
     assert_eq!(granted(&p), [("new".into(), 6)]);
 }
+
+/// A lease on 0–59 shares twelve of the caller's 48–63. Charging it for all
+/// sixty leaves no room. Charging nothing would promise twelve CPUs twice.
+#[test]
+fn allowed_cores_bound_grants_and_the_charge_of_a_peer() {
+    let mut m = Machine::fixed(64, 128 * GIB, 128 * GIB);
+    m.allowed = Some(16);
+    m.cpu_window_ms = Some(250);
+    let new = ticket("new", "new", Class::Suite, (1, 16), 1, 1);
+    let mut widths = vec![];
+    for (common, total) in [(0, 48), (12, 60), (16, 16)] {
+        let mut peer = live(ticket("old", "old", Class::Suite, (1, total), 8, 0), total);
+        peer.lease.ticket.overlap = Some((common, total));
+        for age in [10, 60_000] {
+            peer.age_ms = age;
+            peer.cpu_threads = Some(0.0);
+            let p = run(&m, std::slice::from_ref(&peer), vec![new.clone()]);
+            widths.push(granted(&p).first().map_or(0, |g| g.1));
+        }
+    }
+    assert_eq!(widths, [16, 16, 4, 4, 0, 0]);
+}
+
+#[test]
+fn allowed_cores_leave_the_memory_debit_in_place() {
+    let mut m = Machine::fixed(64, 128 * GIB, 128 * GIB);
+    m.allowed = Some(16);
+    let mut peer = live(ticket("old", "old", Class::Suite, (1, 16), 90, 0), 16);
+    peer.lease.ticket.overlap = Some((0, 16));
+    let new = ticket("new", "new", Class::Suite, (1, 16), 20, 1);
+    assert!(granted(&run(&m, &[peer], vec![new])).is_empty());
+}
+
+#[test]
+fn allowed_cores_on_an_unrestricted_desktop_still_share_with_outside_load() {
+    let p = measured(4.0, 0, &[], vec![wide("new")]);
+    assert_eq!(granted(&p), [("new".into(), 4)]);
+}

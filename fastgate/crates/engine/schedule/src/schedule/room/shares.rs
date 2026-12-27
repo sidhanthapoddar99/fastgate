@@ -33,8 +33,19 @@ fn shares_beside(leases: &[Live], window_ms: Option<u64>, own: Option<&Registrat
         if is_own || !machine_charge(&live.lease.ticket, leases) {
             continue;
         }
-        let width = f64::from(live.charged_threads());
-        let used = live.cpu_threads.unwrap_or_default();
+        let width = f64::from(live.common_threads());
+        let used = match live.lease.ticket.overlap {
+            Some((common, total)) if common < total => {
+                // A slice counter spans the peer's entire set. The host
+                // sample alone can say how much of it ran on our CPUs.
+                if window_ms.is_some() {
+                    shares.unattributed += width;
+                }
+                shares.granted += width;
+                continue;
+            }
+            _ => live.cpu_threads.unwrap_or_default(),
+        };
         shares.granted += width;
         shares.measured += used;
         if !super::covered(window_ms, live) {

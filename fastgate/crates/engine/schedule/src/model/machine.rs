@@ -19,6 +19,9 @@ pub fn stalls(total: u64, available: u64, full10: Option<f64>) -> Option<f64> {
 /// from the same numbers; a cgroup limit on one process binds that process alone.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Machine {
+    /// The CPUs available to this admission, when fewer than the host has.
+    #[serde(skip)]
+    pub allowed: Option<u32>,
     /// The host's online CPUs, the same for every process. A caller's own CPU affinity or quota
     /// bounds only its own runs.
     pub threads: u32,
@@ -54,6 +57,7 @@ impl Machine {
             load1: 0.0,
             busy_threads: 0.0,
             cpu_window_ms: None,
+            allowed: None,
             memory_full10: None,
         }
     }
