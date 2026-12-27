@@ -158,7 +158,8 @@ impl Sharing {
     /// Makes the links of a build folder: to the checkout at `root`, and to this fastgate, so an
     /// update of fastgate changes no rule of the build.
     pub(crate) fn prepare(&self, folder: &Folder, root: &Path) -> Result<(), String> {
-        let own = std::env::current_exe().map_err(|why| format!("fastgate's own path: {why}"))?;
+        let own = fastgate_base::own_program::startable()
+            .map_err(|why| format!("fastgate's own path: {why}"))?;
         link(root, &folder.checkout())?;
         link(&own, &folder.fastgate())
     }

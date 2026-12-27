@@ -41,6 +41,8 @@ pub fn ready(
 pub struct Making<'a> {
     pub session: &'a Session,
     pub check: WorkCheck<'a>,
+    /// Still verifies the lease, but a request to stop the work allows cleanup.
+    pub cleanup_check: WorkCheck<'a>,
     /// Where each block's log goes.
     pub dir: &'a Claimed,
     pub redactor: &'a Redactor,

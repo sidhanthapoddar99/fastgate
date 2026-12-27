@@ -59,9 +59,9 @@ mod linux {
     use rustix::process::{Pid, Signal, kill_process};
     use std::process::Stdio;
 
-    /// Ctrl-C ends everything at once, so the next run cleans up before the block begins again.
+    /// The interrupted run cleans up before returning to its caller.
     #[test]
-    fn the_run_after_ctrl_c_cleans_up_what_the_block_left() {
+    fn ctrl_c_cleans_up_the_block_before_the_next_run() {
         let project = project("[ -e NOTES/again ] || sleep 120", "");
         let mut command = project.sample.kept_command();
         let command = command.args(["run", "api.t"]).stdin(Stdio::null());
@@ -70,10 +70,11 @@ mod linux {
         until_beside(run, "the block", || project.notes.join("log").exists());
         kill_process(Pid::from_child(run), Signal::INT).expect("Ctrl-C");
         assert!(!run.wait().expect("its end").success());
+        cleaned_up(&project, 1, &serde_json::Value::Null);
         project.write(".git/notes/again", "");
         let (report, exit) = project.ask(&["run", "api.t"]);
         assert_eq!(exit, 0, "{report:#}");
-        cleaned_up(&project, 2, &report);
+        cleaned_up(&project, 1, &report);
     }
 
     #[test]
