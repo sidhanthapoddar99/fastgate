@@ -4,7 +4,7 @@
 use super::{Kind, Session};
 use fastgate_base::{fs::regular, path::canonical};
 use fastgate_reuse::compiled::Scripts;
-use fastgate_workspace::git::routing::Routing;
+use fastgate_workspace::git::routing::{Routing, Watch};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -17,15 +17,16 @@ impl Session {
         }
         let root = &self.workspace_root;
         let pointer = root.join(".git");
+        let head = pointer.join("HEAD");
         let watches = self.observed.iter().any(|(key, (_, read))| {
-            read.files
-                .keys()
-                .any(|p| p.ends_with(".git") && fastgate_base::path::lexical(p) == pointer)
-                && self
-                    .call_trusted
-                    .get(key)
-                    .or_else(|| self.all_compiled.get(key))
-                    .is_some_and(|unit| unit.kind == Kind::ScriptRun)
+            read.files.keys().any(|p| {
+                (p.ends_with(".git") && fastgate_base::path::lexical(p) == pointer)
+                    || (p.ends_with(".git/HEAD") && fastgate_base::path::lexical(p) == head)
+            }) && self
+                .call_trusted
+                .get(key)
+                .or_else(|| self.all_compiled.get(key))
+                .is_some_and(|unit| unit.kind == Kind::ScriptRun)
         });
         if !watches {
             return None;
@@ -64,10 +65,11 @@ impl Session {
                 }
             }
         }
-        if !watched.contains(&git.head) || !watched.contains(&git.pointer) {
+        if !watched.contains(&git.head) {
             return None;
         }
         let mut hash = Sha256::new();
+        feed(&mut hash, git.commit.as_bytes());
         for (name, digest) in hashes {
             feed(&mut hash, name.as_os_str().as_encoded_bytes());
             hash.update(digest);
@@ -104,8 +106,13 @@ fn output(
                     return None;
                 }
                 watched.insert(clean);
-                hash.update([1]);
-                feed(&mut hash, role.as_bytes());
+                // A linked worktree has extra indirections. Its script must
+                // still watch the same logical HEAD and branch as the producer.
+                match role {
+                    Watch::Link => {}
+                    Watch::Head => hash.update([1, 0]),
+                    Watch::Branch => hash.update([1, 1]),
+                }
                 continue;
             }
         }
