@@ -344,7 +344,7 @@ fn split_package_spec(spec: &str) -> (&str, Option<&str>) {
 
 /// True when `broader` covers every version matched by `narrower` (a bare name covers every
 /// version; `"0.2"` covers `"0.2"` and `"0.2.0"`).
-fn version_covers(broader: Option<&str>, narrower: Option<&str>) -> bool {
+pub(crate) fn version_covers(broader: Option<&str>, narrower: Option<&str>) -> bool {
     match (broader, narrower) {
         (None, Some(_)) => true,
         (Some(b), Some(n)) => {

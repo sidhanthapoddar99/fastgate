@@ -217,7 +217,13 @@ fn restricted_vitest_groups_say_when_imported_names_hide_coverage() {
 fn a_package_with_a_version_is_covered_only_in_the_selected_workspace() {
     let package = "[package]\nname = 'app'\nversion = '0.1.0'\n";
     let workspace = "[workspace]\nmembers = ['app', 'lib']\n";
-    for (spec, count) in [("app", 1), ("app@0.1.0", 1), ("app@0.2.0", 2)] {
+    for (spec, count) in [
+        ("app", 1),
+        ("app@0.1.0", 1),
+        ("app@0.1", 1),
+        ("app@0", 1),
+        ("app@0.2.0", 2),
+    ] {
         let one = format!(
             "language: rust\nroot: one\npaths: [one/**]\ntest: {{ unit: {{ packages: ['{spec}'] }} }}\n"
         );
@@ -258,9 +264,9 @@ fn a_package_with_a_version_is_covered_only_in_the_selected_workspace() {
 fn a_package_version_selects_the_right_root_when_two_packages_share_a_name() {
     let groups = "language: rust\nroot: [one, two]\npaths: [one/**, two/**]\n\
                   lint: false\nformat: false\ntypecheck: false\n\
-                  test: { unit: { packages: ['app@0.1.0'] } }\n";
+                  test: { unit: { packages: ['app@0.1'] } }\n";
     let one = "[workspace.package]\nversion = '0.1.0'\n[package]\nname = 'app'\nversion.workspace = true\n";
-    let two = "[package]\nname = 'app'\nversion = '0.2.0'\n";
+    let two = "[package]\nname = 'app'\nversion = '0.10.0'\n";
     let project = Project::new(&[
         ("one/Cargo.toml", one),
         ("one/src/lib.rs", ""),

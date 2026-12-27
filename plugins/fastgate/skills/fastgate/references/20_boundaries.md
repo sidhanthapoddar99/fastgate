@@ -140,7 +140,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 
 - `test: false` says that fastgate should not run them, as `lint: false` does for lint. A gate still needs one test somewhere in the project, and a `custom` with `type: test` is one.
 - A `custom` with `type: test` in the boundary is an answer too, and so is a group of another boundary that runs the file.
-- **Rust packages left out of every group also get FG2069.** For a boundary with two crates, `test: { unit: { packages: [app, core] } }` includes both. To select an exact version, use `packages: [app@0.1.0]`. A package of the same name in another workspace still needs its own matching group. The warning cannot tell which individual tests `only` or `except` leaves out.
+- **Rust packages left out of every group also get FG2069.** For a boundary with two crates, `test: { unit: { packages: [app, core] } }` includes both. To select an exact version, use `packages: [app@0.1.0]`. The prefix `app@0.1` also matches `0.1.2` and leaves out `0.10.0`. A package of the same name in another workspace still needs its own matching group. The warning cannot tell which individual tests `only` or `except` leaves out.
 - **With groups under `test`, a test file that no group takes warns with FG2069** in `fastgate check`, `gate` and `run`. Add its folder to a group's `files` (with `when: asked` if it runs only by name), or set `test: false`.
 
 **Which tests:**

@@ -70,12 +70,12 @@ fn packages(model: &Model<'_>, at: &At<'_>, single: bool) -> Vec<Text> {
     }
     let found = model.facts.cargo_manifests(&at.root.value, &at.lane.globs);
     let here = |spec: &&Text| {
-        let (name, version) = RustBuild::package_spec(&spec.value);
+        let (name, _) = RustBuild::package_spec(&spec.value);
         found.iter().any(|(member, file)| {
             name == member
-                && version.is_none_or(|v| {
-                    model.facts.cargo_version(&at.root.value, file).as_deref() == Some(v)
-                })
+                && model
+                    .facts
+                    .cargo_selects(&at.root.value, file, member, &spec.value)
         })
     };
     own.iter().filter(here).cloned().collect()

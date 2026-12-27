@@ -213,7 +213,7 @@ pub struct RustBuild {
 }
 
 impl RustBuild {
-    /// The name and optional exact version that the runner can match without
+    /// The name and optional version prefix that the runner can match without
     /// asking Cargo to resolve a package ID.
     pub fn package_spec(spec: &str) -> (&str, Option<&str>) {
         spec.split_once('@')
@@ -222,7 +222,7 @@ impl RustBuild {
 
     pub fn selects_package(spec: &str, name: &str, version: &str) -> bool {
         let (wanted, at) = Self::package_spec(spec);
-        name == wanted && at.is_none_or(|v| v == version)
+        name == wanted && crate::config::keys::test_profile::version_covers(at, Some(version))
     }
 }
 
