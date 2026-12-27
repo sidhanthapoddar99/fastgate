@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.9.8
 
 Changed
 
