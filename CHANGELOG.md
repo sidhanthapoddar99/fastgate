@@ -4,6 +4,8 @@
 
 Changed
 
+- A lone run can finish its CPU check up to 169 ms sooner when the first part of the wait completes a full sample and outside work fits in the reserve.
+
 - CTest programs with similar durations can share a random recheck when they fit side by side. Each pass keeps its one-in-a-hundred chance. Slow rechecks interrupt fewer small edits.
 - On Linux, shared Rust build lanes now remove Cargo units after five later days of compiling without using them. Units Cargo finds fresh stay in use. Switching back to an older compiler or set of packages can require a rebuild.
 - Rust tests in a linked worktree can now reuse a pass from the main checkout or another named branch at the same commit. Cargo still checks the scripts in the receiving lane. A cold lane that needs other packages builds normally.
