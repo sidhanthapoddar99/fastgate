@@ -248,6 +248,7 @@ impl Begun {
         let folders = (target_dir.as_path(), build_dir.as_path());
         let mut guard = Session::begin(step.metadata, folders, ctx.invocation, true);
         guard.compiler = compiler;
+        guard.track_lane(ctx.placement);
         let width = step.at_once(&turn);
         let began = Instant::now();
         let (captured, retired) = run_doc_once(settings, ctx, call, step, turn, stop)?;
@@ -356,6 +357,9 @@ fn run_call(
         retirement = retired(ctx, call, captured.end.killed, gone);
     }
     guard.record();
+    if captured.end.exit == Some(0) && !captured.end.killed && retirement.is_none() {
+        guard.keep_units();
+    }
     drop(retry_lock);
     ctx.build_ended();
     let stale_guard = guard.report(ctx.root);

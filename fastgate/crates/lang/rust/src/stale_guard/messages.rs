@@ -45,30 +45,53 @@ pub(super) struct ProfileMsg {
     pub test: bool,
 }
 
-/// The folder that a build script of any package wrote to, as Cargo names it and resolved.
-pub(super) fn script_outputs(line: &[u8]) -> impl Iterator<Item = PathBuf> {
-    let executed = line
-        .starts_with(br#"{"reason":"build-script-executed""#)
-        .then(|| serde_json::from_slice::<Value>(line).ok());
-    let named = executed
-        .flatten()
-        .and_then(|message| Some(PathBuf::from(message.get("out_dir")?.as_str()?)));
-    let resolved = named
-        .as_deref()
-        .and_then(|dir| fastgate_base::path::canonical(dir).ok());
-    named.into_iter().chain(resolved)
-}
+pub(super) mod usage;
 
-/// Parses a Cargo JSON stdout line and returns a first-party message if it represents a
-/// `compiler-artifact` or `build-script-executed` for a `path+file://` package.
-pub(super) fn parse_message(line: &[u8]) -> Option<FirstPartyMessage> {
-    if !line.windows(12).any(|w| w == b"path+file://") {
-        return None;
+impl super::Session {
+    /// Keep the unit names of outside dependencies too in a shared lane.
+    /// Only first-party messages go on to the stale-build guard.
+    pub(super) fn parse_message(&mut self, line: &[u8]) -> Option<FirstPartyMessage> {
+        if self.usage.is_none()
+            && !line.starts_with(br#"{"reason":"build-script-executed""#)
+            && !line.windows(12).any(|w| w == b"path+file://")
+        {
+            return None;
+        }
+        let message = serde_json::from_slice(line).ok()?;
+        let package_id = match &message {
+            FirstPartyMessage::Artifact {
+                package_id,
+                target,
+                filenames,
+                fresh,
+                ..
+            } => {
+                if let Some(usage) = &mut self.usage {
+                    let outside = if is_first_party_id(package_id) {
+                        &[][..]
+                    } else {
+                        filenames
+                    };
+                    usage.artifact(&self.build_dir, *fresh, &target.name, outside);
+                }
+                package_id
+            }
+            FirstPartyMessage::BuildScript {
+                package_id,
+                out_dir,
+            } => {
+                self.outputs.scripts.insert(out_dir.clone());
+                if let Ok(path) = fastgate_base::path::canonical(out_dir) {
+                    self.outputs.scripts.insert(path);
+                }
+                if let Some(usage) = &mut self.usage {
+                    usage.output(&self.build_dir, out_dir, "");
+                }
+                package_id
+            }
+        };
+        is_first_party_id(package_id).then_some(message)
     }
-    let message = serde_json::from_slice(line).ok()?;
-    let (FirstPartyMessage::Artifact { package_id, .. }
-    | FirstPartyMessage::BuildScript { package_id, .. }) = &message;
-    is_first_party_id(package_id).then_some(message)
 }
 
 pub(super) fn is_first_party_id(package_id: &str) -> bool {
