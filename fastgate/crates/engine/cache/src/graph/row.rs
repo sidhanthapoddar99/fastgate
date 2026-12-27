@@ -1,6 +1,7 @@
 //! One judged work, and the bytes that stand for all that its result rests on.
 
 mod facts;
+pub(super) mod scripts;
 
 pub use facts::{Facts, RunFact};
 
@@ -243,6 +244,7 @@ pub struct Row {
     pub(super) origin: Origin,
     pub(super) facts: Facts,
     pub(super) verdict: Option<Verdict>,
+    pub(super) scripts: Option<[u8; 32]>,
     pub(super) held: Option<Held>,
     /// What the files were that it ran over.
     pub(super) over: Option<Over>,
@@ -291,6 +293,7 @@ impl Row {
             origin,
             facts: Facts::default(),
             verdict: None,
+            scripts: None,
             held: None,
             over: None,
             waits: false,
@@ -427,6 +430,9 @@ impl Row {
         feed(&mut hash, b"complete", &[u8::from(self.complete)]);
         // No run tells what a test or a check makes yet, which is something else than nothing.
         feed(&mut hash, b"made", b"not told");
+        if let Some(scripts) = self.scripts {
+            feed(&mut hash, b"build script outputs", &scripts);
+        }
         feed(&mut hash, b"tied to", &self.tied.0);
         print_of(hash)
     }

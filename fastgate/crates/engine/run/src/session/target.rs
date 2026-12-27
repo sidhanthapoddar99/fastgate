@@ -44,7 +44,7 @@ pub(super) struct In<'a> {
 }
 
 impl In<'_> {
-    fn case_width(&self, req: &Request<'_>) -> u32 {
+    pub(super) fn case_width(&self, req: &Request<'_>) -> u32 {
         let processes = self.share.width();
         let memory = req.languages.case_memory(self.run);
         memory
@@ -74,7 +74,7 @@ impl In<'_> {
     }
 
     /// Every file in a command target inherits the same environment.
-    fn launch_env(
+    pub(super) fn launch_env(
         &self,
         req: &Request<'_>,
         replay: ToolReplay,
@@ -209,6 +209,42 @@ pub(super) fn outcome(verdict: &verdict::Verdict, build: Build) -> Outcome {
     }
 }
 
+/// The admitted build, before adding the choices for running the tests.
+pub(super) fn context<'a>(
+    req: &'a Request<'a>,
+    t: &In<'a>,
+    folder: &'a Folder,
+    launcher: &'a Launcher,
+    placement: &'a crate::placement::Placement,
+    width: u32,
+) -> RunCtx<'a> {
+    RunCtx {
+        root: req.root,
+        target: t.name,
+        run: t.run,
+        config: req.config,
+        folder,
+        invocation_folder: req.invocation_folder,
+        scratch: req.scratch,
+        left_out: &[],
+        width,
+        slots: req.slots,
+        case_order: &[],
+        changed: req.changed,
+        launcher,
+        cases: None,
+        invocation: req.invocation,
+        placement: Some(placement),
+        builder_compiler: crate::contract::BuilderCompiler::Probe,
+        probes: None,
+        programs: None,
+        leads_back: LeadsBack::known(false),
+        replay: ToolReplay::Allow,
+        part_of: None,
+        hears: req.hears,
+    }
+}
+
 /// Runs one target. Every fault becomes part of the target's evidence, judged once its tree has
 /// retired.
 pub(super) fn run(
@@ -276,29 +312,16 @@ pub(super) fn run(
     let part_order = t.part.map(|part| part_case_order(req, part.parent, t.name));
     let left_out = crate::skips::left_out(t.run, t.filter);
     let mut ctx = RunCtx {
-        root: req.root,
-        target: t.name,
-        run: t.run,
-        config: req.config,
-        folder: &folder,
-        invocation_folder: req.invocation_folder,
-        scratch: req.scratch,
         left_out: &left_out,
-        width,
-        slots: req.slots,
         case_order: part_order.as_deref().unwrap_or(priorities),
-        changed: req.changed,
-        launcher: &launcher,
         cases: cases.as_ref(),
-        invocation: req.invocation,
-        placement: Some(&placement),
         builder_compiler: t.compiler,
         probes,
         programs,
         leads_back,
         replay,
         part_of: t.part.map(|part| part.parent),
-        hears: req.hears,
+        ..context(req, t, &folder, &launcher, &placement, width)
     };
     progress(in_part(
         Event::Start {
@@ -566,7 +589,7 @@ pub(super) fn target_slice(t: &In<'_>) -> Option<crate::process::scope::Slice> {
 
 /// The target's folder, made by this run alone, and the launcher that starts its children in its
 /// own slice.
-fn launcher(
+pub(super) fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
     log_name: &str,

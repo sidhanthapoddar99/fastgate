@@ -133,6 +133,16 @@ impl Run<'_> {
             .flat_map(|extras| &extras.stamps)
             .chain(&ran.pending.kept_program_observed);
         let row = row.rests_on(root, read, &ran.pending.observed);
+        let row = match target
+            .compiled_inputs
+            .as_ref()
+            .and_then(|inputs| inputs.scripts.as_ref())
+        {
+            Some(scripts) if proved.is_some() => {
+                row.script_watches(root, scripts.digest, &scripts.watched)
+            }
+            _ => row,
+        };
         let row = match proved.and_then(|proved| proved.report.as_ref()) {
             Some(report) => row.with_report(report),
             None => row,

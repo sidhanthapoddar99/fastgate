@@ -109,12 +109,43 @@ impl Keeper {
                 why.get_or_insert(TOLD_LESS);
                 continue;
             };
-            candidates.push(self.candidate(question, outcome, fits, verdict)?);
+            let scripts = match self.scripts(question, outcome)? {
+                Ok(scripts) => scripts,
+                Err(reason) => {
+                    why.get_or_insert(reason);
+                    continue;
+                }
+            };
+            candidates.push(self.candidate(question, outcome, fits, verdict, scripts)?);
         }
         if candidates.is_empty() {
             return Ok(unproved(why.unwrap_or_else(|| ended(&known))));
         }
         Ok(Looked::IfStill(candidates))
+    }
+
+    /// A script must have run in this particular directory, even when a
+    /// previous checkout occupied the very same path.
+    fn scripts(
+        &mut self,
+        question: &Question,
+        outcome: &Outcome,
+    ) -> Answer<Result<Option<[u8; 32]>, &'static str>> {
+        let root = &question.files.root;
+        if detail(outcome, Says::ScriptOutput).is_some() {
+            if fastgate_base::path::checkout_id(root).is_ok_and(|id| Print(id) == outcome.tied) {
+                return Ok(Ok(None));
+            }
+            if question.files.scripts.is_some() && !question.here_only {
+                return Ok(self
+                    .said(outcome, Says::ScriptOutput)?
+                    .map(Some)
+                    .ok_or(TOLD_LESS));
+            }
+        } else if outcome.tied == Print::ABSENT || outcome.tied == checkout(root) {
+            return Ok(Ok(None));
+        }
+        Ok(Err("its result holds in another checkout alone"))
     }
 
     /// Whether `outcome` says what `question` asks, or why it does not.
@@ -138,9 +169,6 @@ impl Keeper {
             && !within_age(saved, SystemTime::now(), limit)
         {
             return Ok(Err("its result is older than allowed"));
-        }
-        if outcome.tied != Print::ABSENT && outcome.tied != checkout(root) {
-            return Ok(Err("its result holds in another checkout alone"));
         }
         let Some(origin) = self.said::<Origin>(outcome, Says::Origin)? else {
             return Ok(Err("another version wrote its result"));
@@ -203,10 +231,12 @@ impl Keeper {
         outcome: &Outcome,
         proved: Proved,
         verdict: Verdict,
+        scripts: Option<[u8; 32]>,
     ) -> Answer<Candidate> {
         let rests = self.bytes(outcome, Says::Rests)?.unwrap_or_default();
         let rests = self.seen(&rests)?;
         Ok(Candidate {
+            scripts,
             proved,
             rests,
             verdict,

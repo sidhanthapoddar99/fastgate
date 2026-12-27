@@ -13,6 +13,15 @@ use std::borrow::Cow;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+/// The ID of the checkout at `workspace`: its path and when its folder was made.
+pub fn checkout_id(workspace: &Path) -> Result<[u8; 16], String> {
+    use sha2::{Digest, Sha256};
+    let made = std::fs::metadata(workspace).and_then(|meta| meta.created());
+    let made = made.map_err(|why| format!("the checkout's age cannot be told: {why}"))?;
+    let name = format!("{}\0{made:?}", workspace.display());
+    Ok(*Sha256::digest(name).first_chunk().expect("a half digest"))
+}
+
 /// `path` with every link resolved, in the plain form where one names the same file.
 pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::fs::canonicalize(path).map(plain)

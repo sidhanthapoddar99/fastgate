@@ -612,6 +612,7 @@ impl<'a> Run<'a> {
             target,
             pending: Pending {
                 choice: Choice {
+                    scripts: None,
                     builds,
                     matched: false,
                     key: keys.own.alone,
@@ -635,7 +636,7 @@ impl<'a> Run<'a> {
         let answer = if self.audit {
             Err(Reply::Unknown("a read audit runs every target".into()))
         } else {
-            self.graph_answer(&looked, whole.as_ref(), listing.stamps())
+            self.graph_answer(&mut looked, whole.as_ref(), listing.stamps())
         };
         let choice = &mut looked.pending.choice;
         choice.matched = answer.is_ok();

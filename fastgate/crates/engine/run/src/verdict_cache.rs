@@ -315,6 +315,8 @@ pub struct Finished {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Choice {
+    #[serde(deserialize_with = "Option::deserialize")]
+    scripts: Option<[u8; 32]>,
     /// Whether the store held a pass that matches, which a start of the target then ends.
     matched: bool,
     /// The key of what the run makes, under which a green end stores its pass.
