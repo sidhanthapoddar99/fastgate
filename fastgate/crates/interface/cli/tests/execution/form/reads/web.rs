@@ -213,8 +213,11 @@ fn outside(tool: &str, modules: &str, test: &str) {
     ));
     let manifest = format!("{{ \"devDependencies\": {{ \"{tool}\": \"*\" }} }}\n");
     let other = test.replace("value", "second");
+    // Jest starts a process for each thread it gets, and the sample's memory holds only a few.
+    let sample = Sample::new();
+    sample.machine("cpu=4");
     let project = Project::of(
-        Sample::new(),
+        sample,
         &[
             (".fastgate/fastgate.yaml", ALL),
             (".fastgate/boundaries/web.yaml", &web),
