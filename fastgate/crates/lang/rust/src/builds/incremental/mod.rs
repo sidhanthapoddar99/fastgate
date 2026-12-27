@@ -1,5 +1,5 @@
 //! Keep Cargo's normal disk tree. A compiler started under Cargo's build lock can use a
-//! private copy of its own incremental sessions instead. A lost cache needs no repair in
+//! private folder for its next incremental session. A lost cache needs no repair in
 //! the checkout, and a plain Cargo invocation still sees the last disk sessions.
 
 #[cfg(test)]
@@ -45,7 +45,7 @@ pub fn available(root: &Path, runs: &[&Run]) -> Result<Seeds, String> {
 
 impl Seeds {
     /// Size the disk state once per cache fill, outside the queue locks. This is a hint
-    /// for the reservation only. Every actual copy spends its measured bytes.
+    /// for the reservation only. Every compiler checks the size before linking.
     pub fn start(self, mut cache: Cache) -> Result<Cache, String> {
         if let Err(reason) = self.reserve(&mut cache) {
             cache.decline().map_err(|e| e.to_string())?;

@@ -1,5 +1,5 @@
-//! Load only a crate whose compiler really started. rustc owns the hash after the
-//! crate name and decides which sessions are useful. Never publish part of a copy.
+//! Let rustc read its last complete disk session and create its next session in
+//! RAM. Cargo already holds the disk build lock. Never link a writable parent.
 
 use super::{CREDIT, directory};
 use fastgate_base::fs::flock::{self, FileLock};
@@ -7,6 +7,7 @@ use fastgate_base::fs::tree::{DIRECTORY, WITHIN};
 use rustix::fs::{self as rx, Mode, OFlags};
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::os::unix::fs::symlink;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -32,7 +33,7 @@ pub(super) fn folder(dir: &Path, source: &Path, name: &str) -> io::Result<PathBu
     let stage = tempfile::Builder::new()
         .prefix(&format!(".{name}."))
         .tempdir_in(dir)?;
-    plan.copy(stage.path())?;
+    plan.link(source, stage.path())?;
     rx::renameat_with(
         rx::CWD,
         stage.path(),
@@ -69,7 +70,7 @@ fn selected(root: &Path, dest: &Path) -> io::Result<File> {
 }
 
 /// All compilers share the credit left by the measured peak and margin. A killed
-/// copier spends its credit until the next claim.
+/// compiler spends its credit until the next claim.
 fn reserve(file: File, root: &Path, bytes: u64) -> io::Result<()> {
     let space = rx::statvfs(root)?;
     let free = space.f_bavail.saturating_mul(space.f_frsize);
@@ -86,7 +87,7 @@ fn reserve(file: File, root: &Path, bytes: u64) -> io::Result<()> {
 struct Plan {
     base: File,
     dirs: Vec<PathBuf>,
-    files: Vec<(PathBuf, u64)>,
+    locks: Vec<PathBuf>,
     bytes: u64,
 }
 
@@ -96,7 +97,7 @@ impl Plan {
         let mut plan = Self {
             base,
             dirs: vec![],
-            files: vec![],
+            locks: vec![],
             bytes: 0,
         };
         let prefix = format!("{name}-");
@@ -110,7 +111,7 @@ impl Plan {
                 plan.add(PathBuf::from(entry.file_name()), 0)?;
             }
         }
-        if plan.files.is_empty() {
+        if plan.bytes == 0 {
             return Err(io::Error::other("no disk seed"));
         }
         Ok(plan)
@@ -127,7 +128,10 @@ impl Plan {
         if meta.uid() != rustix::process::geteuid().as_raw() {
             return Err(io::Error::other("foreign seed entry"));
         }
-        if meta.is_dir() && depth < 3 {
+        if meta.is_dir() && depth < 2 {
+            if depth == 1 && !complete(&path) {
+                return Err(io::Error::other("unrecognized rustc session"));
+            }
             self.dirs.push(path.clone());
             let folder = self.open(&path, DIRECTORY)?;
             for entry in rx::Dir::read_from(folder)? {
@@ -138,29 +142,39 @@ impl Plan {
                     self.add(path.join(std::ffi::OsStr::from_bytes(bytes)), depth + 1)?;
                 }
             }
-        } else if meta.is_file() {
+        } else if meta.is_file() && depth == 2 {
             let amount = meta.len().div_ceil(4096).saturating_mul(4096);
             self.bytes = self.bytes.saturating_add(amount);
-            self.files.push((path, meta.len()));
+        } else if meta.is_file() && depth == 1 && path.extension().is_some_and(|ext| ext == "lock")
+        {
+            self.locks.push(path);
         } else {
             return Err(io::Error::other("unknown incremental entry"));
         }
         Ok(())
     }
 
-    fn copy(self, stage: &Path) -> io::Result<()> {
+    /// rustc creates a new sibling of the read-only session. The session locks
+    /// and the parent are private, so no writer needs to follow a link to disk.
+    fn link(self, source: &Path, stage: &Path) -> io::Result<()> {
         for path in &self.dirs {
-            fs::create_dir(stage.join(path))?;
-        }
-        for (path, length) in &self.files {
-            let mut input = self.open(path, OFlags::RDONLY | OFlags::NONBLOCK)?;
-            let mut out = File::create_new(stage.join(path))?;
-            if input.metadata()?.len() != *length || io::copy(&mut input, &mut out)? != *length {
-                return Err(io::Error::other("disk seed changed during copy"));
+            if path.components().count() == 1 {
+                fs::create_dir(stage.join(path))?;
+            } else {
+                symlink(source.join(path), stage.join(path))?;
             }
+        }
+        for path in self.locks {
+            File::create_new(stage.join(path))?;
         }
         Ok(())
     }
+}
+
+fn complete(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|name| name.starts_with("s-") && !name.ends_with("-working"))
 }
 
 #[cfg(test)]
@@ -177,10 +191,16 @@ mod tests {
             let session = source.path().join(format!("{name}-123/s-456"));
             fs::create_dir_all(&session).unwrap();
             fs::write(session.join("work.o"), b"contents").unwrap();
+            fs::write(session.with_extension("lock"), b"").unwrap();
         }
         super::super::begin(cache.path(), 8192, None).unwrap();
         let load = |name| folder(&dir, source.path(), name);
         let loaded = load("a").expect("room for the first crate");
+        assert_eq!(
+            fs::read_link(loaded.join("a-123/s-456")).unwrap(),
+            source.path().join("a-123/s-456"),
+            "rustc should read the old session in place"
+        );
         assert_eq!(
             fs::read(loaded.join("a-123/s-456/work.o")).unwrap(),
             b"contents"

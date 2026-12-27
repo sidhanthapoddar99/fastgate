@@ -12,7 +12,7 @@ pub use budget::{Budget, Holding, Inventory};
 
 /// Why this platform offers no RAM build cache; `None` where it may offer one.
 pub const NOT_OFFERED: Option<&str> = None;
-pub(crate) use reclaim::idle_for_admission;
+pub(crate) use reclaim::{idle_bytes, idle_for_admission};
 
 use crate::Lease;
 use crate::store::{Admission, Liveness, Store};
@@ -103,7 +103,7 @@ impl Cache {
     }
 
     /// A small edit says little about the other units a later one may need. Reserve unused
-    /// space for their copies and the compiler's next generation, within the original grant.
+    /// space for their sessions and a new generation, within the original grant.
     /// Leave other checkouts alone. Only whole crates fitting our own spare bytes may load.
     pub fn reserve_for_load(&mut self, bytes: u64) -> io::Result<()> {
         let left = bytes.saturating_sub(self.retained);
@@ -715,6 +715,11 @@ pub(crate) fn fixture_tmpfs() -> tempfile::TempDir {
 #[cfg(test)]
 pub(crate) fn fixture_cache(store: &Store, checkout: &Path) -> Cache {
     claim(store, 1 << 20, 1 << 19, checkout, None).expect("private RAM fixture")
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_idle(store: &Store, checkout: &Path, bytes: usize) -> PathBuf {
+    tests::end_with(store, fixture_cache(store, checkout), bytes).join("target/artifact")
 }
 
 #[cfg(test)]

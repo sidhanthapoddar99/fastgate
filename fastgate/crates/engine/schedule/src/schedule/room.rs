@@ -197,6 +197,11 @@ impl Room {
         self.memory.min(self.live.saturating_sub(kept)).max(0) as u64
     }
 
+    /// What the host still has above the live floor after the grants so far.
+    pub(super) fn above_floor(&self) -> u64 {
+        self.live.saturating_sub(self.floor).max(0) as u64
+    }
+
     /// A different waiter may have a tighter budget. Keep all existing debits and rebase the
     /// remaining resources onto its own policy plus every committed or projected grant's reserve.
     pub(super) fn set_budget(&mut self, next: Budget) {

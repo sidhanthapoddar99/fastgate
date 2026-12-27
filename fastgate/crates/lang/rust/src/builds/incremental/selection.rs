@@ -49,7 +49,7 @@ fn largest(costs: Sizes, left: &mut u64) -> BTreeSet<PathBuf> {
 }
 
 /// Read the index once per claim. A size is only a hint. The compiler measures
-/// the files it is about to copy and debits their actual cost before writing.
+/// its last disk session and reserves room before writing the next one.
 fn sizes(dir: &Path, source: &Path) -> io::Result<Sizes> {
     let index = dir.with_extension("sizes");
     if let Some(bytes) =
