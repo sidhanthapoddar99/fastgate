@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub enum Placement {
     /// On disk where the tool puts them, and why fastgate chose no other folder.
     Disk(String),
-    /// In this RAM directory.
+    /// A private build can keep incremental files in this RAM directory.
     Ram(PathBuf),
     /// In a build folder that the project's checkouts take turns on.
     Lane(Lane),

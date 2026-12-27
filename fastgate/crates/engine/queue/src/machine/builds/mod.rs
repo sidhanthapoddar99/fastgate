@@ -12,7 +12,7 @@ pub use budget::{Budget, Holding, Inventory};
 
 /// Why this platform offers no RAM build cache; `None` where it may offer one.
 pub const NOT_OFFERED: Option<&str> = None;
-pub(crate) use reclaim::idle_for_admission;
+pub(crate) use reclaim::{idle_bytes, idle_for_admission};
 
 use crate::Lease;
 use crate::store::{Admission, Liveness, Store};
@@ -87,6 +87,8 @@ pub struct Cache {
     boot: String,
     budget: u64,
     growth: u64,
+    grant: u64,
+    retained: u64,
     _pin: disk::CachePin,
 }
 
@@ -98,6 +100,70 @@ impl Cache {
     /// What the builds may add to the folder before they pass what was reserved for them.
     pub fn growth(&self) -> u64 {
         self.growth
+    }
+
+    /// A small edit says little about the other units a later one may need. Reserve unused
+    /// space for their sessions and a new generation, within the original grant.
+    /// Leave other checkouts alone. Only whole crates fitting our own spare bytes may load.
+    pub fn reserve_for_load(&mut self, bytes: u64) -> io::Result<()> {
+        let left = bytes.saturating_sub(self.retained);
+        let wanted = left
+            .saturating_mul(2)
+            .min(self.grant)
+            .min(self.budget.saturating_sub(self.retained));
+        if wanted > self.growth {
+            bounded_io::within_cutoff(Some(cache_cutoff()), || self.extend(wanted))?;
+        }
+        Ok(())
+    }
+
+    fn pinned_claim(&self) -> io::Result<(&Path, Entry)> {
+        let bucket = self
+            .dir
+            .parent()
+            .ok_or_else(|| io::Error::other("missing cache parent"))?;
+        let pinned = tree::Bucket::open(bucket)?;
+        disk::verify_pin(&pinned, &self._pin)?;
+        let entry = disk::entry_at(&pinned, bucket, &self.boot)?;
+        if entry.growth != self.growth || entry.retained != self.retained {
+            return Err(io::Error::other("the cache claim changed before loading"));
+        }
+        Ok((bucket, entry))
+    }
+
+    /// Before starting a writer, release a declined reservation even if the lease
+    /// will keep building on disk for a long time.
+    pub fn decline(self) -> io::Result<()> {
+        let (bucket, mut entry) = self.pinned_claim()?;
+        entry.owner = None;
+        entry.slice = None;
+        entry.growth = 0;
+        disk::save(bucket, &entry)
+    }
+
+    fn extend(&mut self, wanted: u64) -> io::Result<()> {
+        let (bucket, mut entry) = self.pinned_claim()?;
+        let root = bucket
+            .parent()
+            .ok_or_else(|| io::Error::other("missing catalogue"))?;
+        let _lock = disk::lock_catalogue(root)?;
+        // Both totals already include our live reservation.
+        let scan = scan_caches(&self.store, root, &self.boot, None)?;
+        if !fits(
+            root,
+            scan.used,
+            scan.pending,
+            wanted - self.growth,
+            self.budget,
+        )? {
+            return Err(io::Error::other(
+                "no room for the incremental files and their growth",
+            ));
+        }
+        entry.growth = wanted;
+        disk::save(bucket, &entry)?;
+        self.growth = wanted;
+        Ok(())
     }
 
     /// The cache's writers have ended. Keep the owner proof until the enclosing lease retires, and
@@ -136,6 +202,7 @@ impl Cache {
         retained: u64,
         peak: Option<u64>,
     ) -> io::Result<()> {
+        let reserved = sum(entry.retained, entry.growth)?;
         entry.used_at = now_ms();
         (entry.retained, entry.growth) = (retained, 0);
         if let Some(peak) = peak {
@@ -145,10 +212,14 @@ impl Cache {
                 peak,
             });
         }
-        if retained > self.budget {
+        if retained > self.budget || (entry.owner.is_some() && retained > reserved) {
             empty_outgrown(bucket, entry, retained)?;
         } else {
             disk::save(bucket, entry)?;
+        }
+        // A run must never wait to evict a neighbour for its own optional cache.
+        if entry.owner.is_some() {
+            return Ok(());
         }
         let catalogue = bucket
             .parent()
@@ -220,7 +291,7 @@ impl Lease {
         let deadline = Some(Instant::now() + bounded_io::READ_TIMEOUT);
         bounded_io::within(deadline, || {
             let registration = self.record().ticket.registration();
-            let admission = self.store.admission_for_start(deadline)?;
+            let admission = self.store.try_admission()?;
             self.store.registered_launch(&registration)?;
             self.store
                 .resources_allow_start(&registration, watch, self.is_inherited())?;
@@ -315,7 +386,7 @@ fn claim_catalogue(
     let root = disk::root(store)?;
     // Cache growth and retained bytes share this transaction across projects. It never holds
     // the machine admission lock while sizing or unlinking a target.
-    let _catalogue = disk::wait_catalogue(&root)?;
+    let _catalogue = disk::lock_catalogue(&root)?;
     let key = ProjectId::from_git_common_dir(&checkout).folder_name();
     let bucket = root.join(&key);
     let mine = (key.as_str(), checkout.as_path(), checkout_identity);
@@ -328,9 +399,15 @@ fn claim_catalogue(
         empty_outgrown(&bucket, entry, *size)?;
     }
     let growth = expected_growth(scan.ours.as_ref(), budget)?.min(grant);
-    if !make_room(scan.used, scan.evict, |used| {
-        fits(&root, used, scan.pending, growth, budget)
-    })? {
+    // An optional writer may use spare capacity only. Reclamation belongs to
+    // admission and maintenance, never to a run trying to speed up an edit.
+    let enough = |used| fits(&root, used, scan.pending, growth, budget);
+    let room = if owner.is_some() {
+        enough(scan.used)?
+    } else {
+        make_room(scan.used, scan.evict, enough)?
+    };
+    if !room {
         return Err(io::Error::other(
             "`ram.budget` or the memory disk has no room",
         ));
@@ -352,6 +429,8 @@ fn claim_catalogue(
         boot: boot.to_owned(),
         budget,
         growth,
+        grant,
+        retained,
         _pin: pin,
     })
 }
@@ -639,6 +718,11 @@ pub(crate) fn fixture_cache(store: &Store, checkout: &Path) -> Cache {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_idle(store: &Store, checkout: &Path, bytes: usize) -> PathBuf {
+    tests::end_with(store, fixture_cache(store, checkout), bytes).join("target/artifact")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -696,6 +780,47 @@ mod tests {
         fs::create_dir(&other).expect("second checkout");
         let beside = claim(&store, budget, 512 * MIB, &other, None);
         assert!(beside.is_ok(), "the rest of the budget serves another run");
+    }
+
+    #[test]
+    fn a_leaf_edit_does_not_limit_the_next_load_to_one_edits_growth() {
+        const MIB: u64 = 1 << 20;
+        let temp = fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).unwrap();
+        let first = claim(&store, 1024 * MIB, 512 * MIB, temp.path(), None).unwrap();
+        end_with(&store, first, 4 << 20);
+        let other = temp.path().join("other");
+        fs::create_dir(&other).unwrap();
+        let held = claim(&store, 1024 * MIB, 600 * MIB, &other, None).unwrap();
+        let mut active = claim(&store, 1024 * MIB, 512 * MIB, temp.path(), None).unwrap();
+        assert!(active.reserve_for_load(260 * MIB).is_err());
+        assert_eq!(active.growth(), EDIT, "a partial reservation is not useful");
+        drop(held);
+        let busy = disk::lock_catalogue(&disk::root(&store).unwrap()).unwrap();
+        assert!(active.reserve_for_load(260 * MIB).is_err());
+        drop(busy);
+        active.reserve_for_load(800 * MIB).unwrap();
+        assert_eq!(active.growth(), 512 * MIB, "never exceed this grant");
+        let entry = disk::entry(active.directory().parent().unwrap(), &active.boot).unwrap();
+        assert_eq!(entry.growth, active.growth());
+    }
+
+    #[test]
+    fn an_optional_load_cannot_evict_another_checkout() {
+        let temp = fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).unwrap();
+        let first = claim(&store, 8192, 8192, temp.path(), None).unwrap();
+        let dir = end_with(&store, first, 4096);
+        let peer = temp.path().join("other");
+        fs::create_dir(&peer).unwrap();
+        let job = Registration {
+            run: fastgate_base::RunId::new("optional-load").unwrap(),
+            seq: 1,
+            ledger_root: None,
+        };
+        let owner = Some((job, peer.clone()));
+        assert!(claim(&store, 8192, 8192, &peer, owner).is_err());
+        assert!(dir.join("target/artifact").is_file());
     }
 
     #[test]

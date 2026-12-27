@@ -325,6 +325,9 @@ pub enum Verdict {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Plan {
     pub entries: Vec<(RunId, Verdict)>,
+    /// Minimum host headroom over the live floor after any grant in this plan.
+    #[serde(skip)]
+    pub above_floor: u64,
 }
 
 impl Plan {
@@ -413,6 +416,7 @@ pub fn plan_with_child_rooms(
         child_rooms,
     };
     let mut entries = Vec::new();
+    let mut above_floor = u64::MAX;
     for (at, &i) in order.iter().enumerate() {
         let w = &waiters[i];
         let place = at + 1;
@@ -465,6 +469,9 @@ pub fn plan_with_child_rooms(
                 .collect(),
         };
         let verdict = walk.decide(w, &pass);
+        if matches!(verdict, Verdict::Granted { .. }) {
+            above_floor = above_floor.min(walk.room.above_floor());
+        }
         // One that may start before the runs behind it brings its reserve along, as a granted one.
         if (matches!(verdict, Verdict::Granted { .. }) || std::mem::take(&mut walk.starts_first))
             && w.ticket.parent.is_none()
@@ -482,7 +489,10 @@ pub fn plan_with_child_rooms(
         }
         entries.push((w.ticket.run.clone(), verdict));
     }
-    Plan { entries }
+    Plan {
+        entries,
+        above_floor,
+    }
 }
 
 #[cfg(test)]

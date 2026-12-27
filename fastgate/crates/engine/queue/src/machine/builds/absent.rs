@@ -32,6 +32,10 @@ pub fn memory_room(
 }
 
 /// No RAM build cache exists on this platform, so admission can free none.
+pub(crate) fn idle_bytes(_store: &Store) -> u64 {
+    0
+}
+
 pub(crate) fn idle_for_admission(store: &Store, needed: u64) -> bool {
     let _ = (store, needed);
     false

@@ -291,11 +291,11 @@ impl Driver<'_, '_> {
         }
         batch.places = batch.graph.nodes().cloned().zip(1..).collect();
         batch.turns = self.turns(&batch.graph);
-        let (folder, claimed) = self.place_builds(&mut batch);
-        batch.builds = folder;
         let selection = self.work.selection;
         let copies = super::super::shared_copies(self.lease, self.work.loaded, selection);
-        let allowance = super::super::allowance(self.lease, &batch.builds, copies);
+        let allowance = super::super::allowance(self.lease, copies);
+        let (folder, claimed) = self.place_builds(&mut batch, allowance);
+        batch.builds = folder;
         batch.allowance = Some(allowance);
         let place = super::super::Place {
             run: &dir,
@@ -374,11 +374,12 @@ impl Driver<'_, '_> {
     }
 
     /// Place the builds left after reuse.
-    fn place_builds(&self, batch: &mut Batch) -> builds::Placed {
+    fn place_builds(&self, batch: &mut Batch, allowance: Allowance) -> builds::Placed {
         let left = ready_targets(batch);
         let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
         let checkout = (self.work.loaded, self.work.checkout);
-        builds::place(self.lease, plan, home, checkout, &left)
+        let capacity = builds::Capacity::beside(allowance, batch.width);
+        builds::place(self.lease, plan, home, checkout, &left, capacity)
     }
 
     fn drive(

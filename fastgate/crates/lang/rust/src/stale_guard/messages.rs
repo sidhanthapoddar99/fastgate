@@ -194,7 +194,7 @@ impl super::Session {
     }
 }
 
-/// Resolves Cargo's `(target_dir, build_dir)` for a Rust build, respecting RAM placement,
+/// Resolves Cargo's `(target_dir, build_dir)` for a Rust build, respecting build lanes,
 /// the config's `target-dir`, and `build.build-dir` of `.cargo/config.toml`.
 pub(crate) fn output_dirs(
     ctx: &fastgate_run::contract::RunCtx<'_>,
@@ -212,10 +212,9 @@ pub(crate) fn output_dirs_for(
     settings: &fastgate_workspace::config::RustBuild,
     metadata: &crate::metadata::runner::Metadata,
 ) -> (PathBuf, PathBuf) {
-    let target_dir = match (placement, &settings.target_dir) {
-        (Some(fastgate_run::placement::Placement::Ram(path)), _) => path.clone(),
-        (_, Some(dir)) => cwd.join(dir),
-        _ => metadata.target_directory.clone(),
+    let target_dir = match &settings.target_dir {
+        Some(dir) => cwd.join(dir),
+        None => metadata.target_directory.clone(),
     };
     let lane_build = match placement {
         Some(fastgate_run::placement::Placement::Lane(lane)) => {

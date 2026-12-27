@@ -460,9 +460,9 @@ impl Queue {
         &self,
         a: &Admission,
         own: &Ticket,
-        (patience, measured): (fastgate_schedule::schedule::Patience, bool),
+        (patience, measured, allow_idle): (fastgate_schedule::schedule::Patience, bool, bool),
         disk: &crate::disk::ProbeSet,
-    ) -> fastgate_diag::Result<(Scan, Plan, Machine)> {
+    ) -> fastgate_diag::Result<(Scan, Plan, Machine, u64)> {
         self.store.recover_memory(a)?;
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
@@ -499,10 +499,24 @@ impl Queue {
             run: &own.run,
             patience,
         };
-        let plan = plan::plan_for(&self.limits, &machine, &scan, tickets, Some(caller), disk)?;
+        let budget = plan::budget(&self.limits, &machine, &scan.leases)?;
+        let sizing = plan::for_growth(&machine, &budget, || {
+            if allow_idle && own.parent.is_none() {
+                crate::builds::idle_bytes(&self.store)
+            } else {
+                0
+            }
+        });
+        let plan = plan::plan_budget(&budget, &sizing, &scan, tickets, Some(caller), disk)?;
+        // The normal growth formula sees idle files as free. The live floor never does.
+        // Recheck after returning the missing bytes before issuing any such offer.
+        let credit = sizing
+            .memory_available
+            .saturating_sub(machine.memory_available);
+        let short = credit.saturating_sub(plan.above_floor);
         #[cfg(test)]
-        plan_sequence::record(&self.limits, &machine, &scan, &recorded, &plan);
-        Ok((scan, plan, machine))
+        plan_sequence::record(&self.limits, &sizing, &scan, &recorded, &plan);
+        Ok((scan, plan, machine, short))
     }
 
     /// Grant the queue entry and register it with its parent when it borrows an allocation. `widths`

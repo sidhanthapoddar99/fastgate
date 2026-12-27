@@ -45,6 +45,7 @@ pub(super) enum Step {
 enum Planned {
     Grant(Box<Offer>),
     Wait(Verdict),
+    Reclaim(u64),
     /// A window of CPU readings could start the run on more threads.
     Measure,
 }
@@ -296,37 +297,50 @@ impl Queue {
     ) -> Result<Step> {
         let run = pending.ticket.run.clone();
         let mut tried_ram_cache = false;
+        let mut allow_idle = true;
         let mut windows = 0;
         loop {
             let a = waiting_for.admission(&self.store, &run)?;
-            let offer = match self.plan_step(&a, pending, waiting_for, disk, windows)? {
-                Planned::Grant(offer) => offer,
-                Planned::Measure => {
-                    a.release().map_err(|error| internal(&error.to_string()))?;
-                    crate::store::wait_for_window();
-                    windows += 1;
-                    continue;
-                }
-                Planned::Wait(reason) => {
-                    if let Some(step) =
-                        self.after_wait(a, pending, waiting_for, reason, &mut tried_ram_cache)?
-                    {
-                        return Ok(step);
+            let offer =
+                match self.plan_step(&a, pending, waiting_for, disk, (windows, allow_idle))? {
+                    Planned::Grant(offer) => offer,
+                    Planned::Reclaim(short) => {
+                        a.release().map_err(|error| internal(&error.to_string()))?;
+                        pending.file.touch()?;
+                        allow_idle = !tried_ram_cache
+                            && crate::builds::idle_for_admission(&self.store, short);
+                        tried_ram_cache = true;
+                        continue;
                     }
-                    continue;
-                }
-            };
-            let order = self.store.next_seq(&a)?;
-            let record = offer.record(order);
-            let counted = std::mem::take(&mut pending.counted);
-            let held = (offer.threads, offer.memory);
-            let widths = counted.started(pending.ticket.registered_tick, held);
-            let since = (pending.started, widths);
-            let mut lease = self.grant(&a, record, offer.reserve.floor, since)?;
-            pending.file.remove();
-            lease.slice = pending.slice.clone();
-            return Ok(Step::Granted(Box::new(lease)));
+                    Planned::Measure => {
+                        a.release().map_err(|error| internal(&error.to_string()))?;
+                        crate::store::wait_for_window();
+                        windows += 1;
+                        continue;
+                    }
+                    Planned::Wait(reason) => {
+                        if let Some(step) =
+                            self.after_wait(a, pending, waiting_for, reason, &mut tried_ram_cache)?
+                        {
+                            return Ok(step);
+                        }
+                        continue;
+                    }
+                };
+            return self.start_offer(&a, pending, &offer);
         }
+    }
+
+    fn start_offer(&self, a: &Admission, pending: &mut Pending, offer: &Offer) -> Result<Step> {
+        let record = offer.record(self.store.next_seq(a)?);
+        let counted = std::mem::take(&mut pending.counted);
+        let held = (offer.threads, offer.memory);
+        let widths = counted.started(pending.ticket.registered_tick, held);
+        let since = (pending.started, widths);
+        let mut lease = self.grant(a, record, offer.reserve.floor, since)?;
+        pending.file.remove();
+        lease.slice = pending.slice.clone();
+        Ok(Step::Granted(Box::new(lease)))
     }
 
     fn after_wait(
@@ -381,7 +395,7 @@ impl Queue {
         pending: &mut Pending,
         waiting_for: WaitFor<'_>,
         disk: &crate::disk::ProbeSet,
-        windows: u32,
+        (windows, allow_idle): (u32, bool),
     ) -> Result<Planned> {
         let t = &pending.ticket;
         self.verify_child_ticket(t)?;
@@ -393,7 +407,8 @@ impl Queue {
             )));
         }
         let patience = patience(waiting_for, pending.settling.waited(Instant::now()));
-        let (scan, plan, machine) = self.plan_with(a, t, (patience, windows > 0), disk)?;
+        let (scan, plan, machine, short) =
+            self.plan_with(a, t, (patience, windows > 0, allow_idle), disk)?;
         if scan.cancels.contains(&t.run) {
             pending.file.remove();
             self.store.clear_cancel(&t.run)?;
@@ -409,6 +424,7 @@ impl Queue {
         let saw = schedule::saw(&machine, &scan.leases, None);
         pending.counted.look(crate::clock::boot_ms(), saw);
         match plan.verdict(&t.run).cloned() {
+            Some(Verdict::Granted { .. }) if short > 0 => Ok(Planned::Reclaim(short)),
             Some(Verdict::Granted {
                 threads,
                 memory,
