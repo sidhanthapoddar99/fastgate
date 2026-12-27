@@ -55,7 +55,7 @@ impl RustRunner<'_> {
         // Cargo would build it one job at a time and keep the build folder locked.
         let needs_build = cold && planned.extra_libraries;
         let beside = (!needs_build && !ctx.exclusive_case_setup())
-            .then(|| docs::beside::Doctests::new(self.settings, ctx, planned, filter))
+            .then(|| docs::beside::Doctests::new(self, ctx, planned, filter))
             .flatten();
         let edited = pool::edited::folders(ctx.root, ctx.changed, metadata);
         let pool = pool::Pool {

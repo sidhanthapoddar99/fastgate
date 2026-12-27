@@ -386,3 +386,42 @@ fn a_check_that_is_done_gives_its_threads_back_while_another_still_tests() {
         assert_eq!(target(&doc, name)["cases"]["passed"], 1, "{doc}");
     }
 }
+
+/// The second build becomes ready only once a real doctest is running. Both that
+/// doctest and the first native case would wait for the second package's case.
+#[test]
+fn a_doctest_on_one_slot_yields_to_a_build_that_arrives_later() {
+    let groups = "first: { packages: [first], parallel: true }\n\
+                  later: { packages: [later], programs: [lib], recipes: [ready] }";
+    let config = [
+        ("boundaries/rust.yaml", &*boundary(groups)),
+        (
+            "recipes/ready.yaml",
+            &*super::rust_pool::recipe_until(&["case-marks/doc"]),
+        ),
+    ];
+    let first = r#"
+#[test] fn meet() { marks::mark_and_wait("first", 3); }
+/// ```
+/// std::fs::write("../doc-pid", std::process::id().to_string()).unwrap();
+/// marks::mark_and_wait("doc", 3);
+/// ```
+pub fn example() {}
+"#;
+    let later = r#"#[test] fn meet() { marks::mark_and_wait("later", 3); }"#;
+    let sample = workspace_of(&config, &[("first", first), ("later", later)]);
+    sample.machine("cpu=4");
+    let tools = tempfile::tempdir().unwrap();
+    let watch = r#"
+case " $* " in
+  *" --no-run "*)
+    if test -f doc-pid && test -e "/proc/$(cat doc-pid)"; then touch overlap; fi ;;
+esac
+"#;
+    let path = fixture::cargo_shim(tools.path(), watch);
+    let (doc, exit) = run(&sample, &["rust.first", "rust.later"], &path);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+    assert!(!sample.dir.path().join("overlap").exists(), "{doc}");
+    assert!(!log(target(&doc, "rust.first")).contains("the doctests ran beside"));
+}

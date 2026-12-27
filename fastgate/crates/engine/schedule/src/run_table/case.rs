@@ -29,6 +29,12 @@ impl Table {
         if next != Next::Listing && self.held.contains(member) {
             return Ok(Answer::Wait(Lack::Threads));
         }
+        // A one-slot call compiles too. When the turn is taken or promised,
+        // give the slot to a native case instead, if the target has one.
+        let job = job.filter(|_| !self.build_waiting() && !self.build_busy());
+        if next == Next::Doctest && job.is_none() {
+            return Ok(Answer::Wait(Lack::Threads));
+        }
         let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
         let mut now = self.free(true);
         now.bytes = self.allowance.memory.saturating_add(self.lent);
@@ -61,6 +67,7 @@ impl Table {
         let again = failed(next).into();
         let held = self.cases.entry(member.to_owned()).or_default();
         held.slots += 1;
+        held.jobs += u32::from(job.is_some());
         held.bytes += bytes;
         held.again += again;
         self.beyond += u32::from(beyond);
@@ -166,6 +173,7 @@ impl Table {
         held.bytes = held.bytes.checked_sub(room.bytes).ok_or_else(fault)?;
         held.again = held.again.checked_sub(room.again).ok_or_else(fault)?;
         held.slots -= 1;
+        held.jobs = held.jobs.checked_sub(room.jobs).ok_or_else(fault)?;
         if held.slots == 0 {
             let left = self.cases.remove(member).map_or(0, |room| room.bytes);
             if left > 0 {

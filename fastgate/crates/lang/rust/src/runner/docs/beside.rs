@@ -8,10 +8,10 @@
 
 use super::{Begun, RustTest, stand_in, step, whole};
 use crate::builds::notes::Notes;
-use crate::runner::Planned;
 use crate::runner::pool::slots::Launch;
 use crate::runner::pretty;
 use crate::runner::shared::turn::Funded;
+use crate::runner::{Planned, RustRunner};
 use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::owned;
@@ -26,6 +26,7 @@ pub(in crate::runner) struct Doctests<'p, 'c> {
     ctx: &'p RunCtx<'c>,
     planned: &'p Planned<'p>,
     stand_in: stand_in::StandIn,
+    shared: bool,
     /// Time on one thread, when a previous call covered these packages.
     pub alone: Option<Duration>,
     begun: Mutex<Option<Begun>>,
@@ -34,11 +35,12 @@ pub(in crate::runner) struct Doctests<'p, 'c> {
 impl<'p, 'c> Doctests<'p, 'c> {
     /// Only an unfiltered call can use the timing of a whole run.
     pub(in crate::runner) fn new(
-        settings: &'p RustTest,
+        runner: &RustRunner<'p>,
         ctx: &'p RunCtx<'c>,
         planned: &'p Planned<'p>,
         filter: Option<&Filter>,
     ) -> Option<Self> {
+        let settings = runner.settings;
         // A call that cannot be stopped alone would take the cases with it.
         let apart = ctx.launcher.holds_apart();
         let picks = !settings.names.parts.is_empty();
@@ -69,6 +71,7 @@ impl<'p, 'c> Doctests<'p, 'c> {
             ctx,
             planned,
             stand_in: stand_in::environment(ctx, planned)?,
+            shared: runner.funding.as_ref().is_some_and(|f| !f.alone),
             alone: cost.map(|cost| cost.alone),
             begun: Mutex::default(),
         })
@@ -87,21 +90,24 @@ impl<'p, 'c> Doctests<'p, 'c> {
         let (grant, _counted) = launch.into_parts();
         let turns = grant.as_ref().map(|grant| grant.turns.clone());
         let turn = Funded::one_job(grant);
-        let begun = Begun::first(self.settings, self.ctx, &call, &step, (turn, Some(stop)));
+        // On a shared run, give the turn back before the next build starts.
+        // If the table is unreadable, only a fresh grant can allow a retry.
+        let waiting = || {
+            self.shared
+                && turns
+                    .as_ref()
+                    .is_some_and(|t| t.build_waiting().unwrap_or(true))
+        };
+        let watch = || stop() || waiting();
+        let begun = Begun::first(self.settings, self.ctx, &call, &step, (turn, Some(&watch)));
         // Processes that may live on, or memory this process left charged, stop the target now.
         let faulted =
             || owned::launches_blocked() || turns.as_ref().is_some_and(|t| t.kept().is_some());
         let begun = match begun {
             // A natural exit can win the race with the stop. Only discard a call
             // the launcher actually stopped, before reading its partial output.
-            Ok(begun) if begun.captured.stopped && self.alone.is_none() => {
-                if let Err(why) = begun.retired {
-                    return Some(*why);
-                }
-                self.ctx
-                    .launcher
-                    .note("fastgate: the untimed doctest call stopped when the cases ended");
-                return None;
+            Ok(begun) if begun.captured.stopped => {
+                return self.stopped(begun, stop);
             }
             Ok(begun) => self.whole(begun, stop),
             Err(why) if faulted() => return Some(*why),
@@ -111,6 +117,20 @@ impl<'p, 'c> Doctests<'p, 'c> {
             self.unusable();
         }
         *lock(&self.begun) = begun;
+        None
+    }
+
+    fn stopped(&self, begun: Begun, stop: Stop<'_>) -> Option<Diagnostic> {
+        if let Err(why) = begun.retired {
+            return Some(*why);
+        }
+        self.ctx.launcher.note(if !stop() {
+            "fastgate: the doctests gave way to another Cargo call"
+        } else if self.alone.is_none() {
+            "fastgate: the untimed doctest call stopped when the cases ended"
+        } else {
+            "fastgate: the doctests stopped with the cases"
+        });
         None
     }
 

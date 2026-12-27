@@ -173,6 +173,11 @@ impl Turns {
         })
     }
 
+    /// Whether a regular Cargo call needs the turn borrowed by a one-slot launch.
+    pub fn build_waiting(&self) -> Result<bool, String> {
+        Ok(read(&self.store.lock()?)?.build_waiting())
+    }
+
     /// The target `member` at `place` has no launch that waits, so it holds back no other.
     pub fn no_launch(&self, (member, place): (&str, u32)) -> Result<(), String> {
         self.ask(member, Ask::NoCase { place }).map(drop)

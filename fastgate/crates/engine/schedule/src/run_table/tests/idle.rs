@@ -194,6 +194,29 @@ fn a_doctest_call_starts_on_a_slot_of_its_own() {
     );
 }
 
+#[test]
+fn a_doctest_on_one_slot_only_borrows_a_free_build_turn() {
+    let mut table = table(32 * JOB, 8);
+    let either = |place| Ask::Case {
+        place,
+        next: ANY,
+        each: CASE,
+        job: Some(JOB),
+    };
+    assert_eq!(jobs(&mut table, "builder", build(0, 4)), Some(4));
+    let native = granted(&mut table, "first", either(1)).unwrap();
+    assert_eq!(native.jobs, 0, "only native cases may join the build");
+    granted(&mut table, "builder", Ask::LongEnded);
+    let doc = granted(&mut table, "first", either(1)).unwrap();
+    assert_eq!(doc.jobs, 1);
+    assert_eq!(jobs(&mut table, "other", either(3)), Some(0));
+    assert!(!starts(&mut table, "late", build(2, 4)));
+    granted(&mut table, "first", Ask::CaseEnded { room: native });
+    assert!(!starts(&mut table, "late", build(2, 4)));
+    granted(&mut table, "first", Ask::CaseEnded { room: doc });
+    assert_eq!(jobs(&mut table, "late", build(2, 4)), Some(4));
+}
+
 /// A case that failed the last time meets no more load than the run's threads allow: it waits for a
 /// slot of its own, and while it waits or runs no other goes beyond the slots.
 #[test]

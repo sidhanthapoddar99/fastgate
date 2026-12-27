@@ -71,6 +71,8 @@ pub enum Grows {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Next {
+    /// A doctest call beside the last cases, with no native case left to take its place.
+    Doctest,
     Case {
         /// Whether it failed the last time.
         failed: bool,
