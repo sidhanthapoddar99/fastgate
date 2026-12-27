@@ -9,15 +9,14 @@ use crate::frame::{WorkerPlan, worker::BuildFolder};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, CANNOT_START};
 use fastgate_lang_rust::builds::lane::{self, Held, Lanes};
-use fastgate_lang_rust::builds::{locked_folder, native};
-use fastgate_lang_rust::jobs::{CASE_BYTES, JOB_BYTES};
+use fastgate_lang_rust::builds::{locked_folder, native, turn};
 use fastgate_queue::Queue;
 use fastgate_queue::builds::{Budget, Cache};
 use fastgate_run::contract::BUILT;
 use fastgate_run::placement::Lane;
 use fastgate_schedule::model::Builds;
 use fastgate_schedule::request::Request;
-use fastgate_schedule::run_table::{Allowance, Table};
+use fastgate_schedule::run_table::Allowance;
 use fastgate_schedule::schedule::Reason;
 use fastgate_store::{Area, CacheShare, Home};
 use fastgate_workspace::config::{Config, Loaded, RunKind, ShareBuilds};
@@ -236,18 +235,17 @@ pub(super) struct Capacity {
 
 impl Capacity {
     pub(super) fn alone(disk: Allowance, width: u32) -> Self {
-        Self::from_disk(disk, width, 0)
+        Self::from_disk(disk, width, true)
     }
 
     pub(super) fn beside(disk: Allowance, width: u32) -> Self {
-        Self::from_disk(disk, width, CASE_BYTES)
+        Self::from_disk(disk, width, false)
     }
 
-    fn from_disk(disk: Allowance, width: u32, beside: u64) -> Self {
-        let jobs = Table::new(disk, width).compiles(width, (JOB_BYTES, beside));
+    fn from_disk(disk: Allowance, width: u32, alone: bool) -> Self {
         Self {
             memory: disk.memory,
-            jobs,
+            jobs: turn::first_jobs(disk, width, alone),
         }
     }
 }
@@ -294,9 +292,9 @@ mod tests {
             most: Some(2 << 30),
         };
         let shared = Capacity::beside(disk, 16);
-        assert_eq!(shared.jobs, 15);
+        assert_eq!(shared.jobs, 16);
         assert_eq!(Capacity::alone(disk, 16).jobs, 16);
         assert_eq!(surplus(shared.memory, Some(12 << 30)), Ok(17 << 30));
-        assert_eq!(disk.width(16, CASE_BYTES), 16);
+        assert_eq!(disk.width(16, fastgate_lang_rust::jobs::CASE_BYTES), 16);
     }
 }

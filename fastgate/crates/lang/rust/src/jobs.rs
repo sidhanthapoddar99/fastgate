@@ -9,7 +9,20 @@ use std::collections::BTreeMap;
 pub const CASE_BYTES: u64 = 1536 << 20;
 // A compiler job shares the memory cap with its linker, artifacts and page cache.
 pub const JOB_BYTES: u64 = 2 << 30;
+// The largest cold peak at 12 jobs was 14.38 GiB. Round up to a whole GiB before using this rate.
+const BUILD_ROOM: u64 = 15 << 30;
+// The same peak plus a quarter, divided by 12 and rounded up to the next 256 MiB.
+const COMPILER_BYTES: u64 = 1536 << 20;
 pub(crate) const JOBS: &str = "CARGO_BUILD_JOBS";
+
+/// A call that also runs tests keeps the full job charge.
+pub(crate) fn compiler_job(memory: u64, test_slots: u32) -> u64 {
+    if test_slots == 0 && memory >= BUILD_ROOM {
+        COMPILER_BYTES
+    } else {
+        JOB_BYTES
+    }
+}
 
 /// Caps `CARGO_BUILD_JOBS` at the target's `part` of the run's threads and at what the share's
 /// memory funds, when the run is one queue job or the share says what memory the run has. A smaller
@@ -85,7 +98,14 @@ fn asked(value: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{JOB_BYTES, funded, variable, within};
+    use super::{BUILD_ROOM, COMPILER_BYTES, JOB_BYTES, compiler_job, funded, variable, within};
+
+    #[test]
+    fn only_compilation_gets_the_lower_charge_at_the_threshold() {
+        assert_eq!(compiler_job(BUILD_ROOM - 1, 0), JOB_BYTES);
+        assert_eq!(compiler_job(BUILD_ROOM, 0), COMPILER_BYTES);
+        assert_eq!(compiler_job(BUILD_ROOM, 1), JOB_BYTES);
+    }
     use std::collections::BTreeMap;
 
     #[test]

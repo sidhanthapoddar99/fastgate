@@ -46,6 +46,8 @@ When Rust groups share threads, listing tests, rerunning failures and trying unt
 | keep one gate small | `--max-threads`, `--max-memory` |
 | keep more of the machine free for everything else | `reserve` in `~/.fastgate/fastgate.yaml`, on the user's word |
 
+For a Rust build, fastgate budgets 1.5 GiB per compiler job when at least 15 GiB remains after other suites and room for a test case, and 2 GiB otherwise. For example, 15 GiB can fund ten compiler jobs if the run has ten threads. Doctests keep the 2 GiB charge.
+
 fastgate fills only its own names into a command, so read the variable in a shell: `run: [sh, -c, 'mytool --jobs "$FASTGATE_LEASE_THREADS"']`.
 
 **Memory:** the first run asks for 4 GiB, or 2 GiB for each thread. Later ones ask for what earlier runs used. Each service that is started adds its own (`18_resources.md` § Memory). When Linux stops a run at its limit (FG8024, FG8027), read the message:
