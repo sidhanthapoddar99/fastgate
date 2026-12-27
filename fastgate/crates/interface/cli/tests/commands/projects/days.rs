@@ -143,3 +143,43 @@ fn the_list_says_that_an_old_temporary_project_goes_whole() {
     assert!(old["bytes"]["logs"].as_u64() > Some(0) && logs.exists());
     assert_eq!(new["next_cleanup"]["runs"], Value::from(0));
 }
+
+#[cfg(target_os = "linux")]
+fn advice(days: i64, pressure: bool, lane: bool) -> Value {
+    let m = Machine::new();
+    let root = m.sample.dir.path();
+    let here = root.to_str().unwrap();
+    m.sample
+        .keep(&[run("here", here, "ffff00000001", days * DAY)]);
+    let cache = m.claimed("cache", "here");
+    if lane {
+        own_builds(&cache, root, 0);
+    }
+    let floor = if pressure { "100%" } else { "0KiB" };
+    let config = format!("reserve:\n  disk-floor: {floor}\nretention:\n  cache-days: 7\n");
+    fs::write(m.sample.home.path().join("fastgate/fastgate.yaml"), config).unwrap();
+    let doc = m.json(&["status", "--machine", "--disk"]);
+    let rows = doc["status"]["analytics"]["builds"]["storage"]["projects"]
+        .as_array()
+        .unwrap();
+    rows.iter().find(|r| r["project"] == "here").unwrap()["command"].clone()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn disk_storage_fine_leaves_even_a_stale_checkout_alone() {
+    assert_eq!(advice(10, false, true), Value::Null);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn disk_storage_prefers_pruning_an_idle_lane_under_pressure() {
+    assert_eq!(advice(1, true, true), "fastgate cache prune --project here");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn disk_storage_offers_removal_only_after_cache_days_under_pressure() {
+    assert_eq!(advice(9, true, false), "fastgate projects remove here");
+    assert_eq!(advice(1, true, false), "fastgate projects");
+}

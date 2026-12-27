@@ -1,7 +1,6 @@
 //! End-to-end tests of recipe naming, unopened-change proof, candidate `reads:` lines,
 //! up-to-date Rust `BuiltFrom` coverage, listed top folders, and added files.
 
-use super::super::whole::Project;
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{Sample, commit, document, target};
 use serde_json::Value;
@@ -35,6 +34,14 @@ for f in src/other/*; do cmp -s \"$f\" \"copy/other/$(basename \"$f\")\" || cp \
 
 const PIN: &str = include_str!("../../../../../../../rust-toolchain.toml");
 
+/// The enclosing run measures its temporary space by listing folders there.
+/// A watch cannot tell those reads from a test listing a recipe output.
+fn watched(config: &[(&str, &str)]) -> Sample {
+    let sample = Sample::on_disk();
+    sample.config(config);
+    sample
+}
+
 fn run_json(sample: &Sample, args: &[&str]) -> Value {
     let mut cmd = sample.kept_command();
     let out = cmd.args(args).arg("--json").output().expect("run fastgate");
@@ -43,9 +50,8 @@ fn run_json(sample: &Sample, args: &[&str]) -> Value {
     doc
 }
 
-fn assert_finding_and_improve(project: &Project) {
+fn assert_finding_and_improve(project: &Sample) {
     let why_out = project
-        .sample
         .kept_command()
         .args(["why", "app.one"])
         .output()
@@ -55,7 +61,7 @@ fn assert_finding_and_improve(project: &Project) {
     assert!(why_text.contains("copy/other/note.txt"), "{why_text}");
     assert!(!why_text.contains("toolchain"), "{why_text}");
 
-    let reuse = run_json(&project.sample, &["analyze", "reuse"]);
+    let reuse = run_json(project, &["analyze", "reuse"]);
     let unopened = reuse["reuse"]["unopened_recipes"]
         .as_array()
         .expect("unopened_recipes");
@@ -72,7 +78,7 @@ fn assert_finding_and_improve(project: &Project) {
     }
     assert!(!rec.to_lowercase().contains("safe"), "{rec}");
 
-    let improve = run_json(&project.sample, &["improve"]);
+    let improve = run_json(project, &["improve"]);
     let changes = improve["changes"].as_array().expect("changes");
     assert!(
         changes.iter().any(|c| c["cause"] == "unopened_recipe"),
@@ -80,7 +86,7 @@ fn assert_finding_and_improve(project: &Project) {
     );
 }
 
-fn assert_pasted_reads_behavior(project: &Project) {
+fn assert_pasted_reads_behavior(project: &Sample) {
     let narrowed = "\
 paths: [one.sh, two.sh]
 custom:
@@ -88,16 +94,13 @@ custom:
   two: { type: test, run: [sh, two.sh], reads: ['copy/b/**'], recipes: [stage] }
 ";
     project.write(".fastgate/boundaries/app.yaml", narrowed);
-    commit(project.root(), "paste suggested reads lines");
+    commit(project.dir.path(), "paste suggested reads lines");
     // Warm each pass in turn so sibling inotify watches do not record each other's opens.
-    run_json(&project.sample, &["run", "app.one"]);
-    run_json(&project.sample, &["run", "app.two"]);
+    run_json(project, &["run", "app.one"]);
+    run_json(project, &["run", "app.two"]);
 
     project.write("src/other/note.txt", "v3\n");
-    let reused = run_json(
-        &project.sample,
-        &["run", "--no-fail-fast", "app.one", "app.two"],
-    );
+    let reused = run_json(project, &["run", "--no-fail-fast", "app.one", "app.two"]);
     assert!(
         !target(&reused, "app.one")["reused"].is_null(),
         "app.one must reuse: {reused:#}"
@@ -108,10 +111,7 @@ custom:
     );
 
     project.write("src/a/keep.txt", "keep-a-v2\n");
-    let ran_needed = run_json(
-        &project.sample,
-        &["run", "--no-fail-fast", "app.one", "app.two"],
-    );
+    let ran_needed = run_json(project, &["run", "--no-fail-fast", "app.one", "app.two"]);
     assert!(
         target(&ran_needed, "app.one")["reused"].is_null(),
         "app.one must run on needed edit"
@@ -124,7 +124,7 @@ custom:
 
 #[test]
 fn end_to_end_two_groups_finding_and_pasted_reads_line() {
-    let project = Project::custom_with(&[
+    let project = watched(&[
         ("boundaries/app.yaml", TWO_GROUPS),
         ("recipes/stage.yaml", STAGE),
     ]);
@@ -135,19 +135,16 @@ fn end_to_end_two_groups_finding_and_pasted_reads_line() {
     project.write("stage.sh", STAGE_SH);
     project.write("one.sh", "grep -q keep-a copy/a/keep.txt\n");
     project.write("two.sh", "grep -q keep-b copy/b/keep.txt\n");
-    commit(project.root(), "two groups with stage recipe");
+    commit(project.dir.path(), "two groups with stage recipe");
 
     // 1. Cold run stores passes.
-    let first = run_json(
-        &project.sample,
-        &["run", "--no-fail-fast", "app.one", "app.two"],
-    );
+    let first = run_json(&project, &["run", "--no-fail-fast", "app.one", "app.two"]);
     assert!(target(&first, "app.one")["cache"]["rerun_cause"].is_null());
 
     // 2. Edit an unrelated file: both rerun naming `recipe stage` (never `toolchain`).
     project.write("src/other/note.txt", "v2\n");
-    let r_one = run_json(&project.sample, &["run", "app.one"]);
-    let r_two = run_json(&project.sample, &["run", "app.two"]);
+    let r_one = run_json(&project, &["run", "app.one"]);
+    let r_two = run_json(&project, &["run", "app.two"]);
     for (doc, name) in [(&r_one, "app.one"), (&r_two, "app.two")] {
         assert_eq!(
             target(doc, name)["cache"]["changed"],
@@ -168,7 +165,7 @@ fn end_to_end_two_groups_finding_and_pasted_reads_line() {
 
 #[test]
 fn listed_top_folder_advises_trimming_and_added_file_gives_no_finding() {
-    let project = Project::custom_with(&[
+    let project = watched(&[
         ("boundaries/app.yaml", TOP_LISTER),
         ("recipes/stage.yaml", STAGE),
     ]);
@@ -181,17 +178,17 @@ fn listed_top_folder_advises_trimming_and_added_file_gives_no_finding() {
         "list_top.sh",
         "ls copy >/dev/null\ngrep -q keep copy/a/keep.txt\n",
     );
-    commit(project.root(), "top lister");
+    commit(project.dir.path(), "top lister");
 
     // 1. Cold run, then add a brand-new file -> must produce NO finding!
-    run_json(&project.sample, &["run", "app.lists_top"]);
+    run_json(&project, &["run", "app.lists_top"]);
     project.write("src/other/brand_new.txt", "added\n");
-    let added = run_json(&project.sample, &["run", "app.lists_top"]);
+    let added = run_json(&project, &["run", "app.lists_top"]);
     assert_eq!(
         target(&added, "app.lists_top")["cache"]["rerun_cause"]["recipes"][0]["added_or_removed"],
         1
     );
-    let reuse_added = run_json(&project.sample, &["analyze", "reuse"]);
+    let reuse_added = run_json(&project, &["analyze", "reuse"]);
     assert!(
         reuse_added["reuse"].get("unopened_recipes").is_none(),
         "added file must yield no finding: {reuse_added:#}"
@@ -200,12 +197,12 @@ fn listed_top_folder_advises_trimming_and_added_file_gives_no_finding() {
     // 2. Edit an existing file in place while listing `copy` top folder -> finding kept,
     //    NO `reads:` line, advises having the recipe copy less.
     project.write("src/other/note.txt", "v2\n");
-    let edited = run_json(&project.sample, &["run", "app.lists_top"]);
+    let edited = run_json(&project, &["run", "app.lists_top"]);
     let rc = &target(&edited, "app.lists_top")["cache"]["rerun_cause"]["recipes"][0];
     assert_eq!(rc["unopened_proven"], true, "{rc:#}");
     assert_eq!(rc["top_folder_listed"], true, "{rc:#}");
 
-    let reuse = run_json(&project.sample, &["analyze", "reuse"]);
+    let reuse = run_json(&project, &["analyze", "reuse"]);
     let unopened = reuse["reuse"]["unopened_recipes"]
         .as_array()
         .expect("finding");
@@ -244,7 +241,7 @@ fn uses_embedded_recipe_file() {
     assert!(DATA.contains(\"ok\"));
 }
 ";
-    let sample = Sample::with_config(&[
+    let sample = watched(&[
         ("recipes/stage.yaml", rust_stage),
         ("boundaries/app.yaml", boundary),
     ]);

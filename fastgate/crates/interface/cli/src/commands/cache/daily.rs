@@ -115,7 +115,12 @@ impl Turn {
 
 /// The notes of the last look, for a command that changes nothing.
 pub(super) fn notes(home: &Home) -> Notes {
-    Day::read(home).folders
+    last_look(home).1
+}
+
+pub(crate) fn last_look(home: &Home) -> (Option<u64>, Notes) {
+    let day = Day::read(home);
+    ((day.at != 0).then_some(day.at), day.folders)
 }
 
 /// What to do after a run's answer, once the run gave back its share of the machine.

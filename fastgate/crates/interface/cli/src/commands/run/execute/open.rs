@@ -36,11 +36,7 @@ impl<'a> Plan<'a> {
             if self.role.is_worker() {
                 return Err(machine::unleased());
             }
-            let _hold = {
-                let _setup = fastgate_base::trace::span("run_setup");
-                checkout::hold(self.work.checkout, || self.work.again(self.work.selection))?
-            };
-            return machine::launch(self.ctx, self.home, &queue, &self.work, tracked).map(Break);
+            return self.launch(&queue, tracked).map(Break);
         };
         let checkout = self.verify_worker(&queue, &lease)?;
         let id = match self.run_id(&queue, &lease)? {
@@ -54,6 +50,91 @@ impl<'a> Plan<'a> {
             nothing,
             tracked,
         }))
+    }
+
+    fn launch(&self, queue: &Queue, tracked: Option<Vec<String>>) -> Result<Outcome, Failure> {
+        let _hold = {
+            let _setup = fastgate_base::trace::span("run_setup");
+            checkout::hold(self.work.checkout, || self.work.again(self.work.selection))?
+        };
+        let mut next = machine::launch(
+            self.ctx,
+            self.home,
+            queue,
+            &self.work,
+            tracked,
+            machine::Turn::First,
+        )?;
+        loop {
+            next = match next {
+                Continue(outcome) => return Ok(outcome),
+                Break(grant) => self.after_wait(grant)?,
+            };
+        }
+    }
+
+    /// Still under the checkout lock, before starting a worker. Answers,
+    /// reservations and the worker's sealed plan must all refer to one selection.
+    fn after_wait(&self, grant: Box<machine::Grant>) -> Result<machine::Attempt, Failure> {
+        if let Some(live) = self.ctx.live {
+            live.again("a file changed while the run waited, so it chose its work again");
+        }
+        // The starter already entered the session. Do not replace the process holding the lease.
+        let mut current = crate::selection::load(self.args)?;
+        crate::commands::resources::funding::load_service_memory(&mut current);
+        let loaded = &current;
+        if loaded.root != self.work.loaded.root
+            || loaded.config.project_id != self.work.loaded.config.project_id
+        {
+            return Err(machine::fault("the project changed during admission"));
+        }
+        let checkout = self.work.checkout;
+        let mut selected = super::select(self.ctx, self.args, loaded, checkout)?;
+        let (tracked, nothing) = (selected.tracked.take(), selected.nothing.take());
+        let commit = super::head_of(checkout);
+        let plan = self.revised(loaded, &selected, commit.as_deref());
+        let stream = plan.work.stream(self.home);
+        let place = (self.home, plan.work.project, plan.work.commit);
+        super::origin(self.ctx, loaded, checkout, &selected, place);
+        super::super::show_run(self.ctx, stream, false);
+        if let Some(why) = nothing {
+            drop(grant);
+            return plan
+                .start(Ready {
+                    id: Cow::Borrowed(plan.work.run_id),
+                    machine: None,
+                    nothing: Some(why),
+                    tracked,
+                })
+                .map(Continue);
+        }
+        let (queue, _) = plan.open_queue()?;
+        let turn = machine::Turn::Reselected(grant);
+        machine::launch(self.ctx, self.home, &queue, &plan.work, tracked, turn)
+    }
+
+    fn revised<'b>(
+        &'b self,
+        loaded: &'b fastgate_workspace::config::Loaded,
+        selected: &'b super::Selected<'b>,
+        commit: Option<&'b str>,
+    ) -> Plan<'b> {
+        let work = machine::Work {
+            loaded,
+            selection: &selected.picked.targets,
+            picked: &selected.picked,
+            filter: selected.filter.as_ref(),
+            rerun: &selected.rerun,
+            fail_fast: selected.fail_fast,
+            reuse: super::reuse::asked(self.args, &loaded.config).then_some(self.args),
+            commit,
+            ..self.work
+        };
+        Plan {
+            work,
+            max_output: selected.max_output,
+            ..*self
+        }
     }
 
     fn open_queue(&self) -> Result<(Queue, Option<Lease>), Failure> {

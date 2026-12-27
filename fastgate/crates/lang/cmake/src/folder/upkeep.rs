@@ -46,7 +46,7 @@ pub fn clean(all: &Path, look: &mut Look) -> (Pruned, Option<Shared>) {
         all: false,
     };
     let mut objects = upkeep::clean(vec![dir.clone()], &rule, look);
-    if !dir.exists() {
+    if !matches!(look.how, upkeep::How::Preview) && !dir.exists() {
         // The count beside the store goes with it.
         fastgate_base::fs::size::forget(&dir);
     }

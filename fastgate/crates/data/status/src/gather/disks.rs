@@ -110,6 +110,8 @@ fn folder(what: &str, path: &Path, found: &mut BTreeMap<String, Disk>) -> DiskFo
     let space = disk::space(path).ok();
     DiskFolder {
         what: what.to_owned(),
+        floor_bytes: None,
+        level: None,
         on: Part::from_result(on),
         free: space.map(|space| space.free),
         total: space.map(|space| space.total),

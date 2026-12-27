@@ -22,6 +22,8 @@ mod lost;
 #[cfg(test)]
 mod retirement_tests;
 mod starter;
+pub(super) use starter::{Attempt, Grant, Turn};
+use std::ops::ControlFlow::{Break, Continue};
 
 use allowance::{allowance, shared_copies};
 use fastgate_base::RunId;
@@ -476,7 +478,19 @@ pub(super) struct Work<'a> {
     pub audit: bool,
 }
 
-impl Work<'_> {
+impl<'a> Work<'a> {
+    pub(super) fn stream(&self, home: &'a Home) -> super::Stream<'a> {
+        super::Stream {
+            loaded: self.loaded,
+            home,
+            project: self.project,
+            run_id: self.run_id,
+            picked: self.picked,
+            filter: self.filter,
+            log: self.args.and_then(super::log_flag),
+        }
+    }
+
     /// The command that runs `targets` to their end with this run's options and filter.
     pub(super) fn again(&self, targets: &[String]) -> String {
         let kept = |f| fastgate_run::session::kept_filter(&self.loaded.config, f);
@@ -590,41 +604,38 @@ pub(super) fn launch(
     queue: &Queue,
     work: &Work<'_>,
     mut tracked: Option<Vec<String>>,
-) -> Result<Outcome, Failure> {
+    turn: Turn,
+) -> Result<Attempt, Failure> {
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
     let answered = work.look(home, queue, |files| {
         tracked.get_or_insert_with(|| files.tracked());
     });
-    let outcome = round(ctx, (home, queue), work, answered, tracked)?;
+    let outcome = match round(ctx, (home, queue), work, answered, tracked, turn)? {
+        Break(again) => return Ok(Break(again)),
+        Continue(outcome) => outcome,
+    };
     if work.audit {
-        return Ok(outcome);
+        return Ok(Continue(outcome));
     }
     let hooks = last_round::Hooks {
         always: |name: &str| fastgate_run::verdict_cache::always_runs(work.loaded, name),
         look: || work.look(home, queue, |_| {}),
         again: |answered| {
             let run_id = super::new_run_id(std::time::SystemTime::now());
-            let shown = super::Stream {
-                loaded: work.loaded,
-                home,
-                project: work.project,
-                run_id: &run_id,
-                picked: work.picked,
-                filter: work.filter,
-                log: work.args.and_then(super::log_flag),
-            };
-            super::show_run(ctx, shown);
             let work = Work {
                 run_id: &run_id,
                 ..*work
             };
-            round(ctx, (home, queue), &work, answered, None)
+            super::show_run(ctx, work.stream(home), true);
+            round(ctx, (home, queue), &work, answered, None, Turn::Last)?
+                .continue_value()
+                .ok_or_else(unleased)
         },
         recheck: |left: &[String]| work.leaves_moved(home, left, super::Stands::Outside),
     };
-    last_round::after(ctx, outcome, &work.picked.targets, hooks)
+    last_round::after(ctx, outcome, &work.picked.targets, hooks).map(Continue)
 }
 
 /// Runs what `answered`, the look of a moment ago, leaves of the picked targets.
@@ -634,7 +645,8 @@ fn round(
     work: &Work<'_>,
     mut answered: Answered,
     tracked: Option<Vec<String>>,
-) -> Result<Outcome, Failure> {
+    turn: Turn,
+) -> Result<Attempt, Failure> {
     work.carries(&mut answered);
     let mut warnings = super::run_warnings(
         ctx,
@@ -650,7 +662,7 @@ fn round(
     if picked.targets.is_empty() {
         // No worker will render the change set's own warnings.
         warnings.extend(work.picked.warnings.iter().cloned());
-        return look::finished(ctx, home, work, &answered, warnings);
+        return look::finished(ctx, home, work, &answered, warnings).map(Continue);
     }
     warnings.extend(answered.warnings.iter().cloned());
     // The run asks the queue once, for what its stored passes left.
@@ -659,7 +671,7 @@ fn round(
         answered: Some(&answered),
         ..*work
     };
-    starter::run(ctx, home, queue, work, warnings)
+    starter::run(ctx, home, queue, work, warnings, turn)
 }
 
 pub(super) fn gate_launch(

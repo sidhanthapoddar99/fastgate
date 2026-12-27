@@ -251,9 +251,7 @@ fn recording_git(bin: &Path) {
         real.display()
     );
     let path = bin.join("git");
-    fs::write(&path, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    fastgate_base::executable::write_for_test(&path, &script, 0o755);
 }
 
 /// In the child: every form of name resolves with at most two Git processes, not counting the

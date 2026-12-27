@@ -38,8 +38,8 @@ mod rerun_cause;
 mod resources;
 pub(crate) use behind::{Behind, checkout, counts_every_file, service_files};
 pub use behind::{
-    Look, check_recipes, check_recipes_in, check_scripts, check_scripts_in, hidden_by, look,
-    look_names, moved, trusted_reads, trusted_reads_in, with_depended,
+    Look, check_recipes, check_recipes_in, check_scripts, check_scripts_in, checkout_moved,
+    hidden_by, look, look_names, moved, trusted_reads, trusted_reads_in, with_depended,
 };
 pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};

@@ -6,6 +6,8 @@ A fastgate run takes a share of threads and memory, called a lease, before it bu
 
 A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself. Do not kill it and start it again, because a new run goes to the back of the queue.
 
+If you edit a file while `fastgate run --changed main` waits, fastgate chooses checks again before starting. It also picks up changes to the project’s test settings. Leave the run in the queue. If its grant covers the new work, it starts with that grant. If the checks need more memory or different resources, it asks again and may wait again. Undoing the last edit gives the same result as starting the command with no changes.
+
 After at least five seconds of measured waiting, the result of `fastgate run` or `fastgate gate` and its `run.log` include a line such as `waited 1m35s for memory`. This includes waiting for a shared build folder. If the reason changed, the line names the last reason recorded. For a memory wait, check the other runs' current grants in `fastgate status --machine`. A run can grow beyond its starting grant.
 
 | Command | Shows |
@@ -19,7 +21,7 @@ After at least five seconds of measured waiting, the result of `fastgate run` or
 - A large run that is offered only a few threads waits up to 10 seconds for more. Then it starts on what is free, and takes more as others give threads back.
 - A run that holds its share can still wait before a command, while the machine is short of memory: `<check> waits for room to start a command: <what is lacking>`. This counts against no time limit of a test. Do not stop such a run.
 - The wait in the queue counts against `limit`. A run that is still waiting then ends with FG8011 and exit 3, because nothing started.
-- fastgate starts nothing new while a disk is almost full (`reserve.disk-floor`). Free some space then. FG8036 and FG8037 name the disk.
+- fastgate starts nothing new while a disk is almost full (`reserve.disk-floor`). Free some space then. FG8036 and FG8037 name the disk. Open Disk or use `fastgate status --machine --disk --json` to see project storage and, when space is low, a read-only preview such as `fastgate cache prune --project shop` (`projects remove` includes history and is suggested only for missing or long-unused checkouts).
 - On Linux, a temporary folder with no free space or inodes stops the run with exit 3. Check the named folder with `df -h /tmp` and `df -i /tmp`, replacing `/tmp` with that path. `FASTGATE_TMPFS_DIR` can select a private or sticky tmpfs for the queue’s `TMPDIR`. Runner scratch prefers the account’s private runtime folder in RAM.
 - Linux keeps `TMPDIR` in RAM and removes it after the run. Its limit starts at a quarter of the runner's grant and rises to half where that leaves at least 2 GiB for tools. For example, a `custom` running `go test -bench .` with a 4 GiB grant can stage 2 GiB there without setting `GOTMPDIR`. The files still count against the grant. A Go test group already links on disk.
 - Once a run has waited for 10 minutes, no newer run may pass it (`reserve.starve-after`).
@@ -57,7 +59,7 @@ fastgate fills only its own names into a command, so read the variable in a shel
 
 ## The reserve
 
-A run that holds no threads yet can skip a quarter-second CPU measurement when no other run holds threads and the CPU use measured during startup and the current runnable count both fit in the reserve. For example, with two threads reserved, one busy thread outside fastgate need not delay the grant. A busy machine can still need the full measurement.
+A run that holds no threads yet can skip a quarter-second CPU measurement when no other run holds threads and the CPU use measured during startup and the current runnable count both fit in the reserve. For example, with two threads reserved, one busy thread outside fastgate need not delay the grant. If startup was too short to tell, fastgate checks again partway through the wait. A busy machine can still need the full measurement.
 
 By default fastgate leaves a quarter of the threads free, and the smaller of 8 GiB and a fifth of the memory. `reserve` in `~/.fastgate/fastgate.yaml` sets it. It changes the runs of every project, so the user chooses. A project can't set it (FG2038).
 
