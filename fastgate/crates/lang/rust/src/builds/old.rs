@@ -237,7 +237,7 @@ impl Folder {
 
     /// Moves a profile's old versions aside, or says no when a build holds the profile or the lane.
     fn move_aside(&self, profile: &Path, number: usize, rule: Rule) -> bool {
-        let lane = self.lane.as_deref().map(lane::locked);
+        let lane = self.lane.as_deref().map(hold_lane);
         if lane.as_ref().is_some_and(Option::is_none) {
             return false;
         }
@@ -301,6 +301,12 @@ fn profiles(build: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = second.chain(first.iter().cloned()).collect();
     all.retain(is_profile);
     all
+}
+
+/// A cleanup ends its own lock even if a concurrent fork still has a copy.
+/// Only the lock held by a build should outlive its owner.
+fn hold_lane(dir: &Path) -> Option<FileLock> {
+    upkeep::locked(dir).ok()?.map(FileLock::from_locked)
 }
 
 /// Holds the profile's folder as a build does, or says that a build has it. The caller saw a lock
