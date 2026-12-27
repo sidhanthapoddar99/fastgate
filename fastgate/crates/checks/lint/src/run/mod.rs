@@ -12,6 +12,7 @@ mod report_budget;
 mod skip_hint;
 pub(crate) mod whole;
 
+use crate::inputs::receipt::FileReceipt;
 use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::tool::Argv;
 use fastgate_diag::findings::result::UnitResult;
@@ -287,6 +288,7 @@ pub fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
 #[derive(Default)]
 pub struct Watch {
     pub(crate) before: Snapshot,
+    links: Option<FileReceipt>,
     candidates: BTreeSet<String>,
     pub(crate) configs: BTreeSet<String>,
     /// What the unit's tool itself needs bound before it starts.
@@ -326,32 +328,67 @@ impl Watch {
             ));
         }
         native.observe(unit, ctx, &candidates, &before)?;
+        let links = paths
+            .link_receipt(ctx.root)
+            .map_err(|why| invoke::unreadable(unit, &why))?;
+        let mut watch = Self {
+            links,
+            before,
+            candidates,
+            configs,
+            native,
+        };
+        watch.observe_roots(unit, ctx)?;
+        Ok(watch)
+    }
+
+    fn observe_roots(&mut self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
         if let Some(receipts) = ctx.control.receipts {
             let mut roots = inputs::Roots::default();
-            native.import_roots(unit, &mut roots)?;
-            for name in &configs {
+            self.native.import_roots(unit, &mut roots)?;
+            for name in &self.configs {
                 let path = ctx.root.join(name);
-                if !path.starts_with(ctx.root) && before.has_file(name) {
+                if !path.starts_with(ctx.root) && self.before.has_file(name) {
                     roots.entry(path);
                 }
             }
-            for path in native.external_candidates.drain(..) {
+            for path in self.native.external_candidates.drain(..) {
                 roots.candidate(path);
             }
             receipts
                 .observe_roots(roots)
                 .map_err(|_| invoke::unreadable(unit, "could not record native config roots"))?;
         }
-        Ok(Self {
-            before,
-            candidates,
-            configs,
-            native,
-        })
+        Ok(())
     }
 
-    pub(crate) fn native_source(&self, file: &str) -> bool {
-        self.candidates.contains(file) && self.before.has_file(file)
+    /// Git names a linked folder, never the files a tool reports below it. Those names stay
+    /// in coverage so a pass cannot be stored for an input that its key does not hold.
+    pub(crate) fn require_sources(
+        &self,
+        unit: &Unit,
+        ctx: &Ctx<'_>,
+        paths: &Paths,
+        files: &[String],
+    ) -> invoke::Result<()> {
+        if paths.folders.is_empty() {
+            return self.require(unit, ctx, files);
+        }
+        let plain: Vec<_> = files
+            .iter()
+            .filter(|file| !paths.through_folder(file))
+            .cloned()
+            .collect();
+        self.require(unit, ctx, &plain)
+    }
+
+    pub(crate) fn native_source(&self, paths: &Paths, file: &str) -> bool {
+        paths
+            .tree
+            .binary_search_by(|path| path.as_str().cmp(file))
+            .is_ok()
+            || paths.through_folder(file)
+            || self.candidates.contains(file) && self.before.has_file(file)
     }
 
     /// `Err` when a file the tool read, or a config it reads for them, was not seen before it
@@ -373,7 +410,13 @@ impl Watch {
         let config = |config: &String| {
             self.before.contains(config) || baseline.is_some_and(|seen| seen.contains(config))
         };
-        if !files.iter().all(file) || !configs.iter().all(config) {
+        if let Some(missing) = files.iter().find(|path| !file(path)) {
+            return Err(invoke::unreadable(
+                unit,
+                &format!("a native input had no pre-launch observation: `{missing}`"),
+            ));
+        }
+        if !configs.iter().all(config) {
             return Err(invoke::unreadable(
                 unit,
                 "a native input had no pre-launch observation",
@@ -412,64 +455,18 @@ fn verify_configs(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> invok
     inputs::snapshot::check_configs(root, configs).map_err(|why| invoke::unreadable(unit, &why))
 }
 
-struct WatchPaths {
-    names: BTreeSet<String>,
-    candidates: BTreeSet<String>,
-    configs: BTreeSet<String>,
-}
-
-impl WatchPaths {
-    fn of(
-        unit: &Unit,
-        root: &Path,
-        paths: &Paths,
-        project_files: &[String],
-    ) -> invoke::Result<Self> {
-        let candidates = inputs::baseline::candidates(unit, root, paths)
-            .map_err(|why| invoke::unreadable(unit, &why))?;
-        Self::with_candidates(unit, root, paths, project_files, candidates)
-    }
-
-    fn with_candidates(
-        unit: &Unit,
-        root: &Path,
-        paths: &Paths,
-        project_files: &[String],
-        candidates: BTreeSet<String>,
-    ) -> invoke::Result<Self> {
-        let whole = crate::language::of(unit.tool)
-            .filter(|language| language.whole_inputs_known(unit.tool));
-        let (configs, config_sources) = if let Some(language) = whole {
-            let (configs, sources) = language
-                .whole_inputs(unit, root, project_files)
-                .map_err(|why| invoke::unreadable(unit, &why))?;
-            verify_configs(unit, root, &configs)?;
-            (configs, sources)
-        } else {
-            let sources = paths
-                .tree
-                .iter()
-                .chain(&candidates)
-                .cloned()
-                .collect::<Vec<_>>();
-            (observed_configs(unit, root, &sources)?, sources)
-        };
-        let names = config_sources
-            .into_iter()
-            .chain(configs.iter().cloned())
-            .collect();
-        Ok(Self {
-            names,
-            candidates,
-            configs,
-        })
-    }
-}
-
 pub use publication::PublicationInputs;
+use publication::WatchPaths;
 
 /// `Err` when a check's inputs changed while the tool ran.
 fn unchanged(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths, watch: Watch) -> invoke::Result<()> {
+    if let Some(links) = watch.links {
+        let changed = |why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name));
+        links.verify().map_err(changed)?;
+        if let Some(receipts) = ctx.control.receipts {
+            receipts.add(links).map_err(changed)?;
+        }
+    }
     let (members, after) = inputs::baseline::final_view(ctx.root, watch.before.paths(), || {
         inputs::baseline::candidates(unit, ctx.root, paths)
     })

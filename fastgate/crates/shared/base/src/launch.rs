@@ -155,8 +155,8 @@ pub enum Unanswered {
 /// Runs a helper that answers on stdout, with at most `max` bytes of it read and at most `limit`
 /// of its time: its exit status and its output. The caller sets stdin and stderr. A helper still
 /// running at the deadline, or when this process is asked to end, is stopped. Its output must also
-/// end by the deadline: a descendant that still holds the pipe then makes the answer late, and the
-/// reader is left to end with the pipe, so it cannot hold the caller.
+/// end by the deadline. On Unix, stop the helper's whole process group if a descendant keeps
+/// the pipe open, even when the helper itself has already exited.
 pub fn bounded(
     command: &mut Command,
     max: u64,
@@ -165,6 +165,8 @@ pub fn bounded(
     if crate::stop::asked() {
         return Err(Unanswered::Stopped);
     }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
     command.stdout(Stdio::piped());
     let mut child = spawn(command).map_err(|_| Unanswered::NotStarted)?;
     let stdout = child.stdout.take().ok_or(Unanswered::NoOutput)?;
@@ -175,17 +177,18 @@ pub fn bounded(
         let _ = sent.send(stdout.take(max + 1).read_to_end(&mut bytes).map(|_| bytes));
     });
     let deadline = Instant::now() + limit;
-    let status = answered(&mut child, deadline).inspect_err(|_| {
+    // Keep the leader unreaped until both exit and EOF. Its ID cannot be recycled
+    // for a different process group while we may still have to send a signal.
+    let bytes = answered(&child, deadline, read).inspect_err(|_| {
+        #[cfg(unix)]
+        {
+            use rustix::process::{Pid, Signal, kill_process_group};
+            let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+        }
         let _ = child.kill();
         let _ = child.wait();
     })?;
-    let left = deadline.saturating_duration_since(Instant::now());
-    let bytes = match read.recv_timeout(left) {
-        Ok(Err(_)) if crate::stop::asked() => return Err(Unanswered::Stopped),
-        Ok(read) => read.map_err(|_| Unanswered::Unreadable)?,
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(Unanswered::Late),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(Unanswered::Unreadable),
-    };
+    let status = child.wait().map_err(|_| Unanswered::NotWaited)?;
     // A helper that failed answers with its status, whatever it printed.
     if status.success() && bytes.len() as u64 > max {
         return Err(Unanswered::TooLong);
@@ -193,19 +196,25 @@ pub fn bounded(
     Ok((status, bytes))
 }
 
-/// The status of the helper `child` once it ended, or why it has none.
-fn answered(child: &mut Child, deadline: Instant) -> Result<ExitStatus, Unanswered> {
+fn answered(
+    child: &Child,
+    deadline: Instant,
+    read: std::sync::mpsc::Receiver<io::Result<Vec<u8>>>,
+) -> Result<Vec<u8>, Unanswered> {
     use crate::process::{ExitWaiter, Woke};
-    let woke = ExitWaiter::child(child).and_then(|waiter| waiter.wait_or_stop(deadline));
-    let status = match woke {
-        Ok(Woke::Exited) => child.wait().map(Some),
+    match ExitWaiter::child(child).and_then(|waiter| waiter.wait_or_stop(deadline)) {
+        Ok(Woke::Exited) => {}
         Ok(Woke::Stop) => return Err(Unanswered::Stopped),
-        Ok(Woke::Late) => child.try_wait(),
-        Err(e) => Err(e),
-    };
-    status
-        .map_err(|_| Unanswered::NotWaited)?
-        .ok_or(Unanswered::Late)
+        Ok(Woke::Late) => return Err(Unanswered::Late),
+        Err(_) => return Err(Unanswered::NotWaited),
+    }
+    let left = deadline.saturating_duration_since(Instant::now());
+    match read.recv_timeout(left) {
+        Ok(Err(_)) if crate::stop::asked() => Err(Unanswered::Stopped),
+        Ok(read) => read.map_err(|_| Unanswered::Unreadable),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(Unanswered::Late),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(Unanswered::Unreadable),
+    }
 }
 
 /// Runs `start`, which makes a child's pipes and spawns it, under the process-wide spawn lock on
@@ -400,13 +409,24 @@ mod bounded_tests {
             let _ = sent.send(bounded(&mut command, 64, Duration::from_millis(200)));
         });
         let answer = answer.recv_timeout(Duration::from_secs(10));
-        // The child is stopped by its recorded ID, so the test leaves nothing running.
+        // A deadline must retire the process holding the pipe, even if its parent exited.
         let child = std::fs::read_to_string(&pid).unwrap();
-        let killed = Command::new("kill").arg(child.trim()).status().unwrap();
-        assert!(killed.success());
+        let pid = child.trim().parse().unwrap();
+        let stopped = crate::process::Identity::of(pid)
+            .unwrap()
+            .is_none_or(|who| {
+                let waiter = crate::process::ExitWaiter::new(&who).unwrap();
+                waiter
+                    .wait(Instant::now() + Duration::from_secs(1))
+                    .unwrap()
+            });
+        if !stopped {
+            let _ = Command::new("kill").arg(child.trim()).status();
+        }
         std::fs::remove_dir_all(&dir).unwrap();
         let answer = answer.expect("the capture returned by its deadline");
         assert_eq!(answer.unwrap_err(), Unanswered::Late);
+        assert!(stopped, "a helper left a child holding its pipe");
     }
 }
 

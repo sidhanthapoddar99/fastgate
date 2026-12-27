@@ -10,7 +10,7 @@ mod read;
 pub use builds::{BuildUse, SharedBuild, shared_builds};
 pub use cases::{Listed, case_mark};
 pub use graph::{Graph, Needs};
-pub use read::{Kept, records, started_before};
+pub use read::{Kept, passed_before, records, started_before};
 
 pub(super) use cases::{insert as insert_cases, prune as prune_cases};
 pub(super) use graph::fill as fill_graphs;

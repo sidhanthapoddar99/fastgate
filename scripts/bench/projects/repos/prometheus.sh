@@ -60,9 +60,9 @@ run_tool() {            # $1 = tool, $2 = checkout
   esac
 }
 
-worktree_setup() {      # $1 = a new worktree, $2 = tool
-  install_config "$1" "$(config_name prometheus "$2")"
-}
+# The download also writes go.work.sum, which Git ignores and which counts for a pass. Without it a new
+# worktree has other inputs than the first checkout.
+worktree_setup() { repo_setup "$1" "$2"; }
 
 disk_paths() {          # $1 = tool, $2 = checkout, $3 = cache home
   printf '%s\n' "$3"

@@ -287,3 +287,64 @@ fn a_unit_looks_at_no_tracked_file_outside_its_names() {
     std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
 }
+
+#[test]
+fn a_native_walk_skips_incidental_links_and_binds_a_listed_link() {
+    use std::os::unix::fs::symlink;
+
+    let mut p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "pass\n")]);
+    let other = tempfile::tempdir().unwrap();
+    let outside = other.path().join("outside.py");
+    std::fs::write(&outside, "bad\n").unwrap();
+    for (name, target) in [
+        ("another.py", std::path::Path::new("a.py")),
+        ("linked", other.path()),
+        ("outside.py", outside.as_path()),
+    ] {
+        let relative = format!("app/pkg/{name}");
+        symlink(target, p.root().join(&relative)).unwrap();
+        p.files.push(relative);
+    }
+    let run = || p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    let skipped = run();
+    assert_eq!(skipped.status(), Status::Passed, "{:?}", skipped.problems());
+    let follow = common::fake(Tool::Ruff).replace("-type f", "! -type d");
+    p.set("fake.sh", &follow);
+    let red = run();
+    assert_eq!(red.status(), Status::Failed, "{:?}", red.problems());
+    let edit = follow.replace(
+        "for f in $files; do\n",
+        "echo pass > pkg/outside.py\nfor f in $files; do\n",
+    );
+    p.set("fake.sh", &edit);
+    assert_eq!(codes(&run()), ["FG9013"]);
+}
+
+#[test]
+fn a_formatter_gets_file_links_but_no_directory_operand() {
+    let mut p = Project::new(Tool::Oxfmt, &[("app/pkg/a.ts", "ok\n")]);
+    p.set("other.ts", "ugly\n");
+    for (name, target) in [("file.ts", "../other.ts"), ("dir", "..")] {
+        let relative = format!("app/pkg/{name}");
+        std::os::unix::fs::symlink(target, p.root().join(&relative)).unwrap();
+        p.files.push(relative);
+    }
+    let result = p.run(&p.unit(Tool::Oxfmt, &["pkg"], &[]));
+    assert_eq!(result.status(), Status::Failed, "{:?}", result.problems());
+    assert!(p.calls().contains("pkg/file.ts"));
+    assert!(!p.calls().contains("pkg/dir"));
+}
+
+#[test]
+fn a_native_walk_can_report_a_file_below_a_linked_folder() {
+    let mut p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "pass\n")]);
+    let other = tempfile::tempdir().unwrap();
+    std::fs::write(other.path().join("b.py"), "bad\n").unwrap();
+    std::os::unix::fs::symlink(other.path(), p.root().join("app/pkg/more")).unwrap();
+    p.files.push("app/pkg/more".into());
+    let follow = common::fake(Tool::Ruff).replace("find \"$p\"", "find -L \"$p\"");
+    p.set("fake.sh", &follow);
+    let result = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(result.status(), Status::Failed, "{:?}", result.problems());
+    assert!(result.covered_paths().contains("app/pkg/more/b.py"));
+}

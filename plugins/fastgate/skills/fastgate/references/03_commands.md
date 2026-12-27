@@ -14,6 +14,8 @@ These two options work on every command. The result is the one after `cd`: the s
 - `--dir <folder>`, short `-C`, acts as if fastgate had been started in that folder. A folder that is not there exits 2 (FG1001).
 - `--worktree <name>` takes the worktree that has the branch `<name>` checked out, or whose folder has that name. A name that fits no worktree (FG3010) or two (FG3009) exits 2 and lists them.
 - A relative path in another option counts from the new folder, as with `git -C`.
+- If a single edit to a recipe input reaches a whole Rust group, `plan --changed HEAD` can name the recipe. A fresh run can add a count, for example `24 tests ran. page.txt reaches every package in app.unit through recipes: [assets]`. See `wide_selection` in JSON. Check which packages read the output before narrowing the group.
+- A failed check can report FG6034 when a file it started with changed or went away. A new file alone gives no warning. Rerun on the current files. When a shared service was killed for memory, look for its affected checks together before investigating individual cases.
 - Every command that fastgate prints, such as `rerun:` and `next:`, carries `--dir` with the full path, so it works from where you stand.
 - The verdict line names the checkout, such as `in slot-3 (my-branch)`.
 
@@ -126,7 +128,7 @@ The four rungs run in order under one share of the machine.
 4. It runs `fastgate gate --all --exact <commit>` there. A red gate stops it (FG3026), and so does one that could not run in full (FG3028). The branch keeps the merge: fix it, commit, and run the merge again, which reuses every pass.
 5. It moves the receiving branch, only when it still is where the merge found it (FG3023 when another commit landed first). That is the landing, and it is never undone. The checkout that holds the receiving branch follows, and `merge.after` runs there with `{commit}`. What `after` prints ends the merge's output, so it can name the next step.
 
-- One merge at a time lands on a repository. A second one waits, then merges onto what the first landed.
+- One merge at a time lands on a repository. A second one waits, then merges onto what the first landed. Ctrl-C ends a wait for the merge lease or either checkout lock at once with exit 130. The receiving branch stays put.
 - It refuses a checkout with uncommitted or untracked files (FG3021), so send its `--json` output to a place outside. It needs Git 2.38 (FG3024), and it refuses to run inside a Git hook that sets `GIT_INDEX_FILE` (FG3006), and a repository with replaced commits (FG3031).
 - When the branch landed but the files of its checkout could not follow (FG3029), commit nothing there until they are right. The message names the command.
 - When Git gives no answer, the merge can't tell whether it moved the branch (FG3030). Read the branch's reflog before you run it again.
@@ -206,7 +208,7 @@ A person can do the same in the live view, so point them there when they want to
 
 ## `fastgate drift`
 
-`fastgate drift --base main` looks at the branch's diff for two signs that an agent drifted: a change that weakens a test, such as a new skip or a looser numeric bound (FG1017), and five or more fix or revert commits in a day that keep growing one folder (FG1018). It exits 1 when it finds either, 0 when it finds none and 3 when Git cannot be read. Bare `fastgate drift` compares with `HEAD`, so it sees only uncommitted edits.
+`fastgate drift --base main` looks at the branch's diff for two signs that an agent drifted: a change that weakens a test, such as a new skip or a looser numeric bound (FG1017), and five or more fix or revert commits in a day that keep growing one folder (FG1018). It exits 1 when it finds either, 0 when it finds none and 3 when Git cannot be read. A Rust iterator call such as `items.skip(1)` is allowed. Adding `#[ignore]` still counts. Bare `fastgate drift` compares with `HEAD`, so it sees only uncommitted edits.
 
 Run it before you hand over a branch, beside `fastgate gate --delta main`. A finding is a question to answer in your reply, not a failure to hide: say why the test changed, or undo the change.
 

@@ -329,7 +329,16 @@ impl RustRunner<'_> {
             .filter(|case| self.allowed(filter, &case.id))
             .cloned()
             .collect();
-        let run = pool::execute(pool, jobs, sink);
+        let mut run = pool::execute(pool, jobs, sink);
+        if let Some(name) = &inventory.uncovered {
+            let what = format!(
+                "no Rust group's `only` and `except` settings select `{name}`. Include it in a group"
+            );
+            run.warnings.push(fastgate_diag::Diagnostic::warning(
+                &fastgate_diag::codes::config::UNRUN_TESTS,
+                what,
+            ));
+        }
         self.settle(run, filter, phase, inventory)
     }
 

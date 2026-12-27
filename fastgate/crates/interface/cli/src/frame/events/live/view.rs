@@ -237,7 +237,7 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
     tail.extend(end.map(|line| ("end".to_owned(), line)));
     let queue = crate::runview::costs::queue_wait_line(doc);
     tail.extend(queue.map(|line| ("queue".to_owned(), line)));
-    let unopened = crate::runview::costs::run_unopened_lines(doc).into_iter();
+    let unopened = crate::runview::costs::run_notice_lines(doc).into_iter();
     tail.extend(unopened.map(|line| ("reuse".to_owned(), line)));
     let waited = crate::runview::waited::lines(doc).into_iter();
     tail.extend(waited.map(|line| ("waited".to_owned(), line)));

@@ -77,7 +77,7 @@ fn page(told: &Told, asked: &Asked, read: &Read, machine: &Machine) -> String {
     }
     let several = read.projects.len() > 1;
     page.line("");
-    page.line(three_numbers(&machine.cost));
+    three_numbers(&mut page, &machine.cost);
     if let Some(waited) = machine.stages.iter().find(|stage| stage.stage == "waited") {
         page.line(format!(
             "waited in line {}, {} of the time from command to verdict",

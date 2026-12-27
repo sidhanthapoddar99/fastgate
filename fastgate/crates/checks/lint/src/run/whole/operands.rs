@@ -57,6 +57,7 @@ pub(crate) fn supplied_operands(
                 .map_err(|_| invoke::unreadable(unit, "an operand could not be inspected"))?;
             match metadata {
                 Some(entry) if entry.is_file() => Ok(Operand::File(name)),
+                Some(entry) if entry.is_symlink() && operand.is_file() => Ok(Operand::File(name)),
                 Some(entry) if entry.is_dir() => Ok(Operand::Directory(name)),
                 _ => Err(invoke::unreadable(
                     unit,

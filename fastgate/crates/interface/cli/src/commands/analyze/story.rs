@@ -85,7 +85,7 @@ fn went(page: &mut Page, story: &Story) {
         waited_behind(page, behind);
     }
     page.line("");
-    page.line(three_numbers(&story.cost));
+    three_numbers(page, &story.cost);
     page.line(format!(
         "threads: {} used on average of {} granted; memory: {} at most in one check{}, {} granted",
         maybe(grant.threads_used, |n| format!("{n:.1}")),

@@ -376,6 +376,12 @@ impl Queue {
             format!("it needs at least {need} threads, and this process may run on {own}")
         });
         req.ask.threads_max = req.ask.threads_max.min(own).max(req.ask.threads_min);
+        // Without a slice the runner cannot raise its memory for later work.
+        if slice.is_none()
+            && let Some(growth) = &mut req.ask.grow
+        {
+            growth.first_threads = None;
+        }
         let disk = self.disk_policy(&req.worktree)?;
         let boot_id = Some(crate::store::boot_id()?.to_owned());
         let bounds = self.bounds(slice)?;

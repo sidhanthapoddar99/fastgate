@@ -357,3 +357,72 @@ fn a_ready_recipe_starts_wide_then_asks_for_its_measured_share() {
     assert_eq!(exit, 0, "{report:#}");
     assert_eq!(project.noted(), ["7 1 1"]);
 }
+
+#[cfg(target_os = "linux")]
+fn failed_beside(command: &str) -> Vec<String> {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+
+    let mut project = Project::new(&[
+        (".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n"),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: ['**']\ncase-limit: 30s\ncustom:\n  \
+             red: { type: test, run: [sh, red], reads: [] }\n  \
+             other: { type: test, run: [sh, other], reads: [] }\n",
+        ),
+        ("red", "read -r signal < NOTES/ready\nexit 1\n"),
+        (
+            "other",
+            &format!("exec 3> NOTES/ready\n{command}\necho ready >&3\n"),
+        ),
+        ("input", "before\n"),
+        ("missing", "tracked\n"),
+    ]);
+    std::fs::remove_file(project.root().join("missing")).unwrap();
+    project.sample.machine("cpu=8");
+    project.env.push(crate::common::FIXED_QUEUE);
+    mkfifoat(CWD, project.notes.join("ready"), Mode::RUSR | Mode::WUSR).unwrap();
+    let (report, exit) = project.ask(&["run", "api.red", "api.other"]);
+    assert_eq!(exit, 1, "{report:#}");
+    report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "FG6034")
+        .map(|d| d["cause"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_created_by_a_peer_does_not_date_a_failure() {
+    for change in [
+        "echo before > input",
+        "echo back > missing",
+        "echo new > on",
+    ] {
+        let notes = failed_beside(change);
+        assert!(notes.is_empty(), "{change}: {notes:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failure_still_reports_an_edited_or_deleted_input() {
+    for change in ["echo changed > input", "rm input"] {
+        let notes = failed_beside(change);
+        assert!(
+            notes.iter().any(|n| n.contains("input")),
+            "{change}: {notes:?}"
+        );
+    }
+}
+
+#[test]
+fn explain_older_results_covers_failed_checks_and_shared_builds() {
+    let sample = crate::common::Sample::new();
+    let text = crate::common::stdout(&sample.run(&["explain", "FG6034"]));
+    for term in ["failed check", "build", "current code"] {
+        assert!(text.contains(term), "{text}");
+    }
+}

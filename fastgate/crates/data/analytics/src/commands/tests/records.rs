@@ -397,3 +397,34 @@ fn no_shared_build_is_not_the_same_as_none_recorded() {
     let rows: i64 = one(dir.path(), "SELECT count(*) FROM command_build");
     assert_eq!(rows, 0);
 }
+
+#[test]
+fn a_previous_pass_requires_the_same_work_evidence_and_an_executed_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let mut saved = full();
+    let proof = &mut saved.proofs[1];
+    proof.part = None;
+    proof.checked = Some(Proof::STORED.into());
+    let mut red = proof.clone();
+    red.checked = Some(Proof::RED.into());
+    let listed = cases_of("a", NOON + 9, &["x", "y"], &["y"]);
+    write(&mut store, &command("a", NOON), &saved, &[listed]);
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).unwrap();
+    let proved =
+        |proof: &Proof, at| crate::commands::passed_before(&reader, "p", at, proof).unwrap();
+    assert_eq!(proved(&red, NOON + 10), marks(&["x"]));
+    assert!(proved(&red, NOON + 9).is_empty());
+    let other = |work, evidence| Proof {
+        work,
+        evidence,
+        ..red.clone()
+    };
+    for different in [
+        other(Some(8), red.evidence),
+        other(red.work, Some(8)),
+        other(red.work, None),
+    ] {
+        assert!(proved(&different, NOON + 10).is_empty());
+    }
+}

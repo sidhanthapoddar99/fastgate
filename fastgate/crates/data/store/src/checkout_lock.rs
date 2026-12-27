@@ -86,7 +86,7 @@ fn open_lock(path: &Path, exclusive: bool, wait: bool) -> io::Result<FileLock> {
     let file = open_private_lock(path, "the checkout lock is not a regular file")?;
     match (exclusive, wait) {
         (true, false) => FileLock::try_exclusive(file).map_err(io::Error::from),
-        (true, true) => FileLock::exclusive(file),
+        (true, true) => FileLock::exclusive_or_stop(file),
         (false, false) => {
             file.try_lock_shared().map_err(io::Error::from)?;
             Ok(FileLock::from_locked(file))

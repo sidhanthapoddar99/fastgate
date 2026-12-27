@@ -743,6 +743,61 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_case_in_a_pool_with_spare_slots_does_not_ask_for_growth() {
+        use fastgate_queue::run_table::Place;
+        use fastgate_schedule::run_table::{Allowance, Next, Takes};
+
+        let (mut batch, config) = with_check("language: rust\ntest:\n  t: { programs: [lib] }\n");
+        let dir = tempfile::tempdir().unwrap();
+        let run = Folder::claim(&dir.path().join("run")).unwrap();
+        let place = Place {
+            run: &run,
+            memory: None,
+        };
+        let allowance = Allowance {
+            memory: 40 << 30,
+            most: None,
+        };
+        batch.width = 7;
+        batch.suites.open(place, allowance, batch.width).unwrap();
+        let worker = fastgate_base::RunId::generate();
+        batch
+            .graph
+            .submit_ready_where(|_| true, |_| Ok::<_, ()>(worker.clone()))
+            .unwrap();
+        let turns = batch.suites.table().unwrap();
+        let next = Next::Case {
+            failed: false,
+            takes: Takes::Unknown,
+        };
+        let case = turns
+            .launch((worker.as_str(), 1), next, (1 << 30, None))
+            .unwrap()
+            .unwrap();
+        batch.active.insert(JobId::Target(CHECK.into()), worker);
+        let wanted = super::super::charge::runnable(&config, &batch, 0);
+        case.end().unwrap();
+        assert!(wanted <= batch.width, "a single case asked for {wanted}");
+    }
+
+    #[test]
+    fn several_successors_can_grow_together_after_their_predecessor() {
+        let mut check = COMMAND.to_owned();
+        let mut names = vec![CHECK.to_owned()];
+        for name in ["b", "c", "d"] {
+            names.push(format!("fixture.{name}"));
+            check.push_str(&format!(
+                "  {name}: {{ type: test, run: ['true'], reads: [], after: [fixture.t] }}\n"
+            ));
+        }
+        let (mut batch, config) = with_check(&check);
+        batch.graph = super::super::Graph::select(&config.graph, &names, None, true).unwrap();
+        batch.width = 3;
+        let retained = super::super::charge::demand(&config, &batch);
+        assert!(retained >= 3, "permanently narrowed to {retained}");
+    }
+
+    #[test]
     fn ready_pool_keeps_the_grant_before_the_first_submission() {
         let (mut batch, config) =
             with_check("language: rust\ntest:\n  t: { programs: [lib], parallel: false }\n");

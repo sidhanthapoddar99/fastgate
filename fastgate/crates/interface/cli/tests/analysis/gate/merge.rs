@@ -302,3 +302,76 @@ fn an_inherited_index_file_is_refused_before_any_write() {
     let staged = String::from_utf8_lossy(&staged.stdout);
     assert_eq!(staged.trim(), "app/lint.py", "the staged edit stays");
 }
+
+#[cfg(unix)]
+fn wait_message(child: &mut std::process::Child) {
+    use fastgate_base::test_wait::HUNG;
+    use std::io::{BufRead, BufReader};
+
+    let stderr = child.stderr.take().unwrap();
+    let (send, waiting) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if line.contains("waiting for") {
+                let _ = send.send(());
+            }
+        }
+    });
+    if waiting.recv_timeout(HUNG).is_err() {
+        let _ = child.kill();
+        panic!("merge did not wait, exit {:?}", child.wait());
+    }
+}
+
+#[cfg(unix)]
+fn interrupt_wait(lease: bool) {
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let (sample, slot) = sample();
+    let root = sample.dir.path();
+    let git_dir = tip(&slot, "--absolute-git-dir");
+    let file = if lease {
+        root.join(".git/fastgate-merge.lock")
+    } else {
+        Path::new(&git_dir).join("fastgate-checkout.lock")
+    };
+    let held = fastgate_base::fs::flock::open_lock_file(&file).unwrap();
+    held.lock().unwrap();
+    let before = (tip(root, "main"), tip(root, "feature"));
+    let mut child = sample
+        .kept_command()
+        .args(["merge", "feature"])
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_message(&mut child);
+    kill_process(Pid::from_child(&child), Signal::INT).unwrap();
+    let end = Instant::now() + Duration::from_secs(1);
+    let status = fastgate_base::launch::wait_until(&mut child, end).unwrap();
+    if status.is_none() {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    assert_eq!(status.and_then(|s| s.code()), Some(130));
+    assert_eq!(before, (tip(root, "main"), tip(root, "feature")));
+    assert!(!slot.join("VERSION").exists());
+    if lease {
+        assert!(!root.join(".git/fastgate-merge.holder").exists());
+    }
+    drop(held);
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupt_ends_the_merge_lease_wait_before_the_holder_leaves() {
+    interrupt_wait(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupt_ends_the_merge_checkout_wait_before_the_holder_leaves() {
+    interrupt_wait(false);
+}

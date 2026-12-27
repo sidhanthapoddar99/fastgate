@@ -158,3 +158,42 @@ fn place(at: &Value) -> Option<String> {
     }
     Some(place)
 }
+
+impl super::Costs {
+    /// Mention one earlier pass only when both executions have evidence for the same
+    /// work and the history says that this particular case ran and passed on its first try.
+    pub(super) fn previously_passed(&self) -> Option<String> {
+        use fastgate_analytics::commands::{Proof, case_mark, passed_before};
+
+        let command = &self.command;
+        if command.exit != 1 || command.edited.is_some() || command.failures.is_empty() {
+            return None;
+        }
+        let failed = command.failures.iter().filter(|f| !f.case_id.is_empty());
+        let reader = fastgate_analytics::timings::open_reader(&self.origin.home).ok()??;
+        for proof in &self.records.proofs {
+            if proof.kind != Proof::TEST || proof.checked.as_deref() != Some(Proof::RED) {
+                continue;
+            }
+            let earlier =
+                passed_before(&reader, &command.project, command.started_ms, proof).ok()?;
+            for case in failed.clone().filter(|f| f.cause.target == proof.target) {
+                let name = case.case_id.as_str();
+                let own = match &proof.part {
+                    None => Some(name),
+                    Some(part) => name
+                        .strip_prefix(part)
+                        .and_then(|rest| rest.strip_prefix("::")),
+                };
+                if own.is_some_and(|id| earlier.contains(&case_mark(id))) {
+                    let name = crate::runview::verdict::single_line(name);
+                    return Some(format!(
+                        "{}: {name} passed before on the same recorded inputs",
+                        proof.target
+                    ));
+                }
+            }
+        }
+        None
+    }
+}

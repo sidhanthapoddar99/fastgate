@@ -356,3 +356,21 @@ fn a_private_floor_blocks_its_own_start_but_cannot_retire_a_peer() {
             .contains("machine memory low")
     );
 }
+
+#[test]
+fn an_unfamiliar_retirement_state_belongs_to_the_newer_launcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let (queue, watch) = queue(dir.path());
+    let (_lease, caller, _) = running(&queue, dir.path(), "active");
+    let store = &queue.store;
+    let path = store.root().join(FILE);
+    let future = r#"{"state":"resuming","details":{"version":2}}"#;
+    std::fs::write(&path, future).unwrap();
+    memory(&watch, 0);
+    assert_eq!(store.memory_stop(&caller, &watch).unwrap(), None);
+    assert_eq!(store.retirement_for(&caller).unwrap(), None);
+    store.recover_memory(&store.admission().unwrap()).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), future);
+    std::fs::write(&path, "{").unwrap();
+    assert!(store.memory_state().is_err());
+}

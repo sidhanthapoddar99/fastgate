@@ -128,6 +128,17 @@ impl InputStamp {
         &self.digest
     }
 
+    /// A missing path has a stamp too, but it had no file whose content could change.
+    pub(crate) fn had_content(&self) -> bool {
+        match self.kind {
+            InputKind::Content | InputKind::NativeContent | InputKind::Named => {
+                self.digest != fingerprint::missing_digest()
+            }
+            InputKind::CompiledBytes => self.digest != fingerprint::compiled::file_digest(None),
+            _ => false,
+        }
+    }
+
     /// Keep failed lookups for rechecking within a run. Across sessions a missing
     /// candidate in an agent's folder adds nothing to the programs actually found.
     pub(crate) fn absent_in_session(&self, root: &Path) -> bool {

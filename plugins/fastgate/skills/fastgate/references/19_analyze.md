@@ -1,5 +1,7 @@
 # What the kept runs say: `fastgate analyze`
 
+Core time excludes containers outside the run's process tree. The note appears only when a recorded service used a container engine that fastgate recognized in its commands or scripts. Older records lack that information. For example, a database started by a separate container daemon may use CPU beyond the total you see here. Build sizes in `fastgate status` and `fastgate doctor` include `target` beside tracked Cargo manifests in nested folders.
+
 `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <check>` since when, and `fastgate analyze reuse` why checks ran again. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
 
 The tables and live view call a job a check, or a test group when it only runs tests. Keep using `fastgate analyze time --by target` for a row per check and `fastgate analyze --target api.unit` for one check. The JSON keys still use `target` and `targets`.
@@ -124,9 +126,11 @@ Start with the first one and run its last line. The hours are time from a comman
 | a check takes longer for each case since a day | in each run since, how much longer its cases took, as far as nothing else still ran. A wait for others is not in it | look at what changed on that day |
 | green commands ran again at the same commit, with no newer uncommitted file | those runs | do not repeat a green command |
 
-- A finding below a hundredth of the time of the runs is left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
+- A check with both red and green runs appears in `fastgate improve` even below one percent of the time or with no recorded time alone. Other findings below one percent are left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
 - A finding says only what the records show. A run in which a check does not say when it ran counts for no check, and a time that some runs do not know names how many.
 - `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one check all show the time of that check. They stand under the finding that they answer, as one entry with one time, and a suggestion about one long test counts at most what splitting that test wins, not the whole check. The same holds for the setup of its tests, and a time limit counts only the runs that ran into it. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the check got slower before the last 7 days.
+
+A failing run can say `api.unit: login passed before on the same recorded inputs` (`previous_pass` in JSON). It checks recent commands in the project, looking back up to 100. The work and its supporting input records must match, and the earlier execution must have passed that case on its first try. A skipped or reused case cannot supply that evidence. The failure still counts.
 
 ## The same in the live view
 
@@ -210,7 +214,7 @@ Red and green in one state, 1 of 1. The time is the target's own, from its start
 
 1. Take the first cause, and read all of it with `fastgate analyze run <last ID>`.
 2. A cause in several worktrees over several days is not one agent's change. Fix it on the main branch.
-3. A check that was red and green in one state is likely unsteady. Check first that no file was reverted or deleted in between, because the records do not say so. Then make the named case steady (`07_flaky-and-slow.md`).
+3. A check that was red and green in one state is likely unsteady. Clean worktrees at the same commit can match. A worktree with local edits compares only with itself. The failed case below the title in `fastgate improve` may have run on only one side of the comparison. Check first that no file was reverted or deleted in between, because the records do not say so. Then make the named case steady (`07_flaky-and-slow.md`).
 
 ## One run
 
@@ -341,7 +345,7 @@ The runs that chose some of the cases
 
 - The reason names the parts that changed and the first variable or ignored file, and never a changed file that Git tracks. For a run whose report is still there, `fastgate analyze run <ID>` has the whole sentence.
 - A group of tests counts, and so does each check of the other rungs of a gate, such as one linter in one folder. `kind` in the list of checks tells them apart. `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. With `--target` only that group of tests counts.
-- Two runs are in the same state when the command, the worktree, the commit, the version of fastgate, the number of uncommitted files and the time the newest was saved are the same. That holds for a checkout without an uncommitted file too. An older run in such a checkout does not say its state.
+- Two runs are in the same state when the command, the commit, the version of fastgate, the number of uncommitted files and the time the newest was saved are the same. With local edits the worktree must match too. That holds for a checkout without an uncommitted file too. An older run in such a checkout does not say its state.
 
 ## Traps
 

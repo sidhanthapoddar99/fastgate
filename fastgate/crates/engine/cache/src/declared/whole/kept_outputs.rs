@@ -71,6 +71,50 @@ impl RunInputs {
     /// timestamps) moved between `self` and `now`, excluding files declared in this target's own
     /// `writes` and fastgate's config files.
     pub fn moved_counted(&self, now: &Self) -> BTreeSet<String> {
+        self.counted_changes(now, |_, _| true)
+    }
+
+    /// A failure can be for older code when a file changed or went away. New files
+    /// and new timestamps still affect reuse, but cannot establish that about a failure.
+    pub fn edited_counted(&self, now: &Self) -> BTreeSet<String> {
+        self.counted_changes(now, |path, relative| {
+            use crate::files::Kind;
+            if self.whole.opens(path)
+                && let Some(was) = self.whole.kept.files.file(path)
+            {
+                let later = &now.whole.kept.files;
+                return match later.file(path) {
+                    None => was.kind != Kind::Absent && !later.lists(path),
+                    Some(file) if file.kind == Kind::Absent => was.kind != Kind::Absent,
+                    Some(file) => {
+                        matches!(was.kind, Kind::File | Kind::Link | Kind::Blob)
+                            && file.digest != was.digest
+                    }
+                };
+            }
+            let ignored = &self.whole.ignored;
+            if let Some(name) = fastgate_base::path::slashes(path)
+                && let Some(was) = ignored.counted_files().get(&name)
+            {
+                return ignored.answers_for(path)
+                    && Some(was) != now.whole.ignored.counted_files().get(&name);
+            }
+            let start = self
+                .stamps
+                .partition_point(|stamp| stamp.key().0 < relative);
+            self.stamps[start..]
+                .iter()
+                .take_while(|stamp| stamp.key().0 == relative)
+                .any(|stamp| {
+                    stamp.had_content()
+                        && now
+                            .stamp(stamp)
+                            .is_none_or(|s| s.digest() != stamp.digest())
+                })
+        })
+    }
+
+    fn counted_changes(&self, now: &Self, keep: impl Fn(&Path, &Path) -> bool) -> BTreeSet<String> {
         let prefix = self.whole.kept.files.prefix();
         let (was, is) = (&self.whole.ignored, &now.whole.ignored);
         let listed = now
@@ -89,7 +133,9 @@ impl RunInputs {
             if fastgate_workspace::config::is_config_file(&rel) {
                 continue;
             }
-            if let Some(name) = fastgate_base::path::slashes(&rel) {
+            if keep(&path, &rel)
+                && let Some(name) = fastgate_base::path::slashes(&rel)
+            {
                 moved.insert(name);
             }
         }
@@ -123,17 +169,21 @@ impl RunInputs {
         self.whole.refuse_put_back(out, visible)
     }
 
+    fn stamp(&self, one: &InputStamp) -> Option<&InputStamp> {
+        let at = self
+            .stamps
+            .binary_search_by(|stamp| stamp.key().cmp(&one.key()));
+        at.ok().map(|at| &self.stamps[at])
+    }
+
     /// The inputs with a stamp of their own that moved, in whatever way.
     fn moved_stamps<'a>(&'a self, now: &'a Self) -> impl Iterator<Item = PathBuf> + 'a {
-        let of = |stamps: &'a [InputStamp], one: &InputStamp| {
-            let at = stamps.binary_search_by(|stamp| stamp.key().cmp(&one.key()));
-            at.ok().map(|at| &stamps[at])
-        };
         let moved = self.stamps.iter().filter(move |was| {
-            of(&now.stamps, was).is_none_or(|now| now != *was || !now.same_observation(was))
+            now.stamp(was)
+                .is_none_or(|now| now != *was || !now.same_observation(was))
         });
         let new = now.stamps.iter();
-        let new = new.filter(move |stamp| of(&self.stamps, stamp).is_none());
+        let new = new.filter(move |stamp| self.stamp(stamp).is_none());
         let paths = moved
             .chain(new)
             .map(move |stamp| self.whole.stamped_at(stamp));

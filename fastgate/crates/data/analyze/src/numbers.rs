@@ -125,6 +125,8 @@ pub struct Cost {
     pub held: Time,
     /// How much of the held threads the targets used, of the runs that know both numbers.
     pub utilisation: Option<f64>,
+    #[serde(skip)]
+    pub container_service: bool,
 }
 
 impl Cost {
@@ -133,6 +135,7 @@ impl Cost {
         let (mut used, mut of) = (Duration::ZERO, Duration::ZERO);
         for run in runs {
             let (core, held) = (core_of(run), held(run));
+            cost.container_service |= run.widths.as_ref().is_some_and(|w| w.container_service);
             cost.wall.add(Some(run.whole));
             cost.held.add(held);
             run.targets.iter().for_each(|t| cost.core.add(core_time(t)));

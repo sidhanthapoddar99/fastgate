@@ -14,6 +14,23 @@ const WORTH_MS: u64 = 5_000;
 const LOST_UNOPENED_MS: u64 = 10_000;
 
 impl Costs {
+    /// A planned check can reuse its pass or run only part of a group. Count fresh results only.
+    pub(super) fn wide_selection(&self) -> Option<String> {
+        let hint = self.origin.wide.as_ref()?;
+        if self.origin.filter.is_some() || self.command.exit > 1 {
+            return None;
+        }
+        let mut tests = self
+            .command
+            .targets
+            .iter()
+            .filter(|target| target.kind == "test");
+        let target = tests.find(|target| target.target == hint.target)?;
+        let cases = target.cases.as_ref()?;
+        let count = cases.passed.saturating_add(cases.failed);
+        (count > 1 && cases.not_run == 0).then(|| format!("{count} tests ran. {}", hint.reason))
+    }
+
     /// Use the measured admission and build-folder stages, as in the stored command.
     /// The queue's sample timestamps also include setup before the wait.
     pub(super) fn queue_wait(&self) -> Option<Value> {
@@ -117,13 +134,19 @@ pub(crate) fn chain_line(doc: &Value) -> Option<String> {
     Some(crate::runview::verdict::single_line(said))
 }
 
-/// Unopened-recipe rerun hints attached to a run that lost over 10 s this way.
-pub(crate) fn unopened_lines(doc: &Value) -> Vec<String> {
-    doc["unopened_recipes"]["lines"]
-        .as_array()
+/// Run-end notices supported by the history or the recipe report.
+pub(crate) fn notice_lines(doc: &Value) -> Vec<String> {
+    doc["previous_pass"]
+        .as_str()
         .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
+        .chain(doc["wide_selection"].as_str())
+        .chain(
+            doc["unopened_recipes"]["lines"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
         .map(crate::runview::verdict::single_line)
         .collect()
 }
@@ -237,7 +260,7 @@ mod tests {
     fn unopened_recipe_hint_appears_only_above_ten_seconds() {
         assert_eq!(unopened_of(&sample_unopened_command(10_000)), None);
         let doc = json!({"unopened_recipes": unopened_of(&sample_unopened_command(10_001))});
-        let lines = unopened_lines(&doc);
+        let lines = notice_lines(&doc);
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("recipe `sync`"), "{}", lines[0]);
         assert!(lines[0].contains("reads: ['copy/used/**']"), "{}", lines[0]);

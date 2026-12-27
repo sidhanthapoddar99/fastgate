@@ -128,6 +128,29 @@ impl FileLock {
         Ok(Self::from_locked(file))
     }
 
+    /// Wait for the file or an interrupt, whichever comes first. The waiter owns only
+    /// the descriptor. If the caller has left, a late grant drops without doing any work.
+    pub fn exclusive_or_stop(file: File) -> io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::io::Read;
+            use std::os::unix::net::UnixStream;
+            let (ready, done) = crate::launch::locked(UnixStream::pair)?;
+            let waiter = std::thread::Builder::new().spawn(move || {
+                let lock = Self::exclusive(file);
+                drop(done);
+                lock
+            })?;
+            let _ = crate::stop::Until(ready).read(&mut [0])?;
+            if crate::stop::asked() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            waiter.join().map_err(|_| io::ErrorKind::Other)?
+        }
+        #[cfg(not(unix))]
+        Self::exclusive(file)
+    }
+
     /// Both admission and contended work directories can lose their grant
     /// while a peer holds the lock. Keep the wait on the calling thread.
     pub fn exclusive_until<E>(

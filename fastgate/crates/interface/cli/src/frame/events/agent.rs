@@ -315,7 +315,7 @@ pub(crate) fn result(doc: &Value, max: usize, (kept, noted): (Option<&str>, bool
     lines.extend(crate::runview::faults::lines(doc, noted));
     lines.extend(crate::runview::costs::chain_line(doc));
     lines.extend(crate::runview::costs::queue_wait_line(doc));
-    lines.extend(crate::runview::costs::run_unopened_lines(doc));
+    lines.extend(crate::runview::costs::run_notice_lines(doc));
     lines.extend(crate::runview::waited::lines(doc));
     lines.extend(not_run_line(doc));
     if let Some(line) = doc["only_when_asked"]["line"].as_str() {
