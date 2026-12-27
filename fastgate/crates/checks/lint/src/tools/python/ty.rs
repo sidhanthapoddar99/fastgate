@@ -36,17 +36,17 @@ pub(crate) fn run(
     paths
         .ensure_covered(unit, &sources)
         .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
-    if sources.iter().any(|file| {
-        !paths.includes(unit, file)
-            || (paths.tree.binary_search(file).is_err() && !watch.native_source(file))
-    }) {
+    if sources
+        .iter()
+        .any(|file| !paths.includes(unit, file) || !watch.native_source(paths, file))
+    {
         return Err(invoke::unreadable(
             unit,
             "reported an unobserved or out-of-scope source",
         ));
     }
     operands::require_covered(unit, &supplied, &sources)?;
-    watch.require(unit, ctx, &sources)?;
+    watch.require_sources(unit, ctx, paths, &sources)?;
     bind_roots(unit, ctx, &report.report.dependencies)?;
     let searched = super::configs::search_variables(&cwd).map(|path| path.display().to_string());
     let searched: Vec<_> = searched.chain(report.report.dependencies.clone()).collect();

@@ -4,7 +4,6 @@ use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Item {
     file: String,
     line: i64,
@@ -65,7 +64,7 @@ mod tests {
             cwd: Path::new("/p/api"),
         };
         let text = include_str!("../../../../tests/fixtures/mypy-2.4.1.jsonl");
-        let found = read(text, place).expect("read");
+        let found = crate::parse::check_fields(text, "file", |s| read(s, place));
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].file.as_deref(), Some("api/typed.py"));
         assert_eq!((found[0].line, found[0].column), (Some(2), Some(12)));

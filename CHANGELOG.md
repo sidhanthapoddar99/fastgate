@@ -5,6 +5,8 @@
 Fixed
 
 - Lint checks files compiled only on macOS or Windows in fastgate's own workspace.
+- Ruff, mypy and oxlint reports can include new JSON fields. A missing required field still stops the check. Settings for other tools in `setup.cfg` no longer count as mypy settings.
+- A symbolic link in a checked folder no longer stops lint before the tool runs. Fastgate watches linked files and leaves a pass unsaved when it cannot account for a file the tool read.
 
 ## 0.9.8
 

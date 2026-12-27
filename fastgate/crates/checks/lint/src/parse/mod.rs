@@ -133,3 +133,18 @@ pub fn json_error(error: serde_json::Error) -> String {
         error.column()
     )
 }
+
+/// A new field at any depth is harmless. Losing a required one still invalidates the report.
+#[cfg(test)]
+pub(crate) fn check_fields<T: PartialEq + std::fmt::Debug>(
+    text: &str,
+    required: &str,
+    read: impl Fn(&str) -> Result<T, String>,
+) -> T {
+    let expected = read(text).expect("read");
+    let extended = text.replace('{', r#"{"extra":true,"#);
+    assert_eq!(read(&extended).expect("extra fields"), expected);
+    let missing = text.replace(&format!("\"{required}\""), "\"other\"");
+    assert!(read(&missing).is_err());
+    expected
+}

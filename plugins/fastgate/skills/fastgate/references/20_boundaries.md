@@ -270,6 +270,8 @@ custom:
 It takes these of a group of tests too, with the same meaning: `description`, `when`, `recipes`, `resources`, `after`, `looks`, `writes`, `request`, `env`, `args`, `container-images`, `root`, `wrap`, `limit`, `case-limit`, `parallel` and `reuse`. `parallel: true` means that it uses the threads in `$FASTGATE_LEASE_THREADS`. With `each` it runs for several files side by side, unless `parallel` is `false`.
 
 - `fastgate gate` runs all of them. `fastgate lint` and `fastgate typecheck` alone run only the built-in ones.
+- With `paths: ["src/**"]`, a tool that lists files decides whether to check a link under `src`. A formatter that takes file names gets links to files. A change to the link or its target invalidates the pass. If a file the tool reads through a folder link falls outside the recorded inputs, expect the check to run again.
+- Ruff, mypy and oxlint may add fields to their JSON reports. A missing required field or an unknown severity still means fastgate could not read the result.
 - A `custom` lint does not stand for a built-in one that the project also has: a changed Python file that Ruff should have seen still stops the gate (FG9016). Name such files in `lint.except`, or write `lint: false`.
 - It must not edit files. Run the tool's fix command yourself.
 
@@ -329,6 +331,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 | `mypy-incremental` | mypy keeps a cache of its own. Normal `false`; leave it off where a tool writes files with old times |
 | `split` | the test files run in several groups side by side. Normal `true`. `false`: one process, for tests that share something |
 
+- In `setup.cfg`, fastgate reads mypy settings under `[mypy]`, `[mypy-…]` and inherited `[DEFAULT]`. A `plugins` line under `[coverage:run]` belongs to coverage. A mypy plugin still stops the check because fastgate cannot verify what it loads.
 - Keep Ruff's `E902` enabled so an unreadable file fails the check. To ignore a style rule use `lint: { flags: ["--ignore=E501"] }`. Adding `E902` to an ignore list in `flags`, even for one file, stops the check.
 - **fastgate has no format check for Python yet.** A `custom` runs it: `ruff-format: { type: format, run: [uv, run, --no-sync, ruff, format, --check, src, tests], reads: [] }`.
 - fastgate finds `.venv` from the code's root up. A folder named `.env` is never opened, so do not name a virtual environment so.
