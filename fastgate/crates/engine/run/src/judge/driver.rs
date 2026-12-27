@@ -125,13 +125,22 @@ pub fn drive<R: Runner + ?Sized>(
     let rows = rows.unwrap_or(&sink.results);
     let (skip_list, ran) = SkipList::read(ctx.run, ctx.left_out, rows);
     executed.faults.extend(ran);
-    let (selection, unmatched) = selected(
+    let (mut selection, unmatched) = selected(
         ctx.target,
         caps.grain,
         filter,
         executed.inventory,
         executed.end.as_ref(),
     );
+    if matches!(&selection, Listing::Cases(cases) if cases.is_empty())
+        && filter.is_none()
+        && sink.results.is_empty()
+        && ctx.left_out.is_empty()
+        && executed.end.as_ref().is_some_and(empty_report)
+        && whole_suite(&ctx.run.kind)
+    {
+        selection = Listing::Untested(Vec::new());
+    }
     let tool = executed.tool.shown();
     Driven {
         evidence: Evidence {
@@ -153,6 +162,33 @@ pub fn drive<R: Runner + ?Sized>(
         filterable: caps.filter,
         built: executed.built,
         skip_list,
+    }
+}
+
+/// A successful empty inventory is evidence. Missing output and skipped cases are not.
+fn empty_report(end: &RunEnd) -> bool {
+    end.no_cases
+        && end.exit == Some(0)
+        && !end.killed
+        && !end.crashed
+        && end.report.rows().is_some_and(<[_]>::is_empty)
+}
+
+/// A filter or a restricted program list can hide real tests.
+fn whole_suite(kind: &fastgate_workspace::config::RunKind) -> bool {
+    use fastgate_workspace::config::{RunKind, project::RunIgnored};
+    match kind {
+        RunKind::Rust(rust) => {
+            !rust.doc_only
+                && rust.build.targets.is_default()
+                && rust.names.is_empty()
+                && rust.case_prefixes.is_empty()
+                && rust.flags.is_empty()
+                && rust.run_ignored != RunIgnored::Only
+        }
+        RunKind::Go(go) => go.packages == ["./..."],
+        RunKind::Suite(suite) => suite.paths.is_empty() && suite.args.is_empty(),
+        _ => false,
     }
 }
 

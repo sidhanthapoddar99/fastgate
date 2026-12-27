@@ -25,7 +25,7 @@ impl RustRunner<'_> {
         }
         let planned = &planned;
         let libdir = cargo::runtime_libdir(ctx, deadline)?;
-        let runtime = cargo::runtime(ctx, metadata)?;
+        let runtime = cargo::runtime(ctx, planned)?;
         let (build, funding) = (&self.settings.build, self.funding.as_ref());
         sink.building(true);
         let compiled = cargo::build(ctx, build, planned, &libdir, funding);
@@ -40,8 +40,7 @@ impl RustRunner<'_> {
                 return Ok(unbuilt);
             }
         };
-        // Pinned before the case width joins each binary's variables, as the build left them.
-        built.binaries = binaries.iter().map(super::pinned).collect();
+        built.binaries = binaries.iter().map(|binary| binary.id.clone()).collect();
         let part = funding.map_or(u32::MAX, crate::jobs::Funding::told);
         let part = part.min(planned.width);
         let binaries = configured(binaries, &runtime, part);
@@ -139,11 +138,12 @@ impl RustRunner<'_> {
 /// identity and the threads a case is told of have the final word over `runtime`.
 pub(super) fn configured(
     binaries: Vec<cargo::Binary>,
-    runtime: &[(String, String)],
+    runtime: &cargo::Runtime,
     width: u32,
 ) -> Vec<Arc<cargo::Binary>> {
     let configured = binaries.into_iter().map(|mut binary| {
-        binary.env.splice(..0, runtime.iter().cloned());
+        binary.env.splice(..0, runtime.env.iter().cloned());
+        binary.runner.clone_from(&runtime.runner);
         let threads = ("RUST_TEST_THREADS".into(), width.to_string());
         binary.env.push(threads);
         Arc::new(binary)

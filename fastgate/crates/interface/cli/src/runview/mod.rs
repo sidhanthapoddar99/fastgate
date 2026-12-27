@@ -612,9 +612,19 @@ pub(crate) fn rows<'a>(
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum EmptyPlan {
+    NoTests,
     IgnoredChanges,
     NothingChanged,
     NoTargets,
+}
+
+pub(crate) fn empty_tests(picked: &Picked, loaded: &Loaded) -> Option<EmptyPlan> {
+    let empty = nothing_to_run(picked)?;
+    Some(if loaded.config.model.has_tests() {
+        empty
+    } else {
+        EmptyPlan::NoTests
+    })
 }
 
 pub(crate) fn nothing_to_run(picked: &Picked) -> Option<EmptyPlan> {
@@ -631,6 +641,7 @@ pub(crate) fn nothing_to_run(picked: &Picked) -> Option<EmptyPlan> {
 pub(crate) fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnostic>) -> Report {
     use fastgate_run::session::NoWork;
     let (no_work, why) = match empty {
+        EmptyPlan::NoTests => (Some(NoWork::NoTests), None),
         EmptyPlan::IgnoredChanges => (Some(NoWork::EveryChangeIgnored), None),
         EmptyPlan::NothingChanged => (
             None,

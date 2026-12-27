@@ -330,7 +330,7 @@ impl Inputs {
             return Ok(picked);
         }
         let names: Vec<_> = runview::automatic_tests(loaded).cloned().collect();
-        if names.is_empty() {
+        if names.is_empty() && loaded.config.model.has_tests() {
             return Err(super::supervisor::fault(
                 "the config has no test that runs without being asked for",
             ));

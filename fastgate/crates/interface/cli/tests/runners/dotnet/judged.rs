@@ -50,7 +50,7 @@ fn an_exit_and_a_report_that_disagree_are_a_fault() {
 }
 
 #[test]
-fn a_run_without_a_whole_report_is_never_a_pass() {
+fn an_empty_run_requires_a_whole_report() {
     let project = Project::new("");
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 3, "{doc:#}");
@@ -70,7 +70,8 @@ fn a_run_without_a_whole_report_is_never_a_pass() {
     project.reports("one", A, &[]);
     project.ends(0, "");
     let (doc, exit) = project.run(&[]);
-    assert_ne!(exit, 0, "{doc:#}");
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(doc["targets"][0]["untested"], serde_json::json!([]));
 }
 
 #[test]

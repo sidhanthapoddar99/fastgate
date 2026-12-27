@@ -99,8 +99,8 @@ fn traces(compiled: &Compiled, changes: &Changes) -> Result<Vec<PathTrace>, Vec<
     Ok(traces)
 }
 
-/// The full run: every default target, with no change set. A config with no default target is
-/// FG4020, because that run would check nothing.
+/// The full run: every default target, with no change set. If tests exist,
+/// at least one must be a default target.
 pub fn full(compiled: &Compiled) -> fastgate_diag::Result<Plan> {
     let why = vec![Reason {
         path: None,
@@ -110,7 +110,7 @@ pub fn full(compiled: &Compiled) -> fastgate_diag::Result<Plan> {
     let picked: BTreeMap<_, _> = default_targets(model)
         .map(|name| (name.to_owned(), why.clone()))
         .collect();
-    if picked.is_empty() {
+    if picked.is_empty() && model.has_tests() {
         return Err(Diagnostic::error(
             &codes::select::NO_DEFAULT_TARGETS,
             "the project has no default targets",

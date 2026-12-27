@@ -31,10 +31,9 @@ pub(super) fn way(cx: &Cx<'_>, project: &str, target: &str) -> Option<Group> {
 }
 
 const CAREFUL: &str = "Something outside the project, such as a server, can change what the tests \
-                       give, and fastgate does not see it. The command under this skips nothing: \
-                       without the line, run it after real changes over some days, and see whether \
-                       its \"agreement\" holds.";
+                       give, and fastgate does not see it. Run the check fresh after a change \
+                       and compare the result with the cached run before you rely on reuse.";
 
 fn try_it(target: &str) -> String {
-    format!("fastgate run --cache-shadow --json {}", quote(target))
+    format!("fastgate run --no-cache --json {}", quote(target))
 }

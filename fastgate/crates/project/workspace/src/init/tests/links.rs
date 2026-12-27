@@ -124,10 +124,11 @@ fn a_folder_with_sources_of_a_target_above_it_belongs_to_both() {
             (file, ""),
             ("web/gen/go.mod", "module gen\n"),
         ]);
-        assert_eq!(found.parts.len(), 2);
-        let files = found.boundaries.iter();
-        let shared = files.filter(|file| file.text.contains("web/**")).count();
-        shared == 1
+        let nested = usize::from(file == "web/gen/main.go");
+        assert_eq!(found.parts.len(), 2 + nested);
+        let top = found.parts.iter().find(|p| p.source == root.0).unwrap();
+        let paths = of(&found, &top.name).paths;
+        !paths.iter().any(|path| path.value.starts_with("web/"))
     };
     let go = ("go.mod", "module x\n");
     let python = ("pytest.ini", "");

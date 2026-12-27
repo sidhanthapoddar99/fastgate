@@ -133,9 +133,8 @@ fn two_cases() -> Project {
 #[test]
 fn a_run_stopped_while_a_case_is_red_ends_the_pass() {
     let project = two_cases();
-    let shadow = "run --json --cache-shadow --no-fail-fast app.unit";
     let leased = format!("{LEASED} {PROGRAM} {FRESH}");
-    for words in [shadow, FRESH, &leased] {
+    for words in [FRESH, &leased] {
         project.write("data/input.txt", words);
         project.fresh_once("before the stop");
         fs::create_dir(project.git.join("red")).expect("a folder");

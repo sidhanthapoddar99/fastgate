@@ -2,7 +2,7 @@
 
 use super::links::Project;
 use super::tree::{folder, resolve, upward, within};
-use super::{Scan, Suite, Tests};
+use super::{Scan, Suite};
 use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 use std::collections::BTreeMap;
@@ -30,17 +30,8 @@ pub(super) fn find(scan: &mut Scan<'_>) {
         }
     }
     for (at, (file, _)) in &manifests {
-        let held = |other: &&&str| holder(other, &manifests) == *at;
-        let members: Vec<_> = manifests.keys().filter(held).collect();
-        if !members.contains(&at) {
-            continue;
-        }
-        // A group without a test is red for ever, and nothing in the manifest tells.
-        if members.iter().any(|member| tested(scan, member)) {
+        if holder(at, &manifests) == *at {
             scan.suite(Language::Rust, file, Runner::Rust, Suite::default());
-        } else {
-            let why = "it has no test yet; take this line out once it has one";
-            scan.add(Language::Rust, file, None, Tests::Off(why.to_owned()));
         }
     }
 }
@@ -61,16 +52,6 @@ fn holder<'a>(at: &'a str, manifests: &Manifests<'a>) -> &'a str {
     } else {
         above
     }
-}
-
-/// Whether a source file of the package holds a test. It stops at the first one.
-fn tested(scan: &Scan<'_>, at: &str) -> bool {
-    let signs = ["#[test]", "::test]", "::test(", "#[rstest]", "#[cfg(test)]"];
-    let mut sources = scan.tree.under(at).filter(|file| file.ends_with(".rs"));
-    sources.any(|file| {
-        let source = scan.tree.read(file).unwrap_or_default();
-        signs.iter().any(|sign| source.contains(sign))
-    })
 }
 
 /// Every `path` in the manifest. One that names a source file leads to no project.

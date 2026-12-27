@@ -35,7 +35,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG5020, FG5021 | 3 | something could not be checked for known vulnerabilities | Each line names what settles it, most often `fastgate vulnerabilities refresh`. Never report the project as safe while one is left |
 | FG5022 | 1 | a package has a vulnerability as bad as `fail-on` | Move to the version that the line names. Where that is not possible yet: `02_config.md` § Known vulnerabilities |
 | FG6011 | warning | a test passed over `case-limit` | The pass counts. Check its usual time with `fastgate times --slowest 10` before changing the limit |
-| FG6013 | 1 | the group found no cases | If `programs: [doc]` names only packages without doctests, such as a lone `cdylib`, remove the doctest group. Otherwise check the selected packages and filters. |
+| FG6013 | 1 or a warning | the group selected no cases, or CTest listed none | If `programs: [doc]` names only packages without doctests, such as a lone `cdylib`, remove the doctest group. Otherwise check the selected packages and filters. |
 | FG6020 | 3 | `cannot create the lock file … because --locked was passed` | Run `cargo generate-lockfile`, then `git add Cargo.lock` |
 | FG6020 | 3 | `toolchain '…' is not installed` | fastgate never installs one. Run `rustup toolchain install` in the project |
 | FG6021 | 3 | the tool wrote no report | Fix what the tool says at the end of the cause, such as a syntax error in its settings. A `custom` with `report` must write its report to `{junit}` |
@@ -53,6 +53,8 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6048 | warning | a recipe has no `writes`, so it and each check behind it run every time | Name the files that it makes in `writes`. Commands that make no files are a `custom`, not a recipe. `21_recipes.md` |
 | FG6049 | warning | fastgate could not write down what a recipe read and made, often because it is too many files | Name fewer in its `reads` and `writes`, or leave some out with a `!` line. Until then it may run again for nothing |
 | FG8006 | 2 | a `fastgate queue exec` inside a run asks for more threads than the run holds | Ask for a range, such as `--threads 1-4` |
+| FG8011 | 3 | every test needs an explicit request | Keep a default group. A gate with no tests at all can pass, but it cannot silently leave out every configured test |
+| FG8011 | 3 | a worker report could not be relayed | Run the named check alone, for example `fastgate run api.unit`, then read `fastgate last`. A partial or second document cannot prove a pass |
 | FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works here. Wait for it to end |
 | FG8011 | 3 | `the admission deadline expired` | The `limit` ended while the run still waited. Run again when `fastgate queue` shows room |
 | FG8011 | 3 | `stopped at its memory limit` | With exit 1, fix the test that it names first. Otherwise do what the note says (`06_queue-and-status.md` § Threads and memory) |

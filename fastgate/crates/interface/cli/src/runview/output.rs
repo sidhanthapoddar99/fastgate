@@ -20,8 +20,6 @@ use std::path::Path;
 pub(crate) struct Shown<'a> {
     pub verdict_notes:
         &'a std::collections::BTreeMap<String, fastgate_cache::ordinary::VerdictNote>,
-    /// Each target's shadow record, in a run that reuses nothing and records what it would have.
-    pub shadow: &'a std::collections::BTreeMap<String, fastgate_run::verdict_cache::Shadow>,
     pub explain_cache: bool,
     pub runs: &'a std::collections::BTreeMap<String, fastgate_workspace::config::Run>,
     pub setting_sources: &'a std::collections::BTreeMap<
@@ -318,15 +316,16 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     if let Some(skipped) = super::skip_list::document(t, shown.runs) {
         doc["skip_list"] = skipped;
     }
-    if !t.untested.is_empty() {
+    if !t.untested.is_empty()
+        || (t.status == fastgate_run::TargetStatus::Passed
+            && t.reused.is_none()
+            && doc["cases"]["selected"] == 0)
+    {
         doc["untested"] = json!(t.untested);
     }
     super::cached::write(&mut doc, &t.cases);
     if let Some(note) = shown.verdict_notes.get(&t.name) {
         doc["cache"] = json!(note);
-    }
-    if let Some(shadow) = shown.shadow.get(&t.name) {
-        doc["shadow"] = json!(shadow);
     }
     if shown.explain_cache
         && let Some(detail) = super::cache::detail(&t.name, shown.runs)

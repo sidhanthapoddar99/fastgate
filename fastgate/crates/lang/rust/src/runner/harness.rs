@@ -220,6 +220,16 @@ fn judged(
     listed.names.map_err(|why| incomplete(ctx, why))
 }
 
+impl Binary {
+    fn command<const N: usize>(&self, args: [String; N]) -> Vec<String> {
+        let mut words = Vec::with_capacity(self.runner.len() + 1 + N);
+        words.extend_from_slice(&self.runner);
+        words.push(self.executable.clone());
+        words.extend(args);
+        words
+    }
+}
+
 /// One listing of `binary`, the ignored cases when asked, at a `low` priority or not. `ended` learns
 /// what became of its process once it started.
 fn list(
@@ -231,12 +241,7 @@ fn list(
 ) -> fastgate_diag::Result<Listed> {
     fastgate_base::trace::record_list_call();
     let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
-    let mut args = vec![
-        binary.executable.clone(),
-        "--list".into(),
-        "--format".into(),
-        "terse".into(),
-    ];
+    let mut args = binary.command(["--list".into(), "--format".into(), "terse".into()]);
     if ignored {
         args.push("--ignored".into());
     }
@@ -351,8 +356,7 @@ impl Case {
         folder
             .new_file(OUTCOME_FILE)
             .map_err(|why| incomplete(ctx, why))?;
-        let mut args = vec![
-            self.binary.executable.clone(),
+        let mut args = self.binary.command([
             "--exact".into(),
             "--format".into(),
             "pretty".into(),
@@ -363,7 +367,7 @@ impl Case {
             "--show-output".into(),
             "--logfile".into(),
             outcome_path,
-        ];
+        ]);
         if self.ignored {
             args.push("--include-ignored".into());
         }

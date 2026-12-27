@@ -67,7 +67,6 @@ pub struct CommandRun {
     pub started_ms: i64,
     pub commit: Option<String>,
     pub filter: Option<String>,
-    #[serde(rename = "fast_gate")]
     pub fastgate: String,
     /// From the command to its verdict.
     pub whole_ms: u64,

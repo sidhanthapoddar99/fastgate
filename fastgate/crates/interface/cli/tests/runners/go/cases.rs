@@ -246,3 +246,20 @@ fn a_go_check_at_its_time_limit_names_the_test_that_ran() {
     let ran = "ran until the stop: example.test/fixture TestHangs, for ";
     assert!(said(&doc, ran), "{doc}");
 }
+
+#[test]
+fn a_project_without_a_test_in_go_runs_the_first_one_added() {
+    let sample = project("package fixture\n");
+    let root = sample.dir.path();
+    std::fs::rename(root.join("fixture_test.go"), root.join("fixture.go")).unwrap();
+    let (doc, exit) = run(&sample, root, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["targets"][0]["untested"], serde_json::json!([]));
+    write(
+        root,
+        "fixture_test.go",
+        &PLAIN.replace("{}", "{ t.Fail() }"),
+    );
+    let (doc, exit) = run(&sample, root, &[], &[]);
+    assert_eq!(exit, 1, "{doc}");
+}

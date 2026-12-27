@@ -1,11 +1,8 @@
-//! A target built with its group and built alone writes its test executable to two files, because
-//! the group unifies features the target alone does not turn on. Each file is compared only with
-//! its own last passing build, so switching shapes never reads as a changed executable.
+//! A failed run ends stored passes across build shapes.
 
 use super::rust::run_targets;
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{Sample, commit, target};
-use serde_json::Value;
 use std::fs;
 
 /// The checks of the two packages, each on its own.
@@ -51,70 +48,6 @@ fn workspace() -> Sample {
     sample
 }
 
-/// One shadow run of `targets`: `alpha`'s build shape and the last pass of each of its
-/// executables, with their hashes.
-fn alpha(project: &Sample, targets: &[&str]) -> (String, Vec<(String, String)>) {
-    let (exit, report) = run_targets(project, &["--cache-shadow"], targets, &[]);
-    assert_eq!(exit, 0, "{report}");
-    let row = target(&report, BOTH[0]);
-    let binaries: Vec<(String, String)> = row["shadow"]["binaries"]
-        .as_array()
-        .unwrap_or_else(|| panic!("no shadow binaries: {report}"))
-        .iter()
-        .map(|binary: &Value| {
-            (
-                binary["last_pass"].as_str().unwrap().to_owned(),
-                binary["sha256"].as_str().unwrap_or_default().to_owned(),
-            )
-        })
-        .collect();
-    assert!(!binaries.is_empty(), "{report}");
-    (
-        row["rust_build"].as_str().unwrap_or_default().to_owned(),
-        binaries,
-    )
-}
-
-fn last_passes(binaries: &[(String, String)]) -> Vec<&str> {
-    binaries.iter().map(|(last, _)| last.as_str()).collect()
-}
-
-#[test]
-fn a_build_alone_and_a_group_build_each_compare_with_their_own_last_pass() {
-    let project = workspace();
-    let one = &BOTH[..1];
-    let all = |binaries: &[(String, String)], last: &str| {
-        let same = last_passes(binaries).iter().all(|&found| found == last);
-        assert!(same, "{last}: {binaries:?}");
-    };
-    // The build folder is empty, so the target builds alone.
-    let (shape, first) = alpha(&project, one);
-    assert_eq!(shape, "alone");
-    all(&first, "none");
-    let (shape, alone) = alpha(&project, one);
-    assert_eq!(shape, "alone");
-    all(&alone, "unchanged");
-
-    let (shape, group) = alpha(&project, &BOTH);
-    assert_eq!(shape, "group");
-    all(&group, "none");
-    let hashes =
-        |rows: &[(String, String)]| rows.iter().map(|(_, sha)| sha.clone()).collect::<Vec<_>>();
-    assert_ne!(
-        hashes(&group),
-        hashes(&alone),
-        "the two shapes built the same executable"
-    );
-
-    // The folder holds the group's build now, which the target takes from there.
-    for names in [&BOTH[..], one] {
-        let (shape, again) = alpha(&project, names);
-        assert_eq!(shape, "group", "{names:?}");
-        all(&again, "unchanged");
-        assert_eq!(hashes(&again), hashes(&group), "{names:?}");
-    }
-}
-
 /// A check looks for no pass of the group's build, though one stands over these very files. The
 /// check's failure is over them too, so it ends that pass.
 #[test]
@@ -133,7 +66,7 @@ fn a_red_check_ends_the_pass_of_the_group_build_it_did_not_look_up() {
     let run = |args: &[&str]| run_targets(&project, args, &BOTH[..1], &[]);
     crate::common::assert_reused(&run(&[]).1, &BOTH[..1]);
     fs::write(&fail, "").unwrap();
-    let (exit, red) = run(&["--cache-shadow"]);
+    let (exit, red) = run(&["--no-cache"]);
     assert_eq!(exit, 1, "{red}");
     fs::remove_file(&fail).unwrap();
     let (exit, after) = run(&[]);

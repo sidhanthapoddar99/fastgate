@@ -1,4 +1,4 @@
-//! Go: each module that has a test file.
+//! Go: each module that has Go source.
 
 use super::links::Project;
 use super::tree::{folder, within};
@@ -25,8 +25,8 @@ pub(super) fn find(scan: &mut Scan<'_>) {
                 .split('/')
                 .any(|part| part.starts_with(['_', '.']))
         };
-        let test = |file: &&str| file.ends_with("_test.go") && !nested(file) && seen(file);
-        if scan.tree.under(at).any(|file| test(&file)) {
+        let source = |file: &str| file.ends_with(".go") && !nested(file) && seen(file);
+        if scan.tree.under(at).any(source) {
             scan.suite(Language::Go, file, Runner::Go, Suite::default());
         }
     }

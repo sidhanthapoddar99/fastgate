@@ -2,9 +2,10 @@
 //! whatever kept the run from a plain failure and whether or not the run had looked for the pass.
 //! A run that looked for none and showed no failure takes nothing away.
 
+use super::untold;
 use super::whole::{CHECK, CUSTOM, NOTE, Project};
 use crate::common::interrupt::interrupt_when;
-use crate::common::{commit, document};
+use crate::common::{assert_reused, commit, document, target};
 use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
 use std::fs;
@@ -22,9 +23,6 @@ const ENDS: &str = "if [ -e 'GIT/left' ]; then sleep 60 </dev/null >/dev/null 2>
 
 /// It holds two runs at once.
 const MACHINE: &str = "cpu=4 memory=2GiB";
-
-/// A run that checks the stored pass, and one that looks for none.
-const WAYS: [&str; 2] = ["--cache-shadow", "--no-cache"];
 
 pub(super) fn project(app: &str) -> Project {
     ending(Project::custom(app))
@@ -56,36 +54,98 @@ pub(super) fn run(project: &Project, args: &[&str], marks: &[&str], exit: i32) -
 /// The same in the checkout at `folder`.
 #[track_caller]
 fn run_at(project: &Project, folder: &Path, args: &[&str], (marks, exit): (&[&str], i32)) -> Value {
-    for name in marks {
-        project.write(&format!(".git/{name}"), "");
-    }
-    let mut command = project.sample.kept_command();
-    command.envs(project.capacity).current_dir(folder);
-    let out = command
-        .args(["run", "--json"])
-        .args(args)
-        .output()
-        .expect("the binary runs");
-    for name in marks {
-        fs::remove_file(project.git.join(name)).expect("removed");
-    }
+    let out = marked(project, marks, || {
+        project
+            .sample
+            .kept_command()
+            .envs(project.capacity)
+            .current_dir(folder)
+            .args(["run", "--json"])
+            .args(args)
+            .output()
+            .expect("the binary runs")
+    });
     let (report, ended) = document(&out);
     assert_eq!(ended, exit, "{args:?}, {marks:?}: {report}");
     report
 }
 
+fn marked<T>(project: &Project, marks: &[&str], run: impl FnOnce() -> T) -> T {
+    for name in marks {
+        project.write(&format!(".git/{name}"), "");
+    }
+    let result = run();
+    for name in marks {
+        fs::remove_file(project.git.join(name)).expect("removed");
+    }
+    result
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    Normal,
+    Sample,
+    NoCache,
+}
+
+const WAYS: [Way; 2] = [Way::Sample, Way::NoCache];
+
+impl Way {
+    /// Keep the variable in the key unchanged. Only the marker draws a sample.
+    fn during<T>(self, project: &Project, run: impl FnOnce(&[&str]) -> T) -> T {
+        match self {
+            Self::Normal => run(&[]),
+            Self::Sample => marked(project, &["draw"], || run(&[])),
+            Self::NoCache => run(&["--no-cache"]),
+        }
+    }
+
+    #[track_caller]
+    fn run(self, project: &Project, marks: &[&str], exit: i32) -> Value {
+        let before = project.ran();
+        let report = self.during(project, |args| {
+            marked(project, marks, || untold::run(project, args, exit))
+        });
+        assert_eq!(project.ran(), before + 1, "{self:?}: {report}");
+        report
+    }
+
+    /// A committed input must have a matching pass before the recheck starts.
+    #[track_caller]
+    fn recheck(self, project: &Project, marks: &[&str], exit: i32) -> Value {
+        let report = self.run(project, marks, exit);
+        if matches!(self, Self::Sample) {
+            let state = &target(&report, CHECK)["cache"]["state"];
+            assert_eq!(state, "sampled", "{report}");
+        }
+        report
+    }
+}
+
+/// Use the same draw variable on both sides of a recheck, including the reuse probe.
+#[track_caller]
+fn fresh_once(project: &Project) {
+    Way::Normal.run(project, &[], 0);
+    reused(project);
+}
+
+#[track_caller]
+fn reused(project: &Project) {
+    let before = project.ran();
+    assert_reused(&untold::run(project, &[], 0), &[CHECK]);
+    assert_eq!(project.ran(), before);
+}
+
 #[test]
 fn a_target_that_leaves_a_process_running_ends_its_pass_with_or_without_a_failed_case() {
-    let mut project = project(CUSTOM);
-    // Every run here gives up on a leftover soon. The variable is part of the pass's key.
-    project.capacity = Some(("FG_TEST_SHORT_RETIREMENT", "1"));
     for way in WAYS {
         for marks in [&["left"][..], &["left", "fail"]] {
-            project.write("data/input.txt", &format!("{way} {marks:?}"));
-            project.fresh_once("before the run that goes wrong");
-            let report = run(&project, &[way, CHECK], marks, 3);
+            let mut project = project(CUSTOM);
+            project.capacity = Some(("FG_TEST_SHORT_RETIREMENT", "1"));
+            fresh_once(&project);
+            let report = way.recheck(&project, marks, 3);
             assert!(report.to_string().contains("left running"), "{report}");
-            project.fresh_once(&format!("{way} went wrong with {marks:?}"));
+            fresh_once(&project);
         }
     }
 }
@@ -93,27 +153,24 @@ fn a_target_that_leaves_a_process_running_ends_its_pass_with_or_without_a_failed
 /// The machine is said to be over-full, so the run does not judge the time and has no failed case.
 #[test]
 fn a_target_that_ran_into_its_time_cap_unjudged_ends_its_pass() {
-    let mut project = project(&format!("{CUSTOM}    limit: 2s\n"));
-    project.capacity = Some(("FG_TEST_LOAD_PER_CPU", "2"));
     for way in WAYS {
-        project.write("data/input.txt", way);
-        project.fresh_once("before the slow run");
-        run(&project, &[way, CHECK], &["slow"], 3);
-        project.fresh_once(&format!("{way} reached the cap"));
+        let mut project = project(&format!("{CUSTOM}    limit: 2s\n"));
+        project.capacity = Some(("FG_TEST_LOAD_PER_CPU", "2"));
+        fresh_once(&project);
+        way.recheck(&project, &["slow"], 3);
+        fresh_once(&project);
     }
 }
 
-/// The files as they were have a pass, and a run that looked for none does not know them any more
-/// once its test has written one of them.
+/// Restoring the input after the failure must not bring back its old pass.
 #[test]
 fn a_failure_that_writes_an_input_ends_the_pass_of_the_files_as_they_were() {
-    let project = project(CUSTOM);
     for way in WAYS {
-        project.write("data/input.txt", way);
-        project.fresh_once("before the failure");
-        run(&project, &[way, CHECK], &["writes"], 1);
-        project.write("data/input.txt", way);
-        project.fresh_once(&format!("{way} failed and wrote its input"));
+        let project = project(CUSTOM);
+        fresh_once(&project);
+        way.recheck(&project, &["writes"], 1);
+        project.write("data/input.txt", "one");
+        fresh_once(&project);
     }
 }
 
@@ -249,11 +306,21 @@ fn a_failure_over_unknown_files_ends_the_pass_that_a_run_elsewhere_is_making() {
 #[test]
 fn a_run_that_looked_for_no_pass_and_saw_no_failure_leaves_the_pass() {
     let project = project(CUSTOM);
-    project.fresh_once("the first run");
-    run(&project, &["--no-cache", CHECK], &[], 0);
-    project.reused("a green run that looked for no pass");
-    stopped(&project, "--no-cache");
-    project.reused("a stopped run that looked for no pass");
+    fresh_once(&project);
+    Way::NoCache.recheck(&project, &[], 0);
+    reused(&project);
+    stopped(&project, Way::NoCache);
+    reused(&project);
+}
+
+#[test]
+fn a_run_stopped_while_it_checks_a_pass_leaves_none() {
+    let project = project(CUSTOM);
+    fresh_once(&project);
+    Way::Sample.recheck(&project, &[], 0);
+    reused(&project);
+    stopped(&project, Way::Sample);
+    fresh_once(&project);
 }
 
 /// Another target's failure stops the run while this one still works. That says nothing of it.
@@ -280,27 +347,19 @@ fn a_target_stopped_by_the_failure_of_another_one_keeps_its_pass() {
     project.reused(&format!("only the other target failed: {report}"));
 }
 
-/// A run that found the pass and starts the target all the same has the last word, stopped or not.
-#[test]
-fn a_run_stopped_while_it_checks_a_pass_leaves_none() {
-    let project = project(CUSTOM);
-    project.fresh_once("the first run");
-    run(&project, &["--cache-shadow", CHECK], &[], 0);
-    project.reused("a green check stores the pass again");
-    stopped(&project, "--cache-shadow");
-    project.fresh_once("the check never ended");
-}
-
 /// Interrupts a run while its test runs.
-fn stopped(project: &Project, way: &str) {
-    project.write(".git/hold", "");
-    let mut command = project.sample.kept_command();
-    command.args(["run", "--json", way, CHECK]);
-    let out = interrupt_when(&mut command, || project.git.join("ready").is_file());
-    assert_eq!(out.status.code(), Some(130), "{out:?}");
-    for mark in ["hold", "ready"] {
-        fs::remove_file(project.git.join(mark)).expect("removed");
-    }
+fn stopped(project: &Project, way: Way) {
+    way.during(project, |args| {
+        project.write(".git/hold", "");
+        let mut command = project.sample.kept_command();
+        command.env("FG_TEST_DRAW_SAMPLES", project.git.join("draw"));
+        command.args(["run", "--json", CHECK]).args(args);
+        let out = interrupt_when(&mut command, || project.git.join("ready").is_file());
+        assert_eq!(out.status.code(), Some(130), "{out:?}");
+        for mark in ["hold", "ready"] {
+            fs::remove_file(project.git.join(mark)).expect("removed");
+        }
+    });
 }
 
 /// The key leaves out an ignored file that a test opens, so the pass holds it beside the key. The file
@@ -385,15 +444,11 @@ fn a_green_run_that_began_before_another_one_failed_stores_no_pass() {
 #[test]
 fn a_red_run_over_a_draft_ends_the_pass_that_its_commit_would_reuse() {
     let project = project(CUSTOM);
-    for way in [
-        &[CHECK][..],
-        &["--cache-shadow", CHECK],
-        &["--no-cache", CHECK],
-    ] {
+    for way in [Way::Normal, Way::Sample, Way::NoCache] {
         project.write(".fastignore", &format!("/logs/\n# {way:?}\n"));
-        project.fresh("the draft");
-        run(&project, way, &["fail"], 1);
+        Way::Normal.run(&project, &[], 0);
+        way.run(&project, &["fail"], 1);
         commit(project.root(), "the setting");
-        project.fresh_once(&format!("the draft was red in {way:?}"));
+        fresh_once(&project);
     }
 }

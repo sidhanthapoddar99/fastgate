@@ -21,8 +21,6 @@ pub type Hasher<'a> = &'a dyn Fn(&std::path::Path) -> Option<Hash>;
 pub enum Mode {
     /// Every program runs, as with `--no-reuse` or a sampled target.
     Off,
-    /// Every program runs, and the run says which ones would have kept their pass.
-    Shadow,
     /// A kept pass answers, except for a verification sample drawn by the caller.
     On,
 }
@@ -34,7 +32,7 @@ pub enum Look {
     Run,
     /// Its kept pass answers.
     Kept,
-    /// A pass is kept, and it runs to verify it: a sample, or a shadow run.
+    /// A pass is kept, and it runs to verify it: a verification sample.
     Check,
 }
 

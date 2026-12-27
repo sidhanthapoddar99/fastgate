@@ -404,3 +404,62 @@ fn module_selection_requires_every_requested_ignored_group() {
     assert_eq!(missed["cases"]["passed"], 0, "{missed:#}");
     assert!(missed.to_string().contains("absent::"));
 }
+
+#[cfg(unix)]
+#[test]
+fn runner_changed() {
+    let sample = project(
+        r#"#[test] fn through_runner() { assert!(std::env::var_os("RUNNER_FAIL").is_none()); }"#,
+    );
+    let root = sample.dir.path();
+    write_script(
+        &root.join("wrap"),
+        "#!/bin/sh\necho \"$1\" >> calls\nexec env RUNNER_FAIL=yes \"$@\"\n",
+    );
+    sample.write(
+        ".cargo/config.toml",
+        "[target.'cfg(unix)']\nrunner = ['./wrap']\n",
+    );
+    commit(root, "configure the test runner");
+    let cargo = std::process::Command::new("cargo")
+        .args(["test", "--locked", "--lib"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert_eq!(common::code(&cargo), 101, "{cargo:?}");
+    assert!(common::stdout(&cargo).contains("through_runner ... FAILED"));
+    let report = run(&sample, 1);
+    assert_eq!(report["targets"][0]["cases"]["failed"], 1, "{report}");
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    assert_eq!(calls.lines().count(), 4, "Cargo, two lists and one case");
+}
+
+#[cfg(unix)]
+#[test]
+fn runner_changed_by_triple_then_environment() {
+    let out = std::process::Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .unwrap();
+    let version = String::from_utf8(out.stdout).unwrap();
+    let host = version
+        .lines()
+        .find_map(|s| s.strip_prefix("host: "))
+        .unwrap();
+    let sample =
+        project(r#"#[test] fn started() { assert_eq!(std::env::var("VIA").unwrap(), "env"); }"#);
+    sample.write(
+        ".cargo/config.toml",
+        &format!(
+            "[target.'cfg(unix)']\nrunner = 'false'\n[target.{host}]\nrunner = 'env VIA=triple'\n"
+        ),
+    );
+    commit(sample.dir.path(), "set both runners");
+    let name = format!(
+        "CARGO_TARGET_{}_RUNNER",
+        host.to_uppercase().replace('-', "_")
+    );
+    run_with(&sample, 0, &[(&name, "env VIA=env")]);
+    let report = run(&sample, 1);
+    assert_eq!(report["targets"][0]["cases"]["failed"], 1, "{report}");
+}

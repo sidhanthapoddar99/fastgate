@@ -72,6 +72,11 @@ pub(crate) struct Packages {
 }
 
 impl Packages {
+    /// Go emits one package skip for each package with no test files.
+    pub(crate) fn no_tests(&self) -> bool {
+        !self.states.is_empty() && self.states.values().all(|state| *state == State::Skipped)
+    }
+
     pub(crate) fn event(&mut self, event: &Event) -> Result<(), String> {
         self.build(event);
         if !event.test.is_empty() {

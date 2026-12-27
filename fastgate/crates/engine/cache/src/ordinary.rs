@@ -16,7 +16,6 @@ use std::{
 
 mod agreed;
 mod artifacts;
-mod binaries;
 mod case_names;
 mod hints;
 mod recipe;
@@ -29,7 +28,6 @@ mod verdict_notes;
 
 pub use agreed::Agreed;
 pub(crate) use artifacts::verify_artifacts;
-pub use binaries::BinaryStamp;
 pub use case_names::CaseNames;
 pub use recipe::text_digest;
 pub use records::Records;

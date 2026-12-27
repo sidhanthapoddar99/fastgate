@@ -51,7 +51,6 @@ pub(super) fn scope<'a>(
         run_id: "test-run",
         dir,
         languages,
-        shadow: false,
         repo: Repo::open(&loaded.root).unwrap(),
     }
 }

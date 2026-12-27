@@ -205,15 +205,15 @@ fn a_missing_function_and_a_cmake_that_does_not_start_are_named() {
 }
 
 #[test]
-fn a_project_without_a_test_is_a_fault() {
+fn a_project_without_a_test_keeps_the_cmake_hint() {
     let lists = CXX_LISTS.replace("add_test(NAME limit COMMAND limit_test)", "");
     let Some(project) = Project::cxx() else {
         return;
     };
     project.write("CMakeLists.txt", &lists);
     let (doc, exit) = project.run(&["c.unit"]);
-    assert_eq!(exit, 1, "{doc:#}");
-    assert_eq!(doc["targets"][0]["status"], "no_tests", "{doc:#}");
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc:#}");
     let cause = doc["diagnostics"][0]["cause"].as_str().expect("a cause");
     assert!(cause.contains("-D<option>=ON"), "{cause}");
 }

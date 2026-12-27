@@ -386,20 +386,6 @@ fn a_project_that_keeps_whole_passes_alone_stores_none_of_a_part() {
 }
 
 #[test]
-fn shadow_mode_compares_a_narrowed_run_with_a_pass_of_the_same_packages_alone() {
-    let project = Project::new(APP);
-    project.edit("alpha", "edited");
-    project.run(&WHOLE, &["alpha", "beta"]);
-    let shadow = ["--cache-shadow", "--changed", "HEAD"];
-    for (reuses, agreement) in [(false, Value::Null), (true, "agreed".into())] {
-        let report = project.run(&shadow, &["alpha"]);
-        let record = &target(&report, CHECK)["shadow"];
-        assert_eq!(record["would_reuse"], reuses, "{report}");
-        assert_eq!(record["agreement"], agreement, "{report}");
-    }
-}
-
-#[test]
 fn a_check_of_a_narrowed_pass_runs_it_again_and_deletes_one_that_was_wrong() {
     let project = Project::new(APP);
     project.edit("alpha", "edited");
