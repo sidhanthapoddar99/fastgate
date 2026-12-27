@@ -59,7 +59,7 @@ fn settle_ms(t: &Ticket, offered: u32, leases: &[Live]) -> Option<u64> {
 /// older one leaves idle is offered already.
 fn may_free(live: &Live, leases: &[Live]) -> bool {
     let ticket = &live.lease.ticket;
-    if live.charged_threads() == 0 || !super::machine_charge(ticket, leases) {
+    if live.common_threads() == 0 || !super::machine_charge(ticket, leases) {
         return false;
     }
     let ends =

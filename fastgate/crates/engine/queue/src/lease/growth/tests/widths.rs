@@ -104,7 +104,7 @@ fn a_run_that_gave_threads_back_twice_in_one_window_counts_for_what_it_has_now()
     let mut leases = store.scan().unwrap().leases;
     let admission = store.admission().unwrap();
     let (busy, window) = store
-        .sample_cpu(&admission, &mut leases, 0.0, None)
+        .sample_cpu(&[], &admission, &mut leases, 0.0, None)
         .unwrap();
     assert!(window.is_some_and(|ms| ms >= 500), "{window:?}");
     let used = leases[0].cpu_threads.unwrap();

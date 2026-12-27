@@ -1,3 +1,5 @@
+mod days;
+
 use super::*;
 use fastgate_base::test_wait::until;
 use std::collections::BTreeSet;

@@ -156,7 +156,7 @@ pub(super) fn widened(
     let held = leases
         .iter()
         .filter(|live| crate::schedule::machine_charge(&live.lease.ticket, leases))
-        .map(|live| live.charged_threads())
+        .map(Live::common_threads)
         .fold(0, u32::saturating_add);
     let mut extra = own.lease.ticket.clone();
     extra.ask = crate::model::Ask::resources(ceiling.saturating_sub(current), 0);

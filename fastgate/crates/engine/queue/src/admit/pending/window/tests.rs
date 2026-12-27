@@ -269,3 +269,15 @@ fn a_run_close_to_its_deadline_has_no_time_for_a_window() {
     assert!(super::has_time(hour()));
     assert!(super::has_time(Wait::No));
 }
+
+#[test]
+fn retaining_outputs_never_samples_cpu_again() {
+    let desk = Desk::new(&peer_uses(0));
+    let lease = desk.admit(run("parent", 16), hour()).unwrap();
+    let before = reads_and_waits();
+    let _claim = desk
+        .queue
+        .grant_supplemental_claim(&lease, model::Ask::none())
+        .unwrap();
+    assert_eq!(reads_and_waits(), before);
+}

@@ -50,6 +50,7 @@ pub(crate) struct Session {
     pub(crate) without_config: bool,
     rustc_info_before: Option<RustcInfoSnap>,
     outputs: Outputs,
+    usage: Option<messages::usage::Usage>,
     first_party: FirstParty,
     before: Arc<Snapshot>,
     max_prior_invoked: Option<Timestamp>,
@@ -215,8 +216,7 @@ impl Session {
     }
 
     fn observe_line(&mut self, line: &[u8]) {
-        self.outputs.scripts.extend(messages::script_outputs(line));
-        match messages::parse_message(line) {
+        match self.parse_message(line) {
             Some(msg @ FirstPartyMessage::Artifact { fresh: true, .. }) => {
                 self.observe_fresh_artifact(&msg);
             }

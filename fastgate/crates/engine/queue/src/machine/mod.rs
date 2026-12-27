@@ -1,9 +1,10 @@
 //! The machine's live state: its threads, its memory, what is free now, its load and pressure,
-//! and the cgroup limits above a process. Every process reads the same host numbers, so they all
-//! plan alike; what binds one process alone, its affinity or a cgroup above it, bounds its own
-//! runs. On Linux these come from `/proc` and the cgroup tree. Elsewhere they come from `sysinfo`;
+//! and the cgroup limits above a process. Admission counts CPU use on the cores a process can use.
+//! The memory ledger and the machine shown in status still cover the host.
+//! Linux reads `/proc` and the cgroup tree. Elsewhere `sysinfo` supplies the numbers, and
 //! what that platform does not expose is an error or absent, never a guess.
 
+pub(crate) mod affinity;
 // RAM build placement needs tmpfs, the Linux open calls that keep a walk inside one mount, and a
 // cgroup to charge a cache to; elsewhere the absent half, which never makes such a cache.
 #[cfg_attr(not(target_os = "linux"), path = "builds/absent.rs")]

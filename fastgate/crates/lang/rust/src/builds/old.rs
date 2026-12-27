@@ -1,16 +1,14 @@
-//! Cleans the folders that rustc keeps for incremental builds. Cargo gives a crate a folder of its
-//! own there for each set of features, dependencies and profile it is built with, and never removes
-//! one, so a folder that is built in for weeks holds far more old versions than used ones.
-//!
-//! A version is only ever read to compile the same crate with the same settings again, so a build
-//! without it is slower once and never wrong. Still that build costs time and writes, so what may
-//! be needed soon stays: see [`versions::old`].
+//! Cleans whole Cargo units in a shared build lane and old incremental
+//! versions. For an ordinary checkout or lint folder, only the incremental
+//! versions are ours to remove.
 //!
 //! Nothing goes while a build may use it. Cargo holds its locks on a profile's folder for a whole
 //! build, so the cleanup takes the same locks, never waits for them, and leaves the profile for the
 //! next time when one is held. It leaves alone every folder that does not look as Cargo makes it.
 //! A version is first moved aside under the locks, at once, and deleted after them.
 
+pub(crate) mod days;
+mod scan;
 mod versions;
 
 use super::lane::{self, Lanes};
@@ -26,7 +24,6 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use versions::Version;
 
 /// How long a folder stays as it is after a cleanup that ended.
 const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
@@ -58,7 +55,7 @@ pub struct Folder {
     lane: Option<PathBuf>,
 }
 
-/// What the incremental folders of one build folder hold.
+/// What one build folder holds in incremental versions and shared Cargo units.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Size {
     pub folder: String,
@@ -170,18 +167,22 @@ impl Folder {
 
     /// What is there now. It takes no lock and changes nothing.
     pub fn size(&self, rule: Rule) -> Size {
-        let owners = self.owners();
         let mut size = Size {
             folder: self.build.display().to_string(),
             ..Size::default()
         };
         for profile in self.profiles() {
-            let all = versions::read(&profile, &|path| self.owner(&owners, path));
-            size.versions += all.len();
-            size.bytes += all.iter().map(Version::bytes).sum::<u64>();
-            let old = versions::old(all, now_ms(), rule);
-            size.old_versions += old.len();
-            size.old_bytes += old.iter().map(Version::bytes).sum::<u64>();
+            let scan = self.scan(&profile, rule, false);
+            size.versions += scan.all.len();
+            size.old_versions += scan.old.len();
+            let old: std::collections::BTreeSet<_> = scan.old.into_iter().collect();
+            for path in scan.all {
+                let here = bytes(&path);
+                size.bytes += here;
+                if old.contains(&path) {
+                    size.old_bytes += here;
+                }
+            }
         }
         let left = self.left();
         size.old_versions += left.len();
@@ -243,14 +244,12 @@ impl Folder {
         let Some(_held) = hold(profile) else {
             return false;
         };
-        let owners = self.owners();
-        let all = versions::read(profile, &|path| self.owner(&owners, path));
-        let old = versions::old(all, now_ms(), rule);
+        let old = self.scan(profile, rule, true).old;
         let batch = self.aside().join(format!("{}-{number}", now_ms()));
         if !old.is_empty() && fs::create_dir(&batch).is_ok() {
-            for version in old {
+            for (index, path) in old.into_iter().enumerate() {
                 // One that cannot be moved stays, and the next cleanup finds it again.
-                let _ = fs::rename(&version.path, batch.join(&version.name));
+                let _ = fs::rename(path, batch.join(index.to_string()));
             }
         }
         true
@@ -284,16 +283,6 @@ impl Folder {
         for batch in versions::folders(&self.aside()) {
             let _ = fs::remove_dir(batch);
         }
-    }
-
-    /// The checkout of each version in a lane.
-    fn owners(&self) -> BTreeMap<PathBuf, String> {
-        let lane = self.lane.as_deref();
-        lane.map(lane::owners).unwrap_or_default()
-    }
-
-    fn owner(&self, owners: &BTreeMap<PathBuf, String>, version: &Path) -> Option<String> {
-        owners.get(version.strip_prefix(&self.build).ok()?).cloned()
     }
 }
 
