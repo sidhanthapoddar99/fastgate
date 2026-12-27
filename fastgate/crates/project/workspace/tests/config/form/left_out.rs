@@ -210,3 +210,83 @@ fn restricted_vitest_groups_say_when_imported_names_hide_coverage() {
         loaded.warnings
     );
 }
+
+/// The same package belongs to two independent manifests. A selector in
+/// one is no reason to report it covered in the other.
+#[test]
+fn a_package_with_a_version_is_covered_only_in_the_selected_workspace() {
+    let package = "[package]\nname = 'app'\nversion = '0.1.0'\n";
+    let workspace = "[workspace]\nmembers = ['app', 'lib']\n";
+    for (spec, count) in [("app", 1), ("app@0.1.0", 1), ("app@0.2.0", 2)] {
+        let one = format!(
+            "language: rust\nroot: one\npaths: [one/**]\ntest: {{ unit: {{ packages: ['{spec}'] }} }}\n"
+        );
+        let two =
+            "language: rust\nroot: two\npaths: [two/**]\ntest: { unit: { packages: [lib] } }\n";
+        let project = Project::new(&[
+            ("one/Cargo.toml", package),
+            ("one/src/lib.rs", ""),
+            ("two/Cargo.toml", workspace),
+            ("two/app/Cargo.toml", package),
+            ("two/app/src/lib.rs", ""),
+            (
+                "two/lib/Cargo.toml",
+                "[package]\nname='lib'\nversion='0.1.0'\n",
+            ),
+            ("two/lib/src/lib.rs", ""),
+            (".fastgate/boundaries/one.yaml", &one),
+            (".fastgate/boundaries/two.yaml", two),
+        ]);
+        let missing: Vec<_> = project
+            .loaded()
+            .warnings
+            .into_iter()
+            .filter(|d| d.code.id == "FG2069")
+            .map(|d| d.cause)
+            .collect();
+        assert_eq!(missing.len(), count, "{spec}: {missing:?}");
+        assert!(
+            missing
+                .iter()
+                .any(|line| line.contains("of `two` selects Rust package `app`")),
+            "{missing:?}"
+        );
+    }
+}
+
+#[test]
+fn a_package_version_selects_the_right_root_when_two_packages_share_a_name() {
+    let groups = "language: rust\nroot: [one, two]\npaths: [one/**, two/**]\n\
+                  lint: false\nformat: false\ntypecheck: false\n\
+                  test: { unit: { packages: ['app@0.1.0'] } }\n";
+    let one = "[workspace.package]\nversion = '0.1.0'\n[package]\nname = 'app'\nversion.workspace = true\n";
+    let two = "[package]\nname = 'app'\nversion = '0.2.0'\n";
+    let project = Project::new(&[
+        ("one/Cargo.toml", one),
+        ("one/src/lib.rs", ""),
+        ("two/Cargo.toml", two),
+        ("two/src/lib.rs", ""),
+        (".fastgate/boundaries/all.yaml", groups),
+    ]);
+    let loaded = project.loaded();
+    let manifests: Vec<_> = loaded
+        .config
+        .runs
+        .values()
+        .filter_map(|run| {
+            let fastgate_workspace::config::RunKind::Rust(test) = &run.kind else {
+                return None;
+            };
+            Some(&test.build.manifest_declared)
+        })
+        .collect();
+    assert_eq!(manifests, [&project.root.path().join("one/Cargo.toml")]);
+    assert_eq!(
+        loaded
+            .warnings
+            .iter()
+            .filter(|d| d.code.id == "FG2069")
+            .count(),
+        1
+    );
+}

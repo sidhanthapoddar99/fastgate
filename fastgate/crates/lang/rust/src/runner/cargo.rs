@@ -212,9 +212,7 @@ impl Metadata {
     /// The one package `spec` names by its ID, its name or `name@version`, if exactly one.
     pub(super) fn exactly(&self, spec: &str) -> Option<&Package> {
         let mut candidates = self.packages.iter().filter(|package| {
-            spec == package.id
-                || spec == package.name
-                || spec == format!("{}@{}", package.name, package.version)
+            spec == package.id || RustBuild::selects_package(spec, &package.name, &package.version)
         });
         candidates.next().filter(|_| candidates.next().is_none())
     }

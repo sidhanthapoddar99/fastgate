@@ -212,6 +212,20 @@ pub struct RustBuild {
     pub settings: BuildSettings,
 }
 
+impl RustBuild {
+    /// The name and optional exact version that the runner can match without
+    /// asking Cargo to resolve a package ID.
+    pub fn package_spec(spec: &str) -> (&str, Option<&str>) {
+        spec.split_once('@')
+            .map_or((spec, None), |(name, version)| (name, Some(version)))
+    }
+
+    pub fn selects_package(spec: &str, name: &str, version: &str) -> bool {
+        let (wanted, at) = Self::package_spec(spec);
+        name == wanted && at.is_none_or(|v| v == version)
+    }
+}
+
 /// One Cargo build for several Rust targets that agree on everything but their packages, features
 /// and target kinds, or the whole build of one target that a run narrows to a part of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
