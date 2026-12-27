@@ -224,6 +224,10 @@ After an edit to a C header outside a Go package's folder, run with `--no-cache`
 
 ## What the worktrees of one repository share
 
+On Linux, a Rust build script can ask Cargo to watch `.git` and the checkout's own `HEAD`. For example, a script that embeds only the commit ID can give the same result on two branches at that commit. Run `fastgate run` in the second linked worktree. When all other inputs match, fastgate can ask Cargo in the shared build lane to run the scripts there before it reuses the whole test pass. Cargo may keep scripts already fresh in that checkout.
+
+The script directives and every generated file must match. Only verified Git watch destinations may have a different spelling. A branch name or a checkout path embedded in output still counts. A missing proof, an unsupported checkout layout or a script failure leaves the normal build in charge. Keep declaring every file and variable a script reads.
+
 All worktrees of one repository are one project. Two clones are two, also with the same `id`: then they share the queue's turns and what earlier runs needed, but no pass.
 
 | Shared | Not shared |

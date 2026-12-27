@@ -15,6 +15,7 @@ pub(super) struct Seen {
 
 /// A result that answers if its files are as they were.
 pub(super) struct Candidate {
+    pub(super) scripts: Option<[u8; 32]>,
     pub(super) proved: Proved,
     pub(super) rests: Vec<Seen>,
     pub(super) verdict: Verdict,

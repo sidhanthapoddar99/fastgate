@@ -51,6 +51,7 @@ pub struct Files {
     /// The checkout, resolved.
     pub(super) root: PathBuf,
     pub(super) stamps: Arc<Stamps>,
+    pub(super) scripts: Option<super::row::scripts::Check>,
 }
 
 impl Files {
@@ -58,6 +59,7 @@ impl Files {
     pub fn new(root: &Path, stamps: Arc<Stamps>) -> Self {
         Self {
             root: root.to_owned(),
+            scripts: None,
             stamps,
         }
     }

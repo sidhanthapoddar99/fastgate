@@ -388,6 +388,12 @@ impl Executed {
 
 /// A language's runner.
 pub trait Runner {
+    /// Compare the output of this checkout's own build scripts before a foreign
+    /// pass can answer it. No compiler or test result follows from this alone.
+    fn script_output(&self, _ctx: &RunCtx<'_>) -> Option<[u8; 32]> {
+        None
+    }
+
     fn capabilities(&self) -> Capabilities;
 
     /// Builds, lists and runs the target's cases in one child of the target's launcher, so a

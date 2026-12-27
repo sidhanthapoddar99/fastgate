@@ -950,7 +950,9 @@ pub(super) fn run_build(
             launcher.run_build((opening, args), &env, left, MAX_OUTPUT, stdout, watch)
         });
         let ended = ran.as_ref().ok().filter(|ran| !ran.end.killed);
-        if let Some(Placement::Lane(lane)) = ctx.placement {
+        if let Some(Placement::Lane(lane)) = ctx.placement
+            && !args.iter().any(|word| word == "--keep-going")
+        {
             let passed = ended.is_some_and(|ran| ran.end.exit == Some(0));
             let wall = ran.as_ref().map_or(Duration::ZERO, |ran| ran.end.wall);
             crate::builds::lane::built(lane, wall, passed);
