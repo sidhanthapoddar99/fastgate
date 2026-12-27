@@ -11,6 +11,85 @@ use fastgate_workspace::select::{Routes, Rung, SelectionKind};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+impl Extras {
+    /// The key covers declared inputs already. Of the rest, stamp each local
+    /// module once, using the same revision check as the file watch.
+    pub(in crate::verdict_cache) fn loaded(
+        &mut self,
+        before: &Snapshot,
+        root: &Path,
+        paths: &BTreeSet<PathBuf>,
+    ) -> Result<(), fastgate_cache::Unkeyable> {
+        let top = before.files.root();
+        for path in paths.iter().filter(|p| local_module(p)) {
+            let absolute = root.join(path);
+            if before.inputs().lists(&absolute) || self.named.contains(&absolute) {
+                continue;
+            }
+            let Ok(relative) = absolute.strip_prefix(top) else {
+                continue;
+            };
+            let Some(name) = fastgate_base::path::slashes(relative) else {
+                continue;
+            };
+            // A new file is usually one the tests wrote. The normal watch handles
+            // ignored files, including the tools' own temporary folders.
+            if !before.files.lists(relative) {
+                continue;
+            }
+            match loaded_stamp(top, relative, before.looked) {
+                Ok(Some(stamp)) => {
+                    self.named.insert(absolute);
+                    self.stamps.push(stamp);
+                }
+                Err(()) if !before.files.is_untracked(&name) => {
+                    return Err(fastgate_cache::Unkeyable::new(format!(
+                        "the loaded file `{name}` changed during the run, so the pass was not stored"
+                    )));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Never follow a link out of the checkout. Use the last write time on systems
+/// where the file identity supplies no change time.
+fn loaded_stamp(
+    top: &Path,
+    relative: &Path,
+    began: (i64, i64),
+) -> Result<Option<fastgate_cache::input::InputStamp>, ()> {
+    use fastgate_base::fs::inspect;
+    let meta = match inspect::metadata(top, relative) {
+        Ok(Some(meta)) if meta.is_file() => meta,
+        Ok(None) => return Err(()),
+        _ => return Ok(None),
+    };
+    let path = top.join(relative);
+    let was = inspect::Identity::from_path(&path, &meta).map_err(|_| ())?;
+    let modified = || fastgate_base::time::unix(meta.modified().ok()?);
+    if was.changed().or_else(modified).is_none_or(|t| t >= began) {
+        return Err(());
+    }
+    super::observed::stamp_unchanged(&path, &was).map(Some)
+}
+
+fn local_module(path: &Path) -> bool {
+    use std::path::Component;
+    const SKIP: &[&str] = &[
+        "node_modules",
+        ".venv",
+        "site-packages",
+        "__pycache__",
+        ".git",
+    ];
+    !fastgate_base::forbidden(path) && path.components().all(|part| {
+        matches!(part, Component::Normal(name) if !SKIP.contains(&name.to_str().unwrap_or_default()))
+    })
+}
+
 /// The most files the warning of a run names.
 const SHOWN: usize = 5;
 

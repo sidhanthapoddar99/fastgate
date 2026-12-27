@@ -25,6 +25,7 @@ pub(super) struct Results<'a> {
     pub fault: Option<String>,
     /// The tool ran a test in its own process, and the test ended it.
     pub died: bool,
+    pub built: fastgate_run::contract::Built,
     pub warning: Option<String>,
 }
 
@@ -38,6 +39,7 @@ impl<'a> Results<'a> {
             errors: Vec::new(),
             fault: None,
             died: false,
+            built: Default::default(),
             warning: None,
         }
     }
@@ -105,6 +107,7 @@ pub(super) fn executed(
         },
     };
     let mut executed = Executed::new(inventory, Some(end), outside.into_iter().collect());
+    executed.built = results.built;
     executed.tool = ToolObservation::Read(results.tool.unwrap_or_else(|| tool.to_owned()));
     executed.warnings.extend(results.warning.map(|why| {
         Diagnostic::warning(

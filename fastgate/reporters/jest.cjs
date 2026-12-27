@@ -8,6 +8,7 @@ const OUTPUT = 64 << 10;
 module.exports = class FastgateReporter {
   lines = 0;
   files = 0;
+  visited = new WeakMap();
 
   constructor(config) {
     this.fd = openSync(process.env.FASTGATE_EVENTS, "a");
@@ -40,6 +41,8 @@ module.exports = class FastgateReporter {
   onTestFileResult(test, result) {
     const file = relative(this.root, test.path).replaceAll(sep, "/");
     const project = test.context.config.displayName?.name;
+    const paths = this.dependencies(test);
+    if (paths.length) this.put("modules", { file, paths });
     const log = (result.console ?? []).map(({ type, message }) => `${type}: ${message}`).join("\n");
     const seen = new Map();
     for (const one of result.testResults) {
@@ -59,6 +62,36 @@ module.exports = class FastgateReporter {
     const own = result.testResults.reduce((sum, one) => sum + (one.duration ?? 0), 0);
     this.put("file", { file, project, ms, setup_ms: Math.max(0, ms - own), finished: !broken });
     this.files++;
+  }
+
+  // Each project resolves its own graph. A module with no entry in Jest's
+  // file map contributes its path but says nothing about further imports.
+  dependencies({ context, path }) {
+    const { hasteFS, resolver } = context;
+    if (!hasteFS?.getDependencies || !resolver?.resolveModule) return [];
+    const visited = this.visited.get(context) ?? new Set();
+    this.visited.set(context, visited);
+    const pending = [path], paths = [];
+    while (pending.length) {
+      const file = pending.pop();
+      if (!file || visited.has(file)) continue;
+      visited.add(file);
+      const local = relative(this.root, file).replaceAll(sep, "/");
+      if (local.startsWith("../") || local.split("/").includes("node_modules")) continue;
+      paths.push(local);
+      for (const name of hasteFS.getDependencies(file) ?? []) {
+        if (resolver.isCoreModule?.(name)) continue;
+        try {
+          pending.push(resolver.resolveModule(file, name));
+        } catch {
+          // Optional imports can be provided only by a mock.
+          try {
+            pending.push(resolver.getMockModule?.(file, name));
+          } catch {}
+        }
+      }
+    }
+    return paths;
   }
 
   onRunComplete(_, results) {

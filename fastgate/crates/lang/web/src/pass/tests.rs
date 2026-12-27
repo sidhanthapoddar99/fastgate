@@ -52,7 +52,11 @@ fn a_pass_holds_the_versions_of_the_tool_and_its_runtime_and_the_install() {
     );
     assert_eq!(
         found,
-        [fact("node", "node --version"), fact("vitest", "5.1.2")]
+        [
+            fact("node", "node --version"),
+            fact("vitest", "5.1.2"),
+            fact("loaded modules", "1"),
+        ]
     );
     assert_eq!(files, [LOCK]);
 

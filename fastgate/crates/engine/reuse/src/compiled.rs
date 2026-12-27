@@ -35,6 +35,9 @@ mod hex32 {
 /// A pass of the target is stored with a stamp for each input its declared inventory lacks.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompiledInputs {
+    /// Checkout inputs named by test tools, relative to the project's root.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub loaded: BTreeSet<PathBuf>,
     /// Each absolute path with what the build found there.
     pub files: BTreeMap<PathBuf, CompiledDigest>,
     /// Files the same build compiled for another target. A parallel watcher
@@ -86,6 +89,7 @@ impl CompiledInputs {
                 Entry::Occupied(_) => {}
             }
         }
+        self.loaded.extend(other.loaded);
         self.peer_files.extend(other.peer_files);
         self.packages.extend(other.packages);
         self.borrowed.extend(other.borrowed);

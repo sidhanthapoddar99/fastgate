@@ -56,10 +56,10 @@ pub(crate) fn inputs(root: &Path, cwd: &Path, python: &Python) -> Result<PassInp
         // No root: the runner gives pytest its cache and temporary folders outside the checkout on
         // each run, and `.pytest_cache` and `__pycache__` are on the shared list of caches.
         build_outputs: Vec::new(),
-        // A pass from before the reporter named local plugins has no proof for them.
+        // A pass from before the reporter counted loaded modules has no proof for them.
         facts: vec![
             Fact::plain("python", program.display().to_string()),
-            Fact::plain("pytest plugin inputs", "1"),
+            Fact::plain("pytest loaded inputs", "2"),
         ],
         files: [vec![program], above(root, cwd)].concat(),
         python: Some(home.clone()),

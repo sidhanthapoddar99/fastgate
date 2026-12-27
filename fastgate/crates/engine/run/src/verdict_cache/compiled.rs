@@ -20,7 +20,7 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 /// What a build read beyond the target's inventory.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct Extras {
     /// The stamps to store beside the inventory's own.
     pub stamps: Vec<InputStamp>,
@@ -61,6 +61,9 @@ fn stamp_all(
         return Err(format!(
             "the build reads `{name}`, which the pass key leaves out"
         ));
+    }
+    if compiled.files.is_empty() {
+        return Ok(Extras::default());
     }
     let root = fastgate_base::path::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     let mut stamps = Stamps {

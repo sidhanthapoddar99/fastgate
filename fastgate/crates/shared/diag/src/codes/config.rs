@@ -312,8 +312,8 @@ pub const COMPILED_READ: Code = Code {
 pub const IMPORT_OUTSIDE: Code = Code {
     id: "FG2068",
     exit: ExitClass::Usage,
-    title: "tests import a file that does not count for them",
-    explain: "A warning of `fastgate check` for Python, TypeScript and JavaScript. A test file, or code that it loads, imports a file of a boundary that its own does not name in `uses`, or a file that no boundary has. An edit to that file starts none of these tests, and their old pass answers, although a fresh run could be red. Write the line that the message names. fastgate reads the imports from the text of the files, so it does not see a name that the code computes, or a data file that a test opens: name those in `reads`. The gate does not look for this, because it would have to read all code each time.",
+    title: "tests import a file their settings leave out",
+    explain: "A warning of `fastgate check` for Python, TypeScript and JavaScript. A test file, or code that it loads, imports a file of a boundary that its own does not name in `uses`, or a file that no boundary has. A fresh machine can miss an edit to this file. Earlier runs may have learned it from pytest, Vitest or Jest. Write the line that the message names. fastgate reads the imports from the text of the files, so it does not see a name that the code computes, or a data file that a test opens: name those in `reads`. The gate does not look for this, because it would have to read all code each time.",
     next: Some("fastgate check"),
 };
 

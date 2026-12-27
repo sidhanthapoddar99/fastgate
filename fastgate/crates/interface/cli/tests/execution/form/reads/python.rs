@@ -135,3 +135,94 @@ fn an_edit_of_a_test_file_that_only_other_settings_name_brings_the_tests_back() 
     let bad = "def test_b():\n    raise AssertionError\n";
     each_edit_is_seen(&project, &[("a test file", "check_b.py", bad, red)]);
 }
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON"]
+fn pytest_counts_loaded_modules_outside_the_boundary() {
+    let project = project(
+        "[api/**]",
+        "",
+        &[
+            (
+                "api/test_a.py",
+                "from shared.value import value\n\ndef test_value(): assert value == 1\n",
+            ),
+            ("shared/__init__.py", ""),
+            ("shared/value.py", "value = 1\n"),
+            ("shared/unused.py", "value = 1\n"),
+        ],
+    );
+    state(&project, "before", "fresh");
+    project.write("shared/unused.py", "value = 33\n");
+    state(&project, "unrelated module", "reused");
+    super::loaded_edit(&project, "py.unit", "shared/value.py", "value = 33\n");
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON"]
+fn pytest_counts_loaded_examples_in_markdown() {
+    let project = project(
+        "[api/**]",
+        "env: { PYTEST_ADDOPTS: '--doctest-glob=*.md' }\n",
+        &[
+            ("api/test_a.py", "def test_a(): pass\n"),
+            ("api/example.md", ">>> 1 + 1\n2\n"),
+        ],
+    );
+    state(&project, "before", "fresh");
+    state(&project, "unchanged", "reused");
+    super::loaded_edit(&project, "py.unit", "api/example.md", ">>> 1 + 1\n33\n");
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON"]
+fn pytest_counts_loaded_modules_from_xdist_workers() {
+    let project = project(
+        "[api/**]",
+        "env: { PYTEST_ADDOPTS: '-n 2' }\n",
+        &[
+            (
+                "api/test_a.py",
+                "from shared import value\n\ndef test_a(): assert value == 1\n",
+            ),
+            ("shared.py", "value = 1\n"),
+        ],
+    );
+    state(&project, "before", "fresh");
+    state(&project, "unchanged", "reused");
+    super::loaded_edit(&project, "py.unit", "shared.py", "value = 33\n");
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON"]
+fn pytest_counts_loaded_tracked_files_only_if_stable() {
+    let test = "from pathlib import Path\nimport shared\n\ndef test_a():\n    \
+                Path('shared.py').write_text('value = 22\\n')\n    assert shared.value == 1\n";
+    let project = project(
+        "[api/**]",
+        "",
+        &[("api/test_a.py", test), ("shared.py", "value = 1\n")],
+    );
+    let (report, exit) = project.ask(&["run", "py.unit"]);
+    assert_eq!(exit, 0, "{report}");
+    let proof = &report["targets"][0]["proof"];
+    assert_eq!(proof["checked"], "not_stored", "{proof}");
+    assert!(proof["checked_why"].to_string().contains("shared.py"));
+    let (report, exit) = project.ask(&["run", "py.unit"]);
+    assert_eq!(exit, 1, "{report}");
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON"]
+fn pytest_counts_loaded_modules_but_leaves_out_generated_files() {
+    let test = "from pathlib import Path\nPath('generated.py').write_text('value = 1\\n')\n\
+                import generated\n\ndef test_a(): assert generated.value == 1\n";
+    for exists in [false, true] {
+        let project = project("[api/**]", "", &[("api/test_a.py", test)]);
+        if exists {
+            project.write("generated.py", "value = 222\n");
+        }
+        state(&project, "before", "fresh");
+        state(&project, "generated and imported by the test", "reused");
+    }
+}

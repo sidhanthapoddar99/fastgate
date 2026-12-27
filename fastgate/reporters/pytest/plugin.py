@@ -215,6 +215,24 @@ class Plugin:
             self.end_file(file, True)
 
     @pytest.hookimpl(optionalhook=True)
+    def pytest_configure_node(self, node):
+        # Each local worker has its own interpreter. Only the controller writes
+        # the event stream, so let xdist return their paths with the results.
+        if node.gateway.spec.popen and not node.gateway.spec.chdir:
+            try:
+                channel = node.gateway.remote_exec(collect_worker_modules)
+                channel.send(__file__)
+                channel.waitclose()
+            except (AttributeError, OSError, ValueError, RuntimeError):
+                # A worker that cannot host our reporter still runs its own tests.
+                pass
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_testnodedown(self, node, error):
+        output = getattr(node, "workeroutput", None) or {}
+        self.report_modules(None, output.get("loaded_paths", ()))
+
+    @pytest.hookimpl(optionalhook=True)
     def pytest_xdist_node_collection_finished(self, ids):
         if not self.collected:
             for nodeid in ids:
@@ -376,10 +394,12 @@ class Plugin:
         """The project's files that became modules since the last call."""
         origins = {origin(module) for module in list(sys.modules.values())} - self.origins
         self.origins |= origins
-        paths = {real(path) for path in origins if isinstance(path, str)}
+        self.report_modules(file, origins)
+
+    def report_modules(self, file, origins):
+        paths = {real(path) for path in origins if isinstance(path, str) and not path.startswith(self.prefix)}
         paths = {p for p in paths if p.startswith(self.root) and not p.startswith(self.prefix)}
-        # The modules of xdist's controller say nothing about its workers.
-        if paths and not self.controller:
+        if paths:
             self.send("modules", file=file, paths=sorted(map(self.path, paths)))
 
     def pytest_internalerror(self, excrepr):
@@ -397,6 +417,42 @@ class Plugin:
         for name, (took, times) in sorted(self.fixtures.items(), key=lambda one: -one[1][0])[:FIXTURES]:
             self.send("setup", name="the fixture `%s`" % name, ms=took * 1000, times=times)
         self.send("end", lines=self.lines, left=left)
+
+
+def collect_worker_modules(channel):
+    """Install just the two worker hooks before xdist configures a local worker."""
+    import importlib.util
+    import os
+    import sys
+
+    key = "_pytest_loaded_paths"
+    if key in sys.modules:
+        return
+    spec = importlib.util.spec_from_file_location(key, channel.receive())
+    plugin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plugin)
+    sys.modules[key] = plugin
+    plugin.previous = os.environ.get("PYTEST_PLUGINS")
+    os.environ["PYTEST_PLUGINS"] = ",".join(filter(None, [plugin.previous, key]))
+
+
+# Only xdist workers register this module. The controller registers a Plugin instance.
+previous = None
+
+
+
+def pytest_configure(config):
+    if previous is None:
+        os.environ.pop("PYTEST_PLUGINS", None)
+    else:
+        os.environ["PYTEST_PLUGINS"] = previous
+
+
+def pytest_sessionfinish(session):
+    paths = {origin(module) for module in list(sys.modules.values())}
+    session.config.workeroutput["loaded_paths"] = sorted(
+        p for p in paths if isinstance(p, str) and not p.startswith(sys.prefix + os.sep)
+    )
 
 
 def origin(module):
