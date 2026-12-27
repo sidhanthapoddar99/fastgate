@@ -101,8 +101,8 @@ fn package(
         .iter()
         .any(|name| manifest["scripts"][name].is_string());
     let language = language(&scan.tree, at);
-    let call = (!around).then(|| call(&scan.tree, at, script)).flatten();
-    if let Some(call) = call.filter(|call| has_tests(&scan.tree, at, call)) {
+    let mut call = (!around).then(|| call(&scan.tree, at, script)).flatten();
+    if let Some(call) = call.take_if(|call| has_tests(&scan.tree, at, call)) {
         if !call.checks.is_empty() {
             let checks = call.checks.join("`, `");
             let why = format!("its `test` script also runs `{checks}`, and no check here does");
@@ -113,14 +113,20 @@ fn package(
     match manager(&scan.tree, packages, at) {
         Some(manager) => {
             let run = [&manager, "run", "test"].map(str::to_owned).to_vec();
+            if let Some(mut call) = call.filter(|call| call.plain()) {
+                // Before the first file, the tool can discover tests only if
+                // the boundary owns its whole folder. The paths come later.
+                call.suite.fallback = Some(run);
+                return scan.suite(language, file, call.runner, call.suite);
+            }
             scan.add(language, file, Some(Runner::Command), Tests::Command(run));
         }
         None => scan.leave(file, "several lockfiles; name one tool as `packageManager`"),
     }
 }
 
-/// Whether fastgate finds a test file by its name. The tool's own settings may give others, and then
-/// the script runs as it is.
+/// An unrestricted test tool can discover its first test itself. For a restricted
+/// call with no known test, leave discovery to the project's script.
 fn has_tests(tree: &Tree<'_>, at: &str, call: &Call<'_>) -> bool {
     let files = &call.suite.files;
     let chosen = |path: &str| files.is_empty() || files.iter().any(|file| within(path, file));

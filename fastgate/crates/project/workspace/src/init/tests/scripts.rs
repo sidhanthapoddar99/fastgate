@@ -150,16 +150,22 @@ fn several_lockfiles_give_no_guess() {
     assert!(named.contains("    run: [bun, run, test]\n"), "{named}");
 }
 
-/// The settings of the tool may name other files than fastgate looks for, so its own script runs.
+/// A first test needs no second init. Only the tool knows every test name it accepts.
 #[test]
-fn a_test_tool_without_a_file_that_is_named_as_a_test_keeps_the_script() {
-    let manifest = r#"{"scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "4"}}"#;
-    let of = |test: &str| {
-        let found = given(&[("package.json", manifest), (test, "")]);
-        boundaries(&found).contains("run: [npm, run, test]")
-    };
-    assert!(of("test/all.js"));
-    assert!(!of("test/all.spec.js"));
+fn a_plain_test_script_keeps_its_group_before_the_first_file() {
+    for script in ["vitest", "vitest run", "jest", "bun test"] {
+        let manifest = serde_json::json!({ "scripts": { "test": script } }).to_string();
+        let config = |file| boundaries(&given(&[("package.json", &manifest), (file, "")]));
+        assert_eq!(config("index.js"), config("test/all.spec.js"), "{script}");
+    }
+    for script in ["vitest run test", "eslint . && jest", "bun test --only"] {
+        let manifest = serde_json::json!({ "scripts": { "test": script } }).to_string();
+        let found = given(&[("package.json", &manifest), ("test/all.js", "")]);
+        assert!(
+            boundaries(&found).contains("run: [npm, run, test]"),
+            "{script}"
+        );
+    }
 }
 
 /// A nested project makes the outer boundary name its files with more than one glob.

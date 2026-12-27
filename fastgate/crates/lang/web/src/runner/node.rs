@@ -39,6 +39,9 @@ pub(super) fn run(
         None => vitest(start)?,
         Some(cache) => jest(start, cache, fresh)?,
     };
+    if start.allow_empty() {
+        ours.push("--passWithNoTests".to_owned());
+    }
     let events = start.folder.join("events");
     let root = fastgate_base::path::canonical(ctx.root)
         .map_err(|e| stopped(ctx, &format!("the project's folder could not be read: {e}")))?;
@@ -108,8 +111,6 @@ fn jest(start: &Start<'_>, cache: &Path, fresh: bool) -> fastgate_diag::Result<C
         format!("--cacheDirectory={}", cache.display()),
         // A missing snapshot fails, and none is written.
         "--ci".to_owned(),
-        // Without it, Jest ends before it opens a reporter when it finds no test file.
-        "--passWithNoTests".to_owned(),
         // Jest would start Watchman's server, which outlives the run.
         "--watchman=false".to_owned(),
         format!("--reporters={}", reporter(start, "jest.cjs", JEST)?),

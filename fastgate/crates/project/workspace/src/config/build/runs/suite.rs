@@ -149,6 +149,12 @@ impl SuiteTool {
         self.runner().name()
     }
 
+    /// A conventional test filename, independent of the tool's include and exclude rules.
+    pub fn first_test_file(&self, folder: &std::path::Path) -> Option<String> {
+        use crate::config::form::facts::{Facts, is_test};
+        Facts::new(folder).first_file(|path| is_test(self.runner(), path))
+    }
+
     const fn runner(&self) -> Runner {
         match self {
             Self::Pytest { .. } => Runner::Pytest,

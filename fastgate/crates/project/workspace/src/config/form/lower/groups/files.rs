@@ -117,6 +117,16 @@ impl Search<'_> {
     }
 
     fn folders(&self, facts: &Facts<'_>, folders: &[Text]) -> Files {
+        // A named whole suite, or the package's plain test command, lets the
+        // tool say which files count. A restricted path must still match.
+        let group = &self.at.group.value;
+        if group.files.is_empty()
+            && group.flags.is_empty()
+            && folders.iter().any(|folder| self.is_whole(&folder.value))
+            && (self.at.lane.boundary().test.is_some() || facts.calls(self.cwd, self.runner))
+        {
+            return Files::Whole;
+        }
         let tested = |folder: &&Text| {
             self.at.is_made(&folder.value)
                 || facts.any_file(&folder.value, &|path| self.may_be(facts, path))

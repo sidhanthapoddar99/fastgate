@@ -14,6 +14,13 @@ use std::collections::BTreeSet;
 pub(super) fn found(mut scan: Scan<'_>, lanes: &[Lane]) -> Found {
     let parts = scan.parts.iter_mut().zip(lanes);
     let boundaries = parts.map(|(part, lane)| {
+        if let Tests::Suite(suite) = &mut part.tests
+            && let Some(command) = suite.fallback.take()
+            && !lane.paths.contains(&super::tree::join(part.at(), "**"))
+        {
+            part.runner = Some(crate::config::keys::target::Runner::Command);
+            part.tests = Tests::Command(command);
+        }
         let mut header = Vec::new();
         if let Some(why) = javascript::jest_files(part, &scan.facts) {
             scan.left_out.push(LeftOut {
