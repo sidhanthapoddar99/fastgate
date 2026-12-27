@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Changed
+
+- A new worktree can start Go packages that need a fresh run alongside packages that Go can answer from its cache. It learns when to try this from another worktree and checks the current package list before splitting the work.
+
 ## 0.9.8
 
 Changed
