@@ -5,8 +5,11 @@
 Changed
 
 - Disk shows the largest project first, how much space is left and a command to preview cleanup. The same figures are available in `fastgate status --machine --disk --json`.
-
 - A lone run can finish its CPU check up to 169 ms sooner when the first part of the wait completes a full sample and outside work fits in the reserve.
+
+## 0.9.9
+
+Changed
 
 - CTest programs with similar durations can share a random recheck when they fit side by side. Each pass keeps its one-in-a-hundred chance. Slow rechecks interrupt fewer small edits.
 - On Linux, shared Rust build lanes now remove Cargo units after five later days of compiling without using them. Units Cargo finds fresh stay in use. Switching back to an older compiler or set of packages can require a rebuild.
