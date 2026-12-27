@@ -73,8 +73,11 @@ impl PytestRunner<'_> {
     pub(super) fn plan(&self, ctx: &RunCtx<'_>, records: &Records) -> Vec<Job> {
         let width = test_width(self.suite.parallel, ctx.width);
         let whole = vec![Job::default()];
-        if !self.split || width < 2 || records.alone.is_some() || records.clash.is_some() {
+        if !self.split || records.alone.is_some() || records.clash.is_some() {
             return whole;
+        }
+        if width == 1 {
+            return self.lone_worker(ctx, records).unwrap_or(whole);
         }
         let groups = match records.files.is_empty() {
             true => groups(&self.guess(ctx), GUESSED_START, width, &[]),
@@ -84,6 +87,22 @@ impl PytestRunner<'_> {
             return whole;
         }
         split(groups)
+    }
+
+    /// A second process can take the tail only when the first one began
+    /// with file claims and a worker identity. Use the same cost threshold
+    /// as a two-process start, and leave linked files together.
+    fn lone_worker(&self, ctx: &RunCtx<'_>, records: &Records) -> Option<Vec<Job>> {
+        if !self.suite.parallel
+            || self.suite.runs_controller()
+            || !ctx.shares_slots()
+            || records.files.len() < 2
+            || records.files.values().any(|file| file.needs.is_some())
+        {
+            return None;
+        }
+        let pair = groups(&records.files, records.start, 2, &records.groups);
+        (pair.len() == 2).then(|| split(vec![Vec::new()]))
     }
 
     /// The files that look like tests, before any run has said which are. A wrong guess costs

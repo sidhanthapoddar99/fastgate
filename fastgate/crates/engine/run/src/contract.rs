@@ -108,6 +108,11 @@ pub struct RunCtx<'a> {
 }
 
 impl RunCtx<'_> {
+    /// Whether other work can release a slot to this target while it runs.
+    pub fn shares_slots(&self) -> bool {
+        self.slots.is_some()
+    }
+
     /// How many of `wanted` test processes may run now, on one thread each, and always one at least.
     /// The target keeps a thread for each of those. A runner asks again when it has work for another
     /// number of them, and what it needs no more goes to the run's other work.
