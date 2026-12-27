@@ -28,7 +28,11 @@ pub(super) fn run(
     let input = (&trust, split);
     let (end, wide) = first(ctx, options, selection, input, started, (results, sink))?;
     let stopped = end.exit.is_none() || end.killed;
-    lists.mixed = wide.as_ref().is_ok_and(Wide::mixed);
+    let mixed = wide.as_ref().is_ok_and(Wide::mixed);
+    if mixed && !lists.mixed {
+        trust.note_mixed();
+    }
+    lists.mixed = mixed;
     lists.keep(start, &results.savings);
     look_again(ctx, trust, stopped || results.saved());
     let again = withdrawn(ctx, only_source, results, &wide);

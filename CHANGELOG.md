@@ -13,6 +13,7 @@ Fixed
 - Rust test discovery and individual cases now run through Cargo's configured target runner. A runner that changes a result can no longer be skipped.
 - On Linux, a check that needed a file watch stores no pass if the watch failed, exhausted the account's watches or lost events. A later change to an ignored input could previously leave it green.
 - An early worker refusal could leave old input after its report and hide the reason for stopping behind FG8011. An unreadable report now names the check.
+- A new worktree can start Go packages that need a fresh run alongside packages that Go can answer from its cache. It learns when to try this from another worktree and checks the current package list before splitting the work.
 
 ## 0.9.8
 
