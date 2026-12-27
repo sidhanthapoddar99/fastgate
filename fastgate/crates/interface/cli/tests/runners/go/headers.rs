@@ -44,7 +44,10 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
     go_seed::fill_project(&sample);
     let go = |args: &[&str]| {
         let _ = fs::remove_file(&calls);
-        let (doc, exit) = run_with_cache(&sample, dir, args, &[("PATH", &path)], None);
+        // The forced build recompiles the standard library as well. The
+        // small fixture allowance can stop Go before the test even runs.
+        let env = [("PATH", path.as_str()), ("FG_TEST_COLD_MEMORY_MIB", "2048")];
+        let (doc, exit) = run_with_cache(&sample, dir, args, &env, None);
         let calls = fs::read_to_string(&calls).unwrap();
         (
             exit,
