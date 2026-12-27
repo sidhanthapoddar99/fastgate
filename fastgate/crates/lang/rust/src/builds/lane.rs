@@ -40,7 +40,6 @@ use key::Key;
 use reasons::Crates;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -322,6 +321,7 @@ fn write(path: &Path, record: &impl Serialize) -> Result<(), String> {
     atomic::write_unflushed(path, &bytes).map_err(|why| why.cause)
 }
 
+/// The ID of the checkout at `workspace`: its path and when its folder was made.
 fn id(workspace: &Path) -> Result<String, String> {
     fastgate_base::path::checkout_id(workspace).map(fastgate_base::hex::encode)
 }
