@@ -346,6 +346,8 @@ fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
     let sample = workspace(&rust("big"), &[("big", 8, 8)]);
     sample.machine("cpu=4 memory=4GiB");
     let root = sample.dir.path();
+    // On a busy host the first case can finish before the fourth gets scheduled.
+    write(root, "case-times.wide", &MACHINE.to_string());
     let doc = run_with(
         &sample,
         &["rust.big"],

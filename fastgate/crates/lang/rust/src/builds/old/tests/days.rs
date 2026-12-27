@@ -1,6 +1,7 @@
 //! Green build days, independent of file times and the current checkout.
 
 use super::*;
+use std::os::fd::AsFd;
 
 impl Fixture {
     fn lane(&self) -> Folder {
@@ -58,7 +59,9 @@ fn building_days_keep_active_worktrees_and_matching_incremental_versions() {
     f.versions("debug", "app", 4, 24);
     f.days(10, &[(&a, 8), (&b, 10), (&expired, 5)]);
     let lane = f.lane();
-    let held = lane::locked(f.root.path()).unwrap();
+    let held = hold_lane(f.root.path()).unwrap();
+    // A fork in another thread duplicates the descriptor until the child calls exec.
+    let _child = held.as_fd().try_clone_to_owned().unwrap();
     assert!(lane.clean(None, RULE).busy);
     assert!(expired.exists());
     drop(held);

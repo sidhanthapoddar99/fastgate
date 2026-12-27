@@ -5,6 +5,20 @@
 
 pub(crate) mod proof;
 
+/// Only an integration test in a package with a binary can read Cargo's
+/// path to a sibling program. Both metadata views give the same target kinds.
+pub(crate) fn has_helpers<'a>(kinds: impl Iterator<Item = &'a [String]>) -> bool {
+    let (mut test, mut bin) = (false, false);
+    for kind in kinds {
+        test |= kind == ["test"];
+        bin |= kind == ["bin"];
+        if test && bin {
+            return true;
+        }
+    }
+    false
+}
+
 /// What to ask Cargo for.
 #[derive(Clone, Copy)]
 pub struct Query {

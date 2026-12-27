@@ -68,6 +68,8 @@ pub(super) struct UnitRecord {
     pub inputs: BTreeMap<PathBuf, InputRecord>,
     /// The environment variables the compiler or the build script named as read.
     pub env: BTreeSet<String>,
+    /// Final output folder for a test with a sibling binary path built in.
+    pub helpers: Option<PathBuf>,
     /// Whether the compiler or the build script named the inputs. A record from before this was kept
     /// says no for a build script, and dep-info says yes for a compile unit.
     pub named: bool,
@@ -277,6 +279,9 @@ fn encode_unit(rec: &UnitRecord) -> String {
     if rec.named && rec.dep_info.is_none() {
         let _ = writeln!(out, "named");
     }
+    if let Some(dir) = &rec.helpers {
+        let _ = writeln!(out, "helpers\t{}", escape_path(dir));
+    }
     for name in &rec.env {
         let _ = writeln!(out, "env\t{}", escape_str(name));
     }
@@ -327,6 +332,7 @@ fn decode_unit(text: &str) -> Option<UnitRecord> {
     let mut dep_info = None;
     let mut inputs = BTreeMap::new();
     let mut env = BTreeSet::new();
+    let mut helpers = None;
     let mut named = false;
     for line in lines.filter(|line| !line.is_empty()) {
         let mut p = line.split('\t');
@@ -335,6 +341,7 @@ fn decode_unit(text: &str) -> Option<UnitRecord> {
             "inv" => invoked = Some((number(&mut p)?, number(&mut p)?)),
             "root" => package_root = Some(unescape_path(p.next()?)?),
             "cc" => compiler = Some(unescape_str(p.next()?)?),
+            "helpers" => helpers = Some(unescape_path(p.next()?)?),
             "env" => drop(env.insert(unescape_str(p.next()?)?)),
             "named" => named = true,
             "wr" => wrappers = unescape_str(p.next()?)?,
@@ -355,6 +362,7 @@ fn decode_unit(text: &str) -> Option<UnitRecord> {
         dep_info,
         inputs,
         env,
+        helpers,
     })
 }
 

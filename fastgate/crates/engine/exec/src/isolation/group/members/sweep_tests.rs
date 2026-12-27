@@ -80,13 +80,17 @@ fn a_group_whose_leader_runs_or_has_no_start_is_never_swept() {
     let _ = leader.wait();
 }
 
+// Only the new session leader can report that it has left its parent's group.
+const NEW_SESSION: &str =
+    r#"setsid sh -c 'echo $$ > "$1.tmp"; mv "$1.tmp" "$1"; exec sleep 30' leaf "$1" &"#;
+
 /// A process in a session of its own, whose parent still runs in the dead leader's group, is
 /// found through that parent, so the group's presence holds and its sweep ends both.
 #[test]
 fn a_member_in_a_session_of_its_own_is_swept_through_its_parent() {
     let dir = tempfile::tempdir().expect("scratch");
-    let script = "(setsid sleep 30 & echo $! > \"$1.tmp\"; mv \"$1.tmp\" \"$1\"; exec sleep 30) &";
-    let (leader, start, leaf) = dead_leader(dir.path(), script);
+    let script = format!("({NEW_SESSION} exec sleep 30) &");
+    let (leader, start, leaf) = dead_leader(dir.path(), &script);
     let ledger = dir.path().join("members.json");
     assert!(runs(leaf));
     // The ledger names what the launcher saw: the leaf and its parent, which is still in the
@@ -114,8 +118,7 @@ fn a_member_in_a_session_of_its_own_is_swept_through_its_parent() {
 #[test]
 fn a_member_whose_parents_died_is_found_only_through_the_ledger() {
     let dir = tempfile::tempdir().expect("scratch");
-    let script = "setsid sleep 30 & echo $! > \"$1.tmp\"; mv \"$1.tmp\" \"$1\"";
-    let (leader, start, leaf) = dead_leader(dir.path(), script);
+    let (leader, start, leaf) = dead_leader(dir.path(), NEW_SESSION);
     assert!(runs(leaf));
     let ledger = dir.path().join("members.json");
     assert_eq!(presence(leader, start, Some(&ledger)), Presence::Absent);
