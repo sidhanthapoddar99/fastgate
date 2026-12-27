@@ -318,7 +318,11 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     if let Some(skipped) = super::skip_list::document(t, shown.runs) {
         doc["skip_list"] = skipped;
     }
-    if !t.untested.is_empty() {
+    if !t.untested.is_empty()
+        || (t.status == fastgate_run::TargetStatus::Passed
+            && t.reused.is_none()
+            && doc["cases"]["selected"] == 0)
+    {
         doc["untested"] = json!(t.untested);
     }
     super::cached::write(&mut doc, &t.cases);

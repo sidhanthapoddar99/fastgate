@@ -98,7 +98,14 @@ fn refused_line(doc: &Value) -> String {
 
 fn classify(printed: &mut Printed, doc: &mut Value, counts: &Counts) -> State {
     match printed.exit {
-        0 if doc["no_work"] == "every_change_ignored" && counts.selected == 0 => State::NoWork,
+        0 if counts.selected == 0
+            && matches!(
+                doc["no_work"].as_str(),
+                Some("every_change_ignored" | "no_tests")
+            ) =>
+        {
+            State::NoWork
+        }
         0 if counts.proved(doc) => State::Green,
         0 => {
             let d = Diagnostic::error(&code::INTERNAL, "the run has no complete pass evidence");
@@ -152,6 +159,7 @@ fn diagnostic(doc: &Value) -> &Value {
 fn reason(state: &State, doc: &Value, failure: Option<&Failure>, diagnostic: &Value) -> String {
     match state {
         State::Green => String::new(),
+        State::NoWork if doc["no_work"] == "no_tests" => super::untested::NONE.into(),
         State::NoWork => "every changed path was ignored".into(),
         State::Red if failure.is_some() => failure_reason(failure.expect("confirmed failure")),
         _ => diagnostic["cause"]

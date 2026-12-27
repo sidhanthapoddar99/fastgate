@@ -183,11 +183,15 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
 
 /// Apply the same empty-selection verdict in either worker.
 fn run_selected_tests(
+    loaded: &fastgate_workspace::config::Loaded,
     picked: &crate::runview::Picked,
     run: impl FnOnce() -> Result<Outcome, Failure>,
 ) -> Result<Outcome, Failure> {
-    use crate::runview::{EmptyPlan, nothing_to_run};
-    match nothing_to_run(picked) {
+    use crate::runview::{EmptyPlan, empty_tests};
+    match empty_tests(picked, loaded) {
+        Some(EmptyPlan::NoTests) => Ok(Outcome::new()
+            .field("outcome", "no-work")
+            .field("no_work", "no_tests")),
         Some(empty @ (EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged)) => {
             let nothing_changed = empty == EmptyPlan::NothingChanged;
             Ok(Outcome::new()

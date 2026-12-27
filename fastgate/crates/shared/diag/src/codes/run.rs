@@ -61,9 +61,8 @@ pub const NO_TESTS: Code = Code {
     id: "FG6013",
     exit: ExitClass::Failed,
     title: "a target found no test cases",
-    explain: "The runner listed no case for the target. A suite that finds nothing proves nothing, \
-and the usual cause is a filter or a package name that no longer matches, so it fails. Fix the \
-target's `packages`, `files`, `only` or `except`.",
+    explain: "A complete suite can report that it has no tests yet. A selection that runs no case \
+still fails. Check the target's `packages`, `files`, `only` or `except`.",
     next: Some("fastgate config show"),
 };
 

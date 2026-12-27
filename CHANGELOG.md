@@ -2,6 +2,10 @@
 
 ## Next
 
+Changed
+
+- A project without tests can pass `fastgate gate` and `fastgate run`. Both say "no test here yet". A missed filter, a skipped suite or a missing report still fails. A new Rust crate keeps its test group so the first test runs automatically.
+
 Fixed
 
 - Rust test discovery and individual cases now run through Cargo's configured target runner. A runner that changes a result can no longer be skipped.

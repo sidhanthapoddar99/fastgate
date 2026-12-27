@@ -30,9 +30,21 @@ pub(super) fn reached(
 ) -> fastgate_diag::Result<Executed> {
     let none = matches!(&found.inventory, Listing::Cases(cases) if cases.is_empty());
     let build = &runner.settings.build;
-    let Some(share) = none.then(|| declared(build, ctx.target)).flatten() else {
+    if !none {
+        return Ok(found);
+    }
+    let Some(share) = declared(build, ctx.target) else {
+        // A list of only some packages cannot show that the workspace has no tests.
+        if let Some(end) = &mut found.end {
+            let members = &planned.metadata.workspace_members;
+            end.no_cases &= !members.is_empty()
+                && planned.metadata.picked(ctx, build, planned.deadline)?.len() == members.len();
+        }
         return Ok(found);
     };
+    if let Some(end) = &mut found.end {
+        end.no_cases = false;
+    }
     if whole_has_tests(runner, ctx, filter, member, planned, libdir, share)? {
         found.inventory = Listing::Untested(build.packages.clone());
     }

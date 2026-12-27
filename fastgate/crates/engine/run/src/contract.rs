@@ -199,7 +199,7 @@ pub enum Listing {
     /// went wrong.
     Unbuilt(fastgate_diag::Diagnostic),
     /// The run asked for the part of the target that a change reaches, these packages. They built,
-    /// and none of them has a test to run.
+    /// and none of them has a test to run. An empty list means the whole suite listed no tests.
     Untested(Vec<String>),
     /// Why the cases are not known.
     Unknown(fastgate_diag::Diagnostic),

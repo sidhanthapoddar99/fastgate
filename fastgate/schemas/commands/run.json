@@ -35,7 +35,7 @@
           "description": "The merge base, with --changed."
         },
         "no_work": {
-          "enum": ["every_change_ignored", null],
+          "enum": ["every_change_ignored", "no_tests", null],
           "description": "Verified reason an empty run passed, when there was one."
         },
         "widths": { "$ref": "envelope.json#/$defs/widths" },
@@ -748,8 +748,7 @@
         },
         "untested": {
           "type": "array",
-          "description": "The packages that the change reaches, in a run over a change where none of them has a test to run. They built, so the target passed with no case. Such a pass is never stored. Absent otherwise.",
-          "minItems": 1,
+          "description": "The packages that the change reaches, in a run over a change where none of them has a test to run. They built, so the target passed with no case. An empty list means the tool found no tests in the entire group. Such a pass is never stored. Absent otherwise.",
           "items": { "type": "string" }
         },
         "reused_program_cases": {

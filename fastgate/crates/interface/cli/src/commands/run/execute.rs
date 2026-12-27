@@ -94,6 +94,11 @@ fn select<'a>(
         picked.only_go_source = false;
     }
     let role = Role::select(ctx.run_worker.as_ref(), &mut picked.targets)?;
+    let nothing = if filter.is_some() && picked.targets.is_empty() {
+        Some(runview::EmptyPlan::NoTargets)
+    } else {
+        runview::empty_tests(&picked, loaded)
+    };
     Ok(Selected {
         role,
         tracked,
@@ -101,7 +106,7 @@ fn select<'a>(
         rerun: rerun_of(args),
         fail_fast: !args.get_flag("no-fail-fast") && loaded.config.fail_fast,
         max_output: max_output(args),
-        nothing: runview::nothing_to_run(&picked),
+        nothing,
         picked,
     })
 }
