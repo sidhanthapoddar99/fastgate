@@ -128,7 +128,7 @@ The four rungs run in order under one share of the machine.
 4. It runs `fastgate gate --all --exact <commit>` there. A red gate stops it (FG3026), and so does one that could not run in full (FG3028). The branch keeps the merge: fix it, commit, and run the merge again, which reuses every pass.
 5. It moves the receiving branch, only when it still is where the merge found it (FG3023 when another commit landed first). That is the landing, and it is never undone. The checkout that holds the receiving branch follows, and `merge.after` runs there with `{commit}`. What `after` prints ends the merge's output, so it can name the next step.
 
-- One merge at a time lands on a repository. A second one waits, then merges onto what the first landed.
+- One merge at a time lands on a repository. A second one waits, then merges onto what the first landed. Ctrl-C ends a wait for the merge lease or either checkout lock at once with exit 130. The receiving branch stays put.
 - It refuses a checkout with uncommitted or untracked files (FG3021), so send its `--json` output to a place outside. It needs Git 2.38 (FG3024), and it refuses to run inside a Git hook that sets `GIT_INDEX_FILE` (FG3006), and a repository with replaced commits (FG3031).
 - When the branch landed but the files of its checkout could not follow (FG3029), commit nothing there until they are right. The message names the command.
 - When Git gives no answer, the merge can't tell whether it moved the branch (FG3030). Read the branch's reflog before you run it again.

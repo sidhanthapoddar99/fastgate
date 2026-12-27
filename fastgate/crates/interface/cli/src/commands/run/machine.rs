@@ -552,8 +552,17 @@ fn graph(work: &Work<'_>) -> Option<Graph<RunId>> {
 /// Keep the reason for serial work so the starter can report it without selecting again.
 fn selected_graph(work: &Work<'_>) -> Result<Graph<RunId>, Option<String>> {
     let graph = jobs::select(work).map_err(Some)?;
-    let parallel = work.write_cap.is_none() && graph.nodes().count() > 1;
-    parallel.then_some(graph).ok_or(None)
+    // A coordinator gets time to clean up on interrupt, even for a single target.
+    let recipes = &work.loaded.config.recipes;
+    let cleanup = || {
+        !recipes.blocks.is_empty()
+            && recipes
+                .needed(graph.nodes().map(|id| id.run_name()))
+                .iter()
+                .any(|name| !recipes.blocks[*name].cleanup.is_empty())
+    };
+    let coordinated = work.write_cap.is_none() && (graph.nodes().count() > 1 || cleanup());
+    coordinated.then_some(graph).ok_or(None)
 }
 
 /// Select once, preserving any reason that must be reported for a serial run.

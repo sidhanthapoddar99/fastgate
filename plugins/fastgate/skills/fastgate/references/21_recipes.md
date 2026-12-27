@@ -118,7 +118,7 @@ writes: [web/src/api-types.ts]
 
 ## A server for a moment
 
-A recipe that needs a database while it runs starts one itself, because a recipe can't use a service. `request` gives it a free `port`, a `name` that nobody else uses or an empty `folder`, and `cleanup` runs at the end, also after a failure. `templates/recipes/sqlx-prepare.yaml` does it with PostgreSQL.
+A recipe that needs a database while it runs starts one itself, because a recipe can't use a service. `request` gives it a free `port`, a `name` that nobody else uses or an empty `folder`, and `cleanup` runs at the end, also after a failure. Ctrl-C gives cleanup time to run before fastgate exits. Keep cleanup safe to repeat because a hard kill can leave it for the next run. `templates/recipes/sqlx-prepare.yaml` does it with PostgreSQL.
 
 ## Traps
 

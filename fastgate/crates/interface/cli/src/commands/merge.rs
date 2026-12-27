@@ -80,8 +80,8 @@ fn command() -> Command {
              else moved it. The branch moves first and is never moved back; then the checkout that \
              holds it, if one does, takes the new files, and when that fails the merge says so and \
              prints the command that finishes it. One merge lands on a repository at a time; a \
-             second one waits. An interrupt while the merge waits for another run takes effect \
-             when that wait ends, and the merge then moves nothing. `merge.after` runs once it \
+             second one waits. Ctrl-C ends a wait for the merge lease or a checkout lock at \
+             once. No branch moves during that wait. `merge.after` runs once it \
              landed, in the checkout that holds the receiving branch. `version` and `after` are \
              the project's own commands and run with the user's rights; fastgate itself never \
              pushes.",

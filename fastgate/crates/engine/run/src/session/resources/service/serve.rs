@@ -1,5 +1,5 @@
 //! Gives a service to one borrower: the whole run, or one group of tests that wants it fresh.
-use super::{Told, Values, definition, service_content};
+use super::{Told, Values, definition, served};
 use crate::{
     machine::WorkCheck,
     session::resources::{cleanup::Intent, fault::Result, warm::Locked, worker::Worker},
@@ -52,6 +52,6 @@ impl Worker<'_> {
             }
             exports.insert(name, value);
         }
-        Ok(service_content(loaded, name, self.grant.home())?)
+        Ok(served(loaded, name, self.grant.home())?)
     }
 }

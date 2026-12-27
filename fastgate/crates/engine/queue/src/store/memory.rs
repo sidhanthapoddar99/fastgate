@@ -40,6 +40,9 @@ enum Retirement {
         victim: Registration,
         why: String,
     },
+    /// Only a launcher that understands this state may advance it.
+    #[serde(other)]
+    Future,
 }
 
 pub(crate) enum Orphan {
@@ -51,7 +54,7 @@ pub(crate) enum Orphan {
 impl Retirement {
     fn victim(&self) -> Option<(&str, &Registration, &str)> {
         match self {
-            Self::Watching => None,
+            Self::Watching | Self::Future => None,
             Self::Stopping { boot, victim, why } | Self::Recovering { boot, victim, why } => {
                 Some((boot, victim, why))
             }
@@ -66,6 +69,9 @@ impl Store {
         watch: &Watch,
     ) -> Result<Option<String>> {
         let state = self.memory_state()?;
+        if matches!(state, Retirement::Future) {
+            return Ok(None);
+        }
         if let Some(why) = reason(&state, caller) {
             return Ok(Some(why));
         }
@@ -91,6 +97,9 @@ impl Store {
 
     fn step_retirement(&self, poll: Option<(&Registration, &Watch)>) -> Result<Option<String>> {
         let current = self.memory_state()?;
+        if matches!(current, Retirement::Future) {
+            return Ok(None);
+        }
         let caller = poll.map(|(caller, _)| caller);
         if let Some(why) = caller.and_then(|r| reason(&current, r)) {
             return Ok(Some(why));

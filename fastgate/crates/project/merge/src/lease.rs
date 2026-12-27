@@ -43,7 +43,7 @@ impl Lease {
             Ok(lock) => lock,
             Err(TryLockError::WouldBlock) => {
                 waiting(&read_holder(common));
-                FileLock::exclusive(open_lock_file(&path(common))?)?
+                FileLock::exclusive_or_stop(open_lock_file(&path(common))?)?
             }
             Err(TryLockError::Error(why)) => return Err(why),
         };

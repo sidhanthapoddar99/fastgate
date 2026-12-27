@@ -20,7 +20,7 @@ pub(super) fn text(many: &Many<Summary>, findings: &findings::Told) -> String {
         return page.into_text();
     }
     page.line("");
-    page.line(three_numbers(&summary.cost));
+    three_numbers(&mut page, &summary.cost);
     page.table("Where the time went", &STAGES, &stage_rows(&summary.stages));
     results(&mut page, summary);
     waits(&mut page, summary);
@@ -97,13 +97,15 @@ pub(super) fn place(told: &Told) -> String {
     }
 }
 
-pub(super) fn three_numbers(cost: &Cost) -> String {
+pub(super) fn three_numbers(page: &mut Page, cost: &Cost) {
     let used = maybe(cost.utilisation, percent);
     let (core, wall) = (time_of_targets(&cost.core), time(&cost.wall));
-    format!(
-        "core time {core}, from command to verdict {wall}, granted threads used {used}\n\
-         Core time excludes containers outside the run's process tree."
-    )
+    page.line(format!(
+        "core time {core}, from command to verdict {wall}, granted threads used {used}"
+    ));
+    if cost.container_service {
+        page.line("Core time excludes containers outside the run's process tree.");
+    }
 }
 
 pub(super) const STAGES: [Column; 3] = [

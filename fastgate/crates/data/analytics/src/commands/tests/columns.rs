@@ -30,6 +30,7 @@ fn widths() -> Widths {
             width(Kind::Changed, 900, 3, None),
         ],
         left_out: 4,
+        container_service: true,
     }
 }
 

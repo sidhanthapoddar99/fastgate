@@ -89,6 +89,7 @@ impl Project {
         let making = Making {
             session: &session,
             check: &|_, _, allow| allow(),
+            cleanup_check: &|_, _, allow| allow(),
             dir: &dir,
             redactor: &Redactor::default(),
             env: &|_| Vec::new(),

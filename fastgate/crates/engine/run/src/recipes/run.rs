@@ -132,7 +132,13 @@ impl<'a> Runner<'a> {
         let env = self.environment(&filled, place);
         let stopped = || (self.making.stopped)() || Instant::now() >= until;
         for words in &filled.run {
-            let ended = self.one(block, (words, &env), place, (until, &stopped));
+            let ended = self.one(
+                block,
+                (words, &env),
+                place,
+                (until, &stopped),
+                self.making.check,
+            );
             ended.map_err(|why| {
                 let over = Instant::now() >= until;
                 let limit = block.limit.as_secs_f64();
@@ -157,7 +163,13 @@ impl<'a> Runner<'a> {
         let mut first = Ok(());
         // Each one runs, because a later one can still free what the first could not.
         for words in &filled.cleanup {
-            let ended = self.one(block, (words, &env), place, (until, &over));
+            let ended = self.one(
+                block,
+                (words, &env),
+                place,
+                (until, &over),
+                self.making.cleanup_check,
+            );
             let told = |why: Bad| {
                 let why = why.unwrap_or_else(|| "its log says why".into());
                 Some(format!("its cleanup `{}` failed: {why}", words[0]))
@@ -195,6 +207,7 @@ impl<'a> Runner<'a> {
         (words, env): (&[String], &BTreeMap<String, String>),
         place: Place<'_>,
         (until, over): (Instant, &dyn Fn() -> bool),
+        check: fastgate_exec::process::capture::WorkCheck<'_>,
     ) -> Result<(), Bad> {
         let command = self.command(block, words, env).map_err(Some)?;
         let (sink, last) = self.lines(place.log).map_err(Some)?;
@@ -202,14 +215,7 @@ impl<'a> Runner<'a> {
         let left = until.saturating_duration_since(Instant::now());
         let session = self.making.session;
         let mut cpu = None;
-        let ran = session.run_counted(
-            &command,
-            left,
-            sink,
-            self.making.check,
-            &mut stop,
-            Some(&mut cpu),
-        );
+        let ran = session.run_counted(&command, left, sink, check, &mut stop, Some(&mut cpu));
         self.usage.set(
             self.usage
                 .get()

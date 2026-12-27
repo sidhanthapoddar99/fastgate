@@ -13,6 +13,9 @@ pub struct Widths {
     pub entries: Vec<Width>,
     /// How many later changes had no room.
     pub left_out: u32,
+    /// A service used a container engine whose CPU can be outside this grant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub container_service: bool,
 }
 
 /// What a run held from one moment on.
@@ -105,6 +108,7 @@ impl Widths {
 
     /// Adds what a later grant of the same command held.
     pub fn join(&mut self, later: Self) {
+        self.container_service |= later.container_service;
         later.entries.into_iter().for_each(|width| self.push(width));
         self.left_out = self.left_out.saturating_add(later.left_out);
     }

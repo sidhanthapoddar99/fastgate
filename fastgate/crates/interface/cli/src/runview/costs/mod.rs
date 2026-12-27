@@ -318,6 +318,13 @@ pub(crate) fn of(
     };
     let whole_boot_ms = u64::try_from(whole.as_millis()).unwrap_or(u64::MAX);
     let began_ms = fastgate_base::time::boot_ms().saturating_sub(whole_boot_ms);
+    if let Some(widths) = &mut origin.widths {
+        widths.container_service = stages
+            .trace
+            .stages
+            .iter()
+            .any(|s| s.name == fastgate_base::trace::CONTAINER_SERVICE);
+    }
     let mut costs = Costs {
         code: rows(doc, "diagnostics")
             .find(|row| row["severity"] == "error")

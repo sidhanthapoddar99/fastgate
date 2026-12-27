@@ -13,9 +13,9 @@ use super::{
 };
 use crate::{requested, resource_command::environment};
 pub(super) use commands::Fresh;
-pub(super) use content::Files;
 use content::kept;
 pub use content::service_content;
+pub(super) use content::{Files, served};
 pub(super) use copies::{Shelf, Taken, beside};
 use fastgate_base::fs::regular;
 use fastgate_exec::process::capture::Parent;
