@@ -12,10 +12,7 @@ fn size(bytes: Option<u64>) -> String {
 }
 
 fn space(cx: &Cx<'_>) -> (Role, String) {
-    let home = cx
-        .disks()
-        .ok()
-        .and_then(|d| d.folders.iter().find(|f| f.what == "home"));
+    let home = cx.disks().ok().and_then(fastgate_status::Disks::home);
     let level = home.filter(|f| f.free.is_some()).and_then(|f| f.level);
     let (role, word) = match level {
         Some(SpaceLevel::Fine) => (Role::Text, "fine"),
@@ -62,10 +59,32 @@ pub(in crate::pages::disk) fn summary(cx: &Cx<'_>, room: Room, at: Option<usize>
     Detail::titled(cx, &title, "", lines)
 }
 
+pub(in crate::pages::disk) const FINE: &str = "Nothing to do. Daily cleanup runs automatically.";
+
+pub(in crate::pages::disk) fn command<'a>(
+    cx: &Cx<'_>,
+    project: Option<&'a StoredProject>,
+) -> Option<&'a str> {
+    let level = cx
+        .disks()
+        .ok()
+        .and_then(fastgate_status::Disks::home)
+        .and_then(|f| f.level);
+    // The free space is live. Never offer a preview left from a different level.
+    if let Some(p) = project
+        && cx.storage().is_some_and(|s| s.level == level)
+    {
+        return p.command.as_deref();
+    }
+    (level != Some(SpaceLevel::Fine)).then_some("fastgate projects")
+}
+
 fn action(cx: &Cx<'_>, project: Option<&StoredProject>, width: u16) -> Vec<Line<'static>> {
-    let command = project.map_or("fastgate status --machine --disk", |p| p.command.as_str());
+    let Some(command) = command(cx, project) else {
+        return vec![Line::raw(FINE)];
+    };
     let action = match command {
-        "fastgate projects" | "fastgate status --machine --disk" => "Inspect",
+        "fastgate projects" => "Inspect",
         s if s.starts_with("fastgate cache") => "Preview cache cleanup",
         _ => "Preview removing history and cache",
     };

@@ -215,11 +215,11 @@ impl PageModel for Disk {
         let project = self.rows[at]
             .stored
             .and_then(|i| cx.storage()?.projects.get(i));
+        let Some(command) = storage::command(cx, project) else {
+            return Copied::Nothing(storage::FINE.into());
+        };
         Copied::Text {
-            text: project.map_or_else(
-                || "fastgate status --machine --disk".into(),
-                |p| p.command.clone(),
-            ),
+            text: command.into(),
             folder: None,
             note: None,
         }

@@ -75,9 +75,9 @@ fn disk_storage_gives_one_preview_and_never_promises_an_unknown_size() {
     let screen = at(&story(), "5", WIDE);
     assert!(screen.contains("Project storage"), "{screen}");
     let small = at(&story(), "5", (80, 24));
-    assert!(small.contains("fastgate projects remove "), "{small}");
-    assert!(screen.contains("fastgate projects remove "), "{screen}");
-    assert_eq!(screen.matches("fastgate projects remove ").count(), 1);
+    assert!(small.contains("Nothing to do"), "{small}");
+    assert!(screen.contains("Nothing to do"), "{screen}");
+    assert!(!screen.contains("fastgate projects remove "));
     assert!(!screen.contains("--apply"));
     let mut doc = story();
     disks(&mut doc)

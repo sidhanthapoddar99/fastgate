@@ -5,7 +5,7 @@
  │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ✗2  │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
  │ 4     │ │ harbor  18 GB   Space fine · 429 GB free · floor 100 GB          │
- │▌5     │ │ Preview only · fastgate projects remove harbor-3c1d2e4f5a6b      │
+ │▌5     │ │ Nothing to do. Daily cleanup runs automatically.                 │
  │ 6     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Who wrote ───────────────────────────── 1 of 5, 500 GB together ─╮
  │ ·     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
@@ -22,7 +22,7 @@
  │ ·     │ │              together                                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  c copy  t range           ? explain  q quit
+ ↑↓ select  Enter its runs  / find  p project  t range        ? explain  q quit
 === story 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Disk   What takes space and what writes to disk?
@@ -34,7 +34,7 @@
  │ Speed            4 │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰───────────────────╯ ╰──────────────────╯
  │▌Disk             5 │ ╭ Project storage · 25 GB in fastgate's home ─────────────────────────────────────────────────╮
  │ Activity         6 │ │ harbor  18 GB   Space fine · 429 GB free · floor 100 GB                                     │
- │ Remote CI        · │ │ Preview removing history and cache · fastgate projects remove harbor-3c1d2e4f5a6b           │
+ │ Remote CI        · │ │ Nothing to do. Daily cleanup runs automatically.                                            │
  │                    │ │ builds 17 GB · passes 500 MB · logs 250 MB · graph 250 MB · 47 runs                         │
  │ Analytics          │ │ Measured 3 minutes ago · last cleanup 1 hour ago · next ~125 MB · History 90d · cache 7d ·  │
  │ Analytics        · │ │ old builds 3d, keep 2                                                                       │
@@ -63,7 +63,7 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                ? explain  q quit
+ ↑↓ select  Enter its runs  / find  s sort  p project  t range                                        ? explain  q quit
 === story 160x48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Disk   What takes space and what writes to disk?
@@ -75,7 +75,7 @@
  │ Speed            4 │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰─────────────────────────────╯ ╰─────────────────────────╯ ╰────────────────────╯
  │▌Disk             5 │ ╭ Project storage · 25 GB in fastgate's home ─────────────────────────────────────────────────────────────────────────────────────────╮
  │ Activity         6 │ │ harbor  18 GB   Space fine · 429 GB free · floor 100 GB                                                                             │
- │ Remote CI        · │ │ Preview removing history and cache · fastgate projects remove harbor-3c1d2e4f5a6b                                                   │
+ │ Remote CI        · │ │ Nothing to do. Daily cleanup runs automatically.                                                                                    │
  │                    │ │ builds 17 GB · passes 500 MB · logs 250 MB · graph 250 MB · 47 runs                                                                 │
  │ Analytics          │ │ Measured 3 minutes ago · last cleanup 1 hour ago · next ~125 MB · History 90d · cache 7d · old builds 3d, keep 2                    │
  │ Analytics        · │ │                                                                                                                                     │
@@ -112,7 +112,7 @@
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                                                        ? explain  q quit
+ ↑↓ select  Enter its runs  / find  s sort  p project  t range                                                                                ? explain  q quit
 === two disks 120x40 ===
   ◆ fastgate  0.1.52                                                        read 9,021h 02m ago  ·  forge     14:32:07
  ╭────────────────────╮  Disk   What takes space and what writes to disk?                        counting since 30 Nov
@@ -124,7 +124,7 @@
  │ Speed            4 │ ╰────────────────────────────╯ ╰───────────────────╯ ╰───────────────────╯ ╰──────────────────╯
  │▌Disk             5 │ ╭ Project storage · unknown in fastgate's home ───────────────────────────────────────────────╮
  │ Activity         6 │ │ Projects unknown   Space unknown · 429 GB free · floor unknown                              │
- │ Remote CI        · │ │ Inspect · fastgate status --machine --disk                                                  │
+ │ Remote CI        · │ │ Inspect · fastgate projects                                                                 │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Analytics          │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Details ───────────────────────────────╮
  │ Analytics        · │ │ WHO WROTE               2 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 18.2 GB in 2     │
@@ -161,7 +161,7 @@
  │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ?   │ ╭ Project storage · unknown in fastgate's home ────────────────────╮
  │ 4     │ │ Projects unknown   Space unknown · unknown free · floor unknown  │
- │▌5     │ │ Inspect · fastgate status --machine --disk                       │
+ │▌5     │ │ Inspect · fastgate projects                                      │
  │ 6     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ ·     │ │ The kept runs are unknown: the store is locked.                  │
@@ -186,7 +186,7 @@
  │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3     │ ╭ Project storage · unknown in fastgate's home ────────────────────╮
  │ 4     │ │ Projects unknown   Space fine · 429 GB free · floor 100 GB       │
- │▌5     │ │ Inspect · fastgate status --machine --disk                       │
+ │▌5     │ │ Nothing to do. Daily cleanup runs automatically.                 │
  │ 6     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ ·     │ │ No run has written anything yet.                                 │
@@ -211,7 +211,7 @@
  │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ✗2  │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
  │ 4     │ │ All projects   Space fine · 429 GB free · floor 100 GB           │
- │▌5     │ │ Inspect · fastgate status --machine --disk                       │
+ │▌5     │ │ Nothing to do. Daily cleanup runs automatically.                 │
  │ 6     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Who wrote ───────────────────────────── 1 of 5, 500 GB together ─╮
  │ ·     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
@@ -228,7 +228,7 @@
  │ ·     │ │ included.                                                        │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  t range        ? explain  q quit
+ ↑↓ select  / find  s sort  p project  t range                ? explain  q quit
 === small projects 80x24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Disk   What takes space and what writes to disk?
@@ -236,7 +236,7 @@
  │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ✗2  │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
  │ 4     │ │ harbor  18 GB   Space fine · 429 GB free · floor 100 GB          │
- │▌5     │ │ Preview only · fastgate projects remove harbor-3c1d2e4f5a6b      │
+ │▌5     │ │ Nothing to do. Daily cleanup runs automatically.                 │
  │ 6     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Who wrote ────────────────────────────── 1 of 5, 50 MB together ─╮
  │ ·     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
@@ -253,7 +253,7 @@
  │ ·     │ │              together                                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  c copy  t range           ? explain  q quit
+ ↑↓ select  Enter its runs  / find  p project  t range        ? explain  q quit
 === after two days without a run 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Disk   What takes space and what writes to disk?
@@ -265,7 +265,7 @@
  │ Speed            4 │ ╰────────────────────────────╯ ╰─────────────────────╯ ╰──────────────────╯ ╰─────────────────╯
  │▌Disk             5 │ ╭ Project storage · 25 GB in fastgate's home ─────────────────────────────────────────────────╮
  │ Activity         6 │ │ harbor  18 GB   Space fine · 429 GB free · floor 100 GB                                     │
- │ Remote CI        · │ │ Preview removing history and cache · fastgate projects remove harbor-3c1d2e4f5a6b           │
+ │ Remote CI        · │ │ Nothing to do. Daily cleanup runs automatically.                                            │
  │                    │ │ builds 17 GB · passes 500 MB · logs 250 MB · graph 250 MB · 47 runs                         │
  │ Analytics          │ │ Measured 3 minutes ago · last cleanup 1 hour ago · next ~125 MB · History 90d · cache 7d ·  │
  │ Analytics        · │ │ old builds 3d, keep 2                                                                       │
@@ -294,4 +294,4 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                ? explain  q quit
+ ↑↓ select  Enter its runs  / find  s sort  p project  t range                                        ? explain  q quit

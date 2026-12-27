@@ -27,6 +27,13 @@ pub struct DiskView {
     pub days: Vec<DiskDay>,
 }
 
+/// The disk that holds the project cache.
+impl Disks {
+    pub fn home(&self) -> Option<&DiskFolder> {
+        self.folders.iter().find(|folder| folder.what == "home")
+    }
+}
+
 /// What a disk says of its own life.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskWear {

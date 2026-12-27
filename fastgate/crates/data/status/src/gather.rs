@@ -91,7 +91,11 @@ pub struct Setup {
     pub runs: Runs,
 }
 
-type Measure = fn(&std::path::Path, Option<RetentionSection>) -> Result<crate::Storage, String>;
+type Measure = fn(
+    &std::path::Path,
+    Option<RetentionSection>,
+    Option<crate::SpaceLevel>,
+) -> Result<crate::Storage, String>;
 
 /// Keeps the readers' state between ticks.
 pub struct Gatherer {
@@ -258,7 +262,6 @@ impl Gatherer {
         self.refresh_store(now, at_ms);
         let look = self.look(now, at_ms);
         let machine = Part::from_result(read::machine::read(look.busy_threads));
-        let builds = self.builds(&look.queue, at_ms);
         let home = self.setup.home.as_deref().ok();
         let folders = [
             ("home", home),
@@ -277,6 +280,8 @@ impl Gatherer {
                 folder.assess(floor);
             }
         }
+        let level = disks.read().and_then(Disks::home).and_then(|f| f.level);
+        let builds = self.builds(&look.queue, at_ms, level);
         let insights = self.insights.get(&self.setup.home, now, at_ms);
         let set = self.slow.as_ref().map(|s| &s.vulnerabilities);
         let vulnerabilities = (self.vulnerabilities).get(&self.setup.home, set, now, at_ms);
@@ -506,7 +511,12 @@ impl Gatherer {
     }
 
     /// The build folders' part: measured now, on a thread, or not at all, as the setup says.
-    fn builds(&mut self, queue: &Part<crate::doc::QueueView>, at_ms: u64) -> Part<Shared<Builds>> {
+    fn builds(
+        &mut self,
+        queue: &Part<crate::doc::QueueView>,
+        at_ms: u64,
+        level: Option<crate::SpaceLevel>,
+    ) -> Part<Shared<Builds>> {
         let due = self
             .builds_started
             .is_none_or(|at| at.elapsed() >= BUILDS_EVERY);
@@ -530,8 +540,8 @@ impl Gatherer {
         let storage = self.storage;
         let measure = move |at| {
             let mut builds = crate::builds::measure(&roots, at);
-            builds.storage =
-                storage.map(|read| Part::from_result(home.and_then(|path| read(&path, retention))));
+            builds.storage = storage
+                .map(|read| Part::from_result(home.and_then(|path| read(&path, retention, level))));
             Part::Read(Shared::from(builds))
         };
         match self.setup.disk {

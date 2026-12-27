@@ -287,9 +287,10 @@ fn storage() -> fastgate_status::Storage {
         removed: Some(0),
         runs: 47,
         next_bytes: Some(GB / 8),
-        command: format!("fastgate projects remove {id}"),
+        command: None,
     };
     Storage {
+        level: Some(fastgate_status::SpaceLevel::Fine),
         total_bytes: Some(25 * GB),
         projects: vec![project(HARBOR, 18), project(FASTGATE, 7)],
         last_cleanup_ms: Some(NOW as u64 - 70 * MINUTE),

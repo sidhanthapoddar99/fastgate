@@ -93,7 +93,10 @@ fn disk_storage_agrees_with_projects_and_keeps_the_largest_first() {
     assert_eq!(largest["next_bytes"], 0);
     assert_eq!(storage["retention"]["history_days"], 90);
     assert_eq!(storage["last_cleanup_ms"], Value::Null);
+    #[cfg(target_os = "linux")]
     assert_eq!(largest["command"], "fastgate projects remove shop");
+    #[cfg(not(target_os = "linux"))]
+    assert_eq!(largest["command"], "fastgate projects");
     assert!(folder.join("large").exists());
 }
 

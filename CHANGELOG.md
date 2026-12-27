@@ -4,7 +4,7 @@
 
 Changed
 
-- Disk shows the largest project first, how much space is left and a command to preview cleanup. The same figures are available in `fastgate status --machine --disk --json`.
+- Disk shows the largest project first, how much space is left and when a cleanup preview can help. The same figures are available in `fastgate status --machine --disk --json`.
 - A lone run can finish its CPU check up to 169 ms sooner when the first part of the wait completes a full sample and outside work fits in the reserve.
 
 ## 0.9.9

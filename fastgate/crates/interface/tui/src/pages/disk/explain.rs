@@ -14,7 +14,7 @@ pub(super) const ABOUT: &str = "Who writes to the disk. fastgate counts each run
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "Project storage",
-        "In fastgate's home, the largest project first. Builds include lint. Next estimates the daily cleanup. The command only previews. Project removal includes all its kept history.",
+        "In fastgate's home, the largest project first. Builds include lint. Next estimates the daily cleanup. When space is low, preview cache cleanup first. A removal preview includes history and is only for missing or long-unused checkouts.",
     ),
     (
         "Space",

@@ -93,6 +93,8 @@ pub struct ConfigRow {
 /// Project storage, excluding the shared database. An unknown size stays unknown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Storage {
+    /// Space level when the projects were measured.
+    pub level: Option<super::SpaceLevel>,
     pub total_bytes: Option<u64>,
     /// Largest measured project first, then projects whose total is unknown.
     pub projects: Vec<StoredProject>,
@@ -121,5 +123,5 @@ pub struct StoredProject {
     /// The next automatic cleanup's estimate, independent of the manual preview.
     pub next_bytes: Option<u64>,
     /// One read-only command, never an instruction to confirm removal.
-    pub command: String,
+    pub command: Option<String>,
 }
