@@ -159,7 +159,7 @@ impl PytestRunner<'_> {
             (_, Some(filter)) => vec![plan::filtered(ctx.root, filter)],
             (_, None) => self.plan(ctx, &records),
         };
-        let mut split = jobs.len() > 1;
+        let mut split = jobs[0].worker.is_some();
         let (mut done, mut watched) = self.processes(&bench, &records, jobs, tally)?;
         // Only pytest reads all of a project's settings, so a group says when they need one process.
         if split && done.iter().any(|(_, ran)| ran.alone.is_some()) {
@@ -221,7 +221,7 @@ impl PytestRunner<'_> {
         mut jobs: Vec<Job>,
         tally: &mut Tally<'_>,
     ) -> fastgate_diag::Result<(Vec<Done>, Watched)> {
-        let beside = jobs.len() > 1;
+        let beside = jobs[0].worker.is_some();
         let stops = matches!(self.schedule, Schedule::FailFast);
         for job in &mut jobs {
             // A file that passes only after another one stays with it, so its group stays whole.
