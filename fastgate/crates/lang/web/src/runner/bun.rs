@@ -25,6 +25,9 @@ pub(super) fn run(
         "--reporter=junit".to_owned(),
         format!("--reporter-outfile={}", report.display()),
     ];
+    if start.allow_empty() {
+        ours.push("--pass-with-no-tests".to_owned());
+    }
     // Bun's parallel workers load the default config beside a named one, and it can import modules
     // that the named one leaves out.
     if let Some(file) = bunfig {
@@ -74,9 +77,11 @@ pub(super) fn run(
         told_by(&header, parallel, results);
     }
     let retired = ctx.launcher.freeze().map(drop);
+    let empty =
+        results.tool.is_some() && printed.empty() && start.allow_empty() && ended.exit == Some(0);
     let rows = retired
         .map_err(|fault| fault.cause)
-        .and_then(|()| rows(&report));
+        .and_then(|()| rows(&report, empty));
     take(start, rows, printed, &ended, results);
     Ok(ended)
 }
@@ -133,9 +138,13 @@ fn take(
 }
 
 /// Each case by its file, as Bun names it, with two of one name told apart by `#2`.
-fn rows(report: &Path) -> Result<Vec<CaseResult>, String> {
-    let text = std::fs::read_to_string(report)
-        .map_err(|e| format!("Bun ended without its JUnit file: {e}"))?;
+fn rows(report: &Path, empty: bool) -> Result<Vec<CaseResult>, String> {
+    // Bun prints its empty inventory instead of writing a JUnit file.
+    let text = match std::fs::read_to_string(report) {
+        Ok(text) => text,
+        Err(e) if empty && e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("Bun ended without its JUnit file: {e}")),
+    };
     junit::parse_by_suite(&text)
 }
 
@@ -162,6 +171,7 @@ fn in_project(root: &Path, cwd: &Path, rows: &mut [CaseResult]) {
 /// What Bun printed of its files, its passed cases and the errors between them.
 #[derive(Default)]
 struct Printed {
+    no_tests: bool,
     lines: Vec<Line>,
     errors: Vec<String>,
     /// Bun took the blame for its crash.
@@ -203,7 +213,12 @@ impl Printed {
         self.lines.iter().rev().find_map(named)
     }
 
+    fn empty(&self) -> bool {
+        self.no_tests && self.lines.is_empty() && self.errors.is_empty() && !self.own_crash
+    }
+
     fn line(&mut self, line: &str) {
+        self.no_tests |= line == "No tests found!";
         self.own_crash |= line.starts_with("oh no: Bun has crashed");
         if line == OUTSIDE {
             self.errors.push(String::new());

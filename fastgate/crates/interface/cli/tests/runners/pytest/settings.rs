@@ -190,3 +190,17 @@ fn a_retry_counts_whichever_plugin_makes_it() {
     suite.write("test_a.py", "def test_first(): pass\n");
     suite.run(&[]).cases(0, &["test_a.py test_first"]);
 }
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn pytest_before_the_first_test_file() {
+    let suite = Suite::new(&[("example.py", "value = 1\n")]);
+    let empty = suite.run(&[]);
+    assert_eq!(empty.exit, 0, "{}", empty.doc);
+    assert_eq!(empty.doc["targets"][0]["untested"], serde_json::json!([]));
+    suite.write("test_first.py", "def test_first(): assert False\n");
+    assert_eq!(suite.run(&[]).exit, 1);
+    let miss = suite.run(&["--filter", "nothingmatches"]);
+    assert_eq!(miss.exit, 2, "{}", miss.doc);
+    miss.says("FG6030");
+}

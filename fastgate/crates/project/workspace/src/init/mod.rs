@@ -21,6 +21,7 @@ mod unity;
 mod untold;
 
 pub use cover::uncovered;
+pub(crate) use script::plain_runner;
 
 use crate::config::form::facts::Facts;
 use crate::config::form::keys::boundary::TestTool;
@@ -78,6 +79,8 @@ enum Tests {
 
 #[derive(Debug, Default)]
 struct Suite {
+    /// The original package command if the boundary cannot use the whole folder.
+    fallback: Option<Vec<String>>,
     tool: Option<TestTool>,
     /// From the project root.
     files: Vec<String>,

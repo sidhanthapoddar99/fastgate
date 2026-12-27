@@ -125,14 +125,63 @@ fn jest_passes_and_writes_nothing_into_the_checkout() {
     passes_and_writes_nothing("jest", "FG_WEB_JEST", "");
 }
 
+/// A broken discovery rule must not turn a project with tests green.
+fn hidden_file(tool: &str, modules: &str, config: &str, settings: &[&str]) {
+    let file = "src/a.test.ts";
+    let import = if tool == "vitest" {
+        "import { test } from 'vitest';"
+    } else {
+        ""
+    };
+    let case = format!("{import}test('present', () => {{}});");
+    let sample = project(tool, modules, &[(file, &case)]);
+    let mut wrong = Vec::new();
+    for text in settings {
+        sample.write(config, text);
+        let (exit, .., doc) = run(&sample, &[]);
+        if exit == 0 || !doc["diagnostics"].to_string().contains(file) {
+            wrong.push((text, exit, doc["diagnostics"].clone()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST"]
+fn vitest_names_the_file_hidden_by_discovery_settings() {
+    hidden_file(
+        "vitest",
+        "FG_WEB_VITEST",
+        "vitest.config.ts",
+        &[
+            "export default { test: { include: ['missing/**/*.ts'] } }",
+            "export default { test: { exclude: ['src/**', '**/node_modules/**'] } }",
+            "export default { test: { projects: [{ test: { name: 'unit', include: ['missing/**/*.ts'] } }] } }",
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST"]
+fn jest_names_the_file_hidden_by_discovery_settings() {
+    hidden_file(
+        "jest",
+        "FG_WEB_JEST",
+        "jest.config.js",
+        &[
+            "module.exports = { testMatch: ['**/missing/**/*.ts'] };",
+            "module.exports = { testPathIgnorePatterns: ['a.test.ts'] };",
+            "module.exports = { projects: [{ testMatch: ['**/missing/**/*.ts'] }] };",
+        ],
+    );
+}
+
 /// Jest itself says that there is none, so the run is green and names it. The first test then counts.
 /// Without `--passWithNoTests` Jest would end before it opens a reporter.
 #[test]
 #[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
 fn jest_without_a_test_is_green_and_says_so_until_the_first_one() {
-    let config = "module.exports = { testPathIgnorePatterns: ['a.test.js'] };\n";
-    let files = [("a.test.js", ""), ("jest.config.js", config)];
-    let sample = project("jest", "FG_WEB_JEST", &files);
+    let sample = project("jest", "FG_WEB_JEST", &[]);
     let mut command = sample.kept_command();
     let out = command.arg("run").env(LIGHT_JOBS.0, LIGHT_JOBS.1).output();
     let out = out.expect("a run");
@@ -311,7 +360,7 @@ fn bun_names_a_broken_file_and_says_why_it_found_no_test() {
     let sample = project("bun", "", &files);
     let (exit, .., doc) = run(&sample, &[]);
     assert_eq!(exit, 3, "{doc:#}");
-    says(&doc, "FG6021", ".test");
+    says(&doc, "FG6021", "a.test.js");
 }
 
 /// The tool reads a filter against the names of suites and cases alone. A case's ID holds more:

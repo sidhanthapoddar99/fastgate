@@ -4,6 +4,10 @@
 
 For a new project, keep the default test group. For example, after `cargo new app`, run `fastgate init` in the crate, commit the config and run `fastgate gate --all`. A successful empty inventory says `no test here yet`. Add a test and run the same gate again. Setting `test: false` disables the first test too.
 
+For example, with `"scripts": {"test": "vitest run"}` in `package.json`, run `fastgate init` before adding your first test file. Plain `vitest`, `vitest run`, `jest` and `bun test` can use the native group when the boundary covers the whole folder. A missed filter or a path that matches nothing still fails. Keep the project’s own command for steps that prepare the tests.
+
+For an unrestricted Jest, Vitest or Bun group, fastgate asks the tool to accept an empty suite only when the folder has no file with a conventional test name. If discovery fails and the report names `src/a.test.ts`, check the tool’s include and exclude patterns, workspace projects and test roots. A project can still set its own empty-suite policy.
+
 ## Contents
 
 - 1. Survey the project

@@ -122,6 +122,20 @@ impl Facts<'_> {
         }
     }
 
+    /// Whether the package asks this runner to discover all tests on its own.
+    pub(crate) fn calls(&self, root: &str, runner: Runner) -> bool {
+        if !matches!(runner, Runner::Vitest | Runner::Bun | Runner::Jest) {
+            return false;
+        }
+        let Some(package) = self.json(&join(root, "package.json")) else {
+            return false;
+        };
+        let scripts = &package["scripts"];
+        !scripts["pretest"].is_string()
+            && !scripts["posttest"].is_string()
+            && scripts["test"].as_str().and_then(crate::init::plain_runner) == Some(runner)
+    }
+
     fn web_has(&self, folder: &str, package: &str) -> bool {
         let Some(manifest) = self.json(&join(folder, "package.json")) else {
             return false;
