@@ -14,6 +14,7 @@ mod locate;
 mod messages;
 mod observed;
 mod record;
+mod scripts;
 mod state;
 
 use crate::metadata::lint::Metadata as LintMetadata;

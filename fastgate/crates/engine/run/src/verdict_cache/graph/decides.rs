@@ -21,11 +21,41 @@ pub(in crate::verdict_cache) struct ByGraph {
 }
 
 impl Run<'_> {
+    /// Only a whole, unsampled miss over matching work can ask the runner for a proof.
+    pub(crate) fn script_candidate(&self, target: &str) -> Option<[u8; 32]> {
+        let choice = &self.pending.get(target)?.choice;
+        if self.audit
+            || self.selecting
+            || choice.matched
+            || choice.sampled.is_some()
+            || self.drawn.contains(target)
+            || self.only_keeps(target)
+        {
+            return None;
+        }
+        choice.scripts
+    }
+
+    pub(crate) fn checked_scripts(&self, target: &str, digest: [u8; 32], state: [u8; 32]) -> bool {
+        let Some(pending) = self.pending.get(target) else {
+            return false;
+        };
+        let work = self.graph_work(target, &pending.choice);
+        self.store.verified_scripts(
+            self.graph_root(),
+            self.invocation,
+            target,
+            work.print().0,
+            digest,
+            state,
+        )
+    }
+
     /// Looks for a green of the target of `looked`: of the whole target, which may answer a part, and
     /// then of what the run makes.
     pub(in crate::verdict_cache) fn graph_answer(
         &self,
-        looked: &Looked,
+        looked: &mut Looked,
         whole: Option<&Builds>,
         stamps: &Arc<Stamps>,
     ) -> Result<(VerdictPass, Place), Reply> {
@@ -41,11 +71,24 @@ impl Run<'_> {
         ];
         let (mut unsaid, mut none) = (None, None);
         for (asked, is_whole, _) in asked.into_iter().filter(|(.., counts)| *counts) {
-            let question = self.graph_question(looked, asked, stamps);
+            let mut question = self.graph_question(looked, asked, stamps);
+            if !is_part
+                && !self.selecting
+                && !self.audit
+                && !self.scoped.contains_key(target)
+                && self.loaded.config.runs.get(target).is_some_and(|run| {
+                    matches!(run.kind, fastgate_workspace::config::RunKind::Rust(_))
+                })
+            {
+                question
+                    .files
+                    .for_scripts(self.invocation, target, question.work.print().0);
+            }
             let read = (&self.store, &*self.graph.read);
             let answer = match beside.answer(question.clone(), read) {
                 Ok(answer) => answer,
                 Err(why) => {
+                    looked.pending.choice.scripts = question.files.wanted_scripts();
                     if why.other_part() {
                         none.get_or_insert(why);
                     } else {
@@ -165,7 +208,7 @@ impl Confirms<'_> {
     pub(in crate::verdict_cache) fn look(&self, by: &ByGraph) -> Result<Vec<InputStamp>, String> {
         let beside = self.beside.ok_or("no run graph could be asked")?;
         let question = Question {
-            files: self.files.clone(),
+            files: self.files.clone().confirm_scripts(&by.question.files),
             ..by.question.clone()
         };
         let answer = match beside.answer(question, (self.store, self.read)) {

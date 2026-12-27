@@ -31,12 +31,21 @@ mod hex32 {
     }
 }
 
+/// What a build produced after watching checkout-specific Git files.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Scripts {
+    pub digest: [u8; 32],
+    pub watched: BTreeSet<PathBuf>,
+}
+
 /// What a Rust target's build read in first-party packages, as the stale-build guard recorded it.
 /// A pass of the target is stored with a stamp for each input its declared inventory lacks.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompiledInputs {
     /// Each absolute path with what the build found there.
     pub files: BTreeMap<PathBuf, CompiledDigest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts: Option<Scripts>,
     /// Files the same build compiled for another target. A parallel watcher
     /// can see these reads. They never enter this target's input digest.
     #[serde(skip)]
@@ -65,6 +74,9 @@ impl CompiledInputs {
     /// Adds what another part of the same build read. One path with two contents means that it
     /// changed between the two, so no pass may rest on them.
     pub fn merge(&mut self, other: Self) {
+        if other.scripts != self.scripts {
+            self.scripts = None;
+        }
         let named = |read: &Self, path: &PathBuf| {
             read.files.contains_key(path) && !read.by_default.contains(path)
         };

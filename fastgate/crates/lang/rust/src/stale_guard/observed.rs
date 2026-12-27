@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct ObservedInputs {
     by_package: BTreeMap<PathBuf, CompiledInputs>,
+    #[serde(default)]
+    pub(crate) scripts: Option<fastgate_reuse::compiled::Scripts>,
     output_dirs: BTreeSet<PathBuf>,
     /// Why nothing at all may rest on this build.
     refusal: Option<String>,
@@ -36,6 +38,9 @@ impl ObservedInputs {
                 all.merge(inputs);
                 all.packages.insert(package);
             }
+        }
+        if others.is_empty() {
+            all.scripts = self.scripts;
         }
         all
     }
@@ -93,10 +98,12 @@ impl Session {
                 .or_default()
                 .merge(read.clone());
         }
+        let mut refusal = self.observed_refusal.clone();
         ObservedInputs {
             by_package,
+            scripts: self.scripts(&mut refusal),
             output_dirs: self.outputs.dirs.iter().cloned().collect(),
-            refusal: self.observed_refusal.clone(),
+            refusal,
         }
     }
 

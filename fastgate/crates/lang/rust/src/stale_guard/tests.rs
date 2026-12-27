@@ -414,6 +414,7 @@ fn a_unit_is_stale_by_the_hash_or_name_of_a_library_or_by_its_own_packages_scrip
     ];
     let first_party = {
         let renamed = crate::metadata::runner::Dependency {
+            kind: None,
             name: "mathlib".to_owned(),
             rename: Some("my-math".to_owned()),
             path: None,
@@ -455,6 +456,7 @@ fn a_package_outside_the_workspace_is_known_by_its_manifest() {
         [target.'cfg(unix)'.build-dependencies]\nmy-math = { package = 'mathlib', path = '../m' }\n";
     fs::write(outer.join("Cargo.toml"), manifest).unwrap();
     let dependency = crate::metadata::runner::Dependency {
+        kind: None,
         name: "outer".to_owned(),
         rename: None,
         path: Some(outer.clone()),

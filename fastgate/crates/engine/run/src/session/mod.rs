@@ -20,6 +20,7 @@ pub use resources::{
     check_programs, end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource,
     resource_order, service_content,
 };
+mod scripts;
 mod target;
 mod watchers;
 
@@ -698,7 +699,21 @@ fn run_target(
     if let Some(by) = (req.recipes).and_then(|(blocks, moment)| blocks.blocked(t.name, moment)) {
         return behind_recipe::behind_recipe(t.name, by);
     }
-    let pass = reuse::look_up(req, [*t], cache.as_deref_mut()).remove(t.name);
+    let mut pass = reuse::look_up(req, [*t], cache.as_deref_mut()).remove(t.name);
+    if pass.is_none()
+        && let Some(cache) = cache.as_deref_mut()
+        && let Some(wanted) = cache.script_candidate(t.name)
+    {
+        let checked = scripts::check(req, t);
+        cache.commands_ended();
+        if let Some((actual, state)) = checked
+            && actual == wanted
+        {
+            cache.checked_scripts(t.name, actual, state);
+        }
+        cache.forget(t.name);
+        pass = reuse::look_up(req, [*t], Some(cache)).remove(t.name);
+    }
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }

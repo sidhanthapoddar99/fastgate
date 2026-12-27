@@ -15,6 +15,7 @@ mod inherited;
 mod listing;
 mod place;
 mod refreshed;
+pub mod routing;
 mod run;
 mod shallow;
 mod uncommitted;

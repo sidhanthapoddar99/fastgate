@@ -51,6 +51,7 @@ pub(crate) enum Role {
     /// A retained JUnit report written by a command, kept in fastgate's home.
     Report = 22,
     BuiltIfReadable = 23,
+    ScriptWatch = 24,
     // What the run found.
     Passed = 32,
     Skipped = 33,
@@ -131,6 +132,7 @@ impl Role {
             Self::OpenedLink,
             Self::Report,
             Self::BuiltIfReadable,
+            Self::ScriptWatch,
         ];
         all.into_iter().find(|role| *role as u8 == number)
     }
@@ -157,6 +159,7 @@ pub(super) enum Says {
     Verdict = 8,
     /// Which files say that a build folder still holds the build that its tests came from.
     Held = 9,
+    ScriptOutput = 10,
 }
 
 #[test]
@@ -190,6 +193,7 @@ fn a_number_keeps_its_meaning() {
         (R::OpenedLink, 21),
         (R::Report, 22),
         (R::BuiltIfReadable, 23),
+        (R::ScriptWatch, 24),
         (R::Passed, 32),
         (R::Skipped, 33),
         (R::Failed, 34),
@@ -205,6 +209,7 @@ fn a_number_keeps_its_meaning() {
         (Says::Facts, 7),
         (Says::Verdict, 8),
         (Says::Held, 9),
+        (Says::ScriptOutput, 10),
     ];
     let same = kinds.iter().all(|(kind, number)| *kind as u8 == *number)
         && roles.iter().all(|(role, number)| *role as u8 == *number)
