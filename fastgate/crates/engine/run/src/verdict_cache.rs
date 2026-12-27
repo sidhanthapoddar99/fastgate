@@ -904,7 +904,7 @@ impl<'a> Run<'a> {
         if let Some(why) = self.shared_change(target, &pending.before) {
             return Ok(why);
         }
-        let extras = match &target.compiled_inputs {
+        let mut extras = match &target.compiled_inputs {
             Some(compiled) => compiled::extra_compiled_stamps(
                 compiled,
                 &self.loaded.root,
@@ -918,6 +918,9 @@ impl<'a> Run<'a> {
             .map_err(Unkeyable::new)?,
             None => None,
         };
+        if let (Some(extra), Some(inputs)) = (&mut extras, &target.compiled_inputs) {
+            extra.loaded(&pending.before, &self.loaded.root, &inputs.loaded)?;
+        }
         let some_cases = self.filters.on(&target.name).is_some();
         self.list_read((&target.name, some_cases), &pending.before, extras.as_ref());
         self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));

@@ -479,7 +479,7 @@ impl Files {
     }
 
     /// Whether Git listed this path only as a candidate to add.
-    pub(crate) fn is_untracked(&self, name: &str) -> bool {
+    pub fn is_untracked(&self, name: &str) -> bool {
         self.trees[0].untracked.contains(name)
     }
 

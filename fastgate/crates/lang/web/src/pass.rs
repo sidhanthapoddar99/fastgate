@@ -50,6 +50,9 @@ pub(crate) fn inputs(
             inputs.facts.push(Fact::plain(tool, found.version));
         }
     }
+    if oldest.is_some() {
+        inputs.facts.push(Fact::plain("loaded modules", "1"));
+    }
     installed(root, cwd, &mut inputs)?;
     if let SuiteTool::Bun {
         bunfig: Some(name), ..

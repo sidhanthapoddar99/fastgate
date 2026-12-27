@@ -125,16 +125,23 @@ fn jest_passes_and_writes_nothing_into_the_checkout() {
     passes_and_writes_nothing("jest", "FG_WEB_JEST", "");
 }
 
-/// Without `--passWithNoTests` Jest ends before it opens a reporter, so nothing would say why.
+/// Jest itself says that there is none, so the run is green and names it. The first test then counts.
+/// Without `--passWithNoTests` Jest would end before it opens a reporter.
 #[test]
 #[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
-fn jest_that_finds_no_test_file_is_no_pass_and_says_so() {
+fn jest_without_a_test_is_green_and_says_so_until_the_first_one() {
     let config = "module.exports = { testPathIgnorePatterns: ['a.test.js'] };\n";
     let files = [("a.test.js", ""), ("jest.config.js", config)];
     let sample = project("jest", "FG_WEB_JEST", &files);
-    let (exit, .., doc) = run(&sample, &[]);
-    assert_eq!(exit, 1, "{doc:#}");
-    says(&doc, "FG6013", "no test case");
+    let mut command = sample.kept_command();
+    let out = command.arg("run").env(LIGHT_JOBS.0, LIGHT_JOBS.1).output();
+    let out = out.expect("a run");
+    let text = crate::common::stdout(&out);
+    assert_eq!(code(&out), 0, "{text}");
+    assert!(text.contains("no test here yet"), "{text}");
+    sample.write("b.test.js", "test('first', () => expect(1).toBe(2));");
+    let (exit, _, _, failures, doc) = run(&sample, &[]);
+    assert_eq!((exit, failures.len()), (1, 1), "{doc:#}");
 }
 
 #[test]

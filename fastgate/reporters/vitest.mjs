@@ -23,6 +23,7 @@ export default class FastgateReporter {
   #ended = new Set();
   #files = new Map();
   #open = new Map();
+  #visited = new Set();
   #setup = new Map();
   #exact;
 
@@ -136,11 +137,37 @@ export default class FastgateReporter {
       for (const error of errors) this.#put("fault", { message: `${error.type ?? "Unhandled error"}: ${failure([error]).output}` });
     // A worker that crashed takes the results of its file with it, and Vitest names no file.
     if (errors.length && reason !== "interrupted") this.#unended([...this.#files.keys()], failure(errors).message);
-    for (const module of modules) this.#loaded(module);
+    for (const module of modules) {
+      this.#graph(module);
+      this.#loaded(module);
+    }
     this.opened?.finish();
     for (const [name, { ms, times }] of this.#setup) this.#put("setup", { name, ms, times });
     const left = reason === "interrupted" ? Math.max(this.#left, 1) : this.#left;
     this.#put("end", { lines: this.#lines, left });
+  }
+
+  // The server has a graph per environment. A suite can use more than one,
+  // and several suites can share most of their imports.
+  #graph(module) {
+    const server = module.project?.vite;
+    if (!server) return;
+    const graphs = Object.values(server.environments ?? {}).map((env) => env.moduleGraph);
+    if (!graphs.length) graphs.push(server.moduleGraph);
+    const paths = new Set();
+    const pending = graphs.map((graph) => graph?.getModuleById?.(module.moduleId));
+    while (pending.length) {
+      const node = pending.pop();
+      if (!node || this.#visited.has(node)) continue;
+      this.#visited.add(node);
+      if (node.file) {
+        const path = this.#path(node.file);
+        if (path.startsWith("../") || path.split("/").includes("node_modules")) continue;
+        if (node.transformResult) paths.add(path);
+      }
+      for (const child of node.importedModules ?? []) pending.push(child);
+    }
+    if (paths.size) this.#put("modules", { file: this.#place(module).file, paths: [...paths] });
   }
 
   // Vitest 5.1 and newer can keep a record of the modules that each file loaded.

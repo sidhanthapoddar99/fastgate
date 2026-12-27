@@ -14,6 +14,7 @@ Changed
 
 Fixed
 
+- A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - Ctrl-C ends a merge lock wait promptly. A stopped recipe gets a chance to clean up before the run ends. On Unix a timed-out tool probe also stops descendants in its process group.
 - A CMake build can still start fastgate after its executable was replaced on Linux. During an update an older launcher leaves an unfamiliar memory retirement state to the newer launcher.
 - A single recipe input edit can now explain why a Rust group spans packages. A failed check warns when an existing input changed or disappeared. Files created during the run no longer trigger that warning. A service killed for memory appears once with the checks it affected.
