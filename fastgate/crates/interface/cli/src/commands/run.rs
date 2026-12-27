@@ -817,13 +817,16 @@ fn run_targets(
     if run.job.is_none() {
         let place = (work.loaded.root.as_path(), config, languages);
         let since = machine::again::since(Some(answered), work.run_id);
-        let look = |leaves| {
-            machine::again::moved(
-                leaves,
-                (&run.machine.lease().env(), Stands::Inside),
-                place,
-                (decisions(work.reuse.is_some()), since),
-            )
+        let look = |leaves: Vec<String>| {
+            let env = run.machine.lease().env();
+            let lease = (env.as_slice(), Stands::Inside);
+            let open = || decisions(work.reuse.is_some());
+            if machine::again::carried(answered, &leaves)
+                && machine::again::confirm(&leaves, lease, place, open(), answered)
+            {
+                return BTreeMap::new();
+            }
+            machine::again::moved(leaves, lease, place, (open(), since))
         };
         let found = (&mut report, &mut finished.notes);
         machine::again::check(work.loaded, found, work.waited_with_answers(), look);

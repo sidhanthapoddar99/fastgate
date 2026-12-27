@@ -17,7 +17,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(in crate::verdict_cache) struct ByGraph {
     question: Question,
-    answer: Answer,
+    pub(in crate::verdict_cache) answer: Answer,
 }
 
 impl Run<'_> {

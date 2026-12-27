@@ -16,7 +16,12 @@ const ASKED: usize = 1000;
 /// change makes only that file uncertain, but rules out the shortcut for the entire set.
 pub(in crate::recipes) struct Seen {
     pub(in crate::recipes) whole: Option<String>,
-    states: Vec<Option<[u8; 32]>>,
+    states: Vec<State>,
+}
+
+struct State {
+    stamp: Option<[u8; 32]>,
+    executable: bool,
 }
 
 pub(in crate::recipes) fn seen(root: &Path, files: &BTreeSet<String>) -> Result<Arc<Seen>, String> {
@@ -30,21 +35,33 @@ fn seen_at(root: &Path, files: &BTreeSet<String>, now: SystemTime) -> Result<Arc
         let (mut hash, full) = (Sha256::new(), root.join(path));
         let meta = full.symlink_metadata().map_err(|why| told(path, &why))?;
         let mut steady = feed_state(&mut hash, path, &meta) < quiet;
+        let mut executable = executes(&meta);
         if meta.is_symlink()
             && let Ok(behind) = full.metadata()
             && !behind.is_dir()
         {
             steady &= feed_state(&mut hash, path, &behind) < quiet;
+            executable = executes(&behind);
         }
-        Ok(steady.then(|| hash.finalize().into()))
+        // Include this even when false so neither shortcut can accept an older,
+        // byte-only content digest. The whole-set stamp is made from these stamps.
+        hash.update([u8::from(executable)]);
+        Ok(State {
+            stamp: steady.then(|| hash.finalize().into()),
+            executable,
+        })
     };
     let states = on_threads((&files, ASKED), state)?;
     let whole = states.iter().try_fold(Sha256::new(), |mut hash, state| {
-        hash.update(state.as_ref()?);
+        hash.update(state.stamp.as_ref()?);
         Some(hash)
     });
     let whole = whole.map(|hash| hex::encode(hash.finalize()));
     Ok(Arc::new(Seen { whole, states }))
+}
+
+fn executes(meta: &std::fs::Metadata) -> bool {
+    meta.is_file() && file::executable(file::attributes(meta))
 }
 
 /// The content of `files`, whose state is `seen`, without reading one when `prior` saw the same.
@@ -72,21 +89,21 @@ fn look_with(
     let mut changed = Vec::new();
     let mut stable = BTreeMap::new();
     for (path, state) in files.iter().zip(&seen.states) {
-        let Some(state) = state else {
-            changed.push(path);
+        let Some(stamp) = state.stamp else {
+            changed.push((path, state.executable));
             continue;
         };
-        let stamp = hex::encode(state);
+        let stamp = hex::encode(stamp);
         let same = prior.filter(|old| old.stable.get(path) == Some(&stamp));
         if let Some(content) = same.and_then(|old| old.each.get(path)) {
             made.each.insert(path.clone(), content.clone());
         } else {
-            changed.push(path);
+            changed.push((path, state.executable));
         }
         stable.insert(path.clone(), stamp);
     }
-    let digest = |path: &&String| {
-        let mut hash = Sha256::new();
+    let digest = |(path, executable): &(&String, bool)| {
+        let mut hash = Sha256::new_with_prefix([u8::from(*executable)]);
         read(&mut hash, &root.join(path)).map_err(|why| told(path, &why))?;
         Ok(((*path).clone(), hex::encode(hash.finalize())))
     };
@@ -172,5 +189,33 @@ mod tests {
         assert_eq!(reads, [young]);
         assert_ne!(before.each["young"], first.each["young"]);
         assert_ne!(first.each["young"], second.each["young"]);
+    }
+
+    #[test]
+    fn a_record_without_execute_bits_cannot_supply_a_settled_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("tool");
+        std::fs::write(&path, "same bytes").unwrap();
+        let names = BTreeSet::from(["tool".to_owned()]);
+        let now = SystemTime::now() + file::QUIET * 10;
+        let seen = seen_at(root, &names, now).unwrap();
+        let fresh = look(root, (&names, &seen), None).unwrap();
+
+        // Recreate the two shortcuts and the byte-only content of the previous format.
+        let mut state = Sha256::new();
+        feed_state(&mut state, "tool", &path.metadata().unwrap());
+        let stamp = state.finalize();
+        let mut content = Sha256::new();
+        feed_content(&mut content, &path).unwrap();
+        let mut old = Files {
+            seen: Some(hex::encode(Sha256::digest(stamp))),
+            stable: Arc::new(BTreeMap::from([("tool".into(), hex::encode(stamp))])),
+            each: BTreeMap::from([("tool".into(), hex::encode(content.finalize()))]),
+        };
+        assert_ne!(old.content(&[]), fresh.content(&[]));
+        assert_eq!(look(root, (&names, &seen), Some(&old)).unwrap(), fresh);
+        old.seen = None;
+        assert_eq!(look(root, (&names, &seen), Some(&old)).unwrap(), fresh);
     }
 }

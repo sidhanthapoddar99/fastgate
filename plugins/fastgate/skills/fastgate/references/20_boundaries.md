@@ -255,6 +255,18 @@ custom:
 | `report` | `junit`: the command writes its list of tests to `{junit}`, which is `$FASTGATE_JUNIT`. Then each test is judged, timed and kept by itself. Without it the exit code decides |
 | `reads` | what counts besides the files of the boundary and of `uses`. What the command names counts by itself, but not a data file that Git ignores: name that here. **Without `reads` it runs every time**, because nobody knows what else it opens. `reads: []` says "nothing else", and then its pass is kept |
 
+Node's own test runner can report both top-level `test()` calls and suites made with `describe()`. Give the JUnit reporter its destination so the XML goes into the file fastgate reads. For example, in `.fastgate/boundaries/node.yaml`:
+
+```yaml
+paths: [src/**, tests/**, package.json]
+custom:
+  unit:
+    type: test
+    run: [node, --test, --test-reporter=junit, "--test-reporter-destination={junit}", tests/unit.test.mjs]
+    report: junit
+    reads: []
+```
+
 It takes these of a group of tests too, with the same meaning: `description`, `when`, `recipes`, `resources`, `after`, `looks`, `writes`, `request`, `env`, `args`, `container-images`, `root`, `wrap`, `limit`, `case-limit`, `parallel` and `reuse`. `parallel: true` means that it uses the threads in `$FASTGATE_LEASE_THREADS`. With `each` it runs for several files side by side, unless `parallel` is `false`.
 
 - `fastgate gate` runs all of them. `fastgate lint` and `fastgate typecheck` alone run only the built-in ones.

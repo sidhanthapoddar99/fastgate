@@ -273,3 +273,18 @@ fn a_lone_lint_names_the_code_that_it_did_not_look_at() {
         "{doc:#}"
     );
 }
+
+#[test]
+fn why_names_the_edit_that_selected_a_lint_or_type_check() {
+    let sample = project(&[]);
+    sample.write("api/app.py", "a = 2\n");
+    for group in ["api.lint", "api.typecheck"] {
+        let args = ["why", group, "--changed", "HEAD"];
+        let text = said(&sample, &args);
+        assert!(text.contains("api/app.py"), "{group}: {text}");
+        let (doc, exit) = told(&sample, &args);
+        assert_eq!(exit, 0, "{doc}");
+        let reasons = &doc["explanation"]["selection"]["reasons"];
+        assert_eq!(reasons[0]["path"], "api/app.py", "{doc}");
+    }
+}

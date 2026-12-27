@@ -64,6 +64,9 @@ pub struct Moved {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answer {
+    /// The first look of a gate, for the worker that confirms its command passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
     pub pass: ReusedPass,
     pub skipped: usize,
     pub note: VerdictNote,
@@ -116,7 +119,7 @@ impl Run<'_> {
     ) -> Answered {
         let at = unix_now();
         self.draw_test_samples();
-        let decided = self.decide_all(asked);
+        let mut decided = self.decide_all(asked);
         if let Some(files) = self.files.as_deref() {
             inspected(files);
         }
@@ -127,13 +130,19 @@ impl Run<'_> {
         });
         let compilers = compilers.collect();
         let waited = self.answers.waited();
+        let always = self.always;
         let mut notes = self.keep_reused();
         let passes = decided.reused.into_iter().filter_map(|(name, found)| {
             let (pass, skipped) = found;
             let note = notes.remove(&name)?;
+            let snapshot = match always {
+                super::Always::Answers => decided.snapshots.remove(&name),
+                _ => None,
+            };
             Some((
                 name,
                 Answer {
+                    snapshot,
                     pass,
                     skipped,
                     told: note.told.clone(),
@@ -404,6 +413,7 @@ mod tests {
 
     fn answered(names: &[String]) -> Answered {
         let answer = Answer {
+            snapshot: None,
             pass: ReusedPass {
                 origin: "run-1".into(),
                 passed: 3,

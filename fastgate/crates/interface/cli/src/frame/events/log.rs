@@ -227,6 +227,10 @@ pub(crate) fn report_text(doc: &Value) -> String {
         v["reason"].as_str().unwrap_or_default(),
         super::agent::busy_text(doc, doc["width"].as_u64()),
     ));
+    if let Some(wait) = crate::runview::costs::queue_wait_line(doc) {
+        out.push_str(&wait);
+        out.push('\n');
+    }
     for t in rows(doc, "targets") {
         out.push_str(&target_text(t));
         failed_part_logs(&mut out, t);

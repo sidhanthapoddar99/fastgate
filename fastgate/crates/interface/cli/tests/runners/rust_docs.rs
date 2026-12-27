@@ -354,7 +354,14 @@ fn no_tests_fails_its_group_without_stopping_the_other_group() {
     assert_eq!(exit, 1, "{json}");
     assert_eq!(json["targets"][0]["status"], "no_tests", "{json}");
     let diagnostics = json["diagnostics"].as_array().unwrap();
-    assert!(diagnostics.iter().any(|d| d["code"] == "FG6013"), "{json}");
+    let empty = diagnostics.iter().find(|d| d["code"] == "FG6013").unwrap();
+    assert!(
+        empty["cause"]
+            .as_str()
+            .unwrap()
+            .contains("remove this doctest group"),
+        "{empty}"
+    );
     assert_eq!(json["targets"][1]["status"], "passed", "{json}");
     assert_eq!(json["targets"][1]["cases"]["passed"], 2, "{json}");
 }

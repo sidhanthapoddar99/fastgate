@@ -149,6 +149,13 @@ impl Tests<'_> {
         answered
     }
 
+    /// Recheck the command passes after admission, before any command runs.
+    pub(in crate::commands) fn confirm_commands(&self, queue: &Queue, earlier: &Answered) -> bool {
+        self.with(self.picked, Some(earlier), |work| {
+            work.confirm_commands(self.home, queue, earlier)
+        })
+    }
+
     /// Reports the rung from `answered` alone, which holds every one of its targets.
     pub(in crate::commands) fn reused(
         &self,

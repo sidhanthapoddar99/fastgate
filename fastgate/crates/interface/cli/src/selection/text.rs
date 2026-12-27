@@ -63,7 +63,7 @@ pub(crate) fn reason(r: &Reason) -> String {
             "Cargo metadata was unavailable, so the Rust check is included".into()
         }
         Why::FullRun => "no change set: the full run takes it".into(),
-        Why::Follows { name } => format!("follows `{name}`, which the changes select"),
+        Why::Follows { name } => format!("{path}: follows `{name}`, which the changes select"),
     }
 }
 

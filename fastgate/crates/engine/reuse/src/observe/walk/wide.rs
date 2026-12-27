@@ -2,6 +2,7 @@
 //! otherwise queue events while we read its children, before the reader can drain them.
 
 use super::{register, visit};
+use crate::observe::linux::Cleanup;
 use crate::observe::{Folders, Gap, Observed, WIDE, Watched, table::Table};
 use rustix::fd::AsFd;
 use std::{
@@ -63,14 +64,32 @@ impl Directory {
     /// A directory's change time dates only its last edit. A scratch write can mask an
     /// input added after this directory's setup check and before the target started.
     pub(in crate::observe) fn check(dirs: &[Self], when: &str, observed: &mut Observed) {
+        Self::verify(dirs, when, observed, &Cleanup::default());
+    }
+
+    pub(in crate::observe) fn verify(
+        dirs: &[Self],
+        when: &str,
+        observed: &mut Observed,
+        cleanup: &Cleanup,
+    ) {
         if !observed.gaps.is_empty() {
             return;
         }
         for dir in dirs {
+            if cleanup.removed(&dir.path) {
+                continue;
+            }
+            // A clean changes its parent's listing. Its watch accounted for every
+            // changed name, but the parent itself must still be the same directory.
+            let same = |now: Listing| {
+                now == dir.listing
+                    || (cleanup.changed(&dir.path)
+                        && now.device == dir.listing.device
+                        && now.inode == dir.listing.inode)
+            };
             // A second directory edit in the same clock tick can leave the same change time.
-            if dir.listing.changed >= observed.before
-                || !Listing::at(&dir.path).is_ok_and(|now| now == dir.listing)
-            {
+            if dir.listing.changed >= observed.before || !Listing::at(&dir.path).is_ok_and(same) {
                 observed.gaps.push(Gap::Folder {
                     folder: dir.path.clone(),
                     why: format!(
@@ -100,7 +119,8 @@ pub(in crate::observe) fn arm(
         remaining: DISCOVERY - 1,
         truncated: false,
     };
-    let (directories, pending) = discovery.collect(root, watched, bound, observed);
+    table.cleanup = Cleanup::take();
+    let (directories, pending) = discovery.collect(root, watched, bound, observed, &table.cleanup);
     for folder in pending {
         let counts = counts(root, &folder.path, &mut observed.roots);
         if register(&inotify, folder, table, &mut observed.gaps) {
@@ -117,6 +137,7 @@ impl Discovery {
         watched: &Watched<'_>,
         bound: usize,
         observed: &mut Observed,
+        cleanup: &Cleanup,
     ) -> (Vec<Directory>, Vec<super::Folder>) {
         let mut queue = VecDeque::from([root.to_owned()]);
         let (mut directories, mut pending) = (Vec::new(), Vec::new());
@@ -144,7 +165,7 @@ impl Discovery {
             }
             let counts = counts(root, &folder.path, &mut observed.roots);
             counts.listed += 1;
-            let eligible = !folder.files.is_empty();
+            let eligible = !folder.files.is_empty() || cleanup.parent(&folder.path);
             directories.push(Directory {
                 path: folder.path.clone(),
                 listing,
@@ -222,7 +243,8 @@ mod tests {
             truncated: false,
         };
         let mut observed = Observed::default();
-        let (dirs, pending) = discovery.collect(&root, &watched, WIDE, &mut observed);
+        let (dirs, pending) =
+            discovery.collect(&root, &watched, WIDE, &mut observed, &Cleanup::default());
         assert_eq!(dirs.len(), 4);
         assert!(pending.is_empty());
         assert_eq!(observed.roots.len(), 4);

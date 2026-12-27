@@ -62,6 +62,51 @@ fn an_edit_of_pytests_settings_above_the_tests_brings_them_back() {
 }
 
 #[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn edits_to_project_plugins_loaded_by_pytest_bring_the_group_back() {
+    const FLAG: &str = ".environment/by_flag.py";
+    const NAMED: &str = ".cswap_tools/by_name.py";
+    const GOOD: &str = "def pytest_runtest_setup(item): pass\n";
+    let project = roomy(&[
+        (".fastgate/fastgate.yaml", ALL),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\nlanguage: python\nlint: false\nformat: false\n\
+             typecheck: false\ntest: { unit: { flags: [-p, by_flag] } }\n",
+        ),
+        (".gitignore", ".venv\n__pycache__\n.pytest_cache\n"),
+        (
+            "pytest.ini",
+            "[pytest]\npythonpath = .environment .cswap_tools\n",
+        ),
+        ("conftest.py", "pytest_plugins = ['by_name']\n"),
+        (FLAG, GOOD),
+        (NAMED, GOOD),
+        ("api/test_a.py", "def test_a(): pass\n"),
+    ]);
+    link_python(&project);
+    let (report, exit) = project.ask(&["run"]);
+    assert_eq!(exit, 0, "{report:#}");
+    assert!(
+        report["diagnostics"].to_string().contains("FG2063"),
+        "{report:#}"
+    );
+    let (again, exit) = project.ask(&["run"]);
+    assert_eq!(exit, 0, "{again:#}");
+    assert_eq!(again["targets"][0]["cache"]["state"], "reused", "{again:#}");
+    let bad = "def pytest_runtest_setup(item): raise AssertionError\n";
+    project.write(FLAG, bad);
+    let (broken, exit) = project.ask(&["run"]);
+    assert_eq!(exit, 1, "{broken:#}");
+    project.write(FLAG, GOOD);
+    let red: &[&str] = &["api.unit"];
+    each_edit_is_seen(
+        &project,
+        &[("pytest_plugins", NAMED, bad, red), ("-p", FLAG, bad, red)],
+    );
+}
+
+#[test]
 #[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
 fn a_test_file_with_a_name_from_vitests_settings_is_not_lost() {
     let packages = std::env::var("FG_WEB_VITEST").expect("a node_modules folder with Vitest");

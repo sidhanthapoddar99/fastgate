@@ -85,6 +85,12 @@ fn a_shared_edit_a_manifest_or_no_resolved_graph_runs_every_package_with_feature
         .unwrap();
     let (doc, exit) = document(&out);
     assert_eq!(exit, 0, "{doc}");
+    let warnings = doc["diagnostics"].as_array().unwrap();
+    assert_eq!(
+        warnings.iter().filter(|d| d["code"] == "FG4028").count(),
+        1,
+        "{warnings:?}"
+    );
     assert_eq!(project.ran(), ALL);
     let shared = project.root().join("shared/src/lib.rs");
     let source = fs::read_to_string(&shared).unwrap();

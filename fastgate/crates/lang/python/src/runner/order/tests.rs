@@ -43,6 +43,7 @@ fn a_pass_of_the_second_look_is_no_pass_to_keep() {
     let mut sink = Kept(Vec::new());
     let mut tally = Tally {
         sink: &mut sink,
+        built: Default::default(),
         rows: vec![passes("a.py test_two")],
         told: BTreeSet::new(),
         faults: Vec::new(),

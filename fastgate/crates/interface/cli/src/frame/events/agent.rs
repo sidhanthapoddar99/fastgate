@@ -313,7 +313,8 @@ pub(crate) fn result(doc: &Value, max: usize, (kept, noted): (Option<&str>, bool
     lines.extend(warning_lines(doc));
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));
-    lines.extend(crate::runview::costs::run_end_line(doc));
+    lines.extend(crate::runview::costs::chain_line(doc));
+    lines.extend(crate::runview::costs::queue_wait_line(doc));
     lines.extend(crate::runview::costs::run_unopened_lines(doc));
     lines.extend(crate::runview::waited::lines(doc));
     lines.extend(not_run_line(doc));

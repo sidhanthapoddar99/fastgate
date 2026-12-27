@@ -818,7 +818,12 @@ fn start(
         cache.as_deref(),
     );
     if let Some(cache) = cache.as_deref_mut() {
-        cache.target_starts(t.name);
+        if cache.auditing() {
+            let outputs = audit_output_folders(req, t.name);
+            fastgate_reuse::observe::with_output_folders(outputs, || cache.target_starts(t.name));
+        } else {
+            cache.target_starts(t.name);
+        }
     }
     let compiler = cache
         .as_deref()
@@ -869,6 +874,21 @@ fn start(
         }
     }
     leaf
+}
+
+/// A literal folder and its recursive glob both declare the whole tree. A pattern
+/// naming only some files gives no such assurance when a folder disappears.
+fn audit_output_folders(req: &Request<'_>, name: &str) -> Vec<PathBuf> {
+    use fastgate_workspace::select::chosen::WILD;
+    let model = &req.config.model;
+    model
+        .run_as(name)
+        .filter_map(|unit| model.targets.get(unit))
+        .flat_map(|target| &target.rewrites)
+        .map(|p| p.glob.strip_suffix("/**").unwrap_or(&p.glob))
+        .filter(|path| !path.is_empty() && !path.contains(WILD))
+        .map(|path| req.root.join(path))
+        .collect()
 }
 
 /// What every target of a run shares while it runs.

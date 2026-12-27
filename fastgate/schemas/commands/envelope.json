@@ -189,6 +189,16 @@
         "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." }
       }
     },
+    "queue_wait": {
+      "type": "object",
+      "description": "Time waiting for a build folder and queue admission, when measured and at least five seconds. The reason is the last one recorded for the wait.",
+      "required": ["ms", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "ms": { "type": "integer", "minimum": 5000 },
+        "kind": { "type": ["string", "null"] }
+      }
+    },
     "end_set_by": {
       "type": "object",
       "description": "What set the end of the run: the work that ended last, the build of several targets that it made or waited for, and the script that let that begin. Absent when these works took less than 5 seconds together, when only one work ran, when the run was stopped, and when nothing of it was kept.",

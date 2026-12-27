@@ -232,3 +232,45 @@ fn an_edit_at_any_moment_of_the_look_is_never_a_green_gate() {
         fs::write(&source, &kept).unwrap();
     }
 }
+
+/// Splitting the same commands across the gate must not multiply either Git inventory.
+#[test]
+fn command_rungs_share_one_pair_of_looks_and_notice_a_changed_script() {
+    let lists = |together: bool| {
+        let mut config = native(&[TYPES, UNIT]);
+        for (_, name, rung) in COMMANDS {
+            config.push(note(name, if together { "lint" } else { rung }));
+        }
+        config.push((
+            "boundaries/extra.yaml".into(),
+            "paths: [extra/**]\ncustom:\n  verify: { type: lint, \
+             run: [sh, extra/test.sh], reads: [local.txt] }\n"
+                .into(),
+        ));
+        let files = [
+            ("extra/test.sh", "test -s local.txt\n"),
+            (".gitignore", "local.txt\n"),
+            ("local.txt", "yes\n"),
+        ];
+        let sample = sample_as(&config, &files);
+        let calls = tempfile::tempdir().unwrap();
+        let path = recording_git(calls.path());
+        let gate = |exit| report_with_env(&sample, &["gate", "--all"], exit, &[("PATH", &path)]);
+        gate(0);
+        fs::write(calls.path().join("git.calls"), "").unwrap();
+        let doc = gate(0);
+        assert!(doc["lease"].is_null(), "{doc:#}");
+        let asked = git_calls(calls.path());
+        let count = |part: &str| asked.iter().filter(|call| call.contains(part)).count();
+        if !together {
+            sample.write("local.txt", "");
+            gate(1);
+            sample.write("local.txt", "yes\n");
+            gate(0);
+            sample.write("extra/test.sh", "exit 1\n");
+            gate(1);
+        }
+        (count(" --stage --cached --others "), count("--ignored"))
+    };
+    assert_eq!(lists(false), lists(true));
+}

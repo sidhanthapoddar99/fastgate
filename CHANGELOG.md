@@ -7,6 +7,30 @@ Changed
 - On a first Rust run, doctests can run alongside a long queue of native tests. A short queue or a cold doctest build that needs extra libraries leaves doctests all threads after the tests. Later runs use measured times to decide.
 - When recipes and checks run side by side, ready recipes ask for their highest measured average core use with the same settings, rounded up. Parallel checks can use the rest. Without a measurement, recipes still get up to half the threads.
 - A recent edit to one generated file no longer makes fastgate read every settled output of its recipe again.
+- `fastgate why api.lint --changed HEAD` shows which file selected a lint, format or type check. Its last cache decision still appears separately.
+- When Cargo cannot supply the dependency graph offline, FG4028 explains why a Rust group keeps its full package list.
+- When none of a Rust group's packages supports doctests, FG6013 suggests removing the doctest group.
+- After at least five seconds waiting for a build folder or the queue, `fastgate run`, `fastgate gate` and `run.log` show the wait and its reason, such as `waited 1m35s for memory`.
+
+Fixed
+
+- On Unix, when a recipe changes whether a generated file can run, checks that use it run again even if its contents stayed the same. Other permission changes alone keep their passes.
+- Editing a local plugin that pytest loads through `pytest_plugins` or `-p` brings the tests back after fastgate has seen it load. Before, an edit outside the boundary could leave the tests green.
+- JUnit reports from `node --test` can mix top-level tests with named suites. A top-level test used to stop the run even when it passed.
+
+## 0.9.7
+
+Changed
+
+- A run alone in the queue can start up to a quarter of a second sooner when other programs fit in the CPU reserve.
+- Before it asks the queue, a gate checks the saved passes of custom lint, format, typecheck and check commands together. It still reads their inputs a second time before reusing a pass.
+- When only part of a gate needs to run, the worker can confirm saved command passes together after its queue wait. A command that runs makes later checks look again.
+
+Fixed
+
+- On Linux, a custom check with 4 GiB of memory can now build up to 2 GiB of test programs in `TMPDIR`. A Go benchmark could stop at 1 GiB with exit 3.
+- `fastgate check --reads` can finish when a check removes and rebuilds a folder declared in `writes`. Losing a watch outside that output still gives FG2056.
+- `fastgate init` sets `min-version` to the oldest config version this release reads unchanged. When they match, `fastgate check` no longer repeats that version.
 
 ## 0.9.6
 

@@ -80,6 +80,15 @@ pub(super) fn run(
         return unsupported(ctx, "stable rustdoc splits doctest filters at whitespace");
     }
     if packages.is_empty() {
+        if settings.doc_only && planned.automatic_docs {
+            result.faults.push(Diagnostic::error(
+                &code::NO_TESTS,
+                format!(
+                    "target `{}`: none of its packages supports doctests, so remove this doctest group",
+                    ctx.target
+                ),
+            ));
+        }
         return result;
     }
     let step = step(settings, planned, selection, turns);

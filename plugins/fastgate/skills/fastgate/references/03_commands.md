@@ -80,7 +80,9 @@ A pass over `case-limit` warns with FG6011 and can be reused. Exit 1 means that 
 
 Keep the checkout stable until the gate ends. A file edited and restored during a test can escape the gate’s before and after checks. Rerun the gate if that happens.
 
-Runs four rungs in order, under one share of the machine:
+Before asking for a share of the machine, the gate looks up the saved passes of custom commands together. For example, a formatter and a layout check share one file list and one fresh list to confirm it. The gate counts that time once outside the individual rungs. If a command must run, the worker confirms the other command passes together after admission. For example, if just the layout check must run, the formatter can use that confirmation. A tool or command that runs invalidates it for later rungs. The worker then looks again at the files, including ignored inputs.
+
+The four rungs run in order under one share of the machine.
 
 | Rung | What it runs |
 |---|---|
@@ -153,7 +155,7 @@ When a recipe made a check run again, `fastgate why api.unit` shows the modified
 | `fastgate last` | the latest `run` or `gate` in this worktree, its failures and its log path |
 | `fastgate last --failed` | the latest failed one |
 | `fastgate status` | each check's last result in this worktree |
-| `fastgate why <check>` | why a check was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run, by its run ID (below the table). For a lint, format or type check it gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all checks that share it: `web.lint ran: …` |
+| `fastgate why <check>` | why a check was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run, by its run ID (below the table). For example, `fastgate why api.lint --changed HEAD` names the changed file that selects the lint. For a lint, format or type check it also gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all checks that share it: `web.lint ran: …` |
 | `fastgate analyze run <ID>` | everything about one kept run: where its time went, behind which runs it waited, what set its end, its failures and since when, and what came next (`19_analyze.md`) |
 | `fastgate analyze` | the kept runs added up: core time, time to the verdict, threads used, the checks and runs that took the most, and at most five findings, the most hours first (`19_analyze.md`) |
 | `fastgate analyze compare` | whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |

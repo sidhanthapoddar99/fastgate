@@ -25,6 +25,7 @@ pub fn scope_changed(
     unverified: &[UnverifiedInput],
     tracked: Option<&[String]>,
     mut plan: Plan,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Result<(Plan, Scopes), Vec<Diagnostic>> {
     let selected: BTreeSet<_> = plan
         .run
@@ -57,6 +58,7 @@ pub fn scope_changed(
         return Ok((plan, scopes));
     }
     let mut catalog = Catalog::new(&loaded.root, paths, narrow);
+    let mut wider = None;
     for candidate in candidates {
         let name = candidate.name;
         if let Some(path) = service_path(loaded, &plan, name) {
@@ -71,9 +73,18 @@ pub fn scope_changed(
                 absolute: file.absolute.clone(),
             })
             .collect();
-        let scoped = candidate.scope(&mut catalog, &plan, changes, &own_data, tracked)?;
+        let scoped =
+            candidate.scope(&mut catalog, &plan, changes, &own_data, tracked, &mut wider)?;
         explain(loaded, &mut plan, name, &scoped.reasons);
         scopes.extend(scoped.scope.map(|scope| (name.clone(), scope)));
+    }
+    if let Some(name) = wider {
+        warnings.push(Diagnostic::warning(
+            &fastgate_diag::codes::select::CARGO_OFFLINE,
+            format!(
+                "Cargo could not supply the dependency graph offline, so `{name}` keeps its full package selection"
+            ),
+        ));
     }
     Ok((plan, scopes))
 }
@@ -116,10 +127,14 @@ impl Candidate<'_> {
         changes: &Changes,
         data: &[ChangedPath<'_>],
         tracked: Option<&[String]>,
+        wider: &mut Option<String>,
     ) -> Result<Scoped, Vec<Diagnostic>> {
         let build = self.build;
         let defaults = build.packages.is_empty();
         let (graph, manifest) = catalog.for_manifest(&build.manifest_declared, self.from, defaults);
+        if graph.is_none_or(|graph| !graph.resolved()) && wider.is_none() {
+            *wider = Some(self.name.clone());
+        }
         let Some(graph) = graph else {
             return Ok(Scoped::default());
         };
