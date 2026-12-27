@@ -66,7 +66,7 @@ const PACKAGE: &str = "[package]\nname = 'shop'\nversion = '0.1.0'\nedition = '2
 const ORDERS: &str = "CREATE TABLE orders (id int);\nINSERT INTO orders VALUES (1), (2);\n";
 
 /// A file of the skill's templates.
-fn template(name: &str) -> String {
+pub(super) fn template(name: &str) -> String {
     let templates = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../plugins/fastgate/skills/fastgate/templates");
     fs::read_to_string(templates.join(name)).unwrap()

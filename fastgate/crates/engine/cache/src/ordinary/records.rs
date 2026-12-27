@@ -30,6 +30,18 @@ impl Records {
         read(&self.path(name)).hint()
     }
 
+    /// A one-use note. If it cannot be consumed, leave the decision to
+    /// the ordinary lookup without it.
+    pub fn take<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+        if !self.writable {
+            return None;
+        }
+        let path = self.path(name);
+        let note = read(&path).hint()?;
+        std::fs::remove_file(path).ok()?;
+        Some(note)
+    }
+
     pub fn keep<T: serde::Serialize>(&self, name: &str, record: &T) -> io::Result<()> {
         if !self.writable {
             return Err(io::ErrorKind::PermissionDenied.into());
