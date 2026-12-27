@@ -27,6 +27,8 @@ After at least five seconds of measured waiting, the result of `fastgate run` or
 
 ## Threads and memory
 
+On Linux the queue measures load on the CPUs the caller can use. For example, a build restricted to CPUs 0–3 leaves all four CPUs of a test run restricted to 4–7 available. A partial overlap counts the estimated share of the grant on the common CPUs. Memory, project limits and locks still apply across both runs. `fastgate queue` shows the whole computer. The number of threads a single run can use also depends on its CPU quota.
+
 When fastgate knows which checks can start together, it asks for their threads first. For example, a parallel check with `after: [app.unit]` can ask for more threads once `app.unit` ends. The queue may have given those threads to another run meanwhile. A run keeps the memory its live programs might still use, even after some of its threads go back.
 
 When Rust groups share threads, listing tests, rerunning failures and trying untimed tests come first. Among timed tests, a group with no test running gets a free thread before another group gets an extra one, if the test fits in memory. Otherwise the longest test goes first.

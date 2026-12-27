@@ -58,6 +58,7 @@ impl Ticket {
     pub fn fixture(run: &str, threads: u32, memory: u64) -> Self {
         Self {
             format: FORMAT,
+            overlap: None,
             run: id(run),
             who: Who {
                 project: "p".into(),

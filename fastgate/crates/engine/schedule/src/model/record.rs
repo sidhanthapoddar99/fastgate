@@ -280,6 +280,9 @@ pub struct Who {
 /// A waiting run's ticket, `tickets/<run>.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
+    /// Common and total CPUs of this peer for one plan. Recomputed for each caller.
+    #[serde(skip)]
+    pub overlap: Option<(u32, u32)>,
     pub format: u32,
     pub run: RunId,
     pub who: Who,
@@ -328,6 +331,19 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    /// A grant can use only the CPUs the two callers have in common.
+    /// Without placement information, distribute a partial grant evenly
+    /// across its allowed set, rounding a fraction up for admission.
+    pub fn on_common(&self, threads: u32) -> u32 {
+        match self.overlap {
+            Some((common, total)) if common < total => {
+                let part = u64::from(threads) * u64::from(common);
+                part.div_ceil(u64::from(total)).min(u64::from(common)) as u32
+            }
+            _ => threads,
+        }
+    }
+
     pub fn service_release(&self) -> bool {
         self.needs.iter().any(|need| need == SERVICE_RELEASE)
     }

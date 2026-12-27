@@ -16,6 +16,7 @@ pub(crate) fn from_request(
 ) -> Ticket {
     Ticket {
         format: FORMAT,
+        overlap: None,
         run: request.run,
         who: Who {
             project: request.project,

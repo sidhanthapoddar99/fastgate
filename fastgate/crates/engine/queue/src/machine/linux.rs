@@ -35,6 +35,7 @@ pub fn probe() -> fastgate_diag::Result<Machine> {
             .ok_or_else(|| unreadable(Path::new(LOADAVG), "no load average"))?,
         busy_threads: 0.0,
         cpu_window_ms: None,
+        allowed: None,
         memory_full10: memory_pressure()?,
     })
 }
@@ -103,11 +104,19 @@ pub fn cpu_ticks() -> fastgate_diag::Result<CpuTicks> {
 }
 
 /// The machine's CPU time so far and currently runnable thread count, from one `/proc/stat` read.
-pub fn cpu_ticks_and_running() -> fastgate_diag::Result<(CpuTicks, Option<u32>)> {
+pub(crate) fn cpu_ticks_and_running(
+    allowed: &mut Vec<u32>,
+) -> fastgate_diag::Result<(CpuTicks, Option<u32>)> {
     let text = read(Path::new(STAT))?;
-    let ticks = kernel_files::cpu_stat(&text)
+    let host = kernel_files::cpu_stat(&text)
         .ok_or_else(|| unreadable(Path::new(STAT), "no `cpu` line with 8 fields"))?;
-    Ok((ticks, kernel_files::running_threads(&text)))
+    if allowed.is_empty() || allowed.len() == host.cpus as usize {
+        allowed.clear();
+        return Ok((host, kernel_files::running_threads(&text)));
+    }
+    let ticks = kernel_files::cpu_stat_on(&text, allowed)
+        .ok_or_else(|| unreadable(Path::new(STAT), "missing counters for an allowed CPU"))?;
+    Ok((ticks, None))
 }
 
 /// What this process and its children have used so far, in microseconds.

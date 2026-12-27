@@ -72,7 +72,9 @@ impl Cores {
         };
         let used = || crate::machine::cpu_usage(slice);
         let counters = || BTreeMap::from_iter(used().map(|used| (RUN.to_owned(), used)));
-        let now = reading_with(counters).ok().map(|(now, _)| now);
+        let now = reading_with(counters, crate::machine::affinity::own())
+            .ok()
+            .map(|(now, _)| now);
         let before = std::mem::replace(last, now);
         between(&before?, last.as_ref()?)
     }

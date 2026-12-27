@@ -22,7 +22,7 @@ static START: OnceLock<Option<Reading>> = OnceLock::new();
 pub fn note_start() {
     START.get_or_init(|| {
         machine::own_cpu_us()?;
-        let mut start = reading(&[]).ok()?.0;
+        let mut start = reading(&[], &machine::affinity::own()).ok()?.0;
         start.own_us = machine::own_cpu_us();
         Some(start)
     });
