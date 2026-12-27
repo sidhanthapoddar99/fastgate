@@ -1,8 +1,13 @@
-//! Placement of the native Cargo outputs of one run target: on disk where Cargo puts them, in a
-//! RAM directory the run was admitted to, or in a build lane the run holds.
+//! Place Cargo builds on disk or in a lane. A private disk build can keep rustc's
+//! incremental sessions in a RAM folder the queue admitted.
 
 mod cargo_config;
 pub mod group;
+#[cfg(target_os = "linux")]
+pub mod incremental;
+#[cfg(not(target_os = "linux"))]
+#[path = "incremental/absent.rs"]
+pub mod incremental;
 pub mod lane;
 pub mod notes;
 pub mod old;
@@ -12,6 +17,7 @@ pub(crate) mod workspace;
 
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind};
+#[cfg(target_os = "linux")]
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -24,7 +30,12 @@ pub type Entry<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
 /// own arguments, so it affects this invocation without reaching the tests it runs.
 pub fn cargo_command(placement: &Placement, mut args: Vec<String>) -> Vec<String> {
     let chosen = match placement {
-        Placement::Ram(path) => vec!["--target-dir".into(), path.to_string_lossy().into_owned()],
+        #[cfg(target_os = "linux")]
+        Placement::Ram(path) => {
+            lane::config("rustc-wrapper", &path.join(incremental::WRAPPER)).to_vec()
+        }
+        #[cfg(not(target_os = "linux"))]
+        Placement::Ram(_) => return args,
         Placement::Lane(lane) => lane::cargo_args(lane),
         Placement::Disk(_) | Placement::Mixed => return args,
     };
@@ -41,8 +52,7 @@ pub fn native(run: &Run) -> bool {
     rust_build(run).is_some()
 }
 
-/// Known disk outputs of a Rust run, even when admission may place them on tmpfs later; `None`
-/// for a run of another runner.
+/// The disk outputs of a Rust run. A run of another runner returns `None`.
 pub fn disk_paths(root: &Path, run: &Run) -> Option<Result<Vec<PathBuf>, String>> {
     let cwd = run.cwd.as_deref().unwrap_or(root);
     let (manifest, explicit) = native_settings(run)?;
@@ -144,15 +154,13 @@ pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Pla
         return Placement::Disk("this runner has no managed native Cargo entry".into());
     }
     let placed = match cache {
-        Placement::Ram(cache) => free_choice(root, run).and_then(|(config, workspace)| {
-            let cwd = run.cwd.as_deref().unwrap_or(root);
-            let original = config
-                .paths(cwd, &workspace, None)?
-                .into_iter()
-                .next()
-                .ok_or("Cargo's target directory could not be resolved")?;
-            namespace(cache, &workspace, &original, entry).map(Placement::Ram)
-        }),
+        #[cfg(target_os = "linux")]
+        Placement::Ram(cache) => incremental::prepare(root, run, cache, entry).map(Placement::Ram),
+        #[cfg(not(target_os = "linux"))]
+        Placement::Ram(_) => {
+            let _ = entry;
+            Err("incremental files in RAM require Linux".into())
+        }
         Placement::Lane(_) => free_choice(root, run).map(|_| cache.clone()),
         Placement::Disk(_) | Placement::Mixed => Ok(cache.clone()),
     };
@@ -183,6 +191,7 @@ fn free_choice(root: &Path, run: &Run) -> Result<(Config, PathBuf), String> {
 }
 
 /// Namespace by physical workspace and the output it had already selected.
+#[cfg(target_os = "linux")]
 fn namespace(
     root: &Path,
     workspace: &Path,
@@ -200,6 +209,7 @@ fn namespace(
     Ok(path)
 }
 
+#[cfg(target_os = "linux")]
 fn namespace_key(workspace: &Path, output: &Path) -> String {
     let mut digest = Sha256::new();
     digest.update(workspace.as_os_str().as_encoded_bytes());
@@ -227,7 +237,10 @@ mod tests {
     }
 
     fn made(path: &Path) -> Result<(), String> {
-        fs::create_dir_all(path).map_err(|error| error.to_string())
+        fastgate_base::fs::atomic::private_dir_builder()
+            .recursive(true)
+            .create(path)
+            .map_err(|error| error.to_string())
     }
 
     pub(super) fn runner() -> Run {
@@ -402,13 +415,14 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn the_native_settings_are_applied_only_after_a_cache_is_admitted() {
         let tree = tempfile::tempdir().expect("tree");
         let root = tree.path();
         fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
-        let cache = root.join("tmpfs-fixture");
-        fs::create_dir(&cache).expect("cache");
-        let ram = Placement::Ram(cache.clone());
+        let fixture = other_filesystem().expect("tmpfs");
+        let cache = fixture.path();
+        let ram = Placement::Ram(cache.to_owned());
         let mut run = runner();
 
         let args = || {
@@ -426,10 +440,17 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
             ),
             args()
         );
+        assert!(matches!(
+            placement(root, &run, &ram, &made),
+            Placement::Disk(_)
+        ));
+        let source = root.join("target/debug/incremental");
+        fs::create_dir_all(source.join("fixture-123")).unwrap();
         let placed = placement(root, &run, &ram, &made);
         let command = cargo_command(&placed, args());
-        assert_eq!(command[2], "--target-dir");
-        assert!(Path::new(&command[3]).starts_with(&cache));
+        assert_eq!(command[2], "--config");
+        assert!(command[3].starts_with("build.rustc-wrapper="));
+        assert!(command[3].contains(cache.to_str().unwrap()));
         assert_eq!(&command[4..], &["--", "--ignored"]);
         assert_eq!(placed, placement(root, &run, &ram, &made));
         let RunKind::Rust(settings) = &mut run.kind else {
@@ -444,87 +465,17 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
             unreachable!()
         };
         settings.build.target_dir = None;
+        run.env
+            .insert("RUSTC_WRAPPER".into(), "user-wrapper".into());
+        assert!(matches!(
+            placement(root, &run, &ram, &made),
+            Placement::Disk(_)
+        ));
+        run.env.remove("RUSTC_WRAPPER");
         run.env.insert(BUILD.into(), "/some/custom/target".into());
         assert_eq!(
             cargo_command(&placement(root, &run, &ram, &made), args()),
             args()
-        );
-    }
-}
-
-#[cfg(test)]
-mod cargo_placement_tests {
-    use super::*;
-    use std::fs;
-    use std::process::Command;
-
-    #[test]
-    fn independent_nested_cargo_fixtures_keep_their_own_targets() {
-        let fixture = super::tests::other_filesystem().expect("fixture tmpfs");
-        let root = fixture.path();
-        for (name, source) in [
-            (
-                "first",
-                "#[test] fn first() { println!(\"proof-of-first\"); }",
-            ),
-            (
-                "second",
-                "#[test] fn second() { println!(\"proof-of-second\"); }",
-            ),
-        ] {
-            let nested = root.join(name);
-            fs::create_dir_all(nested.join("src")).expect("nested crate");
-            fs::write(
-                nested.join("Cargo.toml"),
-                "[package]\nname = 'same-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
-            )
-            .expect("nested manifest");
-            fs::write(nested.join("src/lib.rs"), source).expect("nested sources");
-        }
-        fs::create_dir(root.join("src")).expect("outer sources");
-        fs::write(
-            root.join("Cargo.toml"),
-            "[package]\nname = 'outer-fixture'\nedition = '2024'\n",
-        )
-        .expect("outer manifest");
-        fs::write(
-            root.join("src/lib.rs"),
-            r#"
-#[test]
-fn nested_cargo() {
-    use std::{path::Path, process::Command};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for name in ["first", "second"] {
-        let nested = root.join(name);
-        let output = Command::new(env!("CARGO"))
-            .args(["test", "--offline", "--quiet", "--", "--nocapture"])
-            .current_dir(&nested)
-            .output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("proof-of-{name}")));
-        assert!(nested.join("target/debug").is_dir(), "nested Cargo used a foreign target");
-    }
-}
-"#,
-        )
-        .expect("code that invokes both nested workers");
-        let ram = root.join("ram").join("outer");
-        let base = ["cargo", "test", "--offline", "--quiet"]
-            .map(String::from)
-            .to_vec();
-        let argv = cargo_command(&Placement::Ram(ram.clone()), base);
-        let output = Command::new(env!("CARGO"))
-            .args(&argv[1..])
-            .current_dir(root)
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_BUILD_TARGET_DIR")
-            .env_remove("CARGO_BUILD_BUILD_DIR")
-            .output()
-            .expect("outer Cargo");
-        assert!(output.status.success(), "{output:?}");
-        assert!(
-            ram.join("debug").is_dir(),
-            "the outer target uses the admitted placement"
         );
     }
 }

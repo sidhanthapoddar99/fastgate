@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Changed
+
+- On Linux, `ram.budget` now keeps only Rust incremental files in memory for private test builds. The first build stays on disk. After a restart the compiler can reuse that copy. Test programs, including failed ones, stay on disk. Build lanes still take priority. The setting remains off by default.
+
 ## 0.9.9
 
 Changed

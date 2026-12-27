@@ -98,8 +98,8 @@ pub(super) fn first_build(home: &Home, work: &Work<'_>, lane: &BuildLane) -> Opt
             builds && !config.has_prerequisites(name)
         })
     });
-    // A run that may build in RAM claims a folder there, or learns why it gets none.
-    if !only_builds || matches!(lane, Some(Ok(_))) || ram_budget(home.root()).is_ok() {
+    // Even when incremental sessions live in RAM, Cargo locks this disk folder.
+    if !only_builds || matches!(lane, Some(Ok(_))) {
         return None;
     }
     let builds = cargo_runs(config, &work.picked.targets);
@@ -145,7 +145,7 @@ pub(super) fn place(
         _ if super::is_gate(lease) => Some("a gate waits for no build lane".into()),
         _ => Some("a run inside another run waits for no build lane".into()),
     };
-    match claim(lease, plan, home, &loaded.config, targets) {
+    match claim(lease, plan, home, loaded, targets) {
         Ok(cache) => {
             let (path, growth) = (cache.directory().to_owned(), cache.growth());
             (BuildFolder::Ram { path, growth }, Some(cache))
@@ -163,17 +163,23 @@ fn claim(
     lease: &Lease,
     plan: Option<&WorkerPlan>,
     home: &Path,
-    config: &Config,
+    loaded: &Loaded,
     targets: &[String],
 ) -> Result<Cache, String> {
     if plan.is_none() || lease.is_child_allocation() || lease.is_explicit_share() {
         return Err("checkout builds preserve memory in the enclosing grant".into());
     }
-    if !super::super::targets_use_cargo(config, targets) {
+    if !super::super::targets_use_cargo(&loaded.config, targets) {
         return Err("this run has no guarded native Cargo target".into());
     }
     let budget = ram_budget(home)?;
-    lease.ram_builds(budget, spare(lease.runner_memory(), super::is_gate(lease))?)
+    fastgate_lang_rust::builds::incremental::available(
+        &loaded.root,
+        &cargo_runs(&loaded.config, targets),
+    )?;
+    let cache = lease.ram_builds(budget, spare(lease.runner_memory(), super::is_gate(lease))?)?;
+    fastgate_lang_rust::builds::incremental::begin(cache.directory(), cache.growth())?;
+    Ok(cache)
 }
 
 /// Disk placement before admission when this run takes neither a build lane nor RAM.

@@ -41,11 +41,10 @@ pub(in crate::commands::setup) fn ram(gib: u64, machine: &Machine) -> Def {
         spot: Spot::Home("ram.budget"),
         title: "Rust builds in memory",
         short: "Memory",
-        helps: "Rust build output can live on the memory disk instead of your drive. It is only \
-                a cache of the builds fastgate runs for tests: losing it never changes a result, \
-                and your own `cargo build --release` stays where it is. After a restart the \
-                memory disk is empty, so the first test build compiles everything once. \
-                `fastgate doctor` can size it from your runs."
+        helps: "A private Rust test build can keep incremental files in memory on Linux. \
+                The first build and all test programs stay on disk. After a restart rustc \
+                can reuse the disk copy. Shared build lanes take priority. Use `fastgate doctor` \
+                to size the budget from your runs."
             .to_owned(),
         shows: shows(gib, machine),
         options: [off, suggested].into_iter().chain(manual).collect(),
