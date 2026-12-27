@@ -34,7 +34,8 @@ fn discover<'a>(
     (result, groups)
 }
 
-/// The build folders a checkout holds: `target` at its root and under each app.
+/// Look beside each tracked Cargo manifest, including nested workspaces. Keep the usual
+/// folders for applications without a manifest and for checkouts Git cannot read.
 pub fn build_folders(root: &Path) -> Vec<PathBuf> {
     let mut paths = vec![root.join("target")];
     if let Ok(apps) = fs::read_dir(root.join("apps")) {
@@ -44,8 +45,33 @@ pub fn build_folders(root: &Path) -> Vec<PathBuf> {
                 .map(|app| app.path().join("target")),
         );
     }
-    paths.retain(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_dir()));
-    paths
+    let args = ["ls-files", "-z", "--", "Cargo.toml", ":(glob)**/Cargo.toml"];
+    if let Ok(list) = fastgate_workspace::git::run_git(root, &args, &[0]) {
+        for name in list.stdout.split(|&byte| byte == 0) {
+            if let Ok(name) = std::str::from_utf8(name)
+                && let Some(parent) = Path::new(name).parent()
+            {
+                paths.push(root.join(parent).join("target"));
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    let mut found: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        if found.last().is_some_and(|outer| path.starts_with(outer)) {
+            continue;
+        }
+        let Ok(relative) = path.strip_prefix(root) else {
+            continue;
+        };
+        if let Ok(Some(meta)) = fastgate_base::fs::inspect::metadata(root, relative)
+            && meta.is_dir()
+        {
+            found.push(path);
+        }
+    }
+    found
 }
 
 /// Measures the build folders of every worktree of the repositories in `roots`, each named by the
@@ -98,6 +124,27 @@ pub fn measure(roots: &BTreeMap<PathBuf, String>, now_ms: u64) -> Builds {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_build_folders_count_once_and_never_through_a_link() {
+        use fastgate_base::test_git::git;
+
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        git(root, &["init", "-q"]);
+        for path in ["apps/site", "tools/lint", "outer", "outer/target/nested"] {
+            let folder = root.join(path);
+            fs::create_dir_all(folder.join("target")).unwrap();
+            fs::write(folder.join("Cargo.toml"), "[workspace]").unwrap();
+        }
+        git(root, &["add", "."]);
+        fs::rename(root.join("outer"), root.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", root.join("outer")).unwrap();
+        let mut got = build_folders(root);
+        got.sort();
+        let expected = ["apps/site/target", "tools/lint/target"].map(|path| root.join(path));
+        assert_eq!(got, expected);
+    }
 
     #[test]
     fn an_unreadable_build_folder_is_listed_not_counted_as_empty() {

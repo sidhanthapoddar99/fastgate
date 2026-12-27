@@ -170,6 +170,7 @@ fn origin(ctx: &Ctx, loaded: &Loaded, checkout: &Checkout, selected: &Selected<'
             grant_threads: None,
             widths: None,
             picked: selected.picked.targets.clone(),
+            wide: selected.picked.wide.clone(),
             leaves: runview::costs::leaves(&loaded.config, &selected.picked, filter),
             ended: Default::default(),
             saved: last_save(ctx, checkout),

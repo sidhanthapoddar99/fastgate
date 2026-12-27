@@ -321,16 +321,11 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
         let claims: Vec<Claim<'a>> = ends.collect();
         let n = claims.len();
         let last = red.last()?;
-        let (cases, most) = red_cases(about.target, &red);
-        let mut title = format!("{about}: red and green in the same state");
-        if let Some((case, _)) = most {
-            title.push_str(&format!(". Failed case: {case}"));
-        }
         let all = count(red.len(), "red run");
         Some(Found {
             rule: Rule::RedAndGreen,
             about: Some(about),
-            title,
+            title: format!("{about}: red and green in the same state"),
             message: Box::new(move |time| {
                 let same = format!(
                     "{about} was red and green for the same command at the same commit, with no newer uncommitted file."
@@ -342,7 +337,7 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
                     "{same} It set the end of {n} of its {all}: {time} in which nothing else still ran"
                 )
             }),
-            evidence: most_red(cases, most),
+            evidence: most_red(about.target, &red),
             sure: Sure::Likely,
             why: format!("{NOT_SAID}. How busy the machine was can be the difference too"),
             next: Next::Run(id(last)),
@@ -371,7 +366,8 @@ pub(crate) fn red_cases<'a>(
     (differ, most)
 }
 
-fn most_red(cases: usize, most: Option<(&str, usize)>) -> String {
+fn most_red(target: &str, red: &[&Command]) -> String {
+    let (cases, most) = red_cases(target, red);
     match most {
         Some((case, runs)) => format!(
             "{} failed in them, the most often {case}, {}",

@@ -279,6 +279,7 @@ pub(super) fn run(
         root: req.root,
         target: t.name,
         run: t.run,
+        config: req.config,
         folder: &folder,
         invocation_folder: req.invocation_folder,
         scratch: req.scratch,

@@ -279,6 +279,7 @@ fn supervise(
         grant_threads: None,
         widths,
         picked: Vec::new(),
+        wide: selection.tests.as_ref().ok().and_then(|p| p.wide.clone()),
         leaves: (selection.tests.as_ref().ok())
             .map(|picked| runview::costs::leaves(&inputs.loaded.config, picked, None))
             .unwrap_or_default(),

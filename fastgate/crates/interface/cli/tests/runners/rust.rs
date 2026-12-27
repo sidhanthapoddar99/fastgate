@@ -463,3 +463,65 @@ fn runner_changed_by_triple_then_environment() {
     let report = run(&sample, 1);
     assert_eq!(report["targets"][0]["cases"]["failed"], 1, "{report}");
 }
+
+#[test]
+fn the_inventory_names_a_case_that_no_group_selects() {
+    let sample = project(
+        "#[test] fn chosen() {}\n#[test] fn missed() {}\n#[test] #[ignore] fn pending() {}",
+    );
+    let selected = format!("unit: {{ {LIB}, except: [missed] }}");
+    for (other, missing) in [
+        ("", true),
+        ("\nslow: { only: [missed], when: asked }", false),
+    ] {
+        let groups = boundary(&format!("{selected}{other}"));
+        sample.config(&[("boundaries/rust.yaml", &groups)]);
+        let doc = run(&sample, 0);
+        let text = doc["diagnostics"].to_string();
+        assert_eq!(text.contains("FG2069"), missing, "{doc}");
+        if missing {
+            assert!(text.contains("missed"), "{text}");
+            assert!(!text.contains("pending"), "{text}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_recipe_input_explains_the_whole_multi_package_run() {
+    let stage = "run: [cp, page.txt, built.txt]\nreads: [page.txt]\nwrites: [built.txt]\n";
+    let source = "#[test] fn it() {}";
+    for packages in ["one, two", "one"] {
+        let group = format!("unit: {{ packages: [{packages}], recipes: [assets] }}");
+        let sample = super::rust_pool::workspace_of(
+            &[
+                ("boundaries/rust.yaml", &boundary(&group)),
+                ("recipes/assets.yaml", stage),
+            ],
+            &[("one", source), ("two", source)],
+        );
+        sample.write("page.txt", "old");
+        sample.write(".gitignore", "/target\n/built.txt\n");
+        commit(sample.dir.path(), "a recipe");
+        sample.write("page.txt", "new");
+        for verb in ["plan", "run"] {
+            let (doc, exit) = fixture::run_json(
+                sample.dir.path(),
+                &sample.home.path().join("fastgate"),
+                &[verb, "--changed", "HEAD", "--json"],
+                &[common::LIGHT_JOBS],
+            );
+            assert_eq!(exit, 0, "{doc}");
+            let hint = doc["wide_selection"].as_str().unwrap_or_default();
+            if packages == "one" {
+                assert!(hint.is_empty(), "{hint}");
+            } else {
+                assert!(
+                    hint.contains("page.txt") && hint.contains("assets"),
+                    "{doc}"
+                );
+                assert!(verb == "plan" || hint.contains("2 tests"), "{hint}");
+            }
+        }
+    }
+}

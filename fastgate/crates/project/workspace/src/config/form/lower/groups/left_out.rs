@@ -43,6 +43,7 @@ fn told<'a>(
     let is_rust = lane
         .language
         .is_some_and(|lang| lang.value == Language::Rust);
+    let mut unknown = None;
     let left = if is_rust {
         let restricted = lane
             .boundary()
@@ -53,11 +54,11 @@ fn told<'a>(
         }
         missing(model, lanes, lane, rust.get_or_init(|| packages(model)))
     } else {
-        let mut files = left(model, lane, checks);
+        let mut files = left(model, lane, checks, &mut unknown);
         files.retain(|path| !lanes.iter().any(|other| answers(other, lane, path)));
         files
     };
-    let why = message(lane.name, &left, is_rust)?;
+    let why = message(lane.name, &left, is_rust).or(unknown)?;
     let warning = Diagnostic::warning(&UNRUN_TESTS, why);
     Some(test.source.place(warning, &test.key))
 }
@@ -171,7 +172,12 @@ fn runs_a_copy(model: &Model<'_>, lane: &Lane<'_>) -> bool {
 }
 
 /// The files of the boundary that one of its test tools takes for a test and that no check runs.
-fn left(model: &Model<'_>, lane: &Lane<'_>, checks: &[TargetCheck<'_>]) -> Vec<String> {
+fn left(
+    model: &Model<'_>,
+    lane: &Lane<'_>,
+    checks: &[TargetCheck<'_>],
+    unknown: &mut Option<String>,
+) -> Vec<String> {
     let (own, others): (Vec<&TargetCheck<'_>>, Vec<&TargetCheck<'_>>) = checks
         .iter()
         .partition(|target| target.boundary == lane.name);
@@ -191,8 +197,20 @@ fn left(model: &Model<'_>, lane: &Lane<'_>, checks: &[TargetCheck<'_>]) -> Vec<S
                     .chain(&others)
                     .any(|target| target.runs(model.facts, path))
             };
-            if is_test() && lane.globs.holds(path) && !ran() {
+            if !lane.globs.holds(path) {
+                return;
+            }
+            if is_test() && !ran() {
                 left.push(path.to_owned());
+            } else if unknown.is_none()
+                && tools.contains(&Runner::Vitest)
+                && let Some(rule) = model.facts.unread(Runner::Vitest, path)
+                && !checks.iter().any(|c| c.tool == Runner::Vitest && c.includes(path))
+            {
+                *unknown = Some(format!(
+                    "`{}` sets `{}` dynamically. Fastgate cannot verify that the groups of `{}` cover every Vitest file",
+                    rule.file, rule.key, lane.name
+                ));
             }
         });
     }

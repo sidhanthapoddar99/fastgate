@@ -14,6 +14,8 @@ These two options work on every command. The result is the one after `cd`: the s
 - `--dir <folder>`, short `-C`, acts as if fastgate had been started in that folder. A folder that is not there exits 2 (FG1001).
 - `--worktree <name>` takes the worktree that has the branch `<name>` checked out, or whose folder has that name. A name that fits no worktree (FG3010) or two (FG3009) exits 2 and lists them.
 - A relative path in another option counts from the new folder, as with `git -C`.
+- If a single edit to a recipe input reaches a whole Rust group, `plan --changed HEAD` can name the recipe. A fresh run can add a count, for example `24 tests ran. page.txt reaches every package in app.unit through recipes: [assets]`. See `wide_selection` in JSON. Check which packages read the output before narrowing the group.
+- A failed run can report that its inputs changed while it ran. Rerun on the current files. When a shared service was killed for memory, look for its affected checks together before investigating individual cases.
 - Every command that fastgate prints, such as `rerun:` and `next:`, carries `--dir` with the full path, so it works from where you stand.
 - The verdict line names the checkout, such as `in slot-3 (my-branch)`.
 
@@ -206,7 +208,7 @@ A person can do the same in the live view, so point them there when they want to
 
 ## `fastgate drift`
 
-`fastgate drift --base main` looks at the branch's diff for two signs that an agent drifted: a change that weakens a test, such as a new skip or a looser numeric bound (FG1017), and five or more fix or revert commits in a day that keep growing one folder (FG1018). It exits 1 when it finds either, 0 when it finds none and 3 when Git cannot be read. Bare `fastgate drift` compares with `HEAD`, so it sees only uncommitted edits.
+`fastgate drift --base main` looks at the branch's diff for two signs that an agent drifted: a change that weakens a test, such as a new skip or a looser numeric bound (FG1017), and five or more fix or revert commits in a day that keep growing one folder (FG1018). It exits 1 when it finds either, 0 when it finds none and 3 when Git cannot be read. A Rust iterator call such as `items.skip(1)` is allowed. Adding `#[ignore]` still counts. Bare `fastgate drift` compares with `HEAD`, so it sees only uncommitted edits.
 
 Run it before you hand over a branch, beside `fastgate gate --delta main`. A finding is a question to answer in your reply, not a failure to hide: say why the test changed, or undo the change.
 

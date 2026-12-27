@@ -299,3 +299,30 @@ fn a_green_end_beside_a_red_one_of_the_same_run_says_why_it_kept_no_pass() {
     let (_, told) = case.told(Asks::All, || case.green(), beside);
     assert_eq!(told.kept, Some(Ok(())));
 }
+
+#[test]
+fn only_an_edit_during_a_failed_run_marks_its_result_as_stale() {
+    for edit in [false, true] {
+        let case = Case::new();
+        let checkout = &case.checkout;
+        let dir = checkout.claim("run");
+        let lang = StubRust::default();
+        let languages = Languages::new().with(&lang);
+        let mut run = checkout.run(&checkout.home, &dir, &languages);
+        run.decide_all(&checkout.asked(&checkout.names[..1]));
+        if edit {
+            checkout.write("read.txt", "after");
+        }
+        let report = Report {
+            targets: vec![case.red()],
+            ..passing_report(&["t.unit"])
+        };
+        let result = run.finish(&report, Ok(()));
+        assert!(result.stored.is_empty());
+        let stale = result.stale_shared_build;
+        assert_eq!(stale.len(), usize::from(edit));
+        if edit {
+            assert_eq!(stale[0].1.files, ["read.txt"]);
+        }
+    }
+}

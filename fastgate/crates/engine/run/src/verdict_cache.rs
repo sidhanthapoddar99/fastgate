@@ -801,6 +801,29 @@ impl<'a> Run<'a> {
         }
     }
 
+    fn shared_change(&mut self, target: &TargetReport, before: &Snapshot) -> Option<&'static str> {
+        let shared = target.shared_build.as_ref()?;
+        let start = self
+            .starting_snapshots
+            .get(&target.name)
+            .map(String::as_str);
+        let (why, change) = proof::shared_build_check(shared, before, start)?;
+        if let Some(change) = change {
+            let (files, unnamed) = match change {
+                SharedChange::Compiler => (Vec::new(), None),
+                SharedChange::Folders => self.moved_folders(&target.name, before),
+                SharedChange::Files | SharedChange::Both => self.changed_files_since(before),
+            };
+            let stale = StaleSharedBuild {
+                change,
+                files,
+                unnamed,
+            };
+            self.stale_shared_build.push((target.name.clone(), stale));
+        }
+        Some(why)
+    }
+
     fn publish(
         &mut self,
         target: &TargetReport,
@@ -848,6 +871,9 @@ impl<'a> Run<'a> {
             return Ok("an entry of the skip list matches no case, so its pass is not stored");
         }
         let proved = pass.as_ref().map(|proved| &proved.pass);
+        if target.status == TargetStatus::Failed && unchanged.is_err() {
+            self.tell_edits(&target.name, &pending.before, &after);
+        }
         // A red check deletes the pass although the run moved a file, because the files as they
         // were still have the key of that pass.
         let checked = (unchanged.is_ok() || target.status == TargetStatus::Failed)
@@ -873,30 +899,7 @@ impl<'a> Run<'a> {
         if let Some(why) = self.moves_each_run(&target.name, &pending.before) {
             return Err(why);
         }
-        if let Some(shared) = &target.shared_build
-            && let Some((why, change)) = proof::shared_build_check(
-                shared,
-                &pending.before,
-                self.starting_snapshots
-                    .get(&target.name)
-                    .map(String::as_str),
-            )
-        {
-            if let Some(change) = change {
-                let (files, unnamed) = match change {
-                    SharedChange::Compiler => (Vec::new(), None),
-                    SharedChange::Folders => self.moved_folders(&target.name, &pending.before),
-                    SharedChange::Files | SharedChange::Both => {
-                        self.changed_files_since(&pending.before)
-                    }
-                };
-                let stale = StaleSharedBuild {
-                    change,
-                    files,
-                    unnamed,
-                };
-                self.stale_shared_build.push((target.name.clone(), stale));
-            }
+        if let Some(why) = self.shared_change(target, &pending.before) {
             return Ok(why);
         }
         let extras = match &target.compiled_inputs {

@@ -203,6 +203,7 @@ pub(crate) struct Made {
     pub(crate) rust_scopes: fastgate_lang_rust::cargo::Scopes,
     /// Whether the change is known and holds Go source alone.
     pub(crate) only_go_source: bool,
+    pub(crate) wide: Option<selection::inputs::Wide>,
     /// Untracked paths `selection.ignore-untracked` left out, with --changed.
     skipped_untracked: Option<usize>,
     /// What the change set warns of, such as an index flag that can hide an edit from it.
@@ -224,6 +225,7 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
         base: None,
         rust_scopes: Default::default(),
         only_go_source: false,
+        wide: None,
         skipped_untracked: None,
         warnings: Vec::new(),
         depth: 0,
@@ -375,13 +377,14 @@ pub(super) fn changed_from(
     if let Some(names) = limit {
         plan = fastgate_workspace::select::among(compiled, plan, names);
     }
-    let unverified = unverified.filter(|_| !plan.run.is_empty());
+    let mut unverified = unverified.filter(|_| !plan.run.is_empty());
     let only_go_source = unverified
         .as_ref()
         .is_some_and(|inputs| inputs.all.is_empty())
         && changed.skipped_untracked == 0
         && fastgate_lang_go::changes_are_only_source(&changes);
     let mut warnings = changed.hidden.iter().map(Hidden::warning).collect();
+    let wide = unverified.as_mut().and_then(|inputs| inputs.wide.take());
     let (plan, mut rust_scopes) = match unverified {
         Some(unverified) => fastgate_lang_rust::cargo::scope_changed(
             loaded,
@@ -403,6 +406,9 @@ pub(super) fn changed_from(
         &mut rust_scopes,
     );
     let only_go_source = only_go_source && none;
+    let wide = wide.filter(|hint| {
+        !rust_scopes.contains_key(&hint.target) && plan.run_names().any(|name| name == hint.target)
+    });
     Ok(Made {
         plan,
         seen: Some(seen),
@@ -411,6 +417,7 @@ pub(super) fn changed_from(
         base: Some(changed.base),
         rust_scopes,
         only_go_source,
+        wide,
         skipped_untracked: Some(changed.skipped_untracked),
         warnings,
         depth: repo.prefix.matches('/').count(),
@@ -562,7 +569,13 @@ fn outcome(loaded: &Loaded, made: &Made, (rung, empty): (Rung, bool), word: &str
     for told in super::recipes::always(loaded, runs) {
         body.push_str(&format!("\n{told}\n"));
     }
+    if let Some(wide) = &made.wide {
+        body.push_str(&format!("\n{}\n", wide.reason));
+    }
     let mut o = Outcome::new().text(body).diagnostics(warnings);
+    if let Some(wide) = &made.wide {
+        o = o.field("wide_selection", &wide.reason);
+    }
     for (key, value) in json::plan(compiled, &times, &made.plan) {
         o = o.field(key, value);
     }
