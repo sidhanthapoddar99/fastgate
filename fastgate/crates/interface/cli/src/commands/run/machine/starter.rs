@@ -26,12 +26,23 @@ struct Starter<'a> {
 pub(super) type BuildLane = Option<Result<Held, String>>;
 
 /// Keep all three guards through reporting. Release the lease before the lane and interrupt handler.
-struct Grant {
+pub(in crate::commands::run) struct Grant {
+    waited: bool,
     lease: Lease,
     lane: BuildLane,
     interrupt: Interrupt,
     asked: Request,
 }
+
+/// A first look can be stale after admission. A last round is already
+/// checking work that started, so it must keep its original selection.
+pub(in crate::commands::run) enum Turn {
+    First,
+    Reselected(Box<Grant>),
+    Last,
+}
+
+pub(in crate::commands::run) type Attempt = ControlFlow<Box<Grant>, Outcome>;
 
 pub(super) fn run(
     ctx: &Ctx<'_>,
@@ -39,7 +50,8 @@ pub(super) fn run(
     queue: &Queue,
     work: &Work<'_>,
     mut warnings: Vec<Diagnostic>,
-) -> Result<Outcome, Failure> {
+    turn: Turn,
+) -> Result<Attempt, Failure> {
     let graph = launch_graph(work, &mut warnings);
     let queue = scoped_queue(ctx, queue, work, graph.is_some(), &mut warnings)?;
     let starter = Starter {
@@ -49,11 +61,37 @@ pub(super) fn run(
         queue: &queue,
     };
     let (request, role, history) = starter.size(graph, &mut warnings)?;
-    let mut grant = match starter.admit(request, &mut warnings)? {
-        Break(outcome) => return Ok(outcome),
+    let last = matches!(turn, Turn::Last);
+    let mut grant = match starter.take(request, turn, &mut warnings)? {
+        Break(outcome) => return Ok(Continue(outcome)),
         Continue(grant) => grant,
     };
-    starter.supervise(&mut grant, role, history, warnings)
+    if grant.waited && !last && !work.audit && changed(work) {
+        return Ok(Break(Box::new(grant)));
+    }
+    starter
+        .supervise(&mut grant, role, history, warnings)
+        .map(Continue)
+}
+
+/// Changes to files can only change a selection made against a reference.
+/// Check the checkout after a wait, never on the ordinary start path.
+fn changed(work: &Work<'_>) -> bool {
+    if !work.loaded.unchanged() {
+        return true;
+    }
+    if !work.args.is_some_and(|args| args.contains_id("changed")) {
+        return false;
+    }
+    let Ok(repo) = work.checkout.repo() else {
+        return true;
+    };
+    if repo.head().ok().flatten().as_deref() != work.commit {
+        return true;
+    }
+    let moved = fastgate_run::verdict_cache::checkout_moved(work.loaded, work.started);
+    repo.offer_listing();
+    moved || fastgate_lang_rust::cargo::workspace_moved(work.started)
 }
 
 fn scoped_queue(
@@ -121,6 +159,25 @@ impl Starter<'_> {
         Ok((request, role, history))
     }
 
+    fn take(
+        &self,
+        request: Request,
+        turn: Turn,
+        warnings: &mut Vec<Diagnostic>,
+    ) -> Result<ControlFlow<Outcome, Grant>, Failure> {
+        if let Turn::Reselected(mut held) = turn {
+            let work = self.work;
+            let shared = builds::shares(&work.loaded.config, &work.picked.targets, work.checkout);
+            if held.lease.covers(&request) && held.lane.is_some() == shared {
+                held.waited = false;
+                held.asked = request;
+                return Ok(Continue(*held));
+            }
+            drop(held);
+        }
+        self.admit(request, warnings)
+    }
+
     fn admit(
         &self,
         mut request: Request,
@@ -129,7 +186,8 @@ impl Starter<'_> {
         let (ctx, queue, work) = (self.ctx, self.queue, self.work);
         let asked = request.clone();
         let target = self.target();
-        let (interrupt, limit, lane) = self.take_lane(&request, target)?;
+        let mut waited = false;
+        let (interrupt, limit, lane) = self.take_lane(&request, target, &mut waited)?;
         // The wait for a lane is a stage of its own, because the run is not in the queue yet.
         let _admit = fastgate_base::trace::span("queue_admission");
         request.builds = builds::first_build(self.home, work, &lane);
@@ -144,6 +202,7 @@ impl Starter<'_> {
             return Err(fault(format!("the run could not start in time: {why}")));
         }
         let mut observe = |verdict: &fastgate_schedule::schedule::Verdict| {
+            waited = true;
             ctx.admission.observe_in(queue, &asked.run, target, verdict)
         };
         if !work.loaded.project.resource.is_empty() {
@@ -178,6 +237,7 @@ impl Starter<'_> {
         let lease =
             admitted.map_err(|fault| queue_fault(ctx.admission.not_admitted(&asked.run, fault)))?;
         Ok(Continue(Grant {
+            waited,
             lease,
             lane,
             interrupt,
@@ -196,6 +256,7 @@ impl Starter<'_> {
         &self,
         request: &Request,
         target: &str,
+        waited: &mut bool,
     ) -> Result<(Interrupt, Instant, BuildLane), Failure> {
         let (ctx, home, queue, work) = (self.ctx, self.home, self.queue, self.work);
         let timeout =
@@ -207,6 +268,7 @@ impl Starter<'_> {
         // memory, and because cores that it held in a wait for a lane would be missing in the lane.
         let shares = builds::shares(&work.loaded.config, &work.picked.targets, work.checkout);
         let mut waits = |reason| {
+            *waited = true;
             ctx.admission.observe_lane(&request.run, target, reason);
             !interrupt.requested()
         };

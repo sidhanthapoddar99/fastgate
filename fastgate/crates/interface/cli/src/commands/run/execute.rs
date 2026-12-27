@@ -143,26 +143,37 @@ fn begin(
             .then(|| head_of(checkout))
             .flatten()
     };
-    let begun = Begun {
+    origin(
+        ctx,
+        loaded,
+        checkout,
+        selected,
+        (&home, &project, commit.as_deref()),
+    );
+    Ok(Begun {
         _logs: logs,
         home,
         project,
         started,
         fresh_id,
         commit,
-    };
-    origin(ctx, loaded, checkout, selected, &begun);
-    Ok(begun)
+    })
 }
 
-fn origin(ctx: &Ctx, loaded: &Loaded, checkout: &Checkout, selected: &Selected<'_>, begun: &Begun) {
+fn origin(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    checkout: &Checkout,
+    selected: &Selected<'_>,
+    (home, project, commit): (&Home, &ProjectId, Option<&str>),
+) {
     if let Some(live) = ctx.live {
         let filter = selected.filter.as_ref();
         live.origin(runview::costs::Origin {
-            home: begun.home.clone(),
-            project: begun.project.clone(),
+            home: home.clone(),
+            project: project.clone(),
             root: loaded.root.clone(),
-            commit: begun.commit.clone(),
+            commit: commit.map(str::to_owned),
             filter: filter
                 .map(|filter| session::kept_filter(&loaded.config, filter).shown(str::to_owned)),
             args: runview::costs::own_args("run", session::run_redactor(&loaded.config, filter)),

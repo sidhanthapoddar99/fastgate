@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Fixed
+
+- When files or settings change while `fastgate run` waits, it chooses checks again before starting. It keeps its place if the same grant covers the new work. `fastgate why --run` explains the new selection.
+
 ## 0.9.9
 
 Changed

@@ -195,8 +195,10 @@ fn a_manifest_edit_that_widens_the_selection_during_the_wait_is_seen() {
         write_crate(project.outside.path(), "outer", &uses, "");
         generate_lockfile(project.root());
     });
-    assert_eq!((exit, project.full_answers()), (3, 2), "{report}");
-    assert!(project.noted("ran").is_empty(), "{report}");
+    // The new manifest is too recent to hand the revised answer to the worker.
+    assert_eq!(exit, 0, "{report}");
+    assert!((2..=3).contains(&project.full_answers()), "{report}");
+    both_ran(&project, &report);
 }
 
 /// Cargo may have read the manifest as it was before its last change.
@@ -217,6 +219,12 @@ fn an_answer_is_not_kept_when_a_manifest_may_have_changed_under_the_call() {
 fn a_source_edit_during_the_wait_is_seen_with_the_answer_kept() {
     let project = Project::quiet(ONE);
     let (report, exit) = project.waits(&RUN, || project.edit("beta", "edited"));
-    assert_eq!((exit, project.full_answers()), (3, 1), "{report}");
-    assert!(project.noted("ran").is_empty(), "{report}");
+    assert_eq!((exit, project.full_answers()), (0, 1), "{report}");
+    both_ran(&project, &report);
+}
+
+fn both_ran(project: &Project, report: &Value) {
+    let mut ran = project.noted("ran");
+    ran.sort();
+    assert_eq!(ran, ["alpha", "beta"], "{report}");
 }

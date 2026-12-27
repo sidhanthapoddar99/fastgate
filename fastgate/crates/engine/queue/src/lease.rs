@@ -56,6 +56,15 @@ pub struct Lease {
 }
 
 impl Lease {
+    /// Whether a grant still covers a request after the caller chose its checks again.
+    pub fn covers(&self, request: &fastgate_schedule::Request) -> bool {
+        let (ticket, ask) = (&self.record().ticket, &request.ask);
+        ask.memory <= self.memory()
+            && ask.threads_min <= self.threads()
+            && (&ask.slots, &ask.shared_memory) == (&ticket.ask.slots, &ticket.ask.shared_memory)
+            && (request.cap, request.checkout_cap) == (ticket.cap, ticket.checkout_cap)
+    }
+
     /// Permanently return CPU capacity this run can no longer use. Keep the original
     /// grant for worker verification, memory accounting and the locked lease file.
     pub fn narrow(&self, remaining: u32) -> fastgate_diag::Result<()> {

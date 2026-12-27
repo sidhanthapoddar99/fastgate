@@ -61,6 +61,15 @@ static IN_VAIN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 /// Where this process keeps answers for later commands, when it may.
 static ON_DISK: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// A dependency's manifest can lie outside the checkout. The workspace
+/// that selected tests before admission still needs to cover that edit.
+pub fn workspace_moved(since: SystemTime) -> bool {
+    let before = fastgate_base::time::unix(since);
+    lock(&ANSWERS)
+        .values()
+        .any(|answer| proof::workspace(&answer.inventory, before).is_none())
+}
+
 /// Every answer this process holds and what it waited for in vain, for a worker to [`receive`].
 /// Empty when there is neither.
 pub fn answers() -> Vec<u8> {

@@ -71,7 +71,16 @@ pub(in crate::commands) fn run(
         answers_always: false,
         audit: true,
     };
-    let outcome = machine::launch(&coordinator(ctx), &home, &queue, &work, None)?;
+    let outcome = machine::launch(
+        &coordinator(ctx),
+        &home,
+        &queue,
+        &work,
+        None,
+        machine::Turn::First,
+    )?
+    .continue_value()
+    .ok_or_else(machine::unleased)?;
     Ok((outcome, read(folder.path())?))
 }
 
