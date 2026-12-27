@@ -214,7 +214,7 @@ Red and green in one state, 1 of 1. The time is the target's own, from its start
 
 1. Take the first cause, and read all of it with `fastgate analyze run <last ID>`.
 2. A cause in several worktrees over several days is not one agent's change. Fix it on the main branch.
-3. A check that was red and green in one state is likely unsteady. Clean worktrees at the same commit can match. A worktree with local edits compares only with itself. The failed case named by `improve` may have run on only one side of the comparison. Check first that no file was reverted or deleted in between, because the records do not say so. Then make the named case steady (`07_flaky-and-slow.md`).
+3. A check that was red and green in one state is likely unsteady. Clean worktrees at the same commit can match. A worktree with local edits compares only with itself. The failed case below the title in `fastgate improve` may have run on only one side of the comparison. Check first that no file was reverted or deleted in between, because the records do not say so. Then make the named case steady (`07_flaky-and-slow.md`).
 
 ## One run
 
@@ -345,7 +345,7 @@ The runs that chose some of the cases
 
 - The reason names the parts that changed and the first variable or ignored file, and never a changed file that Git tracks. For a run whose report is still there, `fastgate analyze run <ID>` has the whole sentence.
 - A group of tests counts, and so does each check of the other rungs of a gate, such as one linter in one folder. `kind` in the list of checks tells them apart. `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. With `--target` only that group of tests counts.
-- Two runs are in the same state when the command, the worktree, the commit, the version of fastgate, the number of uncommitted files and the time the newest was saved are the same. That holds for a checkout without an uncommitted file too. An older run in such a checkout does not say its state.
+- Two runs are in the same state when the command, the commit, the version of fastgate, the number of uncommitted files and the time the newest was saved are the same. With local edits the worktree must match too. That holds for a checkout without an uncommitted file too. An older run in such a checkout does not say its state.
 
 ## Traps
 

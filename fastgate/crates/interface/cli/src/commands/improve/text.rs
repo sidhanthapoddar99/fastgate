@@ -59,7 +59,7 @@ const OLDER: &str = "older: its target got slower before the last 7 days. `fastg
 fn write(body: &mut String, list: &List, change: &Change, all: bool) {
     let time = time(change.time_ms, change.no_time);
     let _ = writeln!(body, "{time:>TIME$}  {}", change.title);
-    if change.cause == Some(Rule::UnopenedRecipe)
+    if matches!(change.cause, Some(Rule::UnopenedRecipe | Rule::RedAndGreen))
         && let Some(msg) = &change.message
     {
         let _ = writeln!(body, "{:UNDER$}{msg}", "");

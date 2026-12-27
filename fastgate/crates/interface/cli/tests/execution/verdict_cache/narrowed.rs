@@ -538,7 +538,12 @@ fn only_a_previous_pass_of_this_case_on_these_inputs_is_named() {
         "{failed}"
     );
     let advice = crate::common::stdout(&project.sample.run(&["improve"]));
-    assert!(advice.contains("Failed case: alpha alpha"), "{advice}");
+    assert!(
+        advice.lines().any(|line| {
+            line.contains("alpha alpha") && !line.contains("red and green in the same state")
+        }),
+        "{advice}"
+    );
     project.edit("alpha", "a different input");
     let changed = red();
     assert!(changed["previous_pass"].is_null(), "{changed}");
