@@ -1,4 +1,4 @@
-//! A gate can lose its whole worker at the memory cap. The supervisor
+//! A run can lose its whole worker at the memory cap. The supervisor
 //! accepts a borrower's proof only for the exact copies it retired cleanly.
 
 use super::{Home, OpenEnds, ProjectId, keep, names, open};

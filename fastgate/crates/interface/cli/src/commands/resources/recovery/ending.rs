@@ -4,14 +4,27 @@ use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::queue::LEFT_FOR_ANOTHER_HOME};
 use fastgate_queue::Lease;
 use fastgate_resources::Entry;
-use fastgate_store::Home;
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::Loaded;
 use std::collections::BTreeSet;
 
 /// Retires what the worker of `lease` left. A caller whose worker left a report adds a failure here
 /// to that report, so the verdicts that finished stay beside it.
 pub(in crate::commands) fn finish(
     lease: &Lease,
-) -> Result<BTreeSet<fastgate_base::RunId>, Failure> {
+    (home, project, loaded): (&Home, &ProjectId, &Loaded),
+    stopped: bool,
+) -> Result<(), Failure> {
+    let cleanup = retired(lease);
+    if !loaded.project.resource.is_empty() {
+        let clean = cleanup.as_ref().ok().filter(|_| stopped);
+        let place = (home, project, loaded.root.as_path());
+        crate::commands::open_ends::borrowed::finish(place, lease.run(), clean);
+    }
+    cleanup.map(drop)
+}
+
+fn retired(lease: &Lease) -> Result<BTreeSet<fastgate_base::RunId>, Failure> {
     if lease.external_memory() == 0 {
         return Ok(BTreeSet::new());
     }

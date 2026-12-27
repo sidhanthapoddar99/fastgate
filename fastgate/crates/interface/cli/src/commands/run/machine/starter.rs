@@ -337,7 +337,7 @@ impl Starter<'_> {
             ctx,
             &mut grant.lease,
             &output,
-            work,
+            (self.home, work),
             (&plan, role),
             &grant.interrupt,
             &mut peaks,

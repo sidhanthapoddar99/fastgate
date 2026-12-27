@@ -10,7 +10,7 @@ Changed
 
 Fixed
 
-- A memory retry or the next run after Ctrl-C can reuse checks that finished while another check still used the same service. Fastgate verifies the service cleanup and the inputs first. `fastgate resources status` explains how long it keeps a service for reuse.
+- A gate retry or the next run after a memory stop or Ctrl-C can reuse checks that finished while another check still used the same service. Fastgate verifies the service cleanup and the inputs first. `fastgate resources status` explains how long it keeps a service for reuse.
 - Fastgate no longer tells Jest to accept an empty run when a test file is present, correcting a false green in 0.9.9. Vitest and Bun follow the same rule. If the tool fails to discover any tests, the report names a file to check.
 - A fresh project with a plain Vitest, Jest or Bun test script now gets its native test group before the first test exists. A whole pytest or web group can report `no test here yet`. The first failing test turns the gate red without a second `fastgate init`.
 - When files or settings change while `fastgate run` waits, it chooses checks again before starting. It keeps its place if the same grant covers the new work. `fastgate why --run` explains the new selection.

@@ -873,7 +873,7 @@ fn supervised(
     ctx: &Ctx<'_>,
     lease: &mut Lease,
     output: &File,
-    work: &Work<'_>,
+    (home, work): (&Home, &Work<'_>),
     (plan, role): (&crate::frame::WorkerPlan, Role),
     interrupt: &fastgate_queue::launch::Interrupt,
     peaks: &mut [Option<u64>],
@@ -909,8 +909,10 @@ fn supervised(
     // The worker's end is read before its servers retire, so an interrupt during a slow cleanup
     // cannot make its finished report read as interrupted.
     let interrupted = interrupt.requested();
-    let cleanup = match recovery::finish(lease) {
-        Ok(_) => Vec::new(),
+    let stopped = interrupted || matches!(&finished, Ok(Some(end)) if end.stopped_at_cap());
+    let place = (home, work.project, work.loaded);
+    let cleanup = match recovery::finish(lease, place, stopped) {
+        Ok(()) => Vec::new(),
         // A run that started keeps its report, and the failure is added beside its verdicts.
         Err(failure) if started(&finished) => failure.0,
         Err(failure) => return Err(recovery::with_launch_error(&finished, failure)),

@@ -280,7 +280,7 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    /// Only the outer process can see the end of a gate worker killed by the cap.
+    /// Only the outer process can see the end of a worker killed by the cap.
     pub(super) fn note_borrower(&self, batch: &Batch, id: &JobId, result: &Settled) {
         let Settled::Judged(packet) = result else {
             return;
@@ -290,7 +290,7 @@ impl Driver<'_, '_> {
         };
         if packet.exit == 0
             && batch.results.len() + 1 < batch.places.len()
-            && super::super::super::is_gate(self.lease)
+            && self.owns_grant()
             && !self.interrupt.requested()
             && fastgate_diag::exit_code(&batch.warnings) == 0
             && let Some(copies) = batch.services.pending_copies(self.work.loaded, id)

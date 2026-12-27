@@ -78,17 +78,11 @@ impl Coordinator<'_, '_> {
         if settled.is_err() {
             report.tell_failed(&failed);
         }
-        let cleanup = crate::commands::resources::recovery::finish(lease);
+        let place = (self.home, self.project, &self.inputs.loaded);
+        let stopped = stop.is_some() || interrupt.requested();
+        let cleanup = crate::commands::resources::recovery::finish(lease, place, stopped);
         if stop.is_some() && !report.is_red() && failed.is_empty() {
             stopped_everywhere(self.home, self.project, lease.run().as_str());
-        }
-        if !self.inputs.loaded.project.resource.is_empty() {
-            let clean = cleanup
-                .as_ref()
-                .ok()
-                .filter(|_| stop.is_some() || interrupt.requested());
-            let place = (self.home, self.project, self.inputs.loaded.root.as_path());
-            crate::commands::open_ends::borrowed::finish(place, lease.run(), clean);
         }
         if report.needs_service_reservation
             && settled.is_ok()
@@ -121,8 +115,8 @@ impl Coordinator<'_, '_> {
         }
         let settled = settled.map_err(|failure| stop.map_or(failure, |stop| stop.fault(twice)));
         match (settled, cleanup) {
-            (Ok(()), cleanup) => cleanup.map(|_| None),
-            (Err(failure), Ok(_)) => Err(failure),
+            (Ok(()), cleanup) => cleanup.map(|()| None),
+            (Err(failure), Ok(())) => Err(failure),
             (Err(mut failure), Err(cleanup)) => {
                 failure.0.extend(cleanup.0);
                 Err(failure)

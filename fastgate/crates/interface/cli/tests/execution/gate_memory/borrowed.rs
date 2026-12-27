@@ -8,6 +8,8 @@ use crate::common::{
     interrupt::interrupt_when,
 };
 
+mod shares;
+
 const SERVICE: &str = "\
 services:
   server:
@@ -217,20 +219,23 @@ fn a_database_check_passes_once_across_a_memory_retry() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let sample = database();
+    check_database(&database());
+}
+
+fn check_database(sample: &Sample) {
     let host = super::super::services_live::docker_host();
     let command = || {
         let mut cmd = sample.kept_command();
         cmd.env("DOCKER_HOST", &host);
         cmd
     };
-    let (doc, exit) = beside_with(&sample, &mut command());
+    let (doc, exit) = beside_with(sample, &mut command());
     let cleanup = command().args(["resources", "gc"]).output().unwrap();
     assert!(cleanup.status.success(), "{cleanup:?}");
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(said(&doc, "FG8038").len(), 1, "{doc}");
-    let early = read(&sample, ".git/early");
-    let work = read(&sample, ".git/work");
+    let early = read(sample, ".git/early");
+    let work = read(sample, ".git/work");
     crate::common::assert_reused(&doc["rungs"][2]["details"], &["api.early"]);
     assert_eq!(early.lines().count(), 1, "{doc}");
     assert_eq!(work, early.repeat(2), "{doc}");
