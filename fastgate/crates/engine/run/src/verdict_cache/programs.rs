@@ -33,7 +33,11 @@ impl Run<'_> {
 
     /// What a runner may do with the test programs of `target`. Returns `None` for targets that do
     /// not use per-program passes, during read audits, or without evidence.
-    pub(crate) fn programs(&self, target: &str) -> Option<Programs> {
+    pub(crate) fn programs(
+        &self,
+        target: &str,
+        share: &dyn crate::machine::Share,
+    ) -> Option<Programs> {
         if self.audit || !self.uses_programs(target) {
             return None;
         }
@@ -83,7 +87,7 @@ impl Run<'_> {
             before_inputs,
             graph,
             reds,
-            decide::first_rate(),
+            (decide::first_rate(), share.allowance()),
         ))
     }
 

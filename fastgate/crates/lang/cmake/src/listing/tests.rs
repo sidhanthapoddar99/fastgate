@@ -181,3 +181,23 @@ fn a_test_that_needs_one_outside_the_second_attempt_is_known() {
     assert_eq!(tests.folder(id("a")), Some(PathBuf::from("/b/tests")));
     assert_eq!(tests.folder(id("b")), None);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn program_rechecks_do_not_group_tests_that_claim_slots_or_an_exclusive_resource() {
+    let list = r#"{"kind":"ctestInfo","tests":[
+        {"name":"free"},
+        {"name":"serial","properties":[{"name":"RUN_SERIAL","value":true}]},
+        {"name":"locked","properties":[{"name":"RESOURCE_LOCK","value":["port"]}]},
+        {"name":"gpu","properties":[{"name":"RESOURCE_GROUPS","value":["gpus:1"]}]},
+        {"name":"slots","properties":[{"name":"PROCESSORS","value":2}]}
+    ]}"#;
+    let tests = Tests::read(list, Path::new("/b")).unwrap();
+    let restricted = tests.restricted();
+    let eligible: Vec<_> = tests
+        .ids()
+        .iter()
+        .map(|id| !restricted.contains(id))
+        .collect();
+    assert_eq!(eligible, [true, false, false, false, false]);
+}

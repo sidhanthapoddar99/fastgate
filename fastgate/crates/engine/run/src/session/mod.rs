@@ -852,10 +852,12 @@ fn start(
         .filter(|_| req.targets.len() == 1 && t.part.is_none() && t.run.wrap.is_empty())
         .and_then(|cache| cache.probes(t.name));
     let looked = cache.as_deref();
-    let programs = looked.and_then(|cache| cache.programs(t.name)).or_else(|| {
-        req.program_reds
-            .map(|make| crate::contract::Programs::reds_only(make(t.name)))
-    });
+    let programs = looked
+        .and_then(|cache| cache.programs(t.name, t.share))
+        .or_else(|| {
+            req.program_reds
+                .map(|make| crate::contract::Programs::reds_only(make(t.name)))
+        });
     let leads_back = match t.run.wrap.is_empty() {
         true => Some(true),
         false => looked.and_then(|cache| cache.leads_back(t.name)),

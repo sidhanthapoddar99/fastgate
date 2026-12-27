@@ -200,6 +200,8 @@ On Windows, if you edit an ignored file in place without changing its size, keep
 
 ## How fastgate checks itself
 
+When a CMake edit rebuilds one program, fastgate can recheck several other CTest programs together. Each matching program still has a one-in-a-hundred chance. Programs with similar past durations share a draw up to the available threads and memory. Tests with a lock, extra slots or no timing keep separate draws. A single run can therefore check several slow programs. CTest still controls how they run.
+
 In about one run in a hundred it runs one reused check again and compares. When the two differ, it deletes every stored pass of the check, and after a second time within 30 days the check reuses nothing for 30 days. To compare a result yourself, run `fastgate run api.unit --no-cache`. It runs fresh and saves no pass.
 
 | Code | What happened | Do |

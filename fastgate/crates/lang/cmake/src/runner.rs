@@ -230,6 +230,18 @@ impl CmakeRunner<'_> {
             reds: reds::Reds::new(ctx.programs),
             width,
         };
+        let link = built.dir.with_file_name(crate::sharing::paths::LINK);
+        let clashes = if width > 1 {
+            let places = [built.dir.as_path(), ctx.root, &link];
+            Some(crate::clashes::Clashes::load(
+                &(self.builds)()?,
+                ctx.target,
+                &tests,
+                places,
+            ))
+        } else {
+            None
+        };
         let folders = chosen.iter().filter_map(|id| tests.folder(id));
         let look = fastgate_base::trace::target_span("cmake_folders_look", ctx.target);
         let before = leftovers::Before::look(&place.built.dir, folders);
@@ -237,14 +249,14 @@ impl CmakeRunner<'_> {
         #[cfg(target_os = "linux")]
         let (decided, kept) = {
             let _decide = fastgate_base::trace::target_span("cmake_programs_decide", ctx.target);
-            programs::decide(&place, &mut chosen)
+            programs::decide(&place, &mut chosen, clashes.as_ref())
         };
         #[cfg(not(target_os = "linux"))]
         let kept: Vec<CaseResult> = Vec::new();
         // CTest reads a choice of no test as a choice of every test.
         let ran = match chosen.is_empty() {
             true => Ok((Ended::of_nothing().end, Vec::new())),
-            false => self.run(&place, &chosen, &before, sink),
+            false => self.run(&place, &chosen, &before, clashes, sink),
         };
         place.reds.all_ended();
         let (mut end, warnings) = ran?;

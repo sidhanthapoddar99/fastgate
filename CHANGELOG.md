@@ -4,6 +4,7 @@
 
 Changed
 
+- CTest programs with similar durations can share a random recheck when they fit side by side. Each pass keeps its one-in-a-hundred chance. Slow rechecks interrupt fewer small edits.
 - On Linux, shared Rust build lanes now remove Cargo units after five later days of compiling without using them. Units Cargo finds fresh stay in use. Switching back to an older compiler or set of packages can require a rebuild.
 - Rust tests in a linked worktree can now reuse a pass from the main checkout or another named branch at the same commit. Cargo still checks the scripts in the receiving lane. A cold lane that needs other packages builds normally.
 - On Linux a fresh linked worktree can reuse a whole Rust test pass when only Git watch paths differ. Cargo checks the build scripts in this worktree first. If their directives or generated files differ, fastgate builds and tests normally.
@@ -14,6 +15,7 @@ Changed
 
 Fixed
 
+- A pytest group that starts on one thread can now give waiting files to another worker when a second thread comes free. Tests within each file keep their order.
 - On Linux the queue now counts busy time on the CPUs a run can use. Two runs on separate CPU sets can use their cores together. Runs that share a limited set no longer get its full width twice.
 - A run and gate now remember project modules reported by pytest, Vitest and Jest, including inputs outside declared boundaries. Editing a Markdown example collected by pytest also brings its group back. Keep declaring cross-boundary imports for a first run on a new machine.
 - Ctrl-C ends a merge lock wait promptly. A stopped recipe gets a chance to clean up before the run ends. On Unix a timed-out tool probe also stops descendants in its process group.

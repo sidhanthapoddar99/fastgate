@@ -124,3 +124,58 @@ fn a_process_that_dies_right_after_its_claim_leaves_no_green_run() {
         assert!(!dies || processes(&ran) > 3, "{}", ran.log);
     }
 }
+
+/// A second target owns the other slot until the first file has begun.
+/// The first file can only finish after another process runs the last one.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn one_worker_can_give_its_last_files_to_a_slot_that_came_free() {
+    let first = r#"import socket, pathlib
+def test_first():
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind('.git/last')
+        server.listen()
+        server.settimeout(10)
+        pathlib.Path('.git/release').write_text('go\n')
+        with server.accept()[0] as peer:
+            assert peer.recv(1) == b'x'
+"#;
+    let last = r#"import socket
+def test_last():
+    with socket.socket(socket.AF_UNIX) as peer:
+        peer.connect('.git/last')
+        peer.sendall(b'x')
+"#;
+    let suite = Suite::new(&[("test_a.py", first), ("test_z.py", last)]);
+    suite.0.machine("cpu=2");
+    let root = suite.0.dir.path();
+    let fifo = std::process::Command::new("mkfifo")
+        .current_dir(root)
+        .arg(".git/release")
+        .status();
+    assert!(fifo.unwrap().success());
+    let helper = "custom:\n  helper: {type: test, parallel: false, run: [sh, -c, 'read signal < .git/release'], reads: []}\n";
+    let py = super::boundary("case-limit: 20s", "");
+    suite.config(("", &format!("{py}{helper}")));
+    known_times(&suite);
+    let ran = suite.launch(
+        root,
+        &["run", "py.helper", "py.unit", "--json", "--no-fail-fast"],
+    );
+    assert_eq!(ran.exit, 0, "{:#}\n{}", ran.doc, ran.log);
+    assert_eq!(suite.records()["groups"].as_array().unwrap().len(), 2);
+}
+
+/// Replay a pair of expensive files without making this test wait for a slow first run.
+#[cfg(target_os = "linux")]
+fn known_times(suite: &Suite) {
+    let (home, project) = suite.kept();
+    let (folder, _) = home.cache_dir(super::CacheShare::Pytest, &project).unwrap();
+    let file = serde_json::json!({"ms": 5000, "passed": true, "own": false, "needs": null});
+    let record = serde_json::json!({
+        "start": 200, "files": {"test_a.py": file, "test_z.py": file},
+        "groups": [["test_a.py", "test_z.py"]]
+    });
+    std::fs::write(folder.join("py.unit.json"), record.to_string()).unwrap();
+}

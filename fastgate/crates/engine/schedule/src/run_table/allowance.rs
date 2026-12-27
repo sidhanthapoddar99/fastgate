@@ -15,6 +15,9 @@ pub struct Allowance {
 }
 
 impl Allowance {
+    /// What a thread of a run with no measured memory requirement costs.
+    pub const THREAD_MEMORY: u64 = 2 << 30;
+
     /// What a process that may take `each` bytes is charged.
     pub fn charge(&self, each: u64) -> u64 {
         self.most.map_or(each, |most| each.min(most))
