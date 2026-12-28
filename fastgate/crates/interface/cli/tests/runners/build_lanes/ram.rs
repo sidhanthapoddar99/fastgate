@@ -1,10 +1,16 @@
 //! The lane keeps a disk seed for each checkout even when rustc writes its next session in RAM.
 
 use super::{Lab, RUN, Report};
+use crate::common::has_swap;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// A lab where RAM builds are possible.
+fn lab() -> Option<Lab> {
+    if has_swap() { None } else { Lab::silent() }
+}
 
 fn budget(lab: &Lab, gib: u32) {
     lab.settings(&format!(
@@ -62,7 +68,7 @@ fn ram(lab: &Lab, tree: &Path) -> PathBuf {
 
 #[test]
 fn linked_edits_use_ram_only_after_a_disk_seed_and_a_positive_budget() {
-    let Some(lab) = Lab::silent() else { return };
+    let Some(lab) = lab() else { return };
     let a = lab.checkout("a", 2);
     budget(&lab, 0);
     build(&lab, &a).built_in(1, 0);
@@ -85,7 +91,7 @@ fn linked_edits_use_ram_only_after_a_disk_seed_and_a_positive_budget() {
 
 #[test]
 fn alternating_checkouts_seed_only_their_own_units_and_run_their_own_programs() {
-    let Some(lab) = Lab::silent() else { return };
+    let Some(lab) = lab() else { return };
     budget(&lab, 2);
     let (a, b) = (lab.checkout("a", 2), lab.checkout("b", 3));
     build(&lab, &a).built_in(1, 0);
@@ -112,7 +118,7 @@ fn alternating_checkouts_seed_only_their_own_units_and_run_their_own_programs() 
 
 #[test]
 fn a_lane_that_was_removed_and_filled_again_gives_each_edit_its_own_result() {
-    let Some(lab) = Lab::silent() else { return };
+    let Some(lab) = lab() else { return };
     budget(&lab, 2);
     let a = lab.checkout("a", 2);
     build(&lab, &a).built_in(1, 0);
@@ -163,7 +169,7 @@ fn goes_on(lab: &Lab, tree: &Path) {
 
 #[test]
 fn a_disk_build_after_an_edit_that_did_not_compile_leaves_ram_usable() {
-    let Some(lab) = Lab::silent() else { return };
+    let Some(lab) = lab() else { return };
     let a = with_links(&lab);
     budget(&lab, 0);
     Lab::give(&a, 4, 4);
@@ -174,7 +180,7 @@ fn a_disk_build_after_an_edit_that_did_not_compile_leaves_ram_usable() {
 
 #[test]
 fn a_lane_cleaned_under_its_ram_links_gives_a_normal_compile() {
-    let Some(lab) = Lab::silent() else { return };
+    let Some(lab) = lab() else { return };
     let a = with_links(&lab);
     let units: BTreeSet<_> = sessions(&disk(&lab))
         .iter()

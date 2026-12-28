@@ -40,11 +40,7 @@ fn native_cargo_uses_an_explicit_ram_budget_and_reports_the_checkout() {
     let runtime = sample.runtime();
     let space = rustix::fs::statvfs(&runtime).expect("fixture tmpfs space");
     let free = space.f_bavail.saturating_mul(space.f_frsize);
-    let swap = fs::read_to_string("/proc/swaps").expect("host swap status");
-    if common::guard_off()
-        || swap.lines().skip(1).any(|line| !line.trim().is_empty())
-        || free < 2 << 30
-    {
+    if common::guard_off() || common::has_swap() || free < 2 << 30 {
         return;
     }
     edit(&sample);
@@ -68,10 +64,12 @@ fn native_cargo_uses_an_explicit_ram_budget_and_reports_the_checkout() {
 
 fn edit(sample: &Sample) {
     let runtime = sample.runtime();
-    let vars = [(
-        "FASTGATE_PRIVATE_QUEUE",
-        runtime.to_str().expect("runtime path"),
-    )];
+    let queue = runtime.to_str().expect("runtime path");
+    // Cargo keeps no incremental files by itself where `CI` is set.
+    let vars = [
+        ("FASTGATE_PRIVATE_QUEUE", queue),
+        ("CARGO_INCREMENTAL", "1"),
+    ];
     let (doc, exit) = run(sample, &[], &vars);
     assert_eq!(exit, 0, "{doc}");
     let disk = sample.dir.path().join("target/debug");
