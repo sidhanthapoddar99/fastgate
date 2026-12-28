@@ -159,3 +159,20 @@ for missing incremental state. Original records lack CPU times for the latter.
 A surviving older seed counts as warm. The experiment assumes no extra disk
 copy on an ordinary successful RAM write. Miss costs and failure handling
 are scenarios. No output here authorizes dropping a real file.
+
+## Keep the whole build folder in RAM
+
+For an interval trace, call `retention.whole.whole_day(builds, profile, budget)`.
+Pass a day's `Build` records in start order, with compilation end, test end
+and separate build and test writes in decimal GB. The budget is in GiB.
+`Profile` supplies the folder size, daily disk seed writes and assumed seconds
+to prepare the seed, restore a folder, rebuild stale inputs and remove a folder.
+
+Each active run pins a full folder through testing. Allow all its new build
+bytes during compilation too, or set `growth` to the fraction held at once.
+Drop the oldest idle folder without saving. A build that cannot fit even
+then writes its changes to disk. Test writes always count. Assume one usable
+seed per day and no extra disk copy on a spill. A restart loses idle folders
+at the middle gap. Set `restart=False` to omit it, or `clear=False` to keep
+idle folders past their last use. The default knows each tree's final use.
+Reported seconds sum the supplied costs without shifting the recorded times.
