@@ -323,6 +323,7 @@ pub fn released(ram: &Path) -> io::Result<()> {
     let boot = crate::store::boot_id().map_err(|e| io::Error::other(e.cause))?;
     let _lock = lock(bucket)?;
     let mut entry = disk::entry(bucket, boot)?;
+    reap(bucket, &mut entry)?;
     let slot = entry
         .packages
         .as_mut()
@@ -335,4 +336,41 @@ pub fn released(ram: &Path) -> io::Result<()> {
     entry.idle = entry.idle.map(|n| n.saturating_sub(slot.bytes));
     slot.bytes = 0;
     disk::save(bucket, &entry)
+}
+
+impl crate::Lease {
+    /// Another run may still be testing after Cargo has released the build lock.
+    /// It keeps the checkout pin. A reader borrows only the package it needs.
+    pub fn finished_notes(&self) -> Option<PathBuf> {
+        let (checkout, identity) =
+            super::resolve_checkout(&self.record().ticket.who.worktree).ok()?;
+        let key = fastgate_store::ProjectId::from_git_common_dir(&checkout).folder_name();
+        let bucket = disk::path(&self.store).join(key);
+        let entry = disk::entry(&bucket, crate::store::boot_id().ok()?).ok()?;
+        (entry.checkout_identity == identity
+            && entry.checkout == checkout
+            && entry.packages.is_some())
+        .then(|| bucket.join(disk::PAYLOAD))
+    }
+}
+
+/// The save path needs the exclusive side before dropping any session.
+pub fn reader(path: &Path, source: &Path) -> io::Result<File> {
+    let payload = parent(parent(path)?)?;
+    let bucket = parent(payload)?;
+    let key = path.strip_prefix(payload).map_err(io::Error::other)?;
+    let boot = crate::store::boot_id().map_err(|d| io::Error::other(d.cause))?;
+    let _lock = lock(bucket)?;
+    let entry = disk::entry(bucket, boot)?;
+    let identity = Identity::of(&source.symlink_metadata()?);
+    entry
+        .packages
+        .as_ref()
+        .and_then(|p| p.slots.get(key))
+        .filter(|s| !s.output && s.identity == identity && s.source == source)
+        .ok_or(rustix::io::Errno::STALE)?;
+    let held = pin(bucket, key)?;
+    held.try_lock_shared()?;
+    rustix::io::fcntl_setfd(&held, rustix::io::FdFlags::empty())?;
+    Ok(held)
 }

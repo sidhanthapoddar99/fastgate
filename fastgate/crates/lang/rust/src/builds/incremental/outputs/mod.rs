@@ -184,3 +184,9 @@ pub(crate) fn owned(unit: &Path, ram: &Path) -> bool {
             && packages::owned(ram, package)
     })
 }
+
+/// rustc failed during this unit, while Cargo still holds its build lock.
+/// Finish the retry at the same path but with no writes through a RAM link.
+pub(super) fn retry(out: &Path) -> io::Result<()> {
+    restore(parent(out)?, true)
+}

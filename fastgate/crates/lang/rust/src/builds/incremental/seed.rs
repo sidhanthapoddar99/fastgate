@@ -37,6 +37,10 @@ pub(super) fn folder(
         for unit in lost(&dest)? {
             renew((dir, source), &dest, &unit)?;
         }
+        for unit in fs::read_dir(&dest)? {
+            let unit = unit?;
+            super::spill::include(&source.join(unit.file_name()), &unit.path())?;
+        }
     }
     Ok((checked(dest)?, pin))
 }

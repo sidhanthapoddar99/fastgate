@@ -175,7 +175,15 @@ pub(super) fn place(
             BuildFolder::Disk(format!("{why}. No RAM folder: {no_ram}")),
             None,
         ),
-        (None, Err(why)) => (BuildFolder::Disk(why), None),
+        (None, Err(why)) => {
+            #[cfg(target_os = "linux")]
+            if why.starts_with("RAM cache placement could not be proved")
+                && let Some(path) = lease.finished_notes()
+            {
+                return (BuildFolder::Read(path, why), None);
+            }
+            (BuildFolder::Disk(why), None)
+        }
     }
 }
 

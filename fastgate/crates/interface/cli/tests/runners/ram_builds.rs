@@ -163,21 +163,29 @@ esac
 }
 
 #[test]
-fn a_full_incremental_folder_retries_the_same_selection_on_disk() {
+fn overlapping_checkout_writes_disk_sessions_without_consuming_the_pinned_copy() {
     let Some(sample) = project() else { return };
-    let tools = tempfile::tempdir().expect("tools");
     let args = ["run", "rust.beta"];
     assert_eq!(finish(command(&sample, None, &args)).1, 0);
-    let shim = r#"
-case "$*" in *--no-run*fastgate-incremental-rustc*)
-    echo '{"reason":"build-finished","success":false}'
-    echo 'error: failed to write: No space left on device (os error 28)' >&2
-    touch retry-was-needed
-    exit 101 ;;
-esac
-"#;
-    let path = fixture::cargo_shim(tools.path(), shim);
-    let (doc, exit) = finish(command(&sample, Some(&path), &args));
+    let root = sample.dir.path();
+    write(root, "beta/src/lib.rs", "#[test] fn one() {}");
+    let (doc, exit) = finish(command(&sample, None, &args));
     assert_eq!(exit, 0, "{doc:#}");
-    assert!(sample.dir.path().join("retry-was-needed").exists());
+    assert_eq!(placements(&doc)[0].0, "ram");
+    let folders = sample.runtime().join("fastgate/queue/v5/ram-builds-v3");
+    let owner = folders.read_dir().unwrap().next().unwrap().unwrap().path();
+    let pin = fs::File::open(owner.join("pin")).unwrap();
+    pin.try_lock().unwrap();
+    let before = fastgate_base::fs::size::allocated(&owner.join("target")).unwrap();
+    write(root, "beta/src/lib.rs", "#[test] fn two() { panic!() }");
+    let (doc, exit) = finish(command(&sample, None, &args));
+    assert_eq!(exit, 1, "{doc:#}");
+    assert_eq!(placements(&doc)[0].0, "disk");
+    assert_eq!(
+        before,
+        fastgate_base::fs::size::allocated(&owner.join("target")).unwrap()
+    );
+    drop(pin);
+    write(root, "beta/src/lib.rs", "#[test] fn three() {}");
+    assert_eq!(finish(command(&sample, None, &args)).1, 0);
 }

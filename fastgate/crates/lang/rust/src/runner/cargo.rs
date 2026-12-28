@@ -476,45 +476,6 @@ pub(super) fn guarded_build(
     compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
     deadline: Instant,
 ) -> fastgate_diag::Result<GuardedBuild> {
-    let build = |args: &[String]| {
-        guarded_attempt(
-            ctx,
-            args,
-            extra_env,
-            funding,
-            (metadata, folders),
-            compiler_cell,
-            deadline,
-        )
-    };
-    let first = build(argv)?;
-    if first.captured.end.exit != Some(101)
-        || first.captured.end.killed
-        || super::had_room(ctx, &first.captured).is_ok()
-    {
-        return Ok(first);
-    }
-    let Some(ram) = ctx.placement.and_then(Placement::ram) else {
-        return Ok(first);
-    };
-    let Some(disk) = crate::builds::without_ram(argv, ram) else {
-        return Ok(first);
-    };
-    ctx.launcher
-        .note("fastgate: the RAM build ran out of room, retrying on the SSD");
-    build(&disk)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn guarded_attempt(
-    ctx: &RunCtx<'_>,
-    argv: &[String],
-    extra_env: &[(String, String)],
-    funding: Option<&Funding>,
-    (metadata, folders): (&Metadata, (&Path, &Path)),
-    compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
-    deadline: Instant,
-) -> fastgate_diag::Result<GuardedBuild> {
     use super::shared::turn::{fund, whole_run};
     use crate::stale_guard::{MAX_CALLS, Session};
     use std::sync::{Arc, Mutex, PoisonError};

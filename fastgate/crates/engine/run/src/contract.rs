@@ -148,7 +148,11 @@ impl RunCtx<'_> {
     pub fn build_ended(&self) {
         if matches!(
             self.placement,
-            None | Some(crate::placement::Placement::Disk(_) | crate::placement::Placement::Ram(_))
+            None | Some(
+                crate::placement::Placement::Disk(_)
+                    | crate::placement::Placement::Read(..)
+                    | crate::placement::Placement::Ram(_)
+            )
         ) {
             let _ = std::fs::File::create(self.invocation_folder.path().join(BUILT));
         }

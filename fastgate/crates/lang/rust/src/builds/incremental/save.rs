@@ -104,7 +104,7 @@ impl Session {
     }
 }
 
-fn lock_name(session: &Path) -> io::Result<PathBuf> {
+pub(super) fn lock_name(session: &Path) -> io::Result<PathBuf> {
     let stem = session
         .file_name()
         .and_then(|s| s.to_str())

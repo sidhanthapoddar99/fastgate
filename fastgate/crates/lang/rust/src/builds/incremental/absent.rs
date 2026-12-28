@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 const REFUSED: &str = "incremental files in RAM require Linux";
 pub(super) const WRAPPER: &str = "fastgate-incremental-rustc";
+pub(super) const READER: &str = "fastgate-reader-rustc";
 
 pub enum Seeds {}
 

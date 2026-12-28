@@ -11,6 +11,8 @@ pub enum Placement {
     Disk(String),
     /// A private build can keep incremental files in this RAM directory.
     Ram(PathBuf),
+    /// Read finished sessions of a concurrent build, writing to disk.
+    Read(PathBuf, String),
     /// In a build folder that the project's checkouts take turns on.
     Lane(Lane),
     /// The parts of one target were placed differently.
@@ -44,7 +46,7 @@ impl Placement {
 
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Disk(_) => "disk",
+            Self::Disk(_) | Self::Read(..) => "disk",
             Self::Ram(_) | Self::Lane(Lane { ram: Some(_), .. }) => "ram",
             Self::Lane(_) => "lane",
             Self::Mixed => "mixed",
@@ -53,7 +55,7 @@ impl Placement {
 
     pub fn reason(&self) -> Option<&str> {
         match self {
-            Self::Disk(reason) => Some(reason),
+            Self::Disk(reason) | Self::Read(_, reason) => Some(reason),
             Self::Lane(lane) => Some(&lane.name),
             Self::Ram(_) | Self::Mixed => None,
         }

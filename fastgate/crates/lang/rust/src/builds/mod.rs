@@ -26,21 +26,15 @@ use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
 /// Makes one folder below the build cache, or says why it could not.
 pub type Entry<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
 
-/// Keep the lane and all project arguments when retrying without the compiler wrapper.
-pub(crate) fn without_ram(args: &[String], ram: &Path) -> Option<Vec<String>> {
-    let pair = lane::config("rustc-wrapper", &ram.join(incremental::WRAPPER));
-    let at = args.windows(2).position(|words| words == pair)?;
-    let mut args = args.to_vec();
-    args.drain(at..at + 2);
-    Some(args)
-}
-
 /// The command line with Cargo's CLI override for a RAM placement or a lane, before the harness's
 /// own arguments, so it affects this invocation without reaching the tests it runs.
 pub fn cargo_command(placement: &Placement, mut args: Vec<String>) -> Vec<String> {
     let mut chosen = match placement {
         Placement::Lane(lane) => lane::cargo_args(lane),
         Placement::Ram(_) => Vec::new(),
+        Placement::Read(dir, _) => {
+            lane::config("rustc-wrapper", &dir.join(incremental::READER)).to_vec()
+        }
         Placement::Disk(_) | Placement::Mixed => return args,
     };
     if let Some(path) = placement.ram() {
@@ -165,6 +159,9 @@ pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Pla
     }
     let ram = |choice, cache: &Path, lane| incremental::prepare(choice, run, cache, lane, entry);
     let placed = match cache {
+        Placement::Read(cache, why) => free_choice(root, run)
+            .and_then(|choice| ram(choice, cache, None))
+            .map(|dir| Placement::Read(dir, why.clone())),
         Placement::Ram(cache) => free_choice(root, run)
             .and_then(|choice| ram(choice, cache, None))
             .map(Placement::Ram),

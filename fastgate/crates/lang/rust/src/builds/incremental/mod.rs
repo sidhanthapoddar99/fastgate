@@ -2,11 +2,13 @@
 //! private folder for its next incremental session. A lost cache needs no repair in
 //! the checkout, and a plain Cargo invocation still sees the last disk sessions.
 
+mod compiler;
 #[cfg(test)]
 mod nested;
 pub(crate) mod outputs;
 mod save;
 mod seed;
+mod spill;
 
 use super::{Config, Entry, cargo_config, free_choice, lane, namespace, namespace_key, rust_build};
 use fastgate_base::fs::{atomic, memory};
@@ -21,6 +23,7 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+pub(super) const READER: &str = "fastgate-reader-rustc";
 pub(super) const WRAPPER: &str = "fastgate-incremental-rustc";
 
 /// The different disk seeds the run's targets can use.
@@ -128,10 +131,12 @@ pub(super) fn prepare(
         return Err("the private incremental folder is unavailable".into());
     }
     let exe = fastgate_base::own_program::startable().map_err(|e| e.to_string())?;
-    let link = dir.join(WRAPPER);
-    if fs::read_link(&link).as_ref().ok() != Some(&exe) {
-        install(&dir, &link, &exe)
-            .map_err(|e| format!("cannot prepare the compiler wrapper: {e}"))?;
+    for name in [WRAPPER, READER] {
+        let link = dir.join(name);
+        if fs::read_link(&link).as_ref().ok() != Some(&exe) {
+            install(&dir, &link, &exe)
+                .map_err(|e| format!("cannot prepare the compiler wrapper: {e}"))?;
+        }
     }
     Ok(dir)
 }
@@ -151,24 +156,32 @@ fn directory(dir: &Path, ram: bool) -> bool {
     }) && dir.canonicalize().is_ok_and(|path| path == dir)
 }
 
-/// Cargo invokes our executable through the checkout's wrapper link. Replace the process
-/// with exactly the compiler Cargo chose, preserving jobserver descriptors and its exit.
+/// Cargo invokes the compiler wrapper through a link in this checkout’s cache.
 pub fn stand_in_for_rustc() -> Option<ExitCode> {
     let mut argv = std::env::args_os();
     let wrapper = PathBuf::from(argv.next()?);
-    if wrapper.file_name()? != WRAPPER {
-        return None;
-    }
+    let reader = match wrapper.file_name()?.to_str()? {
+        WRAPPER => false,
+        READER => true,
+        _ => return None,
+    };
     let compiler = argv.next()?;
     let mut words: Vec<_> = argv.collect();
-    let _pin = std::env::var_os("CARGO_MANIFEST_DIR").and_then(|manifest| {
+    let managed = std::env::var_os("CARGO_MANIFEST_DIR").and_then(|manifest| {
         redirect(
             wrapper.parent()?,
             Path::new(&manifest),
             Path::new(&compiler),
-            &mut words,
+            &words,
+            reader,
         )
     });
+    if let Some(session) = managed {
+        return Some(session.run(&compiler, &mut words).unwrap_or_else(|why| {
+            eprintln!("fastgate: could not run rustc: {why}");
+            ExitCode::from(127)
+        }));
+    }
     let why = crate::toolchain::become_it(Command::new(&compiler).args(words));
     eprintln!(
         "fastgate: could not start {}: {why}",
@@ -188,8 +201,9 @@ fn redirect(
     dir: &Path,
     manifest: &Path,
     compiler: &Path,
-    words: &mut [OsString],
-) -> Option<(Option<fs::File>, Option<fs::File>)> {
+    words: &[OsString],
+    reader: bool,
+) -> Option<compiler::Session> {
     let index = words
         .windows(2)
         .position(|p| p[0] == "-C" && p[1].as_encoded_bytes().starts_with(b"incremental="))?
@@ -215,14 +229,29 @@ fn redirect(
         return None;
     }
     let output = Path::new(argument(words, "--out-dir")?);
-    let artifact = own
-        .as_ref()
-        .and_then(|_| outputs::place(dir, src, output).ok());
     let name = argument(words, "--crate-name")?.to_str()?;
-    let notes = seed::folder(dir, src, name, own.as_ref().map(|own| &own.units));
-    let pin = notes.ok().and_then(|(path, pin)| {
-        words[index] = format!("incremental={}", path.to_str()?).into();
-        Some(pin)
-    });
-    Some((artifact, pin))
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let ram = dir.join(name);
+    let mut artifact = None;
+    let mut notes = None;
+    if !reader {
+        artifact = own
+            .as_ref()
+            .and_then(|_| outputs::place(dir, src, output).ok());
+        notes = seed::folder(dir, src, name, own.as_ref().map(|own| &own.units))
+            .ok()
+            .map(|(_, pin)| pin);
+    }
+    if notes.is_none() && artifact.is_none() && !ram.is_dir() {
+        return None;
+    }
+    Some(compiler::Session {
+        index,
+        source: src.to_owned(),
+        ram,
+        notes,
+        output: artifact,
+    })
 }
