@@ -3,7 +3,7 @@ exit: Some(0)
 --- stdout
 Write accounting: getrusage
 the change is in place and waits for your next login: restart the computer, or log out of every session and in again
-Most runs then show `not recorded` for what they wrote: fastgate can count it only while one target runs alone.
+Without cgroup I/O accounting, fastgate counts writes by children it waits for. A total it cannot attribute is shown as `not recorded`.
 RAM build cache: disk
   0 B occupied
 provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation

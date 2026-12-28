@@ -181,7 +181,7 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             // Which counter gave a run's written bytes, which only the host decides: its cgroup's,
             // or the one of its process tree.
             (
-                r"(\x22write_source\x22: |\x22bytes\x22: [0-9]+,\n *\x22source\x22: )\x22(io\.stat|getrusage)\x22",
+                r"(\x22write_source\x22: |\x22bytes\x22: [0-9]+,\n *\x22source\x22: )\x22(io\.stat|getrusage|proc/self/io)\x22",
                 "$1<host counter>",
             ),
             // How a write cap is held, which follows from that counter.

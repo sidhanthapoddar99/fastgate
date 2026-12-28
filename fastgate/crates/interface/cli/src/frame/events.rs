@@ -342,7 +342,7 @@ impl Live {
     /// What its own grant held, once its work ended.
     pub(crate) fn held(&self, widths: Option<Widths>) {
         if let Some(origin) = &mut self.lock().origin {
-            origin.widths = widths;
+            origin.held(widths);
         }
     }
 

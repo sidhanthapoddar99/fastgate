@@ -116,12 +116,15 @@ pub(super) fn least(t: &Ticket, free: i64) -> u64 {
         return asked;
     }
     match u64::try_from(free) {
-        Ok(free) if free >= asked - asked / 4 => {
-            let least = growth.min_memory.max(growth.known.min(asked));
-            asked.min(free).max(least)
-        }
+        Ok(free) if free >= asked - asked / 4 => asked.min(free).max(minimum(&t.ask, growth)),
         _ => asked,
     }
+}
+
+pub(in crate::schedule) fn minimum(ask: &crate::model::Ask, growth: Growth) -> u64 {
+    (ask.memory - ask.memory / 4)
+        .max(growth.min_memory)
+        .max(growth.known.min(ask.memory))
 }
 
 /// Extra CPU for a live run comes only from released threads. Keep its

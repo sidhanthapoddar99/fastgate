@@ -111,7 +111,7 @@ impl Plan<'_> {
         if self
             .role
             .plan()
-            .is_some_and(crate::frame::WorkerPlan::of_gate)
+            .is_some_and(|plan| plan.of_gate() || plan.retryable())
         {
             let (place, lease) = ((self.home, work.project), machine.lease().run());
             let clear = || machine.memory_cap_clear().is_ok();

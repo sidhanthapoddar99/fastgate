@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod grow;
+pub(super) use grow::minimum;
 mod lend;
 mod shares;
 pub use grow::{live_growth, live_loan, live_width};
@@ -185,6 +186,20 @@ impl Room {
             .chain(cap.threads)
             .min()
             .unwrap_or(0)
+    }
+
+    /// A cap stop can cost the last starter too. Price its retry with the same
+    /// outside load and limits, after fastgate's grants have all been released.
+    pub(super) fn alone_memory(&self, t: &Ticket, bound: u64) -> u64 {
+        let total = self
+            .budget
+            .memory
+            .saturating_add(self.budget.reserve_memory);
+        let mut machine = Machine::fixed(self.cores, total, self.freed.max(0) as u64);
+        machine.busy_threads = self.other_threads as f64;
+        let alone = Room::new(&self.budget, &machine, &[]);
+        let threads = (alone.threads.max(0) as u32).min(t.ask.threads_max);
+        alone.grown(t, threads, Some(bound), 0)
     }
 
     pub(super) fn build_memory_room(&self) -> u64 {

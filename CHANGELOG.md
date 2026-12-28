@@ -4,10 +4,13 @@
 
 Changed
 
+- When memory would hold back another measured test suite, fastgate can divide the available memory and threads at the start. If a smaller grant runs out of memory, the suite can retry once with the amount available to it alone. FG8038 reports the retry.
+
 - A filtered run can wait up to 10 seconds for more threads when earlier timings show it would finish sooner. This helps tools such as Go and Vitest that keep the width they start with. A new filter still starts on the first available offer.
 
 Fixed
 
+- On Linux, a build can report writes even when its worker runs several commands at once. A split check totals the writes of its parts when every part that ran has a compatible count.
 - In a memory-limited Linux slice, the queue now counts clean inactive file cache as available. If a run still needs room, it can release idle RAM builds and checks the slice again before granting memory.
 - Rust tests, doctests, Clippy and type checks now select the workspace crate when a dependency has the same name and version.
 - If another build replaces a Rust test program before a listing or a case starts, FG6051 names up to five affected starts, counts the rest and asks you to rerun. The exit code still reflects the tests that ran.

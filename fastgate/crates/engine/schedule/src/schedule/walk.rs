@@ -81,7 +81,11 @@ impl Walk<'_> {
         match check {
             Ok(width) => {
                 let threads = width.threads;
-                let memory = self.grant_memory(w, threads, width.kept);
+                let memory = width.memory;
+                let unsplit = super::share::flexible(t)
+                    .and_then(|_| super::share::minimum(t))
+                    .map(|_| self.room.alone_memory(t, self.freed(w)))
+                    .filter(|alone| *alone > memory);
                 self.start(w, threads, memory);
                 if t.parent.is_none()
                     && threads > 0
@@ -93,12 +97,13 @@ impl Walk<'_> {
                     threads,
                     memory,
                     reserve: pass.reserve,
+                    unsplit,
                 }
             }
             Err(reason) => {
                 if let Some(offered) = self.may_start_first(w, &reason, pass) {
                     let width = self.shared(w, offered, &pass.behind);
-                    let memory = self.grant_memory(w, width.threads, width.kept);
+                    let memory = width.memory;
                     self.start(w, width.threads, memory);
                     self.starts_first = true;
                 }
@@ -123,7 +128,7 @@ impl Walk<'_> {
 
     /// The memory `w` gets with `threads`, leaving `kept` for the runs that start with it. A run
     /// that passes an earlier one which waits for memory takes no more than it asked for, because the rest is what the earlier one waits for.
-    fn grant_memory(&self, w: &Waiter, threads: u32, kept: u64) -> u64 {
+    pub(super) fn grant_memory(&self, w: &Waiter, threads: u32, kept: u64) -> u64 {
         if self.passing {
             return self.settled(w);
         }

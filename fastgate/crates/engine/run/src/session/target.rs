@@ -338,6 +338,10 @@ pub(super) fn run(
         Schedule::Full
     };
     let mut note = |event: Event<'_>| progress(in_part(event, t.part));
+    let writes = launcher
+        .scoped()
+        .then(fastgate_exec::process::writes::Worker::read)
+        .flatten();
     let mut pass = judged(
         &ctx,
         req.languages,
@@ -413,7 +417,7 @@ pub(super) fn run(
         busy: pass.used.busy,
         test_times: launcher.running().times().shown(&|s| launcher.redact(s)),
         phases: launcher.phases(),
-        writes: launcher.writes(),
+        writes: launcher.target_writes(writes, pass.retired),
         build_placement: placement,
         log,
         parts: Vec::new(),

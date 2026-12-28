@@ -157,6 +157,10 @@ fn independent_parts_overlap_and_keep_a_single_parent_history() {
     assert_eq!(parts[0]["name"], "split.mix-first", "{doc}");
     assert_eq!(parts[1]["name"], "split.mix-second", "{doc}");
     assert_ne!(parts[0]["log"], parts[1]["log"], "{doc}");
+    let target = &doc["targets"][0];
+    assert_eq!(target["write_source"], "proc/self/io", "{target}");
+    assert!(target["write_bytes"].is_u64(), "{target}");
+    assert!(target["write_reason"].is_null(), "{target}");
     let (times, _) = ask(&sample, &["times", "split.mix"]);
     let rows = times["cases"].as_array().expect("case histories");
     assert_eq!(rows.len(), 2, "{times}");

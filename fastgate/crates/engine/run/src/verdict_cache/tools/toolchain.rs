@@ -38,7 +38,6 @@ mod tests {
     use fastgate_store::Home;
     use std::collections::BTreeMap;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A rustup whose toolchain has `programs`, asked for each of `names`: its answers, and what it
     /// was asked in the order of the names.
@@ -53,8 +52,7 @@ mod tests {
         let text = format!(
             "#!/bin/sh\necho \"$2\" >> '{root}/asked'\ntest -f '{root}/bin/'\"$2\" && echo '{root}/bin/'\"$2\"\n"
         );
-        fs::write(at("rustup"), text).unwrap();
-        fs::set_permissions(at("rustup"), fs::Permissions::from_mode(0o755)).unwrap();
+        fastgate_base::executable::write_for_test(&at("rustup"), &text, 0o755);
 
         let env = BTreeMap::from([("PATH".to_owned(), crate::verdict_cache::test_path::host())]);
         let answers = Answers::new(Home::fixture(at("home")).case_keys().unwrap());

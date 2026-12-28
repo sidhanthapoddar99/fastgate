@@ -119,7 +119,7 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
     assert!(
         matches!(
             target["write_source"].as_str(),
-            Some("getrusage" | "io.stat")
+            Some("getrusage" | "io.stat" | "proc/self/io")
         ),
         "{doc}",
     );

@@ -312,3 +312,5 @@ fn a_measured_edit_waits_only_for_a_profitable_nearby_release() {
     next.pace = None;
     assert_eq!(widths(&offered(&next, 18_000, 0)), [1], "no forecast");
 }
+
+mod parts;

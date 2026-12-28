@@ -313,6 +313,9 @@ pub enum Verdict {
         /// The binding budget after live leases and earlier grants in this plan.
         #[serde(skip)]
         reserve: crate::model::Kept,
+        /// What the same suite would get alone, when that is more.
+        #[serde(skip)]
+        unsplit: Option<u64>,
         threads: u32,
         memory: u64,
     },

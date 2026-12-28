@@ -661,9 +661,10 @@
           "enum": [
             "io.stat",
             "getrusage",
+            "proc/self/io",
             "unknown"
           ],
-          "description": "The kernel counter that supplied the charge."
+          "description": "The kernel counter that supplied the charge. proc/self/io counts the worker and its waited children, subtracting canceled writes during the target."
         },
         "write_reason": {
           "type": [

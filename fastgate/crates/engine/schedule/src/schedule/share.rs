@@ -51,24 +51,74 @@ fn useful_width(pace: Pace, budget: u32) -> u32 {
 /// What a suite starts on.
 pub(super) struct Width {
     pub threads: u32,
-    /// The memory kept for the runs that share the free threads with it.
-    pub kept: u64,
+    pub memory: u64,
+}
+
+/// Check smaller grants in the same walk that counts the suites sharing CPU.
+/// No part can go below what that waiter would accept if it arrived last.
+struct Parts {
+    free: u64,
+    left: u64,
+    largest: u64,
+    count: usize,
+}
+
+impl Parts {
+    fn new(walk: &Walk<'_>, w: &Waiter) -> Option<Self> {
+        let free = u64::try_from(walk.room.available_to(&w.ticket)).ok()?;
+        let free = free.min(walk.bound(w).unwrap_or(u64::MAX));
+        let largest = minimum(&w.ticket)?;
+        (!walk.passing && free / 2 >= largest).then_some(Self {
+            free,
+            left: free,
+            largest,
+            count: 1,
+        })
+    }
+
+    fn include(&mut self, w: &Waiter, limit: u32) {
+        if let Some(least) = minimum(&w.ticket)
+            && self.count < limit as usize
+            && self.free / (self.count as u64 + 1) >= least.max(self.largest)
+        {
+            self.count += 1;
+            self.left -= least;
+            self.largest = self.largest.max(least);
+        }
+    }
+}
+
+pub(super) fn minimum(t: &Ticket) -> Option<u64> {
+    let g = t.ask.grow?;
+    (g.known > 0
+        && g.base == 0
+        && t.ask.shared_memory.is_empty()
+        && t.ask.slots.is_empty()
+        && t.cap.is_empty()
+        && t.checkout_cap.is_empty()
+        && t.ask.threads_min == 1)
+        .then(|| super::room::minimum(&t.ask, g))
 }
 
 impl Walk<'_> {
     /// The part of the `offered` threads that `w` takes with `behind` waiting after it, each with
     /// the budget it plans on, in their order.
     pub(super) fn shared(&self, w: &Waiter, offered: u32, behind: &[(&Waiter, Budget)]) -> Width {
-        let all = Width {
-            threads: offered,
-            kept: 0,
+        let ordinary = |threads, kept| Width {
+            threads,
+            memory: self.grant_memory(w, threads, kept),
         };
         // Whether it leaves threads idle is a matter of the whole machine, the same at every place
         // of the walk, so each suite that waits with it reaches the same part.
         let whole = self.room.budget_threads().min(w.ticket.ask.threads_max);
-        let Some(pace) = flexible(&w.ticket).filter(|pace| pace.leaves_idle(whole)) else {
-            return all;
+        let Some(pace) = flexible(&w.ticket).filter(|_| !behind.is_empty()) else {
+            return ordinary(offered, 0);
         };
+        let idle = pace.leaves_idle(whole);
+        let mut parts = Parts::new(self, w);
+        if !idle && parts.is_none() {
+            return ordinary(offered, 0);
+        }
         let threads = self.room.unleased_threads();
         let floor = self.floor(&w.ticket).max(1);
         let least = w.ticket.ask.threads_min;
@@ -86,7 +136,22 @@ impl Walk<'_> {
             }
             let ask = &other.ticket.ask;
             ahead.room.set_budget(*budget);
-            if flexible(&other.ticket).is_none() || ahead.check(other).is_err() {
+            if flexible(&other.ticket).is_none() {
+                continue;
+            }
+            let check = ahead.check(other);
+            if let Some(p) = &mut parts
+                && matches!(
+                    check,
+                    Ok(_)
+                        | Err(Reason::Memory { .. } | Reason::Floor { .. } | Reason::Cgroup { .. })
+                )
+                && other.bounds == w.bounds
+                && other.ticket.policy == w.ticket.policy
+            {
+                p.include(other, threads / floor);
+            }
+            if check.is_err() {
                 continue;
             }
             let memory = ahead.settled(other);
@@ -94,15 +159,29 @@ impl Walk<'_> {
             ahead.start(other, ask.threads_min, memory);
             widest.push(other.ticket.on_common(ask.threads_max));
         }
-        widest.truncate(sharers(pace, threads, widest.len()));
+        widest.truncate(if idle {
+            sharers(pace, threads, widest.len())
+        } else {
+            1
+        });
         let kept = memories
             .iter()
             .take(widest.len() - 1)
             .fold(0_u64, |all, m| all.saturating_add(*m));
-        Width {
-            threads: first_part(threads, &widest).clamp(least, offered),
-            kept,
+        let old = ordinary(first_part(threads, &widest).clamp(least, offered), kept);
+        if let Some(p) = parts
+            && p.count > 1
+            && p.left < old.memory
+            && sharers(pace, threads, p.count) == p.count
+        {
+            let threads = threads.div_ceil(p.count as u32).min(offered);
+            let part = p.free / p.count as u64;
+            let memory = ordinary(threads, 0).memory.min(part);
+            if memory < old.memory && threads >= least {
+                return Width { threads, memory };
+            }
         }
+        old
     }
 
     /// Why `t` starts later rather than on `threads` now, when that gets it done sooner. It waits

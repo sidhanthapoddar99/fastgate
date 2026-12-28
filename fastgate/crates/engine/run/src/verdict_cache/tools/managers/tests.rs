@@ -1,6 +1,5 @@
 use super::*;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn one_question_answers_for_every_program_until_a_command_has_run() {
@@ -8,8 +7,7 @@ fn one_question_answers_for_every_program_until_a_command_has_run() {
     let at = dir.path();
     let program = |path: &str, text: &str| {
         fs::create_dir_all(at.join(path).parent().unwrap()).unwrap();
-        fs::write(at.join(path), text).unwrap();
-        fs::set_permissions(at.join(path), fs::Permissions::from_mode(0o755)).unwrap();
+        fastgate_base::executable::write_for_test(&at.join(path), text, 0o755);
         at.join(path)
     };
     let mise = format!(

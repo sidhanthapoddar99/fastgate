@@ -120,11 +120,42 @@ pub fn sampling_available() -> bool {
 }
 
 pub(crate) fn proc_bytes(rows: &str) -> Option<u64> {
-    let mut writes = rows
-        .lines()
-        .filter_map(|line| line.strip_prefix("write_bytes:"));
+    counter(rows, "write_bytes:")
+}
+
+fn counter(rows: &str, name: &str) -> Option<u64> {
+    let mut writes = rows.lines().filter_map(|line| line.strip_prefix(name));
     let bytes = writes.next()?.trim().parse().ok()?;
     writes.next().is_none().then_some(bytes)
+}
+
+/// The process and all children it has waited for. Read only at the
+/// boundaries of a job, never to attribute one of its concurrent commands.
+#[derive(Clone, Copy)]
+pub struct Worker {
+    charged: u64,
+    cancelled: u64,
+}
+
+impl Worker {
+    pub fn read() -> Option<Self> {
+        Self::parse(&std::fs::read_to_string("/proc/self/io").ok()?)
+    }
+
+    fn parse(rows: &str) -> Option<Self> {
+        Some(Self {
+            charged: proc_bytes(rows)?,
+            cancelled: counter(rows, "cancelled_write_bytes:")?,
+        })
+    }
+
+    /// A truncate can cancel pages dirtied by another process. A negative
+    /// balance cannot be represented as a target's write count.
+    pub fn since(self, before: Self) -> Option<u64> {
+        let charged = self.charged.checked_sub(before.charged)?;
+        let cancelled = self.cancelled.checked_sub(before.cancelled)?;
+        charged.checked_sub(cancelled)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -195,6 +226,23 @@ pub fn cgroup_bytes(stats: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_subtracts_only_cancellations_in_its_interval() {
+        let read =
+            |w, c| Worker::parse(&format!("write_bytes: {w}\ncancelled_write_bytes: {c}")).unwrap();
+        let start = read(100, 40);
+        assert_eq!(read(600, 140).since(start), Some(400));
+        assert_eq!(read(200, 140).since(start), Some(0));
+        assert_eq!(read(200, 141).since(start), None);
+        assert_eq!(read(99, 40).since(start), None);
+        assert_eq!(read(200, 39).since(start), None);
+        assert!(Worker::parse("write_bytes: 2").is_none());
+        assert!(
+            Worker::parse("write_bytes: 2\ncancelled_write_bytes: 1\ncancelled_write_bytes: 0")
+                .is_none()
+        );
+    }
 
     #[test]
     fn process_io_counts_only_the_kernel_write_counter() {

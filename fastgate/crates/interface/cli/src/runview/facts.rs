@@ -5,6 +5,7 @@
 use super::phases::Phases;
 use fastgate_base::time::millis;
 use fastgate_base::wait_for::WaitFor;
+use fastgate_exec::process::writes::Usage;
 use fastgate_run::session::TargetReport;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -25,6 +26,9 @@ pub(crate) struct Facts {
     /// The time none of its processes used a CPU.
     pub waiting_ms: Option<u64>,
     pub phases: Option<Phases>,
+    // A direct target already renders its own counter and precise reason. A
+    // split target needs the observations from its independent workers.
+    writes: Option<Result<Usage, &'static str>>,
 }
 
 /// The waits that are objects with a `waited_ms`. Of a target's parts, the longest one is shown.
@@ -50,6 +54,7 @@ impl Facts {
             cpu_ms: t.busy.map(|busy| millis(busy.cpu)),
             waiting_ms: t.busy.map(|busy| millis(busy.waiting)),
             phases: Some(Phases::of(t)),
+            writes: None,
         }
     }
 
@@ -65,6 +70,7 @@ impl Facts {
             cpu_ms: ms("cpu_ms"),
             waiting_ms: ms("waiting_ms"),
             phases: Phases::read(&target["phases"]),
+            writes: usage(target).map(Ok),
         }
     }
 
@@ -101,6 +107,11 @@ impl Facts {
         target["effective_width"] = json!(width.map(|w| round_to(w, 10.0)));
         target["waiting_share"] = json!(waiting.map(|w| round_to(w.min(1.0), 100.0)));
         target["phases"] = json!(self.phases);
+        if let Some(writes) = self.writes {
+            target["write_bytes"] = json!(writes.ok().map(|u| u.bytes));
+            target["write_source"] = json!(writes.map_or("unknown", |u| u.source));
+            target["write_reason"] = json!(writes.err());
+        }
     }
 
     /// Those of a whole target whose parts ran side by side. No counter says when all of them
@@ -130,8 +141,36 @@ impl Facts {
             cpu_ms: cpu.map(|times| times.into_iter().fold(0, u64::saturating_add)),
             waiting_ms: None,
             phases: all.then(phases).flatten(),
+            writes: Some(part_writes(worked, all)),
         }
     }
+}
+
+fn usage(target: &Value) -> Option<Usage> {
+    let source = match target["write_source"].as_str()? {
+        "io.stat" => "io.stat",
+        "getrusage" => "getrusage",
+        "proc/self/io" => "proc/self/io",
+        _ => return None,
+    };
+    let bytes = target["write_bytes"].as_u64()?;
+    target["write_reason"]
+        .is_null()
+        .then_some(Usage { bytes, source })
+}
+
+fn part_writes(worked: &[Facts], all: bool) -> Result<Usage, &'static str> {
+    if !all {
+        return Err("a part stopped without a complete report");
+    }
+    let mut parts = worked
+        .iter()
+        .map(|p| p.writes.unwrap_or(Err("a part has no write counter")));
+    let first = parts.next().ok_or("no part started")??;
+    parts.try_fold(first, |sum, next| {
+        sum.combine(next?)
+            .ok_or("the parts used different write counters or the total overflowed")
+    })
 }
 
 /// The build that `t` got from another target. One of its own parts is no other target.
@@ -223,6 +262,7 @@ mod tests {
             "cpu_ms": 500, "idle_ms": null, "waiting_ms": null, "effective_width": 5.0,
             "waiting_share": null,
             "phases": {"build_ms": 2, "build_cpu_ms": 4, "test_ms": 6, "lock_wait_ms": 8},
+            "write_bytes": null, "write_source": "unknown", "write_reason": "a part has no write counter",
         });
         assert_eq!(joined, whole);
         let lost = written(&Facts::joined(&parts, &parts[..2], false));

@@ -121,7 +121,6 @@ fn a_pass_from_another_worktree_leaves_a_link_to_its_work() {
 
 #[cfg(all(test, unix))]
 mod images {
-    use std::os::unix::fs::PermissionsExt;
     fn with_image() -> Checkout {
         let mut checkout = Checkout::new(vec!["service".into(), "ordinary".into()], |_| "note");
         let path = checkout
@@ -135,8 +134,7 @@ mod images {
         crate::verdict_cache::tests::committed_checkout(&checkout.loaded.root);
         checkout.loaded = load(&checkout.loaded.options).unwrap();
         let client = checkout.dir.path().join("bin/docker");
-        fs::write(&client, "#!/bin/sh\necho sha256:B\n").unwrap();
-        fs::set_permissions(client, fs::Permissions::from_mode(0o700)).unwrap();
+        fastgate_base::executable::write_for_test(&client, "#!/bin/sh\necho sha256:B\n", 0o700);
         checkout
     }
 
