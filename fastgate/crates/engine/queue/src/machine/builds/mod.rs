@@ -6,6 +6,8 @@ mod disk;
 mod eviction_tests;
 mod journal;
 mod reclaim;
+#[cfg(test)]
+mod temporary_tests;
 mod tree;
 
 pub use budget::{Budget, Holding, Inventory};
@@ -89,6 +91,7 @@ pub struct Cache {
     growth: u64,
     grant: u64,
     retained: u64,
+    fresh: bool,
     _pin: disk::CachePin,
 }
 
@@ -124,7 +127,7 @@ impl Cache {
             .ok_or_else(|| io::Error::other("missing cache parent"))?;
         let pinned = tree::Bucket::open(bucket)?;
         disk::verify_pin(&pinned, &self._pin)?;
-        let entry = disk::entry_at(&pinned, bucket, &self.boot)?;
+        let entry = disk::claim_at(&pinned, bucket, &self.boot)?;
         if entry.growth != self.growth || entry.retained != self.retained {
             return Err(io::Error::other("the cache claim changed before loading"));
         }
@@ -135,6 +138,9 @@ impl Cache {
     /// will keep building on disk for a long time.
     pub fn decline(self) -> io::Result<()> {
         let (bucket, mut entry) = self.pinned_claim()?;
+        if journal::pending(bucket) {
+            return journal::finish(bucket, &self._pin, &entry);
+        }
         entry.owner = None;
         entry.slice = None;
         entry.growth = 0;
@@ -149,20 +155,14 @@ impl Cache {
         let _lock = disk::lock_catalogue(root)?;
         // Both totals already include our live reservation.
         let scan = scan_caches(&self.store, root, &self.boot, None)?;
-        if !fits(
-            root,
-            scan.used,
-            scan.pending,
-            wanted - self.growth,
-            self.budget,
-        )? {
-            return Err(io::Error::other(
-                "no room for the incremental files and their growth",
-            ));
-        }
-        entry.growth = wanted;
+        let growth = scan.allowance(root, self.budget, self.growth, wanted, self.fresh)?;
+        entry.growth = growth;
         disk::save(bucket, &entry)?;
-        self.growth = wanted;
+        if growth < wanted {
+            self.dir = journal::temporary(bucket, &self._pin)?;
+            self.grant = growth;
+        }
+        self.growth = growth;
         Ok(())
     }
 
@@ -176,11 +176,10 @@ impl Cache {
     }
 
     fn measure(&self, passed: bool) -> io::Result<()> {
-        let bucket = self
-            .dir
-            .parent()
-            .ok_or_else(|| io::Error::other("missing cache parent"))?;
-        let mut entry = disk::entry(bucket, &self.boot)?;
+        let (bucket, mut entry) = self.pinned_claim()?;
+        if journal::pending(bucket) {
+            return journal::finish(bucket, &self._pin, &entry);
+        }
         let scope = entry
             .slice
             .as_ref()
@@ -398,20 +397,21 @@ fn claim_catalogue(
         let _pin = disk::pin(&bucket)?;
         empty_outgrown(&bucket, entry, *size)?;
     }
-    let growth = expected_growth(scan.ours.as_ref(), budget)?.min(grant);
+    let wanted = expected_growth(scan.ours.as_ref(), budget)?.min(grant);
     // An optional writer may use spare capacity only. Reclamation belongs to
     // admission and maintenance, never to a run trying to speed up an edit.
-    let enough = |used| fits(&root, used, scan.pending, growth, budget);
-    let room = if owner.is_some() {
-        enough(scan.used)?
+    let fresh = owner.is_some() && scan.ours.is_none();
+    let growth = if owner.is_some() {
+        scan.allowance(&root, budget, 0, wanted, fresh)?
     } else {
-        make_room(scan.used, scan.evict, enough)?
+        let enough = |used| fits(&root, used, scan.pending, wanted, budget);
+        if !make_room(scan.used, scan.evict, enough)? {
+            return Err(io::Error::other(
+                "`ram.budget` or the memory disk has no room",
+            ));
+        }
+        wanted
     };
-    if !room {
-        return Err(io::Error::other(
-            "`ram.budget` or the memory disk has no room",
-        ));
-    }
     let (mut entry, retained, pin) = match scan.ours {
         Some((entry, retained)) => (entry, retained, disk::pin(&bucket)?),
         None => disk::create(&bucket, checkout, checkout_identity, boot)?,
@@ -425,11 +425,16 @@ fn claim_catalogue(
     disk::save(&bucket, &entry)?;
     Ok(Cache {
         store: store.clone(),
-        dir: bucket.join(disk::PAYLOAD),
+        dir: if growth < wanted {
+            journal::temporary(&bucket, &pin)?
+        } else {
+            bucket.join(disk::PAYLOAD)
+        },
         boot: boot.to_owned(),
         budget,
         growth,
-        grant,
+        fresh,
+        grant: if growth < wanted { growth } else { grant },
         retained,
         _pin: pin,
     })
@@ -497,6 +502,32 @@ struct CacheScan {
     ours: Option<(Entry, u64)>,
 }
 
+impl CacheScan {
+    fn allowance(
+        &self,
+        root: &Path,
+        budget: u64,
+        held: u64,
+        wanted: u64,
+        fresh: bool,
+    ) -> io::Result<u64> {
+        let others = |total: u64| {
+            total
+                .checked_sub(held)
+                .ok_or_else(|| io::Error::other("lost RAM reservation"))
+        };
+        let left = budget
+            .saturating_sub(others(self.used)?)
+            .min(disk::free(root)?.saturating_sub(others(self.pending)?));
+        if wanted <= left || (fresh && left >= EDIT) {
+            return Ok(wanted.min(left));
+        }
+        Err(io::Error::other(
+            "`ram.budget` or the memory disk has no room",
+        ))
+    }
+}
+
 /// Every folder of the catalogue, with the one of `mine`, a checkout's key, path and identity,
 /// apart from the others.
 fn scan_caches(
@@ -513,13 +544,13 @@ fn scan_caches(
         check_deadline()?;
         let item = item?;
         let path = item.path();
-        let mine = mine.filter(|(key, _, _)| item.file_name() == *key);
-        if journal::pending(&path) {
-            let _ = journal::recover(store, &path, boot);
-            used = sum(used, disk::quarantined(&path)?)?;
+        if journal::pending(&path) && journal::recover(store, &path, boot).is_ok() {
             continue;
         }
-        let mut entry = match disk::entry(&path, boot) {
+        let mine = mine.filter(|(key, _, _)| {
+            item.file_name() == *key || journal::retiring(&path) == Some(*key)
+        });
+        let mut entry = match disk::claim(&path, boot) {
             Ok(entry) => entry,
             Err(error) if mine.is_some() => return Err(error),
             Err(_) => {
@@ -528,6 +559,10 @@ fn scan_caches(
             }
         };
         let state = state(store, &path, &mut entry, true)?;
+        if journal::pending(&path) && matches!(state, State::Idle(_)) {
+            used = sum(used, disk::quarantined(&path)?)?;
+            continue;
+        }
         match (mine, state) {
             (Some(_), State::Active(_)) => {
                 return Err(io::Error::other(
@@ -582,7 +617,7 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     let mut outstanding = 0_u64;
     for item in root.read_dir()? {
         let path = item?.path();
-        let mut entry = match disk::entry(&path, boot) {
+        let mut entry = match disk::claim(&path, boot) {
             Ok(entry) => entry,
             Err(_) => {
                 view.occupied_bytes = sum(view.occupied_bytes, disk::quarantined(&path)?)?;

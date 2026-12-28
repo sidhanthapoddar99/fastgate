@@ -339,7 +339,8 @@ impl Driver<'_, '_> {
         if safe && fastgate_diag::exit_code(&batch.warnings) == 0 {
             self.publish_retired(&mut batch, &dir);
         }
-        if !batch.interrupted
+        if safe
+            && !batch.interrupted
             && let Some(cache) = &claimed
             && let Some(passed) = batch.built_in_ram()
         {

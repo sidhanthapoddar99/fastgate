@@ -146,6 +146,15 @@ fn marker(bucket: &tree::Bucket, name: &str, mode: OFlags) -> io::Result<File> {
     Ok(File::from(file))
 }
 
+pub(super) fn claim(path: &Path, boot: &str) -> io::Result<Entry> {
+    claim_at(&tree::Bucket::open(path)?, path, boot)
+}
+
+pub(super) fn claim_at(bucket: &tree::Bucket, path: &Path, boot: &str) -> io::Result<Entry> {
+    let key = journal::retiring(path).map_or(path, Path::new);
+    entry_at(bucket, key, boot)
+}
+
 pub(super) fn entry(path: &Path, boot: &str) -> io::Result<Entry> {
     let bucket = tree::Bucket::open(path)?;
     entry_at(&bucket, path, boot)

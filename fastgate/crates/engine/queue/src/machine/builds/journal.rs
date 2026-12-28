@@ -33,6 +33,27 @@ pub(super) fn pending(path: &Path) -> bool {
     stage(path).is_some()
 }
 
+pub(super) fn retiring(path: &Path) -> Option<&str> {
+    stage(path)
+        .filter(|(state, _)| *state == State::Retiring)
+        .map(|(_, key)| key)
+}
+
+/// Detach before the first compiler starts so even a killed run can never publish a partial load.
+pub(super) fn temporary(path: &Path, pin: &disk::CachePin) -> io::Result<PathBuf> {
+    let mut bucket = tree::Bucket::open(path)?;
+    disk::verify_pin(&bucket, pin)?;
+    let name = retirement_name(path)?;
+    bucket.rename(std::ffi::OsStr::new(&name))?;
+    Ok(path.with_file_name(name).join(disk::PAYLOAD))
+}
+
+pub(super) fn finish(path: &Path, pin: &disk::CachePin, entry: &super::Entry) -> io::Result<()> {
+    let bucket = tree::Bucket::open(path)?;
+    disk::verify_pin(&bucket, pin)?;
+    remove(bucket, pin, entry, State::Retiring)
+}
+
 pub(super) fn create_stage(bucket: &Path) -> io::Result<PathBuf> {
     let parent = bucket
         .parent()
@@ -74,6 +95,15 @@ pub(super) fn recover(store: &Store, path: &Path, boot: &str) -> io::Result<()> 
             "interrupted RAM cache has no writer retirement proof",
         ));
     }
+    remove(bucket, &pin, &record, stage)
+}
+
+fn remove(
+    bucket: tree::Bucket,
+    pin: &disk::CachePin,
+    record: &super::Entry,
+    stage: State,
+) -> io::Result<()> {
     match tree::Target::open(&bucket, record.payload) {
         Ok(target) => {
             let _cargo = target.lock_cargo()?;
@@ -83,5 +113,5 @@ pub(super) fn recover(store: &Store, path: &Path, boot: &str) -> io::Result<()> 
         Err(error) if stage == State::Retiring && error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    disk::finish_stage(bucket, &pin)
+    disk::finish_stage(bucket, pin)
 }

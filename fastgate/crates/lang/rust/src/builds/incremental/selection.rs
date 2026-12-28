@@ -26,7 +26,17 @@ pub(super) fn reserve(seeds: Seeds, cache: &mut Cache) -> io::Result<Option<BTre
         costs.extend(sizes(&dir, &source, units)?);
     }
     let total = costs.values().copied().fold(0u64, u64::saturating_add);
+    let original = cache.directory().to_owned();
     cache.reserve_for_load(total)?;
+    if cache.directory() != original {
+        costs = costs
+            .into_iter()
+            .map(|(dir, bytes)| {
+                let relative = dir.strip_prefix(&original).map_err(io::Error::other)?;
+                Ok((cache.directory().join(relative), bytes))
+            })
+            .collect::<io::Result<_>>()?;
+    }
     let mut left = cache.growth() / 2;
     if left >= total {
         return Ok(None);
