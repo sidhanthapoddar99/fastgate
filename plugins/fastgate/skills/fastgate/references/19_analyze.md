@@ -162,6 +162,8 @@ Where the time went by day, all 3. It is the time from command to verdict, and r
 
 - `waited`, `built`, `tested`, `rest` and `unknown` add up to `time`. `hour` is the hour of the day of all days together, so it shows when the machine is full.
 - With less than half of its parts recorded, a sum reads `unknown (4 of 19 recorded)`. Do not work with the part that is known; `--json` holds it with both counts.
+- To see what a build wrote, use `fastgate analyze time --by target` or `fastgate status --machine --disk --json`. A worker's total includes its tests. A shared build counts once under the check that ran it. A split check needs compatible counts from all parts that ran.
+- In `fastgate run --json`, check `write_source` on the target. On Linux, `proc/self/io` counts the worker and the children it waited for, less writes they canceled during that target. A cancellation can cover pages dirtied earlier. A negative balance stays unknown. Other counters report cgroup traffic (`io.stat`) or child charges (`getrusage`). Device totals also include filesystem overhead and unrelated activity. When `write_bytes` is null, read `write_reason` and keep it unknown.
 - `session` shows the first 8 characters of an agent's session, and `--json` has all of it.
 - By `target` the time is the check's own, from its start to its end. A second table, "What one run takes", gives the middle run and the usual spread of the runs of all its cases that were green, as `trend` does for one check. `failed` counts red runs of chosen cases too, so a high share there is often an agent at work on one test.
 

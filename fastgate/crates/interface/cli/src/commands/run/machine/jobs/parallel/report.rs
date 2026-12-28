@@ -282,8 +282,6 @@ fn render(
             "name": target, "status": status, "tool": null, "cases": counts,
             "wall_ms": wall.as_secs_f64() * 1000.0, "log": log,
             "peak_bytes": null, "average_bytes": null, "peak_scope": "none",
-            "write_bytes": null, "write_source": "unknown",
-            "write_reason": "parallel parts have separate write counters",
             "build_placement": merged.placement().0,
             "build_placement_reason": merged.placement().1,
             "parts": merged.rows,
@@ -1093,6 +1091,40 @@ mod tests {
     }
 
     #[test]
+    fn only_complete_part_counters_from_one_source_add_up() {
+        let measured = |bytes: u64, source: &str| {
+            let mut packet = part(0, false, 1);
+            let target = &mut packet.worker.document["targets"][0];
+            target["write_bytes"] = json!(bytes);
+            target["write_source"] = json!(source);
+            packet
+        };
+        let sum = |second, incomplete| {
+            let mut merged = Merge::default();
+            merged.judged(measured(512, "getrusage")).unwrap();
+            merged.judged(second).unwrap();
+            merged.incomplete = incomplete;
+            let mut target = json!({});
+            merged.facts().write_used(&mut target, 1_000.0);
+            target
+        };
+        let known = sum(measured(4096, "getrusage"), false);
+        assert_eq!(known["write_bytes"], 4608);
+        assert_eq!(known["write_source"], "getrusage");
+        assert!(known["write_reason"].is_null());
+        for unknown in [
+            sum(measured(4096, "getrusage"), true),
+            sum(measured(u64::MAX, "getrusage"), false),
+            sum(measured(4096, "io.stat"), false),
+            sum(part(0, false, 1), false),
+        ] {
+            assert!(unknown["write_bytes"].is_null());
+            assert_eq!(unknown["write_source"], "unknown");
+            assert!(unknown["write_reason"].is_string());
+        }
+    }
+
+    #[test]
     fn a_reused_part_does_not_hide_the_cpu_of_a_running_sibling() {
         let mut reused = part(0, false, 1);
         let target = &mut reused.worker.document["targets"][0];
@@ -1107,10 +1139,13 @@ mod tests {
         assert_eq!(merged.facts().cpu_ms, None, "no work was measured");
         let mut fresh = part(0, false, 1);
         fresh.worker.document["targets"][0]["cpu_ms"] = json!(1_500);
+        fresh.worker.document["targets"][0]["write_bytes"] = json!(0);
+        fresh.worker.document["targets"][0]["write_source"] = json!("io.stat");
         merged.judged(fresh).unwrap();
         let mut row = json!({});
         merged.facts().write_used(&mut row, 2_000.0);
         assert_eq!(row["cpu_ms"], 1_500);
+        assert_eq!(row["write_bytes"], 0);
         assert_eq!(row["effective_width"], 0.8);
         // Zero wall time by itself does not prove reuse.
         let mut unknown = part(0, false, 1);

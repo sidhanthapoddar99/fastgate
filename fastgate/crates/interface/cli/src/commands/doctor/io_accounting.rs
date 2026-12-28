@@ -40,7 +40,7 @@ impl Report {
         }
     }
 
-    /// Whether a run's writes are counted here only while one target runs alone.
+    /// Whether the host relies on the writes of waited children.
     pub(super) fn is_partial(&self) -> bool {
         self.source == PER_PROCESS
     }

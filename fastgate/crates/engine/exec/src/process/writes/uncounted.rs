@@ -16,6 +16,18 @@ impl Window {
     }
 }
 
+pub struct Worker;
+
+impl Worker {
+    pub fn read() -> Option<Self> {
+        None
+    }
+
+    pub fn since(self, _before: Self) -> Option<u64> {
+        None
+    }
+}
+
 /// What this process's ended children wrote, which nothing counts here.
 pub fn by_ended_children() -> Option<u64> {
     None

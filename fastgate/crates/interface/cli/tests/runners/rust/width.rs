@@ -36,6 +36,9 @@ fn two_busy_cases_count_their_cpu_and_the_phases_are_reported_apart() {
         return;
     }
     // The cases ran outside the target's cgroup; their 1.2 s count all the same.
+    assert_eq!(target["write_source"], "proc/self/io", "{target}");
+    assert!(target["write_bytes"].is_u64(), "{target}");
+    assert!(target["write_reason"].is_null(), "{target}");
     let cpu = target["cpu_ms"].as_u64().expect("measured CPU");
     assert!(cpu >= 1_150, "both cases' CPU is counted: {report}");
     let build_cpu = phases["build_cpu_ms"].as_u64().expect("measured build CPU");

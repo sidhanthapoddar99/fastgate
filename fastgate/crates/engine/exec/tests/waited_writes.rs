@@ -1,5 +1,6 @@
 use super::capture_fallback::in_fallback;
-use fastgate_exec::process::{owned, writes::Window};
+use fastgate_exec::process::owned;
+use fastgate_exec::process::writes::{Window, Worker, by_ended_children};
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 use std::io::Write;
@@ -16,6 +17,8 @@ fn simultaneous_writers_cannot_share_one_attributed_counter() {
 }
 
 fn check_writer_counters(directory: &Path) {
+    let before = by_ended_children().expect("child accounting");
+    let start = Worker::read().expect("worker accounting");
     let a = Window::open();
     let mut first = writer(directory, "a", "1");
     let b = Window::open();
@@ -44,6 +47,9 @@ fn check_writer_counters(directory: &Path) {
     assert_eq!(b.bytes(), reason);
     drop(b);
     assert_eq!(a.bytes(), reason);
+    let both = by_ended_children().expect("both writers") - before;
+    assert_eq!(Worker::read().unwrap().since(start), Some(both));
+    assert!(a.if_exclusive(|| ()).is_none());
     drop(a);
     assert_eq!(Window::open().bytes(), Ok(0));
 }
