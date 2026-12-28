@@ -22,11 +22,11 @@ fn sliceless(store: &Store, lends: bool, wanted: u64) -> (Lease, CapacityEvents)
         ..Default::default()
     });
     ticket.ask = ticket.ask.granted(4 * GIB);
-    ticket.bounds = vec![store.root().to_path_buf()];
+    ticket.bounds = vec![store.root().join("cgroups")];
     let record = model::Lease::fixture(ticket, 1);
     let mut launch = LaunchRecord::for_ticket(&record.ticket);
     launch.stage = Stage::Running;
-    launch.slice_dir = Some(store.root().join("no.slice"));
+    launch.slice_dir = Some(store.root().join("cgroups/no.slice"));
     let admission = store.admission().unwrap();
     let file = store
         .write_lease_with_launch(&admission, &record, &launch)

@@ -71,17 +71,21 @@ mod tests {
         let current = ((anon + cache) * GIB).to_string();
         std::fs::write(dir.join("memory.current"), current).expect("use");
         let stat = format!(
-            "anon {}\nshmem 0\ninactive_file {}\n",
+            "anon {}\nfile {}\nshmem 0\nactive_file 0\ninactive_file {}\nfile_mapped 0\n\
+             unevictable 0\nfile_dirty 0\nfile_writeback 0\n",
             anon * GIB,
+            cache * GIB,
             cache * GIB
         );
         std::fs::write(dir.join("memory.stat"), stat).expect("statistics");
+        std::fs::write(dir.join("memory.low"), "0").unwrap();
+        std::fs::write(dir.join("memory.min"), "0").unwrap();
     }
 
     /// A container of 16 GiB with nothing in it but a run of 7, which holds them all, 2 of them as
     /// file cache. 9 GiB are free for the next runs.
     #[test]
-    fn what_a_run_holds_is_taken_off_a_limit_once() {
+    fn slice_cache_under_a_live_grant_cannot_fund_it_twice() {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(&dir.path().join("queue")).expect("store");
         let mut queue = Queue::new(store, Limits::fixture(GIB));
@@ -104,6 +108,7 @@ mod tests {
             let written = queue.store.write_launch(&admission, run.run(), &record);
             written.expect("the run's slice");
         };
+        drop(admit("first", 11).expect("two GiB of clean files can go"));
         let big = admit("big", 7).expect("9 GiB are free");
         assert_eq!(admit("early", 6).unwrap_err().code.id, code::WOULD_WAIT.id);
         place(&big, &slice);

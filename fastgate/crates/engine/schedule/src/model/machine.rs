@@ -63,7 +63,7 @@ impl Machine {
     }
 }
 
-/// A cgroup's hard limit and the bytes the kernel currently charges to it.
+/// A cgroup's hard limit and the current charge less clean reclaimable files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CgroupMemory {
     pub max: u64,

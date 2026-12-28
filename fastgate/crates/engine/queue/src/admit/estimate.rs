@@ -108,7 +108,7 @@ impl Queue {
             && credit > 0
         {
             warning = warning.note(format!(
-                "the cgroup may reclaim about {} of file cache. Its current charges determine admission",
+                "the cgroup has about {} of clean inactive file cache available for admission",
                 fastgate_base::format::bytes(credit)
             ));
         }

@@ -31,6 +31,8 @@ pub(super) struct Pending {
     started: Instant,
     last_wait: Option<String>,
     inventory: Option<u64>,
+    /// Polling a stalled slice must not evict another checkout on every attempt.
+    tried_slice_cache: bool,
     tried: Option<(u64, Instant)>,
     settling: settling::Settling,
     counted: counted::Counted,
@@ -211,6 +213,7 @@ impl Queue {
             started,
             last_wait: None,
             inventory: None,
+            tried_slice_cache: false,
             tried: None,
             settling: settling::Settling::default(),
             counted: counted::Counted::default(),
@@ -308,7 +311,7 @@ impl Queue {
                         a.release().map_err(|error| internal(&error.to_string()))?;
                         pending.file.touch()?;
                         allow_idle = !tried_ram_cache
-                            && crate::builds::idle_for_admission(&self.store, short);
+                            && crate::builds::idle_for_admission(&self.store, short, None);
                         tried_ram_cache = true;
                         continue;
                     }
@@ -369,10 +372,15 @@ impl Queue {
         } else {
             0
         };
-        if short > 0 && !*tried_ram_cache {
+        let limit = match cause {
+            Reason::Cgroup { dir, .. } => Some(dir.as_path()),
+            _ => None,
+        };
+        if short > 0 && !*tried_ram_cache && !(limit.is_some() && pending.tried_slice_cache) {
             pending.file.touch()?;
             *tried_ram_cache = true;
-            if crate::builds::idle_for_admission(&self.store, short) {
+            if crate::builds::idle_for_admission(&self.store, short, limit) {
+                pending.tried_slice_cache |= limit.is_some();
                 return Ok(None);
             }
         }

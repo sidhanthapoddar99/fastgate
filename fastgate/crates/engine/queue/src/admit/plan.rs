@@ -357,6 +357,61 @@ mod tests {
     }
 
     #[test]
+    fn slice_cache_keeps_builds_until_the_stats_account_for_the_shortfall() {
+        let dir = crate::builds::fixture_tmpfs();
+        let mut q = queue(dir.path(), 0);
+        q.scopes = false;
+        let parent = dir.path().join("limited.slice");
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::write(parent.join("memory.max"), (2 * GIB).to_string()).unwrap();
+        std::fs::write(parent.join("memory.current"), (GIB + 4096).to_string()).unwrap();
+        let stats = "anon 16384\nfile 65536\nshmem 65536\nkernel 16384\ninactive_file 0\n";
+        std::fs::write(parent.join("memory.stat"), stats).unwrap();
+        q.cgroups = vec![parent];
+        let idle = crate::builds::fixture_idle(&q.store, dir.path(), 8192);
+        let why = q.admit(request("waiting", 1, dir.path()), Wait::No, &mut |_| {});
+        assert_eq!(why.unwrap_err().code.id, code::WOULD_WAIT.id);
+        assert!(idle.exists());
+    }
+
+    #[test]
+    fn slice_cache_shortfall_stops_after_one_idle_folder_that_freed_nothing() {
+        let dir = crate::builds::fixture_tmpfs();
+        let mut q = queue(dir.path(), 0);
+        q.scopes = false;
+        let parent = dir.path().join("small.slice");
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::write(parent.join("memory.max"), (2 * GIB).to_string()).unwrap();
+        std::fs::write(parent.join("memory.current"), (GIB + 12288).to_string()).unwrap();
+        let stats = format!("anon {GIB}\nfile 65536\nshmem 65536\nkernel 0\ninactive_file 0\n");
+        std::fs::write(parent.join("memory.stat"), stats).unwrap();
+        q.cgroups = vec![parent.clone()];
+        let checkout = |name| {
+            let path = dir.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        };
+        let idle = ["first", "second", "third"]
+            .map(|name| crate::builds::fixture_idle(&q.store, &checkout(name), 8192));
+        let active = crate::builds::fixture_cache(&q.store, &checkout("active"));
+        let pinned = active.directory().join("keep");
+        std::fs::write(&pinned, [1; 8192]).unwrap();
+        let end = Instant::now() + Duration::from_secs(60);
+        let waiting = super::super::WaitFor(Wait::Until(end), None);
+        let req = request("waiting", 1, dir.path());
+        let mut pending = q.publish(req, None, waiting).unwrap();
+        for _ in 0..2 {
+            let step = q.attempt(&mut pending, waiting).unwrap();
+            assert!(matches!(step, super::super::pending::Step::Waits(..)));
+            assert!(pinned.is_file());
+            assert_eq!(idle.iter().filter(|file| file.exists()).count(), 2);
+        }
+        std::fs::write(parent.join("memory.current"), GIB.to_string()).unwrap();
+        let step = q.attempt(&mut pending, waiting).unwrap();
+        assert!(matches!(step, super::super::pending::Step::Granted(_)));
+    }
+
+    #[test]
     fn an_idle_build_cache_is_reclaimed_before_the_waiting_grant() {
         let dir = crate::builds::fixture_tmpfs();
         let checkout = dir.path().join("checkout");
@@ -396,7 +451,7 @@ mod tests {
         };
         let initial = planned();
         let short = super::super::cache_shortfall(initial.verdict(&ticket.run).expect("verdict"));
-        assert!(crate::builds::idle_for_admission(&store, short));
+        assert!(crate::builds::idle_for_admission(&store, short, None));
         let plan = planned();
         assert!(matches!(
             plan.verdict(&ticket.run),

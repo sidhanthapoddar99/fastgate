@@ -1,4 +1,4 @@
-//! A bounded cache estimate for diagnostics. Admission reads the actual charges.
+//! Only unprotected inactive files that need no writeback can make room under a limit.
 
 use super::field;
 use fastgate_base::kernel_files;
@@ -6,21 +6,29 @@ use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags};
 use std::io;
 
-const MARGIN: u64 = 16 << 20;
 const MAX_DIRECTORIES: usize = 128;
 
-pub(super) fn credit(root: &OwnedFd) -> io::Result<u64> {
-    let stats = field(root, "memory.stat")?.ok_or_else(unknown)?;
-    let value = |name| kernel_files::keyed(&stats, name).ok_or_else(unknown);
-    let mapped_and_special = value("shmem")?
+pub(super) fn credit(root: &OwnedFd, stats: &str, used: u64) -> io::Result<u64> {
+    let value = |name| kernel_files::keyed(stats, name).ok_or_else(unknown);
+    let file = value("file")?;
+    let shmem = value("shmem")?;
+    let inactive = value("inactive_file")?;
+    if inactive == 0 || inactive > file || file > used {
+        return Ok(0);
+    }
+    // The mapped pages could all be inactive. Active pages cannot replace them.
+    let special = shmem
+        .saturating_add(value("active_file")?)
         .saturating_add(value("file_mapped")?)
         .saturating_add(value("unevictable")?);
-    let clean = value("inactive_file")?
-        .min(value("file")?.saturating_sub(mapped_and_special))
-        .saturating_sub(value("file_dirty")?.saturating_add(value("file_writeback")?));
+    let clean = kernel_files::clean_inactive(stats, file.saturating_sub(special))
+        .ok_or_else(unknown)?
+        .min(used.saturating_sub(value("anon")?.saturating_add(shmem)));
+    if clean == 0 {
+        return Ok(0);
+    }
     let mut remaining = MAX_DIRECTORIES;
-    let protection = protected_tree(root, &mut remaining)?;
-    Ok(clean.saturating_sub(protection).saturating_sub(MARGIN) / 2)
+    Ok(clean.saturating_sub(protected_tree(root, &mut remaining)?))
 }
 
 fn protected_tree(dir: &OwnedFd, remaining: &mut usize) -> io::Result<u64> {
