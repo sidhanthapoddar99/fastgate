@@ -80,6 +80,11 @@ def roll(req):
 
 
 @rule
+def lru(req):
+    return Choice(req.spare, drop="idle")
+
+
+@rule
 def drop_new(req):
     return Choice(req.spare, drop="newest")
 

@@ -42,13 +42,14 @@ def scenario(args):
     values, guessed = prices(args.repo, args.rev, paths, profile, used)
     output = dict(source="commit scenario", validated=False, end=str(end), days=args.days, cap=args.cap,
                   assumptions="One author, warm disk, daily RAM reset, serial claims. Build rate failed validation.",
-                  profile=profile, guessed=guessed, packages=len(values), **info, rates=[])
+                  drop_price=args.drop_price, profile=profile, guessed=guessed, packages=len(values), **info, rates=[])
     for factor in (.5, 1, 2):
         days = defaultdict(list)
         rate = args.rate * factor
         for build in builds(changes, rate):
             days[int(build.time // 86400)].append(build)
-        output["rates"].append(dict(rate=rate, **compare_days(days, values, profile, args.cap, args.rules)))
+        comparison = compare_days(days, values, profile, args.cap, args.rules, args.drop_price)
+        output["rates"].append(dict(rate=rate, **comparison))
     return output
 
 
@@ -62,11 +63,12 @@ def show(args):
     print(f"Lines of work {data['lines']}, inferred trees {data['trees']}. "
           f"{data['linear']} main-line edits may hide squashes or fast-forwards.")
     print(f"{data['profile']} prices, {data['guessed']}/{data['packages']} packages guessed from lines. "
+          f"Drop price {args.drop_price:g}. "
           "Hourly build counts failed validation. Warm seeds, empty RAM each day.")
     for run in data["rates"]:
         print(f"\n{run['rate']:.3f} builds/edit, {run['builds']} builds on {run['days']} active days. "
               f"Same-day cross-tree matches {run.get('matches', 0)}/{run.get('known', 0)} known, "
               f"{run.get('unknown', 0)} unknown.")
-        print(f"{'rule':<17} {'write GB':>12} {'peak GiB':>10} {'wins 20%':>10} {'losses 5%':>10}")
+        print(f"{'rule':<17} {'write GB':>12} {'rebuild GB':>12} {'peak GiB':>10} {'wins 20%':>10} {'losses 5%':>10}")
         for r in run["rows"]:
-            print(f"{r['rule']:<17} {r['gb']:12.4f} {r['peak']:10.3f} {r['wins']:10} {r['losses']:10}")
+            print(f"{r['rule']:<17} {r['gb']:12.4f} {r['rebuild']:12.4f} {r['peak']:10.3f} {r['wins']:10} {r['losses']:10}")

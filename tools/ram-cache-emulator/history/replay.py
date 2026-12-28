@@ -14,7 +14,7 @@ def prices(repo, rev, paths, profile, used):
     result = {k: tuple(v) for k, v in measured.items() if k in used}
     missing = used - result.keys()
     if missing:
-        counts = Counter(matches=0, known=0, unknown=0)
+        counts = Counter()
         for path, lines in line_counts(repo, rev, paths, missing).items():
             key = owner(path, paths)
             if key:
@@ -27,6 +27,8 @@ def prices(repo, rev, paths, profile, used):
 
 
 def shapes(prices):
+    outputs = {k: sum(v[1:]) / 1e9 for k, v in prices.items()}
+
     @lru_cache(maxsize=256)
     def make(packages):
         if not packages or not packages <= prices.keys():
@@ -40,7 +42,7 @@ def shapes(prices):
                 other += rest
             write = inc / 1e9 if active else 0
             names[key] = Name(seed / 1e9, seed / 1e9, write, write)
-        return Edit(names, programs / 1e9, other / 1e9)
+        return Edit(names, programs / 1e9, other / 1e9, outputs=outputs)
     return make
 
 
@@ -60,25 +62,26 @@ def sharing(events):
     return dict(matches=hits, known=known, unknown=unknown)
 
 
-def play(turns, cap, profile, rule):
-    ram = Cache(rule, cap / 4)
+def play(turns, cap, profile, rule, drop_price=0):
+    ram = Cache(rule, cap / 4, drop_price=drop_price)
     _, spare = fixed(cap, 1, PEAK.get(profile, PEAK["fastgate"]))
     return totals(ram, (ram.batch(edit, [tree], spare) for tree, edit in turns))
 
 
-def compare_days(days, prices, profile, cap, rules):
+def compare_days(days, prices, profile, cap, rules, drop_price=0):
     make = shapes(prices)
     rules = list(dict.fromkeys(["old", *rules]))
-    results = {key: dict(rule=key, gb=0, wins=0, losses=0, peak=0) for key in rules}
+    results = {key: dict(rule=key, gb=0, rebuild=0, wins=0, losses=0, peak=0) for key in rules}
     counts = Counter(matches=0, known=0, unknown=0)
     for events in days.values():
         turns = [(e.tree, make(e.packages)) for e in events]
         counts.update(sharing(events))
         for rule, row in results.items():
-            run = play(turns, cap, profile, rule)
+            run = play(turns, cap, profile, rule, drop_price)
             if rule == "old":
                 stock = run["gb"]
             row["gb"] += run["gb"]
+            row["rebuild"] += run["rebuild"]
             row["peak"] = max(row["peak"], run["peak"])
             row["wins"] += stock > 0 and run["gb"] <= .8 * stock
             row["losses"] += stock > 0 and run["gb"] >= 1.05 * stock

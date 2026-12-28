@@ -77,11 +77,13 @@ def totals(ram, rows):
     result = Counter()
     for row in rows:
         result.update(row)
+    if ram.seeds:
+        result.update(returns=ram.seeds.returns, rebuilt=ram.seeds.rebuilt, overlap=ram.seeds.overlap)
     return dict(**result, held=ram.held() / G, peak=ram.peak / G,
                 reserved=ram.reserved, discard=ram.discard)
 
 
-def day(rule, project, cap, trees, kind, parallel, edits, stress=None, seed=913):
+def day(rule, project, cap, trees, kind, parallel, edits, stress=None, seed=913, drop_price=0):
     if min(trees, parallel, edits) < 1 or parallel > trees:
         raise ValueError("use positive counts and at least one tree per writer")
     if parallel > 1 and (kind not in ("shared", "small") or stress):
@@ -89,7 +91,7 @@ def day(rule, project, cap, trees, kind, parallel, edits, stress=None, seed=913)
     if stress and cap != 32:
         raise ValueError("the pressure samples need a 32 GiB host")
     shapes = profiles(project)
-    ram = Cache(rule, cap / 4)
+    ram = Cache(rule, cap / 4, drop_price=drop_price)
     jobs, spare = fixed(cap, parallel, PEAK[project])
     if stress:
         host = Host(project, ram)
@@ -108,4 +110,5 @@ def day(rule, project, cap, trees, kind, parallel, edits, stress=None, seed=913)
 
     result = totals(ram, rows())
     return dict(project=project, cap=cap, trees=trees, kind=f"{stress}-{kind}" if stress else kind,
-                parallel=parallel, jobs=host.jobs if stress else jobs, edits=edits, rule=rule, seed=seed, **result)
+                parallel=parallel, jobs=host.jobs if stress else jobs, edits=edits,
+                rule=rule, seed=seed, drop_price=drop_price, **result)

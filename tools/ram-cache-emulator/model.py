@@ -5,6 +5,7 @@ from functools import cache
 from pathlib import Path
 
 from rules import RULES, Request, old
+from seeds import Seeds
 
 G = 2**30 / 1e9
 DATA = Path(__file__).with_name("data")
@@ -20,7 +21,7 @@ class Name:
 
 
 class Edit:
-    def __init__(self, names, link, other, seed=None, inc=None):
+    def __init__(self, names, link, other, seed=None, inc=None, outputs=None):
         self.names = names
         self.order = sorted(names, key=lambda k: (-names[k].cost, k))
         self.active = {k for k, item in names.items() if item.writes}
@@ -28,6 +29,14 @@ class Edit:
         self.inc = inc if inc is not None else sum(x.writes for x in names.values())
         self.link = link
         self.other = other
+        self.outputs = outputs
+
+    def rebuild_cost(self, key):
+        if self.outputs is not None:
+            return self.outputs[key]
+        # Aggregate traces lack per-name link sizes. Split fixed bytes in
+        # proportion to each active name's incremental output.
+        return self.names[key].writes * (1 + (self.link + self.other) / self.inc)
 
 
 @cache
@@ -53,11 +62,12 @@ def basic(held):
 
 
 class Cache:
-    def __init__(self, rule, budget, measured=False):
+    def __init__(self, rule, budget, measured=False, drop_price=0):
         self.rule = rule
         self.choose = old if rule in ("clean", "claim", "floor") else RULES[rule]
         self.limit = 0 if rule == "disk" else budget * G
         self.measured = measured
+        self.seeds = Seeds(drop_price) if drop_price else None
         self.dirty = {}  # (tree, name) -> accumulated credit, in use order
         self.extra = {}  # other owners with a known size only
         self.prior = {}
@@ -67,12 +77,17 @@ class Cache:
         return (sum(self.edit.names[k].kept for t, k in self.dirty if tree in (None, t))
                 + sum(b for t, b in self.extra.items() if tree in (None, t)))
 
+    def drop(self, key, count=True):
+        if count:
+            self.discard += self.edit.names[key[1]].kept
+        if self.seeds:
+            self.seeds.drop(key)
+        del self.dirty[key]
+
     def release(self, tree, count=False):
         self.extra.pop(tree, None)
         for key in [key for key in self.dirty if key[0] == tree]:
-            if count:
-                self.discard += self.edit.names[key[1]].kept
-            del self.dirty[key]
+            self.drop(key, count)
 
     def admit(self, tree, room, spare):
         if room < 0:
@@ -125,7 +140,12 @@ class Cache:
         return chosen
 
     def settle(self, tree, picked):
+        # Keep worktree recency separate from per-session recency.
+        if self.rule == "lru":
+            self.prior.pop(tree, None)
         self.prior[tree] = self.edit.active
+        if self.seeds:
+            self.seeds.finish(tree, self.edit, picked)
         avoided = 0
         for k in sorted(picked):
             item = self.edit.names[k]
@@ -138,6 +158,13 @@ class Cache:
             raise ValueError("retained sessions exceed budget")
         return max(0, self.edit.inc - avoided)
 
+    def victim(self, order):
+        if order == "idle":
+            owners = {tree for tree, _ in self.dirty}
+            return next(tree for tree in self.prior if tree in owners)
+        keys = iter(self.dirty) if order == "oldest" else reversed(self.dirty)
+        return next(keys)[0]
+
     def retire(self, plans, reserve):
         self.peak = max(self.peak, self.held())
         for tree, _, choice in plans:
@@ -147,8 +174,7 @@ class Cache:
             return 0
         if choice.drop:
             while self.dirty and self.held() + reserve > self.limit:
-                keys = iter(self.dirty) if choice.drop == "oldest" else reversed(self.dirty)
-                self.release(next(keys)[0], count=True)
+                self.release(self.victim(choice.drop), count=True)
         if not choice.save:
             return 0
         need = self.held() + reserve - self.limit
@@ -159,6 +185,8 @@ class Cache:
             size = self.edit.names[key[1]].kept
             if choice.save == "always" or credit > size:
                 saved += size
+                if self.seeds:
+                    self.seeds.saved(key)
                 del self.dirty[key]
         return saved
 
@@ -167,7 +195,10 @@ class Cache:
             raise ValueError("each writer needs a separate tree")
         self.edit = edit
         pending, plans = 0, []
+        rebuild = 0
         for tree in owners:
+            if self.seeds:
+                rebuild += self.seeds.resume(tree, edit.active)
             growth, picked, choice = self.offer(tree, spare, pending, len(owners))
             pending += growth
             plans.append((tree, picked, choice))
@@ -177,6 +208,6 @@ class Cache:
         inc = sum(self.settle(t, picked) for t, picked, _ in plans)
         saved = self.retire(plans, self.growth(0, spare))
         n = len(owners)
-        return dict(gb=n * (edit.link + edit.other) + inc + saved, save=saved,
+        return dict(gb=n * (edit.link + edit.other) + inc + saved + rebuild, save=saved, rebuild=rebuild,
                     ram=sum(bool(p) for _, p, _ in plans), incremental=inc,
                     programs=n * edit.link, other=n * edit.other)

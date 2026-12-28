@@ -20,8 +20,8 @@ or `--cap 32 --stress held` for 10 GiB of outside pressure on eight CPUs.
 
 Omit `--rules` for all rules. `old` models 0.10.0. `scratch` gives a new
 owner temporary RAM when the full claim fails. `drop-new` releases the
-newest idle owner first. A discard costs zero. A save charges the full
-copy. Write GB includes saves, linked programs, other output and incremental
+newest idle owner first. A discard costs zero by default. A save charges the full
+copy. Write GB includes saves, rebuilds, linked programs, other output and incremental
 writes. A RAM hit means at least one active name landed in RAM. Peak counts
 sessions before retirement, held is the final amount and claim includes
 pending reservations. These exclude process memory.
@@ -29,6 +29,28 @@ pending reservations. These exclude process memory.
 **Limits.** A difference up to 10% is a tie. This cannot predict elapsed
 time or establish that sharing a build is safe. Validate a promising rule
 with a real build, including the next return after discarding a session.
+
+## Price a return after a drop
+
+```sh
+python3 -I emulator.py compare --rules old scratch roll lru --trees 8 --kind mixed --edits 1000 --drop-price 0.5
+```
+
+`lru` releases the least recently used worktree. `roll` releases the owner
+of the oldest retained session, even if that tree just used a different package.
+
+`--drop-price` is a nonnegative multiplier. At 1, each extra package rebuilt
+on the next visit costs its full disk output (incremental, linked and other
+GB). At 0.5, charge half. A package changed repeatedly in RAM counts once.
+A save or a disk write refreshes its seed. The next visit pays only for
+dropped changes outside that visit's normal edit. No return means no cost.
+
+This assumes each active package changed, the next build needs every stale
+package and the rebuild refreshes its disk seed. The charge leaves placement
+unchanged. Git scenarios use package sizes. Synthetic days use compiler
+names and split link and other bytes in proportion to incremental output.
+The `rebuild` field gives extra GB, already included in `gb`. For a fixed
+day, multiply the extra GB at price 1 by any price and add the free total.
 
 ## Add a rule
 
@@ -98,5 +120,6 @@ fastgate's process peaks. A package without either size source stops the run.
 For an ordered day of `(tree, Edit)` pairs, `history.ceiling.minimum` looks
 ahead and drops the idle worktree or package needed farthest in the future.
 It checks that the result reaches a lower bound on writes. If it misses,
-it raises an error. Dropping is free in this model. The bound excludes the
-cost of rebuilding from an older disk seed and assumes serial placement.
+it raises an error. This bound assumes free drops and serial placement.
+Use `history.ceiling.lookahead` with a positive `drop_price` to evaluate the
+same decisions with paid returns. Those decisions can be suboptimal.

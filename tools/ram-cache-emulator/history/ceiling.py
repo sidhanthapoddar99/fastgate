@@ -35,18 +35,17 @@ def make_room(ram, tree, spare, uses, whole):
         else:
             size = ram.edit.names[unit[1]].kept
             need -= size
-            ram.discard += size
-            del ram.dirty[unit]
+            ram.drop(unit)
         if need <= 0:
             break
 
 
-def minimum(turns, cap, profile, whole):
-    """Return a verified optimum for a day, or refuse an unproven bound."""
+def lookahead(turns, cap, profile, whole, drop_price=0):
+    """Replay farthest-next-use. With paid rebuilds it may be suboptimal."""
     turns = tuple(turns)
     if not turns:
         raise ValueError("need at least one turn for the ceiling")
-    ram = Cache("old", cap / 4)
+    ram = Cache("old", cap / 4, drop_price=drop_price)
     _, spare = fixed(cap, 1, PEAK.get(profile, PEAK["fastgate"]))
     uses = future_uses(turns, whole)
 
@@ -61,7 +60,14 @@ def minimum(turns, cap, profile, whole):
             make_room(ram, tree, spare, uses, whole)
             yield ram.batch(edit, [tree], spare)
 
-    result = totals(ram, replay())
+    return totals(ram, replay())
+
+
+def minimum(turns, cap, profile, whole):
+    """Return a verified free-drop optimum or refuse an unproven bound."""
+    turns = tuple(turns)
+    result = lookahead(turns, cap, profile, whole)
+    _, spare = fixed(cap, 1, PEAK.get(profile, PEAK["fastgate"]))
     # No placement can avoid fixed outputs. Below the opening threshold
     # even the first owner cannot get RAM, so all increments also hit disk.
     floor = sum(e.link + e.other + (e.inc if spare < .25 * G else 0) for _, e in turns)
