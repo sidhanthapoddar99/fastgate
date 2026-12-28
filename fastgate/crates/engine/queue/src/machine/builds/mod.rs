@@ -106,7 +106,7 @@ impl Cache {
 
     /// A small edit says little about the other units a later one may need. Reserve unused
     /// space for their sessions and a new generation, within the original grant.
-    /// Leave other checkouts alone. Only whole crates fitting our own spare bytes may load.
+    /// Only whole crates fitting our own spare bytes may load. Idle checkouts can make room.
     pub fn reserve_for_load(&mut self, bytes: u64) -> io::Result<()> {
         let left = bytes.saturating_sub(self.retained);
         let wanted = left
@@ -151,7 +151,7 @@ impl Cache {
         let _lock = disk::lock_catalogue(root)?;
         // Both totals already include our live reservation.
         let mut scan = scan_caches(&self.store, root, &self.boot, None)?;
-        let removals = scan.room(root, wanted - self.growth, self.budget)?;
+        let removals = scan.room(disk::free(root)?, wanted - self.growth, self.budget)?;
         entry.growth = wanted;
         publish(bucket, &entry, removals)?;
         self.growth = wanted;
@@ -392,7 +392,7 @@ fn claim_catalogue(
     }
     let growth = expected_growth(scan.ours.as_ref(), budget)?.min(grant);
     let removals = if owner.is_some() {
-        scan.room(&root, growth, budget)?
+        scan.room(disk::free(&root)?, growth, budget)?
     } else {
         let enough = |used| fits(&root, used, scan.pending, growth, budget);
         if !make_room(scan.used, scan.evict, enough)? {
@@ -488,10 +488,12 @@ struct CacheScan {
 }
 
 impl CacheScan {
-    /// Pin the whole set first. Retiring files cannot contribute to actual free space.
-    fn room(&mut self, root: &Path, growth: u64, budget: u64) -> io::Result<Vec<disk::Removal>> {
+    /// A rename releases a cache slot, never physical memory. The lease already covers
+    /// the writer. Require real free blocks for every outstanding reservation before
+    /// choosing idle targets to bring retained files and growth within the budget.
+    fn room(&mut self, free: u64, growth: u64, budget: u64) -> io::Result<Vec<disk::Removal>> {
         let no_room = || io::Error::other("`ram.budget` or the memory disk has no room");
-        if sum(self.pending, growth)? > disk::free(root)? {
+        if sum(self.pending, growth)? > free {
             return Err(no_room());
         }
         let mut need = sum(self.used, growth)?.saturating_sub(budget);
