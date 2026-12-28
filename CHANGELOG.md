@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+Changed
+
+- A filtered run can wait up to 10 seconds for more threads when earlier timings show it would finish sooner. This helps tools such as Go and Vitest that keep the width they start with. A new filter still starts on the first available offer.
+
 ## 0.10.0
 
 Changed
