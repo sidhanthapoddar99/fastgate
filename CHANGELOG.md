@@ -6,6 +6,10 @@ Changed
 
 - A filtered run can wait up to 10 seconds for more threads when earlier timings show it would finish sooner. This helps tools such as Go and Vitest that keep the width they start with. A new filter still starts on the first available offer.
 
+Fixed
+
+- When Jest reports every file and warns that it cannot exit, fastgate gives it three more seconds, then asks it to exit with its own result. FG6050 lists the resources still active. A failed test or coverage check stays red.
+
 ## 0.10.0
 
 Changed

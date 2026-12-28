@@ -1,5 +1,6 @@
 // Reports each Jest case to fastgate when its file ends. For Jest 29 and 30.
 const { openSync, writeSync } = require("node:fs");
+const { stripVTControlCharacters } = require("node:util");
 const { relative, sep } = require("node:path");
 
 const MESSAGE = 8 << 10;
@@ -100,6 +101,7 @@ module.exports = class FastgateReporter {
     this.opened?.finish();
     const left = Math.max(results.numTotalTestSuites - this.files, results.wasInterrupted ? 1 : 0);
     this.put("end", { lines: this.lines, left });
+    if (!left && !error) watchExit();
   }
 
   put(t, fields) {
@@ -129,4 +131,22 @@ function clean(_, value) {
   if (typeof value !== "string") return value;
   const half = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
   return value.replace(half, (unit) => `\\u${unit.charCodeAt(0).toString(16)}`);
+}
+
+// Only Jest knows when all reporters, including coverage, are finished. Its CLI installs
+// the exit listener that sets the failure code before announcing a stuck exit.
+function watchExit() {
+  const original = console.warn;
+  console.warn = function (...args) {
+    original.apply(this, args);
+    const line = typeof args[0] === "string" ? stripVTControlCharacters(args[0]) : "";
+    if (!/^Jest did not exit (one second|[\d.]+ seconds) after the test run has completed\.\n/.test(line)) return;
+    console.warn = original;
+    setTimeout(() => {
+      const active = new Set(process.getActiveResourcesInfo?.() ?? []);
+      writeSync(2, `fastgate: ending Jest after open handles: ${[...active].join(", ") || "unknown"}\n`);
+      // Let Jest set the exit code. A complete case report can still fail a coverage threshold.
+      process.exit();
+    }, 3000).unref();
+  };
 }

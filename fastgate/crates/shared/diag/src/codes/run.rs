@@ -356,6 +356,16 @@ reason comes from the disk that holds fastgate's home. The warning never changes
     next: Some("fastgate home status"),
 };
 
+pub const OPEN_HANDLES: Code = Code {
+    id: "FG6050",
+    exit: ExitClass::Warning,
+    title: "Jest stayed open after its last test",
+    explain: "Jest finished its report and warned that something still held the process open. \
+After three more seconds fastgate asked Jest to exit with its own result. Close timers, servers \
+and connections in test cleanup. Run Jest with --detectOpenHandles to find their owners.",
+    next: None,
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -389,4 +399,5 @@ pub const ALL: &[&Code] = &[
     &PASS_NOT_WITHDRAWN,
     &MAKES_NOTHING,
     &RECIPE_UNKEPT,
+    &OPEN_HANDLES,
 ];
