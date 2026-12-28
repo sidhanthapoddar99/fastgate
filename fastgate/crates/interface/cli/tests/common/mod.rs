@@ -502,6 +502,13 @@ fn guard_env() -> Vec<(&'static str, std::ffi::OsString)> {
     .collect()
 }
 
+/// Whether this computer has swap. fastgate then keeps Rust builds out of RAM, because files that
+/// outlive a run could reach the swap.
+pub(crate) fn has_swap() -> bool {
+    let swap = std::fs::read_to_string("/proc/swaps").expect("host swap status");
+    swap.lines().skip(1).any(|line| !line.trim().is_empty())
+}
+
 /// Whether this machine's tests run with the guard turned off.
 pub(crate) fn guard_off() -> bool {
     std::env::var("FASTGATE_GUARD").is_ok_and(|v| v == "off")

@@ -3,7 +3,7 @@
 use super::rust_group::{calls, recording};
 use super::rust_pool::boundary;
 use crate::common::cargo::write_workspace;
-use crate::common::{Sample, commit, document, fixture, guard_off, write};
+use crate::common::{Sample, commit, document, fixture, guard_off, has_swap, write};
 use serde_json::Value;
 use std::fs;
 use std::process::Command;
@@ -14,8 +14,7 @@ const BOTH: [&str; 3] = ["run", "rust.alpha", "rust.beta"];
 
 /// Two checks that share a Cargo build, on a machine that lets RAM builds take 1 GiB.
 fn project() -> Option<Sample> {
-    let swap = fs::read_to_string("/proc/swaps").expect("host swap status");
-    if guard_off() || swap.lines().skip(1).any(|line| !line.trim().is_empty()) {
+    if guard_off() || has_swap() {
         return None;
     }
     let rust = boundary("alpha: { packages: [alpha] }\nbeta: { packages: [beta] }");
