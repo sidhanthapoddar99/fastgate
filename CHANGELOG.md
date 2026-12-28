@@ -4,7 +4,7 @@
 
 Changed
 
-- When `ram.budget` fills up on Linux, Rust test builds can reuse space from idle worktrees, least recently used first. This saves disk writes but can slow the next edit in those worktrees.
+- With `ram.budget` on Linux, each Rust compiler reserves space for its incremental files. When space runs short, fastgate saves changed sessions before freeing idle packages, oldest first. A build that runs out of room retries on disk.
 
 - When memory would hold back another measured test suite, fastgate can divide the available memory and threads at the start. If a smaller grant runs out of memory, the suite can retry once with the amount available to it alone. FG8038 reports the retry.
 

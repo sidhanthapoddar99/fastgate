@@ -4,8 +4,8 @@
 
 #[cfg(test)]
 mod nested;
+mod save;
 mod seed;
-mod selection;
 
 use super::{Config, Entry, cargo_config, free_choice, lane, namespace, namespace_key, rust_build};
 use fastgate_base::fs::{atomic, memory};
@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 pub(super) const WRAPPER: &str = "fastgate-incremental-rustc";
-const CREDIT: &str = "copy-credit";
 
 /// The different disk seeds the run's targets can use.
 pub struct Seeds {
@@ -53,29 +52,34 @@ pub fn available(root: &Path, runs: &[&Run], lane: Option<&Lane>) -> Result<Seed
 }
 
 impl Seeds {
-    /// Size the disk state once per cache fill, outside the queue locks. This is a hint
-    /// for the reservation only. Every compiler checks the size before linking.
     pub fn start(self, mut cache: Cache) -> Result<Cache, String> {
-        if let Err(reason) = self.reserve(&mut cache) {
+        let result = self
+            .record(cache.directory())
+            .and_then(|()| cache.packages(save::stage));
+        if let Err(reason) = result {
             cache.decline().map_err(|e| e.to_string())?;
-            return Err(reason);
+            return Err(reason.to_string());
         }
         Ok(cache)
     }
 
-    fn reserve(self, cache: &mut Cache) -> Result<(), String> {
-        let selected = selection::reserve(self, cache).map_err(|e| e.to_string())?;
-        begin(cache.directory(), cache.growth(), selected)
+    fn record(self, root: &Path) -> io::Result<()> {
+        if let Some(own) = self.own {
+            let record = serde_json::to_vec(&own)?;
+            for (workspace, src) in self.sources {
+                let dir = root.join(namespace_key(&workspace, &src));
+                atomic::write_unflushed(&dir.with_extension("own"), &record)
+                    .map_err(|e| io::Error::other(e.cause))?;
+            }
+        }
+        Ok(())
     }
 }
 
-/// One counter and, for a partial load, one selection across the pinned checkout.
-fn begin(dir: &Path, growth: u64, selected: Option<BTreeSet<PathBuf>>) -> Result<(), String> {
-    let mut bytes = (growth / 2).to_le_bytes().to_vec();
-    if let Some(selected) = selected {
-        serde_json::to_writer(&mut bytes, &selected).map_err(|e| e.to_string())?;
-    }
-    atomic::write_unflushed(&dir.join(CREDIT), &bytes).map_err(|error| error.cause)
+fn own(dir: &Path) -> Option<lane::seeds::Seeds> {
+    let path = dir.with_extension("own");
+    let bytes = fastgate_base::fs::regular::read(&path, 1024 * 1024).ok()??;
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn source(
@@ -156,14 +160,14 @@ pub fn stand_in_for_rustc() -> Option<ExitCode> {
     }
     let compiler = argv.next()?;
     let mut words: Vec<_> = argv.collect();
-    if let Some(manifest) = std::env::var_os("CARGO_MANIFEST_DIR") {
+    let _pin = std::env::var_os("CARGO_MANIFEST_DIR").and_then(|manifest| {
         redirect(
             wrapper.parent()?,
             Path::new(&manifest),
             Path::new(&compiler),
             &mut words,
-        );
-    }
+        )
+    });
     let why = crate::toolchain::become_it(Command::new(&compiler).args(words));
     eprintln!(
         "fastgate: could not start {}: {why}",
@@ -179,14 +183,19 @@ fn argument<'a>(words: &'a [OsString], key: &str) -> Option<&'a OsStr> {
         .map(|pair| pair[1].as_os_str())
 }
 
-fn redirect(dir: &Path, manifest: &Path, compiler: &Path, words: &mut [OsString]) -> Option<()> {
+fn redirect(
+    dir: &Path,
+    manifest: &Path,
+    compiler: &Path,
+    words: &mut [OsString],
+) -> Option<fs::File> {
     let index = words
         .windows(2)
         .position(|p| p[0] == "-C" && p[1].as_encoded_bytes().starts_with(b"incremental="))?
         + 1;
     let src = Path::new(words[index].to_str()?.strip_prefix("incremental=")?);
     // In a lane Cargo starts the checkout's own workspace wrapper, whose path sets its units apart.
-    let own = selection::own(dir);
+    let own = own(dir);
     let workspace = match &own {
         Some(own) => {
             let wrapper = lane::wrapper_path(src.ancestors().nth(3)?, &own.id);
@@ -205,7 +214,7 @@ fn redirect(dir: &Path, manifest: &Path, compiler: &Path, words: &mut [OsString]
         return None;
     }
     let name = argument(words, "--crate-name")?.to_str()?;
-    let path = seed::folder(dir, src, name, own.as_ref().map(|own| &own.units)).ok()?;
+    let (path, pin) = seed::folder(dir, src, name, own.as_ref().map(|own| &own.units)).ok()?;
     words[index] = format!("incremental={}", path.to_str()?).into();
-    Some(())
+    Some(pin)
 }

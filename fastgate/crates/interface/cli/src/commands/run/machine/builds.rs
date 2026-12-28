@@ -5,6 +5,7 @@ use super::starter::BuildLane;
 use super::{Lease, Work};
 use crate::commands::cache::old_builds::cargo_runs;
 use crate::commands::queue::project::Checkout;
+use crate::frame::spec::Outcome;
 use crate::frame::{WorkerPlan, worker::BuildFolder};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, CANNOT_START};
@@ -271,6 +272,24 @@ pub(in crate::commands::run) fn settle(cache: &Cache, passed: bool) -> Option<Di
         &CANNOT_START,
         format!("the RAM build cache measurement could not be kept: {error}"),
     ))
+}
+
+/// Save writes belong to the coordinator. The compiler charge already counts
+/// each tool's writes and must not also count the coordinator's copies.
+pub(in crate::commands::run) fn account(mut outcome: Outcome, cache: Option<&Cache>) -> Outcome {
+    if let Some(cache) = cache {
+        let bytes = cache.saved_bytes();
+        let notes = cache.placement_notes();
+        let value = serde_json::json!({"save_bytes":bytes,"notes":notes});
+        if let Some(output) = outcome.supervised_output()
+            && let Some(doc) = &mut output.run_document
+        {
+            doc["ram_builds"] = value;
+        } else {
+            outcome = outcome.field("ram_builds", value);
+        }
+    }
+    outcome
 }
 
 #[cfg(test)]

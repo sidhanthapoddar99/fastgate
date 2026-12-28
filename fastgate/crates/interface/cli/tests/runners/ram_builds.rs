@@ -161,3 +161,23 @@ esac
     let (doc, exit) = finish(command(&sample, Some(&path), &["run", "rust.beta"]));
     assert_eq!(exit, 1, "on disk the failure is the project's: {doc:#}");
 }
+
+#[test]
+fn a_full_incremental_folder_retries_the_same_selection_on_disk() {
+    let Some(sample) = project() else { return };
+    let tools = tempfile::tempdir().expect("tools");
+    let args = ["run", "rust.beta"];
+    assert_eq!(finish(command(&sample, None, &args)).1, 0);
+    let shim = r#"
+case "$*" in *--no-run*fastgate-incremental-rustc*)
+    echo '{"reason":"build-finished","success":false}'
+    echo 'error: failed to write: No space left on device (os error 28)' >&2
+    touch retry-was-needed
+    exit 101 ;;
+esac
+"#;
+    let path = fixture::cargo_shim(tools.path(), shim);
+    let (doc, exit) = finish(command(&sample, Some(&path), &args));
+    assert_eq!(exit, 0, "{doc:#}");
+    assert!(sample.dir.path().join("retry-was-needed").exists());
+}

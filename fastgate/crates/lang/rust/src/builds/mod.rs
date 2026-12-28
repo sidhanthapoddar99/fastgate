@@ -26,6 +26,15 @@ use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
 /// Makes one folder below the build cache, or says why it could not.
 pub type Entry<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
 
+/// Keep the lane and all project arguments when retrying without the compiler wrapper.
+pub(crate) fn without_ram(args: &[String], ram: &Path) -> Option<Vec<String>> {
+    let pair = lane::config("rustc-wrapper", &ram.join(incremental::WRAPPER));
+    let at = args.windows(2).position(|words| words == pair)?;
+    let mut args = args.to_vec();
+    args.drain(at..at + 2);
+    Some(args)
+}
+
 /// The command line with Cargo's CLI override for a RAM placement or a lane, before the harness's
 /// own arguments, so it affects this invocation without reaching the tests it runs.
 pub fn cargo_command(placement: &Placement, mut args: Vec<String>) -> Vec<String> {
@@ -218,6 +227,12 @@ fn namespace_key(workspace: &Path, output: &Path) -> String {
     digest.update(workspace.as_os_str().as_encoded_bytes());
     digest.update([0]);
     digest.update(output.as_os_str().as_encoded_bytes());
+    // A lane removed and made again at the same path has a different seed.
+    if let Ok(meta) = output.symlink_metadata() {
+        use std::os::unix::fs::MetadataExt;
+        digest.update(meta.dev().to_le_bytes());
+        digest.update(meta.ino().to_le_bytes());
+    }
     fastgate_base::hex::encode(digest.finalize())
 }
 

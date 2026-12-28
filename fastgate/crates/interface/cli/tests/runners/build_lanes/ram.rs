@@ -194,3 +194,42 @@ fn a_lane_cleaned_under_its_ram_links_gives_a_normal_compile() {
     }
     goes_on(&lab, &a);
 }
+
+#[test]
+fn pressure_saves_the_current_session_before_a_worktree_returns() {
+    let Some(lab) = lab() else { return };
+    let a = lab.checkout("a", 2);
+    let b = lab.checkout("b", 3);
+    budget(&lab, 2);
+    build(&lab, &a).built_in(1, 0);
+    build(&lab, &b).built_in(1, 0);
+    Lab::give(&a, 6, 6);
+    build(&lab, &a).went(0, "ram", "build lane 1");
+    let root = ram(&lab, &a);
+    let newest = sessions(&root)
+        .into_iter()
+        .filter(|s| !s.is_symlink())
+        .collect::<Vec<_>>();
+    assert!(!newest.is_empty());
+    let bytes = fastgate_base::fs::size::allocated(&root).unwrap();
+    let kib = bytes.div_ceil(1024) + 96;
+    lab.settings(&format!(
+        "reserve: {{ disk-floor: 0KiB }}\nram: {{ budget: {kib}KiB }}\n"
+    ));
+    Lab::give(&b, 5, 5);
+    let report = build(&lab, &b);
+    assert_eq!(report.exit, 0, "{report:?}");
+    assert!(
+        report.doc["ram_builds"]["save_bytes"].as_u64() > Some(0),
+        "{report:?}"
+    );
+    for path in &newest {
+        let unit = path.parent().unwrap().file_name().unwrap();
+        let saved = disk(&lab).join(unit).join(path.file_name().unwrap());
+        assert!(saved.is_dir(), "lost {}: {report:?}", saved.display());
+        assert!(!path.exists(), "session never left RAM");
+    }
+    budget(&lab, 2);
+    Lab::give(&a, 7, 6);
+    build(&lab, &a).went(1, "ram", "build lane 1");
+}

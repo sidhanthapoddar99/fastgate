@@ -44,6 +44,12 @@ pub(crate) fn idle_for_admission(_: &Store, _: u64, _: Option<&std::path::Path>)
 pub enum Cache {}
 
 impl Cache {
+    pub fn saved_bytes(&self) -> u64 {
+        match *self {}
+    }
+    pub fn placement_notes(&self) -> Vec<String> {
+        match *self {}
+    }
     pub fn directory(&self) -> &std::path::Path {
         match *self {}
     }

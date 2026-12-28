@@ -28,6 +28,7 @@ pub(crate) fn idle_bytes(store: &Store) -> u64 {
             super::check_deadline()?;
             let path = item?.path();
             if let Ok(entry) = disk::entry(&path, boot)
+                && entry.packages.is_none()
                 && let Ok(_pin) = disk::pin(&path)
                 && super::writer_retired(&store, &entry)
             {
@@ -127,6 +128,9 @@ fn charged(dir: &Path, needed: u64) -> Option<(u64, u64)> {
 
 fn candidate(store: &Store, path: &Path, boot: &str, limit: Option<&Path>) -> Option<Idle> {
     let mut entry = disk::entry(path, boot).ok()?;
+    if entry.packages.is_some() {
+        return None;
+    }
     if let (Some(dir), Some(writer)) = (limit, &entry.slice)
         && !writer.starts_with(dir)
     {
