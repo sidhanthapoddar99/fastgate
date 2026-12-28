@@ -93,6 +93,9 @@ pub(crate) enum WorkerPlan {
     Run {
         targets: Vec<String>,
         coordinator: Option<Coordinator>,
+        /// A cap stop can restart this run. Preserve prior test failures.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        retryable: bool,
         /// The build lane the run's starter took before it asked the queue, or why it took none.
         /// `None` when it was not asked to.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -172,6 +175,8 @@ pub(crate) struct LeafWork {
     /// milliseconds since 1970.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_run_began_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retryable: bool,
 }
 
 /// Where every Cargo build of a run goes, decided once for all of its targets.
@@ -249,6 +254,14 @@ impl LeafWork {
 }
 
 impl WorkerPlan {
+    pub(crate) fn retryable(&self) -> bool {
+        match self {
+            Self::Run { retryable, .. } => *retryable,
+            Self::Target { leaf, .. } => leaf.retryable,
+            _ => false,
+        }
+    }
+
     /// Whether the worker runs targets for a gate, whose every rung has a coordinator.
     pub(crate) fn of_gate(&self) -> bool {
         match self {
@@ -467,6 +480,7 @@ mod tests {
         assert_eq!(leaf.start.as_ref(), Some(&start));
         let plan = WorkerPlan::Run {
             targets: current.clone(),
+            retryable: false,
             coordinator: None,
             lane: None,
             borrows: false,

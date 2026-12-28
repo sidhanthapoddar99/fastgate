@@ -101,10 +101,11 @@ impl Coordinator<'_, '_> {
         let again = stop.as_mut().and_then(|stop| stop.again.take());
         if let Some(stopped) = again
             && settled.is_err()
-            && cleanup.is_ok()
-            && !report.is_red()
-            && failed.is_empty()
-            && !interrupt.requested()
+            && run::Raise::allowed(
+                cleanup.is_ok(),
+                report.is_red() || !failed.is_empty(),
+                interrupt.requested(),
+            )
         {
             report.add([stopped.said()]);
             return Ok(Some(Retry::Memory(Box::new(stopped))));

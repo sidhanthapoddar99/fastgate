@@ -136,6 +136,7 @@ impl Queue {
                 threads,
                 memory,
                 reserve,
+                ..
             }) => (threads, memory, reserve),
             Some(super::Verdict::Waits { reason, place }) => {
                 return Err(super::would_wait(
@@ -152,6 +153,7 @@ impl Queue {
             threads,
             memory,
             kept,
+            unsplit: None,
             reserve,
         }
         .record(self.store.next_seq(&guard)?);

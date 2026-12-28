@@ -629,6 +629,11 @@ impl Driver<'_, '_> {
                         .map(|file| file.seal.clone()),
                     start: batch.starts.get(id.run_name()).cloned(),
                     shares_passes: !batch.starts.is_empty(),
+                    retryable: self
+                        .ctx
+                        .run_worker
+                        .as_ref()
+                        .is_some_and(WorkerPlan::retryable),
                     gate_run_began_ms: (self.ctx.run_worker.as_ref())
                         .and_then(|plan| plan.gate_run_began_ms(self.work.started)),
                 };

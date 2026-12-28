@@ -128,7 +128,9 @@ impl Learns<'_> {
 impl Before {
     /// The line that says so in the report of the gate that runs in its place.
     pub(super) fn said(&self) -> Diagnostic {
-        let Raise { had, least, fewer } = self.raise;
+        let Raise {
+            had, least, fewer, ..
+        } = self.raise;
         let once_more = match fewer {
             Some((had, most)) => format!(
                 "about the most its limits allow, so it ran once more on at most {most} of its {had} \

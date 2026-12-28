@@ -1,0 +1,10 @@
+# The tools for people who work on fastgate. They are plain Python and ship with no release.
+paths: [tools/**]
+
+custom:
+  ram-cache-emulator:
+    description: "The emulator's unit tests, and its writes against the measured ones"
+    type: test
+    root: tools/ram-cache-emulator
+    run: [sh, -c, "python3 -IB -m unittest discover -s tests && python3 -IB emulator.py check"]
+    reads: []

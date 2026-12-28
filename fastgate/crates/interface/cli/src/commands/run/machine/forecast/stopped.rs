@@ -28,6 +28,7 @@ pub(in crate::commands) struct Raise {
     /// The memory that the stopped gate had.
     pub had: u64,
     pub least: u64,
+    pub split: bool,
     /// The threads that the stopped gate had, and the most that this one gets. `None` when it can
     /// have more memory instead.
     pub fewer: Option<(u32, u32)>,
@@ -63,12 +64,21 @@ impl Stopped<'_> {
     /// its limits allow, or half the threads. `None` when neither is to be had.
     pub(in crate::commands) fn again(&self) -> Option<Raise> {
         let had = self.lease.most_memory();
+        if let Some(least) = self.lease.unsplit {
+            return (least > had).then_some(Raise {
+                had,
+                least,
+                split: true,
+                fewer: None,
+            });
+        }
         let (most, more) = self.more()?;
         if !more {
             let fewer = self.fewer()?;
             return Some(Raise {
                 had,
                 least: had,
+                split: false,
                 fewer: Some(fewer),
             });
         }
@@ -76,6 +86,7 @@ impl Stopped<'_> {
         Some(Raise {
             had,
             least: had.saturating_mul(2).min(room),
+            split: false,
             fewer: None,
         })
     }
@@ -145,6 +156,10 @@ impl Stopped<'_> {
 }
 
 impl Raise {
+    pub(in crate::commands) fn allowed(clean: bool, red: bool, interrupted: bool) -> bool {
+        clean && !red && !interrupted
+    }
+
     pub(in crate::commands::run) fn apply(
         self,
         queue: &Queue,
@@ -158,6 +173,10 @@ impl Raise {
         request.ask.memory = request.ask.memory.max(least);
         // The queue may start an ask it sized itself on less, but not at once on less than this.
         if let Some(growth) = &mut request.ask.grow {
+            if self.split {
+                request.pace = None;
+                growth.min_memory = growth.min_memory.max(least);
+            }
             let waits = worth_waiting(least, most);
             let known = if waits { least } else { self.had.min(most) };
             growth.known = growth.known.max(known);

@@ -323,8 +323,9 @@ again. A lower `disk-floor` lowers this limit too, and `0` turns it off.",
 pub const ASKED_ONCE_MORE: Code = Code {
     id: "FG8038",
     exit: ExitClass::CouldNotRun,
-    title: "the gate was stopped for memory and ran once more",
-    explain: "A gate that is stopped at its own memory limit asks the queue once more, for at least \
+    title: "the command was stopped for memory and ran once more",
+    explain: "When suites share memory at admission, a run stopped at its smaller limit asks once \
+more for at least its original offer. A gate stopped at its own memory limit asks for at least \
 twice what it had and at most what its limits allow, and runs again. When it had about all that \
 its limits allow, it runs again on half of its threads instead, so it does less at once. The \
 message says which. The retry reuses verified passes, including finished checks whose shared \

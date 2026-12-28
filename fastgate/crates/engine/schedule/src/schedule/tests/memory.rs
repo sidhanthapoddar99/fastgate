@@ -6,7 +6,7 @@ use super::*;
 const CG: &str = "/sys/fs/cgroup/user.slice/capped.slice";
 
 /// A waiter under the cgroup [`CG`], which allows `max` GiB and holds `used` GiB now.
-fn under(t: Ticket, max: u64, used: u64) -> Waiter {
+pub(super) fn under(t: Ticket, max: u64, used: u64) -> Waiter {
     let mut ticket = t;
     ticket.bounds = vec![PathBuf::from(CG)];
     Waiter {

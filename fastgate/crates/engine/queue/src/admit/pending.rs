@@ -57,6 +57,7 @@ struct Offer {
     ticket: Ticket,
     threads: u32,
     memory: u64,
+    unsplit: Option<u64>,
     kept: model::Kept,
     reserve: model::Kept,
 }
@@ -343,6 +344,7 @@ impl Queue {
         let mut lease = self.grant(a, record, offer.reserve.floor, since)?;
         pending.file.remove();
         lease.slice = pending.slice.clone();
+        lease.unsplit = offer.unsplit;
         Ok(Step::Granted(Box::new(lease)))
     }
 
@@ -436,6 +438,7 @@ impl Queue {
             Some(Verdict::Granted {
                 threads,
                 memory,
+                unsplit,
                 reserve,
             }) => {
                 let mut ticket = within::project_claim(t.clone(), &scan)?;
@@ -450,6 +453,7 @@ impl Queue {
                     ticket,
                     threads,
                     memory,
+                    unsplit,
                     reserve,
                 })))
             }
