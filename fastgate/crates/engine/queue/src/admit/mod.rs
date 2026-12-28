@@ -39,7 +39,7 @@ use std::time::Instant;
 use crate::probe::{FIXED_QUEUE_CAPACITY_ENV, Named, Probe};
 use fastgate_schedule::request::{Request, Wait};
 
-/// An idle tmpfs cache still lowers MemAvailable after its writer's lease disappears.
+/// Idle tmpfs files stay charged to the host and their enclosing cgroup.
 fn cache_shortfall(verdict: &Verdict) -> u64 {
     match verdict {
         Verdict::Waits {
@@ -52,6 +52,10 @@ fn cache_shortfall(verdict: &Verdict) -> u64 {
                 },
             ..
         } => floor.saturating_add(*need).saturating_sub(*available),
+        Verdict::Waits {
+            reason: fastgate_schedule::schedule::Reason::Cgroup { need, room, .. },
+            ..
+        } => need.saturating_sub(*room),
         _ => 0,
     }
 }

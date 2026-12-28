@@ -12,7 +12,16 @@ use std::path::Path;
 
 mod cache;
 
+/// Admission uses only the portion of the charge that clean inactive files cannot cover.
 pub fn read(path: &Path) -> io::Result<Option<MemoryReading>> {
+    Ok(estimate(path)?.map(|(mut sample, credit)| {
+        sample.used -= credit;
+        sample
+    }))
+}
+
+/// The raw charge and the clean file cache in the same bounded sample.
+pub fn estimate(path: &Path) -> io::Result<Option<(MemoryReading, u64)>> {
     let dir = match open(path) {
         Ok(dir) => dir,
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -25,15 +34,14 @@ pub fn read(path: &Path) -> io::Result<Option<MemoryReading>> {
     Ok(sample)
 }
 
-fn read_at(dir: &OwnedFd) -> io::Result<Option<MemoryReading>> {
+fn read_at(dir: &OwnedFd) -> io::Result<Option<(MemoryReading, u64)>> {
     steady(dir, |max| {
         let before = current(dir)?;
-        field(dir, "memory.stat")?
+        let stats = field(dir, "memory.stat")?
             .ok_or_else(|| io::Error::other("missing memory.stat beside finite memory.max"))?;
-        Ok(MemoryReading {
-            max,
-            used: before.max(current(dir)?),
-        })
+        let used = before.max(current(dir)?);
+        let credit = cache::credit(dir, &stats, used).unwrap_or(0);
+        Ok((MemoryReading { max, used }, credit))
     })
 }
 
@@ -60,22 +68,6 @@ fn steady<T>(dir: &OwnedFd, sample: impl Fn(u64) -> io::Result<T>) -> io::Result
 /// As [`steady`], for the group of an enclosing grant, which always has a limit.
 fn enclosing<T>(dir: &OwnedFd, sample: impl Fn(u64) -> io::Result<T>) -> io::Result<T> {
     steady(dir, sample)?.ok_or_else(|| io::Error::other("the enclosing memory limit is missing"))
-}
-
-pub fn estimate(path: &Path) -> io::Result<Option<(MemoryReading, u64)>> {
-    let dir = open(path)?;
-    let Some(memory) = read_at(&dir)? else {
-        return Ok(None);
-    };
-    // This estimate can guide sizing and diagnostics. Only the kernel can prove reclaim
-    // happened, so the hard reading above keeps mapped, pinned and all other charge.
-    let credit = cache::credit(&dir).unwrap_or(0);
-    if identity(&dir)? != identity(&open(path)?)? {
-        return Err(io::Error::other(
-            "the cgroup changed before estimating clean cache",
-        ));
-    }
-    Ok(Some((memory, credit.min(memory.used))))
 }
 
 pub fn capacity(

@@ -36,8 +36,7 @@ pub(crate) fn idle_bytes(_store: &Store) -> u64 {
     0
 }
 
-pub(crate) fn idle_for_admission(store: &Store, needed: u64) -> bool {
-    let _ = (store, needed);
+pub(crate) fn idle_for_admission(_: &Store, _: u64, _: Option<&std::path::Path>) -> bool {
     false
 }
 

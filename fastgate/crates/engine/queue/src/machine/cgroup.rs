@@ -141,11 +141,20 @@ pub(crate) fn taken(dir: &Path) -> Option<u64> {
     Some(of("anon")?.saturating_add(of("shmem")?))
 }
 
-/// All the memory that the cgroup at `dir` holds now, file cache included: its part of the use that
-/// [`memory`] reads for each cgroup above it.
-pub(crate) fn held(dir: &Path) -> Option<u64> {
+/// The charge and its breakdown. The kernel can update the totals before the counters.
+pub(crate) fn current_and_stats(dir: &Path) -> Option<(u64, String)> {
     let text = fastgate_base::bounded_io::text(&dir.join("memory.current")).ok()?;
-    kernel_files::count(&text)
+    let current = kernel_files::count(&text)?;
+    let stats = fastgate_base::bounded_io::text(&dir.join("memory.stat")).ok()?;
+    Some((current, stats))
+}
+
+/// The part of a live grant that the ancestor still counts. Deduct even potentially
+/// reclaimable cache here, so the same pages never also pay down a promise.
+pub(crate) fn held(dir: &Path) -> Option<u64> {
+    let (current, stats) = current_and_stats(dir)?;
+    let inactive = kernel_files::clean_inactive(&stats, current)?;
+    Some(current.saturating_sub(inactive))
 }
 
 /// The full-stall line of the cgroup at `dir`'s memory pressure; `None` when it has no such file.
@@ -257,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn file_cache_estimates_respect_descendant_protection_and_leave_hard_charges_intact() {
+    fn slice_cache_respects_descendant_protection_and_keeps_the_kernel_limit() {
         const MIB: u64 = 1 << 20;
         let g = group(&[
             ("memory.max", "1048576000"),
@@ -266,15 +275,15 @@ mod tests {
             ("memory.low", "0"),
             (
                 "memory.stat",
-                "file 629145600\nshmem 104857600\nfile_mapped 41943040\nunevictable 10485760\ninactive_file 524288000\nfile_dirty 20971520\nfile_writeback 31457280\n",
+                "anon 314572800\nfile 629145600\nshmem 104857600\nactive_file 0\nfile_mapped 41943040\nunevictable 10485760\ninactive_file 524288000\nfile_dirty 20971520\nfile_writeback 31457280\n",
             ),
         ]);
         let m = memory(g.path()).unwrap().unwrap();
         assert_eq!(
             (m.max, m.used, m.room()),
-            (1000 * MIB, 900 * MIB, 100 * MIB)
+            (1000 * MIB, 500 * MIB, 500 * MIB)
         );
-        assert_eq!(cache_estimate(g.path()), Some(192 * MIB));
+        assert_eq!(cache_estimate(g.path()), Some(400 * MIB));
         let descendant = g.path().join("protected");
         std::fs::create_dir(&descendant).unwrap();
         std::fs::write(descendant.join("memory.min"), "104857600").unwrap();
@@ -284,11 +293,53 @@ mod tests {
             "partial protection cannot earn an estimate"
         );
         std::fs::write(descendant.join("memory.low"), "0").unwrap();
-        assert_eq!(cache_estimate(g.path()), Some(142 * MIB));
-        assert_eq!(memory(g.path()).unwrap(), Some(m));
+        assert_eq!(cache_estimate(g.path()), Some(300 * MIB));
+        assert_eq!(memory(g.path()).unwrap().unwrap().room(), 400 * MIB);
         let free = group(&[("memory.max", "max")]);
         assert_eq!(memory(free.path()).unwrap(), None);
         assert_eq!(memory(&g.path().join("gone")).unwrap(), None);
+    }
+
+    #[test]
+    fn slice_cache_counts_only_clean_inactive_file_pages() {
+        let g = group(&[
+            ("memory.max", "4096"),
+            ("memory.current", "4000"),
+            ("memory.low", "0"),
+            ("memory.min", "0"),
+        ]);
+        let room = |inactive, extra: &str| {
+            let stats = format!(
+                "anon 1000\nfile 2900\nshmem 200\nfile_mapped 0\nunevictable 0\n\
+                 active_file 1700\ninactive_file {inactive}\n{extra}"
+            );
+            std::fs::write(g.path().join("memory.stat"), stats).unwrap();
+            memory(g.path()).unwrap().unwrap().room()
+        };
+        let clean = "file_dirty 0\nfile_writeback 0\n";
+        assert_eq!(room(1000, clean), 1096);
+        assert_eq!(room(1000, "file_dirty 100\nfile_writeback 300\n"), 696);
+        assert_eq!(room(0, clean), 96);
+        assert_eq!(room(1000, "file_dirty 50\n"), 96);
+        assert_eq!(room(1000, "file_dirty 0\nfile_writeback ?\n"), 96);
+        assert_eq!(room(1000, "file_dirty 1000\nfile_writeback 10\n"), 96);
+        assert_eq!(room(u64::MAX, clean), 96);
+    }
+
+    #[test]
+    fn slice_cache_cannot_replace_mapped_inactive_files_with_active_ones() {
+        let g = group(&[
+            ("memory.max", "4000"),
+            ("memory.current", "3000"),
+            ("memory.min", "0"),
+            ("memory.low", "0"),
+            (
+                "memory.stat",
+                "anon 0\nfile 3000\nshmem 0\nfile_mapped 1000\nunevictable 0\n\
+                 active_file 2000\ninactive_file 1000\nfile_dirty 0\nfile_writeback 0\n",
+            ),
+        ]);
+        assert_eq!(memory(g.path()).unwrap().unwrap().room(), 1000);
     }
 
     #[test]

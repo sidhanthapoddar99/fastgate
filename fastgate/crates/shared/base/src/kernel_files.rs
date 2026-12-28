@@ -135,6 +135,13 @@ pub fn keyed(text: &str, name: &str) -> Option<u64> {
     count(field(text, name)?)
 }
 
+/// Inactive file pages that do not need to be written before reclaim.
+pub fn clean_inactive(stats: &str, eligible: u64) -> Option<u64> {
+    let dirty = keyed(stats, "file_dirty")?.saturating_add(keyed(stats, "file_writeback")?);
+    let inactive = keyed(stats, "inactive_file")?;
+    Some(inactive.min(eligible).saturating_sub(dirty))
+}
+
 fn field<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     text.lines()
         .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '))

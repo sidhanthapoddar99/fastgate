@@ -47,9 +47,8 @@ pub struct Live {
     /// cache. That reading leaves it out already, so it does not count against it again. 0 when it
     /// was not measured, or when the run ended or gave it back meanwhile.
     pub held: u64,
-    /// The memory in its slice all the while the limits above the waiters were read, file cache
-    /// included. The use of a limit that holds the slice has it in it already, so it does not count
-    /// against that limit again. 0 as for `held`, and where nothing is limited.
+    /// What the enclosing limits already count of its slice, excluding clean inactive files.
+    /// Zero as for `held`, and where nothing is limited.
     pub in_limits: u64,
     /// The memory it was promised while its limit is still the old one. It counts at once, and nobody
     /// may use it before the limit is up.

@@ -32,8 +32,8 @@ fn the_file_cache_of_a_run_is_not_counted_as_free_twice() {
     let store = Store::at(temp.path()).unwrap();
     let (_lease, mut events) = without_a_slice(&store);
     events.queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 22 * GIB));
-    let slice = store.root().join("no.slice");
-    std::fs::create_dir(&slice).unwrap();
+    let slice = store.root().join("cgroups/no.slice");
+    std::fs::create_dir_all(&slice).unwrap();
     std::fs::write(slice.join("memory.current"), (20 * GIB).to_string()).unwrap();
     let stat = format!(
         "anon {}\nshmem 0\nactive_file {}\ninactive_file 0\n",
@@ -47,21 +47,27 @@ fn the_file_cache_of_a_run_is_not_counted_as_free_twice() {
     assert_eq!(offer.unwrap().memory, 12 * GIB);
 }
 
-/// A limit above the run counts all that the run holds, its file cache too, so all of that is the
-/// run's own to spend again.
+/// Clean file cache earns room only once, also when a run asks to grow.
 #[test]
 fn a_run_that_grows_below_a_limit_is_not_kept_from_its_own_memory() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::at(temp.path()).unwrap();
     let (_lease, events) = without_a_slice(&store);
-    let slice = store.root().join("no.slice");
-    std::fs::create_dir(&slice).unwrap();
-    for dir in [store.root(), &slice] {
+    let slice = store.root().join("cgroups/no.slice");
+    std::fs::create_dir_all(&slice).unwrap();
+    let parent = slice.parent().unwrap();
+    for dir in [parent, &slice] {
         std::fs::write(dir.join("memory.current"), (4 * GIB).to_string()).unwrap();
-        let stat = format!("anon {GIB}\nshmem 0\ninactive_file {}\n", 3 * GIB);
+        let stat = format!(
+            "anon {GIB}\nshmem 0\nfile {0}\nactive_file 0\ninactive_file {0}\nfile_mapped 0\n\
+             unevictable 0\nfile_dirty 0\nfile_writeback 0\n",
+            3 * GIB
+        );
+        std::fs::write(dir.join("memory.low"), "0").unwrap();
+        std::fs::write(dir.join("memory.min"), "0").unwrap();
         std::fs::write(dir.join("memory.stat"), stat).unwrap();
     }
-    let limit = store.root().join("memory.max");
+    let limit = parent.join("memory.max");
     std::fs::write(limit, (24 * GIB).to_string()).unwrap();
     let admission = store.admission().unwrap();
     let offer = events.offer(&store, &admission, (1, 8), (4 * GIB, 0, true));
