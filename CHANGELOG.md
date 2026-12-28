@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.2
+## Next
 
 Changed
 
