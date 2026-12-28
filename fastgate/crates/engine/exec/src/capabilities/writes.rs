@@ -53,8 +53,8 @@ pub enum Placed {
 pub const NEXT_START: &str = "restart the computer, or log out of every session and in again";
 
 /// What a person loses while the host does not count a run's writes for it.
-pub const WITHOUT: &str = "Most runs then show `not recorded` for what they wrote: fastgate can \
-                           count it only while one target runs alone.";
+pub const WITHOUT: &str = "Without cgroup I/O accounting, fastgate counts writes by children it \
+                           waits for. A total it cannot attribute is shown as `not recorded`.";
 
 /// Whether the drop-in is in place here. It reads two files' times and starts no program.
 pub fn placed() -> Placed {

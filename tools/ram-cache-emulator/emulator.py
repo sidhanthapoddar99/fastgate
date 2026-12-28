@@ -11,6 +11,7 @@ from days import KINDS, PEAK, day
 from history import scenario
 from measured import cases, check
 from rules import RULES
+from retention import command
 
 
 def score(as_json):
@@ -65,11 +66,15 @@ def main(argv=None):
     run.add_argument("--parallel", type=int, default=1)
     run.add_argument("--stress", choices=("normal", "held", "change"), help="32 GiB host pressure")
     scenario.arguments(run)
+    command.arguments(commands)
     args = parser.parse_args(argv)
     if args.command == "check":
         return score(args.json)
     try:
-        compare(args)
+        if args.command == "outputs":
+            command.show(args)
+        else:
+            compare(args)
     except ValueError as error:
         parser.error(str(error))
     return 0

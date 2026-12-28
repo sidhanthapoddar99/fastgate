@@ -1,7 +1,6 @@
 //! What mise does counts for a target when one of its own programs is behind mise's stand-in. The
 //! targets of a look share its answers, and what one of them asked says nothing of another.
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 /// A mise that lists the folders in the file `folders`, and in its first one the program
 /// `python3.99` of a Python environment, for which it has a stand-in in the folder `shims`.
@@ -23,8 +22,7 @@ fn mise(at: &Path) {
         ("bin/mise", mise.as_str()),
         ("env/bin/python3.99", "#!/bin/sh\n"),
     ] {
-        fs::write(at.join(path), text).unwrap();
-        fs::set_permissions(at.join(path), fs::Permissions::from_mode(0o755)).unwrap();
+        fastgate_base::executable::write_for_test(&at.join(path), text, 0o755);
     }
     std::os::unix::fs::symlink(at.join("bin/mise"), at.join("shims/python3.99")).unwrap();
 }

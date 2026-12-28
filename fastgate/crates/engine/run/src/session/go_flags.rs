@@ -275,7 +275,6 @@ pub(crate) fn image_inputs(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A folder on `PATH` whose `go` writes its first word to `asked` and does what it is told.
     struct Tools {
@@ -299,8 +298,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let program = dir.path().join(name);
             let script = format!("#!/bin/sh\necho \"$1\" >> \"${{0%/*}}/asked\"\n{says}\n");
-            std::fs::write(&program, script).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            fastgate_base::executable::write_for_test(&program, &script, 0o755);
             let flags = GoFlags::default();
             Self { dir, flags }
         }

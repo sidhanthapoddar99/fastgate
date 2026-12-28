@@ -3,7 +3,7 @@ exit: Some(0)
 --- stdout
 Write accounting: getrusage
 the live user manager does not expose io
-Most runs then show `not recorded` for what they wrote: fastgate can count it only while one target runs alone.
+Without cgroup I/O accounting, fastgate counts writes by children it waits for. A total it cannot attribute is shown as `not recorded`.
 Create /etc/systemd/system/user@<uid>.service.d/60-fastgate-io-accounting.conf with these contents:
 [Service]
 Delegate=cpu io memory pids

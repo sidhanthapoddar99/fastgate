@@ -56,7 +56,6 @@ fn many_threads_asking_the_same_question_run_the_tool_once() {
 #[cfg(all(test, unix))]
 mod asked_first {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// Each question to a version manager is the first one for one target of a phase. A look that confirms
     /// the one before it asks nothing again, and the look after the commands asks again.
@@ -65,8 +64,7 @@ mod asked_first {
         let dir = tempfile::tempdir().unwrap();
         let keys = Home::fixture(dir.path().join("home")).case_keys().unwrap();
         let manager = dir.path().join("pyenv");
-        std::fs::write(&manager, "#!/bin/sh\necho /chosen/$2\n").unwrap();
-        std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fastgate_base::executable::write_for_test(&manager, "#!/bin/sh\necho /chosen/$2\n", 0o755);
         let env = BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
         let effective = vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))];
         let mut answers = Answers::new(keys);

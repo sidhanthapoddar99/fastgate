@@ -123,3 +123,56 @@ It checks that the result reaches a lower bound on writes. If it misses,
 it raises an error. This bound assumes free drops and serial placement.
 Use `history.ceiling.lookahead` with a positive `drop_price` to evaluate the
 same decisions with paid returns. Those decisions can be suboptimal.
+
+## Which outputs can stay in RAM?
+
+```sh
+python3 -I emulator.py outputs --trees 4 --budget 32
+python3 -I emulator.py outputs --trees 6 --budget 16 --seed 1729 --restart --evict --json
+```
+
+This separate experiment projects **additional time from missing outputs**
+using single Ruff measurements. It cannot predict total duration. A 128 GiB
+host has 8, 16 or 32 GiB for builds. Each tree starts with a full setup.
+One quarter of the following edits are wide. New generations, old versions
+still in use and outstanding reservations all count against the budget.
+When space runs out, new writes go to disk. With `--evict`, the least
+recently used idle trees can make room in the experimental steps. The stock
+comparison still falls back to disk. A restart clears RAM once at the
+idle gap nearest the middle of the sequence.
+
+- `stock` puts setup on disk and admits warm incremental sessions to RAM.
+- `programs` keeps passing test programs in RAM until replacement. A failed
+  run's program stays on disk. The model assumes the outcome is known.
+- `first` tries to place the first incremental state directly in RAM.
+- `remove` discards an older disk seed once RAM holds the newer state.
+  This frees space. It gives no credit for bytes already written.
+- `both` combines programs and first. `all` also removes old seeds.
+
+A miss always rebuilds. Missing programs cost an estimated 14.55 seconds
+on a leaf edit and 6.407 on a wide edit for the whole set. Scale by the
+lost share of program bytes. Losing all needed incremental state adds
+75.906 seconds on a wide edit. The single leaf sample showed no penalty.
+Scale by missing session size and add the two penalties if both occur.
+The JSON reports estimated program core-seconds and a 16-core upper bound
+for missing incremental state. Original records lack CPU times for the latter.
+A surviving older seed counts as warm. The experiment assumes no extra disk
+copy on an ordinary successful RAM write. Miss costs and failure handling
+are scenarios. No output here authorizes dropping a real file.
+
+## Keep the whole build folder in RAM
+
+For an interval trace, call `retention.whole.whole_day(builds, profile, budget)`.
+Pass a day's `Build` records in start order, with compilation end, test end
+and separate build and test writes in decimal GB. The budget is in GiB.
+`Profile` supplies the folder size, daily disk seed writes and assumed seconds
+to prepare the seed, restore a folder, rebuild stale inputs and remove a folder.
+
+Each active run pins a full folder through testing. Allow all its new build
+bytes during compilation too, or set `growth` to the fraction held at once.
+Drop the oldest idle folder without saving. A build that cannot fit even
+then writes its changes to disk. Test writes always count. Assume one usable
+seed per day and no extra disk copy on a spill. A restart loses idle folders
+at the middle gap. Set `restart=False` to omit it, or `clear=False` to keep
+idle folders past their last use. The default knows each tree's final use.
+Reported seconds sum the supplied costs without shifting the recorded times.

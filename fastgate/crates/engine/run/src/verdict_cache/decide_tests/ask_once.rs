@@ -3,15 +3,13 @@
 mod more;
 
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 pub(super) fn write_exec(path: &Path, text: &str) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
     }
-    fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    fastgate_base::executable::write_for_test(path, text, 0o755);
 }
 
 /// A fake mise that walks upward from `pwd` for `mise.toml`, logs each subcommand to `calls`,
