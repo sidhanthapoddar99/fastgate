@@ -122,7 +122,7 @@ pub(super) fn build(
         finished,
         &mut parsed,
     ) {
-        Outcome::Take => parsed.ready(ctx, metadata, libdir)?,
+        Outcome::Take => parsed.ready(ctx, planned, libdir, shared_out.made.files)?,
         Outcome::Alone(why) => {
             if !finished {
                 held().inspect(Held::forget);

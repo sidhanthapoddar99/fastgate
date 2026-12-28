@@ -366,6 +366,16 @@ and connections in test cleanup. Run Jest with --detectOpenHandles to find their
     next: None,
 };
 
+pub const PROGRAM_REPLACED: Code = Code {
+    id: "FG6051",
+    exit: ExitClass::Warning,
+    title: "a test program changed after the build",
+    explain: "Another build can replace a Rust test program while earlier cases are still running. \
+The listed actions saw a different file at launch. The command keeps its test results and exit \
+code. Run again to test the current code together.",
+    next: Some("fastgate run"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -400,4 +410,5 @@ pub const ALL: &[&Code] = &[
     &MAKES_NOTHING,
     &RECIPE_UNKEPT,
     &OPEN_HANDLES,
+    &PROGRAM_REPLACED,
 ];

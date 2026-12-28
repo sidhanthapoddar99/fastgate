@@ -88,3 +88,69 @@ exec "$@"
     );
     assert!(took.as_secs() < 20, "the fault took {took:?}");
 }
+
+#[test]
+fn a_replaced_test_program_names_the_later_cases() {
+    let sample = project(
+        r#"fn replace() {
+            let file = std::env::current_exe().unwrap();
+            let next = file.with_extension("replacement");
+            std::fs::copy(&file, &next).unwrap();
+            std::fs::rename(&next, &file).unwrap();
+        }
+        #[test] fn first() { replace() }
+        #[test] fn second() { replace() }
+        "#,
+    );
+    unit(&sample, "programs: [lib], parallel: false");
+    commit(sample.dir.path(), "serial cases");
+    let result = super::run(&sample, 0);
+    assert_eq!(result["cases"]["passed"], 2);
+    let warnings = result["diagnostics"].as_array().unwrap();
+    let changed: Vec<_> = warnings.iter().filter(|d| d["code"] == "FG6051").collect();
+    assert_eq!(changed.len(), 1, "{warnings:?}");
+    let cause = changed[0]["cause"].as_str().unwrap();
+    assert!(
+        cause.contains("first") ^ cause.contains("second"),
+        "{cause}"
+    );
+    assert!(cause.contains("again"), "{cause}");
+}
+
+#[test]
+fn a_replacement_between_listings_is_visible_in_text() {
+    let sample = project("#[test] fn listed_again() {}");
+    write_script(
+        &sample.dir.path().join("replace"),
+        r#"#!/bin/sh
+set -e
+case " $* " in
+  *" --list "*" --ignored "*) ;;
+  *" --list "*)
+    "$@"
+    cp "$1" "$1.new"
+    mv "$1.new" "$1"
+    exit 0 ;;
+esac
+exec "$@"
+"#,
+    );
+    unit(
+        &sample,
+        "programs: [lib], parallel: false, wrap: ['./replace']",
+    );
+    commit(sample.dir.path(), "rebuild after listing");
+    let out = common::fixture::run(
+        sample.dir.path(),
+        &sample.home.path().join("fastgate"),
+        &["run", "rust.unit"],
+        &[common::LIGHT_JOBS],
+    );
+    let shown = common::stdout(&out) + &common::stderr(&out);
+    assert_eq!(common::code(&out), 0, "{shown}");
+    assert!(
+        shown.contains("FG6051") && shown.contains("listing"),
+        "{shown}"
+    );
+    assert!(shown.contains("listed_again"), "{shown}");
+}

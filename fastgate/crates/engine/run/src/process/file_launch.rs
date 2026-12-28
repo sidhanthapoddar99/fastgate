@@ -161,6 +161,9 @@ impl Launcher {
         }
         let _runs = super::clock::running();
         self.work.case_started(super::clock::now());
+        if let Some(before) = case.before_start {
+            before();
+        }
         let ran = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
             wrap: if own { 0 } else { wrap },
@@ -287,6 +290,8 @@ impl NativeRan {
 
 /// One native case's launch: where it runs, what it runs, and its time and output limits.
 pub struct NativeCase<'a> {
+    /// Observe the program after waiting for services and preparing the environment.
+    pub before_start: Option<&'a dyn Fn()>,
     pub cwd: &'a Path,
     pub folder: &'a Folder,
     pub argv: &'a [String],

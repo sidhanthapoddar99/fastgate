@@ -8,6 +8,7 @@ Changed
 
 Fixed
 
+- If another build replaces a Rust test program before a listing or a case starts, FG6051 names the affected starts and asks you to rerun. The exit code still reflects the tests that ran.
 - When Jest reports every file and warns that it cannot exit, fastgate gives it three more seconds, then asks it to exit with its own result. FG6050 lists the resources still active. A failed test or coverage check stays red.
 
 ## 0.10.0

@@ -111,6 +111,7 @@ pub fn asks_doctests(settings: &RustTest, filter: Option<&Filter>) -> bool {
 
 /// What the runner settled before it joined the run's pool.
 struct Planned<'p> {
+    replacements: cargo::Replacements,
     metadata: &'p crate::metadata::runner::Metadata,
     automatic_docs: bool,
     doc_packages: &'p [DocPackage],
@@ -249,7 +250,9 @@ impl RustRunner<'_> {
             )?;
             (automatic_docs, doc_packages, profile)
         };
+        let replacements = cargo::Replacements::default();
         let planned = Planned {
+            replacements: replacements.clone(),
             metadata: &metadata,
             automatic_docs,
             doc_packages: &doc_packages,
@@ -272,7 +275,11 @@ impl RustRunner<'_> {
             return Ok(executed);
         }
         let member = self.member(ctx, most, deadline)?;
-        self.native(ctx, filter, phase, sink, &member, planned)
+        let mut run = self
+            .native(ctx, filter, phase, sink, &member, planned)
+            .unwrap_or_else(|why| Executed::stopped(*why));
+        replacements.warn(ctx, &mut run);
+        Ok(run)
     }
 
     /// The target's place among the run's targets, with at most `most` launches at once.
