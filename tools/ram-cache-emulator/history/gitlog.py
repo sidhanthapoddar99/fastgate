@@ -37,7 +37,7 @@ def parse(raw):
         if not item:
             continue
         if item.startswith((b":", b"\n:")):
-            mode, new_mode, old, new, kind = item.split()
+            _, new_mode, _, new, kind = item.split()
             path = next(fields).decode(errors="surrogateescape")
             if new_mode in (b"120000", b"160000"):
                 new = None
@@ -90,7 +90,7 @@ def manifest_text(repo, sources):
     raw = log(repo, "--no-walk=unsorted", "--stdin", "--format=", "-U10000000",
               "--full-index", "--", MANIFESTS, revisions=dict.fromkeys(sources.values()))
     texts = {}
-    for patch in raw.split(b"diff --git ")[1:]:
+    for patch in (b"\n" + raw).split(b"\ndiff --git ")[1:]:
         header, sep, body = patch.partition(b"\n@@ ")
         if not sep:
             continue

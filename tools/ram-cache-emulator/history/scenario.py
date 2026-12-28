@@ -31,6 +31,8 @@ def scenario(args):
     end = args.end
     if not end:
         stamp = log(args.repo, "-1", "--no-patch", "--format=%ct", args.rev, "--")
+        if not stamp.strip().isdigit():
+            raise ValueError("no local commit timestamp for this revision")
         end = datetime.fromtimestamp(int(stamp), timezone.utc).date()
     stop = int(datetime.combine(end + timedelta(days=1), time(), timezone.utc).timestamp())
     changes, info, paths = trace(args.repo, args.rev, normpath(args.workspace),
@@ -38,7 +40,8 @@ def scenario(args):
     used = {name for c in changes for name in c.versions}
     profile = args.project or "lines"
     values, guessed = prices(args.repo, args.rev, paths, profile, used)
-    output = dict(source="commit scenario", end=str(end), days=args.days, cap=args.cap,
+    output = dict(source="commit scenario", validated=False, end=str(end), days=args.days, cap=args.cap,
+                  assumptions="One author, warm disk, daily RAM reset, serial claims. Build rate failed validation.",
                   profile=profile, guessed=guessed, packages=len(values), **info, rates=[])
     for factor in (.5, 1, 2):
         days = defaultdict(list)
@@ -56,7 +59,7 @@ def show(args):
         return
     print(f"Commit scenario, {data['days']} UTC days through {data['end']}, {data['cap']} GiB. "
           f"One author, {data['commits']} Rust edits, {data['other_authors']} others excluded.")
-    print(f"{data['lines']} lines of work, {data['trees']} inferred trees. "
+    print(f"Lines of work {data['lines']}, inferred trees {data['trees']}. "
           f"{data['linear']} main-line edits may hide squashes or fast-forwards.")
     print(f"{data['profile']} prices, {data['guessed']}/{data['packages']} packages guessed from lines. "
           "Hourly build counts failed validation. Warm seeds, empty RAM each day.")

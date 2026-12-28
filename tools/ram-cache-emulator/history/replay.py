@@ -14,7 +14,7 @@ def prices(repo, rev, paths, profile, used):
     result = {k: tuple(v) for k, v in measured.items() if k in used}
     missing = used - result.keys()
     if missing:
-        counts = Counter()
+        counts = Counter(matches=0, known=0, unknown=0)
         for path, lines in line_counts(repo, rev, paths, missing).items():
             key = owner(path, paths)
             if key:
@@ -70,7 +70,7 @@ def compare_days(days, prices, profile, cap, rules):
     make = shapes(prices)
     rules = list(dict.fromkeys(["old", *rules]))
     results = {key: dict(rule=key, gb=0, wins=0, losses=0, peak=0) for key in rules}
-    counts = Counter()
+    counts = Counter(matches=0, known=0, unknown=0)
     for events in days.values():
         turns = [(e.tree, make(e.packages)) for e in events]
         counts.update(sharing(events))

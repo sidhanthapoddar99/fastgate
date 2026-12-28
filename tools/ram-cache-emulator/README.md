@@ -92,3 +92,11 @@ and other repos use a rough 12, 8, 1 and 1 KiB per Rust line for seed,
 incremental, linked and other output at the selected revision. These are also
 the column order in `data/packages.json` (bytes). Unknown projects borrow
 fastgate's process peaks. A package without either size source stops the run.
+
+## Can a rule do better?
+
+For an ordered day of `(tree, Edit)` pairs, `history.ceiling.minimum` looks
+ahead and drops the idle worktree or package needed farthest in the future.
+It checks that the result reaches a lower bound on writes. If it misses,
+it raises an error. Dropping is free in this model. The bound excludes the
+cost of rebuilding from an older disk seed and assumes serial placement.
