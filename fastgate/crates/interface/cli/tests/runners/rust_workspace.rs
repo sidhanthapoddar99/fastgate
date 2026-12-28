@@ -1,6 +1,7 @@
 //! Real Cargo, libtest and rustdoc through the guarded runner.
 
 mod ram;
+mod registry;
 
 use super::rust_pool::boundary;
 use crate::common::{Sample, code, fixture, write, write_script};

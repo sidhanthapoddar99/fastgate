@@ -254,7 +254,7 @@ fn shared(ctx: &RunCtx<'_>, call: &Shared<'_>, deadline: Instant) -> fastgate_di
             recorded: true,
         });
     }
-    let made = fresh(
+    let mut made = fresh(
         ctx,
         argv,
         call.extra_env,
@@ -265,7 +265,7 @@ fn shared(ctx: &RunCtx<'_>, call: &Shared<'_>, deadline: Instant) -> fastgate_di
     if (call.keeps)(&made.captured) {
         let _record =
             is_build.then(|| fastgate_base::trace::target_span("build_record", ctx.target));
-        keep(&path, argv, &made, call.stamps);
+        made.files = keep(&path, argv, &made, call.stamps).unwrap_or_default();
     }
     Ok(Built {
         made,
@@ -303,6 +303,7 @@ fn fresh(
     }
     // A question compiles nothing, so it waits for no build and has the run's own priority.
     Ok(GuardedBuild {
+        files: BTreeMap::new(),
         captured: capture(ctx, argv, extra_env, deadline, MAX_OUTPUT)?,
         compiler: None,
         stale_guard: None,
@@ -423,6 +424,7 @@ fn read(
         return None;
     }
     Some(GuardedBuild {
+        files: record.files,
         captured: Captured {
             stopped: false,
             end: Ended {
@@ -448,13 +450,9 @@ fn keep(
     argv: &[String],
     made: &GuardedBuild,
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
-) {
-    let Ok(stdout) = String::from_utf8(made.captured.stdout.clone()) else {
-        return;
-    };
-    let Some(files) = stamps(&stdout) else {
-        return;
-    };
+) -> Option<BTreeMap<PathBuf, Value>> {
+    let stdout = String::from_utf8(made.captured.stdout.clone()).ok()?;
+    let files = stamps(&stdout)?;
     let record = Record {
         argv: argv.to_vec(),
         exit: made.captured.end.exit,
@@ -469,6 +467,7 @@ fn keep(
     if let Ok(bytes) = serde_json::to_vec(&record) {
         let _ = fastgate_base::fs::atomic::write_unflushed(path, &bytes);
     }
+    Some(record.files)
 }
 
 /// The compiler's host target triple from `rustc -vV`, reusing `compiler_cell` so a run never

@@ -2,6 +2,8 @@
 
 pub(super) mod compile_error;
 mod loader;
+mod program;
+pub(super) use program::Replacements;
 mod runner;
 
 use super::ids::rust_binary_id;
@@ -26,8 +28,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Binary {
+    original: Option<fastgate_base::fs::inspect::Identity>,
+    replacements: Replacements,
     pub id: String,
     pub executable: String,
     pub runner: Vec<String>,
@@ -152,7 +155,9 @@ impl Metadata {
         build: &RustBuild,
         deadline: Instant,
     ) -> fastgate_diag::Result<BTreeMap<&String, &Package>> {
-        let result = capture(ctx, &tree_command(build), &[], deadline, 2 * 1024 * 1024)?;
+        let command = tree_command(build);
+        let command = super::args::qualify(self, ctx.root, &command);
+        let result = capture(ctx, &command, &[], deadline, 2 * 1024 * 1024)?;
         log_lines(ctx, &result.stderr);
         if result.end.exit != Some(0) || result.end.killed {
             return Err(incomplete(
@@ -265,6 +270,8 @@ pub(super) const WHOLE: &str = "whole";
 /// Result of a guarded Cargo build call, carrying the captured output, any stale-build guard
 /// report, and the observed first-party compiled/build-script inputs.
 pub(super) struct GuardedBuild {
+    /// File stamps already taken for the shared record, before another build can start.
+    pub files: BTreeMap<PathBuf, Value>,
     pub captured: Captured,
     pub compiler: Option<String>,
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
@@ -387,7 +394,7 @@ fn alone(
         held.inspect(super::held::Held::keep);
     }
     let build = if finished {
-        parsed.ready(ctx, metadata, libdir)?
+        parsed.ready(ctx, planned, libdir, guarded.files)?
     } else {
         failed_build(ctx, &parsed, &guarded.captured)
     };
@@ -508,12 +515,13 @@ pub(super) fn guarded_build(
         session.observe_piece(piece);
     });
     let on_exit = |_: &Captured| guard().record_after_cargo_exit();
+    let command = super::args::qualify(metadata, ctx.root, argv);
     let compiled = |funded| {
         let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
         ctx.launcher.building(|| {
             run_build(
                 ctx,
-                argv,
+                &command,
                 extra_env,
                 funded,
                 deadline,
@@ -528,6 +536,7 @@ pub(super) fn guarded_build(
     for call_num in 1..=MAX_CALLS {
         if captured.end.killed {
             return Ok(GuardedBuild {
+                files: BTreeMap::new(),
                 captured,
                 compiler: compiler_version,
                 stale_guard: guard().report(ctx.root),
@@ -562,6 +571,7 @@ pub(super) fn guarded_build(
         guard.keep_units();
     }
     Ok(GuardedBuild {
+        files: BTreeMap::new(),
         captured,
         compiler: compiler_version,
         stale_guard: guard.report(ctx.root),
@@ -585,11 +595,12 @@ impl BuildMessages {
     pub(super) fn ready(
         self,
         ctx: &RunCtx<'_>,
-        metadata: &Metadata,
+        planned: &super::Planned<'_>,
         libdir: &Path,
+        files: BTreeMap<PathBuf, Value>,
     ) -> fastgate_diag::Result<Build> {
         let cold = !self.reused;
-        let binaries = self.binaries(ctx, metadata, libdir)?;
+        let binaries = self.binaries(ctx, planned, libdir, files)?;
         Ok(Build::Ready { binaries, cold })
     }
 }
@@ -758,9 +769,11 @@ impl BuildMessages {
     pub(super) fn binaries(
         self,
         ctx: &RunCtx<'_>,
-        metadata: &Metadata,
+        planned: &super::Planned<'_>,
         libdir: &Path,
+        mut files: BTreeMap<PathBuf, Value>,
     ) -> fastgate_diag::Result<Vec<Binary>> {
+        let metadata = planned.metadata;
         let mut tools = BTreeMap::new();
         let mut tests = BTreeMap::new();
         let mut profiles = BTreeSet::new();
@@ -851,7 +864,13 @@ impl BuildMessages {
                         env.push((format!("CARGO_BIN_EXE_{name}"), path_text(ctx, path)?));
                     }
                 }
+                let original = files
+                    .remove(&executable)
+                    .and_then(|stamp| serde_json::from_value(stamp).ok())
+                    .or_else(|| fastgate_base::fs::inspect::Identity::of_plain_file(&executable));
                 Ok(Binary {
+                    original,
+                    replacements: planned.replacements.clone(),
                     id,
                     executable: path_text(ctx, &executable)?,
                     runner: Vec::new(),

@@ -5,7 +5,7 @@ use super::cases::{Scope, histories};
 use super::{CaseHistory, CaseStats, Stats};
 use crate::Reader;
 use crate::store::{BUSY_TIMEOUT, COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA};
-pub use dispatch::{Dispatch, dispatch_stats};
+pub use dispatch::{Dispatch, dispatch_stats, filtered_pass};
 use fastgate_store::{Area, Home};
 use rusqlite::Connection;
 use std::path::Path;

@@ -7,6 +7,8 @@ use fastgate_diag::Diagnostic;
 use fastgate_queue::Finished;
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_run::contract::Filter;
+use fastgate_schedule::model::Pace;
+use fastgate_store::Home;
 use sha2::{Digest, Sha256};
 
 mod stopped;
@@ -15,11 +17,13 @@ pub(in crate::commands) use stopped::{Raise, Stopped};
 
 pub(super) fn load(
     queue: &Queue,
+    home: &Home,
     work: &Work<'_>,
     request: &mut Request,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<(Option<WorkloadHistory>, Option<String>), Failure> {
     let Some(key) = key(work, request) else {
+        request.pace = filtered_pace(home, work);
         return Ok((None, None));
     };
     let first = (request.ask.memory, stopped::width(queue, request)?);
@@ -27,6 +31,37 @@ pub(super) fn load(
     warnings.extend(stopped::narrower(&history, first.1, request));
     let why = asks_because(&history, first.0, request);
     Ok((Some(history), why))
+}
+
+/// An edit has no queue history per search string. Look up its timing only for a tool
+/// that takes its width at launch. A missing hint must never hold up an edit.
+fn filtered_pace(home: &Home, work: &Work<'_>) -> Option<Pace> {
+    use fastgate_analytics::timings;
+    let [name] = work.picked.targets.as_slice() else {
+        return None;
+    };
+    let filter @ Filter::Holds(_) = work.filter? else {
+        return None;
+    };
+    let config = &work.loaded.config;
+    let kind = &config.runs[name].kind;
+    if work.audit || work.write_cap.is_some() || !kind.parallel() || !kind.keeps_width() {
+        return None;
+    }
+    if fastgate_run::session::kept_filter(config, filter) != *filter {
+        return None;
+    }
+    // Even simultaneous readers briefly contend while opening the WAL. Losing the
+    // first run's pace would hide its release from every run waiting behind it.
+    let wait = std::time::Duration::from_millis(5);
+    let reader = timings::open_reader_within(home.root(), wait).ok()??;
+    let text = filter.shown(str::to_owned);
+    let sample = timings::filtered_pass(&reader, work.project.as_str(), name, &text);
+    let (wall, cpu) = sample.ok()??;
+    Pace::new(
+        fastgate_base::time::millis(wall),
+        cpu.as_micros().try_into().ok()?,
+    )
 }
 
 /// Why `request` asks or waits for more memory than the `first` run of its kind, or `None` when

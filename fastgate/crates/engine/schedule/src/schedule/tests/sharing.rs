@@ -288,3 +288,27 @@ fn warm_allowances_leave_only_the_incremental_peer_charge() {
     let plan = run(&m, &[], vec![first, second]);
     assert_eq!(grants(&plan), [(12, 10), (12, 13)]);
 }
+
+#[test]
+fn a_measured_edit_waits_only_for_a_profitable_nearby_release() {
+    let m = machine();
+    let mut next = paced("edit", (1, 24), 0);
+    next.who.class = Class::Edit;
+    next.pace = Pace::new(4_000, 48_000_000);
+    let offered = |t: &Ticket, age, now| {
+        let mut peer = holding(23, age);
+        peer.lease.ticket.who.class = Class::Edit;
+        plan(&budget(&m), &m, &[peer], &waiting(vec![t.clone()]), now)
+    };
+    // One thread would take 48 s. After 2 s the peer gives back 23 threads.
+    assert!(matches!(
+        reason(&offered(&next, 18_000, 0), "edit"),
+        Reason::Threads { free: 1, .. }
+    ));
+    assert_eq!(widths(&offered(&next, 0, 0)), [1], "a long hold");
+    assert_eq!(widths(&offered(&next, 18_000, 10_000)), [1], "wait used up");
+    next.pace = Pace::new(9_000, 10_000_000);
+    assert_eq!(widths(&offered(&next, 18_000, 0)), [1], "no gain");
+    next.pace = None;
+    assert_eq!(widths(&offered(&next, 18_000, 0)), [1], "no forecast");
+}

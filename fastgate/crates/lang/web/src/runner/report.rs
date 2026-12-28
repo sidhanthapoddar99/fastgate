@@ -26,7 +26,7 @@ pub(super) struct Results<'a> {
     /// The tool ran a test in its own process, and the test ended it.
     pub died: bool,
     pub built: fastgate_run::contract::Built,
-    pub warning: Option<String>,
+    pub warning: Option<(&'static fastgate_diag::Code, String)>,
 }
 
 impl<'a> Results<'a> {
@@ -128,12 +128,11 @@ pub(super) fn executed(
     let mut executed = Executed::new(inventory, Some(end), faults);
     executed.built = results.built;
     executed.tool = ToolObservation::Read(results.tool.unwrap_or_else(|| tool.to_owned()));
-    executed.warnings.extend(results.warning.map(|why| {
-        Diagnostic::warning(
-            &code::FOREIGN_KEY,
-            format!("target `{}`: {why}", ctx.target),
-        )
-    }));
+    executed.warnings.extend(
+        results.warning.map(|(code, why)| {
+            Diagnostic::warning(code, format!("target `{}`: {why}", ctx.target))
+        }),
+    );
     executed
 }
 

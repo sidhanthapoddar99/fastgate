@@ -1,6 +1,7 @@
 //! The Cargo command-line words a target's build settings give, one copy for the test build, the
 //! doctest pass and the package listing.
 
+use crate::metadata::runner::Metadata;
 use fastgate_workspace::config::{RustBuild, RustTargets};
 
 pub(super) mod helpers;
@@ -78,6 +79,24 @@ pub(super) fn build_dir_config_args(ctx: &fastgate_run::contract::RunCtx<'_>) ->
     build_dir_override(ctx)
         .map(|dir| crate::builds::lane::config("build-dir", &dir).to_vec())
         .unwrap_or_default()
+}
+
+/// Match only the selectors sent to Cargo. Build records keep the original words.
+pub(super) fn qualify<'a>(
+    metadata: &Metadata,
+    root: &std::path::Path,
+    words: &'a [String],
+) -> std::borrow::Cow<'a, [String]> {
+    if words.iter().take_while(|s| *s != "--").any(|s| s == "-p")
+        && let Some(locked) = metadata.locked(root)
+    {
+        let members = metadata
+            .packages
+            .iter()
+            .map(|p| (&*p.name, &*p.version, &*p.id));
+        return crate::metadata::lockfile::qualify(words, members, locked);
+    }
+    std::borrow::Cow::Borrowed(words)
 }
 
 /// Place Cargo's profile config before the harness's own arguments.

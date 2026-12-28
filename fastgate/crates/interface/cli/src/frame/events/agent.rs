@@ -393,13 +393,15 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
 }
 
 /// The warnings of a pass, which each run tells a person and an agent alike.
-pub(super) const OF_A_PASS: [&str; 4] = {
+pub(super) const OF_A_PASS: [&str; 6] = {
     use fastgate_diag::codes::select::{COMPUTED_PROGRAM, TOOL_UNANSWERED, WRAPPER_UNSEEN};
     [
         COMPUTED_PROGRAM.id,
         TOOL_UNANSWERED.id,
         WRAPPER_UNSEEN.id,
         fastgate_diag::codes::run::OVER_BUDGET.id,
+        fastgate_diag::codes::run::OPEN_HANDLES.id,
+        fastgate_diag::codes::run::PROGRAM_REPLACED.id,
     ]
 };
 

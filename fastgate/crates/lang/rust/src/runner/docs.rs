@@ -444,6 +444,7 @@ fn run_doc_once(
     stop: Option<Stop<'_>>,
 ) -> fastgate_diag::Result<(Captured, fastgate_diag::Result<Retire>)> {
     let (argv, environment) = invocation(settings, ctx, call, step, &turn);
+    let argv = super::args::qualify(step.metadata, ctx.root, &argv);
     let environment = &super::cargo::asking_only(&environment);
     let cap = step
         .deadline

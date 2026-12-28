@@ -1,6 +1,6 @@
 use super::*;
 use crate::timings::{
-    CaseRow, Completion, dispatch_stats,
+    CaseRow, Completion, dispatch_stats, filtered_pass,
     fixtures::{case, run, target},
 };
 
@@ -52,12 +52,34 @@ fn dispatch_stats_join_only_measured_full_passes_of_this_target() {
     );
 }
 
+#[test]
+fn filtered_pass_pairs_cpu_with_the_fastest_complete_matching_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    insert(&mut store, ("whole", 0), 1, Some(1));
+    insert(&mut store, ("filtered", 0), 4, Some(48));
+    insert(&mut store, ("narrow", 0), 38, Some(37));
+    insert(&mut store, ("cut", 0), 2, Some(9));
+    insert(&mut store, ("no_cpu", 0), 3, None);
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).unwrap();
+    let got = |p, t, f| filtered_pass(&reader, p, t, f).unwrap();
+    let secs = Duration::from_secs;
+    assert_eq!(got("p", "t", "one"), Some((secs(4), secs(48))));
+    assert_eq!(got("p", "t", "two"), None);
+    assert_eq!(got("p", "else", "one"), None);
+    assert_eq!(got("q", "t", "one"), None);
+}
+
 fn insert(store: &mut Store, (id, tests): (&str, u64), wall: u64, cpu: Option<u64>) {
     let mut ran = run(id, NOON);
     let mut row = target(wall);
     match id {
         "partial" => row.completion = Completion::Stopped,
-        "filtered" => ran.filter = Some("one".into()),
+        "filtered" | "narrow" | "no_cpu" => ran.filter = Some("one".into()),
+        "cut" => {
+            ran.filter = Some("one".into());
+            row.completion = Completion::Stopped;
+        }
         "failed" => row.status = "failed".into(),
         "busy" | "idle" | "untimed" | "sleeps" => row.target = id.into(),
         _ => {}

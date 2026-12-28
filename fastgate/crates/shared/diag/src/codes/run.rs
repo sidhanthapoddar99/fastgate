@@ -356,6 +356,26 @@ reason comes from the disk that holds fastgate's home. The warning never changes
     next: Some("fastgate home status"),
 };
 
+pub const OPEN_HANDLES: Code = Code {
+    id: "FG6050",
+    exit: ExitClass::Warning,
+    title: "Jest stayed open after its last test",
+    explain: "Jest finished its report and warned that something still held the process open. \
+After three more seconds fastgate asked Jest to exit with its own result. Close timers, servers \
+and connections in test cleanup. Run Jest with --detectOpenHandles to find their owners.",
+    next: Some("fastgate last"),
+};
+
+pub const PROGRAM_REPLACED: Code = Code {
+    id: "FG6051",
+    exit: ExitClass::Warning,
+    title: "a test program changed after the build",
+    explain: "Another build can replace a Rust test program while earlier cases are still running. \
+The listed actions saw a different file at launch. The command keeps its test results and exit \
+code. Run again to test the current code together.",
+    next: Some("fastgate run"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -389,4 +409,6 @@ pub const ALL: &[&Code] = &[
     &PASS_NOT_WITHDRAWN,
     &MAKES_NOTHING,
     &RECIPE_UNKEPT,
+    &OPEN_HANDLES,
+    &PROGRAM_REPLACED,
 ];

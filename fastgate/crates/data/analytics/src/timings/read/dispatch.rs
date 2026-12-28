@@ -4,9 +4,39 @@ use super::{Reader, nanos, read_error};
 use crate::store::{CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA};
 use crate::timings::cases::added_up;
 use crate::timings::percentile;
+use rusqlite::OptionalExtension;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::Duration;
+
+/// Wall and CPU together from the fastest complete pass of this filter. A slow start on
+/// one thread should not hide a previous run that made use of many. The timing ledger
+/// bounds the number of partial runs per target, however many different filters were used.
+pub fn filtered_pass(
+    reader: &Reader,
+    project: &str,
+    target: &str,
+    filter: &str,
+) -> fastgate_diag::Result<Option<(Duration, Duration)>> {
+    if reader.schema().written < COMMANDS_SCHEMA {
+        return Ok(None);
+    }
+    reader
+        .connection()
+        .query_row(
+            "SELECT t.wall_ns, c.cpu_ns FROM target_run t
+             JOIN run r ON r.id = t.run_id
+             JOIN command_target c ON c.command_id = t.run_id AND c.target = t.target
+             WHERE r.project = ?1 AND t.target = ?2 AND r.filter = ?3
+             AND t.status = 'passed' AND t.completion = 'complete' AND t.wall_ns > 0
+             AND c.kind = 'test' AND c.status = 'passed' AND c.wall_ns > 0 AND c.cpu_ns > 0
+             ORDER BY t.wall_ns, r.started_ms DESC, r.id DESC LIMIT 1",
+            [project, target, filter],
+            |row| Ok((nanos(row.get(0)?), nanos(row.get(1)?))),
+        )
+        .optional()
+        .map_err(read_error)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Dispatch {

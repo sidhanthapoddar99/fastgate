@@ -100,11 +100,12 @@ fn told_by(header: &str, parallel: bool, results: &mut Results<'_>) {
     results.tool = Some(format!("bun {}", version.trim_start_matches('v')));
     // Bun takes any flag it does not know without a word.
     if parallel && !header.ends_with("PARALLEL") {
-        results.warning = Some(
+        results.warning = Some((
+            &fastgate_diag::codes::run::FOREIGN_KEY,
             "this Bun has no `--parallel`, so `parallel` and `isolate` do nothing: its files ran \
              one after another and shared their globals"
                 .to_owned(),
-        );
+        ));
     }
 }
 

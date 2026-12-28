@@ -82,6 +82,7 @@ impl Ready {
         let own = launcher.native_case_folder(folder, "pytest")?;
         let ended = launcher
             .native_case(NativeCase {
+                before_start: None,
                 cwd,
                 folder: &own,
                 argv: &self.argv,

@@ -5,9 +5,8 @@
 //! fastgate holds evenly with the suites waiting behind it: as many of them at once as ends them all
 //! soonest at its pace, and never so many that one gets fewer than its floor. A moment of load
 //! outside fastgate shrinks what is free, not the parts, so it holds back the last of them rather
-//! than leave one on a thread for life. And a suite does not start on a few leftover threads when a
-//! running one ends soon enough for it to finish earlier on more. A suite nothing has measured, a
-//! run that is no suite, and a run of fixed width start as they would alone.
+//! than leave one on a thread for life. A measured edit can also wait for a run that ends soon
+//! enough to finish earlier on more threads. It keeps its priority and never splits its offer.
 
 use super::walk::{Pass, Walk};
 use super::{Reason, Waiter};
@@ -19,11 +18,34 @@ pub const LONG_MS: u64 = 10_000;
 
 /// How fast `t` runs, when it is a suite of its own that can take any width.
 pub fn flexible(t: &Ticket) -> Option<Pace> {
+    variable(t).filter(|_| t.who.class == Class::Suite)
+}
+
+/// The pace only helps when this ticket can use a wider offer from the shared pool.
+fn variable(t: &Ticket) -> Option<Pace> {
     let any_width = t.ask.threads_max > t.ask.threads_min;
     let alone = t.ask.alone || t.parent.is_some();
-    (t.who.class == Class::Suite && any_width && !alone)
-        .then_some(t.pace)
-        .flatten()
+    t.pace.filter(|_| any_width && !alone)
+}
+
+/// The time still available to wait for a better width. An edit spends at most the
+/// settling limit in total, including any time it already spent in line.
+fn remaining_wait(t: &Ticket, waited_ms: u64) -> u64 {
+    let limit = t.wider_ms.unwrap_or(t.policy.starve_after_ms);
+    let limit = match t.who.class {
+        Class::Edit => limit.min(super::SETTLE_MOST_MS),
+        Class::Suite => limit,
+    };
+    limit.saturating_sub(waited_ms)
+}
+
+/// The width of each run when only runs like this one share the machine.
+fn useful_width(pace: Pace, budget: u32) -> u32 {
+    if pace.leaves_idle(budget) {
+        budget.div_ceil(pace.runs_to_fill(budget))
+    } else {
+        budget
+    }
 }
 
 /// What a suite starts on.
@@ -86,20 +108,16 @@ impl Walk<'_> {
     /// Why `t` starts later rather than on `threads` now, when that gets it done sooner. It waits
     /// only for a run that ends while `t` may still wait, because after that `t` starts anyway.
     pub(super) fn too_few(&self, t: &Ticket, threads: u32, pass: &Pass<'_>) -> Option<Reason> {
-        let pace = flexible(t).filter(|pace| pace.wall_at(threads) >= LONG_MS)?;
-        // What it would start on with the machine to itself and its like.
-        let budget = self.room.budget_threads().min(t.ask.threads_max);
-        let part = if pace.leaves_idle(budget) {
-            budget.div_ceil(pace.runs_to_fill(budget))
-        } else {
-            budget
-        };
+        let pace = variable(t)?;
+        let now = pace.wall_at(threads);
+        let may_wait = remaining_wait(t, pass.waited_ms);
+        if now < LONG_MS || may_wait == 0 {
+            return None;
+        }
+        let part = useful_width(pace, self.room.budget_threads().min(t.ask.threads_max));
         if threads >= part {
             return None;
         }
-        let now = pace.wall_at(threads);
-        let may_wait = t.wider_ms.unwrap_or(t.policy.starve_after_ms);
-        let may_wait = may_wait.saturating_sub(pass.waited_ms);
         let leases = pass.leases;
         let active = leases.iter().filter_map(|live| {
             let lease = &live.lease;

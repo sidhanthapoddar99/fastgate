@@ -141,7 +141,7 @@ impl Starter<'_> {
             (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
         }
         let role = launch_role(work, graph);
-        let (history, why) = forecast::load(queue, work, &mut request, warnings)?;
+        let (history, why) = forecast::load(queue, self.home, work, &mut request, warnings)?;
         if let Some(why) = why {
             self.ctx.admission.asks_memory_because(&request.run, why);
         }

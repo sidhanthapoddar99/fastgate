@@ -183,6 +183,7 @@ fn a_native_case_is_time_of_the_target_while_a_start_waits() {
         // This test program cannot supervise a case, so the case itself fails. Its start and its
         // end are time all the same.
         let _ = launcher.native_case(NativeCase {
+            before_start: None,
             cwd: target.path(),
             folder: &folder,
             argv: &["true".to_owned()],

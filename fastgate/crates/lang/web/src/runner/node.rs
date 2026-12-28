@@ -80,7 +80,7 @@ pub(super) fn run(
             seen.borrow_mut().look();
             true
         },
-        &mut |_| seen.borrow_mut().look(),
+        &mut |line| seen.borrow_mut().stderr(line, cache.is_some()),
     )?;
     let retired = ctx.launcher.freeze().map_err(|fault| fault.cause);
     let tool = start.suite.tool.name();
@@ -188,6 +188,22 @@ struct Seen<'r, 'a> {
 }
 
 impl Seen<'_, '_> {
+    fn stderr(&mut self, line: &str, jest: bool) {
+        self.look();
+        if jest
+            && let Some(handles) = line.strip_prefix("fastgate: ending Jest after open handles: ")
+        {
+            self.results.warning = Some((
+                &fastgate_diag::codes::run::OPEN_HANDLES,
+                format!(
+                    "Jest stayed open after its report. fastgate ended it after three more seconds \
+                     with resources still active ({}).",
+                    handles.trim()
+                ),
+            ));
+        }
+    }
+
     /// Reads what is new. A fault stays and is told at the end.
     fn look(&mut self) {
         if self.read.elapsed() >= PAUSE {

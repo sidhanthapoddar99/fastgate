@@ -282,6 +282,7 @@ fn list(
     // Listing runs the tests' own code, so it reaches no database when the target has services.
     let none = (!ctx.run.resources.is_empty()).then(|| Copy::none(&launcher.launch_env()));
     let output = launcher.native_case(NativeCase {
+        before_start: Some(&|| binary.check_program(None)),
         cwd: &binary.cwd,
         folder: &folder,
         argv: &args,
@@ -411,6 +412,7 @@ impl Case {
             &self.name,
             super::clock::real(deadline),
             NativeCase {
+                before_start: Some(&|| self.binary.check_program(Some(&self.id.0))),
                 cwd: &self.binary.cwd,
                 folder: &folder,
                 argv: &args,

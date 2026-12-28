@@ -88,3 +88,94 @@ exec "$@"
     );
     assert!(took.as_secs() < 20, "the fault took {took:?}");
 }
+
+#[test]
+fn a_replaced_test_program_names_the_later_cases() {
+    let sample = project(
+        r#"fn replace() {
+            let file = std::env::current_exe().unwrap();
+            let next = file.with_extension("replacement");
+            std::fs::copy(&file, &next).unwrap();
+            std::fs::rename(&next, &file).unwrap();
+        }
+        #[test] fn case_a() { replace() }
+        #[test] fn case_b() { replace() }
+        #[test] fn case_c() { replace() }
+        #[test] fn case_d() { replace() }
+        #[test] fn case_e() { replace() }
+        #[test] fn case_f() { replace() }
+        #[test] fn case_g() { replace() }
+        #[test] fn case_h() { replace() }
+        "#,
+    );
+    unit(&sample, "programs: [lib], parallel: false");
+    commit(sample.dir.path(), "serial cases");
+    let result = super::run(&sample, 0);
+    assert_eq!(result["cases"]["passed"], 8);
+    let warnings = result["diagnostics"].as_array().unwrap();
+    let changed: Vec<_> = warnings.iter().filter(|d| d["code"] == "FG6051").collect();
+    assert_eq!(changed.len(), 1, "{warnings:?}");
+    let cause = changed[0]["cause"].as_str().unwrap();
+    assert_eq!(cause.matches("case_").count(), 5, "{cause}");
+    assert!(cause.contains("2 more"), "{cause}");
+    assert!(cause.contains("again"), "{cause}");
+}
+
+#[test]
+fn a_replacement_between_listings_is_visible_in_text() {
+    let sample = project("#[test] fn listed_again() {}");
+    write_script(
+        &sample.dir.path().join("replace"),
+        r#"#!/bin/sh
+set -e
+case " $* " in
+  *" --list "*" --ignored "*) ;;
+  *" --list "*)
+    "$@"
+    cp "$1" "$1.new"
+    mv "$1.new" "$1"
+    exit 0 ;;
+esac
+exec "$@"
+"#,
+    );
+    unit(
+        &sample,
+        "programs: [lib], parallel: false, wrap: ['./replace']",
+    );
+    commit(sample.dir.path(), "rebuild after listing");
+    let out = common::fixture::run(
+        sample.dir.path(),
+        &sample.home.path().join("fastgate"),
+        &["run", "rust.unit"],
+        &[common::LIGHT_JOBS],
+    );
+    let shown = common::stdout(&out) + &common::stderr(&out);
+    assert_eq!(common::code(&out), 0, "{shown}");
+    assert!(
+        shown.contains("FG6051") && shown.contains("listing"),
+        "{shown}"
+    );
+    assert!(shown.contains("listed_again"), "{shown}");
+}
+
+#[test]
+fn another_link_to_the_test_program_is_not_a_replacement() {
+    let sample = project(
+        r#"fn link(name: &str) {
+            let file = std::env::current_exe().unwrap();
+            std::fs::hard_link(&file, file.with_extension(name)).unwrap();
+        }
+        #[test] fn first() { link("a") }
+        #[test] fn second() { link("b") }
+        "#,
+    );
+    unit(&sample, "programs: [lib], parallel: false");
+    commit(sample.dir.path(), "serial cases");
+    let result = super::run(&sample, 0);
+    assert_eq!(result["cases"]["passed"], 2);
+    assert!(
+        !result["diagnostics"].to_string().contains("FG6051"),
+        "{result}"
+    );
+}

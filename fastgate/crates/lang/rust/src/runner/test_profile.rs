@@ -5,6 +5,7 @@
 mod plan;
 
 use crate::inputs::{CargoSources, document};
+use crate::metadata::lockfile::{LockRead, read_workspace_lock};
 use crate::metadata::{Query, profile as resolved_meta, runner as runner_meta};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::contract::RunCtx;
@@ -13,11 +14,10 @@ use plan::{
     CrateGraph, Existing, FIELDS, Settings, render_profile_toml, selector_matches,
     validate_strict_packages,
 };
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 use toml::{Table, Value};
 
@@ -35,18 +35,6 @@ pub(super) struct PreparedProfile {
     pub incremental_env: Option<&'static str>,
 }
 
-#[derive(Deserialize)]
-struct Lockfile {
-    #[serde(default)]
-    package: Vec<LockPackage>,
-}
-
-#[derive(Deserialize)]
-struct LockPackage {
-    name: String,
-    version: String,
-}
-
 pub(super) fn prepare(
     ctx: &RunCtx<'_>,
     build: &RustBuild,
@@ -61,8 +49,7 @@ pub(super) fn prepare(
     let profile = &*build.settings.profile;
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let env = ctx.launcher.tool_environment(profile_environment);
-    let current_lock = read_workspace_lock(&metadata.workspace_root, ctx.root);
-    let current_lock_pkgs = current_lock.packages();
+    let current_lock_pkgs = metadata.locked(ctx.root);
     let pkg_hits_ws = package_hits_workspace(profile, metadata, current_lock_pkgs);
     let needs_resolved = !profile.dependencies.is_empty() || pkg_hits_ws;
 
@@ -158,21 +145,6 @@ fn package_hits_workspace(
     })
 }
 
-enum LockRead {
-    Loaded(Vec<(String, String)>),
-    Missing(PathBuf),
-    Broken(PathBuf),
-}
-
-impl LockRead {
-    fn packages(&self) -> Option<&[(String, String)]> {
-        match self {
-            Self::Loaded(pkgs) => Some(pkgs),
-            Self::Missing(_) | Self::Broken(_) => None,
-        }
-    }
-}
-
 fn collect_known_crates(
     ctx: &RunCtx<'_>,
     metadata: &runner_meta::Metadata,
@@ -233,35 +205,6 @@ fn has_unknown_strict(ctx: &RunCtx<'_>, known: &[(String, String)]) -> bool {
         .strict_profile_packages
         .keys()
         .any(|spec| !known.iter().any(|(n, v)| selector_matches(spec, n, v)))
-}
-
-fn read_workspace_lock(start_dir: &Path, stop_root: &Path) -> LockRead {
-    let mut dir = start_dir;
-    loop {
-        let candidate = dir.join("Cargo.lock");
-        if candidate.is_file() {
-            let Ok(text) = std::fs::read_to_string(&candidate) else {
-                return LockRead::Broken(candidate);
-            };
-            let Ok(parsed) = toml::from_str::<Lockfile>(&text) else {
-                return LockRead::Broken(candidate);
-            };
-            return LockRead::Loaded(
-                parsed
-                    .package
-                    .into_iter()
-                    .map(|p| (p.name, p.version))
-                    .collect(),
-            );
-        }
-        if dir == stop_root {
-            return LockRead::Missing(start_dir.join("Cargo.lock"));
-        }
-        let Some(parent) = dir.parent() else {
-            return LockRead::Missing(start_dir.join("Cargo.lock"));
-        };
-        dir = parent;
-    }
 }
 
 fn resolve_platforms(

@@ -8,6 +8,7 @@ mod folder;
 pub mod report;
 
 use crate::metadata::lint::{Metadata as Workspace, Package};
+use crate::metadata::lockfile;
 use crate::toolchain::Launch;
 use fastgate_diag::StaleBuildGuard;
 use fastgate_diag::findings::finding::{Finding, Level, Place};
@@ -89,15 +90,27 @@ pub fn run(
     let own = CheckoutDir::open(ctx).map_err(|fault| no_folder(unit, fault))?;
     let linked = linked(unit, ctx, (&launch, &own), &kind)?;
     let (target_dir, tests) = build_dir(unit, ctx, &own, &workspace.workspace_root)?;
-    if let Some((cwd, tests)) = tests {
+    let named = !asked.contains("--workspace");
+    let lock = (named || tests.is_some())
+        .then(|| std::fs::read_to_string(workspace.workspace_root.join("Cargo.lock")).ok())
+        .flatten();
+    if let Some((cwd, tests)) = tests
+        && let Some(lock) = lock.as_deref()
+    {
         let place = (cwd.as_path(), workspace.workspace_root.as_path());
-        let settings = alike::settings(unit, ctx, (&launch, &own), place, tests);
+        let settings = alike::settings(unit, ctx, (&launch, &own), place, tests, lock);
         words.extend(
             settings
                 .into_iter()
                 .flat_map(|file| ["--config".to_owned(), file]),
         );
     }
+    let words = if named && let Some(locked) = lock.as_deref().and_then(lockfile::packages) {
+        let members = packages.iter().map(|p| (&*p.name, &*p.version, &*p.id));
+        lockfile::qualify(&words, members, &locked)
+    } else {
+        std::borrow::Cow::Borrowed(&words[..])
+    };
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
     environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
