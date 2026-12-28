@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub enum Placement {
     /// On disk where the tool puts them, and why fastgate chose no other folder.
     Disk(String),
-    /// In this RAM directory.
+    /// A private build can keep incremental files in this RAM directory.
     Ram(PathBuf),
     /// In a build folder that the project's checkouts take turns on.
     Lane(Lane),
@@ -28,13 +28,24 @@ pub struct Lane {
     pub name: String,
     /// The device and inode of the lock file that the run holds.
     pub lock: (u64, u64),
+    /// Optional private incremental cache. Cargo still builds in the locked lane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram: Option<PathBuf>,
 }
 
 impl Placement {
+    pub fn ram(&self) -> Option<&std::path::Path> {
+        match self {
+            Self::Ram(path) => Some(path),
+            Self::Lane(lane) => lane.ram.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::Disk(_) => "disk",
-            Self::Ram(_) => "ram",
+            Self::Ram(_) | Self::Lane(Lane { ram: Some(_), .. }) => "ram",
             Self::Lane(_) => "lane",
             Self::Mixed => "mixed",
         }

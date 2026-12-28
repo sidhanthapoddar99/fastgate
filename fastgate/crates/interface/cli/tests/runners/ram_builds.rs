@@ -1,4 +1,4 @@
-//! Real Cargo builds in the checkout's one RAM folder, under a budget smaller than the lease.
+//! Real Cargo builds with only incremental state in RAM, under a budget smaller than the lease.
 
 use super::rust_group::{calls, recording};
 use super::rust_pool::boundary;
@@ -70,17 +70,21 @@ fn placements(doc: &Value) -> Vec<(&str, &str)> {
 }
 
 #[test]
-fn the_checks_of_a_run_share_one_build_in_the_ram_folder() {
+fn the_checks_of_a_run_share_one_build_with_incremental_files_in_ram() {
     let Some(sample) = project() else { return };
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
     for builds in 1..=2 {
         let (doc, exit) = finish(command(&sample, Some(&path), &BOTH));
         assert_eq!(exit, 0, "{doc:#}");
-        assert_eq!(placements(&doc), [("ram", ""); 2], "{doc:#}");
+        if builds == 1 {
+            assert!(placements(&doc).iter().all(|(place, _)| *place == "disk"));
+        } else {
+            assert_eq!(placements(&doc), [("ram", ""); 2], "{doc:#}");
+        }
         assert_eq!(calls(tools.path()).len(), builds, "one Cargo call per run");
     }
-    assert!(!sample.dir.path().join("target").exists());
+    assert!(sample.dir.path().join("target/debug/build").is_dir());
 }
 
 #[test]
@@ -106,6 +110,7 @@ fn an_edit_that_keeps_the_old_file_time_is_built_again_in_ram() {
 #[test]
 fn a_run_whose_checkout_builds_elsewhere_puts_every_check_on_disk() {
     let Some(sample) = project() else { return };
+    assert_eq!(finish(command(&sample, None, &BOTH)).1, 0);
     let (first, _) = finish(command(&sample, None, &BOTH));
     assert_eq!(placements(&first), [("ram", ""); 2], "{first:#}");
     let folders = sample.runtime().join("fastgate/queue/v5/ram-builds-v2");
@@ -128,17 +133,19 @@ fn a_gate_builds_its_tests_in_ram() {
     let Some(sample) = project() else { return };
     let root = sample.dir.path();
     commit(root, "workspace");
+    assert_eq!(finish(command(&sample, None, &["run", "rust.beta"])).1, 0);
     let (doc, exit) = finish(command(&sample, None, &["gate", "--test-all"]));
     assert_eq!(exit, 0, "{doc:#}");
     let tests = &doc["rungs"][2]["details"];
     assert_eq!(placements(tests), [("ram", ""); 2], "{doc:#}");
-    assert!(!root.join("target").exists());
+    assert!(root.join("target/debug/build").is_dir());
 }
 
 #[test]
 fn a_full_ram_folder_is_no_verdict_on_the_code() {
     let Some(sample) = project() else { return };
     let tools = tempfile::tempdir().expect("tools");
+    assert_eq!(finish(command(&sample, None, &["run", "rust.beta"])).1, 0);
     let full = r#"
 case "$*" in *--no-run*)
     echo '{"reason":"build-finished","success":false}'

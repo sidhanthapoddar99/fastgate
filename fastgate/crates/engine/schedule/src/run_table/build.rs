@@ -3,9 +3,16 @@
 use super::{Jobs, Room, Table};
 
 impl Table {
+    /// The room for compilers once running cases end, leaving one case beside the build.
+    pub fn compiler_memory(&self, beside: u64) -> u64 {
+        self.free(false)
+            .bytes
+            .saturating_sub(self.allowance.charge(beside))
+    }
+
     /// The jobs of a compile of at most `width`. It gets what the suites leave, so it never starts
     /// narrower because of the cases that run, which end soon.
-    pub(super) fn compiles(&self, width: u32, (each, beside): (u64, u64)) -> u32 {
+    pub fn compiles(&self, width: u32, (each, beside): (u64, u64)) -> u32 {
         let suites: u64 = self.suites.values().map(|room| room.bytes).sum();
         let left = self.allowance.memory.saturating_sub(suites);
         self.build_jobs(width, left, (each, beside))

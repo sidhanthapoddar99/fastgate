@@ -440,6 +440,7 @@ mod tests {
                 id,
                 name,
                 lock,
+                ram: None,
             };
             built(&lane, Duration::from_millis(minutes * MINUTE), passed);
         };
@@ -464,6 +465,7 @@ mod tests {
             id,
             name,
             lock,
+            ram: None,
         };
         std::thread::sleep(Duration::from_millis(20));
         built(&lane, Duration::from_secs(60), true);

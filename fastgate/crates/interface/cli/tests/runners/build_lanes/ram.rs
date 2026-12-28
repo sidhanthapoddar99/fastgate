@@ -1,0 +1,188 @@
+//! The lane keeps a disk seed for each checkout even when rustc writes its next session in RAM.
+
+use super::{Lab, RUN, Report};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn budget(lab: &Lab, gib: u32) {
+    lab.settings(&format!(
+        "reserve: {{ disk-floor: 0KiB }}\nram: {{ budget: {gib}GiB }}\n"
+    ));
+}
+
+/// Runs the tests as most people's shells do, whose new folders others may read.
+fn build(lab: &Lab, tree: &Path) -> Report {
+    let run = lab.command(tree, &RUN);
+    let mut shell = Command::new("sh");
+    shell.args(["-c", "umask 022; exec \"$0\" \"$@\""]);
+    shell.arg(run.get_program()).args(run.get_args());
+    shell.current_dir(tree);
+    for (name, value) in run.get_envs() {
+        match value {
+            Some(value) => shell.env(name, value),
+            None => shell.env_remove(name),
+        };
+    }
+    Report::of(shell.env("FG_TEST_COLD_MEMORY_MIB", "2048"))
+}
+
+fn sessions(root: &Path) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+    let mut pending = vec![root.to_owned()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with("s-") && path.extension().is_none() {
+                found.insert(path);
+            } else if entry.file_type().unwrap().is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    found
+}
+
+fn disk(lab: &Lab) -> PathBuf {
+    lab.lanes().join("1/build/debug/incremental")
+}
+
+fn ram(lab: &Lab, tree: &Path) -> PathBuf {
+    let key = fastgate_store::ProjectId::from_git_common_dir(tree);
+    lab.sample
+        .runtime()
+        .join("fastgate/queue/v5/ram-builds-v2")
+        .join(key.folder_name())
+        .join("target")
+}
+
+#[test]
+fn linked_edits_use_ram_only_after_a_disk_seed_and_a_positive_budget() {
+    let Some(lab) = Lab::silent() else { return };
+    let a = lab.checkout("a", 2);
+    budget(&lab, 0);
+    build(&lab, &a).built_in(1, 0);
+    let first = sessions(&disk(&lab));
+    Lab::give(&a, 3, 3);
+    build(&lab, &a).built_in(1, 0);
+    let seed = sessions(&disk(&lab));
+    assert_ne!(first, seed);
+    assert!(!ram(&lab, &a).exists());
+    budget(&lab, 2);
+    Lab::give(&a, 4, 3);
+    build(&lab, &a).went(1, "ram", "build lane 1");
+    assert_eq!(sessions(&disk(&lab)), seed);
+    assert!(
+        sessions(&ram(&lab, &a))
+            .iter()
+            .any(|path| !path.is_symlink())
+    );
+}
+
+#[test]
+fn alternating_checkouts_seed_only_their_own_units_and_run_their_own_programs() {
+    let Some(lab) = Lab::silent() else { return };
+    budget(&lab, 2);
+    let (a, b) = (lab.checkout("a", 2), lab.checkout("b", 3));
+    build(&lab, &a).built_in(1, 0);
+    let first = sessions(&disk(&lab));
+    build(&lab, &b).built_in(1, 0);
+    let both = sessions(&disk(&lab));
+    assert!(first.is_subset(&both) && first.len() < both.len());
+    for (tree, value, want) in [(&a, 4, 4), (&b, 5, 4), (&a, 6, 5), (&b, 7, 7)] {
+        Lab::give(tree, value, want);
+        let report = build(&lab, tree);
+        report.went(i32::from(value != want), "ram", "build lane 1");
+        let failed = report.target()["cases"]["failed"].as_u64();
+        assert_eq!(failed > Some(0), value != want, "{report:?}");
+        let saved = sessions(&ram(&lab, tree));
+        assert!(!saved.is_empty());
+        for session in saved {
+            let unit = session.parent().unwrap().file_name().unwrap();
+            let mine = first.iter().any(|s| s.parent().unwrap().ends_with(unit));
+            assert_eq!(mine, tree == &a, "{session:?}");
+        }
+        assert_eq!(sessions(&disk(&lab)), both);
+    }
+}
+
+#[test]
+fn a_lane_that_was_removed_and_filled_again_gives_each_edit_its_own_result() {
+    let Some(lab) = Lab::silent() else { return };
+    budget(&lab, 2);
+    let a = lab.checkout("a", 2);
+    build(&lab, &a).built_in(1, 0);
+    Lab::give(&a, 3, 3);
+    build(&lab, &a).went(0, "ram", "build lane 1");
+    fs::remove_dir_all(lab.lanes().join("1")).unwrap();
+    Lab::give(&a, 4, 3);
+    build(&lab, &a).built_in(1, 1);
+    let seed = sessions(&disk(&lab));
+    assert!(!seed.is_empty());
+    Lab::give(&a, 5, 5);
+    build(&lab, &a).went(0, "ram", "build lane 1");
+    assert_eq!(sessions(&disk(&lab)), seed);
+}
+
+/// Leaves links to the lane's disk sessions in RAM: an edit that does not compile keeps them.
+fn with_links(lab: &Lab) -> PathBuf {
+    budget(lab, 2);
+    let a = lab.checkout("a", 2);
+    build(lab, &a).built_in(1, 0);
+    let code = "pub const VALUE: u32 = \"\";";
+    super::write(&a, "app/src/number.rs", code);
+    let failed = build(lab, &a);
+    failed.went(failed.exit.max(1), "ram", "build lane 1");
+    assert!(links(lab, &a).iter().any(|link| link.exists()));
+    a
+}
+
+fn links(lab: &Lab, tree: &Path) -> BTreeSet<PathBuf> {
+    let mut links = sessions(&ram(lab, tree));
+    links.retain(|path| path.is_symlink());
+    links
+}
+
+/// That the next edits get their own code from a build in RAM.
+#[track_caller]
+fn goes_on(lab: &Lab, tree: &Path) {
+    let links = links(lab, tree);
+    assert!(!links.is_empty() && links.iter().all(|link| !link.exists()));
+    for (value, want, failed) in [(6, 3, true), (7, 7, false)] {
+        Lab::give(tree, value, want);
+        let report = build(lab, tree);
+        report.went(i32::from(failed), "ram", "build lane 1");
+        let cases = report.target()["cases"]["failed"].as_u64();
+        assert_eq!(cases > Some(0), failed, "{report:?}");
+    }
+}
+
+#[test]
+fn a_disk_build_after_an_edit_that_did_not_compile_leaves_ram_usable() {
+    let Some(lab) = Lab::silent() else { return };
+    let a = with_links(&lab);
+    budget(&lab, 0);
+    Lab::give(&a, 4, 4);
+    build(&lab, &a).built_in(1, 0);
+    budget(&lab, 2);
+    goes_on(&lab, &a);
+}
+
+#[test]
+fn a_lane_cleaned_under_its_ram_links_gives_a_normal_compile() {
+    let Some(lab) = Lab::silent() else { return };
+    let a = with_links(&lab);
+    let units: BTreeSet<_> = sessions(&disk(&lab))
+        .iter()
+        .map(|session| session.parent().unwrap().to_owned())
+        .collect();
+    // The cleanup removes whole units and leaves their folder.
+    let other = disk(&lab).join("kept-0");
+    fs::create_dir(other).unwrap();
+    for unit in units {
+        fs::remove_dir_all(unit).unwrap();
+    }
+    goes_on(&lab, &a);
+}

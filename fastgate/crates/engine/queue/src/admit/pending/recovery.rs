@@ -129,7 +129,8 @@ impl Queue {
         disk.check(ticket.disk.iter())?;
         let guard = self.store.admission()?;
         self.register(&guard, &ticket.run)?;
-        let (_, plan, machine) = self.plan_with(&guard, &ticket, (Patience::None, false), &disk)?;
+        let (_, plan, machine, _) =
+            self.plan_with(&guard, &ticket, (Patience::None, false, false), &disk)?;
         let (threads, memory, reserve) = match plan.verdict(&ticket.run).cloned() {
             Some(super::Verdict::Granted {
                 threads,

@@ -11,6 +11,33 @@ struct Idle {
     bytes: u64,
 }
 
+/// Only an estimate for sizing the offer. Never issue a grant against these bytes.
+/// A busy catalogue, a pinned payload or an unproven retirement gives no credit.
+pub(crate) fn idle_bytes(store: &Store) -> u64 {
+    let root = disk::path(store);
+    if !disk::exists(&root).unwrap_or(false) {
+        return 0;
+    }
+    let store = store.clone();
+    bounded_io::cache_before(super::cache_cutoff(), move || {
+        let _lock = disk::lock_catalogue(&root)?;
+        let boot = crate::store::boot_id().map_err(|_| io::Error::other("missing boot id"))?;
+        let mut bytes = 0u64;
+        for item in root.read_dir()? {
+            super::check_deadline()?;
+            let path = item?.path();
+            if let Ok(entry) = disk::entry(&path, boot)
+                && let Ok(_pin) = disk::pin(&path)
+                && super::writer_retired(&store, &entry)
+            {
+                bytes = bytes.saturating_add(entry.idle.unwrap_or(entry.retained));
+            }
+        }
+        Ok(bytes)
+    })
+    .unwrap_or(0)
+}
+
 pub(crate) fn idle_for_admission(store: &Store, needed: u64) -> bool {
     let store = store.clone();
     bounded_io::cache_before(super::cache_cutoff(), move || reclaim(&store, needed))

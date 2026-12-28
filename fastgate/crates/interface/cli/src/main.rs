@@ -10,6 +10,9 @@ mod testing;
 mod version;
 
 fn main() -> std::process::ExitCode {
+    if let Some(code) = fastgate_lang_rust::builds::incremental::stand_in_for_rustc() {
+        return code;
+    }
     if let Some(code) = fastgate_lang_rust::runner::stand_in_for_rustdoc() {
         return code;
     }

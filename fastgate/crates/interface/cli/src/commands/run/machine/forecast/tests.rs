@@ -24,6 +24,7 @@ fn a_red_run_counts_only_with_a_result_for_every_case() {
     let red = target("failed", 1, 0);
     let whole = Some(Judged {
         exit: 1,
+        disk_jobs: None,
         reused: Vec::new(),
         cached: false,
     });

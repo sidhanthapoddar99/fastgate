@@ -47,6 +47,25 @@ pub fn plan(
     plan_observed(limits, machine, scan, tickets, &disk)
 }
 
+/// An idle build folder can return its bytes. Size the plan as if it already
+/// had, without changing the real pressure check or reading the catalogue
+/// when the host has room for every grant in the budget.
+pub(super) fn for_growth(
+    machine: &Machine,
+    budget: &fastgate_schedule::model::Budget,
+    idle: impl FnOnce() -> u64,
+) -> Machine {
+    let mut sizing = machine.clone();
+    let useful = budget.memory.saturating_add(budget.floor);
+    if machine.memory_available < useful && machine.stalls().is_none() {
+        sizing.memory_available = machine
+            .memory_available
+            .saturating_add(idle())
+            .min(machine.memory_total);
+    }
+    sizing
+}
+
 pub(crate) fn plan_observed(
     limits: &Limits,
     machine: &Machine,
@@ -305,6 +324,39 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_cache_cannot_shrink_the_offer_for_another_build() {
+        let temp = crate::builds::fixture_tmpfs();
+        let path = temp.path();
+        let store = Store::at(&path.join("queue")).expect("private queue");
+        let mut queue = Queue::new(store, Limits::fixture(0));
+        queue.scopes = false;
+        queue.cgroups.clear();
+        let start = |total, available, name: &str| {
+            let mut queue = queue.clone();
+            queue.probe = Probe::Fixed(Machine::fixed(8, total, available));
+            let id = RunId::new(name).expect("run");
+            let mut ask = crate::ticket::fixture(id, path, "p", "t", 8, 4 * GIB);
+            ask.ask.grow = Some(fastgate_schedule::model::Growth {
+                per_thread: 2 * GIB,
+                most: 24 * GIB,
+                ..Default::default()
+            });
+            let lease = queue.admit(ask, Wait::No, &mut |_| {}).expect("grant");
+            (lease.threads(), lease.memory())
+        };
+        let plain = start(24 * GIB, 24 * GIB, "plain");
+        assert_eq!(plain, (8, 16 * GIB));
+        let file = crate::builds::fixture_idle(&queue.store, path, 8192);
+        assert_eq!(start(24 * GIB, 24 * GIB - 8192, "again"), plain);
+        assert!(file.is_file(), "the grant fits without evicting");
+        // This probe keeps reporting the same shortage after eviction. A stale estimate
+        // must never authorize the extra bytes, even when the idle folder really went away.
+        let short = 8 * GIB - 4096;
+        assert_eq!(start(8 * GIB, short, "tight"), (8, short));
+        assert!(!file.exists(), "the full offer needed the idle space");
+    }
+
+    #[test]
     fn an_idle_build_cache_is_reclaimed_before_the_waiting_grant() {
         let dir = crate::builds::fixture_tmpfs();
         let checkout = dir.path().join("checkout");
@@ -331,11 +383,11 @@ mod tests {
                 GIB + 8192
             };
             queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, room));
-            let (_, plan, _) = queue
+            let (_, plan, _, _) = queue
                 .plan_with(
                     &admission,
                     &ticket,
-                    (schedule::Patience::Since(0), false),
+                    (schedule::Patience::Since(0), false, false),
                     &crate::disk::ProbeSet::default(),
                 )
                 .expect("read MemAvailable");
@@ -369,7 +421,7 @@ mod tests {
                 .plan_with(
                     &admission,
                     ticket,
-                    (schedule::Patience::Since(0), false),
+                    (schedule::Patience::Since(0), false, false),
                     &disk,
                 )
                 .expect("a live machine");

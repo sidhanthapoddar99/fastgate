@@ -48,6 +48,23 @@ impl Store {
         self.admission_until(Instant::now() + Duration::from_secs(10))
     }
 
+    /// Optional work must not join the line behind another admission.
+    pub fn try_admission(&self) -> fastgate_diag::Result<Admission> {
+        let (file, held) = self.open_lock()?;
+        let file =
+            FileLock::try_exclusive(file).map_err(|e| io(&self.lock, "locked", &e.into()))?;
+        if file::id_at(&self.lock).map_err(|e| io(&self.lock, "read", &e))? != held {
+            return Err(io(
+                &self.lock,
+                "locked",
+                &std::io::Error::other("the lock was replaced"),
+            ));
+        }
+        let dir = FileLock::try_exclusive(self.open_admission_directory()?)
+            .map_err(|e| io(&self.root, "locked", &e.into()))?;
+        Ok(Admission { dir, file })
+    }
+
     pub(crate) fn admission_for_start(
         &self,
         end: Option<Instant>,

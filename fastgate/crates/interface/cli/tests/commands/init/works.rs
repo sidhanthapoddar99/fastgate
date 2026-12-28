@@ -232,16 +232,27 @@ fn a_python_project_works_at_once() {
     new(sample, &files, edit).works("python.unit");
 }
 
+/// Copies the Vitest packages into `root`, without the caches that other tests write beside them now.
+fn give_vitest(root: &Path) {
+    let modules = PathBuf::from(std::env::var_os("FG_WEB_VITEST").expect("the packages"));
+    let own = root.join("node_modules");
+    std::fs::create_dir(&own).unwrap();
+    let mut copy = std::process::Command::new("cp");
+    copy.arg("-a");
+    for entry in std::fs::read_dir(modules).unwrap() {
+        let entry = entry.unwrap();
+        if !entry.file_name().to_string_lossy().starts_with(".vite") {
+            copy.arg(entry.path());
+        }
+    }
+    assert!(copy.arg(own).status().expect("cp").success());
+}
+
 #[test]
 #[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
 fn a_javascript_project_works_at_once() {
     let sample = fresh();
-    let modules = std::env::var_os("FG_WEB_VITEST").expect("the packages");
-    let mut copy = std::process::Command::new("cp");
-    copy.arg("-a")
-        .arg(modules)
-        .arg(sample.dir.path().join("node_modules"));
-    assert!(copy.status().expect("cp").success());
+    give_vitest(sample.dir.path());
     let manifest = r#"{"private": true, "scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "*"}}"#;
     let test =
         "import { expect, test } from 'vitest';\ntest('sum', () => { expect(1 + 1).toBe(2); });\n";
@@ -270,12 +281,7 @@ fn a_test_command_that_init_cannot_take_apart_works_at_once() {
 #[ignore = "requires node and FG_WEB_VITEST"]
 fn vitest_before_the_first_test_file() {
     let sample = fresh();
-    let modules = std::env::var_os("FG_WEB_VITEST").expect("the packages");
-    let mut copy = std::process::Command::new("cp");
-    copy.arg("-a")
-        .arg(modules)
-        .arg(sample.dir.path().join("node_modules"));
-    assert!(copy.status().expect("cp").success());
+    give_vitest(sample.dir.path());
     first_test(sample, "vitest run", "vitest");
 }
 

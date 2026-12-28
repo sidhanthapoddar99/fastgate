@@ -125,7 +125,7 @@ fn a_finished_borrower_survives_a_later_interrupt() {
     let out = interrupt_when(
         cmd.args(["run", "api.early", "api.work", "--json"])
             .envs([COLD]),
-        || sample.dir.path().join("tried").exists() && why(&sample).contains("shared service"),
+        || handed_off(&sample) && why(&sample).contains("shared service"),
     );
     assert_eq!(out.status.code(), Some(130), "{out:?}");
     assert_eq!(read(&sample, "early"), "yes\n");

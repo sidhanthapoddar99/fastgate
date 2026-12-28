@@ -39,7 +39,7 @@ impl Feed for Fixed {
 /// A build that leaves room for a case of 1.5 GiB.
 fn in_line<'t>(turns: &'t Turns, member: &'t str, place: u32) -> Line<'t> {
     let sizes = Sizes {
-        job: 2 * GIB,
+        job: |_, _| 2 * GIB,
         beside: 3 * GIB / 2,
     };
     turns.line((member, place), sizes)

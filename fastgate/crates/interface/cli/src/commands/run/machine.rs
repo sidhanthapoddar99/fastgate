@@ -163,7 +163,7 @@ impl Reserved {
             );
         }
         let builds = BuildFolder::Disk("no Cargo build was placed".into());
-        let allowance = worker.then(|| allowance(&lease, &builds, 0));
+        let allowance = worker.then(|| allowance(&lease, 0));
         let width = width.map_or_else(|| lease.threads(), |width| width.min(lease.threads()));
         Ok(Self {
             lease,
@@ -218,23 +218,17 @@ impl Reserved {
         loaded: (&Loaded, &project::Checkout),
         targets: &[String],
     ) {
-        self.builds = match job {
-            Some(job) => job.builds.clone(),
-            None => {
-                let (folder, claimed) = builds::place(&self.lease, plan, home, loaded, targets);
-                self.claimed = claimed;
-                folder
-            }
-        };
-        if self.allowance.is_some() {
-            self.allowance = Some(job.map_or_else(
-                || {
-                    let copies = shared_copies(&self.lease, loaded.0, targets);
-                    allowance(&self.lease, &self.builds, copies)
-                },
-                |job| job.allowance,
-            ));
+        if let Some(job) = job {
+            self.builds = job.builds.clone();
+            self.allowance = self.allowance.map(|_| job.allowance);
+            return;
         }
+        let copies = shared_copies(&self.lease, loaded.0, targets);
+        let disk = allowance(&self.lease, copies);
+        self.allowance = self.allowance.map(|_| disk);
+        let capacity = builds::Capacity::alone(disk, self.width);
+        (self.builds, self.claimed) =
+            builds::place(&self.lease, plan, home, loaded, targets, capacity);
     }
 
     pub(super) fn build_cache(&self) -> Placement {
@@ -254,7 +248,7 @@ impl Reserved {
 /// The worker's build folder as a language [`Placement`].
 pub(super) fn placement(folder: &BuildFolder) -> Placement {
     match folder.clone() {
-        BuildFolder::Ram { path, .. } => Placement::Ram(path),
+        BuildFolder::Ram(path) => Placement::Ram(path),
         BuildFolder::Lane(lane) => Placement::Lane(lane),
         BuildFolder::Disk(why) => Placement::Disk(why),
     }

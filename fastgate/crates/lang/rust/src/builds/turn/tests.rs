@@ -75,7 +75,7 @@ fn a_build_that_gets_no_tokens_is_not_charged_for_them() {
     std::fs::remove_file(build.tokens().expect("a pipe")).unwrap();
     assert_eq!(turns.width(Some(8)), Ok(3));
     assert_eq!(turns.width(None), Ok(3));
-    let rest = turns.launch(("b", 1), ANY, (11 * GIB, None)).unwrap();
+    let rest = turns.launch(("b", 1), ANY, (13 * GIB, None)).unwrap();
     rest.expect("all but three jobs are free").end().unwrap();
     assert_eq!(build.end_build(), Ok(3));
 }
@@ -95,12 +95,12 @@ fn jobs_that_a_killed_process_did_not_give_keep_no_thread() {
         assert_eq!(turns.width(None), Ok(1));
         assert_eq!(cargo.take(9).unwrap(), given, "nobody gives them again");
         assert_eq!(turns.width(Some(2)), Ok(1));
-        let case = turns.launch(("b", 1), ANY, (2 * GIB, None)).unwrap();
+        let case = turns.launch(("b", 1), ANY, (6 * GIB, None)).unwrap();
         assert!(case.is_none(), "the build may use that memory");
         // What comes back is free again.
         cargo.add(given).unwrap();
         turns.width(None).unwrap();
-        let case = turns.launch(("b", 1), ANY, (2 * GIB, None)).unwrap();
+        let case = turns.launch(("b", 1), ANY, (6 * GIB, None)).unwrap();
         assert_eq!(case.is_some(), given > 0);
         case.map(Grant::end).transpose().unwrap();
         turns.no_launch(("b", 1)).unwrap();
@@ -174,4 +174,65 @@ fn a_killed_build_takes_no_job_from_the_next_one() {
     next.end().unwrap();
     let all = turns.launch(("c", 2), ANY, (17 * GIB, None)).unwrap();
     all.expect("all of it is back").end().unwrap();
+}
+
+/// The first grant after the machine reserve, before and after leaving a case beside Cargo.
+#[test]
+fn cold_build_jobs_follow_the_memory_left_for_compilation() {
+    for (gib, alone, shared) in [(8, 3, 2), (32, 11, 10), (123, 35, 34)] {
+        let room = gib * GIB * 4 / 5;
+        let (_dir, _run, turns) = turns(room.min(4 * GIB + room / 2));
+        turns.width(Some(64)).unwrap();
+        for (only, expected) in [(true, alone), (false, shared)] {
+            let mut line = in_line(&turns, "a", 0).alone(only);
+            let build = line.ready(64, 0).unwrap().expect("free");
+            assert_eq!(build.jobs(), Some(expected), "{gib} GiB, alone {only}");
+            build.end().unwrap();
+        }
+    }
+}
+
+/// The same build gets fewer jobs when the suite beside it suddenly takes more memory.
+#[test]
+fn a_suite_memory_spike_removes_the_extra_compiler_jobs() {
+    let (_dir, _run, turns) = turns(18 * GIB);
+    turns.width(Some(16)).unwrap();
+    for (bytes, expected) in [(GIB, 10), (8 * GIB, 4)] {
+        let suite = fastgate_queue::run_table::Suite {
+            place: 1,
+            slots: 1,
+            processes: 1,
+            each: bytes,
+            passes: false,
+        };
+        assert_eq!(turns.suite("suite", suite).unwrap(), Ok(1));
+        let build = in_line(&turns, "a", 0).ready(16, 0).unwrap().expect("free");
+        assert_eq!(build.jobs(), Some(expected));
+        build.end().unwrap();
+        turns.settle("suite", None).unwrap();
+    }
+}
+
+/// 16.8 GiB is the first grant on a computer with 32 GiB, just above the room that lowers the price.
+#[test]
+fn the_jobs_told_before_a_build_are_the_ones_it_gets() {
+    for (memory, counts) in [
+        (84 * GIB / 5, [11, 10]),
+        (16 * GIB, [10, 7]),
+        (8 * GIB, [4, 3]),
+    ] {
+        let (_dir, _run, turns) = turns(memory);
+        turns.width(Some(16)).unwrap();
+        for (alone, expected) in [true, false].into_iter().zip(counts) {
+            let told = first_jobs(Allowance { memory, most: None }, 16, alone);
+            let mut line = in_line(&turns, "a", 0).alone(alone);
+            let build = line.ready(16, 0).unwrap().expect("free");
+            assert_eq!(
+                (Some(told), told),
+                (build.jobs(), expected),
+                "{memory} alone {alone}"
+            );
+            build.end().unwrap();
+        }
+    }
 }

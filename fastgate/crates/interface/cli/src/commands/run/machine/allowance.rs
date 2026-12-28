@@ -1,19 +1,19 @@
 //! How much of a run's grant its builds and test processes share.
 
 use super::is_gate;
-use crate::frame::worker::BuildFolder;
 use fastgate_queue::lease::Lease;
 use fastgate_schedule::run_table::Allowance;
 use fastgate_workspace::config::Loaded;
 
-/// The memory the run's builds and test processes share: what its builds' folder and its services
-/// leave of its grant. A gate, or a run whose services' memory is split off its grant, whose share
+/// Fund compiler jobs and tests first. Optional copies can only use the headroom
+/// above a measured disk build, so their placement cannot reduce either width.
+/// A gate, or a run whose services' memory is split off its grant, whose share
 /// holds no compiler job or no case stops before it starts one. Any other run may have a cap below
 /// that size and still pass, because a small build takes less than the size it is charged, so it
 /// counts as one compiler job and runs under its own hard limit. `copies` are the bytes of services
 /// inside the run's own grant.
-pub(super) fn allowance(lease: &Lease, builds: &BuildFolder, copies: u64) -> Allowance {
-    let memory = builds.leaves(lease.runner_memory());
+pub(super) fn allowance(lease: &Lease, copies: u64) -> Allowance {
+    let memory = lease.runner_memory();
     let whole = is_gate(lease) || lease.external_memory() > 0;
     left(memory, copies, whole, lease.threads())
 }
