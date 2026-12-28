@@ -85,6 +85,16 @@ pub(super) fn docker_host() -> String {
     ))
 }
 
+/// Fetches the image of the skill's database unless it is here. fastgate keeps no pass of a check
+/// whose image it can't identify at the start.
+pub(super) fn fetch_image() {
+    let mut inspect = Command::new("docker");
+    let known = inspect.args(["image", "inspect", "postgres:19.0"]).output();
+    if !known.unwrap().status.success() {
+        docker(&["pull", "--quiet", "postgres:19.0"]);
+    }
+}
+
 #[track_caller]
 fn run(command: &mut Command) -> Output {
     let out = command.output().unwrap();

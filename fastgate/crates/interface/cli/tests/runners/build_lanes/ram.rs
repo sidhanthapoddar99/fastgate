@@ -12,7 +12,8 @@ fn budget(lab: &Lab, gib: u32) {
     ));
 }
 
-/// Runs the tests as most people's shells do, whose new folders others may read.
+/// Runs the tests as most people's shells do, whose new folders others may read. Cargo keeps no
+/// incremental files where `CI` is set.
 fn build(lab: &Lab, tree: &Path) -> Report {
     let run = lab.command(tree, &RUN);
     let mut shell = Command::new("sh");
@@ -25,6 +26,7 @@ fn build(lab: &Lab, tree: &Path) -> Report {
             None => shell.env_remove(name),
         };
     }
+    shell.env_remove("CI");
     Report::of(shell.env("FG_TEST_COLD_MEMORY_MIB", "2048"))
 }
 

@@ -168,7 +168,8 @@ fn a_warm_service_says_how_long_it_stays_available() {
 }
 
 fn database() -> Sample {
-    use super::super::services_live::template;
+    use super::super::services_live::{fetch_image, template};
+    fetch_image();
     let sample = project(TAKES);
     let file = ".fastgate/boundaries/api.yaml";
     sample.write(

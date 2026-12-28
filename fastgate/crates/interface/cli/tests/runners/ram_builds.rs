@@ -41,10 +41,11 @@ fn home(sample: &Sample, text: &str) {
 }
 
 /// fastgate in the sample, on the one queue its runs share, with the Cargo at `path` and 2 GiB of
-/// memory for each check.
+/// memory for each check. Cargo keeps no incremental files where `CI` is set.
 fn command(sample: &Sample, path: Option<&str>, args: &[&str]) -> Command {
     let mut cmd = sample.kept_command();
     cmd.env("FG_TEST_COLD_MEMORY_MIB", "2048")
+        .env_remove("CI")
         .envs(path.map(|path| ("PATH", path)))
         .args(args)
         .args(["--json", "--no-cache"]);
